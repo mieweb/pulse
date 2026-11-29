@@ -242,6 +242,56 @@ describe('writeSendFiles', () => {
     expect((await getDraftCaptions('d1')).lines[0].text).toBe('before during after');
   });
 
+  it.each([
+    { early: 1, late: 2 },
+    { early: 2, late: 1 },
+  ])(
+    'keeps the source word in the gap when the early take is recorded at sequence $early',
+    async ({ early, late }) => {
+      addDraft();
+      const file = 'drafts/d1/segments/s1.mp4';
+      conn.runSync(
+        "UPDATE segments SET caption_edit=? WHERE id='s1'",
+        JSON.stringify({ file, words: [{ text: 'source', t0: 0, t1: 100 }] }),
+      );
+      for (const [id, startMs, durationMs, sequence] of [
+        ['early', 200, 200, early],
+        ['late', 600, 100, late],
+      ] as const) {
+        const filename = `drafts/d1/voiceovers/${id}.caf`;
+        conn.runSync(
+          `INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,caption_edit)
+         VALUES (?,'d1',?,?,?,0,?,?,?)`,
+          id,
+          filename,
+          startMs,
+          durationMs,
+          durationMs,
+          sequence,
+          JSON.stringify({ file: filename, words: [{ text: id, t0: 0, t1: durationMs / 10 }] }),
+        );
+      }
+      const { lines } = await getDraftCaptions('d1');
+      expect(lines.filter((line) => line.clipId === 's1')).toEqual([
+        {
+          clipId: 's1',
+          text: 'source',
+          from: 0,
+          to: 1,
+          t0: 40,
+          t1: 60,
+          words: [{ text: 'source', t0: 40, t1: 60 }],
+        },
+      ]);
+      await writeSendFiles('d1', 12000);
+      expect(cues(vttOf()).slice(0, 3)).toEqual([
+        ['00:00:00.200', 'early'],
+        ['00:00:00.400', 'source'],
+        ['00:00:00.600', 'late'],
+      ]);
+    },
+  );
+
   it('captions follow the merged timeline: clip 2 trimmed by 1.5 s moves every later cue 1.5 s', async () => {
     addDraft();
     await writeSendFiles('d1', 12_000);

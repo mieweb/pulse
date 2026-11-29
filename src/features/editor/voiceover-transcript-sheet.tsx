@@ -80,7 +80,9 @@ export function VoiceoverTranscriptSheet({
         }))
         .filter((w) => w.mid >= span.inMs && w.mid < span.outMs && w.at < totalMs)
     : [];
-  const active = words[Math.min(index, words.length - 1)];
+  const lastIndex = Math.max(0, words.length - 1);
+  if (index > lastIndex) setIndex(lastIndex);
+  const active = words[index];
   const changeTake = (i: number) => {
     setTakeId(takes[i]?.id);
     setIndex(0);

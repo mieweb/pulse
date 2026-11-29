@@ -110,13 +110,14 @@ export function composeCaptions(
     // Newest narration has caption priority during simultaneous speech. Source
     // captions resume in the gaps; all original words remain editable per source.
     const takes = [...narration.takes].sort((a, b) => a.sequence - b.sequence);
+    const originalMidpoints = new WeakMap<TranscriptWord, number>();
     for (const take of takes) {
       const span = voiceoverSpan(take, totalMs);
       if (span.lengthMs <= 0) continue;
       const own = voiceoverWords(take, narration.modelId);
       if (!own) missing.push(take.id);
       else if (own.failed) failed.push(take.id);
-      else lines = overlayLines(lines, sourceLines(take.id, own.words, span));
+      else lines = overlayLines(lines, sourceLines(take.id, own.words, span), originalMidpoints);
     }
   }
   return { lines, missing, failed };
@@ -190,9 +191,16 @@ function sourceLines(sourceId: string, sourceWords: CaptionWord[], span: ClipSpa
 
 /** Preserve each visible word's source index. If narration interrupts a lower-priority cue,
  * split the cue at the interruption and keep words whose midpoint falls on the visible side. */
-function overlayLines(base: CaptionLine[], top: CaptionLine[]): CaptionLine[] {
+function overlayLines(
+  base: CaptionLine[],
+  top: CaptionLine[],
+  originalMidpoints: WeakMap<TranscriptWord, number>,
+): CaptionLine[] {
   if (!top.length) return base;
   if (!base.length) return top;
+  // Clipping a word changes its displayed bounds, but later takes must still compare its
+  // midpoint on the original mapped timeline to decide which gap owns it.
+  const midpoint = (w: TranscriptWord) => originalMidpoints.get(w) ?? (w.t0 + w.t1) / 2;
   const out: CaptionLine[] = [];
   let first = 0;
   for (const line of base) {
@@ -204,12 +212,15 @@ function overlayLines(base: CaptionLine[], top: CaptionLine[]): CaptionLine[] {
     let begin = line.t0;
     const slice = (end: number) => {
       if (end <= begin || !line.words?.length) return;
-      const firstWord = line.words.findIndex((w) => (w.t0 + w.t1) / 2 >= begin);
+      const firstWord = line.words.findIndex((w) => midpoint(w) >= begin);
       if (firstWord < 0) return;
       const words: TranscriptWord[] = [];
       for (const word of line.words.slice(firstWord)) {
-        if ((word.t0 + word.t1) / 2 >= end) break;
-        words.push({ ...word, t0: Math.max(begin, word.t0), t1: Math.min(end, word.t1) });
+        const mid = midpoint(word);
+        if (mid >= end) break;
+        const clipped = { ...word, t0: Math.max(begin, word.t0), t1: Math.min(end, word.t1) };
+        originalMidpoints.set(clipped, mid);
+        words.push(clipped);
       }
       if (words.length) {
         const from = line.from + firstWord;
