@@ -741,7 +741,6 @@ export function EditorScreen({
   // Captions with no model opens the model picker; once one is picked, the captions tools open
   // and its download starts here (the person asked for captions).
   const wantCaptions = useRef(false);
-  const narrationModelPicker = useRef<'opening' | 'away' | null>(null);
   const captionStatus = captions.state.status;
   const { download: downloadCaptionsModel } = captions;
   useEffect(() => {
@@ -750,17 +749,6 @@ export function EditorScreen({
     if (captionStatus === 'needs-download') downloadCaptionsModel();
     setMode('captions');
   }, [captionStatus, downloadCaptionsModel]);
-
-  useEffect(() => {
-    if (!narrationModelPicker.current) return;
-    if (!focused) {
-      narrationModelPicker.current = 'away';
-    } else if (narrationModelPicker.current === 'away') {
-      narrationModelPicker.current = null;
-      setNarrationTranscript(true);
-      if (captions.model && !captions.modelReady) downloadCaptionsModel();
-    }
-  }, [focused, captions.model, captions.modelReady, downloadCaptionsModel]);
 
   const captionsTip = useTip(
     'captions',
@@ -1443,11 +1431,6 @@ export function EditorScreen({
                   onCorrect={(takeId, at) => {
                     setNarrationTranscript(false);
                     voiceover.selectCorrection(takeId, at);
-                  }}
-                  onModel={() => {
-                    narrationModelPicker.current = 'opening';
-                    setNarrationTranscript(false);
-                    onOpenModelSheet();
                   }}
                 />
               )}

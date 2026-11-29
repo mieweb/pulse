@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   I18nManager,
   KeyboardAvoidingView,
@@ -17,6 +17,7 @@ import type { VoiceoverTake } from '@/db/schema';
 import { setVoiceoverCaptionEdit, setVoiceoverPlaybackRate } from '@/db/voiceovers';
 import { replaceWordText } from '@/features/transcription/caption-edits';
 import { voiceoverSpan, voiceoverWords } from '@/features/transcription/compose';
+import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
@@ -32,7 +33,6 @@ type Props = {
   captions: DraftCaptions;
   onClose: () => void;
   onCorrect: (takeId: string, at: number) => void;
-  onModel: () => void;
 };
 
 export function VoiceoverTranscriptSheet({
@@ -42,11 +42,17 @@ export function VoiceoverTranscriptSheet({
   captions,
   onClose,
   onCorrect,
-  onModel,
 }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [openingModels, setOpeningModels] = useState(false);
+  const requestedModel = useRef(false);
+  const { model, modelReady, download } = captions;
+  useEffect(() => {
+    if (openingModels || !requestedModel.current || !model) return;
+    requestedModel.current = false;
+    if (!modelReady) download();
+  }, [openingModels, model, modelReady, download]);
   const [takeId, setTakeId] = useState(
     () => correctionTarget(takes, position)?.id ?? takes.at(-1)?.id,
   );
@@ -116,6 +122,10 @@ export function VoiceoverTranscriptSheet({
     );
   };
   const close = () => {
+    if (openingModels) {
+      setOpeningModels(false);
+      return;
+    }
     if (!busy) {
       if (input !== null) setInput(null);
       else onClose();
@@ -135,203 +145,224 @@ export function VoiceoverTranscriptSheet({
               ? 'Download the selected speech model.'
               : 'Transcribing narration…';
   return (
-    <Modal
-      visible={!openingModels}
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={close}
-      onDismiss={() => {
-        if (openingModels) onModel();
-      }}>
-      <KeyboardAvoidingView
-        behavior="padding"
-        style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top + 8 }]}
-        onAccessibilityEscape={close}>
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
-            {input === null ? 'Narration transcript' : 'Edit word'}
-          </Text>
-          {input === null && (
+    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
+      {openingModels ? (
+        <View
+          style={[
+            styles.root,
+            styles.picker,
+            {
+              backgroundColor: theme.background,
+              paddingTop: insets.top,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
+          ]}
+          onAccessibilityEscape={close}>
+          <View style={styles.body}>
+            <OnDeviceAiSheet onDismiss={close} />
+          </View>
+          <PrimaryButton variant="card" label="Back to transcript" onPress={close} />
+        </View>
+      ) : (
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top + 8 }]}
+          onAccessibilityEscape={close}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+            <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+              {input === null ? 'Narration transcript' : 'Edit word'}
+            </Text>
+            {input === null && (
+              <ScrollView
+                style={styles.body}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.words}>
+                {words.map((w, n) => (
+                  <Pressable
+                    key={w.i}
+                    onPress={() => setIndex(n)}
+                    disabled={input !== null || busy}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: w.i === active?.i }}
+                    style={[
+                      styles.word,
+                      w.i === active?.i && { backgroundColor: theme.backgroundElement },
+                    ]}>
+                    <Text style={{ color: theme.text, fontSize: 18 }}>{w.text}</Text>
+                  </Pressable>
+                ))}
+                {words.length === 0 && <Text style={{ color: theme.text }}>{status}</Text>}
+              </ScrollView>
+            )}
             <ScrollView
-              style={styles.body}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.words}>
-              {words.map((w, n) => (
-                <Pressable
-                  key={w.i}
-                  onPress={() => setIndex(n)}
-                  disabled={input !== null || busy}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: w.i === active?.i }}
+              style={input === null ? styles.actions : styles.body}
+              contentContainerStyle={[styles.footer, input !== null && styles.editBody]}>
+              {!!error && (
+                <Text accessibilityRole="alert" style={{ color: theme.text }}>
+                  {error}
+                </Text>
+              )}
+              {!!captions.downloadError && (
+                <Text accessibilityRole="alert" style={{ color: theme.text }}>
+                  {captions.downloadError}
+                </Text>
+              )}
+              {input !== null ? (
+                <TextInput
+                  accessibilityLabel="Narration word"
+                  autoFocus
+                  value={input}
+                  onChangeText={setInput}
+                  editable={!busy}
+                  onSubmitEditing={saveWord}
                   style={[
-                    styles.word,
-                    w.i === active?.i && { backgroundColor: theme.backgroundElement },
-                  ]}>
-                  <Text style={{ color: theme.text, fontSize: 18 }}>{w.text}</Text>
-                </Pressable>
-              ))}
-              {words.length === 0 && <Text style={{ color: theme.text }}>{status}</Text>}
-            </ScrollView>
-          )}
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            style={input === null ? styles.actions : styles.body}
-            contentContainerStyle={[styles.footer, input !== null && styles.editBody]}>
-            {!!error && (
-              <Text accessibilityRole="alert" style={{ color: theme.text }}>
-                {error}
-              </Text>
-            )}
-            {!!captions.downloadError && (
-              <Text accessibilityRole="alert" style={{ color: theme.text }}>
-                {captions.downloadError}
-              </Text>
-            )}
-            {input !== null ? (
-              <TextInput
-                accessibilityLabel="Narration word"
-                autoFocus
-                value={input}
-                onChangeText={setInput}
-                editable={!busy}
-                onSubmitEditing={saveWord}
-                style={[
-                  styles.input,
-                  { backgroundColor: theme.backgroundElement, color: theme.text },
-                ]}
-              />
-            ) : (
-              <>
-                {take && takes.length > 1 && (
-                  <View style={styles.row}>
-                    <CommandButton
-                      icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
-                      label="Previous take"
-                      disabled={ordinal <= 0 || busy}
-                      onPress={() => changeTake(ordinal - 1)}
-                    />
-                    <Text style={{ color: theme.text }}>
-                      Take {ordinal + 1}/{takes.length}
-                    </Text>
-                    <CommandButton
-                      icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
-                      label="Next take"
-                      disabled={ordinal >= takes.length - 1 || busy}
-                      onPress={() => changeTake(ordinal + 1)}
-                    />
-                  </View>
-                )}
-                {active && (
-                  <>
+                    styles.input,
+                    { backgroundColor: theme.backgroundElement, color: theme.text },
+                  ]}
+                />
+              ) : (
+                <>
+                  {take && takes.length > 1 && (
                     <View style={styles.row}>
                       <CommandButton
                         icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
-                        label="Previous word"
-                        disabled={index <= 0 || busy}
-                        onPress={() => setIndex(index - 1)}
+                        label="Previous take"
+                        disabled={ordinal <= 0 || busy}
+                        onPress={() => changeTake(ordinal - 1)}
                       />
-                      <Text numberOfLines={2} style={[styles.selection, { color: theme.text }]}>
-                        {active.text} · {formatTime(active.at)}
+                      <Text style={{ color: theme.text }}>
+                        Take {ordinal + 1}/{takes.length}
                       </Text>
                       <CommandButton
                         icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
-                        label="Next word"
-                        disabled={index >= words.length - 1 || busy}
-                        onPress={() => setIndex(index + 1)}
+                        label="Next take"
+                        disabled={ordinal >= takes.length - 1 || busy}
+                        onPress={() => changeTake(ordinal + 1)}
                       />
                     </View>
-                    <View style={styles.row}>
-                      <PrimaryButton
-                        variant="card"
-                        label="Edit word"
-                        disabled={busy}
-                        onPress={() => {
-                          if (!take || !own) return;
-                          editSnapshot.current = {
-                            take,
-                            wordIndex: active.i,
-                            words: own.words,
-                            modelId: captions.model?.id,
-                          };
-                          setInput(active.text);
-                        }}
-                      />
-                      <PrimaryButton
-                        variant="card"
-                        label="Retake from word"
-                        disabled={busy}
-                        onPress={() => {
-                          if (take) onCorrect(take.id, active.at);
-                        }}
-                      />
-                    </View>
-                  </>
-                )}
-                {take && !own && !captions.model && (
-                  <PrimaryButton
-                    variant="card"
-                    label="Choose speech model"
-                    onPress={() => setOpeningModels(true)}
-                  />
-                )}
-                {take &&
-                  !own &&
-                  captions.model &&
-                  !captions.modelReady &&
-                  captions.downloadProgress === null && (
+                  )}
+                  {active && (
+                    <>
+                      <View style={styles.row}>
+                        <CommandButton
+                          icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
+                          label="Previous word"
+                          disabled={index <= 0 || busy}
+                          onPress={() => setIndex(index - 1)}
+                        />
+                        <Text numberOfLines={2} style={[styles.selection, { color: theme.text }]}>
+                          {active.text} · {formatTime(active.at)}
+                        </Text>
+                        <CommandButton
+                          icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+                          label="Next word"
+                          disabled={index >= words.length - 1 || busy}
+                          onPress={() => setIndex(index + 1)}
+                        />
+                      </View>
+                      <View style={styles.row}>
+                        <PrimaryButton
+                          variant="card"
+                          label="Edit word"
+                          disabled={busy}
+                          onPress={() => {
+                            if (!take || !own) return;
+                            editSnapshot.current = {
+                              take,
+                              wordIndex: active.i,
+                              words: own.words,
+                              modelId: captions.model?.id,
+                            };
+                            setInput(active.text);
+                          }}
+                        />
+                        <PrimaryButton
+                          variant="card"
+                          label="Retake from word"
+                          disabled={busy}
+                          onPress={() => {
+                            if (take) onCorrect(take.id, active.at);
+                          }}
+                        />
+                      </View>
+                    </>
+                  )}
+                  {take && !own && !captions.model && (
                     <PrimaryButton
                       variant="card"
-                      label="Download speech model"
-                      onPress={captions.download}
+                      label="Choose speech model"
+                      onPress={() => {
+                        requestedModel.current = true;
+                        setOpeningModels(true);
+                      }}
                     />
                   )}
-                {own?.failed && (
-                  <PrimaryButton
-                    variant="card"
-                    label="Retry transcription"
-                    onPress={captions.retry}
-                  />
-                )}
-                {take?.captionEdit && (
-                  <PrimaryButton
-                    variant="card"
-                    label="Restore original words"
-                    disabled={busy}
-                    onPress={() =>
-                      void change(() =>
-                        setVoiceoverCaptionEdit(take.draftId, take.id, null, take.captionEdit),
-                      )
-                    }
-                  />
-                )}
-                {take && take.playbackRate > 1 && (
-                  <PrimaryButton
-                    variant="card"
-                    label={`Restore original speed (${take.playbackRate.toFixed(2)}×)`}
-                    disabled={busy}
-                    onPress={() =>
-                      void change(() => setVoiceoverPlaybackRate(take.draftId, take.id, 1))
-                    }
-                  />
-                )}
-              </>
+                  {take &&
+                    !own &&
+                    captions.model &&
+                    !captions.modelReady &&
+                    captions.downloadProgress === null && (
+                      <PrimaryButton
+                        variant="card"
+                        label="Download speech model"
+                        onPress={captions.download}
+                      />
+                    )}
+                  {own?.failed && (
+                    <PrimaryButton
+                      variant="card"
+                      label="Retry transcription"
+                      onPress={captions.retry}
+                    />
+                  )}
+                  {take?.captionEdit && (
+                    <PrimaryButton
+                      variant="card"
+                      label="Restore original words"
+                      disabled={busy}
+                      onPress={() =>
+                        void change(() =>
+                          setVoiceoverCaptionEdit(take.draftId, take.id, null, take.captionEdit),
+                        )
+                      }
+                    />
+                  )}
+                  {take && take.playbackRate > 1 && (
+                    <PrimaryButton
+                      variant="card"
+                      label={`Restore original speed (${take.playbackRate.toFixed(2)}×)`}
+                      disabled={busy}
+                      onPress={() =>
+                        void change(() => setVoiceoverPlaybackRate(take.draftId, take.id, 1))
+                      }
+                    />
+                  )}
+                </>
+              )}
+            </ScrollView>
+            {input === null ? (
+              <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
+            ) : (
+              <View style={styles.row}>
+                <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
+                <PrimaryButton
+                  variant="card"
+                  label="Save word"
+                  disabled={busy}
+                  onPress={saveWord}
+                />
+              </View>
             )}
-          </ScrollView>
-          {input === null ? (
-            <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
-          ) : (
-            <View style={styles.row}>
-              <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
-              <PrimaryButton variant="card" label="Save word" disabled={busy} onPress={saveWord} />
-            </View>
-          )}
-        </View>
-      </KeyboardAvoidingView>
+          </View>
+        </KeyboardAvoidingView>
+      )}
     </Modal>
   );
 }
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  picker: { paddingHorizontal: 12 },
   sheet: { flex: 1, paddingHorizontal: 16 },
   actions: { maxHeight: '51%', flexGrow: 0 },
   editBody: { flexGrow: 1, justifyContent: 'flex-end' },
