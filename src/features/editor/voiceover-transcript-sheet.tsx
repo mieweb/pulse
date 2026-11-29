@@ -61,12 +61,7 @@ export function VoiceoverTranscriptSheet({
     requestedModel.current = false;
     if (!modelReady) download();
   }, [openingModels, model, modelReady, download]);
-  const [takeId, setTakeId] = useState(
-    () =>
-      takes.find((t) => t.id === preferredTakeId)?.id ??
-      takeAtPlayhead(takes, position)?.id ??
-      takes.at(-1)?.id,
-  );
+  const [takeId, setTakeId] = useState(preferredTakeId);
   const [index, setIndex] = useState(0);
   const editSnapshot = useRef<{
     take: VoiceoverTake;
@@ -75,10 +70,23 @@ export function VoiceoverTranscriptSheet({
     modelId?: string;
   } | null>(null);
   const [input, setInput] = useState<{ kind: 'word' | 'name'; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const ordinal = takes.findIndex((t) => t.id === takeId);
-  const take = takes[ordinal];
+  const [save, setSave] = useState<{ busy: boolean; error: string } | null>(null);
+  const busy = save?.busy ?? false;
+  const error = save?.error;
+  const take =
+    takes.find((t) => t.id === takeId) ??
+    takes.find((t) => t.id === preferredTakeId) ??
+    takeAtPlayhead(takes, position) ??
+    takes.at(-1);
+  const ordinal = take ? takes.indexOf(take) : -1;
+  // Undo or the live query can remove the selected take while the sheet is already open.
+  // Discard its form before the replacement take can receive a keyboard or button event.
+  if (take?.id !== takeId) {
+    setTakeId(take?.id);
+    setIndex(0);
+    setInput(null);
+    setSave(null);
+  }
   const takeName = take ? voiceoverTakeName(take) : '';
   const own = take && voiceoverWords(take, captions.model?.id ?? null);
   const words =
@@ -104,20 +112,20 @@ export function VoiceoverTranscriptSheet({
   const changeTake = (i: number) => {
     setTakeId(takes[i]?.id);
     setIndex(0);
-    setError('');
+    setSave(null);
   };
   const change = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
+    if (busy || !take) return;
+    const pending = { busy: true, error: '' };
+    setSave(pending);
     try {
-      if (!take) return;
       await trackAtomicDraftWrite(take.draftId, action);
-      setInput(null);
-      setError('');
+      // A save for a removed take can finish while the person edits the replacement take.
+      setInput((current) => (current === input ? null : current));
+      setSave((current) => (current === pending ? null : current));
     } catch (cause) {
-      setError(userMessage(cause, 'Please try again.', 'edit narration'));
-    } finally {
-      setBusy(false);
+      const error = userMessage(cause, 'Please try again.', 'edit narration');
+      setSave((current) => (current === pending ? { busy: false, error } : current));
     }
   };
   const saveInput = () => {
@@ -140,7 +148,7 @@ export function VoiceoverTranscriptSheet({
       take.transcriptWords !== before.take.transcriptWords
     ) {
       setInput(null);
-      setError('This transcript changed. Select the word again.');
+      setSave({ busy: false, error: 'This transcript changed. Select the word again.' });
       return;
     }
     const edit = {
@@ -286,7 +294,7 @@ export function VoiceoverTranscriptSheet({
                         style={styles.takeName}
                         disabled={busy}
                         onPress={() => {
-                          setError('');
+                          setSave(null);
                           setInput({ kind: 'name', text: takeName });
                         }}
                       />

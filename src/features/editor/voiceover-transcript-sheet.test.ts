@@ -18,7 +18,11 @@ function mockState<T>(initial: T | (() => T)) {
     mockSlots[slot] = typeof initial === 'function' ? (initial as () => T)() : initial;
   return [
     mockSlots[slot] as T,
-    (next: T) => {
+    (update: T | ((previous: T) => T)) => {
+      const next =
+        typeof update === 'function'
+          ? (update as (previous: T) => T)(mockSlots[slot] as T)
+          : update;
       mockChanged = mockChanged || mockSlots[slot] !== next;
       mockSlots[slot] = next;
     },
@@ -74,6 +78,7 @@ function sheet(
   preferredTakeId?: string,
   name: string | null = null,
   parts?: VoiceoverPart[],
+  takeIds?: readonly string[],
 ) {
   const take: VoiceoverTake & { parts?: VoiceoverPart[] } = {
     id: 'take',
@@ -105,6 +110,7 @@ function sheet(
   const buttons = new Map<string, ButtonProps>();
   function visit(node: ReactNode) {
     if (!isValidElement<ButtonProps>(node)) return;
+    if (typeof node.props.children === 'string') buttons.set(node.props.children, node.props);
     if (node.props.label) buttons.set(node.props.label, node.props);
     if (node.props.accessibilityLabel) buttons.set(node.props.accessibilityLabel, node.props);
     if (node.props.accessibilityRole === 'alert') buttons.set('alert', node.props);
@@ -116,9 +122,9 @@ function sheet(
     buttons.clear();
     visit(
       VoiceoverTranscriptSheet({
-        takes: preferredTakeId
-          ? [take, { ...take, id: 'overlap', sequence: 7, name: null }]
-          : [take],
+        takes: (takeIds ?? (preferredTakeId ? ['take', 'overlap'] : ['take'])).map((id) =>
+          id === take.id ? take : { ...take, id, sequence: 7, name: null },
+        ),
         preferredTakeId,
         position: 0,
         totalMs: 3000,
@@ -238,3 +244,72 @@ it('keeps the entered name and preserves unrelated Undo history when a rename is
     warn.mockRestore();
   }
 });
+
+const liveSheet = (ids: string[], preferred = 'overlap') =>
+  sheet(['first', 'second'], preferred, null, undefined, ids);
+
+it('keeps a valid selection and moves to a surviving take when Undo removes the selected take', () => {
+  liveSheet(['take', 'overlap'])('Next word').onPress!();
+  liveSheet(['take', 'overlap'], 'take')('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('overlap', 1000);
+  const remaining = liveSheet(['take']);
+  expect(remaining('Rename Take 4')).toBeDefined();
+  remaining('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('take', 0);
+  expect(remaining('Previous word').disabled).toBe(true);
+  // Restoring the removed take does not steal a still valid selection.
+  expect(liveSheet(['take', 'overlap'])('Rename Take 4')).toBeDefined();
+});
+
+it.each(['word', 'name'] as const)('dismisses the removed take’s unsaved %s input', (kind) => {
+  const form = liveSheet(['take', 'overlap']);
+  form(kind === 'word' ? 'Edit word' : 'Rename Take 7').onPress!();
+  const input = kind === 'word' ? 'Narration word' : 'Take name';
+  liveSheet(['take', 'overlap'])(input).onChangeText!('belongs to the removed take');
+  const survivor = liveSheet(['take']);
+  expect(survivor(input)).toBeUndefined();
+  expect(survivor('Done').disabled).toBe(false);
+  survivor('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('take', 0);
+  expect(mockRename).not.toHaveBeenCalled();
+});
+
+it('shows the empty state when all takes disappear and selects a newly available take', () => {
+  liveSheet(['take', 'overlap'])('Rename Take 7').onPress!();
+  const empty = liveSheet([]);
+  expect(empty('Record a take to see its transcript.')).toBeDefined();
+  expect(empty('Take name')).toBeUndefined();
+  expect(empty('Done').disabled).toBe(false);
+  const restored = liveSheet(['take']);
+  restored('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('take', 0);
+});
+
+it.each(['success', 'failure'] as const)(
+  'ignores late %s from a save for a removed take',
+  async (outcome) => {
+    let finish!: () => void;
+    mockRename.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = () => (outcome === 'success' ? resolve() : reject(new Error('Removed take')));
+        }),
+    );
+    const both = () => liveSheet(['take', 'overlap']);
+    both()('Rename Take 7').onPress!();
+    both()('Take name').onChangeText!('old name');
+    both()('Save name').onPress!();
+    await Promise.resolve();
+    const survivor = () => liveSheet(['take']);
+    expect(survivor()('Rename Take 4').disabled).toBe(false);
+    survivor()('Rename Take 4').onPress!();
+    survivor()('Take name').onChangeText!('new name');
+    finish();
+    await finishSave();
+    const editing = survivor();
+    expect(editing('Take name').value).toBe('new name');
+    expect(editing('alert')).toBeUndefined();
+    expect(mockRename).toHaveBeenCalledTimes(1);
+    expect(mockRename).toHaveBeenCalledWith('draft', 'overlap', 'old name');
+  },
+);
