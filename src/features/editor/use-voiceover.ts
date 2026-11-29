@@ -336,7 +336,7 @@ export function useVoiceover(
       ctl.onTime(ms, playing);
       if (enabled && !busy && !undoing.current && !ctl.dragging) {
         if (playing) {
-          const takeId = correctionTarget(takes, ms)?.id;
+          const takeId = takeAtPlayhead(takes, ms)?.id;
           // The native playhead reports continuously; update the highlight only at a take change.
           setSelection((previous) => {
             if (!takeId) return undefined;

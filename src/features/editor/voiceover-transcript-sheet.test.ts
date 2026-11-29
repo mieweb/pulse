@@ -3,6 +3,7 @@ import { Children, isValidElement, type ReactNode } from 'react';
 
 import type { VoiceoverTake } from '@/db/schema';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
+import { draftWriteFailureVersion, flushDraftWrites, hasPendingDraftWrites } from './draft-writes';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
 
 // The project tests without a native renderer. Drive the sheet's buttons across live take
@@ -48,34 +49,49 @@ jest.mock('@/features/transcription/on-device-ai-sheet', () => ({
   OnDeviceAiSheet: 'OnDeviceAiSheet',
 }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
-jest.mock('@/db/voiceovers', () => ({}));
-jest.mock('./draft-writes', () => ({}));
+const mockRename = jest.fn<(draftId: string, takeId: string, name: string) => Promise<void>>();
+jest.mock('@/db/voiceovers', () => ({
+  renameVoiceoverTake: (draftId: string, takeId: string, name: string) =>
+    mockRename(draftId, takeId, name),
+}));
+jest.mock('@/db/drafts', () => ({}));
 jest.mock('@/db/captions', () => ({}));
 
 const correct = jest.fn<(takeId: string, at: number) => void>();
 type ButtonProps = {
   label?: string;
+  accessibilityLabel?: string;
+  accessibilityRole?: string;
+  value?: string;
+  onChangeText?: (text: string) => void;
   onPress?: () => void;
   disabled?: boolean;
   children?: ReactNode;
 };
-function sheet(words: string[], preferredTakeId?: string) {
+function sheet(words: string[], preferredTakeId?: string, name: string | null = null) {
   const take = {
     id: 'take',
+    draftId: 'draft',
+    sequence: 4,
+    name,
     filename: 'voice.caf',
     startMs: 0,
     trimStartMs: 0,
     trimEndMs: 3000,
     playbackRate: 1,
-    captionEdit: JSON.stringify({
-      file: 'voice.caf',
-      words: words.map((text, i) => ({ text, t0: i * 100, t1: i * 100 + 50 })),
-    }),
+    captionEdit: words.length
+      ? JSON.stringify({
+          file: 'voice.caf',
+          words: words.map((text, i) => ({ text, t0: i * 100, t1: i * 100 + 50 })),
+        })
+      : null,
   } as VoiceoverTake;
   const buttons = new Map<string, ButtonProps>();
   function visit(node: ReactNode) {
     if (!isValidElement<ButtonProps>(node)) return;
     if (node.props.label) buttons.set(node.props.label, node.props);
+    if (node.props.accessibilityLabel) buttons.set(node.props.accessibilityLabel, node.props);
+    if (node.props.accessibilityRole === 'alert') buttons.set('alert', node.props);
     Children.forEach(node.props.children, visit);
   }
   do {
@@ -84,7 +100,9 @@ function sheet(words: string[], preferredTakeId?: string) {
     buttons.clear();
     visit(
       VoiceoverTranscriptSheet({
-        takes: preferredTakeId ? [take, { ...take, id: 'overlap' }] : [take],
+        takes: preferredTakeId
+          ? [take, { ...take, id: 'overlap', sequence: 7, name: null }]
+          : [take],
         preferredTakeId,
         position: 0,
         totalMs: 3000,
@@ -96,9 +114,15 @@ function sheet(words: string[], preferredTakeId?: string) {
   } while (mockChanged);
   return (name: string) => buttons.get(name)!;
 }
+async function finishSave() {
+  await flushDraftWrites();
+  // The sheet handles the result after the barrier releases its pending write.
+  await new Promise<void>((done) => setImmediate(done));
+}
 beforeEach(() => {
   mockSlots = [];
   correct.mockClear();
+  mockRename.mockReset().mockResolvedValue(undefined);
 });
 
 it('moves Previous from the displayed word after deleting the selected final word', () => {
@@ -129,4 +153,58 @@ it('opens the explicitly selected narration take when a second take overlaps the
   expect(button('Previous take').disabled).toBe(true);
   button('Retake from word').onPress!();
   expect(correct).toHaveBeenCalledWith('take', 0);
+});
+
+it('uses saved take numbers across gaps in the selector', () => {
+  const first = sheet([], 'take');
+  expect(first('Rename Take 4').label).toBe('Take 4');
+  first('Next take').onPress!();
+  expect(sheet([], 'take')('Rename Take 7').label).toBe('Take 7');
+});
+
+it('allows renaming a single take before choosing a speech model and clearing its name', async () => {
+  const first = sheet([]);
+  expect(first('Choose speech model')).toBeDefined();
+  first('Rename Take 4').onPress!();
+  let field = sheet([])('Take name');
+  expect(field.value).toBe('Take 4');
+  field.onChangeText!('Résumé 🎤');
+  sheet([])('Save name').onPress!();
+  await finishSave();
+  expect(mockRename).toHaveBeenCalledWith('draft', 'take', 'Résumé 🎤');
+
+  const renamed = () => sheet([], undefined, 'Résumé 🎤');
+  expect(renamed()('Rename Résumé 🎤').label).toBe('Résumé 🎤');
+  renamed()('Rename Résumé 🎤').onPress!();
+  field = renamed()('Take name');
+  expect(field.value).toBe('Résumé 🎤');
+  field.onChangeText!('');
+  renamed()('Save name').onPress!();
+  await finishSave();
+  expect(mockRename).toHaveBeenLastCalledWith('draft', 'take', '');
+  expect(sheet([])('Rename Take 4').label).toBe('Take 4');
+});
+
+it('keeps the entered name and preserves unrelated Undo history when a rename is rejected', async () => {
+  const failures = draftWriteFailureVersion('draft');
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    mockRename.mockRejectedValueOnce(new Error('The draft is uploading.'));
+    sheet([])('Rename Take 4').onPress!();
+    sheet([])('Take name').onChangeText!('Narration intro');
+    sheet([])('Save name').onPress!();
+    expect(hasPendingDraftWrites('draft')).toBe(true);
+    await finishSave();
+    const form = sheet([]);
+    expect(form('alert').children).toBe('The draft is uploading.');
+    expect(form('Take name').value).toBe('Narration intro');
+    expect(form('Save name').disabled).toBe(false);
+    expect(draftWriteFailureVersion('draft')).toBe(failures);
+    expect(hasPendingDraftWrites('draft')).toBe(false);
+    form('Save name').onPress!();
+    await finishSave();
+    expect(mockRename).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+  }
 });

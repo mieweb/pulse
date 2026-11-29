@@ -183,6 +183,13 @@
       "when": 1795917721030,
       "tag": "0025_voiceover_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795927691592,
+      "tag": "0026_voiceover_take_names",
+      "breakpoints": true
     }
   ]
 }

@@ -50,6 +50,7 @@ import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
+import { voiceoverTakeName } from './voiceover-take-name';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
@@ -836,11 +837,10 @@ export function TimelineStrip(props: Props) {
             <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
           ))}
           {props.showVoiceovers &&
-            (props.voiceovers ?? []).map((take, i) => (
+            (props.voiceovers ?? []).map((take) => (
               <VoiceoverBlock
                 key={take.id}
                 take={take}
-                index={i}
                 zoom={zoomNow}
                 selected={take.id === props.selectedVoiceoverId}
                 disabled={props.voiceoversDisabled}
@@ -898,14 +898,12 @@ export function TimelineStrip(props: Props) {
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
   take,
-  index,
   zoom,
   selected,
   disabled,
   onOpen,
 }: {
   take: VoiceoverTake;
-  index: number;
   zoom: SharedValue<number>;
   selected: boolean;
   disabled?: boolean;
@@ -915,21 +913,20 @@ function VoiceoverBlock({
     left: take.startMs * zoom.get(),
     width: voiceoverWidth(takeDuration(take), zoom.get()),
   }));
+  const name = voiceoverTakeName(take);
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={
-        onOpen ? `Edit voiceover take ${index + 1}` : `Voiceover take ${index + 1}`
-      }
+      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
       accessibilityHint={onOpen ? 'Opens Voiceover controls at the start of this take.' : undefined}
       accessibilityState={{ disabled: !!disabled, selected }}
       onAccessibilityTap={onOpen && !disabled ? () => onOpen(take.startMs, take.id) : undefined}
       testID={`voiceover.take.${take.id}`}
       style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
       <Text numberOfLines={1} style={styles.voiceoverLabel}>
-        Take {index + 1}
+        {name}
         {take.playbackRate > 1 ? ` · ${take.playbackRate.toFixed(2)}×` : ''}
       </Text>
     </Animated.View>

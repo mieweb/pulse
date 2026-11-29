@@ -26,14 +26,15 @@ export function correctionTarget(
   return undefined;
 }
 
-/** Scrubbing to a shared join selects the take starting there. A lone trailing edge still
- * selects its take for Undo; recording keeps correctionTarget’s half-open semantics. */
+/** Select the audible bar under the playhead. At a shared join the starting bar wins;
+ * a lone trailing edge still selects its take for Undo. */
 export function takeAtPlayhead(takes: readonly VoiceoverTake[], at: number) {
-  const active = correctionTarget(takes, at);
-  if (active) return active;
+  let ending: VoiceoverTake | undefined;
   for (let i = takes.length - 1; i >= 0; i--) {
     const take = takes[i];
-    if (take.startMs + takeDuration(take) === at) return take;
+    const end = take.startMs + takeDuration(take);
+    if (take.startMs <= at && at < end) return take;
+    if (!ending && end === at) ending = take;
   }
-  return undefined;
+  return ending;
 }

@@ -146,9 +146,11 @@ export const voiceoverTakes = sqliteTable(
     draftId: text('draft_id')
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
+    // A null name displays the take's stable draft-local sequence number.
+    name: text('name'),
     filename: text('filename').notNull(),
     startMs: real('start_ms').notNull(),
-    // Original playhead position for Undo; older takes retain only their audio start.
+    // Original record press used to replay correction cuts. Older takes retain only their audio start.
     recordStartMs: real('record_start_ms'),
     durationMs: real('duration_ms').notNull(),
     trimStartMs: real('trim_start_ms').notNull(),
@@ -162,7 +164,7 @@ export const voiceoverTakes = sqliteTable(
     // transfer; the retained row and immutable source preserve all words for compound Undo.
     replacedSequence: integer('replaced_sequence'),
     replacedTrimEndMs: real('replaced_trim_end_ms'),
-    // Addition order, rather than timeline order: Undo removes the most recently recorded take.
+    // Stable addition order within the draft, independent of timeline edits and custom names.
     sequence: integer('sequence').notNull(),
     createdAt: integer('created_at').notNull().default(now),
   },

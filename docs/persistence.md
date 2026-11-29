@@ -265,6 +265,10 @@ by B and B by C, undoing B restores A up to C’s correction point, provided A r
 C keeps its own audio, words and timeline position. Redo restores B and the original correction
 links and trims. These changes commit together.
 
+Migration `0026` adds a nullable take name. Existing recordings use their stored recording
+sequence for the default label. Saving a name only updates the label. It travels with
+the recording through whole-take Undo and Redo, full-draft copies, and project transfer.
+
 ## Launch and recovery
 
 `openLibrary` (`src/db/snapshots.ts`) runs as `src/db/client.ts` loads, before migrations. Nothing

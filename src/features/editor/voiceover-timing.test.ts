@@ -55,3 +55,18 @@ it('selects the next take at an unselected join and the last sole endpoint', () 
   expect(correctionTarget([first, next], 1000, 'first')?.id).toBe('next');
   expect(correctionTarget([first, next], 2000, 'next')).toBeUndefined();
 });
+
+it('uses the painted bar for playhead selection when a later take was pressed before audio began', () => {
+  const under = {
+    id: 'under',
+    startMs: 100,
+    trimStartMs: 0,
+    trimEndMs: 500,
+    playbackRate: 1,
+  } as VoiceoverTake;
+  const top = { ...under, id: 'top', recordStartMs: 180, startMs: 205 };
+  expect(takeAtPlayhead([under, top], 180)?.id).toBe('under');
+  expect(takeAtPlayhead([under, top], 205)?.id).toBe('top');
+  expect(takeAtPlayhead([top], 180)).toBeUndefined();
+  expect(correctionTarget([under, top], 180)?.id).toBe('top');
+});

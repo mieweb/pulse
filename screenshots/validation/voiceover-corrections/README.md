@@ -33,3 +33,21 @@ At maximum Dynamic Type, take 3 started exactly where take 2 ended. Redo selecte
 | Build 3454 after Redo                                                                                  | Build 3455 after Undo                                                                                                 | Build 3455 after Redo                                                                                                       |
 | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | ![The previous build restored the latest take and parked at its 7.0-second start](playhead-before.png) | ![Original take outlined at the 2.8-second recording position after undoing the correction](playhead-undo-target.png) | ![Restored take 2 outlined with the playhead at its 4.6-second end and take 3 still on the timeline](playhead-redo-end.png) |
+
+## Take names and Undo to the visible start
+
+On the iPhone SE simulator, build 3455 returned to the 2.8-second recording press when we removed Take 2 and relabeled the surviving Take 3 as Take 2. With the same three takes, build 3456 returned to the start of Take 2’s timeline bar at 3.0 seconds. Take 3 kept its original number in both the timeline and Transcript.
+
+In **Transcript**, tapping the pencil beside **Take 2** opened a field containing its current name. We saved **Pickup**, then undid and redid the recording. The restored bar showed **Pickup** and stayed selected at its 4.6-second end. The name also appeared after quitting and reopening the app. Clearing the field and saving restored **Take 2**. [Named take in Transcript](names-transcript.png)
+
+| Build 3455 after Undo                                                               | Build 3456 after Undo                                                                    |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| ![Playhead at 2.8 seconds and the later take labeled Take 2](names-before-undo.png) | ![Playhead at 3.0 seconds and the later take still labeled Take 3](names-after-undo.png) |
+
+| Rename in Transcript                                                                                | Named take after Redo                                                                         |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| ![Rename take with Take 2 filled in, and Save name and Cancel above the keyboard](names-rename.png) | ![Pickup outlined at its fitted end of 4.6 seconds, followed by Take 3](names-after-redo.png) |
+
+At maximum Dynamic Type, the name field, **Cancel** and **Save name** all fit above the onscreen keyboard. The help text was partly offscreen with the field focused. Returning to the take picker after editing required scrolling up within Transcript. [Maximum text size](names-large-text.png)
+
+The default-size test updated an existing build 3455 simulator library in place. After reopening the draft, the selected Parakeet model, its model file and the voice activity model file all matched their pre-update state. Physical thumb reach and spoken screen-reader announcements remain unverified. [Simulator measurements](take-names-simulator-report.json)

@@ -73,6 +73,7 @@ import {
   clearVoiceoverTranscriptFailures,
   setVoiceoverCaptionEdit,
   setVoiceoverPlaybackRate,
+  renameVoiceoverTake,
   addVoiceoverTake,
   setAudioTrackMuted,
   undoVoiceoverTake,
@@ -169,7 +170,7 @@ describe('voiceover take storage', () => {
     }
   });
 
-  it('restores each removed take’s exact recording position across gaps and backward seeks', async () => {
+  it('seeks to each removed take’s audio start across gaps and backward seeks', async () => {
     const draft = await draftWithVideo();
     const before = videoRows(draft);
     const saved = [];
@@ -178,13 +179,30 @@ describe('voiceover take storage', () => {
     }
     for (const cursor of [2000.25, 15000.75, 5800.5, 5000.125, 0]) {
       const removed = saved.pop()!;
-      expect(await undoVoiceoverTake(draft)).toEqual({ removed, playheadMs: cursor });
+      expect(removed.recordStartMs).toBe(cursor);
+      expect(await undoVoiceoverTake(draft)).toEqual({ removed, playheadMs: removed.startMs });
       expect(exists(removed.filename)).toBe(false);
       expect((await getVoiceover(draft)).takes).toEqual(saved);
       expect(videoRows(draft)).toEqual(before);
     }
     expect(await undoVoiceoverTake(draft)).toBeNull();
     expect((await take(draft, 5000)).sequence).toBe(1);
+  });
+
+  it('saves a trimmed take name, resets it when blank and leaves other drafts and sequence numbers alone', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 100);
+    const second = await take(draft, 200);
+    const other = await draftWithVideo();
+    const name = '🎙️ Intro – 你好';
+    expect(second.name).toBeNull();
+    await renameVoiceoverTake(draft, second.id, '  ' + name + '  ');
+    await expect(renameVoiceoverTake(other, second.id, 'wrong draft')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect((await getVoiceover(draft)).takes).toEqual([first, { ...second, name }]);
+    await renameVoiceoverTake(draft, second.id, '  ');
+    expect((await getVoiceover(draft)).takes).toEqual([first, second]);
   });
 
   it('replaces just the selected sped-up tail and restores its trim and words on one Undo', async () => {
@@ -226,7 +244,7 @@ describe('voiceover take storage', () => {
       transcriptWords: JSON.stringify(words),
     });
     expect(JSON.parse(copied[0].captionEdit!)).toEqual({ file: copied[0].filename, words });
-    expect(await undoVoiceoverTake(draft)).toEqual({ removed: replacement, playheadMs: 600 });
+    expect(await undoVoiceoverTake(draft)).toEqual({ removed: replacement, playheadMs: 600.25 });
     expect((await getVoiceover(draft)).takes).toEqual([before, later]);
     expect(videoRows(draft)).toEqual(picture);
   });
@@ -450,6 +468,7 @@ describe('voiceover take storage', () => {
   it('duplicates independent narration files, trims and mute choices; deleting the source keeps the copy', async () => {
     const draft = await draftWithVideo();
     const first = await take(draft, 8000, 7999.75);
+    await renameVoiceoverTake(draft, first.id, 'Final mix');
     await setAudioTrackMuted(draft, 'source', true);
     const copy = await duplicateDraft(draft);
     const state = await getVoiceover(copy);
@@ -460,6 +479,7 @@ describe('voiceover take storage', () => {
         draftId: copy,
         startMs: 8000,
         recordStartMs: 7999.75,
+        name: 'Final mix',
         trimStartMs: 100,
         trimEndMs: 900,
         sequence: 1,
@@ -471,13 +491,14 @@ describe('voiceover take storage', () => {
     await deleteDraft(draft);
     expect((await getVoiceover(draft)).takes).toEqual([]);
     expect(exists(state.takes[0].filename)).toBe(true);
-    expect(await undoVoiceoverTake(copy)).toMatchObject({ playheadMs: 7999.75 });
+    expect(await undoVoiceoverTake(copy)).toMatchObject({ playheadMs: 8000 });
     expect(exists(state.takes[0].filename)).toBe(false);
   });
 
   it('carries narration through project export and copy import with fresh ids and media paths', async () => {
     const draft = await draftWithVideo();
     const first = await take(draft, 12000, 11999.75);
+    await renameVoiceoverTake(draft, first.id, 'Outro');
     await setAudioTrackMuted(draft, 'voiceover', true);
     const document = checkProject(
       buildProject(expoDb, {
@@ -487,7 +508,7 @@ describe('voiceover take storage', () => {
           exists(relative) ? readFileSync(join(env.docDir, relative)).length : null,
       }),
     );
-    expect(document.tables.voiceover_takes).toEqual([first]);
+    expect(document.tables.voiceover_takes).toEqual([{ ...first, name: 'Outro' }]);
     expect([...referencedMediaPaths(expoDb, [draft])]).toContain(first.filename);
     let next = 0;
     const plan = planCopy(document, () => `import-${++next}`);
@@ -496,6 +517,7 @@ describe('voiceover take storage', () => {
       draftId: plan.draftIds[0],
       startMs: 12000,
       recordStartMs: 11999.75,
+      name: 'Outro',
       trimStartMs: 100,
       trimEndMs: 900,
     });
@@ -512,7 +534,7 @@ describe('voiceover take storage', () => {
       voiceoverMuted: true,
     });
     expect(read(copied.filename as string)).toBe(read(first.filename));
-    expect(await undoVoiceoverTake(plan.draftIds[0])).toMatchObject({ playheadMs: 11999.75 });
+    expect(await undoVoiceoverTake(plan.draftIds[0])).toMatchObject({ playheadMs: 12000 });
     expect(() =>
       checkProject({
         ...document,
@@ -521,9 +543,11 @@ describe('voiceover take storage', () => {
     ).toThrow('damaged');
   });
 
-  it('restores the original recording position from a whole-library backup', async () => {
+  it('restores take names and timing from a whole-library backup', async () => {
     const draft = await draftWithVideo();
     const first = await take(draft, 6000.25, 6000.125);
+    const name = 'First narration';
+    await renameVoiceoverTake(draft, first.id, name);
     const document = checkProject(
       buildProject(expoDb, {
         now: 1,
@@ -531,10 +555,16 @@ describe('voiceover take storage', () => {
           exists(relative) ? readFileSync(join(env.docDir, relative)).length : null,
       }),
     );
-    conn.runSync('UPDATE voiceover_takes SET record_start_ms = 999 WHERE id = ?', first.id);
+    conn.runSync(
+      'UPDATE voiceover_takes SET name = NULL, record_start_ms = 999 WHERE id = ?',
+      first.id,
+    );
     restoreProject(expoDb, document);
-    expect((await getVoiceover(draft)).takes).toEqual([first]);
-    expect(await undoVoiceoverTake(draft)).toEqual({ removed: first, playheadMs: 6000.125 });
+    expect((await getVoiceover(draft)).takes).toEqual([{ ...first, name }]);
+    expect(await undoVoiceoverTake(draft)).toEqual({
+      removed: { ...first, name },
+      playheadMs: 6000.25,
+    });
   });
 
   it('imports an older project without recording positions and falls back to its audio start', async () => {
@@ -547,6 +577,7 @@ describe('voiceover take storage', () => {
         exists(relative) ? readFileSync(join(env.docDir, relative)).length : null,
     });
     delete document.tables.voiceover_takes[0].recordStartMs;
+    delete document.tables.voiceover_takes[0].name;
     document.schemaVersion = migrations.journal.entries[23].when;
     const plan = planCopy(checkProject(document), () => 'legacy-copy');
     for (const [to, from] of plan.files) {
@@ -557,7 +588,10 @@ describe('voiceover take storage', () => {
     expect((await getVoiceover(plan.draftIds[0])).takes).toEqual([
       expect.objectContaining({ startMs: first.startMs, recordStartMs: null }),
     ]);
-    expect(await undoVoiceoverTake(plan.draftIds[0])).toMatchObject({ playheadMs: first.startMs });
+    expect(await undoVoiceoverTake(plan.draftIds[0])).toMatchObject({
+      removed: { name: null },
+      playheadMs: first.startMs,
+    });
   });
 });
 
@@ -599,6 +633,7 @@ describe('existing voiceover library upgrade', () => {
         before.map((row) => ({
           ...row,
           record_start_ms: null,
+          name: null,
           playback_rate: 1,
           transcript_model: null,
           transcript_status: null,
@@ -627,6 +662,7 @@ describe('Voiceover take Redo', () => {
     const picture = videoRows(draft);
     const first = await take(draft, 5000.25, 5000);
     const second = await take(draft, 90.5, 90);
+    await renameVoiceoverTake(draft, second.id, 'Pickup');
     const words = [{ text: 'two', t0: 10, t1: 20 }];
     await saveVoiceoverTranscript(second.id, 'base', second.filename, words);
     await setVoiceoverCaptionEdit(
@@ -641,7 +677,7 @@ describe('Voiceover take Redo', () => {
 
     expect((await getVoiceover(draft)).takes).toEqual([]);
     expect(exists(first.filename) && exists(second.filename)).toBe(true);
-    expect(secondUndo.playheadMs).toBe(90);
+    expect(secondUndo.playheadMs).toBe(90.5);
     expect(await firstUndo.redo()).toEqual(before.takes[0]);
     expect(await secondUndo.redo()).toEqual(before.takes[1]);
     expect(await secondUndo.redo()).toBeNull();
@@ -729,6 +765,7 @@ describe('Voiceover take Redo', () => {
     const sibling = await correct(base.id, 180);
     const original = (await getVoiceover(draft)).takes;
     const undoMiddle = (await undoVoiceoverTake(draft, true, middle.id))!;
+    expect(undoMiddle.playheadMs).toBe(200.25);
     // Child now cuts the restored base at its 520ms press, then the later sibling cuts at 180ms.
     // Both new ends use the base's source trim and 1.25x speed.
     expect((await getVoiceover(draft)).takes).toEqual([
@@ -942,8 +979,8 @@ describe('phone persistent-Undo library upgrade', () => {
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
       expect(migrations.journal.entries.at(-1)).toMatchObject({
-        idx: 25,
-        tag: '0025_voiceover_corrections',
+        idx: 26,
+        tag: '0026_voiceover_take_names',
       });
       expect(migrations.journal.entries.at(-1)!.when).toBeGreaterThan(phoneMigration.when);
       expect(

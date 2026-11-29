@@ -174,6 +174,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         id,
         draftId,
         filename: filename!,
+        name: null,
         startMs,
         recordStartMs,
         durationMs,
@@ -199,13 +200,6 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
     if (filename) deleteQuietly(absolutize(filename));
     throw error;
   }
-}
-
-/** Restore the removed take's recording position; legacy takes know only their audio start. */
-export function voiceoverUndoPosition(
-  removed: Pick<VoiceoverTake, 'startMs' | 'recordStartMs'>,
-): number {
-  return removed.recordStartMs ?? removed.startMs;
 }
 
 type UndoneTake = { removed: VoiceoverTake; playheadMs: number };
@@ -271,7 +265,9 @@ function withoutTake(removed: VoiceoverTake, rows: Correction[]): CorrectionChan
     let replacedSequence: number | null = null;
     let replacedTrimEndMs: number | null = null;
     if (parent && restoredEnd != null) {
-      const cut = siblingEnds.get(before.id) ?? sourceCutAt(parent, voiceoverUndoPosition(before));
+      // Rebase at the original press; input latency can put the recording’s audio start later.
+      const cut =
+        siblingEnds.get(before.id) ?? sourceCutAt(parent, before.recordStartMs ?? before.startMs);
       if (cut >= parent.trimStartMs && cut < restoredEnd) {
         replacedSequence = parent.sequence;
         replacedTrimEndMs = restoredEnd;
@@ -381,7 +377,7 @@ export async function undoVoiceoverTake(
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
     if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
     return {
-      undo: { removed, playheadMs: voiceoverUndoPosition(removed) },
+      undo: { removed, playheadMs: removed.startMs },
       remainingIds: remaining.map((row) => row.id),
       changes,
     };
@@ -418,6 +414,30 @@ function checkRate(rate: number) {
   }
 }
 
+/** Update only the selected live recording, preserving its placement and edit history. */
+async function updateActiveTake(
+  draftId: string,
+  takeId: string,
+  values: Pick<VoiceoverTake, 'playbackRate'> | Pick<VoiceoverTake, 'name'>,
+): Promise<void> {
+  await beginDraftMutation(draftId);
+  db.transaction((tx) => {
+    const result = tx
+      .update(voiceoverTakes)
+      .set(values)
+      .where(and(eq(voiceoverTakes.draftId, draftId), eq(voiceoverTakes.id, takeId), activeTake()))
+      .run();
+    if (!result.changes)
+      throw new LibraryError('not_found', 'The narration take is no longer available.');
+    tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+  });
+}
+
+/** A blank name restores the take's default sequence-based label. */
+export function renameVoiceoverTake(draftId: string, takeId: string, name: string): Promise<void> {
+  return updateActiveTake(draftId, takeId, { name: name.trim() || null });
+}
+
 /** Keep the source and source-clock transcript intact when changing playback speed. */
 export async function setVoiceoverPlaybackRate(
   draftId: string,
@@ -425,17 +445,7 @@ export async function setVoiceoverPlaybackRate(
   rate: number,
 ): Promise<void> {
   checkRate(rate);
-  await beginDraftMutation(draftId);
-  db.transaction((tx) => {
-    const result = tx
-      .update(voiceoverTakes)
-      .set({ playbackRate: rate })
-      .where(and(eq(voiceoverTakes.draftId, draftId), eq(voiceoverTakes.id, takeId), activeTake()))
-      .run();
-    if (!result.changes)
-      throw new LibraryError('not_found', 'The narration take is no longer available.');
-    tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
-  });
+  await updateActiveTake(draftId, takeId, { playbackRate: rate });
 }
 
 /** Source-clock words remain valid across trim/fit. Updating an active row never resurrects a removed take. */

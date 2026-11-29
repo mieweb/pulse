@@ -272,6 +272,7 @@ function seedFixture(conn: SQLiteDatabase) {
       id: V1,
       draftId: D,
       filename: VOICEOVER,
+      name: 'Opening narration',
       playbackRate: 1.1,
       transcriptModel: 'base',
       transcriptStatus: 'done',

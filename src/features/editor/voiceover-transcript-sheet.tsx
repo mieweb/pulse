@@ -14,17 +14,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
 import type { VoiceoverTake } from '@/db/schema';
-import { setVoiceoverCaptionEdit, setVoiceoverPlaybackRate } from '@/db/voiceovers';
+import {
+  renameVoiceoverTake,
+  setVoiceoverCaptionEdit,
+  setVoiceoverPlaybackRate,
+} from '@/db/voiceovers';
 import { replaceWordText } from '@/features/transcription/caption-edits';
 import { voiceoverSpan, voiceoverWords } from '@/features/transcription/compose';
 import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
-import { trackDraftWrite } from './draft-writes';
+import { trackAtomicDraftWrite } from './draft-writes';
 import { formatTime } from './timeline-geometry';
 import { CommandButton } from './editor-controls';
-import { correctionTarget } from './voiceover-timing';
+import { takeAtPlayhead } from './voiceover-timing';
+import { voiceoverTakeName } from './voiceover-take-name';
 
 type Props = {
   takes: readonly VoiceoverTake[];
@@ -58,7 +63,7 @@ export function VoiceoverTranscriptSheet({
   const [takeId, setTakeId] = useState(
     () =>
       takes.find((t) => t.id === preferredTakeId)?.id ??
-      correctionTarget(takes, position)?.id ??
+      takeAtPlayhead(takes, position)?.id ??
       takes.at(-1)?.id,
   );
   const [index, setIndex] = useState(0);
@@ -68,11 +73,12 @@ export function VoiceoverTranscriptSheet({
     words: NonNullable<ReturnType<typeof voiceoverWords>>['words'];
     modelId?: string;
   } | null>(null);
-  const [input, setInput] = useState<string | null>(null);
+  const [input, setInput] = useState<{ kind: 'word' | 'name'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const take = takes.find((t) => t.id === takeId);
   const ordinal = takes.findIndex((t) => t.id === takeId);
+  const take = takes[ordinal];
+  const takeName = take ? voiceoverTakeName(take) : '';
   const own = take && voiceoverWords(take, captions.model?.id ?? null);
   const span = take && voiceoverSpan(take, totalMs);
   const words = span
@@ -98,7 +104,7 @@ export function VoiceoverTranscriptSheet({
     setBusy(true);
     try {
       if (!take) return;
-      await trackDraftWrite(take.draftId, action());
+      await trackAtomicDraftWrite(take.draftId, action);
       setInput(null);
       setError('');
     } catch (cause) {
@@ -107,9 +113,18 @@ export function VoiceoverTranscriptSheet({
       setBusy(false);
     }
   };
-  const saveWord = () => {
+  const saveInput = () => {
+    if (!take || !input) return;
+    if (input.kind === 'name') {
+      if (input.text.trim() === takeName) {
+        setInput(null);
+        return;
+      }
+      void change(() => renameVoiceoverTake(take.draftId, take.id, input.text));
+      return;
+    }
     const before = editSnapshot.current;
-    if (!take || !before || input === null) return;
+    if (!before) return;
     if (
       take.id !== before.take.id ||
       take.trimEndMs !== before.take.trimEndMs ||
@@ -122,7 +137,7 @@ export function VoiceoverTranscriptSheet({
     }
     const edit = {
       file: take.filename,
-      words: replaceWordText(before.words, before.wordIndex, input.trim()),
+      words: replaceWordText(before.words, before.wordIndex, input.text.trim()),
     };
     void change(() =>
       setVoiceoverCaptionEdit(take.draftId, take.id, JSON.stringify(edit), before.take.captionEdit),
@@ -177,7 +192,11 @@ export function VoiceoverTranscriptSheet({
           onAccessibilityEscape={close}>
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
             <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
-              {input === null ? 'Narration transcript' : 'Edit word'}
+              {input === null
+                ? 'Narration transcript'
+                : input.kind === 'name'
+                  ? 'Rename take'
+                  : 'Edit word'}
             </Text>
             {input === null && (
               <ScrollView
@@ -216,37 +235,61 @@ export function VoiceoverTranscriptSheet({
                 </Text>
               )}
               {input !== null ? (
-                <TextInput
-                  accessibilityLabel="Narration word"
-                  autoFocus
-                  value={input}
-                  onChangeText={setInput}
-                  editable={!busy}
-                  onSubmitEditing={saveWord}
-                  style={[
-                    styles.input,
-                    { backgroundColor: theme.backgroundElement, color: theme.text },
-                  ]}
-                />
+                <>
+                  {input.kind === 'name' && (
+                    <Text style={{ color: theme.textSecondary }}>
+                      Clear the name to use the original take number.
+                    </Text>
+                  )}
+                  <TextInput
+                    accessibilityLabel={input.kind === 'name' ? 'Take name' : 'Narration word'}
+                    testID={input.kind === 'name' ? 'voiceover.name' : undefined}
+                    autoFocus
+                    selectTextOnFocus={input.kind === 'name'}
+                    value={input.text}
+                    onChangeText={(text) => setInput({ ...input, text })}
+                    editable={!busy}
+                    returnKeyType="done"
+                    onSubmitEditing={saveInput}
+                    style={[
+                      styles.input,
+                      { backgroundColor: theme.backgroundElement, color: theme.text },
+                    ]}
+                  />
+                </>
               ) : (
                 <>
-                  {take && takes.length > 1 && (
+                  {take && (
                     <View style={styles.row}>
-                      <CommandButton
-                        icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
-                        label="Previous take"
-                        disabled={ordinal <= 0 || busy}
-                        onPress={() => changeTake(ordinal - 1)}
+                      {takes.length > 1 && (
+                        <CommandButton
+                          icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
+                          label="Previous take"
+                          disabled={ordinal <= 0 || busy}
+                          onPress={() => changeTake(ordinal - 1)}
+                        />
+                      )}
+                      <PrimaryButton
+                        variant="card"
+                        label={takeName}
+                        accessibilityLabel={`Rename ${takeName}`}
+                        icon="pencil"
+                        testID="voiceover.rename"
+                        style={styles.takeName}
+                        disabled={busy}
+                        onPress={() => {
+                          setError('');
+                          setInput({ kind: 'name', text: takeName });
+                        }}
                       />
-                      <Text style={{ color: theme.text }}>
-                        Take {ordinal + 1}/{takes.length}
-                      </Text>
-                      <CommandButton
-                        icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
-                        label="Next take"
-                        disabled={ordinal >= takes.length - 1 || busy}
-                        onPress={() => changeTake(ordinal + 1)}
-                      />
+                      {takes.length > 1 && (
+                        <CommandButton
+                          icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+                          label="Next take"
+                          disabled={ordinal >= takes.length - 1 || busy}
+                          onPress={() => changeTake(ordinal + 1)}
+                        />
+                      )}
                     </View>
                   )}
                   {active && (
@@ -281,7 +324,7 @@ export function VoiceoverTranscriptSheet({
                               words: own.words,
                               modelId: captions.model?.id,
                             };
-                            setInput(active.text);
+                            setInput({ kind: 'word', text: active.text });
                           }}
                         />
                         <PrimaryButton
@@ -355,9 +398,10 @@ export function VoiceoverTranscriptSheet({
                 <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
                 <PrimaryButton
                   variant="card"
-                  label="Save word"
+                  label={input.kind === 'name' ? 'Save name' : 'Save word'}
+                  testID={input.kind === 'name' ? 'voiceover.name.save' : undefined}
                   disabled={busy}
-                  onPress={saveWord}
+                  onPress={saveInput}
                 />
               </View>
             )}
@@ -386,5 +430,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   selection: { flexShrink: 1, textAlign: 'center' },
+  takeName: { flex: 1 },
   input: { fontSize: 18, padding: 10, borderRadius: 8 },
 });

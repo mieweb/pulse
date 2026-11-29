@@ -1,5 +1,9 @@
 # Undo Take recording position
 
+This is the historical verification of the Record-press behavior. The current Voiceover
+workflow places Undo at the saved audio start, matching the left edge of the take on the
+timeline. See [Using Voiceover](../voiceover.md#using-it).
+
 [Issue #343](https://github.com/mieweb/pulse/issues/343) is verified on an iPhone 17 Pro
 simulator running iOS 26.0. The test used a synthetic 25-second project and native accessibility
 button actions. No physical device was accessed.

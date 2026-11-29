@@ -14,7 +14,7 @@ are lower-panel buttons. At large text sizes, Previous/Next tool pages through F
 Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
-word, edit its text, or restore the source speed. Done and the word editor’s Cancel/Save
+word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
 actions sit outside the scrolling options. The model picker has a lower Back to transcript
 button. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
 and the [voiceover workflow](voiceover.md).

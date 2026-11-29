@@ -18,10 +18,9 @@ touch. Both controls use the same recording and save workflow.
 
 **Undo take** removes the take at the playhead. To undo an earlier recording, tap its
 timeline bar or scrub into it first. In a gap, Undo removes the most recently added take.
-The playhead returns to where you pressed Record for the removed take. If that position
-falls on another take, the timeline selects it. Older recordings that did not save the
-button-press position use their audio start. You can tap Undo as you release a recording,
-while Pulse is still saving it.
+The playhead returns to the left edge of the removed take’s timeline bar. If another
+take covers that position, the timeline selects it. You can tap Undo as you release
+a recording, while Pulse is still saving it.
 
 After Undo, **Redo** appears beside it in the lower Voiceover panel. Redo restores the same
 audio, timing, speed and transcript, including any cut the recording made to an earlier take.
@@ -32,6 +31,13 @@ and **Fit to beat**. The restored take stays selected even if the next take star
 Repeated Redo restores recordings in the reverse order you undid them. Closing and reopening
 the Voiceover panel keeps Redo available. Saving a new recording or leaving the draft editor
 clears it.
+
+Take numbers follow recording order and stay with each recording. Removing **Take 2**
+leaves **Take 3** labeled **Take 3**. To give a recording your own name, open
+**Voiceover → Transcript**, choose the take, and tap its name beside the pencil. The field starts
+with the current name. Enter a name and tap **Save name** to use it on the timeline and in the transcript, or clear
+the field and save to restore the original number. You can name a take before its words
+are transcribed.
 
 To correct a mistake, scrub into the take and record again. Recording at 0:50 in a one-minute
 take keeps the first fifty seconds and replaces its ending. **Undo take** removes the new
@@ -76,7 +82,8 @@ sequence. Video edits do not move narration: placement remains on the draft cloc
 shorter video timelines clip playback/export at the draft end without deleting narration media.
 Migration `0024` adds a nullable `recordStartMs` per take. New recordings preserve the visible
 playhead at Record separately from the sample-aligned audio start; failed-save Retry, reopening,
-duplication and transfer retain it. Older takes keep a null value and Undo uses their audio start.
+duplication and transfer retain it. Correction cuts use this press position when available. Undo seeks
+to the saved audio start for both new and older takes.
 
 The file is copied into `drafts/<draftId>/voiceovers/` before its row commits. A failed commit
 keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the chosen recording and updates the affected
@@ -86,7 +93,8 @@ backup and recovery include narration and mute settings. Copying selected video 
 the Summary workflow, does not copy this separate draft-level narration.
 
 Migration `0025` stores the playback rate, source-time transcript and edits, and the previous
-trim needed for correction Undo. Legacy takes play at 1×.
+trim needed for correction Undo. Legacy takes play at 1×. Migration `0026` adds an optional
+take name. An unnamed take displays its existing recording sequence.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
 Export and Send. The export cache signature includes take placement, source trims, playback rate and both track

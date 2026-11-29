@@ -82,7 +82,7 @@ function redoReceipt(id: string, recordStartMs: number, startMs = recordStartMs)
   } as SavedTake;
   return {
     removed,
-    playheadMs: recordStartMs,
+    playheadMs: startMs,
     redo: jest.fn<VoiceoverRedo['redo']>().mockResolvedValue(removed),
     discard: jest.fn<VoiceoverRedo['discard']>().mockResolvedValue(undefined),
   };
@@ -183,7 +183,7 @@ it.each([0, 3512.375])(
   },
 );
 
-it('waits for a released take to save before Undo seeks its stored Record position', async () => {
+it('waits for a released take to save before Undo seeks its first audible sample', async () => {
   const position = 3512.375;
   const ctl = controller(position);
   const saved = deferred<void>();
@@ -206,8 +206,8 @@ it('waits for a released take to save before Undo seeks its stored Record positi
   saved.resolve();
   await drain();
   expect(mockUndoTake).toHaveBeenCalledWith('draft', true, 'saved');
-  expect(ctl.seekTo).toHaveBeenCalledWith(position, { allowEnd: true });
-  expect(ctl.lastMs).toBe(position);
+  expect(ctl.seekTo).toHaveBeenCalledWith(take.startMs, { allowEnd: true });
+  expect(ctl.lastMs).toBe(take.startMs);
   expect(ctl.waitUntilSettled).toHaveBeenCalledTimes(2);
   expect(render(ctl).undoBusy).toBe(false);
 });
@@ -423,11 +423,11 @@ it('retains Redo when Voiceover closes and discards its source on editor exit', 
   expect(receipt.discard).toHaveBeenCalledTimes(1);
 });
 
-it('undoes the take at a scrubbed position and highlights the underlying take that becomes visible', async () => {
+it('undoes the scrubbed take and selects the surviving audio at its actual start for the next Undo', async () => {
   const ctl = controller(7500);
-  const target = redoReceipt('target', 5000);
+  const target = redoReceipt('target', 4800, 5000);
   const newest = redoReceipt('newest', 12000);
-  const original = redoReceipt('under', 4000);
+  const original = redoReceipt('under', 4850);
   mockTakes = [target.removed, newest.removed];
   mockUndoTake.mockResolvedValueOnce(target);
   const vo = await mount(ctl);
@@ -440,6 +440,11 @@ it('undoes the take at a scrubbed position and highlights the underlying take th
   mockTakes = [original.removed, newest.removed];
   expect(ctl.lastMs).toBe(5000);
   expect(render(ctl).selectedTakeId).toBe('under');
+  mockUndoTake.mockResolvedValueOnce(original);
+  render(ctl).undo();
+  await drain();
+  expect(mockUndoTake).toHaveBeenLastCalledWith('draft', true, 'under');
+  expect(ctl.lastMs).toBe(4850);
 });
 
 it('uses the fitted retained end for Redo and keeps the restored take selected for the next Undo', async () => {
