@@ -61,9 +61,21 @@ import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import migrations from '../../drizzle/migrations';
 import { historyCheckpoint } from './undo-history';
 import { parsePersistedHistory } from './persisted-history';
+import { finishVoiceoverPictureMigration } from './voiceover-picture-migration';
 import { dropHeldFiles } from './held-files';
 import { holdMediaPaths } from '@/core/media-holds';
-import { createDraft, deleteDraft, duplicateDraft } from './drafts';
+import {
+  addSegment,
+  createDraft,
+  cutTranscriptRanges,
+  deleteDraft,
+  duplicateDraft,
+  segmentsForDraft,
+  takeOutSegments,
+  restoreSegments,
+} from './drafts';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { renderKey, voiceoverPictureSignature } from '@/utils/segment-window';
 import { referencedMediaPaths } from './media-refs';
 import { buildProject, checkProject, commitCopy, planCopy, restoreProject } from './project';
 import {
@@ -114,8 +126,8 @@ const take = (draftId: string, startMs: number, recordStartMs = startMs) =>
   });
 const videoRows = (draftId: string) =>
   conn.getAllSync('SELECT * FROM segments WHERE draft_id = ?', draftId);
-async function draftWithVideo() {
-  const id = await createDraft();
+async function draftWithVideo(existingDraftId?: string) {
+  const id = existingDraftId ?? (await createDraft());
   const file = `drafts/${id}/segments/video.mp4`;
   mkdirSync(dirname(join(env.docDir, file)), { recursive: true });
   writeFileSync(join(env.docDir, file), 'video');
@@ -286,6 +298,9 @@ describe('voiceover take storage', () => {
       (t: { id: string }) => t.id === replacement.id,
     ).replacedSequence = replacement.sequence;
     expect(() => checkProject(bad)).toThrow('damaged');
+    const badAnchor = JSON.parse(JSON.stringify(document));
+    badAnchor.tables.voiceover_takes[0].pictureAnchor = '{"version":1,"beats":[{}]}';
+    expect(() => checkProject(badAnchor)).toThrow('damaged');
     let n = 0;
     const plan = planCopy(document, () => 'narration-copy-' + ++n);
     commitCopy(expoDb, plan);
@@ -578,6 +593,8 @@ describe('voiceover take storage', () => {
     });
     delete document.tables.voiceover_takes[0].recordStartMs;
     delete document.tables.voiceover_takes[0].name;
+    delete document.tables.voiceover_takes[0].pictureAnchor;
+    delete document.tables.segments[0].voiceoverLineage;
     document.schemaVersion = migrations.journal.entries[23].when;
     const plan = planCopy(checkProject(document), () => 'legacy-copy');
     for (const [to, from] of plan.files) {
@@ -589,9 +606,218 @@ describe('voiceover take storage', () => {
       expect.objectContaining({ startMs: first.startMs, recordStartMs: null }),
     ]);
     expect(await undoVoiceoverTake(plan.draftIds[0])).toMatchObject({
-      removed: { name: null },
+      removed: { name: null, pictureAnchor: expect.any(String) },
       playheadMs: first.startMs,
     });
+  });
+});
+
+describe('narration attached to picture edits', () => {
+  it('keeps legacy audio dormant when unrelated picture is appended after migration', async () => {
+    const draft = await draftWithVideo();
+    const legacy = await take(draft, 10000);
+    conn.runSync('UPDATE segments SET duration_ms=1000 WHERE draft_id=?', draft);
+    conn.runSync('UPDATE voiceover_takes SET picture_anchor=NULL WHERE id=?', legacy.id);
+    conn.runSync(
+      "INSERT INTO settings(key,value) VALUES ('migration.voiceoverPicture.pending','1')",
+    );
+    finishVoiceoverPictureMigration(expoDb);
+    const newPicture = `drafts/${draft}/segments/unrelated.mp4`;
+    writeFileSync(join(env.docDir, newPicture), 'new video');
+    await addSegment(draft, {
+      id: 'unrelated',
+      originalFilename: newPicture,
+      durationMs: 20000,
+    });
+    const saved = (await getVoiceover(draft)).takes;
+    expect(saved[0].pictureAnchor).toBeTruthy();
+    expect(placeVoiceoverTakes(saved, await segmentsForDraft(draft))).toEqual([]);
+    expect(exists(legacy.filename)).toBe(true);
+    const archive = checkProject(
+      buildProject(expoDb, {
+        draftIds: [draft],
+        now: 1,
+        byteLength: (path) => (exists(path) ? readFileSync(join(env.docDir, path)).length : null),
+      }),
+    );
+    expect(archive.tables.voiceover_takes[0].pictureAnchor).toBe(saved[0].pictureAnchor);
+    expect(archive.media.map((m) => m.path)).toContain(legacy.filename);
+  });
+
+  it('binds a fully replaced recording at upgrade before the picture moves', async () => {
+    const draft = await draftWithVideo();
+    const base = await take(draft, 10000);
+    const child = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 10000,
+      recordStartMs: 10000,
+      durationMs: 500,
+      replaceTakeId: base.id,
+    });
+    conn.runSync('UPDATE voiceover_takes SET picture_anchor=NULL WHERE draft_id=?', draft);
+    conn.runSync(
+      "INSERT INTO settings(key,value) VALUES ('migration.voiceoverPicture.pending','1')",
+    );
+    finishVoiceoverPictureMigration(expoDb);
+    expect(await getVoiceoverTake(base.id)).toBeNull();
+    const [source] = await segmentsForDraft(draft);
+    await cutTranscriptRanges(draft, [
+      {
+        clipId: source.id,
+        sourceKey: renderKey(source),
+        captionKey: null,
+        fps: 30,
+        ranges: [{ startMs: 0, endMs: 6000 }],
+      },
+    ]);
+    finishVoiceoverPictureMigration(expoDb);
+    const removed = (await undoVoiceoverTake(draft, true, child.id))!;
+    expect(removed.playheadMs).toBe(4000);
+    const [restored] = placeVoiceoverTakes(
+      (await getVoiceover(draft)).takes,
+      await segmentsForDraft(draft),
+    );
+    expect(restored.id).toBe(base.id);
+    expect(restored.parts).toEqual([
+      { startMs: 4000, trimStartMs: 100, trimEndMs: 900, playbackRate: 1 },
+    ]);
+    await removed.discard();
+  });
+
+  it('replays a middle cut through the same recording and rebinds a legacy project with a dormant split', async () => {
+    const draft = await draftWithVideo();
+    const [source] = await segmentsForDraft(draft);
+    const recording = await take(draft, 3000);
+    const clipCut = await cutTranscriptRanges(draft, [
+      {
+        clipId: source.id,
+        sourceKey: renderKey(source),
+        captionKey: null,
+        fps: 30,
+        ranges: [{ startMs: 3200, endMs: 3500 }],
+      },
+    ]);
+    const audible = async (id: string) =>
+      placeVoiceoverTakes((await getVoiceover(id)).takes, await segmentsForDraft(id)).map(
+        (t) => t.parts,
+      );
+    const original = [[{ startMs: 3000, trimStartMs: 100, trimEndMs: 900, playbackRate: 1 }]];
+    const cut = [
+      [
+        { startMs: 3000, trimStartMs: 100, trimEndMs: 300, playbackRate: 1 },
+        { startMs: 3200, trimStartMs: 600, trimEndMs: 900, playbackRate: 1 },
+      ],
+    ];
+    expect(await audible(draft)).toEqual(cut);
+    const undo = (await takeOutSegments(clipCut.ids, clipCut.splits))!;
+    expect(await audible(draft)).toEqual(original);
+    await restoreSegments(undo);
+    expect(await audible(draft)).toEqual(cut);
+    expect((await getVoiceover(draft)).takes).toEqual([recording]);
+    const doc = buildProject(expoDb, {
+      draftIds: [draft],
+      now: 1,
+      byteLength: (p) => (exists(p) ? readFileSync(join(env.docDir, p)).length : null),
+    });
+    let next = 0;
+    const copy = planCopy(checkProject(doc), () => `placed-copy-${++next}`);
+    commitCopy(expoDb, copy);
+    expect(await audible(copy.draftIds[0])).toEqual(cut);
+
+    // Older archives stored only timeline placement. Bind to their current picture on import,
+    // keeping even the unsplit row held in history linked to both newly identified descendants.
+    doc.schemaVersion = migrations.journal.entries[26].when;
+    for (const row of doc.tables.segments) delete row.voiceoverLineage;
+    for (const row of doc.tables.voiceover_takes) delete row.pictureAnchor;
+    const archived = doc.tables.drafts[0];
+    archived.undoHistory = JSON.stringify(
+      JSON.parse(archived.undoHistory as string),
+      (key, value) => (key === 'voiceoverLineage' ? undefined : value),
+    );
+    const legacy = planCopy(checkProject(doc), () => `legacy-picture-${++next}`);
+    commitCopy(expoDb, legacy);
+    const [legacyId] = legacy.draftIds;
+    expect(await audible(legacyId)).toEqual(original);
+    const history = parsePersistedHistory(legacy.rows.drafts[0].undoHistory as string, legacyId);
+    const step = history?.past.at(-1);
+    if (step?.kind !== 'added' || !step.splits) throw new Error('Missing cut history');
+    const legacyUndo = (await takeOutSegments(step.ids, step.splits))!;
+    expect(await audible(legacyId)).toEqual([
+      [
+        { startMs: 3000, trimStartMs: 100, trimEndMs: 300, playbackRate: 1 },
+        { startMs: 3500, trimStartMs: 300, trimEndMs: 900, playbackRate: 1 },
+      ],
+    ]);
+    await restoreSegments(legacyUndo);
+    expect(await audible(legacyId)).toEqual(original);
+  });
+
+  it('rejects a changed picture at save and cuts the original source after an earlier beat is removed', async () => {
+    const draft = await draftWithVideo();
+    const [source] = await segmentsForDraft(draft);
+    const base = await take(draft, 10000);
+    const signature = voiceoverPictureSignature([source]);
+    await cutTranscriptRanges(draft, [
+      {
+        clipId: source.id,
+        sourceKey: renderKey(source),
+        captionKey: null,
+        fps: 30,
+        ranges: [{ startMs: 0, endMs: 6000 }],
+      },
+    ]);
+    const cacheUri = cache();
+    const input = {
+      draftId: draft,
+      cacheUri,
+      startMs: 4400,
+      recordStartMs: 4400,
+      durationMs: 600,
+      replaceTakeId: base.id,
+      replaceSnapshot: base,
+      replaceSourceMs: 500,
+    };
+    await expect(addVoiceoverTake({ ...input, pictureSignature: signature })).rejects.toMatchObject(
+      { code: 'invalid_options' },
+    );
+    expect(existsSync(cacheUri)).toBe(true);
+    const child = await addVoiceoverTake(input);
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(500);
+    const correction = (await undoVoiceoverTake(draft, true, child.id))!;
+    expect(correction.playheadMs).toBe(4400);
+    const parent = (await undoVoiceoverTake(draft, true, base.id))!;
+    expect(parent.playheadMs).toBe(4000);
+    expect(await parent.redo()).toEqual(base);
+    expect(await correction.redo()).toEqual(child);
+
+    const [kept] = await segmentsForDraft(draft);
+    await cutTranscriptRanges(draft, [
+      {
+        clipId: kept.id,
+        sourceKey: renderKey(kept),
+        captionKey: null,
+        fps: 30,
+        ranges: [{ startMs: 6000, endMs: 7000 }],
+      },
+    ]);
+    const later = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 3600,
+      recordStartMs: 3600,
+      durationMs: 300,
+      replaceTakeId: child.id,
+      replaceSourceMs: 200,
+      replaceSnapshot: child,
+    });
+    const middle = (await undoVoiceoverTake(draft, true, child.id))!;
+    expect(middle.playheadMs).toBe(3400);
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(700);
+    expect((await getVoiceoverTake(later.id))?.replacedSequence).toBe(base.sequence);
+    expect(await middle.redo()).toMatchObject({ id: child.id, trimEndMs: 200 });
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(500);
+    expect((await getVoiceoverTake(later.id))?.replacedSequence).toBe(child.sequence);
   });
 });
 
@@ -606,7 +832,9 @@ describe('existing voiceover library upgrade', () => {
     try {
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, { ...migrations, journal: { ...migrations.journal, entries: prior } });
-      const draft = await draftWithVideo();
+      const draft = 'legacy-narration';
+      conn.runSync('INSERT INTO drafts(id) VALUES (?)', draft);
+      await draftWithVideo(draft);
       for (const [id, start, sequence] of [
         ['prior', 15000, 1],
         ['latest', 2000.25, 2],
@@ -629,11 +857,13 @@ describe('existing voiceover library upgrade', () => {
       conn.node = new SQLiteDatabase(path).node;
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
+      finishVoiceoverPictureMigration(expoDb);
       expect(conn.getAllSync('SELECT * FROM voiceover_takes ORDER BY sequence')).toEqual(
         before.map((row) => ({
           ...row,
           record_start_ms: null,
           name: null,
+          picture_anchor: expect.any(String),
           playback_rate: 1,
           transcript_model: null,
           transcript_status: null,
@@ -643,7 +873,7 @@ describe('existing voiceover library upgrade', () => {
           replaced_trim_end_ms: null,
         })),
       );
-      expect(videoRows(draft)).toEqual(beforeVideo);
+      expect(videoRows(draft)).toEqual(beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })));
       const takes = (await getVoiceover(draft)).takes;
       expect(takes.every((take) => exists(take.filename))).toBe(true);
       expect(await undoVoiceoverTake(draft)).toEqual({ removed: takes[1], playheadMs: 2000.25 });
@@ -978,9 +1208,10 @@ describe('phone persistent-Undo library upgrade', () => {
       conn.node = new SQLiteDatabase(path).node;
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
+      finishVoiceoverPictureMigration(expoDb);
       expect(migrations.journal.entries.at(-1)).toMatchObject({
-        idx: 26,
-        tag: '0026_voiceover_take_names',
+        idx: 27,
+        tag: '0027_voiceover_picture',
       });
       expect(migrations.journal.entries.at(-1)!.when).toBeGreaterThan(phoneMigration.when);
       expect(
@@ -990,7 +1221,9 @@ describe('phone persistent-Undo library upgrade', () => {
         conn.getFirstSync('SELECT undo_history AS undo FROM drafts WHERE id=?', 'phone-draft')
           ?.undo;
       expect(savedHistory()).toBe(history);
-      expect(videoRows('phone-draft')).toEqual(beforeVideo);
+      expect(videoRows('phone-draft')).toEqual(
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })),
+      );
       expect(await getVoiceover('phone-draft')).toEqual({
         takes: [],
         sourceMuted: false,
@@ -1015,7 +1248,9 @@ describe('phone persistent-Undo library upgrade', () => {
         voiceoverMuted: true,
       });
       expect(savedHistory()).toBe(history);
-      expect(videoRows('phone-draft')).toEqual(beforeVideo);
+      expect(videoRows('phone-draft')).toEqual(
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })),
+      );
       expect(exists(live)).toBe(true);
       expect(exists(retained)).toBe(true);
       expect(exists(first.filename)).toBe(true);

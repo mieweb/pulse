@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
+import { voiceoverParts } from '@/core/media/voiceover-placement';
 import type { VoiceoverTake } from '@/db/schema';
 import {
   renameVoiceoverTake,
@@ -80,17 +81,23 @@ export function VoiceoverTranscriptSheet({
   const take = takes[ordinal];
   const takeName = take ? voiceoverTakeName(take) : '';
   const own = take && voiceoverWords(take, captions.model?.id ?? null);
-  const span = take && voiceoverSpan(take, totalMs);
-  const words = span
-    ? (own?.words ?? [])
-        .map((w, i) => ({
-          text: w.text,
-          i,
-          at: span.offsetMs + Math.max(0, w.t0 * 10 - span.inMs) / span.speed,
-          mid: (w.t0 + w.t1) * 5,
-        }))
-        .filter((w) => w.mid >= span.inMs && w.mid < span.outMs && w.at < totalMs)
-    : [];
+  const words =
+    take && own
+      ? voiceoverParts(take).flatMap((part) => {
+          const span = voiceoverSpan(part, totalMs);
+          return own.words.flatMap((w, i) => {
+            const mid = (w.t0 + w.t1) * 5;
+            if (mid < span.inMs || mid >= span.outMs) return [];
+            return [
+              {
+                text: w.text,
+                i,
+                at: span.offsetMs + Math.max(0, w.t0 * 10 - span.inMs) / span.speed,
+              },
+            ];
+          });
+        })
+      : [];
   const lastIndex = Math.max(0, words.length - 1);
   if (index > lastIndex) setIndex(lastIndex);
   const active = words[index];
@@ -128,6 +135,7 @@ export function VoiceoverTranscriptSheet({
     if (
       take.id !== before.take.id ||
       take.trimEndMs !== before.take.trimEndMs ||
+      !words.some((word) => word.i === before.wordIndex) ||
       captions.model?.id !== before.modelId ||
       take.transcriptWords !== before.take.transcriptWords
     ) {

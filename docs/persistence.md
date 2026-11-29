@@ -56,8 +56,8 @@ quick action requires at least one frame on each side of the cut; use **Transcri
 selections, edge cuts and whole-beat removal.
 Caption **Edit** and **Hide word** continue to change captions only. Preview and export consume
 the saved kept ranges, and one Undo/Redo restores/reapplies the cut across reopening and transfer.
-Separate draft narration keeps its timeline placement, following the existing voiceover contract;
-the speech cut affects the selected source video's picture and sound.
+Narration follows the retained picture. A cut before a take moves it earlier. A cut through it
+removes the matching audio and captions from the mix. The original recording stays in the draft.
 
 **Transcript** opens a frozen review of the current source words. Select multiple words or use
 **Range** to select a passage, in **This beat** or **Whole Pulse**. **Clean up → Analyze** proposes
@@ -93,7 +93,7 @@ Only an explicitly fully removed beat can restore its original with no surviving
 missing ordinary split ranges are skipped. Bulk receipts track every generated range, so a later
 surviving fragment still identifies its operation. Older unmarked entries with no surviving rows
 report a recovery error and keep their history/media rather than guessing which intent occurred.
-Separate draft narration remains anchored as above. Quiet-audio detection is not a semantic speech
+Narration follows the surviving beat ranges as above. Quiet-audio detection is not a semantic speech
 classifier; review very quiet speech and music-backed recordings before applying its proposals.
 
 One Undo step owns a Timeline split and insertion together. Undo takes the inserted clips and
@@ -251,8 +251,10 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 iOS editor **+ → Voiceover** stores narration as independent draft-level audio takes with source
 trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, full-draft transfer
-and recovery behavior are described in [voiceover.md](voiceover.md). Video clip edits retain the
-take's absolute draft position; copying selected clips does not copy narration.
+and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
+later correction, to the original beats’ picture windows. Split descendants share their beat’s
+identity. Copies of selected video clips start independently, while full-draft duplication and
+transfer preserve the narration attachments.
 
 Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
 words and caption edits in source time. Speed and trim affect where those words land in the draft.

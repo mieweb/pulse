@@ -28,6 +28,8 @@ import m0023 from './0023_voiceover_takes.sql';
 import m0024 from './0024_voiceover_record_start.sql';
 import m0025 from './0025_voiceover_corrections.sql';
 import m0026 from './0026_voiceover_take_names.sql';
+// Adds picture lineage, take anchors, and the draft's measured native layout.
+import m0027 from './0027_voiceover_picture.sql';
 
   export default {
     journal,
@@ -58,6 +60,7 @@ m0022,
 m0023,
 m0024,
 m0025,
-m0026
+m0026,
+m0027
     }
   }

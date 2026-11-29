@@ -579,6 +579,7 @@ export async function cutTranscriptRanges(
         const kept: Segment = {
           ...original,
           id,
+          voiceoverLineage: original.voiceoverLineage ?? original.id,
           originalFilename: file,
           durationMs: original.editedFilename
             ? (original.editedDurationMs ?? original.durationMs)
@@ -1790,6 +1791,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
       const caption = parseCaptionEdit(seg.captionEdit);
       segmentRows.push({
         ...seg,
+        voiceoverLineage: seg.voiceoverLineage ?? seg.id,
         addedAt: Date.now(),
         id: newIds.get(seg.id)!,
         draftId: copyId,
@@ -1806,6 +1808,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           name: `${source.draft.name || 'Untitled'} copy`,
           captionY: source.draft.captionY,
           sourceAudioMuted: source.draft.sourceAudioMuted,
+          voiceoverLayout: source.draft.voiceoverLayout,
           voiceoverMuted: source.draft.voiceoverMuted,
           isSummary: source.draft.isSummary,
           lastClipNumber: source.draft.lastClipNumber,

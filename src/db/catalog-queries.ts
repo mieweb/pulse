@@ -41,6 +41,7 @@ export type CatalogDraftRow = {
   coverThumbnail: string | null;
   /** The person turned the draft's captions off (`captions.off:<id>`, isCaptionsOff). */
   captionsOff: boolean;
+  voiceoverLayout?: string | null;
   sourceAudioMuted: boolean;
   voiceoverMuted: boolean;
 };
@@ -88,6 +89,7 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
         mergedDurationMs: drafts.mergedDurationMs,
         hostConfirmedAt: drafts.hostConfirmedAt,
         sourceAudioMuted: drafts.sourceAudioMuted,
+        voiceoverLayout: drafts.voiceoverLayout,
         voiceoverMuted: drafts.voiceoverMuted,
         clipCount: count(segments.id),
         durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs})), 0)`,

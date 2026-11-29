@@ -69,7 +69,18 @@ with ten seconds available plays at 1.10×. Fit preserves pitch and applies when
 is at most two seconds and the required speed is at most 1.25×. Shorter takes play at 1×.
 At the final beat, the picture can hold on its last frame while the microphone continues until release or Stop. If a take exceeds either limit, its full source is saved at original speed.
 Playback and export end with the video. Open **Transcript → Restore original speed** to
-reset a fitted take. Later video edits preserve the chosen rate and position on the draft clock.
+reset a fitted take. Picture edits preserve the take’s chosen playback rate.
+
+**Editing picture with narration.** If a take starts one second into Beat 2, it stays one second
+into Beat 2 when you trim or delete Beat 1. Removing one second before the take moves the
+narration and its captions one second earlier. A cut through a take omits the matching audio
+and words from preview and export. Both surviving pieces keep the same take number, name,
+and original recording. Removing all the picture under a take hides it. Undoing a transcript
+cut restores the picture, audio and words together.
+
+When upgrading an existing project, Pulse attaches its saved recordings to the picture at their
+current positions. Earlier edits whose original alignment was never saved cannot be reconstructed
+from a take’s timestamp alone.
 
 **Video audio** and **Narration** independently mute those tracks in preview and export.
 Unmuted video audio continues under narration and in gaps. Recording temporarily silences
@@ -80,12 +91,11 @@ then export normally. Takes and mute settings survive reopening the draft.
 
 Migration `0023` adds draft track mutes and `voiceover_takes`. Each take stores its own relative
 CAF path, draft timeline start, source duration and source trim interval, plus its recording
-sequence. Video edits do not move narration: placement remains on the draft clock. Trims and
-shorter video timelines clip playback/export at the draft end without deleting narration media.
+sequence. The original draft position and source trims remain available for correction history.
 Migration `0024` adds a nullable `recordStartMs` per take. New recordings preserve the visible
 playhead at Record separately from the sample-aligned audio start; failed-save Retry, reopening,
 duplication and transfer retain it. Correction cuts use this press position when available. Undo seeks
-to the saved audio start for both new and older takes.
+to the first surviving audio on the current timeline.
 
 The file is copied into `drafts/<draftId>/voiceovers/` before its row commits. A failed commit
 keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the chosen recording and updates the affected
@@ -97,6 +107,11 @@ the Summary workflow, does not copy this separate draft-level narration.
 Migration `0025` stores the playback rate, source-time transcript and edits, and the previous
 trim needed for correction Undo. Legacy takes play at 1×. Migration `0026` adds an optional
 take name. An unnamed take displays its existing recording sequence.
+
+Migration `0027` records the source windows of the beats a take covered. Split and cut pieces
+retain their original beat identity. Pulse intersects those saved windows with the current
+picture and maps the surviving intervals back to the immutable narration file. The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
+editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
 Export and Send. The export cache signature includes take placement, source trims, playback rate and both track

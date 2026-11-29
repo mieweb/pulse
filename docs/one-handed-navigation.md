@@ -16,7 +16,7 @@ Redo appears next to it on the same tool page. Undo follows the take at the play
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
 actions sit outside the scrolling options. The model picker has a lower Back to transcript
-button. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
+button. After a picture cut, the surviving audio remains available through the same take and word controls. Undo and Redo of a transcript cut restore and reapply both tracks. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
 and the [voiceover workflow](voiceover.md).
 
 ## Editor toolbar follow-up (#337)

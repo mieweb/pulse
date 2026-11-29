@@ -1,3 +1,9 @@
+import { readPictureLayout } from '@/core/media/voiceover-layout';
+import {
+  placeVoiceoverTakes,
+  recordedPictureLayout,
+  type VoiceoverPart,
+} from '@/core/media/voiceover-placement';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import type { ClipWords } from '@/db/clip-transcripts';
 import { parseCaptionEdit } from '@/db/captions';
@@ -14,6 +20,8 @@ export { voiceoverWords } from './voiceover-words';
 /** A caption on the draft's timeline, and where its words are in its clip's words. */
 export type CaptionLine = TranscriptLine & {
   clipId: string;
+  /** The audible piece this narration line belongs to after picture cuts. */
+  span?: ClipSpan;
   /** The line's words are `from` … `to` (exclusive) of the clip's words (`clipWords`). */
   from: number;
   to: number;
@@ -81,6 +89,9 @@ export function composeCaptions(
   layout?: ClipLayout,
   narration?: NarrationCaptions,
 ): Composed {
+  layout ??=
+    readPictureLayout(segments, narration?.voiceoverLayout) ??
+    recordedPictureLayout(narration?.takes ?? [], segments);
   const placed = placements(segments, layout);
   const last = placed[placed.length - 1];
   const totalMs = last ? last.offsetMs + last.lengthMs : 0;
@@ -109,15 +120,24 @@ export function composeCaptions(
   if (narration && !narration.voiceoverMuted) {
     // Resolve newer takes first. When a newer take splits an older cue, earlier
     // narration and video words can still fill the gap between its surviving words.
-    const takes = [...narration.takes].sort((a, b) => b.sequence - a.sequence);
+    const takes = placeVoiceoverTakes(narration.takes, segments, layout).sort(
+      (a, b) => b.sequence - a.sequence,
+    );
     let narrationLines: CaptionLine[] = [];
     for (const take of takes) {
-      const span = voiceoverSpan(take, totalMs);
-      if (span.lengthMs <= 0) continue;
+      const spans = take.parts
+        .map((part) => voiceoverSpan(part, totalMs))
+        .filter((span) => span.lengthMs > 0);
+      if (!spans.length) continue;
       const own = voiceoverWords(take, narration.modelId);
       if (!own) missing.push(take.id);
       else if (own.failed) failed.push(take.id);
-      else narrationLines = overlayLines(sourceLines(take.id, own.words, span), narrationLines);
+      else {
+        const lines = spans.flatMap((span) =>
+          sourceLines(take.id, own.words, span).map((line) => ({ ...line, span })),
+        );
+        narrationLines = overlayLines(lines, narrationLines);
+      }
     }
     lines = overlayLines(lines, narrationLines);
   }
@@ -125,13 +145,14 @@ export function composeCaptions(
 }
 
 export type NarrationCaptions = {
+  voiceoverLayout?: string | null;
   takes: readonly VoiceoverTake[];
   sourceMuted: boolean;
   voiceoverMuted: boolean;
   modelId: string | null;
 };
 
-export function voiceoverSpan(take: VoiceoverTake, totalMs: number): ClipSpan {
+export function voiceoverSpan(take: VoiceoverPart, totalMs: number): ClipSpan {
   const speed = take.playbackRate ?? 1;
   const lengthMs = Math.max(0, Math.min(totalMs - take.startMs, takeDuration(take)));
   return {
@@ -218,6 +239,7 @@ function overlayLines(base: CaptionLine[], top: CaptionLine[]): CaptionLine[] {
         const from = line.from + firstWord;
         out.push({
           clipId: line.clipId,
+          ...(line.span && { span: line.span }),
           from,
           to: from + words.length,
           words,
@@ -299,15 +321,15 @@ export function wordGripLimits(
   spans: ReadonlyMap<string, ClipSpan>,
 ): { box: { t0: number; t1: number }; lo0: number; hi0: number; lo1: number; hi1: number } | null {
   const l = lines[line];
-  const span = l ? spans.get(l.clipId) : undefined;
+  const span = l?.span ?? (l ? spans.get(l.clipId) : undefined);
   const ws = l?.words ?? [];
   const w = ws[word];
   if (!l || !span || !w) return null;
   const prev = line > 0 && lines[line - 1].clipId === l.clipId ? lines[line - 1] : null;
   const next =
     line + 1 < lines.length && lines[line + 1].clipId === l.clipId ? lines[line + 1] : null;
-  const lo = prev ? prev.t1 * 10 : span.offsetMs;
-  const hi = next ? next.t0 * 10 : span.offsetMs + span.lengthMs;
+  const lo = Math.max(span.offsetMs, prev ? prev.t1 * 10 : 0);
+  const hi = Math.min(span.offsetMs + span.lengthMs, next ? next.t0 * 10 : Infinity);
   // The shortest a word can be on the timeline: MIN_WORD_CS in its file's time (what setTimes
   // keeps), shorter when sped up and longer when slowed down.
   const min = (MIN_WORD_CS * 10) / span.speed;

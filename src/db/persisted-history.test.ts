@@ -220,7 +220,9 @@ describe('saved Undo data validation', () => {
     if (step.kind !== 'added' || !step.taken || !step.splits) throw new Error('fixture');
     step.taken.rows = [row('a'), row('x'), row('right')];
     step.taken.order = ['a', 'x', 'right'];
-    expect(parse(compound)).toEqual(compound);
+    const upgraded = parse(compound);
+    step.taken.rows[2].voiceoverLineage = 'a';
+    expect(upgraded).toEqual(compound);
     step.taken.rows.push(row('unrelated'));
     step.taken.order.push('unrelated');
     expect(() => parse(compound)).toThrow();
@@ -245,7 +247,11 @@ describe('saved Undo data validation', () => {
         },
       ],
     );
-    expect(parse(standalone)).toEqual(standalone);
+    const standaloneReplay = parse(standalone);
+    const [redo] = standalone.future;
+    if (redo.kind !== 'added' || !redo.taken) throw new Error('fixture');
+    redo.taken.rows[1].voiceoverLineage = 'a';
+    expect(standaloneReplay).toEqual(standalone);
   });
 
   it('rejects cross-draft dormant rows and unsafe references at every nesting level', () => {

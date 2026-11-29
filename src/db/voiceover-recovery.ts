@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { MAX_VOICEOVER_RATE } from '@/core/media/voiceover-timing';
+import { validVoiceoverAnchor } from '@/core/media/voiceover-placement';
 
 type Row = Record<string, unknown>;
 
@@ -8,6 +9,12 @@ type Row = Record<string, unknown>;
 export function checkVoiceoverCorrections(rows: Row[], carried: ReadonlyMap<string, number>) {
   const byDraft = new Map<unknown, Map<number, Row>>();
   for (const row of rows) {
+    if (
+      row.pictureAnchor != null &&
+      (typeof row.pictureAnchor !== 'string' || !validVoiceoverAnchor(row.pictureAnchor))
+    ) {
+      throw new Error('Invalid saved narration picture anchor.');
+    }
     const rate = row.playbackRate ?? 1;
     if (
       typeof rate !== 'number' ||
@@ -49,13 +56,12 @@ export function checkLibraryVoiceoverCorrections(
   conn: SQLiteDatabase,
   carried: ReadonlyMap<string, number>,
 ) {
-  if (
-    !conn
-      .getAllSync<{ name: string }>('PRAGMA table_info(voiceover_takes)')
-      .some((c) => c.name === 'replaced_sequence')
-  )
-    return;
+  const columns = conn
+    .getAllSync<{ name: string }>('PRAGMA table_info(voiceover_takes)')
+    .map((c) => c.name);
+  if (!columns.includes('replaced_sequence')) return;
   const rows = conn.getAllSync<Row>(`SELECT draft_id AS draftId, sequence, filename,
+    ${columns.includes('picture_anchor') ? 'picture_anchor' : 'NULL'} AS pictureAnchor,
     playback_rate AS playbackRate, duration_ms AS durationMs, trim_end_ms AS trimEndMs,
     replaced_sequence AS replacedSequence, replaced_trim_end_ms AS replacedTrimEndMs FROM voiceover_takes`);
   checkVoiceoverCorrections(rows, carried);

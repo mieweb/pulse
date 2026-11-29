@@ -1,3 +1,5 @@
+import { readPictureLayout } from '@/core/media/voiceover-layout';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { currentExportDuration, type ExportAudio } from '@/core/media/merge-signature';
 import type { CatalogRows, CatalogTranscriptRow } from '@/db/catalog-queries';
 import { clipWordsOf } from '@/db/clip-transcripts';
@@ -265,7 +267,12 @@ export function projectCatalog(
     const job = jobOf.get(d.id);
     const bytes = exportBytes.get(d.id);
     const mix = {
-      takes: rows.voiceoverTakes.filter((take) => take.draftId === d.id),
+      takes: placeVoiceoverTakes(
+        rows.voiceoverTakes.filter((take) => take.draftId === d.id),
+        clips,
+        readPictureLayout(clips, d.voiceoverLayout),
+      ),
+      voiceoverLayout: d.voiceoverLayout,
       sourceMuted: d.sourceAudioMuted,
       voiceoverMuted: d.voiceoverMuted,
     };

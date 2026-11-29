@@ -1,9 +1,12 @@
 import type { PreviewStatus } from '@mieweb/pulse-editor';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { voiceoverSignature } from '@/core/media/merge-signature';
+import { savePictureLayout } from '@/core/media/voiceover-layout';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import type { Segment, VoiceoverTake } from '@/db/schema';
 import { setVoiceoverQueuePaused } from '@/features/transcription/clip-queue';
 import { toVoiceoverMix } from '@/core/media/voiceover';
 import {
@@ -11,11 +14,13 @@ import {
   type NewVoiceoverTake,
   type VoiceoverRedo,
   setAudioTrackMuted,
+  rememberVoiceoverLayout,
   undoVoiceoverTake,
   voiceoverSettingsQuery,
   voiceoverTakesQuery,
 } from '@/db/voiceovers';
 import { claimAudioSession } from '@/utils/audio-session';
+import { voiceoverPictureSignature } from '@/utils/segment-window';
 import { deleteQuietly } from '@/utils/file-store';
 import { userMessage } from '@/utils/user-message';
 
@@ -46,10 +51,36 @@ export function useVoiceover(
   ctl: PreviewTransport['ctl'],
   enabled: boolean,
   focused: boolean,
-  layout?: BeatLayout,
+  layout: BeatLayout,
+  segments: readonly Segment[],
+  measuredPicture = false,
 ) {
-  const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
+  const { data: rows } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
+  const takes = useMemo(
+    () => placeVoiceoverTakes(rows, segments, layout),
+    [rows, segments, layout],
+  );
+  // The microphone outlives individual renders. A write or Redo that completes after a
+  // picture edit must seek using the timeline that's on screen when it completes.
+  const picture = useRef({ segments, layout });
+  useLayoutEffect(() => {
+    picture.current = { segments, layout };
+  }, [segments, layout]);
+  const currentParts = (take: VoiceoverTake) =>
+    placeVoiceoverTakes([take], picture.current.segments, picture.current.layout)[0]?.parts ?? [];
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
+  const savedLayout = settings[0]?.voiceoverLayout;
+  const hasRecordings = rows.length > 0;
+  useEffect(() => {
+    if (!measuredPicture || !hasRecordings) return;
+    const measured = savePictureLayout(segments, layout);
+    if (measured === savedLayout) return;
+    try {
+      rememberVoiceoverLayout(draftId, measured);
+    } catch (e) {
+      console.warn('[voiceover] could not remember measured beat times', e);
+    }
+  }, [draftId, hasRecordings, layout, measuredPicture, savedLayout, segments]);
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
   // A new transcription row does not change audio. Keep the native composition alive during
@@ -77,12 +108,26 @@ export function useVoiceover(
       : null;
   // Keeping the anchor lets a newly uncovered take become selected as its live row arrives.
   const [selection, setSelection] = useState<{ at: number; takeId?: string }>();
-  const selectedTakeId = selection && (selection.takeId ?? takeAtPlayhead(takes, selection.at)?.id);
+  const picked = selection?.takeId && takes.find((t) => t.id === selection.takeId);
+  const explicitSelection =
+    selection?.takeId &&
+    (!rows.some((t) => t.id === selection.takeId) ||
+      (picked &&
+        picked.parts.some(
+          (p) => p.startMs <= selection.at && selection.at <= p.startMs + takeDuration(p),
+        )))
+      ? selection.takeId
+      : undefined;
+  const selectedTakeId =
+    selection && (explicitSelection ?? takeAtPlayhead(takes, selection.at)?.id);
   const future = useRef<VoiceoverRedo[]>([]);
   const [hasRedo, setHasRedo] = useState(false);
   const recording = useRef<{
     replaceTakeId?: string;
     replaceSnapshot?: NewVoiceoverTake['replaceSnapshot'];
+    replaceSourceMs?: number;
+    layout?: BeatLayout;
+    pictureSignature?: string;
     beatEnd?: number;
     allowOverrun?: boolean;
     savedTakeId?: string;
@@ -145,8 +190,14 @@ export function useVoiceover(
             durationMs: take.durationMs,
             trimStartMs: take.sourceStartMs,
             trimEndMs,
+            layout: target.layout,
+            pictureSignature: target.pictureSignature,
             ...(target.replaceTakeId
-              ? { replaceTakeId: target.replaceTakeId, replaceSnapshot: target.replaceSnapshot }
+              ? {
+                  replaceTakeId: target.replaceTakeId,
+                  replaceSnapshot: target.replaceSnapshot,
+                  replaceSourceMs: target.replaceSourceMs,
+                }
               : {}),
             ...(rate > 1 ? { playbackRate: rate } : {}),
           }),
@@ -168,8 +219,11 @@ export function useVoiceover(
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
           setFeedback(fit ? { message: fit.message, takeId: saved.id, rate } : null);
-          const end = Math.min(ctl.totalMs, saved.startMs + takeDuration(saved));
-          setSelection({ at: end, takeId: saved.id });
+          const last = currentParts(saved).at(-1);
+          const end = last
+            ? Math.min(ctl.totalMs, last.startMs + takeDuration(last))
+            : ctl.getPlayheadMs();
+          setSelection({ at: end, takeId: last ? saved.id : undefined });
           ctl.endTrim(end);
           await ctl.waitUntilSettled();
         }
@@ -212,9 +266,12 @@ export function useVoiceover(
     const saving = mic.phase === 'saving' ? recording.current : undefined;
     const at = ctl.getPlayheadMs();
     // The restored row can reach the live query a render later than this explicit selection.
-    const explicitId = selection?.at === at ? selection.takeId : undefined;
+    const explicitId = selection?.at === at ? explicitSelection : undefined;
     const undoTarget =
-      direction === 'undo' && !saving ? (explicitId ?? takeAtPlayhead(takes, at)?.id) : undefined;
+      direction === 'undo' && !saving
+        ? (explicitId ?? takeAtPlayhead(takes, at)?.id ?? takes.at(-1)?.id)
+        : undefined;
+    if (direction === 'undo' && !saving && !undoTarget && rows.length) return;
     const receipts = future.current;
     // Own this one until the write settles, even if the editor closes meanwhile.
     const receipt = direction === 'redo' ? receipts.pop() : undefined;
@@ -241,7 +298,13 @@ export function useVoiceover(
             setError('The narration changed. This take can’t be redone.');
           return;
         }
-        position = Math.min(ctl.totalMs, restored.startMs + takeDuration(restored));
+        const last = currentParts(restored).at(-1);
+        // The underlying beat may have been removed while this recording was undone.
+        if (!last) {
+          if (session.current === mic) setSelection(undefined);
+          return;
+        }
+        position = Math.min(ctl.totalMs, last.startMs + takeDuration(last));
         selected = restored.id;
       } else {
         // An Undo immediately after Stop waits for that take's durable write.
@@ -256,7 +319,7 @@ export function useVoiceover(
           return;
         }
         receipts.push(undone);
-        position = Math.min(ctl.totalMs, undone.playheadMs);
+        position = Math.min(ctl.totalMs, currentParts(undone.removed)[0]?.startMs ?? at);
       }
       if (session.current === mic) {
         setSelection({ at: position, takeId: selected });
@@ -313,10 +376,12 @@ export function useVoiceover(
         setFeedback({ message: 'Move the playhead before the end to record.' });
         return;
       }
-      const beat = fitEnabled && layout ? recordingBeat(layout, recordStartMs) : null;
-      const target = correctionTarget(takes, recordStartMs, selectedTakeId);
+      const beat = fitEnabled ? recordingBeat(layout, recordStartMs) : null;
+      const hit = correctionTarget(takes, recordStartMs, selectedTakeId);
+      const target = hit?.take;
       recording.current = {
         replaceTakeId: target?.id,
+        replaceSourceMs: hit?.sourceMs,
         replaceSnapshot: target && {
           startMs: target.startMs,
           trimStartMs: target.trimStartMs,
@@ -324,7 +389,9 @@ export function useVoiceover(
           playbackRate: target.playbackRate,
         },
         beatEnd: beat?.endMs,
-        allowOverrun: !!beat && beat.endMs === layout?.totalMs,
+        layout,
+        pictureSignature: voiceoverPictureSignature(segments),
+        allowOverrun: !!beat && beat.endMs === layout.totalMs,
       };
       setFeedback(null);
       session.current.press(recordStartMs);

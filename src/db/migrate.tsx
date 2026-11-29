@@ -17,6 +17,7 @@ import { runDataMigrations, type DataMigration } from './data-migrations';
 import { dropBakedEdits } from './baked-edits-migration';
 import { dropDraftTokens } from './draft-token-migration';
 import { legacyDraftsImport } from './legacy-migration';
+import { finishVoiceoverPictureMigration } from './voiceover-picture-migration';
 import { cacheDir, documentDir } from '@/utils/storage-root';
 
 /**
@@ -123,6 +124,7 @@ export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Pr
   }
   migration ??= migrate(db, migrations)
     .then(async () => {
+      finishVoiceoverPictureMigration(expoDb);
       await runDataMigrations(dataMigrationsFor(mode));
       try {
         afterMigrations?.();

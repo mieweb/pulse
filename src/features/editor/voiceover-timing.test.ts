@@ -31,12 +31,12 @@ it('uses the starting beat and half-open take boundaries including fitted overla
     trimEndMs: 10100,
     playbackRate: 1.25,
   } as VoiceoverTake;
-  expect(correctionTarget([{ ...first, startMs: 2, recordStartMs: 0 }], 0)?.id).toBe(first.id);
+  expect(correctionTarget([{ ...first, startMs: 2, recordStartMs: 0 }], 0)?.take.id).toBe(first.id);
   expect(correctionTarget([{ ...first, startMs: 2, recordStartMs: 0 }], 1)).toBeUndefined();
   const top = { ...first, id: 'top', startMs: 2000 };
-  expect(correctionTarget([first, top], 7999)?.id).toBe('top');
-  expect(correctionTarget([first, top], 7999, 'under')?.id).toBe('under');
-  expect(correctionTarget([first, top], 8000, 'under')?.id).toBe('top');
+  expect(correctionTarget([first, top], 7999)?.take.id).toBe('top');
+  expect(correctionTarget([first, top], 7999, 'under')?.take.id).toBe('under');
+  expect(correctionTarget([first, top], 8000, 'under')?.take.id).toBe('top');
   expect(correctionTarget([first, top], 10000)).toBeUndefined();
 });
 
@@ -52,7 +52,7 @@ it('selects the next take at an unselected join and the last sole endpoint', () 
   expect(takeAtPlayhead([first, next], 1000)?.id).toBe('next');
   expect(takeAtPlayhead([first, next], 2000)?.id).toBe('next');
   expect(takeAtPlayhead([first, next], 2000.01)).toBeUndefined();
-  expect(correctionTarget([first, next], 1000, 'first')?.id).toBe('next');
+  expect(correctionTarget([first, next], 1000, 'first')?.take.id).toBe('next');
   expect(correctionTarget([first, next], 2000, 'next')).toBeUndefined();
 });
 
@@ -68,5 +68,5 @@ it('uses the painted bar for playhead selection when a later take was pressed be
   expect(takeAtPlayhead([under, top], 180)?.id).toBe('under');
   expect(takeAtPlayhead([under, top], 205)?.id).toBe('top');
   expect(takeAtPlayhead([top], 180)).toBeUndefined();
-  expect(correctionTarget([under, top], 180)?.id).toBe('top');
+  expect(correctionTarget([under, top], 180)?.take.id).toBe('top');
 });

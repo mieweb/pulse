@@ -55,6 +55,8 @@ export const drafts = sqliteTable(
     // Draft-level audio channels. Capture monitoring never writes these saved mix choices.
     sourceAudioMuted: integer('source_audio_muted', { mode: 'boolean' }).notNull().default(false),
     voiceoverMuted: integer('voiceover_muted', { mode: 'boolean' }).notNull().default(false),
+    // The last measured native picture layout, used for narration placement without a preview.
+    voiceoverLayout: text('voiceover_layout'),
     // Versioned editor undo/redo checkpoint, including dormant addition rows. Null on old drafts.
     undoHistory: text('undo_history'),
     // Monotonic badge counter: the highest clip number ever minted for this draft. Bumped on
@@ -102,6 +104,8 @@ export const segments = sqliteTable(
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
     order: integer('sort_order').notNull(),
+    // Split and cut descendants share their picture's identity in narration anchors.
+    voiceoverLineage: text('voiceover_lineage'),
     // Time this beat was added, unchanged by edits/reorders/splits. Insertion paths stamp it
     // explicitly; 0 is the SQL fallback for legacy rows without a known timestamp.
     addedAt: integer('added_at').notNull().default(0),
@@ -138,7 +142,7 @@ export const segments = sqliteTable(
   (t) => [uniqueIndex('segments_draft_order_unique').on(t.draftId, t.order)],
 );
 
-/** Narration is anchored to the draft timeline, independently of clip boundaries and edits. */
+/** Immutable microphone sources with picture-relative placement and source-clock edits. */
 export const voiceoverTakes = sqliteTable(
   'voiceover_takes',
   {
@@ -148,6 +152,7 @@ export const voiceoverTakes = sqliteTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     // A null name displays the take's stable draft-local sequence number.
     name: text('name'),
+    pictureAnchor: text('picture_anchor'),
     filename: text('filename').notNull(),
     startMs: real('start_ms').notNull(),
     // Original record press used to replay correction cuts. Older takes retain only their audio start.
@@ -352,8 +357,13 @@ export const localSettings = sqliteTable('local_settings', {
   value: text('value'),
 });
 
-export type Draft = typeof drafts.$inferSelect;
-export type Segment = typeof segments.$inferSelect;
+export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout'> & {
+  voiceoverLayout?: string | null;
+};
+// Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
+export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage'> & {
+  voiceoverLineage?: string | null;
+};
 export type VoiceoverTake = typeof voiceoverTakes.$inferSelect;
 export type DraftTranscript = typeof draftTranscripts.$inferSelect;
 export type ClipTranscript = typeof clipTranscripts.$inferSelect;

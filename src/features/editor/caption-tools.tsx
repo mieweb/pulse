@@ -58,9 +58,15 @@ export function CaptionTools({
   // Merge: the sentence under the playhead and the next, or the two either side of the gap it's
   // in (in the same clip).
   const first = at.line >= 0 ? at.line : at.next > 0 ? at.next - 1 : -1;
+  const current = lines[first];
+  const next = lines[first + 1];
   const mergeLine =
-    first >= 0 && first + 1 < lines.length && lines[first].clipId === lines[first + 1].clipId
-      ? lines[first]
+    current &&
+    next &&
+    current.clipId === next.clipId &&
+    current.to === next.from &&
+    current.span === next.span
+      ? current
       : null;
   return (
     <CaptionToolbar

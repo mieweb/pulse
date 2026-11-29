@@ -20,6 +20,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
+import { captureVoiceoverAnchor } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
 import { mockModule as sqlite } from '@/test-support/expo-sqlite-node';
@@ -177,6 +178,7 @@ function seedFixture(conn: SQLiteDatabase) {
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
+        voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
         createdAt: 1790000000123.5, // unixepoch('subsec') * 1000 stores fractions
         lastModified: 1790000000999,
@@ -204,6 +206,7 @@ function seedFixture(conn: SQLiteDatabase) {
     .values([
       {
         id: S1,
+        voiceoverLineage: 'first-picture',
         draftId: D,
         order: 0,
         label: '1',
@@ -217,6 +220,7 @@ function seedFixture(conn: SQLiteDatabase) {
       },
       {
         id: S2,
+        voiceoverLineage: 'second-picture',
         draftId: D,
         order: 1,
         label: '2',
@@ -233,6 +237,7 @@ function seedFixture(conn: SQLiteDatabase) {
       },
       {
         id: S3,
+        voiceoverLineage: 'third-picture',
         draftId: D,
         order: 2,
         label: '3',
@@ -273,6 +278,15 @@ function seedFixture(conn: SQLiteDatabase) {
       draftId: D,
       filename: VOICEOVER,
       name: 'Opening narration',
+      pictureAnchor: captureVoiceoverAnchor(
+        { startMs: 350, recordStartMs: 349.75, durationMs: 2000, trimStartMs: 100 },
+        d
+          .select()
+          .from(schema.segments)
+          .where(eq(schema.segments.draftId, D))
+          .orderBy(schema.segments.order)
+          .all(),
+      ),
       playbackRate: 1.1,
       transcriptModel: 'base',
       transcriptStatus: 'done',

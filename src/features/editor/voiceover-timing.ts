@@ -1,3 +1,4 @@
+import { voiceoverParts } from '@/core/media/voiceover-placement';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import type { VoiceoverTake } from '@/db/schema';
 
@@ -17,13 +18,29 @@ export function correctionTarget(
   position: number,
   preferred?: string,
 ) {
-  const contains = (t: VoiceoverTake) =>
-    (t.startMs <= position || t.recordStartMs === position) &&
-    position < t.startMs + takeDuration(t);
-  const picked = takes.find((t) => t.id === preferred && contains(t));
-  if (picked) return picked;
-  for (let i = takes.length - 1; i >= 0; i--) if (contains(takes[i])) return takes[i];
-  return undefined;
+  let newest;
+  for (let i = takes.length - 1; i >= 0; i--) {
+    const take = takes[i];
+    for (const part of voiceoverParts(take)) {
+      // The original Record press can precede the first retained microphone sample.
+      const originalPress =
+        part.trimStartMs === take.trimStartMs &&
+        part.startMs === take.startMs &&
+        take.recordStartMs === position;
+      if (
+        (part.startMs <= position || originalPress) &&
+        position < part.startMs + takeDuration(part)
+      ) {
+        const sourceMs =
+          part.trimStartMs + Math.max(0, position - part.startMs) * part.playbackRate;
+        const hit = { take, sourceMs };
+        if (take.id === preferred || !preferred) return hit;
+        newest ??= hit;
+        break;
+      }
+    }
+  }
+  return newest;
 }
 
 /** Select the audible bar under the playhead. At a shared join the starting bar wins;
@@ -32,9 +49,11 @@ export function takeAtPlayhead(takes: readonly VoiceoverTake[], at: number) {
   let ending: VoiceoverTake | undefined;
   for (let i = takes.length - 1; i >= 0; i--) {
     const take = takes[i];
-    const end = take.startMs + takeDuration(take);
-    if (take.startMs <= at && at < end) return take;
-    if (!ending && end === at) ending = take;
+    for (const part of voiceoverParts(take)) {
+      const end = part.startMs + takeDuration(part);
+      if (part.startMs <= at && at < end) return take;
+      if (!ending && end === at) ending = take;
+    }
   }
   return ending;
 }

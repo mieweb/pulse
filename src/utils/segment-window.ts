@@ -271,6 +271,7 @@ export function splitSegmentAt(
     return {
       ...s,
       id,
+      voiceoverLineage: s.voiceoverLineage ?? s.id,
       originalFilename: file,
       durationMs,
       editedFilename: null,
@@ -299,6 +300,16 @@ export function renderKey(s: Segment): string {
  * when the merged timeline moves.
  */
 export const segmentSignature = (segments: Segment[]): string => segments.map(renderKey).join('|');
+
+/** The picture heard while recording. Two beats may use the same file independently. */
+export function voiceoverPictureSignature(segments: readonly Segment[]): string {
+  return JSON.stringify(
+    segments.flatMap((s) => {
+      const { file, inMs, outMs, speed } = clipRender(s);
+      return outMs > inMs ? [[s.id, s.voiceoverLineage ?? s.id, file, inMs, outMs, speed]] : [];
+    }),
+  );
+}
 
 /** Draft-global prefix sums: `offsets[i]` = total effective ms before clip `i`. */
 export function segmentOffsets(segments: Segment[]): number[] {

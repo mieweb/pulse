@@ -2,6 +2,7 @@ import { beforeEach, expect, it, jest } from '@jest/globals';
 import { Children, isValidElement, type ReactNode } from 'react';
 
 import type { VoiceoverTake } from '@/db/schema';
+import type { VoiceoverPart } from '@/core/media/voiceover-placement';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { draftWriteFailureVersion, flushDraftWrites, hasPendingDraftWrites } from './draft-writes';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
@@ -68,24 +69,39 @@ type ButtonProps = {
   disabled?: boolean;
   children?: ReactNode;
 };
-function sheet(words: string[], preferredTakeId?: string, name: string | null = null) {
-  const take = {
+function sheet(
+  words: string[],
+  preferredTakeId?: string,
+  name: string | null = null,
+  parts?: VoiceoverPart[],
+) {
+  const take: VoiceoverTake & { parts?: VoiceoverPart[] } = {
     id: 'take',
     draftId: 'draft',
     sequence: 4,
     name,
+    parts,
     filename: 'voice.caf',
     startMs: 0,
     trimStartMs: 0,
     trimEndMs: 3000,
     playbackRate: 1,
+    pictureAnchor: null,
+    durationMs: 3000,
+    recordStartMs: 0,
+    createdAt: 0,
+    replacedSequence: null,
+    replacedTrimEndMs: null,
+    transcriptStatus: null,
+    transcriptModel: null,
+    transcriptWords: null,
     captionEdit: words.length
       ? JSON.stringify({
           file: 'voice.caf',
           words: words.map((text, i) => ({ text, t0: i * 100, t1: i * 100 + 50 })),
         })
       : null,
-  } as VoiceoverTake;
+  };
   const buttons = new Map<string, ButtonProps>();
   function visit(node: ReactNode) {
     if (!isValidElement<ButtonProps>(node)) return;
@@ -160,6 +176,20 @@ it('uses saved take numbers across gaps in the selector', () => {
   expect(first('Rename Take 4').label).toBe('Take 4');
   first('Next take').onPress!();
   expect(sheet([], 'take')('Rename Take 7').label).toBe('Take 7');
+});
+
+it('orders surviving narration words by their current beats and retakes from the right fragment', () => {
+  const parts = [
+    { startMs: 100, trimStartMs: 2000, trimEndMs: 2600, playbackRate: 1 },
+    { startMs: 1800, trimStartMs: 0, trimEndMs: 600, playbackRate: 1 },
+  ];
+  const controls = () => sheet(['opening', 'cut', 'closing'], undefined, null, parts);
+  controls()('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('take', 100);
+  controls()('Next word').onPress!();
+  controls()('Retake from word').onPress!();
+  expect(correct).toHaveBeenLastCalledWith('take', 1800);
+  expect(controls()('Next word').disabled).toBe(true);
 });
 
 it('allows renaming a single take before choosing a speech model and clearing its name', async () => {

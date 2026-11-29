@@ -74,6 +74,7 @@ export function useDraftCaptions(
   ]);
   const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
+  const voiceoverLayout = settings[0]?.voiceoverLayout;
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
   const status = useTranscriptionStatus();
@@ -97,11 +98,12 @@ export function useDraftCaptions(
     () =>
       composeCaptions(segments, clipRows, layout, {
         takes,
+        voiceoverLayout,
         sourceMuted,
         voiceoverMuted,
         modelId: model?.id ?? null,
       }),
-    [segments, clipRows, layout, takes, sourceMuted, voiceoverMuted, model],
+    [segments, clipRows, layout, takes, voiceoverLayout, sourceMuted, voiceoverMuted, model],
   );
   const ready = useModelReady(model);
 

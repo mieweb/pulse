@@ -107,7 +107,6 @@ import {
   toFileCs,
   wordGripLimits,
   voiceoverWords,
-  voiceoverSpan,
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
@@ -317,7 +316,21 @@ export function EditorScreen({
       ),
     [clips, builtStatus],
   );
-  const voiceover = useVoiceover(draftId, ctl, voiceoverMode, focused, layout);
+  const measuredPicture =
+    !!builtStatus?.ready &&
+    trimmingId === null &&
+    builtStatus.durationMs === layout.totalMs &&
+    builtStatus.clipStartsMs.length === layout.starts.length &&
+    layout.starts.every((start, i) => start === builtStatus.clipStartsMs[i]);
+  const voiceover = useVoiceover(
+    draftId,
+    ctl,
+    voiceoverMode,
+    focused,
+    layout,
+    draft.segments,
+    measuredPicture,
+  );
   const previewOptions = useMemo(
     () => (options ? { ...options, ...voiceover.mix } : null),
     [options, voiceover.mix],
@@ -864,7 +877,8 @@ export function EditorScreen({
     const take = narrationOf(clipId);
     const own = take ? voiceoverWords(take, modelId) : seg && clipWords(seg, captions.clipRows);
     if (!own) return [];
-    const shown = lines.filter((l) => l.clipId === clipId);
+    // Beat reorders can put a recording's later source words first on the timeline.
+    const shown = lines.filter((l) => l.clipId === clipId).sort((a, b) => a.from - b.from);
     return seedStarts(
       own.words,
       shown.map((l) => l.from),
@@ -1041,14 +1055,13 @@ export function EditorScreen({
   // What the selected word's grips may do (timeline ms): its box and how far each edge can go
   // (each edge moves only its own word).
   const spans = clipSpans(draft.segments, layout);
-  for (const take of voiceover.takes) spans.set(take.id, voiceoverSpan(take, layout.totalMs));
   const captionDrag = wordGripLimits(lines, selLine, selWord, spans);
 
   /** A selected word's grip let go: `side` 1 its start, 2 its end, at timeline `ms` (that word
    * only). Saved in the clip's file time, one undo step. */
   const onCaptionDragEnd = (side: number, ms: number) => {
     const line = selLine >= 0 ? lines[selLine] : null;
-    const span = line ? spans.get(line.clipId) : undefined;
+    const span = line?.span ?? (line ? spans.get(line.clipId) : undefined);
     if (!line || !span || !captionDrag) {
       ctl.endScrub(ctl.lastMs);
       return;

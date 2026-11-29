@@ -91,6 +91,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'draftId',
       'order',
       'addedAt',
+      'voiceoverLineage',
       'label',
       'originalFilename',
       'durationMs',
@@ -108,6 +109,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
     integer(value.order) &&
     value.order >= 0 &&
     (value.addedAt === undefined || (integer(value.addedAt) && value.addedAt >= 0)) &&
+    (value.voiceoverLineage == null || isId(value.voiceoverLineage)) &&
     nullableString(value.label) &&
     safePath(value.originalFilename) &&
     finite(value.durationMs) &&
@@ -274,11 +276,16 @@ export function parsePersistedHistory(
   )
     throw new Error(BAD_HISTORY);
   const history = parsed as PersistedHistory;
+  const lineages = historyPictureLineages(history);
   // Early v1 checkpoints predate beat timestamps. Unknown dates use the schema's 0 fallback;
   // replay must never stamp them as newly recorded beats when the user presses Redo.
   for (const step of [...history.past, ...history.future]) {
     for (const taken of takenFrom(step)) {
-      for (const row of [...taken.rows, ...(taken.replaced ?? [])]) row.addedAt ??= 0;
+      for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
+        row.addedAt ??= 0;
+        const lineage = lineages.get(row.id);
+        if (lineage && row.voiceoverLineage == null) row.voiceoverLineage = lineage;
+      }
     }
   }
   return history;
@@ -288,6 +295,22 @@ function takenFrom(step: Step): TakenOutClips[] {
   return step.kind === 'added'
     ? [...(step.taken ? [step.taken] : []), ...(step.splits ?? []).map((split) => split.before)]
     : [];
+}
+
+/** Recover pre-lineage split identities from the actual edits, including dormant Redo rows. */
+export function historyPictureLineages(history: PersistedHistory | null): Map<string, string> {
+  const lineages = new Map<string, string>();
+  if (!history) return lineages;
+  for (const step of [...history.past, ...[...history.future].reverse()]) {
+    if (step.kind !== 'added') continue;
+    for (const split of step.splits ?? []) {
+      if (split.fullyRemoved || split.before.rows.length !== 1) continue;
+      const [parent] = split.before.rows;
+      const lineage = parent.voiceoverLineage ?? lineages.get(parent.id) ?? parent.id;
+      for (const id of split.appliedIds ?? [split.rightId]) lineages.set(id, lineage);
+    }
+  }
+  return lineages;
 }
 
 /** All IDs, including snapshot-only and dormant IDs that have no live segment row. */
@@ -411,6 +434,7 @@ export function remapPersistedHistory(
   const row = (value: Segment): Segment => ({
     ...value,
     addedAt: value.addedAt ?? 0,
+    voiceoverLineage: value.voiceoverLineage ?? value.id,
     id: mapId(value.id),
     draftId: remap.draftId,
     originalFilename: mapPath(value.originalFilename),

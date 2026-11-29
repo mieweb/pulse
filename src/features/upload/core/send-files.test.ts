@@ -46,6 +46,10 @@ jest.mock('@/utils/video', () => ({
 }));
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
+import { readPictureLayout, savePictureLayout } from '@/core/media/voiceover-layout';
+import { rememberVoiceoverLayout } from '@/db/voiceovers';
+import { captureVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import { segmentsForDraft } from '@/db/drafts';
 import { getDraftCaptions } from '@/features/transcription/draft-captions';
 import { expoDb } from '@/db/client';
 import { setCaptionsOff } from '@/db/captions';
@@ -240,6 +244,73 @@ describe('writeSendFiles', () => {
     ]);
     conn.execSync("UPDATE voiceover_takes SET trim_end_ms=trim_start_ms WHERE id='old'");
     expect((await getDraftCaptions('d1')).lines[0].text).toBe('before during after');
+  });
+
+  it('exports only the surviving words of one fitted take after a partial-beat cut', async () => {
+    addDraft();
+    const clips = await segmentsForDraft('d1');
+    const anchor = captureVoiceoverAnchor(
+      { startMs: 3000, recordStartMs: 3000, trimStartMs: 0, durationMs: 5000 },
+      clips,
+    );
+    const file = 'drafts/d1/voiceovers/narration.caf';
+    const words = [
+      { text: 'before', t0: 50, t1: 60 },
+      { text: 'cut', t0: 150, t1: 160 },
+      { text: 'after', t0: 300, t1: 320 },
+    ];
+    conn.runSync("UPDATE drafts SET source_audio_muted=1 WHERE id='d1'");
+    conn.runSync(
+      "INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,caption_edit,playback_rate,picture_anchor) VALUES ('take','d1',?,3000,5000,0,5000,1,?,1.25,?)",
+      file,
+      JSON.stringify({ file, words }),
+      anchor,
+    );
+    conn.runSync(
+      "UPDATE segments SET edit_state=?,edited_duration_ms=3000 WHERE id='s2'",
+      trim(1000, 4000),
+    );
+    const { lines } = await getDraftCaptions('d1');
+    expect(lines.map((l) => [l.text, l.from, l.to, l.t0])).toEqual([
+      ['before', 0, 1, 340],
+      ['after', 2, 3, 440],
+    ]);
+    await writeSendFiles('d1', 11000);
+    expect(cues(vttOf())).toEqual([
+      ['00:00:03.400', 'before'],
+      ['00:00:04.400', 'after'],
+    ]);
+  });
+
+  it('sends narration on the measured frame clock after a new trim and discards that measurement after another edit', async () => {
+    addDraft();
+    const segments = await segmentsForDraft('d1');
+    const file = 'drafts/d1/voiceovers/pickup.caf';
+    const anchor = captureVoiceoverAnchor(
+      { startMs: 5000, recordStartMs: 5000, trimStartMs: 0, durationMs: 1000 },
+      segments,
+    );
+    conn.runSync(
+      "INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,caption_edit,picture_anchor) VALUES ('pickup','d1',?,5000,1000,0,1000,1,?,?)",
+      file,
+      JSON.stringify({ file, words: [{ text: 'pickup', t0: 0, t1: 50 }] }),
+      anchor,
+    );
+    conn.runSync("UPDATE drafts SET source_audio_muted=1 WHERE id='d1'");
+    conn.runSync(
+      "UPDATE segments SET edit_state=?,edited_duration_ms=3000 WHERE id='s1'",
+      trim(1000, 4000),
+    );
+    const trimmed = await segmentsForDraft('d1');
+    const measured = savePictureLayout(trimmed, { starts: [0, 2970, 6970], totalMs: 10970 });
+    rememberVoiceoverLayout('d1', measured);
+    expect(readPictureLayout(segments, measured)).toBeUndefined();
+    expect(readPictureLayout(trimmed, '{')).toBeUndefined();
+    await writeSendFiles('d1', 10970);
+    expect(cues(vttOf())).toEqual([['00:00:03.970', 'pickup']]);
+    conn.runSync("UPDATE segments SET edit_state=NULL,edited_duration_ms=NULL WHERE id='s1'");
+    await writeSendFiles('d1', 12000);
+    expect(cues(vttOf())).toEqual([['00:00:05.000', 'pickup']]);
   });
 
   it('restores video and earlier narration words in a gap exposed by a newer take', async () => {

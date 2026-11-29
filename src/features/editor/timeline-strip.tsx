@@ -21,6 +21,7 @@ import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { EaseOut } from '@/constants/motion';
 import { haptics } from '@/utils/haptics';
 import type { VoiceoverTake } from '@/db/schema';
+import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
 import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
 import {
@@ -250,9 +251,16 @@ export function TimelineStrip(props: Props) {
   const [width, setWidth] = useState(() => Dimensions.get('window').width);
 
   // The gestures are built once; their JS callbacks reach the current props through this.
-  const latest = useRef(props);
+  const voiceoverBars = useMemo(
+    () =>
+      (props.voiceovers ?? []).flatMap((take) =>
+        voiceoverParts(take).map((part, index) => ({ ...part, take, index })),
+      ),
+    [props.voiceovers],
+  );
+  const latest = useRef({ ...props, voiceoverBars });
   useEffect(() => {
-    latest.current = props;
+    latest.current = { ...props, voiceoverBars };
   });
   /** The drawn drag ends, unless a finger has picked a grip up again meanwhile. */
   const clearCapSide = () =>
@@ -268,9 +276,8 @@ export function TimelineStrip(props: Props) {
     voiceoverTap: (ms: number, z: number) => {
       const current = latest.current;
       if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
-      const takes = current.voiceovers ?? [];
-      const hit = voiceoverHit(takes, ms, z);
-      if (hit) current.onVoiceoverTap(hit.timeMs, takes[hit.index].id);
+      const hit = voiceoverHit(current.voiceoverBars, ms, z);
+      if (hit) current.onVoiceoverTap(hit.timeMs, current.voiceoverBars[hit.index].take.id);
     },
     capStart: () => {
       haptics.pickUp();
@@ -837,12 +844,12 @@ export function TimelineStrip(props: Props) {
             <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
           ))}
           {props.showVoiceovers &&
-            (props.voiceovers ?? []).map((take) => (
+            voiceoverBars.map((bar) => (
               <VoiceoverBlock
-                key={take.id}
-                take={take}
+                key={`${bar.take.id}:${bar.index}`}
+                bar={bar}
                 zoom={zoomNow}
-                selected={take.id === props.selectedVoiceoverId}
+                selected={bar.take.id === props.selectedVoiceoverId}
                 disabled={props.voiceoversDisabled}
                 onOpen={props.onVoiceoverTap}
               />
@@ -897,37 +904,41 @@ export function TimelineStrip(props: Props) {
 
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
-  take,
+  bar,
   zoom,
   selected,
   disabled,
   onOpen,
 }: {
-  take: VoiceoverTake;
+  bar: VoiceoverPart & { take: VoiceoverTake; index: number };
   zoom: SharedValue<number>;
   selected: boolean;
   disabled?: boolean;
   onOpen?: (ms: number, takeId: string) => void;
 }) {
+  const start = bar.startMs;
+  const duration = takeDuration(bar);
   const frame = useAnimatedStyle(() => ({
-    left: take.startMs * zoom.get(),
-    width: voiceoverWidth(takeDuration(take), zoom.get()),
+    left: start * zoom.get(),
+    width: voiceoverWidth(duration, zoom.get()),
   }));
-  const name = voiceoverTakeName(take);
+  const name = voiceoverTakeName(bar.take);
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
       accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
-      accessibilityHint={onOpen ? 'Opens Voiceover controls at the start of this take.' : undefined}
+      accessibilityHint={
+        onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
+      }
       accessibilityState={{ disabled: !!disabled, selected }}
-      onAccessibilityTap={onOpen && !disabled ? () => onOpen(take.startMs, take.id) : undefined}
-      testID={`voiceover.take.${take.id}`}
+      onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}
+      testID={`voiceover.take.${bar.take.id}${bar.index ? `.part.${bar.index + 1}` : ''}`}
       style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
       <Text numberOfLines={1} style={styles.voiceoverLabel}>
         {name}
-        {take.playbackRate > 1 ? ` · ${take.playbackRate.toFixed(2)}×` : ''}
+        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
       </Text>
     </Animated.View>
   );
