@@ -11,11 +11,18 @@ import {
 import type { Segment } from '@/db/schema';
 import { selectedModelQuery } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import {
+  voiceoverSettingsQuery,
+  voiceoverTakesQuery,
+  clearVoiceoverTranscriptFailures,
+} from '@/db/voiceovers';
 import { userMessage } from '@/utils/user-message';
 
-import { requestClipTranscripts } from './clip-queue';
+import { needsVoiceoverTranscript } from './voiceover-words';
+import { requestClipTranscripts, requestVoiceoverTranscripts } from './clip-queue';
 import { composeCaptions, type CaptionLine, type ClipLayout } from './compose';
-import { downloadModel, isModelReady } from './model-manager';
+import { useModelReady } from './model';
+import { downloadModel } from './model-manager';
 import { resolveSelectedModel, type WhisperModel } from './models';
 import { useTranscriptionStatus } from './transcription-status';
 
@@ -28,6 +35,9 @@ export type CaptionsState =
 
 export type DraftCaptions = {
   model: WhisperModel | null;
+  modelReady: boolean;
+  /** Speech-model download progress, including when all audible captions are already ready. */
+  downloadProgress: number | null;
   state: CaptionsState;
   /** The draft's captions, on its timeline (centiseconds), as far as they're known. */
   lines: CaptionLine[];
@@ -62,6 +72,11 @@ export function useDraftCaptions(
     draftId,
     model?.id,
   ]);
+  const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
+  const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
+  const voiceoverLayout = settings[0]?.voiceoverLayout;
+  const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
+  const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
   const status = useTranscriptionStatus();
   // A failed download's message, with the model it was for: shown only while that model is the
   // selection (switching cancels a download, and its rejection is no one's error then).
@@ -80,10 +95,17 @@ export function useDraftCaptions(
 
   const clipRows = useMemo(() => clipWordsOf(rows), [rows]);
   const composed = useMemo(
-    () => composeCaptions(segments, clipRows, layout),
-    [segments, clipRows, layout],
+    () =>
+      composeCaptions(segments, clipRows, layout, {
+        takes,
+        voiceoverLayout,
+        sourceMuted,
+        voiceoverMuted,
+        modelId: model?.id ?? null,
+      }),
+    [segments, clipRows, layout, takes, voiceoverLayout, sourceMuted, voiceoverMuted, model],
   );
-  const ready = !!model && isModelReady(model);
+  const ready = useModelReady(model);
 
   // The clips still missing words, asked for whenever that set changes (or the model arrives).
   const missingKey = composed.missing.join('|');
@@ -100,21 +122,48 @@ export function useDraftCaptions(
     request(missingKey, model);
   }, [model, ready, missingKey]);
 
+  // A muted take can still be corrected in the narration transcript. Request words
+  // independently of caption visibility, except when the draft's captions are off
+  // (the export screen supplies no segments).
+  const takeKey = useMemo(
+    () =>
+      segments.length && model
+        ? takes
+            .filter((take) => needsVoiceoverTranscript(take, model.id))
+            .map((take) => take.id)
+            .join('|')
+        : '',
+    [segments.length, model, takes],
+  );
+  const requestTakes = useEffectEvent((key: string, m: WhisperModel) => {
+    const ids = new Set(key.split('|'));
+    requestVoiceoverTranscripts(
+      takes.filter((t) => ids.has(t.id)),
+      m,
+    );
+  });
+  useEffect(() => {
+    if (model && ready && takeKey) requestTakes(takeKey, model);
+  }, [model, ready, takeKey]);
+
+  const downloadProgress =
+    status.kind === 'downloading'
+      ? status.totalBytes
+        ? Math.min(1, status.bytesWritten / status.totalBytes)
+        : 0
+      : null;
   const state: CaptionsState = !model
     ? { status: 'no-model' }
     : composed.missing.length === 0
       ? { status: 'ready' }
-      : status.kind === 'downloading'
-        ? {
-            status: 'downloading',
-            progress: status.totalBytes ? status.bytesWritten / status.totalBytes : 0,
-          }
+      : downloadProgress !== null
+        ? { status: 'downloading', progress: downloadProgress }
         : !ready
           ? { status: 'needs-download' }
           : { status: 'transcribing' };
 
   const download = () => {
-    if (!model) return;
+    if (!model || downloadProgress !== null) return;
     setFailedDownload(null);
     downloadModel(model).catch((e) =>
       setFailedDownload({
@@ -126,11 +175,21 @@ export function useDraftCaptions(
 
   const retry = () => {
     if (!model) return;
-    void clearClipTranscriptFailures(composed.failed, model.id).catch(() => {});
+    void Promise.all([
+      clearClipTranscriptFailures(composed.failed, model.id),
+      clearVoiceoverTranscriptFailures(
+        takes
+          .filter((t) => t.transcriptModel === model.id && t.transcriptStatus === 'error')
+          .map((t) => t.id),
+        model.id,
+      ),
+    ]).catch((e: unknown) => console.warn('[captions] could not retry', e));
   };
 
   return {
     model,
+    modelReady: ready,
+    downloadProgress,
     state,
     lines: composed.lines,
     clipRows,

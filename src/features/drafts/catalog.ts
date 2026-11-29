@@ -1,10 +1,12 @@
+import { readPictureLayout } from '@/core/media/voiceover-layout';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { currentExportDuration, type ExportAudio } from '@/core/media/merge-signature';
 import type { CatalogRows, CatalogTranscriptRow } from '@/db/catalog-queries';
 import { clipWordsOf } from '@/db/clip-transcripts';
 import { draftDisplayName } from '@/db/drafts';
 import { hostContextOf } from '@/db/host-context';
 import type { Segment, UploadJob, UploadReceipt } from '@/db/schema';
-import { composeCaptions } from '@/features/transcription/compose';
+import { composeCaptions, type NarrationCaptions } from '@/features/transcription/compose';
 import { effMs } from '@/utils/segment-window';
 import { exportRelPath } from '@/utils/media-paths';
 
@@ -173,12 +175,12 @@ function fileRef(root: string, rel: string, bytes?: number): CatalogFileRef {
 function hasCaptions(
   clips: Segment[],
   transcriptOf: ReadonlyMap<string, CatalogTranscriptRow>,
-  modelInUse: boolean,
+  narration: NarrationCaptions,
 ): boolean {
   const placed = clips.filter((s) => effMs(s) > 0);
   const own = placed.flatMap((s) => transcriptOf.get(s.id) ?? []);
-  const composed = composeCaptions(placed, clipWordsOf(own));
-  const complete = !modelInUse || composed.missing.length === 0;
+  const composed = composeCaptions(placed, clipWordsOf(own), undefined, narration);
+  const complete = !narration.modelId || composed.missing.length === 0;
   return complete && composed.lines.length > 0;
 }
 
@@ -264,6 +266,16 @@ export function projectCatalog(
     const clips = clipsOf.get(d.id) ?? [];
     const job = jobOf.get(d.id);
     const bytes = exportBytes.get(d.id);
+    const mix = {
+      takes: placeVoiceoverTakes(
+        rows.voiceoverTakes.filter((take) => take.draftId === d.id),
+        clips,
+        readPictureLayout(clips, d.voiceoverLayout),
+      ),
+      voiceoverLayout: d.voiceoverLayout,
+      sourceMuted: d.sourceAudioMuted,
+      voiceoverMuted: d.voiceoverMuted,
+    };
     const current =
       currentExportDuration(
         {
@@ -273,11 +285,7 @@ export function projectCatalog(
         },
         clips,
         audio,
-        {
-          takes: rows.voiceoverTakes.filter((take) => take.draftId === d.id),
-          sourceMuted: d.sourceAudioMuted,
-          voiceoverMuted: d.voiceoverMuted,
-        },
+        mix,
       ) != null;
     return {
       id: d.id,
@@ -289,7 +297,8 @@ export function projectCatalog(
       durationMs: d.durationMs,
       ...(current ? { bytes } : null),
       // Turned off, none go up (getDraftCaptions), whatever the clips hold.
-      hasCaptions: !d.captionsOff && hasCaptions(clips, transcriptOf, captionModel != null),
+      hasCaptions:
+        !d.captionsOff && hasCaptions(clips, transcriptOf, { ...mix, modelId: captionModel }),
       ...(d.hostConfirmedAt != null ? { confirmedAt: d.hostConfirmedAt } : null),
       poster: d.coverThumbnail ? fileRef(root, d.coverThumbnail) : null,
       ...(current ? { export: fileRef(root, exportRelPath(d.id), bytes) } : null),

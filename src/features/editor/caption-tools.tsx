@@ -4,7 +4,6 @@ import type { SharedValue } from 'react-native-reanimated';
 import { lineAt, type CaptionLine } from '@/features/transcription/compose';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
-import { formatClipCount } from '@/utils/format';
 import { Icon } from '@/components/icon';
 
 import { CaptionToolbar } from './clip-toolbar';
@@ -59,9 +58,15 @@ export function CaptionTools({
   // Merge: the sentence under the playhead and the next, or the two either side of the gap it's
   // in (in the same clip).
   const first = at.line >= 0 ? at.line : at.next > 0 ? at.next - 1 : -1;
+  const current = lines[first];
+  const next = lines[first + 1];
   const mergeLine =
-    first >= 0 && first + 1 < lines.length && lines[first].clipId === lines[first + 1].clipId
-      ? lines[first]
+    current &&
+    next &&
+    current.clipId === next.clipId &&
+    current.to === next.from &&
+    current.span === next.span
+      ? current
       : null;
   return (
     <CaptionToolbar
@@ -221,7 +226,7 @@ export function CaptionStatus({
   } else if (st.status === 'transcribing') {
     text = 'Making captions…';
   } else if (captions.failed.length) {
-    text = `Couldn’t caption ${formatClipCount(captions.failed.length)}. Tap to try again.`;
+    text = 'Some speech couldn’t be captioned. Tap to try again.';
     onPress = captions.retry;
   }
   if (!text) return null;

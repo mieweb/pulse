@@ -5,7 +5,6 @@ import Animated, {
   scrollTo,
   useAnimatedReaction,
   useAnimatedRef,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useDerivedValue,
   useFrameCallback,
@@ -21,6 +20,7 @@ import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { EaseOut } from '@/constants/motion';
 import { haptics } from '@/utils/haptics';
 import type { VoiceoverTake } from '@/db/schema';
+import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
 import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
 import {
@@ -39,6 +39,7 @@ import {
   DP_PER_MS,
   MAX_DP_PER_MS,
   minDpPerMs,
+  snapPlayhead,
   snapToFrame,
   trimPreviewTarget,
   trimSourceBounds,
@@ -46,9 +47,12 @@ import {
   type ZoomRequest,
 } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
+import { usePlayheadScroll } from './use-playhead-scroll';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
-import { voiceoverTapTime, voiceoverWidth } from './voiceover-lane';
+import { takeDuration } from '@/core/media/voiceover-timing';
+import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
+import { voiceoverTakeName } from './voiceover-take-name';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
@@ -134,6 +138,7 @@ type Props = {
   covers: ReadonlyMap<string, string | null>;
   peaks: ReadonlyMap<string, Peaks | null>;
   layout: TimelineLayout;
+  snapTargets: readonly number[];
   selected: number;
   trim: TrimInfo | null;
   values: PlayheadValues;
@@ -141,8 +146,9 @@ type Props = {
   captions: readonly CanvasCaption[];
   voiceovers?: readonly VoiceoverTake[];
   showVoiceovers?: boolean;
+  selectedVoiceoverId?: string;
   /** Open narration controls at a tapped take's timeline position. */
-  onVoiceoverTap?: (ms: number) => void;
+  onVoiceoverTap?: (ms: number, takeId: string) => void;
   voiceoversDisabled?: boolean;
   /** The selected caption (index in `captions`), or -1; its selected word, or -1. */
   captionSelected: number;
@@ -179,7 +185,7 @@ type Props = {
  */
 export function TimelineStrip(props: Props) {
   const { clips, covers, peaks, layout, selected, trim, values, captions, captionSelected } = props;
-  const { captionWord, captionDrag } = props;
+  const { captionWord, captionDrag, snapTargets } = props;
   const { timeMs, totalMs, mode, trimTarget } = values;
 
   // The strip spans the screen: start centred before the first layout (no frame off-centre).
@@ -247,9 +253,16 @@ export function TimelineStrip(props: Props) {
   const [width, setWidth] = useState(() => Dimensions.get('window').width);
 
   // The gestures are built once; their JS callbacks reach the current props through this.
-  const latest = useRef(props);
+  const voiceoverBars = useMemo(
+    () =>
+      (props.voiceovers ?? []).flatMap((take) =>
+        voiceoverParts(take).map((part, index) => ({ ...part, take, index })),
+      ),
+    [props.voiceovers],
+  );
+  const latest = useRef({ ...props, voiceoverBars });
   useEffect(() => {
-    latest.current = props;
+    latest.current = { ...props, voiceoverBars };
   });
   /** The drawn drag ends, unless a finger has picked a grip up again meanwhile. */
   const clearCapSide = () =>
@@ -265,8 +278,8 @@ export function TimelineStrip(props: Props) {
     voiceoverTap: (ms: number, z: number) => {
       const current = latest.current;
       if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
-      const at = voiceoverTapTime(current.voiceovers ?? [], ms, z);
-      if (at != null) current.onVoiceoverTap(at);
+      const hit = voiceoverHit(current.voiceoverBars, ms, z);
+      if (hit) current.onVoiceoverTap(hit.timeMs, current.voiceoverBars[hit.index].take.id);
     },
     capStart: () => {
       haptics.pickUp();
@@ -462,23 +475,16 @@ export function TimelineStrip(props: Props) {
     mode.set(Mode.scrub);
     scheduleOnRN(dragStart);
   };
-  const onScroll = useAnimatedScrollHandler({
-    onBeginDrag: () => begin(),
-    onScroll: (e) => {
-      offsetNow.set(e.contentOffset.x);
-      if (!user.get() || pinching.get() || moving.get()) return;
-      timeMs.set(clamp(e.contentOffset.x / zoomNow.get(), 0, totalMs.get()));
-    },
-    onEndDrag: (e) => {
-      // No fling: done now; otherwise the momentum's end finishes it. (A drag that wasn't a scrub,
-      // a pinch's fingers, is put back under the playhead by the loop above, momentum and all.)
-      if (moving.get() || !user.get()) return;
-      if (Math.abs(e.velocity?.x ?? 0) < 0.01) finish();
-    },
-    onMomentumEnd: () => {
-      if (!moving.get()) finish();
-    },
-  });
+  const move = (x: number) => {
+    'worklet';
+    offsetNow.set(x);
+    if (!user.get() || moving.get() || pinchy()) return;
+    const scale = zoomNow.get();
+    const total = totalMs.get();
+    const raw = clamp(x / scale, 0, total);
+    timeMs.set(Math.min(total, snapPlayhead(raw, scale, snapTargets)));
+  };
+  const onScroll = usePlayheadScroll(begin, move, finish);
 
   const [gestures] = useState(() => {
     // The scroll view, as a gesture the others can run alongside.
@@ -490,8 +496,8 @@ export function TimelineStrip(props: Props) {
         // A touch on a moving strip stops it (the scroll view does), and does only that.
         stopped.set(user.get());
       })
-      .onEnd((e) => {
-        if (stopped.get() || mode.get() !== Mode.idle) return;
+      .onEnd((e, success) => {
+        if (!success || stopped.get() || mode.get() !== Mode.idle) return;
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
         const y = e.y - RULER_HEIGHT;
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
@@ -524,6 +530,7 @@ export function TimelineStrip(props: Props) {
         .onStart(() => {
           const info = trimInfo.get();
           if (!info) return;
+          finish(); // A grip can be picked up over a still-coasting strip.
           side.set(s);
           delta.set(0);
           atLimit.set(false);
@@ -589,6 +596,7 @@ export function TimelineStrip(props: Props) {
         .onStart(() => {
           const info = capInfo.get();
           if (!info) return;
+          finish();
           capHeld.set(side);
           capSide.set(side);
           capSnapped.set(false);
@@ -833,12 +841,12 @@ export function TimelineStrip(props: Props) {
             <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
           ))}
           {props.showVoiceovers &&
-            (props.voiceovers ?? []).map((take, i) => (
+            voiceoverBars.map((bar) => (
               <VoiceoverBlock
-                key={take.id}
-                take={take}
-                index={i}
+                key={`${bar.take.id}:${bar.index}`}
+                bar={bar}
                 zoom={zoomNow}
+                selected={bar.take.id === props.selectedVoiceoverId}
                 disabled={props.voiceoversDisabled}
                 onOpen={props.onVoiceoverTap}
               />
@@ -893,37 +901,41 @@ export function TimelineStrip(props: Props) {
 
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
-  take,
-  index,
+  bar,
   zoom,
+  selected,
   disabled,
   onOpen,
 }: {
-  take: VoiceoverTake;
-  index: number;
+  bar: VoiceoverPart & { take: VoiceoverTake; index: number };
   zoom: SharedValue<number>;
+  selected: boolean;
   disabled?: boolean;
-  onOpen?: (ms: number) => void;
+  onOpen?: (ms: number, takeId: string) => void;
 }) {
+  const start = bar.startMs;
+  const duration = takeDuration(bar);
   const frame = useAnimatedStyle(() => ({
-    left: take.startMs * zoom.get(),
-    width: voiceoverWidth(take.trimEndMs - take.trimStartMs, zoom.get()),
+    left: start * zoom.get(),
+    width: voiceoverWidth(duration, zoom.get()),
   }));
+  const name = voiceoverTakeName(bar.take);
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={
-        onOpen ? `Edit voiceover take ${index + 1}` : `Voiceover take ${index + 1}`
+      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
+      accessibilityHint={
+        onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
       }
-      accessibilityHint={onOpen ? 'Opens Voiceover controls at the start of this take.' : undefined}
-      accessibilityState={{ disabled: !!disabled }}
-      onAccessibilityTap={onOpen && !disabled ? () => onOpen(take.startMs) : undefined}
-      testID={`voiceover.take.${take.id}`}
-      style={[styles.voiceover, frame]}>
+      accessibilityState={{ disabled: !!disabled, selected }}
+      onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}
+      testID={`voiceover.take.${bar.take.id}${bar.index ? `.part.${bar.index + 1}` : ''}`}
+      style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
       <Text numberOfLines={1} style={styles.voiceoverLabel}>
-        Take {index + 1}
+        {name}
+        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
       </Text>
     </Animated.View>
   );
@@ -942,6 +954,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
+  selectedVoiceover: { borderWidth: 2, borderColor: '#fff' },
   voiceoverLabel: { fontSize: 11, color: '#fff', paddingHorizontal: 6, fontWeight: '600' },
   capFrame: {
     position: 'absolute',

@@ -7,6 +7,30 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Voiceover correction and captions (#224, #345)
+
+The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
+are lower-panel buttons. At large text sizes, Previous/Next tool pages through Fit, Transcript,
+Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
+Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
+Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
+word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
+actions sit outside the scrolling options. The model picker has a lower Back to transcript
+button. After a picture cut, the surviving audio remains available through the same take and word controls. Undo and Redo of a transcript cut restore and reapply both tracks. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
+and the [voiceover workflow](voiceover.md).
+
+In the editor, tapping a frame in the video strip opens the tools for that clip. The lower
+**Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
+frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
+remain part of the editor audit below.
+The **Snap** switch beside Play is available in both views and in Voiceover. With larger
+text or a narrow screen, the time readout moves to its own row above the buttons. On the
+667-point iPhone SE at maximum Dynamic Type, the idle Voiceover panel puts Snap
+above the lower half of the screen (y 239–303). **Done** at the bottom (y 613–657)
+returns to the editor, where Snap spans y 315–379 and its center is in the lower
+half. The simulator verified this path. Thumb reach from either hand remains a
+physical check. [Simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and

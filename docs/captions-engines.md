@@ -27,6 +27,25 @@ Licences: whisper.rn, whisper.cpp and the Whisper weights are MIT. Parakeet's we
 under CC BY 4.0; ggml-org's GGUF conversion is labelled MIT, but a conversion can't change the
 weights' licence, so the app credits NVIDIA and the licence in the On-device AI sheet.
 
+## Voiceover narration
+
+A saved voiceover take uses the same selected on-device model as a video clip. Recording and
+Undo can proceed while transcription is pending. The worker pauses inference during capture
+and reads the original narration CAF when it resumes. Empty results mean no speech was found.
+Failed recognition can be retried in the editor. Each take keeps its words in source time, so a
+trim or a change to narration speed immediately moves its caption words on the draft timeline.
+
+The editor and Export preview compose one caption lane. Muting **Video audio** or **Narration**
+omits that track's spoken words from the lane. Where audible cues overlap, the most recently
+recorded narration takes priority, followed by earlier narration and then the video. Video
+captions resume in the gaps. The Narration transcript keeps each take's own words available for
+correction, including when muted. Caption text edits take precedence over automatic results.
+
+**Send** uses the same composition for timed WebVTT captions. While an audible source still
+needs transcription for the selected model, the Export screen indicates that sending now omits
+captions. The local Save and Share actions produce the existing MP4 with mixed audio.
+See [Voiceover](voiceover.md) for recording, correction, and fit-to-beat controls.
+
 ## Measurements
 
 Speech drafts in `.devrun/whisper/` (git-excluded; runbook in its README). Error rates are against

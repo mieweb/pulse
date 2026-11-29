@@ -1,7 +1,11 @@
 # Voiceover phase one validation
 
 2026-11-25, iOS first, [issue #224](https://github.com/mieweb/pulse/issues/224).
-Behavior and build instructions: [voiceover.md](../voiceover.md).
+The November 25 results below cover the original recording prototype. The November 28
+[correction, transcript and fit validation](../../screenshots/validation/voiceover-corrections/README.md)
+covers Phase 2. The [voiceover guide](../voiceover.md) describes the current workflow.
+The [test-build release notes](voiceover-test-notes.json) cover the complete change set for the
+2.8.0 editor. Use the [local test-build instructions](README.md) to include them in About.
 
 ## Review follow-up
 
@@ -159,6 +163,6 @@ Fresh before-tap / after-tap images and the simulator report are linked above. R
 audio is excluded from repository artifacts. The native mix harness and PCM writer checks are
 reproducible from the submodule; generated media stays outside the repository.
 
-Phase two's replacement, truncation and transcript assistance, plus narration Redo, remain
-outside this implementation. Recording at an earlier position adds an independent overlapping
-take rather than replacing existing narration.
+In the November 25 prototype, recording at an earlier position added an overlapping take.
+Phase 2 adds replacement and transcript assistance. The [current Voiceover guide](../voiceover.md)
+describes whole-take Undo and Redo.

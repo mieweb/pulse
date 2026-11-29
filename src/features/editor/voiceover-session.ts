@@ -119,6 +119,11 @@ export class VoiceoverSession {
     return this.unsaved != null;
   }
 
+  /** Leaving the panel would cancel a recording or discard an unsaved file. */
+  get hasUnfinishedTake() {
+    return this.held || this.finishTask !== null || this.canRetrySave;
+  }
+
   retry(): Promise<void> {
     if (this.phase !== 'failed') return this.finishTask ?? Promise.resolve();
     const generation = this.generation;

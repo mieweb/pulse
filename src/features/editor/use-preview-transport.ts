@@ -301,9 +301,9 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         covered.set(1);
       },
       /** Move the playhead and the preview to `ms` (a tap, a selection). */
-      seekTo: (ms: number) => {
+      seekTo: (ms: number, { allowEnd = false } = {}) => {
         c.cancelPlace();
-        const t = Math.max(0, Math.min(ms, Math.max(0, c.totalMs - 1)));
+        const t = Math.max(0, Math.min(ms, allowEnd ? c.totalMs : c.totalMs - 1));
         c.target = t;
         c.afterBuild = null;
         timeMs.set(t);

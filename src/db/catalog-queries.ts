@@ -1,4 +1,4 @@
-import { asc, count, eq, gte, sql } from 'drizzle-orm';
+import { asc, count, eq, gt, gte, sql } from 'drizzle-orm';
 
 import { CAPTIONS_OFF_KEY_PREFIX } from './captions';
 import { db } from './client';
@@ -41,6 +41,7 @@ export type CatalogDraftRow = {
   coverThumbnail: string | null;
   /** The person turned the draft's captions off (`captions.off:<id>`, isCaptionsOff). */
   captionsOff: boolean;
+  voiceoverLayout?: string | null;
   sourceAudioMuted: boolean;
   voiceoverMuted: boolean;
 };
@@ -88,6 +89,7 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
         mergedDurationMs: drafts.mergedDurationMs,
         hostConfirmedAt: drafts.hostConfirmedAt,
         sourceAudioMuted: drafts.sourceAudioMuted,
+        voiceoverLayout: drafts.voiceoverLayout,
         voiceoverMuted: drafts.voiceoverMuted,
         clipCount: count(segments.id),
         durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs})), 0)`,
@@ -107,6 +109,7 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
     voiceoverTakes: tx
       .select()
       .from(voiceoverTakes)
+      .where(gt(voiceoverTakes.trimEndMs, voiceoverTakes.trimStartMs))
       .orderBy(asc(voiceoverTakes.draftId), asc(voiceoverTakes.sequence))
       .all(),
     transcripts:

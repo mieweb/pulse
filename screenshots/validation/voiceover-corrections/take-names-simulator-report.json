@@ -1,0 +1,117 @@
+{
+  "fixture": {
+    "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+    "savedTakes": [1, 2, 3],
+    "take2": {
+      "recordPressMs": 2800,
+      "barStartMs": 3000,
+      "sourceTrimStartMs": 250,
+      "sourceTrimEndMs": 2250,
+      "rate": 1.25,
+      "audibleEndMs": 4600
+    },
+    "take3": {
+      "barStartMs": 5200,
+      "transcriptWord": "Closing"
+    }
+  },
+  "runs": {
+    "baseline": {
+      "build": 3455,
+      "hermesSha256": "806af54cf706eea4bdd67e366cdc7c758246a22f922f2e279586901293a96ae2",
+      "cursorBeforeUndoMs": 3800,
+      "removedSequence": 2,
+      "undoSeekMs": 2800,
+      "timelineLabelsAfterUndo": ["Edit voiceover take 1", "Edit voiceover take 2"],
+      "survivingSequence3TranscriptLabel": "Take 2/2",
+      "renameOffered": false,
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "large"
+    },
+    "after": {
+      "build": 3456,
+      "hermesSha256": "d229a6901384c1b0730ba2cec9f16fa382df49101bae0ea4c116bb54d13cb7c1",
+      "cursorBeforeUndoMs": 3800,
+      "removedSequence": 2,
+      "undoSeekMs": 3000,
+      "timelineLabelsAfterUndo": ["Edit voiceover, Take 1", "Edit voiceover, Take 3"],
+      "survivingSequence3TranscriptLabel": "Take 3",
+      "renamePrefills": ["Take 2", "Pickup"],
+      "renamedTake": "Pickup",
+      "renameSurvivesUndoRedo": true,
+      "redoSeekMs": 4600,
+      "restoredBarSelected": true,
+      "renameSurvivesProcessRestart": true,
+      "softwareKeyboardVisible": true,
+      "renameFieldAndButtons": {
+        "voiceover.name": {
+          "x": 16,
+          "y": 324,
+          "width": 343,
+          "height": 42
+        },
+        "Cancel": {
+          "x": 82,
+          "y": 370,
+          "width": 87,
+          "height": 52
+        },
+        "voiceover.name.save": {
+          "x": 175,
+          "y": 370,
+          "width": 119,
+          "height": 52
+        }
+      },
+      "clearingNameRestores": "Take 2",
+      "inPlaceUpdateFrom": 3455,
+      "selectedSpeechModelAfterReopen": "parakeet-tdt-0.6b-v3-q4_0",
+      "modelFileSha256Unchanged": {
+        "models/ggml-parakeet-tdt-0.6b-v3-q4_0.bin": "aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e",
+        "vad/ggml-silero-v6.2.0.bin": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+      },
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "large"
+    },
+    "large": {
+      "build": 3456,
+      "hermesSha256": "d229a6901384c1b0730ba2cec9f16fa382df49101bae0ea4c116bb54d13cb7c1",
+      "cursorBeforeUndoMs": 3600,
+      "removedSequence": 2,
+      "undoSeekMs": 3000,
+      "timelineLabelsAfterUndo": ["Edit voiceover, Take 1", "Edit voiceover, Take 3"],
+      "survivingSequence3TranscriptLabel": "Take 3",
+      "renamePrefills": ["Take 2", "Pickup"],
+      "renamedTake": "Pickup",
+      "renameSurvivesUndoRedo": true,
+      "redoSeekMs": 4600,
+      "restoredBarSelected": true,
+      "renameSurvivesProcessRestart": true,
+      "softwareKeyboardVisible": true,
+      "renameFieldAndButtons": {
+        "voiceover.name": {
+          "x": 16,
+          "y": 269,
+          "width": 343,
+          "height": 98
+        },
+        "Cancel": {
+          "x": 29,
+          "y": 366,
+          "width": 129,
+          "height": 56
+        },
+        "voiceover.name.save": {
+          "x": 163,
+          "y": 366,
+          "width": 184,
+          "height": 56
+        }
+      },
+      "clearingNameRestores": "Take 2",
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "accessibility-extra-extra-extra-large"
+    }
+  },
+  "unverified": ["Physical one-handed reach", "Spoken screen-reader announcements"]
+}

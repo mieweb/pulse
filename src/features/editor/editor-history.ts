@@ -1,5 +1,12 @@
 import type { TakenOutClips } from '@/db/drafts';
-import type { AddedStep, Present, Snapshot, SnapshotDiff, Step } from '@/core/types/editor-history';
+import type {
+  AddedStep,
+  NarrationCaptionStep,
+  Present,
+  Snapshot,
+  SnapshotDiff,
+  Step,
+} from '@/core/types/editor-history';
 import {
   redo as redoStep,
   undo as undoStep,
@@ -80,6 +87,7 @@ const isEmpty = (d: SnapshotDiff) =>
 export type Plan =
   | { kind: 'none'; history: History<Step> }
   | { kind: 'state'; history: History<Step>; diff: SnapshotDiff }
+  | { kind: 'narrationCaption'; history: History<Step>; step: NarrationCaptionStep }
   | { kind: 'takeOut'; history: History<Step>; step: AddedStep; ids: string[] }
   | { kind: 'putBack'; history: History<Step>; step: AddedStep & { taken: TakenOutClips } };
 
@@ -89,6 +97,7 @@ export function planStep(h: History<Step>, direction: 'undo' | 'redo', now: Pres
     const stack = direction === 'undo' ? h.past : h.future;
     const top = stack[stack.length - 1];
     if (!top) return { kind: 'none', history: h };
+    if (top.kind === 'narrationCaption') return { kind: 'narrationCaption', history: h, step: top };
     if (top.kind === 'added') {
       if (direction === 'undo') {
         return { kind: 'takeOut', history: h, step: top, ids: top.ids };

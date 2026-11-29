@@ -17,6 +17,7 @@ import { runDataMigrations, type DataMigration } from './data-migrations';
 import { dropBakedEdits } from './baked-edits-migration';
 import { dropDraftTokens } from './draft-token-migration';
 import { legacyDraftsImport } from './legacy-migration';
+import { finishVoiceoverPictureMigration } from './voiceover-picture-migration';
 import { cacheDir, documentDir } from '@/utils/storage-root';
 
 /**
@@ -123,6 +124,9 @@ export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Pr
   }
   migration ??= migrate(db, migrations)
     .then(async () => {
+      // Bind to the active picture before legacy cleanup runs. A saved Redo may still restore
+      // split descendants that play the baked movie and depend on that same clock.
+      finishVoiceoverPictureMigration(expoDb);
       await runDataMigrations(dataMigrationsFor(mode));
       try {
         afterMigrations?.();

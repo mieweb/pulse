@@ -1,9 +1,10 @@
 import type { MergeOptions } from '@mieweb/pulse-editor';
 
 import type { VoiceoverTake } from '@/db/schema';
+import { voiceoverParts } from './voiceover-placement';
 import { absolutize } from '@/utils/file-store';
 
-/** Saved draft audio, independent of the ordered video clips. */
+/** The draft’s narration and track mute settings. Placed takes can have several audible windows. */
 export type VoiceoverMix = {
   takes: readonly VoiceoverTake[];
   sourceMuted: boolean;
@@ -23,11 +24,14 @@ export function toVoiceoverMix(
   return {
     sourceMuted: mix.sourceMuted,
     voiceoverMuted: mix.voiceoverMuted,
-    voiceover: mix.takes.map((take) => ({
-      uri: absolutize(take.filename),
-      timelineStartMs: take.startMs,
-      sourceStartMs: take.trimStartMs,
-      sourceEndMs: take.trimEndMs,
-    })),
+    voiceover: mix.takes.flatMap((take) =>
+      voiceoverParts(take).map((part) => ({
+        uri: absolutize(take.filename),
+        timelineStartMs: part.startMs,
+        sourceStartMs: part.trimStartMs,
+        sourceEndMs: part.trimEndMs,
+        ...(part.playbackRate > 1 ? { playbackRate: part.playbackRate } : {}),
+      })),
+    ),
   };
 }

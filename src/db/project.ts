@@ -1,3 +1,5 @@
+import { checkVoiceoverCorrections } from './voiceover-recovery';
+import { bindLegacyPicture } from './voiceover-picture-migration';
 import { eq, getTableColumns, inArray, is, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -6,7 +8,9 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import journal from '../../drizzle/meta/_journal.json';
 import {
   historyClipIds,
+  historyPictureLineages,
   historyOwnedClipIds,
+  type HistoryOwners,
   assertHistoryOwnership,
   parsePersistedHistory,
   remapPersistedHistory,
@@ -88,6 +92,7 @@ const KEPT_BY_RESTORE = TABLES.filter((t) => isLocal(t) && t !== schema.uploadJo
 
 /** The newest schema migration this build ships. */
 export const APP_SCHEMA_VERSION = journal.entries[journal.entries.length - 1].when;
+const pictureAnchorVersion = journal.entries[27].when;
 export const KNOWN_SCHEMA_VERSIONS = new Set(journal.entries.map((e) => e.when));
 
 /** The newest migration applied to `conn` (drizzle records each in `__drizzle_migrations`). */
@@ -253,7 +258,7 @@ const isPlainEntry = (entry: unknown, taken: Set<string>) =>
 const DAMAGED_PROJECT = 'This .pulse file is damaged.';
 
 /** A project's canonical live and dormant rows establish ownership before any IDs are copied. */
-function projectHistoryOwners(tables: Record<string, Row[]>): Map<string, string> {
+function projectHistoryOwners(tables: Record<string, Row[]>): HistoryOwners {
   const owners = new Map<string, string>();
   const claim = (id: string, draftId: string) => {
     const current = owners.get(id);
@@ -265,7 +270,13 @@ function projectHistoryOwners(tables: Record<string, Row[]>): Map<string, string
     const history = parsePersistedHistory(row.undoHistory as string | null | undefined, draftId);
     if (history) for (const id of historyOwnedClipIds(history)) claim(id, draftId);
   }
-  return owners;
+  const takes = new Map(
+    (tables.voiceover_takes ?? []).map((r) => [
+      r.id as string,
+      { draftId: r.draftId as string, filename: r.filename as string },
+    ]),
+  );
+  return { clips: owners, takes };
 }
 
 /** Redo rows without their videos must never be accepted as a recoverable history. */
@@ -273,6 +284,7 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
     const history = parsePersistedHistory(
       row.undoHistory as string | null | undefined,
@@ -421,6 +433,9 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
     tx.delete(schema.uploadJobs).run();
     for (const t of [...CARRIED].reverse()) tx.delete(t).run();
     insertAll(tx, doc.tables);
+    if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
+      for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
+    }
   });
 }
 
@@ -476,6 +491,7 @@ export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void
 }
 
 export type CopyPlan = {
+  legacyPicture?: boolean;
   rows: Record<string, Row[]>;
   /** New relative path → the document's path, for every file the copy needs. */
   files: Map<string, string>;
@@ -513,6 +529,9 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     if (history) for (const id of historyClipIds(history)) clipId(draft, id);
   }
   const takeIds = new Map((t.voiceover_takes ?? []).map((r) => [r.id as string, freshId()]));
+  const lineages = new Map(
+    [...histories].map(([id, history]) => [id, historyPictureLineages(history)]),
+  );
   const draftOfSeg = new Map((t.segments ?? []).map((r) => [r.id as string, r.draftId as string]));
   const paths = new Map<string, Map<string, string>>(
     [...draftIds.keys()].map((id) => [id, new Map()]),
@@ -555,6 +574,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     return {
       ...r,
       id: clipId(draft, r.id as string),
+      voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
       originalFilename: p(r.originalFilename),
       editedFilename: p(r.editedFilename),
@@ -564,6 +584,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
   });
   const voiceovers = (t.voiceover_takes ?? []).map((r) => ({
     ...r,
+    captionEdit: r.captionEdit == null ? null : remapCaption(r.captionEdit, r.draftId as string),
     id: takeIds.get(r.id as string),
     draftId: draftIds.get(r.draftId as string),
     filename: remap(r.filename as string, r.draftId as string),
@@ -589,6 +610,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
             remapPersistedHistory(history, {
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
+              mapTakeId: (id) => takeIds.get(id),
               mapPath: (path) => remap(path, draft),
             }),
           )
@@ -607,6 +629,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
   };
   return {
     draftIds: [...draftIds.values()],
+    legacyPicture: (doc.schemaVersion ?? 0) < pictureAnchorVersion,
     files,
     rows: {
       drafts: (t.drafts ?? []).map((r) => ({
@@ -644,6 +667,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
 export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
   drizzle(conn).transaction((tx) => {
     insertAll(tx, plan.rows);
+    if (plan.legacyPicture) for (const id of plan.draftIds) bindLegacyPicture(tx, id);
     // Copying changes IDs and paths, so the source checkpoint cannot describe the new rows.
     // Stamp it in the same transaction as the rows, after all children have been inserted.
     for (const row of plan.rows.drafts ?? []) {

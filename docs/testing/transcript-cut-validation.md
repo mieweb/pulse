@@ -19,8 +19,7 @@ caption text and **Hide word** removes only the caption.
 
 This first pass handles one timed word strictly inside one source beat, with a playable frame
 remaining on each side. It creates two ranges sharing the original media. Whole-beat/edge cuts,
-passage moves and automatic audio crossfades are deferred. Separate draft narration keeps its
-existing draft-clock placement, matching other video edits.
+passage moves and automatic audio crossfades are deferred. This historical check predates beat-relative narration. See [Voiceover](../voiceover.md#using-it).
 
 ## Native demonstration
 
@@ -75,4 +74,4 @@ Simulator layout/accessibility evidence does not establish physical thumb reach 
 full VoiceOver announcements, small-screen/large-text/RTL layout or Android UI behavior. Precise
 variable-frame-rate cuts, naturally spoken word boundaries and native `.pulse` transfer of this
 specific edit remain unverified. Existing generic history/transfer regressions pass. Native
-recording and voiceover behavior were outside this check; narration remains anchored as above.
+recording and voiceover behavior were outside this check. For current behavior, see [Voiceover](../voiceover.md#using-it).

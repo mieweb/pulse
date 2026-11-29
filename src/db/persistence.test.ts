@@ -20,6 +20,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
+import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
 import { mockModule as sqlite } from '@/test-support/expo-sqlite-node';
@@ -54,7 +55,7 @@ import {
 } from './project';
 import * as schema from './schema';
 import { openLibrary, takeSnapshot } from './snapshots';
-import { renderKey } from '@/utils/segment-window';
+import { renderKey, splitSegmentAt } from '@/utils/segment-window';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock(
@@ -177,6 +178,7 @@ function seedFixture(conn: SQLiteDatabase) {
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
+        voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
         createdAt: 1790000000123.5, // unixepoch('subsec') * 1000 stores fractions
         lastModified: 1790000000999,
@@ -204,6 +206,7 @@ function seedFixture(conn: SQLiteDatabase) {
     .values([
       {
         id: S1,
+        voiceoverLineage: 'first-picture',
         draftId: D,
         order: 0,
         label: '1',
@@ -217,6 +220,7 @@ function seedFixture(conn: SQLiteDatabase) {
       },
       {
         id: S2,
+        voiceoverLineage: 'second-picture',
         draftId: D,
         order: 1,
         label: '2',
@@ -233,6 +237,7 @@ function seedFixture(conn: SQLiteDatabase) {
       },
       {
         id: S3,
+        voiceoverLineage: 'third-picture',
         draftId: D,
         order: 2,
         label: '3',
@@ -272,6 +277,21 @@ function seedFixture(conn: SQLiteDatabase) {
       id: V1,
       draftId: D,
       filename: VOICEOVER,
+      name: 'Opening narration',
+      pictureAnchor: captureVoiceoverAnchor(
+        { startMs: 350, recordStartMs: 349.75, durationMs: 2000, trimStartMs: 100 },
+        d
+          .select()
+          .from(schema.segments)
+          .where(eq(schema.segments.draftId, D))
+          .orderBy(schema.segments.order)
+          .all(),
+      ),
+      playbackRate: 1.1,
+      transcriptModel: 'base',
+      transcriptStatus: 'done',
+      transcriptWords: '[]',
+      captionEdit: JSON.stringify({ file: VOICEOVER, words: [] }),
       startMs: 350,
       recordStartMs: 349.75,
       durationMs: 2000,
@@ -461,6 +481,13 @@ describe('schema-driven project document', () => {
   it('carries every table and every column (all non-null in the fixture)', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
+    // Cover the optional compound Undo receipt without changing the other archive fixtures.
+    conn.runSync(
+      'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
+      'take-replacement',
+      D,
+      VOICEOVER,
+    );
     assertSchemaCoverage(conn);
     const doc = buildProject(conn, { now: 1, byteLength });
     expect(Object.keys(doc.tables).sort()).toEqual(carriedNames().sort());
@@ -875,6 +902,56 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
 }
 
 describe('undo history in .pulse files', () => {
+  it('reopens and redoes a narration caption edit in an imported draft without changing its source', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    conn.runSync('DELETE FROM upload_jobs WHERE draft_id=?', D);
+    const edit = (file: string, text: string) =>
+      JSON.stringify({ file, words: [{ text, t0: 10, t1: 50 }] });
+    const step = (id: string, direction: 'past' | 'future') => {
+      const saved = savedUndo(conn, id)[direction].at(-1);
+      if (saved?.kind !== 'narrationCaption') throw new Error('Expected a saved narration edit.');
+      return saved;
+    };
+    const before = edit(VOICEOVER, 'before');
+    const after = edit(VOICEOVER, 'after');
+    let app = appLibrary();
+    try {
+      await app.voiceovers.setVoiceoverCaptionEdit(D, V1, before);
+      await app.voiceovers.editVoiceoverCaptionWithUndo(D, V1, after, before);
+      await app.voiceovers.replayVoiceoverCaptionEdit(D, step(D, 'past'), 'undo');
+      expect((await app.voiceovers.getVoiceoverTake(V1))?.captionEdit).toBe(before);
+      const uri = await exportDrafts(conn, [D], 1100);
+      let n = 0;
+      const [copyId] = await importProjectFile(conn, uri, () => `copied-${++n}`);
+
+      app.client.expoDb.closeSync();
+      app = appLibrary();
+      const [copied] = (await app.voiceovers.getVoiceover(copyId)).takes;
+      expect(copied.id).not.toBe(V1);
+      expect(copied.filename).not.toBe(VOICEOVER);
+      expect(readMedia(copied.filename)).toBe(readMedia(VOICEOVER));
+      const redo = step(copyId, 'future');
+      expect(redo).toMatchObject({
+        takeId: copied.id,
+        before: edit(copied.filename, 'before'),
+        after: edit(copied.filename, 'after'),
+      });
+      await app.voiceovers.replayVoiceoverCaptionEdit(copyId, redo, 'redo');
+      expect((await app.voiceovers.getVoiceoverTake(copied.id))?.captionEdit).toBe(
+        edit(copied.filename, 'after'),
+      );
+      expect((await app.voiceovers.getVoiceoverTake(V1))?.captionEdit).toBe(before);
+      const duplicateId = await app.drafts.duplicateDraft(copyId);
+      const [duplicate] = (await app.voiceovers.getVoiceover(duplicateId)).takes;
+      expect(duplicate.captionEdit).toBe(edit(duplicate.filename, 'after'));
+      expect(savedUndo(conn, duplicateId)).toBeNull();
+    } finally {
+      app.client.expoDb.closeSync();
+      conn.closeSync();
+    }
+  });
+
   it('transfers a completely cleaned draft and replays its original under fresh identities', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -1002,6 +1079,108 @@ describe('undo history in .pulse files', () => {
     expect(existsSync(join(env.docDir, row.originalFilename))).toBe(true);
     expect(existsSync(join(env.docDir, copiedVoice.filename))).toBe(true);
     expect(readMedia(copiedVoice.filename)).toBe(readMedia(VOICEOVER));
+  });
+
+  it('upgrades 0026 with pending baked cleanup and redoes an undone split on its original narration clock', async () => {
+    const conn = await openMigrated(26);
+    const original: schema.Segment = {
+      id: S1,
+      draftId: D,
+      order: 0,
+      addedAt: 0,
+      label: '1',
+      originalFilename: P(S1, '.mp4'),
+      durationMs: 10000,
+      editedFilename: P(S1, '.edited.1.mp4'),
+      editedDurationMs: 2000,
+      editState: JSON.stringify({
+        v: 1,
+        startMs: 8000,
+        endMs: 10000,
+        speed: 1,
+        rotation: 0,
+        flipped: false,
+        crop: null,
+        muted: false,
+      }),
+      thumbnail: null,
+      captionEdit: null,
+    };
+    conn.runSync('INSERT INTO drafts(id,last_clip_number) VALUES (?,2)', D);
+    conn.runSync(
+      'INSERT INTO segments(id,draft_id,sort_order,label,original_filename,duration_ms,edited_filename,edited_duration_ms,edit_state) VALUES (?,?,0,?,?,10000,?,2000,?)',
+      S1,
+      D,
+      original.label,
+      original.originalFilename,
+      original.editedFilename,
+      original.editState,
+    );
+    conn.runSync(
+      'INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,record_start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES (?,?,?,500,500,1000,0,1000,1)',
+      V1,
+      D,
+      VOICEOVER,
+    );
+    const { left, right } = splitSegmentAt(original, 1000, S2);
+    const before = { draftId: D, order: [S1], rows: [original], transcripts: [] };
+    const taken = {
+      ...before,
+      order: [S1, S2],
+      rows: [left, { ...right, order: 1, label: '2' }],
+      replaced: [original],
+    };
+    const history: PersistedHistory = {
+      version: 1,
+      checkpoint: historyCheckpoint(conn, D),
+      past: [],
+      future: [
+        { kind: 'added', ids: [], splits: [{ before, rightId: S2, fullyRemoved: false }], taken },
+      ],
+    };
+    // This database and its saved Undo were written before segments had voiceoverLineage.
+    conn.runSync(
+      'UPDATE drafts SET undo_history=? WHERE id=?',
+      JSON.stringify(history, (key, value) => (key === 'voiceoverLineage' ? undefined : value)),
+      D,
+    );
+    for (const path of [original.originalFilename, original.editedFilename!, VOICEOVER])
+      media(path);
+    conn.closeSync();
+
+    const app = appLibrary(true);
+    let close: (() => void) | undefined;
+    try {
+      await app.gate.runMigrations('embedded');
+      const rows = () => app.drafts.segmentsForDraft(D);
+      const audible = async () =>
+        placeVoiceoverTakes((await app.voiceovers.getVoiceover(D)).takes, await rows()).flatMap(
+          (t) => t.parts,
+        );
+      const parts = [{ startMs: 500, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 }];
+      expect(await audible()).toEqual(parts);
+      const session = app.undo!.editorUndoSession(D);
+      const failure = jest.fn();
+      close = session.open(failure);
+      session.store.redo(
+        {
+          clips: [{ id: S1, editKey: original.editState }],
+          captions: new Map([[S1, null]]),
+          captionY: null,
+        },
+        () => {
+          throw new Error('Expected a structural Redo');
+        },
+      );
+      await app.flushUndo!();
+      expect(failure).not.toHaveBeenCalled();
+      expect((await rows()).map((s) => s.id)).toEqual([S1, S2]);
+      expect(await audible()).toEqual(parts);
+    } finally {
+      close?.();
+      await app.flushUndo!();
+      app.client.expoDb.closeSync();
+    }
   });
 
   it('reopens and transfers a direct split’s Undo/Redo without an inserted clip', async () => {
@@ -2334,6 +2513,7 @@ function appLibrary(withUndo = false) {
   let mods!: {
     client: typeof import('./client');
     drafts: typeof import('./drafts');
+    voiceovers: typeof import('./voiceovers');
     host: typeof import('./host-context');
     settings: typeof import('./local-settings');
     gate: typeof import('./migrate');
@@ -2349,6 +2529,7 @@ function appLibrary(withUndo = false) {
       gate: jest.requireActual<typeof import('./migrate')>('./migrate'),
       client: jest.requireActual<typeof import('./client')>('./client'),
       drafts: jest.requireActual<typeof import('./drafts')>('./drafts'),
+      voiceovers: jest.requireActual<typeof import('./voiceovers')>('./voiceovers'),
       host: jest.requireActual<typeof import('./host-context')>('./host-context'),
       settings: jest.requireActual<typeof import('./local-settings')>('./local-settings'),
     };

@@ -971,7 +971,7 @@ function CaptionsNote({ captions }: { captions: DraftCaptions }) {
   } else if (st === 'needs-download') {
     text = 'Captions need their model downloaded. Uploading now sends the video without them.';
   } else if (st === 'ready' && captions.failed.length) {
-    text = `Couldn’t caption ${formatClipCount(captions.failed.length)}. Tap to try again.`;
+    text = 'Some speech couldn’t be captioned. Tap to try again.';
     onPress = captions.retry;
   }
   if (!text) return null;

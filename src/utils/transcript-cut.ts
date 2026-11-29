@@ -65,6 +65,7 @@ export function cutSegmentAt(
     return {
       ...segment,
       id,
+      voiceoverLineage: segment.voiceoverLineage ?? segment.id,
       originalFilename: file,
       durationMs,
       editedFilename: null,

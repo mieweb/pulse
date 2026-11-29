@@ -154,6 +154,15 @@ export function clipRender(s: Segment): ClipRender {
 
 /** The clip's media file (the original, or a legacy baked edit). */
 export const effFile = (s: Segment) => clipRender(s).file;
+
+/** The clock used after restoring the original file. Existing 0027 anchors keep the old lineage
+ * for the baked movie and all split descendants that still play that movie. A reserved prefix
+ * distinguishes the original even after copying its files and rows under new names. */
+export function originalVoiceoverLineage(s: Segment): string | null | undefined {
+  return s.editedFilename && s.editedFilename !== s.originalFilename
+    ? `original:${s.voiceoverLineage ?? s.id}`
+    : s.voiceoverLineage;
+}
 /** Source in-point, ms. */
 export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */
@@ -271,6 +280,7 @@ export function splitSegmentAt(
     return {
       ...s,
       id,
+      voiceoverLineage: s.voiceoverLineage ?? s.id,
       originalFilename: file,
       durationMs,
       editedFilename: null,
@@ -299,6 +309,16 @@ export function renderKey(s: Segment): string {
  * when the merged timeline moves.
  */
 export const segmentSignature = (segments: Segment[]): string => segments.map(renderKey).join('|');
+
+/** The picture heard while recording. Two beats may use the same file independently. */
+export function voiceoverPictureSignature(segments: readonly Segment[]): string {
+  return JSON.stringify(
+    segments.flatMap((s) => {
+      const { file, inMs, outMs, speed } = clipRender(s);
+      return outMs > inMs ? [[s.id, s.voiceoverLineage ?? s.id, file, inMs, outMs, speed]] : [];
+    }),
+  );
+}
 
 /** Draft-global prefix sums: `offsets[i]` = total effective ms before clip `i`. */
 export function segmentOffsets(segments: Segment[]): number[] {

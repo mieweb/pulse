@@ -1,3 +1,5 @@
+import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
+import { takeDuration } from '@/core/media/voiceover-timing';
 import type { ParsedEdit } from '@/utils/segment-window';
 
 // Pure timeline maths for the editor, safe to call from worklets (UI thread) and from JS.
@@ -198,6 +200,63 @@ export function formatTime(ms: number): string {
 
 /** Where each clip sits on the timeline, and the timeline's length, in ms. */
 export type TimelineLayout = { starts: number[]; totalMs: number };
+
+/** Every picture cut and audible take edge in this layout, in timeline order. */
+export function playheadSnapTargets(
+  layout: TimelineLayout,
+  takes: readonly (VoiceoverPart & { parts?: VoiceoverPart[] })[],
+): number[] {
+  if (layout.totalMs <= 0) return [];
+  const edges = new Set([0, ...layout.starts, layout.totalMs]);
+  for (const take of takes) {
+    for (const part of voiceoverParts(take)) {
+      const end = part.startMs + takeDuration(part);
+      if (Number.isFinite(end) && end > part.startMs) {
+        edges.add(part.startMs);
+        edges.add(end);
+      }
+    }
+  }
+  return [...edges].filter((ms) => ms >= 0 && ms <= layout.totalMs).sort((a, b) => a - b);
+}
+
+/** Nearest edge within 8 screen points, capped at a quarter-second for long overviews.
+ * Always measure from the finger's raw time so it can move through a snapped transition. */
+export function snapPlayhead(rawMs: number, dpPerMs: number, targets: readonly number[]): number {
+  'worklet';
+  let lo = 0;
+  let hi = targets.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (targets[mid] < rawMs) lo = mid + 1;
+    else hi = mid;
+  }
+  const before = targets[lo - 1] ?? -Infinity;
+  const after = targets[lo] ?? Infinity;
+  const nearest = rawMs - before <= after - rawMs ? before : after;
+  return Math.abs(nearest - rawMs) <= Math.min(250, 8 / dpPerMs) ? nearest : rawMs;
+}
+
+/** A Clips thumbnail and its following gap occupy one equal-width slot. All clip boundaries
+ * are targets, so the closest edges on either side lie in this slot and use its local scale. */
+export function clipRowScrubPosition(
+  starts: readonly number[],
+  totalMs: number,
+  stepDp: number,
+  offsetDp: number,
+  targets: readonly number[],
+) {
+  'worklet';
+  if (starts.length === 0) return { ms: 0, shiftDp: 0 };
+  const slot = clamp(Math.floor(offsetDp / stepDp), 0, starts.length - 1);
+  const duration = (starts[slot + 1] ?? totalMs) - starts[slot];
+  if (duration <= 0) return { ms: starts[slot], shiftDp: 0 };
+  const fraction = clamp((offsetDp - slot * stepDp) / stepDp, 0, 1);
+  const raw = starts[slot] + fraction * duration;
+  const scale = stepDp / duration;
+  const ms = snapPlayhead(raw, scale, targets);
+  return { ms, shiftDp: (raw - ms) * scale };
+}
 
 /**
  * The layout to draw: the engine's clip starts when its status describes these clips (every

@@ -1,10 +1,11 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { dropHistoryFiles } from './drafts';
 import { editTimelineMs } from '@/utils/segment-window';
+import { anchoredPictureLineages } from '@/core/media/voiceover-placement';
 import { db } from './client';
 import type { DataMigration } from './data-migrations';
-import { drafts, segments } from './schema';
+import { drafts, segments, voiceoverTakes } from './schema';
 
 type BakedRow = {
   id: string;
@@ -50,6 +51,8 @@ export const dropBakedEdits: DataMigration = {
     const rows = await db
       .select({
         id: segments.id,
+        draftId: segments.draftId,
+        voiceoverLineage: segments.voiceoverLineage,
         editedFilename: segments.editedFilename,
         editState: segments.editState,
         uploadStatus: drafts.uploadStatus,
@@ -57,7 +60,36 @@ export const dropBakedEdits: DataMigration = {
       .from(segments)
       .innerJoin(drafts, eq(drafts.id, segments.draftId))
       .where(and(isNotNull(segments.editedFilename), isNotNull(segments.editState)));
-    const { drops, deferred } = planBakedEditDrops(rows as BakedRow[]);
+    if (!rows.length) return;
+    // This cleanup can retry after upgrade or restore. A source-clock anchor made against
+    // the baked movie still needs that movie; silently swapping in a different clock would
+    // move or hide its recording even though the person never changed the picture.
+    const anchored = new Map<string, Set<string>>();
+    const recordings = db
+      .select({ draftId: voiceoverTakes.draftId, anchor: voiceoverTakes.pictureAnchor })
+      .from(voiceoverTakes)
+      .where(
+        and(
+          isNotNull(voiceoverTakes.pictureAnchor),
+          inArray(
+            voiceoverTakes.draftId,
+            db
+              .select({ id: segments.draftId })
+              .from(segments)
+              .where(isNotNull(segments.editedFilename)),
+          ),
+        ),
+      )
+      .all();
+    for (const take of recordings) {
+      const clocks = anchored.get(take.draftId) ?? new Set<string>();
+      for (const lineage of anchoredPictureLineages(take.anchor)) clocks.add(lineage);
+      anchored.set(take.draftId, clocks);
+    }
+    const eligible = rows.filter(
+      (row) => !anchored.get(row.draftId)?.has(row.voiceoverLineage ?? row.id),
+    );
+    const { drops, deferred } = planBakedEditDrops(eligible as BakedRow[]);
     for (const drop of drops) {
       await db
         .update(segments)

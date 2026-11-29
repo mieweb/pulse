@@ -111,14 +111,27 @@ export async function deleteSetting(key: string): Promise<void> {
 const EDITOR_VIEW_KEY = 'editor.view';
 export type EditorView = 'clips' | 'timeline';
 
-/** Read synchronously, so the editor opens straight in it (no switch on screen). */
+/** The editor's first render uses the saved controls and scrub behavior. */
+function readEditorSetting(key: string): string | null {
+  return (
+    db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value ??
+    null
+  );
+}
+
 export function getEditorView(): EditorView | null {
-  const row = db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(eq(settings.key, EDITOR_VIEW_KEY))
-    .get();
-  return row?.value === 'clips' || row?.value === 'timeline' ? row.value : null;
+  const view = readEditorSetting(EDITOR_VIEW_KEY);
+  return view === 'clips' || view === 'timeline' ? view : null;
+}
+
+const PLAYHEAD_SNAP_KEY = 'editor.playheadSnap';
+
+export function getPlayheadSnap(): boolean {
+  return readEditorSetting(PLAYHEAD_SNAP_KEY) !== 'false';
+}
+
+export function setPlayheadSnap(enabled: boolean): Promise<void> {
+  return setSetting(PLAYHEAD_SNAP_KEY, String(enabled));
 }
 
 export async function setEditorView(view: EditorView): Promise<void> {
