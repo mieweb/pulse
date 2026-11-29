@@ -104,6 +104,54 @@ export function VoiceoverControls({
   const { fontScale, width } = useWindowDimensions();
   const large = width / fontScale < 290;
   const [toolIndex, setToolIndex] = useState(0);
+  const historyActions = [
+    {
+      label: 'Undo',
+      accessibilityLabel: 'Undo last voiceover take',
+      icon: 'arrow.uturn.backward' as const,
+      id: 'voiceover.undo',
+      run: voiceover.undo,
+      disabled: !voiceover.canUndo,
+    },
+    ...(voiceover.hasRedo
+      ? [
+          {
+            label: 'Redo',
+            accessibilityLabel: 'Redo voiceover take',
+            icon: 'arrow.uturn.forward' as const,
+            id: 'voiceover.redo',
+            run: voiceover.redo,
+            disabled: !voiceover.canRedo,
+          },
+        ]
+      : []),
+  ];
+  const historyButtons = historyActions.map(
+    ({ label, accessibilityLabel, icon, id, run, disabled }) =>
+      large ? (
+        <CommandButton
+          key={id}
+          label={accessibilityLabel}
+          icon={icon}
+          testID={id}
+          onPress={run}
+          disabled={disabled}
+        />
+      ) : (
+        <Pressable
+          key={id}
+          onPress={run}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel}
+          accessibilityState={{ disabled }}
+          testID={id}
+          style={[styles.historyButton, disabled && styles.dim]}>
+          <Icon name={icon} size={17} tintColor={theme.text} />
+          <Text style={{ color: theme.text }}>{voiceover.hasRedo ? label : 'Undo take'}</Text>
+        </Pressable>
+      ),
+  );
   useEffect(() => {
     if (Platform.OS === 'ios' && voiceover.notice)
       AccessibilityInfo.announceForAccessibility(voiceover.notice);
@@ -158,19 +206,23 @@ export function VoiceoverControls({
             icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
             onPress={() => setToolIndex((toolIndex + tools.length - 1) % tools.length)}
           />
-          <Pressable
-            testID={tool.id}
-            accessibilityRole={tool.value === undefined ? 'button' : 'switch'}
-            accessibilityLabel={tool.label}
-            accessibilityState={{ disabled: !enabled, checked: tool.value }}
-            disabled={!enabled}
-            onPress={tool.run}
-            style={[styles.largeTool, !enabled && styles.dim]}>
-            <Text style={[styles.largeLabel, { color: theme.text }]}>
-              {tool.label}
-              {tool.value === undefined ? '' : tool.value ? ' · On' : ' · Off'}
-            </Text>
-          </Pressable>
+          {tool.id === 'voiceover.undo' && voiceover.hasRedo ? (
+            historyButtons
+          ) : (
+            <Pressable
+              testID={tool.id}
+              accessibilityRole={tool.value === undefined ? 'button' : 'switch'}
+              accessibilityLabel={tool.label}
+              accessibilityState={{ disabled: !enabled, checked: tool.value }}
+              disabled={!enabled}
+              onPress={tool.run}
+              style={[styles.largeTool, !enabled && styles.dim]}>
+              <Text style={[styles.largeLabel, { color: theme.text }]}>
+                {tool.label}
+                {tool.value === undefined ? '' : tool.value ? ' · On' : ' · Off'}
+              </Text>
+            </Pressable>
+          )}
           <CommandButton
             label="Next voiceover tool"
             icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
@@ -217,16 +269,7 @@ export function VoiceoverControls({
     <View style={styles.root}>
       <View style={styles.row}>
         <Text style={[styles.title, { color: theme.text }]}>Voiceover</Text>
-        <Pressable
-          onPress={voiceover.undo}
-          disabled={!voiceover.canUndo}
-          accessibilityRole="button"
-          accessibilityLabel="Undo last voiceover take"
-          testID="voiceover.undo"
-          style={[styles.action, !voiceover.canUndo && styles.dim]}>
-          <Icon name="arrow.uturn.backward" size={17} tintColor={theme.text} />
-          <Text style={{ color: theme.text }}>Undo take</Text>
-        </Pressable>
+        {historyButtons}
         <Pressable
           onPress={onDone}
           disabled={busy}
@@ -366,6 +409,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  historyButton: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
   small: { fontSize: 12 },
   recordingRow: { flexDirection: 'row', gap: 8 },

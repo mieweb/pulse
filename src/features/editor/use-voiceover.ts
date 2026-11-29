@@ -9,6 +9,7 @@ import { toVoiceoverMix } from '@/core/media/voiceover';
 import {
   addVoiceoverTake,
   type NewVoiceoverTake,
+  type VoiceoverRedo,
   setAudioTrackMuted,
   undoVoiceoverTake,
   voiceoverSettingsQuery,
@@ -23,6 +24,16 @@ import { trackDraftWrite } from './draft-writes';
 import { correctionTarget, recordingBeat, type BeatLayout } from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
 import { VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
+
+/** Each receipt owns the audio of an undone take until redo, a new take, or editor exit. */
+function discardRedo(receipts: VoiceoverRedo[]) {
+  for (const receipt of receipts.splice(0))
+    void receipt
+      .discard()
+      .catch((failure: unknown) =>
+        console.warn('[voiceover] could not release undone audio', failure),
+      );
+}
 
 /** Microphone lifetime belongs to the visible voiceover workflow, never a hidden editor. */
 export function useVoiceover(
@@ -59,7 +70,9 @@ export function useVoiceover(
       takes.some((t) => t.id === feedback.takeId && t.playbackRate === feedback.rate))
       ? feedback.message
       : null;
-  const preferred = useRef<string | undefined>(undefined);
+  const [selectedTakeId, setSelectedTakeId] = useState<string>();
+  const future = useRef<VoiceoverRedo[]>([]);
+  const [hasRedo, setHasRedo] = useState(false);
   const recording = useRef<{
     replaceTakeId?: string;
     replaceSnapshot?: NewVoiceoverTake['replaceSnapshot'];
@@ -69,8 +82,22 @@ export function useVoiceover(
   const undoing = useRef(false);
   const session = useRef<VoiceoverSession | null>(null);
 
+  // Narration history belongs to the draft editor. Closing its microphone panel keeps Redo.
+  useEffect(() => {
+    const receipts: VoiceoverRedo[] = [];
+    future.current = receipts;
+    return () => {
+      future.current = [];
+      discardRedo(receipts);
+      undoing.current = false;
+      setUndoBusy(false);
+      setHasRedo(false);
+    };
+  }, [draftId]);
+
   useEffect(() => {
     if (!enabled || !focused) return;
+    const receipts = future.current;
     let live = true;
     claimAudioSession();
     ctl.pause();
@@ -116,6 +143,11 @@ export function useVoiceover(
             ...(rate > 1 ? { playbackRate: rate } : {}),
           }),
         );
+        if (future.current === receipts) {
+          // A failed recording or save leaves the forward branch available.
+          discardRedo(receipts);
+          setHasRedo(false);
+        }
         console.info('[voiceover] capture timing', {
           startMs: take.startMs,
           endMs: take.endMs,
@@ -127,7 +159,7 @@ export function useVoiceover(
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
           setFeedback(fit ? { message: fit.message, takeId: saved.id, rate } : null);
-          preferred.current = undefined;
+          setSelectedTakeId(undefined);
           ctl.endTrim(
             Math.min(ctl.totalMs, take.startMs + (trimEndMs - take.sourceStartMs) / rate),
           );
@@ -157,21 +189,89 @@ export function useVoiceover(
       sub.remove();
       current.dispose();
       setVoiceoverQueuePaused(false);
-      preferred.current = undefined;
+      setSelectedTakeId(undefined);
       if (session.current === current) session.current = null;
     };
   }, [draftId, ctl, enabled, focused]);
 
-  const busy = phase === 'starting' || phase === 'recording' || phase === 'saving';
+  const busy = undoBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
   const release = () => session.current?.release() ?? Promise.resolve();
+  const changeHistory = async (direction: 'undo' | 'redo') => {
+    const mic = session.current;
+    if (!mic || undoing.current) return;
+    if (mic.phase !== 'ready' && !(direction === 'undo' && mic.phase === 'saving')) return;
+    const receipts = future.current;
+    // Own this one until the write settles, even if the editor closes meanwhile.
+    const receipt = direction === 'redo' ? receipts.pop() : undefined;
+    if (direction === 'redo' && !receipt) return;
+    undoing.current = true;
+    setUndoBusy(true);
+    setFeedback(null);
+    setError(null);
+    ctl.pause();
+    try {
+      let position: number;
+      let selected: string | undefined;
+      if (receipt) {
+        const restored = await trackDraftWrite(draftId, receipt.redo()).catch(
+          (failure: unknown) => {
+            if (future.current === receipts) receipts.push(receipt);
+            else discardRedo([receipt]);
+            throw failure;
+          },
+        );
+        if (!restored) {
+          discardRedo(receipts);
+          if (session.current === mic)
+            setError('The narration changed. This take can’t be redone.');
+          return;
+        }
+        position = restored.startMs;
+        selected = restored.id;
+      } else {
+        // An Undo immediately after Stop waits for that take's durable write.
+        await mic.release();
+        if (session.current !== mic || mic.phase !== 'ready') return;
+        const undone = await trackDraftWrite(draftId, undoVoiceoverTake(draftId, true));
+        if (!undone) return;
+        if (future.current !== receipts) {
+          discardRedo([undone]);
+          return;
+        }
+        receipts.push(undone);
+        position = undone.playheadMs;
+      }
+      if (session.current === mic) {
+        setSelectedTakeId(selected);
+        ctl.seekTo(position);
+        const settled = await ctl.waitUntilSettled();
+        console.info(`[voiceover] ${direction} position`, {
+          targetMs: position,
+          actualMs: ctl.lastMs,
+          settled,
+        });
+      }
+    } catch (failure) {
+      if (session.current === mic)
+        setError(userMessage(failure, 'Try again.', `${direction} voiceover`));
+    } finally {
+      if (future.current === receipts) {
+        undoing.current = false;
+        setUndoBusy(false);
+        setHasRedo(receipts.length > 0);
+      }
+    }
+  };
   return {
     takes,
     mix,
     fitEnabled,
     setFitEnabled,
     notice,
+    selectedTakeId,
+    clearSelection: () => setSelectedTakeId(undefined),
     selectCorrection: (takeId: string, at: number) => {
-      preferred.current = takeId;
+      setSelectedTakeId(takeId);
       ctl.pause();
       ctl.seekTo(at);
     },
@@ -179,6 +279,8 @@ export function useVoiceover(
     error,
     busy,
     undoBusy,
+    hasRedo,
+    canRedo: hasRedo && !undoBusy && phase === 'ready',
     canUndo:
       !undoBusy &&
       (phase === 'ready' || phase === 'saving') &&
@@ -194,7 +296,7 @@ export function useVoiceover(
         return;
       }
       const beat = fitEnabled && layout ? recordingBeat(layout, recordStartMs) : null;
-      const target = correctionTarget(takes, recordStartMs, preferred.current);
+      const target = correctionTarget(takes, recordStartMs, selectedTakeId);
       recording.current = {
         replaceTakeId: target?.id,
         replaceSnapshot: target && {
@@ -218,37 +320,8 @@ export function useVoiceover(
       ctl.onStatus(status);
       if (enabled && status.error) session.current?.interrupt(new Error(status.error));
     },
-    undo: () => {
-      if ((busy && phase !== 'saving') || undoing.current) return;
-      setFeedback(null);
-      undoing.current = true;
-      setUndoBusy(true);
-      ctl.pause();
-      // Accept Undo as soon as the finger lifts, including before the take's commit completes.
-      void release()
-        .then(() => {
-          if (session.current?.phase !== 'ready') return null;
-          return trackDraftWrite(draftId, undoVoiceoverTake(draftId));
-        })
-        .then(async (result) => {
-          if (result) {
-            // Removing audio does not change the video clock. Seek now even if the options
-            // rebuild already reported ready before this async DB continuation runs.
-            ctl.seekTo(result.playheadMs);
-            const settled = await ctl.waitUntilSettled();
-            console.info('[voiceover] undo position', {
-              targetMs: result.playheadMs,
-              actualMs: ctl.lastMs,
-              settled,
-            });
-          }
-        })
-        .catch((failure: unknown) => setError(userMessage(failure, 'Try again.', 'undo voiceover')))
-        .finally(() => {
-          undoing.current = false;
-          setUndoBusy(false);
-        });
-    },
+    undo: () => void changeHistory('undo'),
+    redo: () => void changeHistory('redo'),
     toggleMute: (track: 'source' | 'voiceover') => {
       if (busy) return;
       ctl.pause();

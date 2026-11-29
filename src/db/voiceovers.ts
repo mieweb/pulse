@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
+import { holdMediaPaths } from '@/core/media-holds';
 import { MAX_VOICEOVER_RATE } from '@/core/media/voiceover-timing';
 import type { NarrationCaptionStep } from '@/core/types/editor-history';
 import { acceptUndoAddition } from '@/core/undo-additions';
@@ -9,12 +10,14 @@ import {
   absolutize,
   deleteQuietly,
   persistVoiceoverRecording,
+  relFileExists,
   toFileUri,
 } from '@/utils/file-store';
 import { parseCaptionEdit } from './captions';
 import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
 import { db, expoDb } from './client';
 import { beginDraftMutation, dropHistoryFiles } from './drafts';
+import { noteHeldFiles } from './held-files';
 import { assertEditable, LibraryError } from './host-context';
 import { drafts, voiceoverTakes, type VoiceoverTake } from './schema';
 
@@ -201,10 +204,107 @@ export function voiceoverUndoPosition(
   return removed.recordStartMs ?? removed.startMs;
 }
 
-/** Remove one whole take, newest addition first, without mutating video or preceding takes. */
+type UndoneTake = { removed: VoiceoverTake; playheadMs: number };
+
+export type VoiceoverRedo = UndoneTake & {
+  /** A failed write can be retried. A stale branch consumes the receipt and returns null. */
+  redo(): Promise<VoiceoverTake | null>;
+  /** Drop an abandoned branch, checking the other owners of its audio before deleting it. */
+  discard(): Promise<void>;
+};
+
+function newestTakeId(tx: Tx, draftId: string): string | undefined {
+  return tx
+    .select({ id: voiceoverTakes.id })
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .orderBy(desc(voiceoverTakes.sequence))
+    .limit(1)
+    .get()?.id;
+}
+
+const correctionWindow = {
+  id: voiceoverTakes.id,
+  filename: voiceoverTakes.filename,
+  startMs: voiceoverTakes.startMs,
+  playbackRate: voiceoverTakes.playbackRate,
+  trimStartMs: voiceoverTakes.trimStartMs,
+  trimEndMs: voiceoverTakes.trimEndMs,
+};
+
+type CorrectionWindow = Pick<VoiceoverTake, keyof typeof correctionWindow>;
+
+function retainVoiceoverRedo(
+  undo: UndoneTake,
+  predecessor: string | undefined,
+  cut: CorrectionWindow | undefined,
+): VoiceoverRedo {
+  const { removed } = undo;
+  const { draftId, filename } = removed;
+  let release: (() => void) | null = holdMediaPaths([filename]);
+  const discard = async () => {
+    if (!release) return;
+    release();
+    release = null;
+    await dropHistoryFiles([filename]);
+  };
+  return {
+    ...undo,
+    discard,
+    async redo() {
+      if (!release) return null;
+      await beginDraftMutation(draftId);
+      if (!release) return null;
+      const restored = db.transaction((tx) => {
+        if (
+          newestTakeId(tx, draftId) !== predecessor ||
+          !tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get() ||
+          !relFileExists(filename)
+        )
+          return false;
+        if (removed.replacedSequence != null) {
+          if (!cut || removed.replacedTrimEndMs == null) return false;
+          // Restore only the affected trim. Text recognition and edits to the earlier take
+          // may have finished after Undo and are independent of this correction.
+          const result = tx
+            .update(voiceoverTakes)
+            .set({ trimEndMs: cut.trimEndMs })
+            .where(
+              and(
+                eq(voiceoverTakes.draftId, draftId),
+                eq(voiceoverTakes.id, cut.id),
+                eq(voiceoverTakes.sequence, removed.replacedSequence),
+                eq(voiceoverTakes.filename, cut.filename),
+                eq(voiceoverTakes.startMs, cut.startMs),
+                eq(voiceoverTakes.playbackRate, cut.playbackRate),
+                eq(voiceoverTakes.trimStartMs, cut.trimStartMs),
+                eq(voiceoverTakes.trimEndMs, removed.replacedTrimEndMs),
+              ),
+            )
+            .run();
+          if (!result.changes) return false;
+        }
+        tx.insert(voiceoverTakes).values(removed).run();
+        tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+        return true;
+      });
+      // After commit the restored row protects the same immutable file.
+      await discard();
+      return restored ? removed : null;
+    },
+  };
+}
+
+/** Remove one whole take, newest addition first. The editor can retain it for session Redo. */
+export function undoVoiceoverTake(
+  draftId: string,
+  retainForRedo: true,
+): Promise<VoiceoverRedo | null>;
+export function undoVoiceoverTake(draftId: string): Promise<UndoneTake | null>;
 export async function undoVoiceoverTake(
   draftId: string,
-): Promise<{ removed: VoiceoverTake; playheadMs: number } | null> {
+  retainForRedo = false,
+): Promise<UndoneTake | VoiceoverRedo | null> {
   await beginDraftMutation(draftId);
   const result = db.transaction((tx) => {
     const removed = tx
@@ -215,23 +315,28 @@ export async function undoVoiceoverTake(
       .limit(1)
       .get();
     if (!removed) return null;
+    let cut: CorrectionWindow | undefined;
     if (removed.replacedSequence != null && removed.replacedTrimEndMs != null) {
-      tx.update(voiceoverTakes)
-        .set({ trimEndMs: removed.replacedTrimEndMs })
-        .where(
-          and(
-            eq(voiceoverTakes.draftId, draftId),
-            eq(voiceoverTakes.sequence, removed.replacedSequence),
-          ),
-        )
-        .run();
+      const target = and(
+        eq(voiceoverTakes.draftId, draftId),
+        eq(voiceoverTakes.sequence, removed.replacedSequence),
+      );
+      if (retainForRedo) cut = tx.select(correctionWindow).from(voiceoverTakes).where(target).get();
+      tx.update(voiceoverTakes).set({ trimEndMs: removed.replacedTrimEndMs }).where(target).run();
     }
     tx.delete(voiceoverTakes).where(eq(voiceoverTakes.id, removed.id)).run();
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
-    return { removed, playheadMs: voiceoverUndoPosition(removed) };
+    if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
+    return {
+      undo: { removed, playheadMs: voiceoverUndoPosition(removed) },
+      predecessor: retainForRedo ? newestTakeId(tx, draftId) : undefined,
+      cut,
+    };
   });
-  if (result) await dropHistoryFiles([result.removed.filename]);
-  return result;
+  if (!result) return null;
+  if (retainForRedo) return retainVoiceoverRedo(result.undo, result.predecessor, result.cut);
+  await dropHistoryFiles([result.undo.removed.filename]);
+  return result.undo;
 }
 
 export async function setAudioTrackMuted(

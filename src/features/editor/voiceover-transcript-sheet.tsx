@@ -29,6 +29,7 @@ import { correctionTarget } from './voiceover-timing';
 type Props = {
   takes: readonly VoiceoverTake[];
   position: number;
+  preferredTakeId?: string;
   totalMs: number;
   captions: DraftCaptions;
   onClose: () => void;
@@ -38,6 +39,7 @@ type Props = {
 export function VoiceoverTranscriptSheet({
   takes,
   position,
+  preferredTakeId,
   totalMs,
   captions,
   onClose,
@@ -54,7 +56,10 @@ export function VoiceoverTranscriptSheet({
     if (!modelReady) download();
   }, [openingModels, model, modelReady, download]);
   const [takeId, setTakeId] = useState(
-    () => correctionTarget(takes, position)?.id ?? takes.at(-1)?.id,
+    () =>
+      takes.find((t) => t.id === preferredTakeId)?.id ??
+      correctionTarget(takes, position)?.id ??
+      takes.at(-1)?.id,
   );
   const [index, setIndex] = useState(0);
   const editSnapshot = useRef<{

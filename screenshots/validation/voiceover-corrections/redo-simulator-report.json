@@ -1,0 +1,75 @@
+{
+  "appBuild": "2.8.0 (3454)",
+  "nativeCommit": "a171607be8a3a59fefb77c03a50c0f725b41eb76",
+  "hermesSha256": "eaf57f1205491155974e7b67514ec1a76c1ef02f1dc786e6bb1706acc6dda7e6",
+  "fixture": "A synthetic draft with three saved takes. The second corrects the first. Their captions distinguish each take. Audio starts at 3.0 and 7.0 seconds, following Record presses at 2.8 and 6.8 seconds.",
+  "baseline": "Build 3453 had no Redo after undoing take three.",
+  "runs": [
+    {
+      "newRecordingClearsRedo": true,
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "large",
+      "undoBounds": {
+        "x": 190,
+        "y": 486,
+        "width": 67,
+        "height": 45
+      },
+      "redoBounds": {
+        "x": 256,
+        "y": 486,
+        "width": 65,
+        "height": 45
+      },
+      "afterFirstRedo": {
+        "ms": 3000,
+        "take": 2,
+        "barLabel": "Edit voiceover take 2",
+        "barSelectedForAccessibility": true,
+        "word": "Correction"
+      },
+      "afterSecondRedo": {
+        "ms": 7000,
+        "take": 3,
+        "barLabel": "Edit voiceover take 3",
+        "barSelectedForAccessibility": true,
+        "word": "Closing"
+      },
+      "redoHiddenAfterLast": true,
+      "correctedTrimRestoredOnUndoAndReappliedOnRedo": true
+    },
+    {
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "accessibility-extra-extra-extra-large",
+      "undoBounds": {
+        "x": 141,
+        "y": 519,
+        "width": 45,
+        "height": 44
+      },
+      "redoBounds": {
+        "x": 189,
+        "y": 519,
+        "width": 45,
+        "height": 44
+      },
+      "afterFirstRedo": {
+        "ms": 3000,
+        "take": 2,
+        "barLabel": "Edit voiceover take 2",
+        "barSelectedForAccessibility": true,
+        "word": "Correction"
+      },
+      "afterSecondRedo": {
+        "ms": 7000,
+        "take": 3,
+        "barLabel": "Edit voiceover take 3",
+        "barSelectedForAccessibility": true,
+        "word": "Closing"
+      },
+      "redoHiddenAfterLast": true,
+      "correctedTrimRestoredOnUndoAndReappliedOnRedo": true
+    }
+  ],
+  "unverified": "Physical left- and right-hand reach and spoken VoiceOver announcements."
+}

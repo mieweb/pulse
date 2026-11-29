@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
-import type { NewVoiceoverTake } from '@/db/voiceovers';
+import type { VoiceoverTake as SavedTake } from '@/db/schema';
+import type { NewVoiceoverTake, VoiceoverRedo } from '@/db/voiceovers';
 
 import type { PreviewTransport } from './use-preview-transport';
 import { useVoiceover } from './use-voiceover';
@@ -43,12 +44,12 @@ jest.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: (q: string) => ({ data: q === 'takes' ? mockTakes : [] }),
 }));
 const mockAddTake = jest.fn<(input: NewVoiceoverTake) => Promise<unknown>>();
-const mockUndoTake = jest.fn<(draftId: string) => Promise<{ playheadMs: number } | null>>();
+const mockUndoTake = jest.fn<(draftId: string, retain: true) => Promise<VoiceoverRedo | null>>();
 jest.mock('@/db/voiceovers', () => ({
   voiceoverTakesQuery: () => 'takes',
   voiceoverSettingsQuery: () => [],
   addVoiceoverTake: (input: NewVoiceoverTake) => mockAddTake(input),
-  undoVoiceoverTake: (draftId: string) => mockUndoTake(draftId),
+  undoVoiceoverTake: (draftId: string, retain: true) => mockUndoTake(draftId, retain),
 }));
 jest.mock('@/features/transcription/clip-queue', () => ({ setVoiceoverQueuePaused: () => {} }));
 jest.mock('./draft-writes', () => ({ trackDraftWrite: (_: string, p: Promise<unknown>) => p }));
@@ -67,6 +68,22 @@ const take: VoiceoverTake = {
   stopAlignmentMs: 0,
   audioVideoOffsetMs: 0,
 };
+function redoReceipt(id: string, recordStartMs: number, startMs = recordStartMs) {
+  const removed = {
+    id,
+    recordStartMs,
+    startMs,
+    trimStartMs: 0,
+    trimEndMs: 2000,
+    playbackRate: 1,
+  } as SavedTake;
+  return {
+    removed,
+    playheadMs: recordStartMs,
+    redo: jest.fn<VoiceoverRedo['redo']>().mockResolvedValue(removed),
+    discard: jest.fn<VoiceoverRedo['discard']>().mockResolvedValue(undefined),
+  };
+}
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -103,19 +120,21 @@ function controller(position: number) {
   };
   return ctl;
 }
-function render(ctl: ReturnType<typeof controller>) {
+function render(ctl: ReturnType<typeof controller>, enabled = true) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness without a native renderer.
-  return useVoiceover('draft', ctl as unknown as PreviewTransport['ctl'], true, true, {
+  return useVoiceover('draft', ctl as unknown as PreviewTransport['ctl'], enabled, true, {
     starts: [0, 5200],
     totalMs: 30000,
   });
 }
 async function mount(ctl: ReturnType<typeof controller>) {
   render(ctl);
-  const dispose = mockEffects[0]();
-  if (typeof dispose === 'function') cleanup = dispose;
+  const disposals = mockEffects.map((effect) => effect());
+  cleanup = () => {
+    for (const stop of disposals) stop?.();
+  };
   await drain();
   return render(ctl);
 }
@@ -163,7 +182,7 @@ it('waits for a released take to save before Undo seeks its stored Record positi
   const ctl = controller(position);
   const saved = deferred<void>();
   mockAddTake.mockImplementationOnce(() => saved.promise);
-  mockUndoTake.mockResolvedValueOnce({ playheadMs: position });
+  mockUndoTake.mockResolvedValueOnce(redoReceipt('saved', position, take.startMs));
   let voiceover = await mount(ctl);
   voiceover.press();
   voiceover.release();
@@ -177,7 +196,7 @@ it('waits for a released take to save before Undo seeks its stored Record positi
 
   saved.resolve();
   await drain();
-  expect(mockUndoTake).toHaveBeenCalledWith('draft');
+  expect(mockUndoTake).toHaveBeenCalledWith('draft', true);
   expect(ctl.seekTo).toHaveBeenCalledWith(position);
   expect(ctl.lastMs).toBe(position);
   expect(ctl.waitUntilSettled).toHaveBeenCalledTimes(2);
@@ -252,4 +271,142 @@ it('preserves the correction and target beat across a failed save and retry', as
   expect(mockAddTake.mock.calls[1]).toEqual(mockAddTake.mock.calls[0]);
   expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false);
   expect(ctl.endTrim).toHaveBeenCalledWith(5200);
+});
+
+it('redoes successive undos in reverse order and selects the restored audio at its start', async () => {
+  const ctl = controller(16000);
+  const later = redoReceipt('later', 10000, 10006);
+  const earlier = redoReceipt('earlier', 0, 5);
+  mockUndoTake.mockResolvedValueOnce(later).mockResolvedValueOnce(earlier);
+  let vo = await mount(ctl);
+  expect(vo.hasRedo).toBe(false);
+  vo.undo();
+  await drain();
+  vo = render(ctl);
+  expect(vo.canRedo).toBe(true);
+  vo.undo();
+  await drain();
+  render(ctl).redo();
+  await drain();
+  expect(ctl.lastMs).toBe(5);
+  expect(render(ctl)).toMatchObject({ selectedTakeId: 'earlier', canRedo: true });
+  expect(earlier.redo).toHaveBeenCalledTimes(1);
+  expect(later.redo).not.toHaveBeenCalled();
+
+  render(ctl).redo();
+  await drain();
+  expect(ctl.lastMs).toBe(10006);
+  vo = render(ctl);
+  expect(vo).toMatchObject({ selectedTakeId: 'later', canRedo: false, hasRedo: false });
+  // The redone take stays the recording target even under another overlapping take.
+  mockTakes = [later.removed, { ...later.removed, id: 'overlap' }];
+  vo = render(ctl);
+  vo.press();
+  vo.release();
+  await drain();
+  expect(mockAddTake).toHaveBeenCalledWith(expect.objectContaining({ replaceTakeId: 'later' }));
+});
+
+it('locks duplicate redo taps and preserves the receipt for retry after a failed write', async () => {
+  const ctl = controller(0);
+  const receipt = redoReceipt('again', 7000);
+  mockUndoTake.mockResolvedValueOnce(receipt);
+  let vo = await mount(ctl);
+  vo.undo();
+  await drain();
+  vo = render(ctl);
+  receipt.redo.mockRejectedValueOnce(new Error('disk full'));
+  vo.redo();
+  vo.redo();
+  vo.press();
+  expect(render(ctl).busy).toBe(true);
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  await drain();
+  vo = render(ctl);
+  expect(vo.error).toBe('disk full');
+  expect(vo.canRedo).toBe(true);
+  expect(receipt.redo).toHaveBeenCalledTimes(1);
+  vo.redo();
+  await drain();
+  expect(render(ctl)).toMatchObject({ hasRedo: false, selectedTakeId: 'again', error: null });
+});
+
+it('keeps redo after a failed recording save, and drops its files when the retry commits', async () => {
+  const ctl = controller(1000);
+  const receipt = redoReceipt('undone', 1000);
+  mockUndoTake.mockResolvedValueOnce(receipt);
+  const vo = await mount(ctl);
+  vo.undo();
+  await drain();
+  mockAddTake.mockRejectedValueOnce(new Error('disk full'));
+  const recording = render(ctl);
+  recording.press();
+  recording.release();
+  await drain();
+  expect(render(ctl).hasRedo).toBe(true);
+  expect(receipt.discard).not.toHaveBeenCalled();
+  render(ctl).retry();
+  await drain();
+  expect(render(ctl).hasRedo).toBe(false);
+  expect(receipt.discard).toHaveBeenCalledTimes(1);
+});
+
+it('releases an Undo receipt whose durable write completes after the editor closes', async () => {
+  const ctl = controller(14000);
+  const undo = deferred<VoiceoverRedo>();
+  const receipt = redoReceipt('undone', 2000);
+  mockUndoTake.mockReturnValueOnce(undo.promise);
+  const vo = await mount(ctl);
+  vo.undo();
+  await drain();
+  cleanup?.();
+  cleanup = undefined;
+  undo.resolve(receipt);
+  await drain();
+  expect(receipt.discard).toHaveBeenCalledTimes(1);
+  expect(ctl.seekTo).not.toHaveBeenCalled();
+});
+
+it('drops obsolete forward history without moving the playhead onto an unrelated take', async () => {
+  const ctl = controller(14000);
+  const newer = redoReceipt('newer', 4000);
+  const older = redoReceipt('older', 1000);
+  mockUndoTake.mockResolvedValueOnce(newer).mockResolvedValueOnce(older);
+  const vo = await mount(ctl);
+  vo.undo();
+  await drain();
+  render(ctl).undo();
+  await drain();
+  ctl.lastMs = 12000;
+  older.redo.mockResolvedValueOnce(null);
+  render(ctl).redo();
+  await drain();
+  expect(ctl.lastMs).toBe(12000);
+  expect(newer.discard).toHaveBeenCalledTimes(1);
+  expect(render(ctl)).toMatchObject({ hasRedo: false, selectedTakeId: undefined });
+});
+
+it('retains Redo when Voiceover closes and discards its source on editor exit', async () => {
+  const ctl = controller(1500);
+  const receipt = redoReceipt('undone', 3100);
+  mockUndoTake.mockResolvedValueOnce(receipt);
+  render(ctl);
+  const [draftEffect, microphoneEffect] = mockEffects;
+  const leaveDraft = draftEffect();
+  const closeMic = microphoneEffect();
+  await drain();
+  render(ctl).undo();
+  await drain();
+  render(ctl).selectCorrection('another-take', 9000);
+  closeMic?.();
+  expect(render(ctl, false).selectedTakeId).toBeUndefined();
+  expect(receipt.discard).not.toHaveBeenCalled();
+
+  render(ctl);
+  const closeReopenedMic = mockEffects[1]();
+  await drain();
+  expect(render(ctl).canRedo).toBe(true);
+  closeReopenedMic?.();
+  leaveDraft?.();
+  expect(receipt.discard).toHaveBeenCalledTimes(1);
 });

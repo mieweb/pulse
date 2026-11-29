@@ -59,7 +59,7 @@ type ButtonProps = {
   disabled?: boolean;
   children?: ReactNode;
 };
-function sheet(words: string[]) {
+function sheet(words: string[], preferredTakeId?: string) {
   const take = {
     id: 'take',
     filename: 'voice.caf',
@@ -84,7 +84,8 @@ function sheet(words: string[]) {
     buttons.clear();
     visit(
       VoiceoverTranscriptSheet({
-        takes: [take],
+        takes: preferredTakeId ? [take, { ...take, id: 'overlap' }] : [take],
+        preferredTakeId,
         position: 0,
         totalMs: 3000,
         captions: { model: null } as DraftCaptions,
@@ -120,5 +121,12 @@ it('keeps the surviving selection when deleted words are restored', () => {
   sheet(words.slice(0, 2));
   expect(sheet(words.slice(0, 1))('Previous word').disabled).toBe(true);
   sheet(words)('Retake from word').onPress!();
+  expect(correct).toHaveBeenCalledWith('take', 0);
+});
+
+it('opens the explicitly selected narration take when a second take overlaps the playhead', () => {
+  const button = sheet(['first'], 'take');
+  expect(button('Previous take').disabled).toBe(true);
+  button('Retake from word').onPress!();
   expect(correct).toHaveBeenCalledWith('take', 0);
 });

@@ -7,7 +7,7 @@ export function voiceoverWidth(durationMs: number, dpPerMs: number): number {
 }
 
 /** Hit the last-painted bar; a tiny bar's visual overflow seeks only to its actual audio end. */
-export function voiceoverTapTime(
+export function voiceoverHit(
   takes: readonly {
     startMs: number;
     trimStartMs: number;
@@ -16,7 +16,7 @@ export function voiceoverTapTime(
   }[],
   timeMs: number,
   dpPerMs: number,
-): number | null {
+): { index: number; timeMs: number } | null {
   'worklet';
   if (!Number.isFinite(timeMs) || !Number.isFinite(dpPerMs) || dpPerMs <= 0) return null;
   const x = timeMs * dpPerMs;
@@ -38,7 +38,7 @@ export function voiceoverTapTime(
     const left = take.startMs * dpPerMs;
     const right = left + voiceoverWidth(duration, dpPerMs);
     if (Number.isFinite(left) && Number.isFinite(right) && x >= left && x < right) {
-      return Math.min(timeMs, end);
+      return { index: i, timeMs: Math.min(timeMs, end) };
     }
   }
   return null;

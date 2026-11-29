@@ -476,7 +476,7 @@ export function EditorScreen({
    * isn't there (to where the tap was on the timeline, to its start in the row). */
   const tapClip = (i: number, ms?: number) => {
     if (voiceoverMode) {
-      if (!voiceover.busy && ms != null) ctl.seekTo(ms);
+      if (ms != null) seekVoiceover(ms);
       return;
     }
     const c = clips[i];
@@ -832,7 +832,7 @@ export function EditorScreen({
    * the selected word lets it go. */
   const onCaptionTap = (ms: number, toggle = false) => {
     if (voiceoverMode) {
-      if (!voiceover.busy) ctl.seekTo(ms);
+      seekVoiceover(ms);
       return;
     }
     // A tap while typing finishes the word (keeping what's typed); the next tap selects.
@@ -1143,15 +1143,27 @@ export function EditorScreen({
       saveCaptionWords(t.clipId, replaceWordText(wordsOf(t.clipId), t.i, clean));
   };
 
+  function seekVoiceover(ms: number) {
+    if (voiceover.busy) return;
+    voiceover.clearSelection();
+    ctl.seekTo(ms);
+  }
+  const togglePreview = () => {
+    if (voiceoverMode) {
+      if (voiceover.busy) return;
+      if (!playing) voiceover.clearSelection();
+    }
+    ctl.toggle();
+  };
   const voiceoverEntryDisabled = add.busy || history.busy || splitBusy || voiceover.busy;
   /** The existing take and the + menu enter the same workflow; neither adds a recording. */
-  const openVoiceover = (at?: number) => {
+  const openVoiceover = (at?: number, takeId?: string) => {
     if (voiceoverEntryDisabled) return;
     keepTyped();
     ctl.pause();
     setMode('voiceover');
     setView('timeline');
-    if (at != null) ctl.seekTo(at);
+    if (at != null && takeId) voiceover.selectCorrection(takeId, at);
   };
 
   const { timeMs } = values;
@@ -1191,9 +1203,7 @@ export function EditorScreen({
             setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
-          onPress={() => {
-            if (!voiceoverMode || !voiceover.busy) ctl.toggle();
-          }}
+          onPress={togglePreview}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}>
           {/* Created once the area is measured, at the picture's size. */}
@@ -1256,7 +1266,7 @@ export function EditorScreen({
             </Text>
           </View>
           <Pressable
-            onPress={ctl.toggle}
+            onPress={togglePreview}
             disabled={voiceoverMode && voiceover.busy}
             hitSlop={10}
             accessibilityRole="button"
@@ -1298,6 +1308,7 @@ export function EditorScreen({
               values={values}
               captions={captions.lines}
               voiceovers={voiceover.takes}
+              selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
               onVoiceoverTap={Platform.OS === 'ios' ? openVoiceover : undefined}
               voiceoversDisabled={voiceoverEntryDisabled}
@@ -1311,7 +1322,10 @@ export function EditorScreen({
               }}
               onCaptionDragEnd={onCaptionDragEnd}
               zoomTo={zoomTo}
-              onDragStart={ctl.beginDrag}
+              onDragStart={() => {
+                if (voiceoverMode) voiceover.clearSelection();
+                ctl.beginDrag();
+              }}
               onScrubEnd={ctl.endScrub}
               onTap={onTap}
               onTrimStart={onTrimStart}
@@ -1413,6 +1427,7 @@ export function EditorScreen({
               {narrationTranscript && (
                 <VoiceoverTranscriptSheet
                   takes={voiceover.takes}
+                  preferredTakeId={voiceover.selectedTakeId}
                   position={ctl.lastMs}
                   totalMs={layout.totalMs}
                   captions={captions}

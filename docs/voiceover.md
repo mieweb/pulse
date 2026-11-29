@@ -20,9 +20,14 @@ touch. Both controls use the same recording and save workflow.
 Undo removes earlier takes in reverse recording order. The playhead returns to the position
 where Record was pressed for the removed take, so recording again starts from the same place.
 Takes saved before this position was tracked fall back to their saved audio start. Undo accepts a
-tap while the released take is saving and applies after that commit. There is no narration Redo
-in this prototype. Narration Undo is in the lower Voiceover panel; the usual editor toolbar
-returns when that panel closes. Tapping a take does not change which take Undo removes.
+tap while the released take is saving and applies after that commit.
+
+After Undo, **Redo** appears beside it in the lower Voiceover panel. Tap Redo to restore the
+take with its audio, timing, speed and transcript. The playhead moves to the restored audio’s
+start, the timeline outlines the take, and **Transcript** opens on that take. For a retake,
+Redo also reapplies the cut to the previous recording. Repeated Redo restores takes in the
+reverse order you undid them. Redo stays available when you close and reopen the Voiceover
+panel in the same editor. Saving a new recording or leaving the draft editor clears it.
 
 To correct a mistake, scrub into the take and record again. Recording at 0:50 in a one-minute
 take keeps the first fifty seconds and replaces its ending. **Undo take** removes the new

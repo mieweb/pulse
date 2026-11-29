@@ -156,7 +156,10 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   with its editor Undo step in the same transaction. Undo and Redo check the current take and its
   expected text before applying the correction. This keeps later changes made in the separate
   Voiceover transcript intact. A transferred draft remaps the saved caption edits to its own take
-  and recording file. A recording’s whole-take Undo remains available in Voiceover.
+  and recording file. Whole-take Undo in Voiceover holds the removed audio for Redo while that
+  draft editor is open. Redo restores the same row and any correction trim in one transaction.
+  After a new recording or editor exit, the normal media ownership checks reclaim released
+  audio. The held-file journal covers cleanup after an interrupted session.
 - **Ordinary edits:** edits, reorder and caption writes finish before the stacks are checkpointed.
   A failed queued write invalidates that draft's optimistic stacks. If Pulse is interrupted after a row
   changes but before the checkpoint commits, the stored checkpoint no longer matches the draft:

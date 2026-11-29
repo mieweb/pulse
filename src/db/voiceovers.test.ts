@@ -621,6 +621,137 @@ describe('existing voiceover library upgrade', () => {
   });
 });
 
+describe('Voiceover take Redo', () => {
+  it('replays multiple takes in order with their original IDs, source files, words and placement', async () => {
+    const draft = await draftWithVideo();
+    const picture = videoRows(draft);
+    const first = await take(draft, 5000.25, 5000);
+    const second = await take(draft, 90.5, 90);
+    const words = [{ text: 'two', t0: 10, t1: 20 }];
+    await saveVoiceoverTranscript(second.id, 'base', second.filename, words);
+    await setVoiceoverCaptionEdit(
+      draft,
+      second.id,
+      JSON.stringify({ file: second.filename, words }),
+    );
+    await setVoiceoverPlaybackRate(draft, second.id, 1.2);
+    const before = await getVoiceover(draft);
+    const secondUndo = (await undoVoiceoverTake(draft, true))!;
+    const firstUndo = (await undoVoiceoverTake(draft, true))!;
+
+    expect((await getVoiceover(draft)).takes).toEqual([]);
+    expect(exists(first.filename) && exists(second.filename)).toBe(true);
+    expect(secondUndo.playheadMs).toBe(90);
+    expect(await firstUndo.redo()).toEqual(before.takes[0]);
+    expect(await secondUndo.redo()).toEqual(before.takes[1]);
+    expect(await secondUndo.redo()).toBeNull();
+    expect(await getVoiceover(draft)).toEqual(before);
+    expect(videoRows(draft)).toEqual(picture);
+    const undoneAgain = (await undoVoiceoverTake(draft, true))!;
+    await undoneAgain.discard();
+    expect(exists(second.filename)).toBe(false);
+    expect(exists(first.filename)).toBe(true);
+  });
+
+  it.each([0, 400])(
+    'reapplies a correction %i ms into a fitted take and retries a rolled-back Redo',
+    async (offset) => {
+      const draft = await draftWithVideo();
+      const earlier = await take(draft, 200);
+      await setVoiceoverPlaybackRate(draft, earlier.id, 1.25);
+      const replacement = await addVoiceoverTake({
+        draftId: draft,
+        cacheUri: cache(),
+        startMs: 200 + offset + 0.25,
+        recordStartMs: 200 + offset,
+        durationMs: 1200,
+        replaceTakeId: earlier.id,
+      });
+      const redo = (await undoVoiceoverTake(draft, true))!;
+      const words = [{ text: 'earlier', t0: 10, t1: 20 }];
+      await saveVoiceoverTranscript(earlier.id, 'base', earlier.filename, words);
+      const captionEdit = JSON.stringify({ file: earlier.filename, words });
+      await setVoiceoverCaptionEdit(draft, earlier.id, captionEdit);
+      conn.execSync(
+        "CREATE TEMP TRIGGER fail_redo BEFORE INSERT ON voiceover_takes BEGIN SELECT RAISE(ABORT,'failed redo'); END",
+      );
+      try {
+        await expect(redo.redo()).rejects.toThrow();
+      } finally {
+        conn.execSync('DROP TRIGGER fail_redo');
+      }
+      expect(await getVoiceoverTake(earlier.id)).toMatchObject({
+        trimEndMs: earlier.trimEndMs,
+        captionEdit,
+      });
+      expect(await getVoiceoverTake(replacement.id)).toBeNull();
+      expect(exists(replacement.filename)).toBe(true);
+      expect(await redo.redo()).toEqual(replacement);
+      expect(
+        conn.getFirstSync(
+          'SELECT trim_end_ms AS endMs, caption_edit AS edit FROM voiceover_takes WHERE id=?',
+          earlier.id,
+        ),
+      ).toEqual({ endMs: earlier.trimStartMs + offset * 1.25, edit: captionEdit });
+      expect((await getVoiceover(draft)).takes.at(-1)).toEqual(replacement);
+    },
+  );
+
+  it('drops a stale branch when another recording reuses the original sequence', async () => {
+    const draft = await draftWithVideo();
+    const original = await take(draft, 1000);
+    const receipt = (await undoVoiceoverTake(draft, true))!;
+    const newTake = await take(draft, 2000);
+    expect(newTake.sequence).toBe(original.sequence);
+    expect(await receipt.redo()).toBeNull();
+    expect(exists(original.filename)).toBe(false);
+    expect((await getVoiceover(draft)).takes).toEqual([newTake]);
+  });
+
+  it('rejects a correction whose original take changed speed while undone', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 80);
+    const correction = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 200,
+      recordStartMs: 200,
+      durationMs: 400,
+      replaceTakeId: first.id,
+    });
+    const receipt = (await undoVoiceoverTake(draft, true))!;
+    await setVoiceoverPlaybackRate(draft, first.id, 1.2);
+    expect(await receipt.redo()).toBeNull();
+    expect((await getVoiceover(draft)).takes).toEqual([{ ...first, playbackRate: 1.2 }]);
+    expect(exists(correction.filename)).toBe(false);
+  });
+
+  it('honors upload and archive ownership and releases a discarded receipt once', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 1000);
+    const receipt = (await undoVoiceoverTake(draft, true))!;
+    conn.runSync("UPDATE drafts SET upload_status='uploading' WHERE id=?", draft);
+    await expect(receipt.redo()).rejects.toThrow('uploading');
+    expect(exists(first.filename)).toBe(true);
+    conn.runSync('UPDATE drafts SET upload_status=NULL WHERE id=?', draft);
+    const archiveDone = holdMediaPaths([first.filename]);
+    try {
+      const pendingRedo = receipt.redo();
+      await receipt.discard();
+      // Discard and a previously initiated write cannot resurrect the take.
+      expect(await pendingRedo).toBeNull();
+      await receipt.discard();
+      expect(await receipt.redo()).toBeNull();
+      expect((await getVoiceover(draft)).takes).toEqual([]);
+      expect(exists(first.filename)).toBe(true);
+    } finally {
+      archiveDone();
+    }
+    dropHeldFiles(referencedMediaPaths(expoDb));
+    expect(exists(first.filename)).toBe(false);
+  });
+});
+
 describe('phone persistent-Undo library upgrade', () => {
   it('appends voiceover after shipped0022 without altering Undo, retained media or active video', async () => {
     const path = join(env.docDir, 'phone-library.db');

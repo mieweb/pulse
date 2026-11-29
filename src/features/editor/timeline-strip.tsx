@@ -49,7 +49,7 @@ import type { EditorClip } from './use-editor-draft';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
-import { voiceoverTapTime, voiceoverWidth } from './voiceover-lane';
+import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
@@ -142,8 +142,9 @@ type Props = {
   captions: readonly CanvasCaption[];
   voiceovers?: readonly VoiceoverTake[];
   showVoiceovers?: boolean;
+  selectedVoiceoverId?: string;
   /** Open narration controls at a tapped take's timeline position. */
-  onVoiceoverTap?: (ms: number) => void;
+  onVoiceoverTap?: (ms: number, takeId: string) => void;
   voiceoversDisabled?: boolean;
   /** The selected caption (index in `captions`), or -1; its selected word, or -1. */
   captionSelected: number;
@@ -266,8 +267,9 @@ export function TimelineStrip(props: Props) {
     voiceoverTap: (ms: number, z: number) => {
       const current = latest.current;
       if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
-      const at = voiceoverTapTime(current.voiceovers ?? [], ms, z);
-      if (at != null) current.onVoiceoverTap(at);
+      const takes = current.voiceovers ?? [];
+      const hit = voiceoverHit(takes, ms, z);
+      if (hit) current.onVoiceoverTap(hit.timeMs, takes[hit.index].id);
     },
     capStart: () => {
       haptics.pickUp();
@@ -840,6 +842,7 @@ export function TimelineStrip(props: Props) {
                 take={take}
                 index={i}
                 zoom={zoomNow}
+                selected={take.id === props.selectedVoiceoverId}
                 disabled={props.voiceoversDisabled}
                 onOpen={props.onVoiceoverTap}
               />
@@ -897,14 +900,16 @@ function VoiceoverBlock({
   take,
   index,
   zoom,
+  selected,
   disabled,
   onOpen,
 }: {
   take: VoiceoverTake;
   index: number;
   zoom: SharedValue<number>;
+  selected: boolean;
   disabled?: boolean;
-  onOpen?: (ms: number) => void;
+  onOpen?: (ms: number, takeId: string) => void;
 }) {
   const frame = useAnimatedStyle(() => ({
     left: take.startMs * zoom.get(),
@@ -919,10 +924,10 @@ function VoiceoverBlock({
         onOpen ? `Edit voiceover take ${index + 1}` : `Voiceover take ${index + 1}`
       }
       accessibilityHint={onOpen ? 'Opens Voiceover controls at the start of this take.' : undefined}
-      accessibilityState={{ disabled: !!disabled }}
-      onAccessibilityTap={onOpen && !disabled ? () => onOpen(take.startMs) : undefined}
+      accessibilityState={{ disabled: !!disabled, selected }}
+      onAccessibilityTap={onOpen && !disabled ? () => onOpen(take.startMs, take.id) : undefined}
       testID={`voiceover.take.${take.id}`}
-      style={[styles.voiceover, frame]}>
+      style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
       <Text numberOfLines={1} style={styles.voiceoverLabel}>
         Take {index + 1}
         {take.playbackRate > 1 ? ` · ${take.playbackRate.toFixed(2)}×` : ''}
@@ -944,6 +949,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
+  selectedVoiceover: { borderWidth: 2, borderColor: '#fff' },
   voiceoverLabel: { fontSize: 11, color: '#fff', paddingHorizontal: 6, fontWeight: '600' },
   capFrame: {
     position: 'absolute',

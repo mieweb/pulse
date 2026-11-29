@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { voiceoverTapTime, voiceoverWidth } from './voiceover-lane';
+import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 
 const take = (startMs: number, trimStartMs = 0, trimEndMs = 1000) => ({
   startMs,
   trimStartMs,
   trimEndMs,
 });
+
+const voiceoverTapTime = (...args: Parameters<typeof voiceoverHit>) =>
+  voiceoverHit(...args)?.timeMs ?? null;
 
 describe('voiceover lane taps', () => {
   it('shares the painted width, including the two-point gap and minimum size', () => {
@@ -54,7 +57,7 @@ describe('voiceover lane taps', () => {
   it('hits the last-drawn overlapping bar, even over its minimum-width overflow', () => {
     const underneath = take(0, 0, 5000);
     const tiny = take(1000, 0, 1);
-    expect(voiceoverTapTime([underneath, tiny], 1100, 0.01)).toBe(1001);
+    expect(voiceoverHit([underneath, tiny], 1100, 0.01)).toEqual({ index: 1, timeMs: 1001 });
     expect(voiceoverTapTime([tiny, underneath], 1100, 0.01)).toBe(1100);
     expect(voiceoverTapTime([underneath, tiny], 1300, 0.01)).toBe(1300);
   });

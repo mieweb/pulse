@@ -162,4 +162,5 @@ audio is excluded from repository artifacts. The native mix harness and PCM writ
 reproducible from the submodule; generated media stays outside the repository.
 
 In the November 25 prototype, recording at an earlier position added an overlapping take.
-Phase 2 adds replacement and transcript assistance. Narration Redo remains outside both tickets.
+Phase 2 adds replacement and transcript assistance. The [current Voiceover guide](../voiceover.md)
+describes whole-take Undo and Redo.
