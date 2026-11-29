@@ -3,9 +3,12 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { voiceoverSignature } from '@/core/media/merge-signature';
+import { setVoiceoverQueuePaused } from '@/features/transcription/clip-queue';
 import { toVoiceoverMix } from '@/core/media/voiceover';
 import {
   addVoiceoverTake,
+  type NewVoiceoverTake,
   setAudioTrackMuted,
   undoVoiceoverTake,
   voiceoverSettingsQuery,
@@ -15,6 +18,9 @@ import { claimAudioSession } from '@/utils/audio-session';
 import { deleteQuietly } from '@/utils/file-store';
 import { userMessage } from '@/utils/user-message';
 
+import { fitNarration } from '@/core/media/voiceover-timing';
+import { trackDraftWrite } from './draft-writes';
+import { correctionTarget, recordingBeat, type BeatLayout } from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
 import { VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
 
@@ -24,18 +30,32 @@ export function useVoiceover(
   ctl: PreviewTransport['ctl'],
   enabled: boolean,
   focused: boolean,
+  layout?: BeatLayout,
 ) {
   const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
+  // A new transcription row does not change audio. Keep the native composition alive during
+  // background processing and caption edits.
+  const mixKey = voiceoverSignature({ takes, sourceMuted, voiceoverMuted });
   const mix = useMemo(
     () => toVoiceoverMix({ takes, sourceMuted, voiceoverMuted }),
-    [takes, sourceMuted, voiceoverMuted],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key includes every native mix input.
+    [mixKey],
   );
   const [phase, setPhase] = useState<VoiceoverPhase>('preparing');
   const [error, setError] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
+  const [fitEnabled, setFitEnabled] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const preferred = useRef<string | undefined>(undefined);
+  const recording = useRef<{
+    replaceTakeId?: string;
+    replaceSnapshot?: NewVoiceoverTake['replaceSnapshot'];
+    beatEnd?: number;
+    allowOverrun?: boolean;
+  }>({});
   const undoing = useRef(false);
   const session = useRef<VoiceoverSession | null>(null);
 
@@ -54,7 +74,7 @@ export function useVoiceover(
         // A fling or unfinished seek cannot race the native capture/playback anchor.
         if (ctl.dragging || ctl.afterBuild != null || ctl.inflight || ctl.pending != null)
           throw new Error('Let the timeline settle, then hold to record.');
-        return native().startVoiceover();
+        return native().startVoiceover(recording.current.allowOverrun ?? false);
       },
       stop: () => native().stopVoiceover(),
       cancel: () => ctl.ref?.cancelVoiceover(),
@@ -64,15 +84,28 @@ export function useVoiceover(
           take.durationMs,
           take.sourceStartMs + (take.endMs - take.startMs),
         );
-        await addVoiceoverTake({
+        const target = recording.current;
+        const fit =
+          target.beatEnd == null
+            ? null
+            : fitNarration(trimEndMs - take.sourceStartMs, target.beatEnd - take.startMs);
+        const rate = fit?.rate ?? 1;
+        await trackDraftWrite(
           draftId,
-          cacheUri: take.uri,
-          startMs: take.startMs,
-          recordStartMs,
-          durationMs: take.durationMs,
-          trimStartMs: take.sourceStartMs,
-          trimEndMs,
-        });
+          addVoiceoverTake({
+            draftId,
+            cacheUri: take.uri,
+            startMs: take.startMs,
+            recordStartMs,
+            durationMs: take.durationMs,
+            trimStartMs: take.sourceStartMs,
+            trimEndMs,
+            ...(target.replaceTakeId
+              ? { replaceTakeId: target.replaceTakeId, replaceSnapshot: target.replaceSnapshot }
+              : {}),
+            ...(rate > 1 ? { playbackRate: rate } : {}),
+          }),
+        );
         console.info('[voiceover] capture timing', {
           startMs: take.startMs,
           endMs: take.endMs,
@@ -83,12 +116,17 @@ export function useVoiceover(
         });
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
-          ctl.endTrim(take.startMs + trimEndMs - take.sourceStartMs);
+          setNotice(fit?.message ?? null);
+          preferred.current = undefined;
+          ctl.endTrim(
+            Math.min(ctl.totalMs, take.startMs + (trimEndMs - take.sourceStartMs) / rate),
+          );
           await ctl.waitUntilSettled();
         }
       },
       changed: (next, failure) => {
         if (!live) return;
+        setVoiceoverQueuePaused(next === 'starting' || next === 'recording' || next === 'saving');
         setPhase(next);
         setError(failure ? userMessage(failure, 'Try again.', 'record voiceover') : null);
       },
@@ -107,6 +145,8 @@ export function useVoiceover(
       live = false;
       sub.remove();
       current.dispose();
+      setVoiceoverQueuePaused(false);
+      preferred.current = undefined;
       if (session.current === current) session.current = null;
     };
   }, [draftId, ctl, enabled, focused]);
@@ -116,6 +156,14 @@ export function useVoiceover(
   return {
     takes,
     mix,
+    fitEnabled,
+    setFitEnabled,
+    notice,
+    selectCorrection: (takeId: string, at: number) => {
+      preferred.current = takeId;
+      ctl.pause();
+      ctl.seekTo(at);
+    },
     phase,
     error,
     busy,
@@ -129,8 +177,23 @@ export function useVoiceover(
     retry: () => void session.current?.retry(),
     press: () => {
       const recordStartMs = ctl.getPlayheadMs();
-      if (!undoing.current && recordStartMs < ctl.totalMs - 1)
-        session.current?.press(recordStartMs);
+      if (undoing.current || session.current?.phase !== 'ready' || recordStartMs >= ctl.totalMs - 1)
+        return;
+      const beat = fitEnabled && layout ? recordingBeat(layout, recordStartMs) : null;
+      const target = correctionTarget(takes, recordStartMs, preferred.current);
+      recording.current = {
+        replaceTakeId: target?.id,
+        replaceSnapshot: target && {
+          startMs: target.startMs,
+          trimStartMs: target.trimStartMs,
+          trimEndMs: target.trimEndMs,
+          playbackRate: target.playbackRate,
+        },
+        beatEnd: beat?.endMs,
+        allowOverrun: !!beat && beat.endMs === layout?.totalMs,
+      };
+      setNotice(null);
+      session.current.press(recordStartMs);
     },
     release: () => void release(),
     onTime: (ms: number, playing: boolean) => {
@@ -150,7 +213,7 @@ export function useVoiceover(
       void release()
         .then(() => {
           if (session.current?.phase !== 'ready') return null;
-          return undoVoiceoverTake(draftId);
+          return trackDraftWrite(draftId, undoVoiceoverTake(draftId));
         })
         .then(async (result) => {
           if (result) {
@@ -174,10 +237,9 @@ export function useVoiceover(
     toggleMute: (track: 'source' | 'voiceover') => {
       if (busy) return;
       ctl.pause();
-      void setAudioTrackMuted(
+      void trackDraftWrite(
         draftId,
-        track,
-        track === 'source' ? !sourceMuted : !voiceoverMuted,
+        setAudioTrackMuted(draftId, track, track === 'source' ? !sourceMuted : !voiceoverMuted),
       ).catch((failure: unknown) => setError(userMessage(failure, 'Try again.', 'mute voiceover')));
     },
   };

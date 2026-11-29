@@ -7,7 +7,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import type { useVoiceover } from './use-voiceover';
 
-export const VOICEOVER_CONTROLS_HEIGHT = 142;
+export const VOICEOVER_CONTROLS_HEIGHT = 184;
 
 /** Keep touch release events separate from the standard Start/Stop activation. */
 export function voiceoverRecordingActions() {
@@ -73,9 +73,11 @@ export function voiceoverRecordingActions() {
 export function VoiceoverControls({
   voiceover,
   onDone,
+  onTranscript,
 }: {
   voiceover: ReturnType<typeof useVoiceover>;
   onDone: () => void;
+  onTranscript: () => void;
 }) {
   const theme = useTheme();
   const { phase, busy, error, takes } = voiceover;
@@ -135,6 +137,28 @@ export function VoiceoverControls({
           );
         })}
       </View>
+      <View style={styles.row}>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Fit narration to end of starting beat"
+          accessibilityState={{ checked: voiceover.fitEnabled, disabled: busy }}
+          disabled={busy}
+          testID="voiceover.fit"
+          onPress={() => voiceover.setFitEnabled(!voiceover.fitEnabled)}
+          style={styles.action}>
+          <Text style={{ color: theme.text }}>
+            Fit to beat · {voiceover.fitEnabled ? 'On' : 'Off'}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          testID="voiceover.transcript"
+          onPress={onTranscript}
+          style={styles.action}>
+          <Text style={{ color: theme.text }}>Transcript</Text>
+        </Pressable>
+      </View>
       {phase === 'failed' ? (
         <Pressable
           onPress={voiceover.retry}
@@ -183,10 +207,11 @@ export function VoiceoverControls({
           </Pressable>
         </View>
       )}
-      <Text numberOfLines={1} style={[styles.hint, { color: theme.textSecondary }]}>
+      <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: theme.textSecondary }]}>
         {error && phase !== 'failed'
           ? error
-          : `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Scrub to position · Video audio silent while recording`}
+          : (voiceover.notice ??
+            `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`)}
       </Text>
     </View>
   );

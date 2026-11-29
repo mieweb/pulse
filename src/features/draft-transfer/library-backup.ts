@@ -33,6 +33,7 @@ import { plainPath, yieldToUi, zipFlat } from './native-zip';
 import { exportWorkspace } from './workspace';
 import { documentDir } from '@/utils/storage-root';
 import { databaseDir } from '@/db/database-dir';
+import { checkLibraryVoiceoverCorrections } from '@/db/voiceover-recovery';
 import { assertLibraryHistoryOwnership, historyCheckpoint } from '@/db/undo-history';
 import {
   parsePersistedHistory,
@@ -95,6 +96,7 @@ function checkUndoMedia(
   available: ReadonlyMap<string, number>,
   omitStale = false,
 ): void {
+  checkLibraryVoiceoverCorrections(conn, available);
   if (
     !conn
       .getAllSync<{ name: string }>('PRAGMA table_info(drafts)')

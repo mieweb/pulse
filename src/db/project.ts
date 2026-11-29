@@ -1,3 +1,4 @@
+import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { eq, getTableColumns, inArray, is, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -273,6 +274,7 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
     const history = parsePersistedHistory(
       row.undoHistory as string | null | undefined,
@@ -564,6 +566,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
   });
   const voiceovers = (t.voiceover_takes ?? []).map((r) => ({
     ...r,
+    captionEdit: r.captionEdit == null ? null : remapCaption(r.captionEdit, r.draftId as string),
     id: takeIds.get(r.id as string),
     draftId: draftIds.get(r.draftId as string),
     filename: remap(r.filename as string, r.draftId as string),

@@ -68,6 +68,11 @@ import { referencedMediaPaths } from './media-refs';
 import { buildProject, checkProject, commitCopy, planCopy, restoreProject } from './project';
 import {
   getVoiceover,
+  getVoiceoverTake,
+  saveVoiceoverTranscript,
+  clearVoiceoverTranscriptFailures,
+  setVoiceoverCaptionEdit,
+  setVoiceoverPlaybackRate,
   addVoiceoverTake,
   setAudioTrackMuted,
   undoVoiceoverTake,
@@ -182,6 +187,154 @@ describe('voiceover take storage', () => {
     expect((await take(draft, 5000)).sequence).toBe(1);
   });
 
+  it('replaces just the selected sped-up tail and restores its trim and words on one Undo', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 200);
+    const later = await take(draft, 3000);
+    const picture = videoRows(draft);
+    const words = [
+      { text: 'before', t0: 12, t1: 20 },
+      { text: 'after', t0: 62, t1: 80 },
+    ];
+    await setVoiceoverPlaybackRate(draft, first.id, 1.25);
+    await saveVoiceoverTranscript(first.id, 'base', first.filename, words);
+    const captionEdit = JSON.stringify({ file: first.filename, words });
+    await setVoiceoverCaptionEdit(draft, first.id, captionEdit, null);
+    await expect(setVoiceoverCaptionEdit(draft, first.id, null, null)).rejects.toThrow();
+    const before = await getVoiceoverTake(first.id);
+    const replacement = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 600.25,
+      recordStartMs: 600,
+      durationMs: 1500,
+      replaceTakeId: first.id,
+      playbackRate: 1.1,
+    });
+    expect((await getVoiceover(draft)).takes).toEqual([
+      { ...before, trimEndMs: 600 },
+      later,
+      replacement,
+    ]);
+    const copy = await duplicateDraft(draft);
+    await undoVoiceoverTake(copy);
+    const copied = (await getVoiceover(copy)).takes;
+    expect(copied).toHaveLength(2);
+    expect(copied[0]).toMatchObject({
+      playbackRate: 1.25,
+      trimEndMs: 900,
+      transcriptWords: JSON.stringify(words),
+    });
+    expect(JSON.parse(copied[0].captionEdit!)).toEqual({ file: copied[0].filename, words });
+    expect(await undoVoiceoverTake(draft)).toEqual({ removed: replacement, playheadMs: 600 });
+    expect((await getVoiceover(draft)).takes).toEqual([before, later]);
+    expect(videoRows(draft)).toEqual(picture);
+  });
+
+  it('retains a fully replaced source for Undo, backup and import, without accepting obsolete transcript writes', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 2.125, 0);
+    await saveVoiceoverTranscript(first.id, 'base', first.filename, null);
+    expect((await getVoiceoverTake(first.id))?.transcriptStatus).toBe('error');
+    await clearVoiceoverTranscriptFailures([first.id], 'base');
+    expect((await getVoiceoverTake(first.id))?.transcriptStatus).toBeNull();
+    const words = [{ text: 'old', t0: 12, t1: 50 }];
+    await saveVoiceoverTranscript(first.id, 'base', first.filename, words);
+    await setVoiceoverCaptionEdit(draft, first.id, JSON.stringify({ file: first.filename, words }));
+    const replacement = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 0.25,
+      recordStartMs: 0,
+      durationMs: 1200,
+      replaceTakeId: first.id,
+    });
+    expect((await getVoiceover(draft)).takes).toEqual([replacement]);
+    expect(await getVoiceoverTake(first.id)).toBeNull();
+    await saveVoiceoverTranscript(first.id, 'stale', first.filename, []);
+    const document = checkProject(
+      buildProject(expoDb, {
+        now: 1,
+        byteLength: (relative) =>
+          exists(relative) ? readFileSync(join(env.docDir, relative)).length : null,
+      }),
+    );
+    expect(document.media.map((m) => m.path)).toContain(first.filename);
+    expect(() =>
+      checkProject({ ...document, media: document.media.filter((m) => m.path !== first.filename) }),
+    ).toThrow('damaged');
+    const bad = JSON.parse(JSON.stringify(document));
+    bad.tables.voiceover_takes.find(
+      (t: { id: string }) => t.id === replacement.id,
+    ).replacedSequence = replacement.sequence;
+    expect(() => checkProject(bad)).toThrow('damaged');
+    let n = 0;
+    const plan = planCopy(document, () => 'narration-copy-' + ++n);
+    commitCopy(expoDb, plan);
+    const importId = plan.draftIds[0];
+    await undoVoiceoverTake(importId);
+    const [restored] = (await getVoiceover(importId)).takes;
+    expect(restored).toMatchObject({
+      trimEndMs: 900,
+      transcriptModel: 'base',
+      transcriptWords: JSON.stringify(words),
+    });
+    expect(JSON.parse(restored.captionEdit!)).toEqual({ file: restored.filename, words });
+    restoreProject(expoDb, document);
+    await undoVoiceoverTake(draft);
+    await saveVoiceoverTranscript(replacement.id, 'stale', replacement.filename, words);
+    expect(await getVoiceoverTake(replacement.id)).toBeNull();
+    expect(await getVoiceoverTake(first.id)).toMatchObject({
+      trimEndMs: 900,
+      transcriptModel: 'base',
+      transcriptWords: JSON.stringify(words),
+    });
+  });
+
+  it('rolls back a replacement trim if saving the new take fails and permits retry with the original capture', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 100);
+    const waiting = cache();
+    const input = {
+      draftId: draft,
+      startMs: 200,
+      recordStartMs: 200,
+      durationMs: 800,
+      replaceTakeId: first.id,
+      cacheUri: waiting,
+    };
+    conn.execSync(
+      "CREATE TEMP TRIGGER fail_correction BEFORE INSERT ON voiceover_takes BEGIN SELECT RAISE(ABORT,'disk full'); END",
+    );
+    try {
+      await expect(addVoiceoverTake(input)).rejects.toThrow();
+    } finally {
+      conn.execSync('DROP TRIGGER fail_correction');
+    }
+    expect(existsSync(waiting)).toBe(true);
+    expect((await getVoiceover(draft)).takes).toEqual([first]);
+    await addVoiceoverTake(input);
+    expect((await getVoiceoverTake(first.id))?.trimEndMs).toBe(200);
+  });
+
+  it('rejects a correction after a rate change leaves the old playhead inside a different source window', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 0);
+    const capture = cache();
+    await setVoiceoverPlaybackRate(draft, first.id, 1.25);
+    const input = {
+      draftId: draft,
+      cacheUri: capture,
+      startMs: 50,
+      recordStartMs: 50,
+      durationMs: 100,
+      replaceTakeId: first.id,
+      replaceSnapshot: first,
+    };
+    await expect(addVoiceoverTake(input)).rejects.toThrow('record the correction again');
+    expect(existsSync(capture)).toBe(true);
+    expect((await getVoiceover(draft)).takes).toEqual([{ ...first, playbackRate: 1.25 }]);
+  });
   it('retains an undone take while an archive or native operation holds its media', async () => {
     const draft = await draftWithVideo();
     const first = await take(draft, 0);
@@ -443,7 +596,17 @@ describe('existing voiceover library upgrade', () => {
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
       expect(conn.getAllSync('SELECT * FROM voiceover_takes ORDER BY sequence')).toEqual(
-        before.map((row) => ({ ...row, record_start_ms: null })),
+        before.map((row) => ({
+          ...row,
+          record_start_ms: null,
+          playback_rate: 1,
+          transcript_model: null,
+          transcript_status: null,
+          transcript_words: null,
+          caption_edit: null,
+          replaced_sequence: null,
+          replaced_trim_end_ms: null,
+        })),
       );
       expect(videoRows(draft)).toEqual(beforeVideo);
       const takes = (await getVoiceover(draft)).takes;
@@ -550,8 +713,8 @@ describe('phone persistent-Undo library upgrade', () => {
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
       expect(migrations.journal.entries.at(-1)).toMatchObject({
-        idx: 24,
-        tag: '0024_voiceover_record_start',
+        idx: 25,
+        tag: '0025_voiceover_corrections',
       });
       expect(migrations.journal.entries.at(-1)!.when).toBeGreaterThan(phoneMigration.when);
       expect(

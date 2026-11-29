@@ -1,8 +1,8 @@
-# Voiceover prototype (iOS)
+# Voiceover (iOS)
 
-[Issue #224](https://github.com/mieweb/pulse/issues/224), phase one, adds narration to the
-whole draft rather than individual video clips. Android capture and phase two's replacement
-and transcript assistance are deferred.
+Pulse records narration on the draft timeline. A take can span video clips. On iOS you can
+correct a take from the playhead, edit its transcript, or fit a short overrun to a beat.
+See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
 ## Using it
 
@@ -24,9 +24,27 @@ tap while the released take is saving and applies after that commit. There is no
 in this prototype. Narration Undo is in the lower Voiceover panel; the usual editor toolbar
 returns when that panel closes. Tapping a take does not change which take Undo removes.
 
-The narration lane uses the same ruler, scroll and pinch scale as the video. Seeking backward
-and recording adds another independent take; overlapping takes play together. It does not
-truncate or replace earlier narration. Use Undo for an immediate retake.
+To correct a mistake, scrub into the take and record again. Recording at 0:50 in a one-minute
+take keeps the first fifty seconds and replaces its ending. **Undo take** removes the new
+recording and restores the complete previous take, including its transcript. A recording in a
+gap adds a take. When existing takes overlap, the newest take at the playhead is selected.
+Other takes keep their placement. If a save fails, Retry uses the original correction point.
+
+**Transcript** lists narration words by take. Choose a word and use **Retake from word** to
+place the playhead and target that take, then press Record. **Edit word** changes its caption
+text. Previous/Next take and word buttons give an alternative to tapping directly on words.
+Muted takes remain available here for editing. Speech recognition uses the same on-device model
+as video captions. During simultaneous speech the newest audible narration cue takes priority,
+with source-video captions in the gaps. Existing source text and edits are preserved.
+
+**Fit to beat** targets the end of the beat containing the playhead when recording starts.
+Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
+recorded duration by the time from the audio start to the beat end. An eleven-second take
+with ten seconds available plays at 1.10×. Fit preserves pitch and applies when the overrun
+is at most two seconds and the required speed is at most 1.25×. Shorter takes play at 1×.
+At the final beat, the picture can hold on its last frame while the microphone continues until release or Stop. If a take exceeds either limit, its full source is saved at original speed.
+Playback and export end with the video. Open **Transcript → Restore original speed** to
+reset a fitted take. Later video edits preserve the chosen rate and position on the draft clock.
 
 **Video audio** and **Narration** independently mute those tracks in preview and export.
 Unmuted video audio continues under narration and in gaps. Recording temporarily silences
@@ -44,13 +62,16 @@ playhead at Record separately from the sample-aligned audio start; failed-save R
 duplication and transfer retain it. Older takes keep a null value and Undo uses their audio start.
 
 The file is copied into `drafts/<draftId>/voiceovers/` before its row commits. A failed commit
-keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo deletes
-one row transactionally before removing its file. Full-draft duplication, `.pulse` transfer,
+keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the newest take and restores any replaced tail in one transaction. The original
+file stays available even when a whole take is replaced. Full-draft duplication, `.pulse` transfer,
 backup and recovery include narration and mute settings. Copying selected video clips, including
 the Summary workflow, does not copy this separate draft-level narration.
 
+Migration `0025` stores the playback rate, source-time transcript and edits, and the previous
+trim needed for correction Undo. Legacy takes play at 1×.
+
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
-Export and Send. The export cache signature includes take placement, source trims and both track
+Export and Send. The export cache signature includes take placement, source trims, playback rate and both track
 mutes. AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
 and encodes one continuous audio stream while preserving the existing video merge paths.
 Android refuses audible narration preview/export instead of silently dropping it.
@@ -60,8 +81,7 @@ Android refuses audible narration preview/export instead of silently dropping it
 The native microphone is prepared before enabling the hold control and stays warm between takes.
 The native player and timestamped input samples share the host clock. A press starts playback
 and selects input samples; release pauses playback and closes the sample interval. The saved
-audio start comes from the first included input sample, and the end is bounded by both the paused
-player and available samples. File I/O runs off the main thread. A new take waits for the saved
+audio start comes from the first included input sample, and the end is bounded by the picture or the final-beat allowance and available samples. File I/O runs off the main thread. A new take waits for the saved
 mix's composition swap and playhead seek before becoming recordable again.
 
 Backgrounding, audio interruptions, lost routes, playback stalls and unexpected seeks cancel

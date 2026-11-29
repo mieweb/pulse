@@ -272,6 +272,11 @@ function seedFixture(conn: SQLiteDatabase) {
       id: V1,
       draftId: D,
       filename: VOICEOVER,
+      playbackRate: 1.1,
+      transcriptModel: 'base',
+      transcriptStatus: 'done',
+      transcriptWords: '[]',
+      captionEdit: JSON.stringify({ file: VOICEOVER, words: [] }),
       startMs: 350,
       recordStartMs: 349.75,
       durationMs: 2000,
@@ -461,6 +466,13 @@ describe('schema-driven project document', () => {
   it('carries every table and every column (all non-null in the fixture)', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
+    // Cover the optional compound Undo receipt without changing the other archive fixtures.
+    conn.runSync(
+      'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
+      'take-replacement',
+      D,
+      VOICEOVER,
+    );
     assertSchemaCoverage(conn);
     const doc = buildProject(conn, { now: 1, byteLength });
     expect(Object.keys(doc.tables).sort()).toEqual(carriedNames().sort());

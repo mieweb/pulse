@@ -38,17 +38,22 @@ jest.mock('react', () => ({
 jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
-jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
+let mockTakes: unknown[] = [];
+jest.mock('drizzle-orm/expo-sqlite', () => ({
+  useLiveQuery: (q: string) => ({ data: q === 'takes' ? mockTakes : [] }),
+}));
 const mockAddTake = jest.fn<(input: NewVoiceoverTake) => Promise<unknown>>();
 const mockUndoTake = jest.fn<(draftId: string) => Promise<{ playheadMs: number } | null>>();
 jest.mock('@/db/voiceovers', () => ({
-  voiceoverTakesQuery: () => [],
+  voiceoverTakesQuery: () => 'takes',
   voiceoverSettingsQuery: () => [],
   addVoiceoverTake: (input: NewVoiceoverTake) => mockAddTake(input),
   undoVoiceoverTake: (draftId: string) => mockUndoTake(draftId),
 }));
+jest.mock('@/features/transcription/clip-queue', () => ({ setVoiceoverQueuePaused: () => {} }));
+jest.mock('./draft-writes', () => ({ trackDraftWrite: (_: string, p: Promise<unknown>) => p }));
 jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
-jest.mock('@/utils/file-store', () => ({ deleteQuietly: () => {} }));
+jest.mock('@/utils/file-store', () => ({ deleteQuietly: () => {}, absolutize: (s: string) => s }));
 jest.mock('@/utils/user-message', () => ({ userMessage: (error: Error) => error.message }));
 
 const take: VoiceoverTake = {
@@ -102,7 +107,10 @@ function render(ctl: ReturnType<typeof controller>) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness without a native renderer.
-  return useVoiceover('draft', ctl as unknown as PreviewTransport['ctl'], true, true);
+  return useVoiceover('draft', ctl as unknown as PreviewTransport['ctl'], true, true, {
+    starts: [0, 5200],
+    totalMs: 30000,
+  });
 }
 async function mount(ctl: ReturnType<typeof controller>) {
   render(ctl);
@@ -112,6 +120,7 @@ async function mount(ctl: ReturnType<typeof controller>) {
   return render(ctl);
 }
 beforeEach(() => {
+  mockTakes = [];
   mockSlots = [];
   jest.clearAllMocks();
   jest.spyOn(console, 'info').mockImplementation(() => {});
@@ -210,4 +219,37 @@ it('snapshots the displayed playback position even when the last native progress
   expect(mockAddTake).toHaveBeenCalledWith(
     expect.objectContaining({ recordStartMs: displayedPosition, startMs: take.startMs }),
   );
+});
+
+it('preserves the correction and target beat across a failed save and retry', async () => {
+  const ctl = controller(3500);
+  mockTakes = [
+    {
+      id: 'older',
+      filename: 'older.caf',
+      startMs: 3000,
+      trimStartMs: 0,
+      trimEndMs: 5000,
+      playbackRate: 1,
+    },
+  ];
+  let vo = await mount(ctl);
+  vo.setFitEnabled(true);
+  vo = render(ctl);
+  mockAddTake.mockRejectedValueOnce(new Error('disk full'));
+  vo.press();
+  vo.release();
+  await drain();
+  expect(render(ctl).phase).toBe('failed');
+  ctl.lastMs = 21000;
+  render(ctl).retry();
+  await drain();
+  const expectedRate = (2015 - take.sourceStartMs) / (5200 - take.startMs);
+  expect(mockAddTake.mock.calls[0][0]).toMatchObject({
+    replaceTakeId: 'older',
+    playbackRate: expectedRate,
+  });
+  expect(mockAddTake.mock.calls[1]).toEqual(mockAddTake.mock.calls[0]);
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false);
+  expect(ctl.endTrim).toHaveBeenCalledWith(5200);
 });

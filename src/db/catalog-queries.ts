@@ -1,4 +1,4 @@
-import { asc, count, eq, gte, sql } from 'drizzle-orm';
+import { asc, count, eq, gt, gte, sql } from 'drizzle-orm';
 
 import { CAPTIONS_OFF_KEY_PREFIX } from './captions';
 import { db } from './client';
@@ -107,6 +107,7 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
     voiceoverTakes: tx
       .select()
       .from(voiceoverTakes)
+      .where(gt(voiceoverTakes.trimEndMs, voiceoverTakes.trimStartMs))
       .orderBy(asc(voiceoverTakes.draftId), asc(voiceoverTakes.sequence))
       .all(),
     transcripts:

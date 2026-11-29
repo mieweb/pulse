@@ -1,0 +1,39 @@
+import { expect, it } from '@jest/globals';
+import { fitNarration } from '@/core/media/voiceover-timing';
+import type { VoiceoverTake } from '@/db/schema';
+import { correctionTarget, recordingBeat } from './voiceover-timing';
+
+it.each([
+  [11000, 10000, 1.1],
+  [12000, 10000, 1.2],
+  [12001, 10000, 1],
+  [5000, 4000, 1.25],
+  [5001, 4000, 1],
+  [5000, 3000, 1],
+  [9000, 10000, 1],
+  [10000, 10000, 1],
+  [3000, 0, 1],
+  [3000, -1, 1],
+])('fits %i ms in %i ms at %f×', (length, window, rate) => {
+  expect(fitNarration(length, window).rate).toBe(rate);
+});
+it('uses the starting beat and half-open take boundaries including fitted overlaps', () => {
+  const layout = { starts: [0, 10000], totalMs: 30000 };
+  expect(recordingBeat(layout, 9000)?.endMs).toBe(10000);
+  expect(recordingBeat(layout, 10000)?.endMs).toBe(30000);
+  expect(recordingBeat(layout, 30000)).toBeNull();
+  const first = {
+    id: 'under',
+    startMs: 0,
+    trimStartMs: 100,
+    trimEndMs: 10100,
+    playbackRate: 1.25,
+  } as VoiceoverTake;
+  expect(correctionTarget([{ ...first, startMs: 2, recordStartMs: 0 }], 0)?.id).toBe(first.id);
+  expect(correctionTarget([{ ...first, startMs: 2, recordStartMs: 0 }], 1)).toBeUndefined();
+  const top = { ...first, id: 'top', startMs: 2000 };
+  expect(correctionTarget([first, top], 7999)?.id).toBe('top');
+  expect(correctionTarget([first, top], 7999, 'under')?.id).toBe('under');
+  expect(correctionTarget([first, top], 8000, 'under')?.id).toBe('top');
+  expect(correctionTarget([first, top], 10000)).toBeUndefined();
+});

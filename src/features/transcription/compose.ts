@@ -1,11 +1,15 @@
+import { takeDuration } from '@/core/media/voiceover-timing';
 import type { ClipWords } from '@/db/clip-transcripts';
 import { parseCaptionEdit } from '@/db/captions';
-import type { Segment } from '@/db/schema';
+import type { Segment, VoiceoverTake } from '@/db/schema';
 import { clipRender, effMs } from '@/utils/segment-window';
 
+import { voiceoverWords } from './voiceover-words';
 import { MIN_WORD_CS, type CaptionWord } from './caption-edits';
 import { joinWords, linesFromWords } from './group-lines';
 import type { TranscriptLine, TranscriptWord } from './whisper';
+
+export { voiceoverWords } from './voiceover-words';
 
 /** A caption on the draft's timeline, and where its words are in its clip's words. */
 export type CaptionLine = TranscriptLine & {
@@ -75,62 +79,158 @@ export function composeCaptions(
   segments: readonly Segment[],
   clips: ReadonlyMap<string, ClipWords>,
   layout?: ClipLayout,
+  narration?: NarrationCaptions,
 ): Composed {
-  const lines: CaptionLine[] = [];
+  const placed = placements(segments, layout);
+  const last = placed[placed.length - 1];
+  const totalMs = last ? last.offsetMs + last.lengthMs : 0;
+  let lines: CaptionLine[] = [];
   const missing: string[] = [];
   const failed: string[] = [];
-  for (const { s, offsetMs, lengthMs } of placements(segments, layout)) {
-    const r = clipRender(s);
-    const own = r.muted ? null : clipWords(s, clips);
-    if (!r.muted && !own) missing.push(s.id);
-    if (own?.failed) failed.push(s.id);
-    if (own && own.words.length) {
-      const span: ClipSpan = { offsetMs, lengthMs, inMs: r.inMs, outMs: r.outMs, speed: r.speed };
-      // Each timeline word, and the index of the clip word it came from.
-      const index = new Map<TranscriptWord, number>();
-      const words: TranscriptWord[] = [];
-      own.words.forEach((w, i) => {
-        const mid = ((w.t0 + w.t1) / 2) * 10;
-        if (mid < r.inMs || mid >= r.outMs) return;
-        const mapped = { text: w.text, t0: timelineCs(span, w.t0), t1: timelineCs(span, w.t1) };
-        index.set(mapped, i);
-        words.push(mapped);
-      });
-      // An edited clip's sentences are where the person put them; otherwise grouped by length.
-      const byStarts = own.words.some((w) => w.start);
-      const grouped: TranscriptLine[] = [];
-      if (byStarts) {
-        let run: TranscriptWord[] = [];
-        const flush = () => {
-          if (!run.length) return;
-          grouped.push({
-            text: joinWords(run),
-            t0: run[0].t0,
-            t1: run[run.length - 1].t1,
-            words: run,
-          });
-          run = [];
-        };
-        for (const w of words) {
-          if (own.words[index.get(w) ?? 0]?.start) flush();
-          run.push(w);
-        }
-        flush();
-      }
-      for (const line of byStarts ? grouped : linesFromWords(words)) {
-        const first = line.words?.[0];
-        const last = line.words?.[line.words.length - 1];
-        if (!first || !last) continue;
-        lines.push({
-          ...line,
-          clipId: s.id,
-          from: index.get(first) ?? 0,
-          to: (index.get(last) ?? 0) + 1,
-        });
-      }
+  if (!narration?.sourceMuted) {
+    for (const { s, offsetMs, lengthMs } of placed) {
+      const r = clipRender(s);
+      if (r.muted) continue;
+      const own = clipWords(s, clips);
+      if (!own) missing.push(s.id);
+      else if (own.failed) failed.push(s.id);
+      else
+        lines.push(
+          ...sourceLines(s.id, own.words, {
+            offsetMs,
+            lengthMs,
+            inMs: r.inMs,
+            outMs: r.outMs,
+            speed: r.speed,
+          }),
+        );
+    }
+  }
+  if (narration && !narration.voiceoverMuted) {
+    // Newest narration has caption priority during simultaneous speech. Source
+    // captions resume in the gaps; all original words remain editable per source.
+    const takes = [...narration.takes].sort((a, b) => a.sequence - b.sequence);
+    for (const take of takes) {
+      const span = voiceoverSpan(take, totalMs);
+      if (span.lengthMs <= 0) continue;
+      const own = voiceoverWords(take, narration.modelId);
+      if (!own) missing.push(take.id);
+      else if (own.failed) failed.push(take.id);
+      else lines = overlayLines(lines, sourceLines(take.id, own.words, span));
     }
   }
   return { lines, missing, failed };
+}
+
+export type NarrationCaptions = {
+  takes: readonly VoiceoverTake[];
+  sourceMuted: boolean;
+  voiceoverMuted: boolean;
+  modelId: string | null;
+};
+
+export function voiceoverSpan(take: VoiceoverTake, totalMs: number): ClipSpan {
+  const speed = take.playbackRate ?? 1;
+  const lengthMs = Math.max(0, Math.min(totalMs - take.startMs, takeDuration(take)));
+  return {
+    offsetMs: take.startMs,
+    lengthMs,
+    inMs: take.trimStartMs,
+    outMs: take.trimStartMs + lengthMs * speed,
+    speed,
+  };
+}
+
+function sourceLines(sourceId: string, sourceWords: CaptionWord[], span: ClipSpan): CaptionLine[] {
+  const lines: CaptionLine[] = [];
+  // Each timeline word, and the index of the clip word it came from.
+  const index = new Map<TranscriptWord, number>();
+  const words: TranscriptWord[] = [];
+  sourceWords.forEach((w, i) => {
+    const mid = ((w.t0 + w.t1) / 2) * 10;
+    if (mid < span.inMs || mid >= span.outMs) return;
+    const mapped = { text: w.text, t0: timelineCs(span, w.t0), t1: timelineCs(span, w.t1) };
+    index.set(mapped, i);
+    words.push(mapped);
+  });
+  // An edited clip's sentences are where the person put them; otherwise grouped by length.
+  const byStarts = sourceWords.some((w) => w.start);
+  const grouped: TranscriptLine[] = [];
+  if (byStarts) {
+    let run: TranscriptWord[] = [];
+    const flush = () => {
+      if (!run.length) return;
+      grouped.push({
+        text: joinWords(run),
+        t0: run[0].t0,
+        t1: run[run.length - 1].t1,
+        words: run,
+      });
+      run = [];
+    };
+    for (const w of words) {
+      if (sourceWords[index.get(w) ?? 0]?.start) flush();
+      run.push(w);
+    }
+    flush();
+  }
+  for (const line of byStarts ? grouped : linesFromWords(words)) {
+    const first = line.words?.[0];
+    const last = line.words?.[line.words.length - 1];
+    if (!first || !last) continue;
+    lines.push({
+      ...line,
+      clipId: sourceId,
+      from: index.get(first) ?? 0,
+      to: (index.get(last) ?? 0) + 1,
+    });
+  }
+  return lines;
+}
+
+/** Preserve each visible word's source index. If narration interrupts a lower-priority cue,
+ * split the cue at the interruption and keep words whose midpoint falls on the visible side. */
+function overlayLines(base: CaptionLine[], top: CaptionLine[]): CaptionLine[] {
+  if (!top.length) return base;
+  if (!base.length) return top;
+  const out: CaptionLine[] = [];
+  let first = 0;
+  for (const line of base) {
+    while (first < top.length && top[first].t1 <= line.t0) first++;
+    if (first === top.length || line.t1 <= top[first].t0) {
+      out.push(line);
+      continue;
+    }
+    let begin = line.t0;
+    const slice = (end: number) => {
+      if (end <= begin || !line.words?.length) return;
+      const firstWord = line.words.findIndex((w) => (w.t0 + w.t1) / 2 >= begin);
+      if (firstWord < 0) return;
+      const words: TranscriptWord[] = [];
+      for (const word of line.words.slice(firstWord)) {
+        if ((word.t0 + word.t1) / 2 >= end) break;
+        words.push({ ...word, t0: Math.max(begin, word.t0), t1: Math.min(end, word.t1) });
+      }
+      if (words.length) {
+        const from = line.from + firstWord;
+        out.push({
+          clipId: line.clipId,
+          from,
+          to: from + words.length,
+          words,
+          text: joinWords(words),
+          t0: words[0].t0,
+          t1: words[words.length - 1].t1,
+        });
+      }
+    };
+    for (let i = first; i < top.length && top[i].t0 < line.t1; i++) {
+      slice(top[i].t0);
+      begin = Math.max(begin, top[i].t1);
+    }
+    slice(line.t1);
+  }
+  return [...out, ...top].sort((a, b) => a.t0 - b.t0);
 }
 
 /** Where a clip sits on the timeline and the part of its file it plays (ms). */

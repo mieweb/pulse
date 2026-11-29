@@ -153,6 +153,15 @@ export const voiceoverTakes = sqliteTable(
     durationMs: real('duration_ms').notNull(),
     trimStartMs: real('trim_start_ms').notNull(),
     trimEndMs: real('trim_end_ms').notNull(),
+    playbackRate: real('playback_rate').notNull().default(1),
+    transcriptModel: text('transcript_model'),
+    transcriptStatus: text('transcript_status', { enum: ['done', 'error'] }),
+    transcriptWords: text('transcript_words'),
+    captionEdit: text('caption_edit'),
+    // A replacement shortens one older take. Draft-local sequence survives duplication and
+    // transfer; the retained row and immutable source preserve all words for compound Undo.
+    replacedSequence: integer('replaced_sequence'),
+    replacedTrimEndMs: real('replaced_trim_end_ms'),
     // Addition order, rather than timeline order: Undo removes the most recently recorded take.
     sequence: integer('sequence').notNull(),
     createdAt: integer('created_at').notNull().default(now),

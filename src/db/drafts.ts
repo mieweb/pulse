@@ -1757,7 +1757,17 @@ export async function duplicateDraft(draftId: string): Promise<string> {
       if (!(await copyRelFile(take.filename, filename))) {
         throw new Error('One of its narration recordings is missing.');
       }
-      narrationRows.push({ ...take, id: takeId, draftId: copyId, filename });
+      const edit = parseCaptionEdit(take.captionEdit);
+      narrationRows.push({
+        ...take,
+        id: takeId,
+        draftId: copyId,
+        filename,
+        captionEdit:
+          edit?.file === take.filename
+            ? JSON.stringify({ ...edit, file: filename })
+            : take.captionEdit,
+      });
     }
     const segmentRows: (typeof segments.$inferInsert)[] = [];
     // Clips can share an original: each file is copied once.

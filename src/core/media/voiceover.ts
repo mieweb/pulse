@@ -28,6 +28,7 @@ export function toVoiceoverMix(
       timelineStartMs: take.startMs,
       sourceStartMs: take.trimStartMs,
       sourceEndMs: take.trimEndMs,
+      ...(take.playbackRate > 1 ? { playbackRate: take.playbackRate } : {}),
     })),
   };
 }

@@ -4,7 +4,6 @@ import type { SharedValue } from 'react-native-reanimated';
 import { lineAt, type CaptionLine } from '@/features/transcription/compose';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
-import { formatClipCount } from '@/utils/format';
 import { Icon } from '@/components/icon';
 
 import { CaptionToolbar } from './clip-toolbar';
@@ -221,7 +220,7 @@ export function CaptionStatus({
   } else if (st.status === 'transcribing') {
     text = 'Making captions…';
   } else if (captions.failed.length) {
-    text = `Couldn’t caption ${formatClipCount(captions.failed.length)}. Tap to try again.`;
+    text = 'Some speech couldn’t be captioned. Tap to try again.';
     onPress = captions.retry;
   }
   if (!text) return null;

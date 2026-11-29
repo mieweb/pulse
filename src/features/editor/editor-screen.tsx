@@ -61,6 +61,7 @@ import {
   rotated,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
+import { setVoiceoverCaptionEdit } from '@/db/voiceovers';
 import { captionYQuery, setCaptionY } from '@/db/captions';
 import {
   allSegments,
@@ -82,6 +83,7 @@ import { clipSplitAnchor } from '@/features/editor/clip-split';
 import { usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
+import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
 import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/voiceover-controls';
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
@@ -105,6 +107,8 @@ import {
   timelineCs,
   toFileCs,
   wordGripLimits,
+  voiceoverWords,
+  voiceoverSpan,
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
@@ -209,15 +213,11 @@ export function EditorScreen({
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover'>('main');
+  const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
   const focused = useScreenFocused();
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
-  const voiceover = useVoiceover(draftId, ctl, voiceoverMode, focused);
-  const previewOptions = useMemo(
-    () => (options ? { ...options, ...voiceover.mix } : null),
-    [options, voiceover.mix],
-  );
   const {
     data: captionRows,
     updatedAt: draftRowUpdatedAt,
@@ -317,6 +317,11 @@ export function EditorScreen({
         builtStatus,
       ),
     [clips, builtStatus],
+  );
+  const voiceover = useVoiceover(draftId, ctl, voiceoverMode, focused, layout);
+  const previewOptions = useMemo(
+    () => (options ? { ...options, ...voiceover.mix } : null),
+    [options, voiceover.mix],
   );
   // The playhead's range is the layout's, known as soon as the clips are (before the preview is up).
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
@@ -852,11 +857,13 @@ export function EditorScreen({
   };
 
   const segmentOf = (id: string) => draft.segments.find((s) => s.id === id);
+  const narrationOf = (id: string) => voiceover.takes.find((t) => t.id === id);
   /** A clip's caption words as they are now (its edit, else the model's with the sentences shown
    * marked, so the first edit keeps them). */
   const wordsOf = (clipId: string): CaptionWord[] => {
     const seg = segmentOf(clipId);
-    const own = seg && clipWords(seg, captions.clipRows);
+    const take = narrationOf(clipId);
+    const own = take ? voiceoverWords(take, modelId) : seg && clipWords(seg, captions.clipRows);
     if (!own) return [];
     const shown = lines.filter((l) => l.clipId === clipId);
     return seedStarts(
@@ -1015,8 +1022,27 @@ export function EditorScreen({
       setSplitBusy(false);
     }
   };
+  const saveNarrationCaption = (id: string, value: string | null, prior: string | null) => {
+    void trackDraftWrite(draftId, setVoiceoverCaptionEdit(draftId, id, value, prior)).catch(
+      (e: unknown) =>
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t save narration captions',
+          message: userMessage(e, 'Try again.', 'narration captions'),
+        }),
+    );
+  };
   /** Store a clip's caption words, in the file it plays (one undo step). */
   const saveCaptionWords = (clipId: string, words: CaptionWord[]) => {
+    const take = narrationOf(clipId);
+    if (take) {
+      saveNarrationCaption(
+        take.id,
+        JSON.stringify({ file: take.filename, words }),
+        take.captionEdit,
+      );
+      return;
+    }
     const seg = segmentOf(clipId);
     if (!seg) return;
     history.record(null);
@@ -1026,6 +1052,7 @@ export function EditorScreen({
   // What the selected word's grips may do (timeline ms): its box and how far each edge can go
   // (each edge moves only its own word).
   const spans = clipSpans(draft.segments, layout);
+  for (const take of voiceover.takes) spans.set(take.id, voiceoverSpan(take, layout.totalMs));
   const captionDrag = wordGripLimits(lines, selLine, selWord, spans);
 
   /** A selected word's grip let go: `side` 1 its start, 2 its end, at timeline `ms` (that word
@@ -1080,8 +1107,17 @@ export function EditorScreen({
     haptics.tap();
     saveCaptionWords(clipId, mergeWithNext(wordsOf(clipId), to));
   };
-  const captionsEdited = [...draft.captionEdits.values()].some((v) => v != null);
+  const pickedTake = picked && narrationOf(picked.clipId);
+  const captionsEdited = pickedTake
+    ? pickedTake.captionEdit != null
+    : [...draft.captionEdits.values()].some((v) => v != null);
   const resetCaptions = () => {
+    if (pickedTake) {
+      haptics.tap();
+      letGo();
+      saveNarrationCaption(pickedTake.id, null, pickedTake.captionEdit);
+      return;
+    }
     const edited = [...draft.captionEdits].filter(([, v]) => v != null);
     if (!edited.length) return;
     haptics.tap();
@@ -1384,13 +1420,36 @@ export function EditorScreen({
             },
           ]}>
           {voiceoverMode ? (
-            <VoiceoverControls
-              voiceover={voiceover}
-              onDone={() => {
-                ctl.pause();
-                setMode('main');
-              }}
-            />
+            <>
+              {narrationTranscript && (
+                <VoiceoverTranscriptSheet
+                  takes={voiceover.takes}
+                  position={ctl.lastMs}
+                  totalMs={layout.totalMs}
+                  captions={captions}
+                  onClose={() => setNarrationTranscript(false)}
+                  onCorrect={(takeId, at) => {
+                    setNarrationTranscript(false);
+                    voiceover.selectCorrection(takeId, at);
+                  }}
+                  onModel={() => {
+                    setNarrationTranscript(false);
+                    onOpenModelSheet();
+                  }}
+                />
+              )}
+              <VoiceoverControls
+                onTranscript={() => {
+                  ctl.pause();
+                  setNarrationTranscript(true);
+                }}
+                voiceover={voiceover}
+                onDone={() => {
+                  ctl.pause();
+                  setMode('main');
+                }}
+              />
+            </>
           ) : typing ? (
             <CaptionTextBar
               key={`${typing.clipId}:w${typing.i}`}

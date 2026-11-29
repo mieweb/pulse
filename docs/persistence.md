@@ -245,6 +245,13 @@ trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, 
 and recovery behavior are described in [voiceover.md](voiceover.md). Video clip edits retain the
 take's absolute draft position; copying selected clips does not copy narration.
 
+Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
+words and caption edits in source time. Speed and trim affect where those words land in the draft.
+A correction writes the new take and the older take’s shorter source window in one transaction.
+The new row records the older take’s draft-local sequence and prior trim end. Replacing from the
+start can hide the whole older take; its row, words and original audio remain available to Undo,
+duplication and transfer. Undo restores the prior trim and removes the correction together.
+
 ## Launch and recovery
 
 `openLibrary` (`src/db/snapshots.ts`) runs as `src/db/client.ts` loads, before migrations. Nothing

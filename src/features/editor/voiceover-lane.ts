@@ -1,3 +1,5 @@
+import { takeDuration } from '@/core/media/voiceover-timing';
+
 /** The narration bar's painted width, including its two-point gap and minimum visible size. */
 export function voiceoverWidth(durationMs: number, dpPerMs: number): number {
   'worklet';
@@ -6,7 +8,12 @@ export function voiceoverWidth(durationMs: number, dpPerMs: number): number {
 
 /** Hit the last-painted bar; a tiny bar's visual overflow seeks only to its actual audio end. */
 export function voiceoverTapTime(
-  takes: readonly { startMs: number; trimStartMs: number; trimEndMs: number }[],
+  takes: readonly {
+    startMs: number;
+    trimStartMs: number;
+    trimEndMs: number;
+    playbackRate?: number;
+  }[],
   timeMs: number,
   dpPerMs: number,
 ): number | null {
@@ -16,7 +23,7 @@ export function voiceoverTapTime(
   if (!Number.isFinite(x)) return null;
   for (let i = takes.length - 1; i >= 0; i--) {
     const take = takes[i];
-    const duration = take.trimEndMs - take.trimStartMs;
+    const duration = takeDuration(take);
     const end = take.startMs + duration;
     if (
       !Number.isFinite(take.startMs) ||

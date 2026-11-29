@@ -48,6 +48,7 @@ import {
 import type { EditorClip } from './use-editor-draft';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
+import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverTapTime, voiceoverWidth } from './voiceover-lane';
 
 /** The time ruler, above the clips. */
@@ -907,7 +908,7 @@ function VoiceoverBlock({
 }) {
   const frame = useAnimatedStyle(() => ({
     left: take.startMs * zoom.get(),
-    width: voiceoverWidth(take.trimEndMs - take.trimStartMs, zoom.get()),
+    width: voiceoverWidth(takeDuration(take), zoom.get()),
   }));
   return (
     <Animated.View
@@ -924,6 +925,7 @@ function VoiceoverBlock({
       style={[styles.voiceover, frame]}>
       <Text numberOfLines={1} style={styles.voiceoverLabel}>
         Take {index + 1}
+        {take.playbackRate > 1 ? ` · ${take.playbackRate.toFixed(2)}×` : ''}
       </Text>
     </Animated.View>
   );

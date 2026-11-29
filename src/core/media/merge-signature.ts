@@ -53,7 +53,13 @@ export function voiceoverSignature(mix?: VoiceoverMix): string {
   return `|voiceover ${JSON.stringify([
     mix.sourceMuted,
     mix.voiceoverMuted,
-    mix.takes.map((take) => [take.filename, take.startMs, take.trimStartMs, take.trimEndMs]),
+    mix.takes.map((take) => [
+      take.filename,
+      take.startMs,
+      take.trimStartMs,
+      take.trimEndMs,
+      ...(take.playbackRate > 1 ? [take.playbackRate] : []),
+    ]),
   ])}`;
 }
 
