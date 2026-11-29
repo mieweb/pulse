@@ -5,6 +5,7 @@ import type { Segment } from '@/db/schema';
 
 import type { Step } from '@/core/types/editor-history';
 import {
+  assertHistoryOwnership,
   HISTORY_MAX_JSON_BYTES,
   HISTORY_MAX_MEDIA_BYTES,
   HISTORY_MAX_STEPS,
@@ -110,6 +111,63 @@ describe('saved Undo data validation', () => {
     expect(parsePersistedHistory(null, 'd')).toBeNull();
     expect(parsePersistedHistory(undefined, 'd')).toBeNull();
     expect(parse(compoundHistory())).toEqual(compoundHistory());
+  });
+
+  it('keeps caption Undo text without retaining a deleted recording and validates the original take owner', () => {
+    const filename = 'drafts/d/voiceovers/take.caf';
+    const caption = JSON.stringify({ file: filename, words: [{ text: 'edited', t0: 0, t1: 20 }] });
+    const receipt = {
+      kind: 'narrationCaption',
+      takeId: 'take',
+      before: null,
+      after: caption,
+    } as const;
+    const saved = parse(history([state(), receipt], []))!;
+    expect(historyClipIds(saved)).toEqual(new Set(['snapshot-only']));
+    expect(historyMediaPaths(saved)).toEqual(new Set());
+    const owner = (draftId: string, file: string) => ({
+      clips: new Map<string, string>(),
+      takes: new Map([['take', { draftId, filename: file }]]),
+    });
+    expect(() => assertHistoryOwnership(saved, 'd', owner('d', filename))).not.toThrow();
+    expect(() => assertHistoryOwnership(saved, 'd', owner('other', filename))).toThrow();
+    expect(() =>
+      assertHistoryOwnership(saved, 'd', owner('d', 'drafts/d/voiceovers/other.caf')),
+    ).toThrow();
+    expect(() => parse(history([{ ...receipt, after: '{broken' }], []))).toThrow();
+    expect(() =>
+      parse(
+        history(
+          [
+            {
+              ...receipt,
+              before: JSON.stringify({ file: 'drafts/d/voiceovers/other.caf', words: [] }),
+            },
+          ],
+          [],
+        ),
+      ),
+    ).toThrow();
+    expect(() => parse(history([{ ...receipt, takeId: '__proto__' }], []))).toThrow();
+
+    // A transfer remaps both the take and the JSON's immutable source. When a take has already
+    // been removed, only its obsolete caption entry disappears from the copy.
+    const copy = (hasTake: boolean) =>
+      remapPersistedHistory(saved, {
+        draftId: 'copy',
+        mapId: (id) => 'copy-' + id,
+        mapTakeId: () => (hasTake ? 'new-take' : undefined),
+        mapPath: () => 'drafts/copy/voiceovers/new-take.caf',
+      });
+    expect(copy(false).past).toHaveLength(1);
+    expect(copy(true).past[1]).toEqual({
+      ...receipt,
+      takeId: 'new-take',
+      after: JSON.stringify({
+        ...JSON.parse(caption),
+        file: 'drafts/copy/voiceovers/new-take.caf',
+      }),
+    });
   });
 
   it.each([

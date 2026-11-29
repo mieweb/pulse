@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 
-import type { Present } from './editor-history';
+import type { Present, Step } from './editor-history';
 import { createEditorHistory, type HistoryDeps } from './editor-history-store';
 
 const present = (ids: string[], edits: Record<string, string | null> = {}): Present => ({
@@ -62,6 +62,41 @@ const splitReceipt = (): SplitReceipt => ({
   },
   rightId: 'right',
   firstInsertedId: 'x',
+});
+
+describe('narration caption history', () => {
+  it('preserves the step and earlier video Undo after a failed replay, and blocks repeat taps while it runs', async () => {
+    const pause = gate<void>();
+    const receipt = {
+      kind: 'narrationCaption',
+      takeId: 'take',
+      before: null,
+      after: 'edited',
+    } as const;
+    const video: Step = {
+      kind: 'state',
+      snapshot: { order: ['a'], edits: { a: null }, captions: { a: null }, captionY: null },
+    };
+    const { deps, log } = fakes({
+      initial: { past: [video, receipt], future: [], lastOp: null },
+      replayNarrationCaption: jest.fn(async () => {
+        await pause.promise;
+        throw new Error('Draft is locked');
+      }),
+    });
+    const store = createEditorHistory(deps);
+    const setVideo = jest.fn();
+    store.undo(present(['a'], { a: 'crop' }), setVideo);
+    store.undo(present(['a'], { a: 'crop' }), setVideo);
+    expect(store.getState()).toMatchObject({ busy: true, keepEmptyOpen: false });
+    pause.resolve();
+    await store.settled();
+    expect(deps.replayNarrationCaption).toHaveBeenCalledTimes(1);
+    expect(deps.replayNarrationCaption).toHaveBeenCalledWith(receipt, 'undo');
+    expect(setVideo).not.toHaveBeenCalled();
+    expect(store.getState()).toMatchObject({ past: [video, receipt], future: [], busy: false });
+    expect(log).toEqual(['flush', 'failed:undo']);
+  });
 });
 
 describe('createEditorHistory: split and insert', () => {
