@@ -2,6 +2,8 @@ import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
 import { MAX_VOICEOVER_RATE } from '@/core/media/voiceover-timing';
+import type { NarrationCaptionStep } from '@/core/types/editor-history';
+import { acceptUndoAddition } from '@/core/undo-additions';
 import type { TranscriptWord } from '@/core/types/transcription';
 import {
   absolutize,
@@ -10,7 +12,8 @@ import {
   toFileUri,
 } from '@/utils/file-store';
 import { parseCaptionEdit } from './captions';
-import { db } from './client';
+import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
+import { db, expoDb } from './client';
 import { beginDraftMutation, dropHistoryFiles } from './drafts';
 import { assertEditable, LibraryError } from './host-context';
 import { drafts, voiceoverTakes, type VoiceoverTake } from './schema';
@@ -320,33 +323,137 @@ export async function setVoiceoverCaptionEdit(
   value: string | null,
   expectedPrior?: string | null,
 ): Promise<void> {
+  await beginDraftMutation(draftId);
+  db.transaction((tx) => {
+    if (!writeCaption(tx, draftId, takeId, value, expectedPrior)) throw changedCaption();
+  });
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const changedCaption = () =>
+  new LibraryError(
+    'invalid_options',
+    'This narration changed. Reopen the transcript and select the word again.',
+  );
+
+function writeCaption(
+  tx: Tx,
+  draftId: string,
+  takeId: string,
+  value: string | null,
+  expectedPrior?: string | null,
+  expectedFile?: string,
+): boolean {
   const edit = parseCaptionEdit(value);
   if (value !== null && !edit)
     throw new LibraryError('invalid_options', 'Invalid narration captions.');
-  await beginDraftMutation(draftId);
-  db.transaction((tx) => {
-    const result = tx
-      .update(voiceoverTakes)
-      .set({ captionEdit: value })
-      .where(
-        and(
-          eq(voiceoverTakes.id, takeId),
-          eq(voiceoverTakes.draftId, draftId),
-          edit ? eq(voiceoverTakes.filename, edit.file) : undefined,
-          expectedPrior === undefined
-            ? undefined
-            : expectedPrior === null
-              ? isNull(voiceoverTakes.captionEdit)
-              : eq(voiceoverTakes.captionEdit, expectedPrior),
-          activeTake(),
-        ),
-      )
-      .run();
-    if (!result.changes)
-      throw new LibraryError(
-        'invalid_options',
-        'This narration changed. Reopen the transcript and select the word again.',
-      );
+  const result = tx
+    .update(voiceoverTakes)
+    .set({ captionEdit: value })
+    .where(
+      and(
+        eq(voiceoverTakes.id, takeId),
+        eq(voiceoverTakes.draftId, draftId),
+        activeTake(),
+        edit ? eq(voiceoverTakes.filename, edit.file) : undefined,
+        expectedFile ? eq(voiceoverTakes.filename, expectedFile) : undefined,
+        expectedPrior === undefined
+          ? undefined
+          : expectedPrior === null
+            ? isNull(voiceoverTakes.captionEdit)
+            : eq(voiceoverTakes.captionEdit, expectedPrior),
+      ),
+    )
+    .run();
+  if (result.changes)
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+  return result.changes > 0;
+}
+
+/** A Captions toolbar edit and its Undo entry succeed or fail together. */
+export async function editVoiceoverCaptionWithUndo(
+  draftId: string,
+  takeId: string,
+  value: string | null,
+  expectedPrior: string | null,
+  otherWritesPending?: () => boolean,
+): Promise<void> {
+  if (value === expectedPrior) return;
+  const previous = parseCaptionEdit(expectedPrior);
+  if (expectedPrior !== null && !previous) throw changedCaption();
+  await beginDraftMutation(draftId);
+  const committed = db.transaction((tx) => {
+    const history = additionHistoryBefore(expoDb, draftId);
+    if (!writeCaption(tx, draftId, takeId, value, expectedPrior, previous?.file))
+      throw changedCaption();
+    const step: NarrationCaptionStep = {
+      kind: 'narrationCaption',
+      takeId,
+      before: expectedPrior,
+      after: value,
+    };
+    return checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      history,
+      { past: [...(history?.past ?? []), step], future: [] },
+      step,
+      otherWritesPending?.(),
+    );
   });
+  acceptUndoAddition(draftId, committed.stacks);
+  // Eviction of an unrelated step can free media. Its durable deletion journal covers a retry.
+  if (committed.removed.length)
+    await dropHistoryFiles(committed.removed).catch((error) =>
+      console.warn('[undo] caption history cleanup', error),
+    );
+}
+
+/** A deleted take or intervening word edit makes just this receipt obsolete. */
+export async function replayVoiceoverCaptionEdit(
+  draftId: string,
+  step: NarrationCaptionStep,
+  direction: 'undo' | 'redo',
+  otherWritesPending?: () => boolean,
+): Promise<void> {
+  await beginDraftMutation(draftId);
+  const committed = db.transaction((tx) => {
+    const history = additionHistoryBefore(expoDb, draftId);
+    const undoing = direction === 'undo';
+    const from = undoing ? 'past' : 'future';
+    const to = undoing ? 'future' : 'past';
+    const top = history?.[from].at(-1);
+    if (
+      !history ||
+      top?.kind !== 'narrationCaption' ||
+      top.takeId !== step.takeId ||
+      top.before !== step.before ||
+      top.after !== step.after
+    )
+      throw new Error('The editor history changed. Try again.');
+    const file = parseCaptionEdit(top.before ?? top.after)?.file;
+    if (!file) throw changedCaption();
+    const applied = writeCaption(
+      tx,
+      draftId,
+      top.takeId,
+      undoing ? top.before : top.after,
+      undoing ? top.after : top.before,
+      file,
+    );
+    const stacks = { past: history.past, future: history.future };
+    stacks[from] = history[from].slice(0, -1);
+    if (applied) stacks[to] = [...history[to], top];
+    return checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      history,
+      stacks,
+      applied ? top : undefined,
+      otherWritesPending?.(),
+    );
+  });
+  acceptUndoAddition(draftId, committed.stacks);
 }

@@ -887,6 +887,56 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
 }
 
 describe('undo history in .pulse files', () => {
+  it('reopens and redoes a narration caption edit in an imported draft without changing its source', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    conn.runSync('DELETE FROM upload_jobs WHERE draft_id=?', D);
+    const edit = (file: string, text: string) =>
+      JSON.stringify({ file, words: [{ text, t0: 10, t1: 50 }] });
+    const step = (id: string, direction: 'past' | 'future') => {
+      const saved = savedUndo(conn, id)[direction].at(-1);
+      if (saved?.kind !== 'narrationCaption') throw new Error('Expected a saved narration edit.');
+      return saved;
+    };
+    const before = edit(VOICEOVER, 'before');
+    const after = edit(VOICEOVER, 'after');
+    let app = appLibrary();
+    try {
+      await app.voiceovers.setVoiceoverCaptionEdit(D, V1, before);
+      await app.voiceovers.editVoiceoverCaptionWithUndo(D, V1, after, before);
+      await app.voiceovers.replayVoiceoverCaptionEdit(D, step(D, 'past'), 'undo');
+      expect((await app.voiceovers.getVoiceoverTake(V1))?.captionEdit).toBe(before);
+      const uri = await exportDrafts(conn, [D], 1100);
+      let n = 0;
+      const [copyId] = await importProjectFile(conn, uri, () => `copied-${++n}`);
+
+      app.client.expoDb.closeSync();
+      app = appLibrary();
+      const [copied] = (await app.voiceovers.getVoiceover(copyId)).takes;
+      expect(copied.id).not.toBe(V1);
+      expect(copied.filename).not.toBe(VOICEOVER);
+      expect(readMedia(copied.filename)).toBe(readMedia(VOICEOVER));
+      const redo = step(copyId, 'future');
+      expect(redo).toMatchObject({
+        takeId: copied.id,
+        before: edit(copied.filename, 'before'),
+        after: edit(copied.filename, 'after'),
+      });
+      await app.voiceovers.replayVoiceoverCaptionEdit(copyId, redo, 'redo');
+      expect((await app.voiceovers.getVoiceoverTake(copied.id))?.captionEdit).toBe(
+        edit(copied.filename, 'after'),
+      );
+      expect((await app.voiceovers.getVoiceoverTake(V1))?.captionEdit).toBe(before);
+      const duplicateId = await app.drafts.duplicateDraft(copyId);
+      const [duplicate] = (await app.voiceovers.getVoiceover(duplicateId)).takes;
+      expect(duplicate.captionEdit).toBe(edit(duplicate.filename, 'after'));
+      expect(savedUndo(conn, duplicateId)).toBeNull();
+    } finally {
+      app.client.expoDb.closeSync();
+      conn.closeSync();
+    }
+  });
+
   it('transfers a completely cleaned draft and replays its original under fresh identities', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -2346,6 +2396,7 @@ function appLibrary(withUndo = false) {
   let mods!: {
     client: typeof import('./client');
     drafts: typeof import('./drafts');
+    voiceovers: typeof import('./voiceovers');
     host: typeof import('./host-context');
     settings: typeof import('./local-settings');
     gate: typeof import('./migrate');
@@ -2361,6 +2412,7 @@ function appLibrary(withUndo = false) {
       gate: jest.requireActual<typeof import('./migrate')>('./migrate'),
       client: jest.requireActual<typeof import('./client')>('./client'),
       drafts: jest.requireActual<typeof import('./drafts')>('./drafts'),
+      voiceovers: jest.requireActual<typeof import('./voiceovers')>('./voiceovers'),
       host: jest.requireActual<typeof import('./host-context')>('./host-context'),
       settings: jest.requireActual<typeof import('./local-settings')>('./local-settings'),
     };

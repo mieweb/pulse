@@ -38,6 +38,11 @@ as video captions. The transcript can open the model picker and returns to the s
 after choosing a model or going back. During simultaneous speech the newest audible narration cue takes priority,
 with source-video captions in the gaps. Existing source text and edits are preserved.
 
+When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous
+wording and **Redo** reapplies the edit. For example, if you mute a video clip and then delete a
+narration word, the first Undo restores the word. The second Undo restores the clip’s audio.
+In **Voiceover**, **Undo take** still operates on entire recordings.
+
 **Fit to beat** targets the end of the beat containing the playhead when recording starts.
 Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
 recorded duration by the time from the audio start to the beat end. An eleven-second take

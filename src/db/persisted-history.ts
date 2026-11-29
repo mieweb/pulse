@@ -187,6 +187,23 @@ function validSplit(value: unknown, draftId: string): value is SplitReceipt {
 
 function validStep(value: unknown, draftId: string, direction: 'past' | 'future'): value is Step {
   if (!object(value)) return false;
+  if (value.kind === 'narrationCaption') {
+    if (
+      !keys(value, ['kind', 'takeId', 'before', 'after']) ||
+      !isId(value.takeId) ||
+      value.before === value.after
+    )
+      return false;
+    const files = new Set<string>();
+    for (const edit of [value.before, value.after]) {
+      if (edit === null) continue;
+      if (typeof edit !== 'string') return false;
+      const file = captionFile(edit);
+      if (!file || !Array.isArray(JSON.parse(edit).words)) return false;
+      files.add(file);
+    }
+    return files.size === 1;
+  }
   if (value.kind === 'state')
     return keys(value, ['kind', 'snapshot']) && validSnapshot(value.snapshot);
   if (!(
@@ -281,7 +298,7 @@ export function historyClipIds(history: PersistedHistory): Set<string> {
       step.snapshot.order.forEach((id) => out.add(id));
       Object.keys(step.snapshot.edits).forEach((id) => out.add(id));
       Object.keys(step.snapshot.captions).forEach((id) => out.add(id));
-    } else {
+    } else if (step.kind === 'added') {
       step.ids.forEach((id) => out.add(id));
       for (const split of step.splits ?? []) {
         out.add(split.rightId);
@@ -309,15 +326,29 @@ export function historyOwnedClipIds(history: PersistedHistory): Set<string> {
   );
 }
 
+export type HistoryOwners = {
+  clips: ReadonlyMap<string, string>;
+  takes: ReadonlyMap<string, { draftId: string; filename: string }>;
+};
+
 /** Deleted snapshot-only IDs are valid; IDs owned by another draft can never be replayed here. */
 export function assertHistoryOwnership(
   history: PersistedHistory,
   draftId: string,
-  owners: ReadonlyMap<string, string>,
+  owners: HistoryOwners,
 ): void {
   for (const id of historyClipIds(history)) {
-    const owner = owners.get(id);
+    const owner = owners.clips.get(id);
     if (owner !== undefined && owner !== draftId) throw new Error(BAD_HISTORY);
+  }
+  for (const step of [...history.past, ...history.future]) {
+    if (step.kind !== 'narrationCaption') continue;
+    const owner = owners.takes.get(step.takeId);
+    if (
+      owner &&
+      (owner.draftId !== draftId || captionFile(step.before ?? step.after) !== owner.filename)
+    )
+      throw new Error(BAD_HISTORY);
   }
 }
 
@@ -367,6 +398,7 @@ export function remapPersistedHistory(
   remap: {
     draftId: string;
     mapId: (id: string) => string;
+    mapTakeId?: (id: string) => string | undefined;
     mapPath: (path: string) => string;
     checkpoint?: string;
   },
@@ -398,49 +430,61 @@ export function remapPersistedHistory(
     })),
     ...(value.replaced ? { replaced: value.replaced.map(row) } : {}),
   });
-  const step = (value: Step): Step =>
-    value.kind === 'state'
-      ? {
-          kind: 'state',
-          snapshot: {
-            ...value.snapshot,
-            order: value.snapshot.order.map(mapId),
-            edits: Object.fromEntries(
-              Object.entries(value.snapshot.edits).map(([id, edit]) => [mapId(id), edit]),
-            ),
-            captions: Object.fromEntries(
-              Object.entries(value.snapshot.captions).map(([id, value]) => [
-                mapId(id),
-                caption(value),
-              ]),
-            ),
+  const step = (value: Step): Step[] => {
+    if (value.kind === 'narrationCaption') {
+      // Text-only history cannot resurrect a deleted take or independently retain its CAF.
+      const takeId = remap.mapTakeId?.(value.takeId);
+      return takeId
+        ? [{ ...value, takeId, before: caption(value.before), after: caption(value.after) }]
+        : [];
+    }
+    return [
+      value.kind === 'state'
+        ? {
+            kind: 'state',
+            snapshot: {
+              ...value.snapshot,
+              order: value.snapshot.order.map(mapId),
+              edits: Object.fromEntries(
+                Object.entries(value.snapshot.edits).map(([id, edit]) => [mapId(id), edit]),
+              ),
+              captions: Object.fromEntries(
+                Object.entries(value.snapshot.captions).map(([id, value]) => [
+                  mapId(id),
+                  caption(value),
+                ]),
+              ),
+            },
+          }
+        : {
+            kind: 'added',
+            ids: value.ids.map(mapId),
+            taken: value.taken ? taken(value.taken) : null,
+            ...(value.splits
+              ? {
+                  splits: value.splits.map((split) => ({
+                    before: taken(split.before),
+                    rightId: mapId(split.rightId),
+                    ...(split.fullyRemoved !== undefined
+                      ? { fullyRemoved: split.fullyRemoved }
+                      : {}),
+                    ...(split.appliedIds !== undefined
+                      ? { appliedIds: split.appliedIds.map(mapId) }
+                      : {}),
+                    ...(split.firstInsertedId !== undefined
+                      ? { firstInsertedId: mapId(split.firstInsertedId) }
+                      : {}),
+                  })),
+                }
+              : {}),
           },
-        }
-      : {
-          kind: 'added',
-          ids: value.ids.map(mapId),
-          taken: value.taken ? taken(value.taken) : null,
-          ...(value.splits
-            ? {
-                splits: value.splits.map((split) => ({
-                  before: taken(split.before),
-                  rightId: mapId(split.rightId),
-                  ...(split.fullyRemoved !== undefined ? { fullyRemoved: split.fullyRemoved } : {}),
-                  ...(split.appliedIds !== undefined
-                    ? { appliedIds: split.appliedIds.map(mapId) }
-                    : {}),
-                  ...(split.firstInsertedId !== undefined
-                    ? { firstInsertedId: mapId(split.firstInsertedId) }
-                    : {}),
-                })),
-              }
-            : {}),
-        };
+    ];
+  };
   return {
     version: 1,
     checkpoint: remap.checkpoint ?? history.checkpoint,
-    past: history.past.map(step),
-    future: history.future.map(step),
+    past: history.past.flatMap(step),
+    future: history.future.flatMap(step),
   };
 }
 

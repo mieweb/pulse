@@ -152,6 +152,11 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   [`src/db/addition-history.ts`](../src/db/addition-history.ts).
   Creating a summary establishes its collected clips as the initial baseline with empty stacks;
   subsequent additions and edits use the same durable history as other drafts.
+- A narration word edit from the Captions toolbar saves the take’s previous and new caption text
+  with its editor Undo step in the same transaction. Undo and Redo check the current take and its
+  expected text before applying the correction. This keeps later changes made in the separate
+  Voiceover transcript intact. A transferred draft remaps the saved caption edits to its own take
+  and recording file. A recording’s whole-take Undo remains available in Voiceover.
 - **Ordinary edits:** edits, reorder and caption writes finish before the stacks are checkpointed.
   A failed queued write invalidates that draft's optimistic stacks. If Pulse is interrupted after a row
   changes but before the checkpoint commits, the stored checkpoint no longer matches the draft:

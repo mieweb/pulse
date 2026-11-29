@@ -61,7 +61,6 @@ import {
   rotated,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
-import { setVoiceoverCaptionEdit } from '@/db/voiceovers';
 import { captionYQuery, setCaptionY } from '@/db/captions';
 import {
   allSegments,
@@ -1022,21 +1021,11 @@ export function EditorScreen({
       setSplitBusy(false);
     }
   };
-  const saveNarrationCaption = (id: string, value: string | null, prior: string | null) => {
-    void trackDraftWrite(draftId, setVoiceoverCaptionEdit(draftId, id, value, prior)).catch(
-      (e: unknown) =>
-        showToast({
-          kind: 'error',
-          title: 'Couldn’t save narration captions',
-          message: userMessage(e, 'Try again.', 'narration captions'),
-        }),
-    );
-  };
   /** Store a clip's caption words, in the file it plays (one undo step). */
   const saveCaptionWords = (clipId: string, words: CaptionWord[]) => {
     const take = narrationOf(clipId);
     if (take) {
-      saveNarrationCaption(
+      void history.editNarrationCaption(
         take.id,
         JSON.stringify({ file: take.filename, words }),
         take.captionEdit,
@@ -1115,7 +1104,7 @@ export function EditorScreen({
     if (pickedTake) {
       haptics.tap();
       letGo();
-      saveNarrationCaption(pickedTake.id, null, pickedTake.captionEdit);
+      void history.editNarrationCaption(pickedTake.id, null, pickedTake.captionEdit);
       return;
     }
     const edited = [...draft.captionEdits].filter(([, v]) => v != null);

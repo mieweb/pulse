@@ -8,6 +8,7 @@ import journal from '../../drizzle/meta/_journal.json';
 import {
   historyClipIds,
   historyOwnedClipIds,
+  type HistoryOwners,
   assertHistoryOwnership,
   parsePersistedHistory,
   remapPersistedHistory,
@@ -254,7 +255,7 @@ const isPlainEntry = (entry: unknown, taken: Set<string>) =>
 const DAMAGED_PROJECT = 'This .pulse file is damaged.';
 
 /** A project's canonical live and dormant rows establish ownership before any IDs are copied. */
-function projectHistoryOwners(tables: Record<string, Row[]>): Map<string, string> {
+function projectHistoryOwners(tables: Record<string, Row[]>): HistoryOwners {
   const owners = new Map<string, string>();
   const claim = (id: string, draftId: string) => {
     const current = owners.get(id);
@@ -266,7 +267,13 @@ function projectHistoryOwners(tables: Record<string, Row[]>): Map<string, string
     const history = parsePersistedHistory(row.undoHistory as string | null | undefined, draftId);
     if (history) for (const id of historyOwnedClipIds(history)) claim(id, draftId);
   }
-  return owners;
+  const takes = new Map(
+    (tables.voiceover_takes ?? []).map((r) => [
+      r.id as string,
+      { draftId: r.draftId as string, filename: r.filename as string },
+    ]),
+  );
+  return { clips: owners, takes };
 }
 
 /** Redo rows without their videos must never be accepted as a recoverable history. */
@@ -592,6 +599,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
             remapPersistedHistory(history, {
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
+              mapTakeId: (id) => takeIds.get(id),
               mapPath: (path) => remap(path, draft),
             }),
           )

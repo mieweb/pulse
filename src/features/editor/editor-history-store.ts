@@ -1,3 +1,4 @@
+import type { NarrationCaptionStep } from '@/core/types/editor-history';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import {
   closeCoalescing,
@@ -34,6 +35,11 @@ export type HistoryDeps = {
     next: () => History<Step>,
     step: AddedStep,
   ) => Promise<void>;
+  /** Commits the caption and moves its step together, then publishes the resulting stacks. */
+  replayNarrationCaption?: (
+    step: NarrationCaptionStep,
+    direction: 'undo' | 'redo',
+  ) => Promise<void>;
   /** Every edit asked for is stored (draft-writes.ts): an addition's rows are read after them. */
   flush: () => Promise<void>;
   /** Take an addition's clips out (`takeOutSegments`, then their transcription jobs dropped). */
@@ -68,6 +74,7 @@ export function createEditorHistory(deps: HistoryDeps) {
   let changes = 0;
   let running: Promise<void> | null = null;
   let pendingAddition = false;
+  let pendingNarration = false;
   const openBatches = new Set<string>();
   let snapshot = {
     ...history,
@@ -85,7 +92,7 @@ export function createEditorHistory(deps: HistoryDeps) {
       ...history,
       keepEmptyOpen: pendingAddition || openBatches.size > 0 || hasRestorableClips(history),
       batchOpen: openBatches.size > 0,
-      busy: pendingAddition,
+      busy: pendingAddition || pendingNarration,
     };
     for (const l of listeners) l();
   };
@@ -238,6 +245,18 @@ export function createEditorHistory(deps: HistoryDeps) {
         apply(plan.diff);
         set(plan.history);
         return null;
+      case 'narrationCaption':
+        pendingNarration = true;
+        // Skipped empty state steps must be gone before the transaction checks its stack top.
+        set(plan.history);
+        return deps
+          .flush()
+          .then(() => {
+            if (!deps.replayNarrationCaption)
+              throw new Error('Narration caption history is unavailable.');
+            return deps.replayNarrationCaption(plan.step, direction);
+          })
+          .catch((error: unknown) => deps.failed(direction, error));
       case 'takeOut':
       case 'putBack': {
         // Set before either operation publishes an empty stack or the database removes rows.
@@ -250,12 +269,13 @@ export function createEditorHistory(deps: HistoryDeps) {
   };
 
   const step = (direction: 'undo' | 'redo', now: Present, apply: (diff: SnapshotDiff) => void) => {
-    if (running || pendingAddition || disposed || openBatches.size > 0) return;
+    if (running || pendingAddition || pendingNarration || disposed || openBatches.size > 0) return;
     const run = runStep(direction, now, apply);
     if (run) {
       running = run.finally(() => {
         running = null;
         pendingAddition = false;
+        pendingNarration = false;
         set(history);
       });
     }
