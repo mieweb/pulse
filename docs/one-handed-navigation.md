@@ -7,6 +7,16 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Voiceover correction and captions (#224, #345)
+
+The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
+are lower-panel buttons. At large text sizes, Previous/Next tool pages through Fit, Transcript,
+Undo, Video audio, and Narration audio while Start/Stop and Done remain available. The
+transcript sheet lets either hand step through takes and words from its lower controls, retake
+from the selected word, edit its text, or restore the source speed. Done and the keyboard's
+Cancel/Save actions sit outside the scrolling options. See the [voiceover workflow](voiceover.md)
+for the recording and Undo behavior.
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and

@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  I18nManager,
+  ScrollView,
+  useWindowDimensions,
   Platform,
   Pressable,
   StyleSheet,
@@ -13,6 +16,7 @@ import { Icon } from '@/components/icon';
 import { Accent } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { CommandButton } from './editor-controls';
 import type { useVoiceover } from './use-voiceover';
 
 export const VOICEOVER_CONTROLS_HEIGHT = 184;
@@ -97,10 +101,118 @@ export function VoiceoverControls({
       recordingActions.resetHold();
   }, [phase, recordingActions]);
   const actions = recordingActions.forVoiceover(voiceover);
+  const { fontScale, width } = useWindowDimensions();
+  const large = width / fontScale < 290;
+  const [toolIndex, setToolIndex] = useState(0);
   useEffect(() => {
     if (Platform.OS === 'ios' && voiceover.notice)
       AccessibilityInfo.announceForAccessibility(voiceover.notice);
   }, [voiceover.notice]);
+  if (large) {
+    // Give one tool the full center slot at accessibility sizes. Paging remains possible
+    // with a single tap while Start/Stop and Done are always in the same lower row.
+    const tools = [
+      {
+        label: 'Fit to beat',
+        value: voiceover.fitEnabled,
+        id: 'voiceover.fit',
+        run: () => voiceover.setFitEnabled(!voiceover.fitEnabled),
+      },
+      { label: 'Transcript', id: 'voiceover.transcript', run: onTranscript },
+      {
+        label: 'Undo take',
+        id: 'voiceover.undo',
+        run: voiceover.undo,
+        disabled: !voiceover.canUndo,
+      },
+      {
+        label: 'Video audio',
+        value: !voiceover.sourceMuted,
+        id: 'voiceover.mute.source',
+        run: () => voiceover.toggleMute('source'),
+      },
+      {
+        label: 'Narration audio',
+        value: !voiceover.voiceoverMuted,
+        id: 'voiceover.mute.voiceover',
+        run: () => voiceover.toggleMute('voiceover'),
+      },
+    ];
+    const tool = tools[toolIndex];
+    const enabled = tool.disabled === undefined ? !busy : !tool.disabled;
+    const message = error || voiceover.notice;
+    return (
+      <View style={styles.root}>
+        {!!message && (
+          <ScrollView style={{ maxHeight: 78, flexGrow: 0 }}>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.hint, { color: theme.textSecondary }]}>
+              {message}
+            </Text>
+          </ScrollView>
+        )}
+        <View style={styles.centerRow}>
+          <CommandButton
+            label="Previous voiceover tool"
+            icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
+            onPress={() => setToolIndex((toolIndex + tools.length - 1) % tools.length)}
+          />
+          <Pressable
+            testID={tool.id}
+            accessibilityRole={tool.value === undefined ? 'button' : 'switch'}
+            accessibilityLabel={tool.label}
+            accessibilityState={{ disabled: !enabled, checked: tool.value }}
+            disabled={!enabled}
+            onPress={tool.run}
+            style={[styles.largeTool, !enabled && styles.dim]}>
+            <Text style={[styles.largeLabel, { color: theme.text }]}>
+              {tool.label}
+              {tool.value === undefined ? '' : tool.value ? ' · On' : ' · Off'}
+            </Text>
+          </Pressable>
+          <CommandButton
+            label="Next voiceover tool"
+            icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+            onPress={() => setToolIndex((toolIndex + 1) % tools.length)}
+          />
+        </View>
+        <View style={styles.centerRow}>
+          {phase === 'failed' ? (
+            <Pressable accessibilityRole="button" onPress={voiceover.retry} style={styles.action}>
+              <Text style={[styles.largeLabel, { color: theme.text }]}>Retry</Text>
+            </Pressable>
+          ) : (
+            <>
+              <Pressable {...actions.hold} style={styles.action}>
+                <Icon name="mic.fill" size={26} tintColor={theme.text} />
+              </Pressable>
+              <Pressable
+                {...actions.toggle}
+                style={[styles.record, { backgroundColor: theme.backgroundElement }]}>
+                {phase === 'preparing' || phase === 'saving' ? (
+                  <ActivityIndicator
+                    accessibilityLabel={phase === 'saving' ? 'Saving take' : 'Preparing microphone'}
+                  />
+                ) : (
+                  <Text style={[styles.largeLabel, { color: theme.text }]}>
+                    {recording ? 'Stop' : 'Start'}
+                  </Text>
+                )}
+              </Pressable>
+            </>
+          )}
+          <CommandButton
+            testID="voiceover.done"
+            icon="checkmark"
+            label="Done recording voiceover"
+            disabled={busy}
+            onPress={onDone}
+          />
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={styles.root}>
       <View style={styles.row}>
@@ -230,6 +342,15 @@ export function VoiceoverControls({
 }
 
 const styles = StyleSheet.create({
+  centerRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  largeTool: { flexShrink: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  largeLabel: { fontSize: 15, textAlign: 'center', fontWeight: '600' },
   root: { paddingHorizontal: 16, gap: 4 },
   row: {
     flexDirection: 'row',

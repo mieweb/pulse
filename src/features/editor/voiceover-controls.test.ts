@@ -4,6 +4,7 @@ import { voiceoverRecordingActions } from './voiceover-controls';
 import type { VoiceoverPhase } from './voiceover-session';
 
 jest.mock('react-native', () => ({ StyleSheet: { create: <T>(styles: T) => styles } }));
+jest.mock('./editor-controls', () => ({ CommandButton: () => null }));
 jest.mock('@/components/icon', () => ({ Icon: () => null }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
 jest.mock('@/constants/theme', () => ({ Accent: '#f00' }));
