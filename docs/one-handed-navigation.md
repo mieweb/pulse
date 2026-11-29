@@ -12,10 +12,11 @@ requires applicability, flow evidence and reviewed exceptions.
 The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
 are lower-panel buttons. At large text sizes, Previous/Next tool pages through Fit, Transcript,
 Undo, Video audio, and Narration audio while Start/Stop and Done remain available. The
-transcript sheet lets either hand step through takes and words from its lower controls, retake
-from the selected word, edit its text, or restore the source speed. Done and the keyboard's
-Cancel/Save actions sit outside the scrolling options. See the [voiceover workflow](voiceover.md)
-for the recording and Undo behavior.
+transcript sheet has lower controls to step through takes and words, retake from the selected
+word, edit its text, or restore the source speed. Done and the word editor’s Cancel/Save
+actions sit outside the scrolling options. The model picker has a lower Back to transcript
+button. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
+and the [voiceover workflow](voiceover.md).
 
 ## Editor toolbar follow-up (#337)
 

@@ -34,7 +34,8 @@ Other takes keep their placement. If a save fails, Retry uses the original corre
 place the playhead and target that take, then press Record. **Edit word** changes its caption
 text. Previous/Next take and word buttons give an alternative to tapping directly on words.
 Muted takes remain available here for editing. Speech recognition uses the same on-device model
-as video captions. During simultaneous speech the newest audible narration cue takes priority,
+as video captions. The transcript can open the model picker and returns to the selected take
+after choosing a model or going back. During simultaneous speech the newest audible narration cue takes priority,
 with source-video captions in the gaps. Existing source text and edits are preserved.
 
 **Fit to beat** targets the end of the beat containing the playhead when recording starts.
@@ -101,6 +102,9 @@ Each saved take logs `[voiceover] capture timing` with timeline bounds and these
 | `pressToCaptureMs` | Native start anchor to the first included input sample's host timestamp |
 | `stopAlignmentMs` | Captured sample duration minus the paused timeline interval |
 | `audioVideoOffsetMs` | Input sample-clock offset from the scheduled video clock |
+
+For simulator measurements, native render checks and audible fitted examples, see the
+[correction and beat-fit validation](../screenshots/validation/voiceover-corrections/README.md).
 
 These measure native command and sample timing. They do not measure touch delivery through
 React Native, acoustic input latency, or lip sync. Those measurements and a real one-minute
