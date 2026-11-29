@@ -1,0 +1,143 @@
+{
+  "simulator": "iPhone SE (3rd generation), iOS 26.0",
+  "fixture": "Two synthetic frame-numbered 30 fps clips, 4 s and 8 s. One saved narration take begins at timeline 5 s. The tapped source caption begins at 1 s.",
+  "gesture": "Picture, caption, narration and ruler taps used coordinates derived from the bounds of editor.timeline and the displayed narration bar. Pictures are drawn on a canvas. Native accessibility labels identified the controls and the resulting mode.",
+  "coverage": "Physical thumb reach and spoken VoiceOver were not measured. Active-recording and failed-save navigation guards were covered separately by automated regressions.",
+  "runs": {
+    "baseline": {
+      "build": 3457,
+      "hermesSha256": "f5554c92ac5889576a73324e756dd225bb239a2fedaa11a58942770ac3b37702",
+      "platform": "iPhone SE (3rd generation), iOS 26.0",
+      "contentSize": "large",
+      "sourceAndNarrationSheetsHideTimeline": true,
+      "runs": {
+        "retakeDifferentBeat": {
+          "tap": {
+            "fromMs": 5000,
+            "targetMs": 2500,
+            "x": 116,
+            "y": 364,
+            "scalePointsPerMs": 0.02875
+          },
+          "playheadMs": 2400,
+          "clipToolsVisible": false,
+          "voiceoverToolsVisible": true,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 73
+        },
+        "idleSameBeat": {
+          "tap": {
+            "fromMs": 0,
+            "targetMs": 1500,
+            "x": 230,
+            "y": 364,
+            "scalePointsPerMs": 0.028125
+          },
+          "playheadMs": 1500,
+          "clipToolsVisible": false,
+          "voiceoverToolsVisible": true,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 45
+        },
+        "captionSameBeat": {
+          "tap": {
+            "fromMs": 1000,
+            "targetMs": 1450,
+            "x": 218,
+            "y": 356,
+            "scalePointsPerMs": 0.068125
+          },
+          "playheadMs": 1000,
+          "clipToolsVisible": true,
+          "voiceoverToolsVisible": false,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 30
+        }
+      }
+    },
+    "after": {
+      "build": 3458,
+      "hermesSha256": "7403878c2f695c5de76193b12a87b293a670b305ce42b5dc3b3d635d0d02d86b",
+      "platform": "iPhone SE (3rd generation), iOS 26.0",
+      "contentSize": "large",
+      "sourceAndNarrationSheetsHideTimeline": true,
+      "runs": {
+        "retakeDifferentBeat": {
+          "tap": {
+            "fromMs": 5000,
+            "targetMs": 2500,
+            "x": 116,
+            "y": 364,
+            "scalePointsPerMs": 0.02875
+          },
+          "playheadMs": 2400,
+          "clipToolsVisible": true,
+          "voiceoverToolsVisible": false,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 73
+        },
+        "idleSameBeat": {
+          "tap": {
+            "fromMs": 0,
+            "targetMs": 1500,
+            "x": 230,
+            "y": 364,
+            "scalePointsPerMs": 0.028125
+          },
+          "playheadMs": 1500,
+          "clipToolsVisible": true,
+          "voiceoverToolsVisible": false,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 45
+        },
+        "captionSameBeat": {
+          "tap": {
+            "fromMs": 1000,
+            "targetMs": 1450,
+            "x": 218,
+            "y": 356,
+            "scalePointsPerMs": 0.068125
+          },
+          "playheadMs": 1400,
+          "clipToolsVisible": true,
+          "voiceoverToolsVisible": false,
+          "captionsToolsVisible": false,
+          "displayedBeat": 1,
+          "displayedFrame": 43
+        }
+      }
+    },
+    "maximumText": {
+      "contentSize": "accessibility-extra-extra-extra-large",
+      "hermesSha256": "7403878c2f695c5de76193b12a87b293a670b305ce42b5dc3b3d635d0d02d86b",
+      "captionLaneSelectedWord": "Remove",
+      "playbackPausedOnPictureTap": true,
+      "stablePausedReadoutMs": 2100,
+      "takeLaneOpenedVoiceover": true,
+      "takeBarSelected": true,
+      "takeLaneReadoutMs": 5400,
+      "rulerPreservedVoiceover": true,
+      "dragStartedAtMs": 5400,
+      "dragEndedAtMs": 7600,
+      "dragPreservedVoiceover": true,
+      "retakeDifferentBeat": {
+        "tap": {
+          "fromMs": 5000,
+          "targetMs": 2500,
+          "x": 116,
+          "y": 364,
+          "scalePointsPerMs": 0.02875
+        },
+        "playheadMs": 2400,
+        "clipToolsVisible": true,
+        "voiceoverToolsVisible": false,
+        "captionsToolsVisible": false
+      }
+    }
+  }
+}

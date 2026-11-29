@@ -9,6 +9,10 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 Open a draft in the editor, tap **+ → Voiceover**, and scrub the timeline to choose a position.
 To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
+In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceover** panel.
+The editor pauses on the tapped picture and shows that clip’s tools. This also works after
+**Retake from word**. To move along the timeline while staying in Voiceover, drag the strip.
+
 After the microphone is ready, hold **Hold to record** to narrate while the picture plays.
 Release to pause the picture and save one take. The playhead stays at that take's end. Repeat
 for several short takes, or hold for a continuous narration spanning clip boundaries.

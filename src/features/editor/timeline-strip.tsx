@@ -501,8 +501,8 @@ export function TimelineStrip(props: Props) {
         // A touch on a moving strip stops it (the scroll view does), and does only that.
         stopped.set(user.get());
       })
-      .onEnd((e) => {
-        if (stopped.get() || mode.get() !== Mode.idle) return;
+      .onEnd((e, success) => {
+        if (!success || stopped.get() || mode.get() !== Mode.idle) return;
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
         const y = e.y - RULER_HEIGHT;
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a

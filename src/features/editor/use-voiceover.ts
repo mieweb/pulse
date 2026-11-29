@@ -350,6 +350,12 @@ export function useVoiceover(
     notice,
     selectedTakeId,
     clearSelection: () => setSelection(undefined),
+    leaveForPicture: () => {
+      // A touch can arrive before the recording/saving state has rendered.
+      if (undoing.current || session.current?.hasUnfinishedTake) return false;
+      setSelection(undefined);
+      return true;
+    },
     selectAt: (at: number) => setSelection({ at }),
     selectCorrection: (takeId: string, at: number) => {
       setSelection({ at, takeId });

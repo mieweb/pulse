@@ -211,6 +211,7 @@ export function EditorScreen({
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover'>('main');
+  const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
   const focused = useScreenFocused();
@@ -485,23 +486,27 @@ export function EditorScreen({
     ctl.seekTo(at + Math.min(100, heldMs / 2));
   };
 
-  /** A tap on a clip (either view): edit mode, on that clip. The playhead moves onto it if it
-   * isn't there (to where the tap was on the timeline, to its start in the row). */
+  /** A picture tap switches from the caption or voiceover tools to the clip at the tapped time. */
   const tapClip = (i: number, ms?: number) => {
-    if (voiceoverMode) {
-      if (ms != null) seekVoiceover(ms);
-      return;
-    }
     const c = clips[i];
     if (!c) {
       deselect();
       return;
     }
+    if (voiceoverMode && !voiceover.leaveForPicture()) return;
     haptics.tap();
     keepTyped();
+    const fromTranscript = captionTools || voiceoverMode;
+    wantCaptions.current = false;
+    if (fromTranscript) {
+      ctl.pause();
+      setPicked(null);
+    }
     enterEdit(i);
     zoomToClip(i);
-    if (i !== clipIndexAt(layout.starts, ctl.lastMs)) ctl.seekTo(ms ?? layout.starts[i] ?? 0);
+    if ((fromTranscript && ms != null) || i !== clipIndexAt(layout.starts, ctl.lastMs)) {
+      ctl.seekTo(ms ?? layout.starts[i] ?? 0);
+    }
   };
 
   const slotOf = (i: number) => {
@@ -752,7 +757,6 @@ export function EditorScreen({
   // --- Captions ---------------------------------------------------------------------------
   // Captions with no model opens the model picker; once one is picked, the captions tools open
   // and its download starts here (the person asked for captions).
-  const wantCaptions = useRef(false);
   const captionStatus = captions.state.status;
   const { download: downloadCaptionsModel } = captions;
   useEffect(() => {

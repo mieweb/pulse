@@ -71,3 +71,17 @@ Dragging the leading trim handle to remove 0.7 seconds moved the take to 4.3 sec
 A second take crossed the removed video range. After the cut, Transcript showed “Before” and “After.” “After” stayed on Beat 1 frame 66 as it moved from 2.2 to 1.2 seconds. Undo restored the word “Middle” and joined the two audio bars. Redo removed “Middle” again. In the exported MP4, the surviving portions of the CAF began at 0.5 and 1.0 seconds. [Selected take after a cut through its middle](ripple-crossing-cut.png)
 
 The iPhone SE (3rd generation) simulator ran iOS 26.0 with default text size. We installed build 3457 over an initialized 3456 library. The original CAF remained byte-identical, and the existing take attached to Beat 2. After deleting Beat 1, we matched the source waveform against the exported MP4 and measured the narration at **1,000 ms**. [Simulator measurements](ripple-simulator-report.json)
+
+## Tap the picture to edit a clip
+
+On the iPhone SE (3rd generation) simulator, we selected the caption word “Remove,” then tapped frame 43 within the same beat. Build 3457 opened the clip tools but kept the playhead at frame 30. Build 3458 brought the tapped frame into the preview and selected the video clip. [Simulator measurements](picture-tap-simulator-report.json)
+
+| After the same filmstrip tap in 3457                                                                        | After the same filmstrip tap in 3458                                                               |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| ![Clip controls are open but the preview remains on Beat 1 frame 30 at 1.0 seconds](picture-tap-before.png) | ![Selected Beat 1 at the tapped frame 43, with 1.4 seconds on the playhead](picture-tap-after.png) |
+
+With Voiceover idle, we tapped Beat 1 at 1.5 seconds. Both builds showed frame 45. Build 3458 switched from the microphone controls to the red outline and Edit tools for that beat. After **Retake from word** on Beat 2, tapping Beat 1 also selected the picture and opened its tools. The source and narration transcript sheets each covered the filmstrip on this phone. [Voiceover before](picture-tap-voiceover-before.png) · [Clip tools after](picture-tap-voiceover-after.png)
+
+At maximum Dynamic Type, tapping the picture during playback paused on the tapped frame and opened clip editing. A caption-lane tap selected the word, a narration-lane tap opened Voiceover, a ruler tap left Voiceover open, and dragging the strip moved the playhead without leaving Voiceover. The existing total-duration readout clipped at this size on the SE.
+
+The check used coordinates for individual frames on the canvas and native accessibility labels for the resulting controls. Physical thumb reach and spoken VoiceOver were not measured. [Editor interaction follow-up](../../../docs/one-handed-navigation.md)

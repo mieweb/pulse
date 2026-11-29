@@ -263,6 +263,33 @@ it('retries a failed durable save using the original Record position after the p
   expect(render(ctl).phase).toBe('ready');
 });
 
+it('leaves Voiceover for the picture only when the selected retake has no unfinished recording', async () => {
+  const ctl = controller(3500);
+  const original = redoReceipt('original', 3000);
+  mockTakes = [original.removed];
+  const pending = deferred<never>();
+  mockAddTake.mockReturnValueOnce(pending.promise);
+  const controls = await mount(ctl);
+  controls.selectCorrection('original', 3500);
+  controls.press();
+  // The gesture still holds its pre-press controls until React rerenders.
+  expect(controls.leaveForPicture()).toBe(false);
+  await drain();
+  expect(controls.leaveForPicture()).toBe(false);
+  controls.release();
+  await drain();
+  expect(controls.leaveForPicture()).toBe(false);
+  pending.reject(new Error('disk full'));
+  await drain();
+  expect(render(ctl)).toMatchObject({ phase: 'failed', selectedTakeId: 'original' });
+  expect(controls.leaveForPicture()).toBe(false);
+  controls.retry();
+  await drain();
+  expect(render(ctl).phase).toBe('ready');
+  expect(controls.leaveForPicture()).toBe(true);
+  expect(render(ctl).selectedTakeId).toBeUndefined();
+});
+
 it('snapshots the displayed playback position even when the last native progress report is older', async () => {
   const ctl = controller(3400);
   const displayedPosition = 3478.25;

@@ -19,6 +19,11 @@ actions sit outside the scrolling options. The model picker has a lower Back to 
 button. After a picture cut, the surviving audio remains available through the same take and word controls. Undo and Redo of a transcript cut restore and reapply both tracks. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
 and the [voiceover workflow](voiceover.md).
 
+In the editor, tapping a frame in the video strip opens the tools for that clip. The lower
+**Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
+frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
+remain part of the editor audit below.
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and
