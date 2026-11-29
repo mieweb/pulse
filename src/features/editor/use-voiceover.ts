@@ -72,7 +72,6 @@ export function useVoiceover(
   useEffect(() => {
     if (!enabled || !focused) return;
     let live = true;
-    setFeedback(null);
     claimAudioSession();
     ctl.pause();
     const native = () => {
@@ -137,6 +136,7 @@ export function useVoiceover(
       },
       changed: (next, failure) => {
         if (!live) return;
+        if (next === 'preparing') setFeedback(null);
         setVoiceoverQueuePaused(next === 'starting' || next === 'recording' || next === 'saving');
         setPhase(next);
         setError(failure ? userMessage(failure, 'Try again.', 'record voiceover') : null);
