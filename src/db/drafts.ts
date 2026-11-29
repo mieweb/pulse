@@ -25,6 +25,7 @@ import {
   clipRender,
   editTimelineMs,
   parseEdit,
+  originalVoiceoverLineage,
   renderKey,
   resetSegmentEdit,
   segmentEditValue,
@@ -1575,6 +1576,7 @@ async function saveEdit(segmentId: string, value: string): Promise<void> {
         editState,
         editedDurationMs: durationMs,
         editedFilename: null,
+        voiceoverLineage: originalVoiceoverLineage(seg),
         thumbnail: ok ? coverRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -1634,6 +1636,7 @@ export async function resetEdit(segmentId: string): Promise<void> {
         editedFilename: null,
         editedDurationMs: null,
         editState: null,
+        voiceoverLineage: originalVoiceoverLineage(seg),
         thumbnail: ok ? thumbRel : null,
       })
       .where(eq(segments.id, segmentId))

@@ -109,7 +109,9 @@ function validRow(value: unknown, draftId: string): value is Segment {
     integer(value.order) &&
     value.order >= 0 &&
     (value.addedAt === undefined || (integer(value.addedAt) && value.addedAt >= 0)) &&
-    (value.voiceoverLineage == null || isId(value.voiceoverLineage)) &&
+    (value.voiceoverLineage == null ||
+      (typeof value.voiceoverLineage === 'string' &&
+        isId(value.voiceoverLineage.replace(/^original:/, '')))) &&
     nullableString(value.label) &&
     safePath(value.originalFilename) &&
     finite(value.durationMs) &&

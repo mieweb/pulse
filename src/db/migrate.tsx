@@ -124,6 +124,8 @@ export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Pr
   }
   migration ??= migrate(db, migrations)
     .then(async () => {
+      // Bind to the active picture before legacy cleanup runs. A saved Redo may still restore
+      // split descendants that play the baked movie and depend on that same clock.
       finishVoiceoverPictureMigration(expoDb);
       await runDataMigrations(dataMigrationsFor(mode));
       try {

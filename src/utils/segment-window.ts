@@ -154,6 +154,15 @@ export function clipRender(s: Segment): ClipRender {
 
 /** The clip's media file (the original, or a legacy baked edit). */
 export const effFile = (s: Segment) => clipRender(s).file;
+
+/** The clock used after restoring the original file. Existing 0027 anchors keep the old lineage
+ * for the baked movie and all split descendants that still play that movie. A reserved prefix
+ * distinguishes the original even after copying its files and rows under new names. */
+export function originalVoiceoverLineage(s: Segment): string | null | undefined {
+  return s.editedFilename && s.editedFilename !== s.originalFilename
+    ? `original:${s.voiceoverLineage ?? s.id}`
+    : s.voiceoverLineage;
+}
 /** Source in-point, ms. */
 export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */

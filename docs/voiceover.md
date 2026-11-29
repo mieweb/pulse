@@ -87,6 +87,10 @@ and words from preview and export. Both surviving pieces keep the same take numb
 and original recording. Removing all the picture under a take hides it. Undoing a transcript
 cut restores the picture, audio and words together.
 
+Older beats can play an edited video file with its own timeline. Splitting or copying one keeps
+its narration aligned. Resetting that beat to the original video hides the narration recorded
+over the edited file. Pulse keeps the microphone recording and its transcript.
+
 When upgrading an existing project, Pulse attaches its saved recordings to the picture at their
 current positions. Earlier edits whose original alignment was never saved cannot be reconstructed
 from a take’s timestamp alone.

@@ -136,6 +136,10 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
 
 export const validVoiceoverAnchor = (value: string): boolean => !!parseAnchor(value);
 
+/** Picture clocks required even when a correction currently hides the microphone source. */
+export const anchoredPictureLineages = (value: string | null) =>
+  parseAnchor(value)?.beats.map((beat) => beat.lineage) ?? [];
+
 function measuredLengths(anchors: readonly (PictureAnchor | undefined)[]) {
   const measured = new Map<string, number>();
   for (const anchor of anchors) {

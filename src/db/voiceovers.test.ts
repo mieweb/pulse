@@ -46,7 +46,7 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({}));
+jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));
 jest.mock('./secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
   let n = 0;
@@ -70,6 +70,8 @@ import {
   cutTranscriptRanges,
   deleteDraft,
   duplicateDraft,
+  resetEdit,
+  splitSegment,
   segmentsForDraft,
   takeOutSegments,
   restoreSegments,
@@ -613,6 +615,62 @@ describe('voiceover take storage', () => {
 });
 
 describe('narration attached to picture edits', () => {
+  it('keeps baked-clock narration through split, Undo and copying, then hides it on Reset to an unmapped original', async () => {
+    const draft = await draftWithVideo();
+    const [original] = await segmentsForDraft(draft);
+    const baked = `drafts/${draft}/segments/excerpt.mp4`;
+    writeFileSync(join(env.docDir, baked), 'excerpt of original seconds 8–10');
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=2000 WHERE id=?',
+      baked,
+      original.id,
+    );
+    const recording = await take(draft, 500);
+    const parts = async (id: string) =>
+      placeVoiceoverTakes((await getVoiceover(id)).takes, await segmentsForDraft(id)).map(
+        (t) => t.parts,
+      );
+    const before = await parts(draft);
+    expect(before).toEqual([[{ startMs: 500, trimStartMs: 100, trimEndMs: 900, playbackRate: 1 }]]);
+    const copy = await duplicateDraft(draft);
+    const receipt = await splitSegment(draft, {
+      before: original.id,
+      split: { rightId: 'baked-right', sourceKey: baked, sourceMs: 1000, offsetMs: 1000 },
+    });
+    expect(await parts(draft)).toEqual(before);
+    await takeOutSegments([], [receipt]);
+    expect(await parts(draft)).toEqual(before);
+    await resetEdit(original.id);
+    expect(await parts(draft)).toEqual([]);
+    expect(await parts(copy)).toEqual(before);
+    expect(exists(recording.filename)).toBe(true);
+    const [copiedBaked] = await segmentsForDraft(copy);
+    await resetEdit(copiedBaked.id);
+    expect(await parts(copy)).toEqual([]);
+    const fresh = await take(draft, 500);
+    const [pristine] = await segmentsForDraft(draft);
+    const split = await splitSegment(draft, {
+      before: pristine.id,
+      split: {
+        rightId: 'pristine-right',
+        sourceKey: renderKey(pristine),
+        sourceMs: 1000,
+        offsetMs: 1000,
+      },
+    });
+    expect(await parts(draft)).toEqual(before);
+    const pristineRedo = await takeOutSegments([], [split]);
+    const saved = {
+      version: 1,
+      checkpoint: historyCheckpoint(expoDb, draft),
+      past: [],
+      future: [{ kind: 'added', ids: [], splits: [split], taken: pristineRedo }],
+    };
+    expect(parsePersistedHistory(JSON.stringify(saved), draft)?.future).toHaveLength(1);
+    expect((await getVoiceover(draft)).takes.map((t) => t.id)).toEqual([recording.id, fresh.id]);
+    expect(await parts(draft)).toEqual(before);
+  });
+
   it('keeps legacy audio dormant when unrelated picture is appended after migration', async () => {
     const draft = await draftWithVideo();
     const legacy = await take(draft, 10000);

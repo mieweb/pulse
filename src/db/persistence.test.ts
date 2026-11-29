@@ -20,7 +20,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
-import { captureVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
 import { mockModule as sqlite } from '@/test-support/expo-sqlite-node';
@@ -55,7 +55,7 @@ import {
 } from './project';
 import * as schema from './schema';
 import { openLibrary, takeSnapshot } from './snapshots';
-import { renderKey } from '@/utils/segment-window';
+import { renderKey, splitSegmentAt } from '@/utils/segment-window';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock(
@@ -1079,6 +1079,108 @@ describe('undo history in .pulse files', () => {
     expect(existsSync(join(env.docDir, row.originalFilename))).toBe(true);
     expect(existsSync(join(env.docDir, copiedVoice.filename))).toBe(true);
     expect(readMedia(copiedVoice.filename)).toBe(readMedia(VOICEOVER));
+  });
+
+  it('upgrades 0026 with pending baked cleanup and redoes an undone split on its original narration clock', async () => {
+    const conn = await openMigrated(26);
+    const original: schema.Segment = {
+      id: S1,
+      draftId: D,
+      order: 0,
+      addedAt: 0,
+      label: '1',
+      originalFilename: P(S1, '.mp4'),
+      durationMs: 10000,
+      editedFilename: P(S1, '.edited.1.mp4'),
+      editedDurationMs: 2000,
+      editState: JSON.stringify({
+        v: 1,
+        startMs: 8000,
+        endMs: 10000,
+        speed: 1,
+        rotation: 0,
+        flipped: false,
+        crop: null,
+        muted: false,
+      }),
+      thumbnail: null,
+      captionEdit: null,
+    };
+    conn.runSync('INSERT INTO drafts(id,last_clip_number) VALUES (?,2)', D);
+    conn.runSync(
+      'INSERT INTO segments(id,draft_id,sort_order,label,original_filename,duration_ms,edited_filename,edited_duration_ms,edit_state) VALUES (?,?,0,?,?,10000,?,2000,?)',
+      S1,
+      D,
+      original.label,
+      original.originalFilename,
+      original.editedFilename,
+      original.editState,
+    );
+    conn.runSync(
+      'INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,record_start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES (?,?,?,500,500,1000,0,1000,1)',
+      V1,
+      D,
+      VOICEOVER,
+    );
+    const { left, right } = splitSegmentAt(original, 1000, S2);
+    const before = { draftId: D, order: [S1], rows: [original], transcripts: [] };
+    const taken = {
+      ...before,
+      order: [S1, S2],
+      rows: [left, { ...right, order: 1, label: '2' }],
+      replaced: [original],
+    };
+    const history: PersistedHistory = {
+      version: 1,
+      checkpoint: historyCheckpoint(conn, D),
+      past: [],
+      future: [
+        { kind: 'added', ids: [], splits: [{ before, rightId: S2, fullyRemoved: false }], taken },
+      ],
+    };
+    // This database and its saved Undo were written before segments had voiceoverLineage.
+    conn.runSync(
+      'UPDATE drafts SET undo_history=? WHERE id=?',
+      JSON.stringify(history, (key, value) => (key === 'voiceoverLineage' ? undefined : value)),
+      D,
+    );
+    for (const path of [original.originalFilename, original.editedFilename!, VOICEOVER])
+      media(path);
+    conn.closeSync();
+
+    const app = appLibrary(true);
+    let close: (() => void) | undefined;
+    try {
+      await app.gate.runMigrations('embedded');
+      const rows = () => app.drafts.segmentsForDraft(D);
+      const audible = async () =>
+        placeVoiceoverTakes((await app.voiceovers.getVoiceover(D)).takes, await rows()).flatMap(
+          (t) => t.parts,
+        );
+      const parts = [{ startMs: 500, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 }];
+      expect(await audible()).toEqual(parts);
+      const session = app.undo!.editorUndoSession(D);
+      const failure = jest.fn();
+      close = session.open(failure);
+      session.store.redo(
+        {
+          clips: [{ id: S1, editKey: original.editState }],
+          captions: new Map([[S1, null]]),
+          captionY: null,
+        },
+        () => {
+          throw new Error('Expected a structural Redo');
+        },
+      );
+      await app.flushUndo!();
+      expect(failure).not.toHaveBeenCalled();
+      expect((await rows()).map((s) => s.id)).toEqual([S1, S2]);
+      expect(await audible()).toEqual(parts);
+    } finally {
+      close?.();
+      await app.flushUndo!();
+      app.client.expoDb.closeSync();
+    }
   });
 
   it('reopens and transfers a direct split’s Undo/Redo without an inserted clip', async () => {
