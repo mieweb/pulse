@@ -4,6 +4,8 @@
 The November 25 results below cover the original recording prototype. The November 28
 [correction, transcript and fit validation](../../screenshots/validation/voiceover-corrections/README.md)
 covers Phase 2. The [voiceover guide](../voiceover.md) describes the current workflow.
+The [test-build release notes](voiceover-test-notes.json) cover the complete change set for the
+2.8.0 editor. Use the [local test-build instructions](README.md) to include them in About.
 
 ## Review follow-up
 
