@@ -4,6 +4,12 @@ import type { VoiceoverTake } from '@mieweb/pulse-editor';
 import type { VoiceoverTake as SavedTake } from '@/db/schema';
 import type { NewVoiceoverTake, VoiceoverRedo } from '@/db/voiceovers';
 
+import {
+  draftWriteFailureVersion,
+  flushDraftWrites,
+  hasPendingDraftWrites,
+  trackDraftWrite,
+} from './draft-writes';
 import type { PreviewTransport } from './use-preview-transport';
 import { useVoiceover } from './use-voiceover';
 
@@ -44,10 +50,12 @@ let mockTakes: unknown[] = [];
 jest.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: (q: string) => ({ data: q === 'takes' ? mockTakes : [] }),
 }));
+const mockMute = jest.fn<typeof import('@/db/voiceovers').setAudioTrackMuted>();
 const mockAddTake = jest.fn<(input: NewVoiceoverTake) => Promise<unknown>>();
 const mockUndoTake =
   jest.fn<(draftId: string, retain: true, takeId?: string) => Promise<VoiceoverRedo | null>>();
 jest.mock('@/db/voiceovers', () => ({
+  setAudioTrackMuted: (...args: Parameters<typeof mockMute>) => mockMute(...args),
   voiceoverTakesQuery: () => 'takes',
   voiceoverSettingsQuery: () => [],
   addVoiceoverTake: (input: NewVoiceoverTake) => mockAddTake(input),
@@ -55,7 +63,7 @@ jest.mock('@/db/voiceovers', () => ({
     mockUndoTake(draftId, retain, takeId),
 }));
 jest.mock('@/features/transcription/clip-queue', () => ({ setVoiceoverQueuePaused: () => {} }));
-jest.mock('./draft-writes', () => ({ trackDraftWrite: (_: string, p: Promise<unknown>) => p }));
+jest.mock('@/db/drafts', () => ({}));
 jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
 jest.mock('@/utils/file-store', () => ({ deleteQuietly: () => {}, absolutize: (s: string) => s }));
 jest.mock('@/utils/user-message', () => ({ userMessage: (error: Error) => error.message }));
@@ -89,13 +97,15 @@ function redoReceipt(id: string, recordStartMs: number, startMs = recordStartMs)
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 async function drain() {
-  for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+  await new Promise<void>((done) => setImmediate(done));
 }
 function controller(position: number) {
   const ctl = {
@@ -215,6 +225,7 @@ it('waits for a released take to save before Undo seeks its first audible sample
 it('retries a failed durable save using the original Record position after the playhead moves', async () => {
   const position = 3512.375;
   const ctl = controller(position);
+  const failures = draftWriteFailureVersion('draft');
   mockAddTake.mockRejectedValueOnce(new Error('disk full'));
   let voiceover = await mount(ctl);
   voiceover.press();
@@ -222,6 +233,7 @@ it('retries a failed durable save using the original Record position after the p
   await drain();
   voiceover = render(ctl);
   expect(voiceover.phase).toBe('failed');
+  expect(draftWriteFailureVersion('draft')).toBe(failures);
   ctl.lastMs = 12000;
   voiceover.retry();
   await drain();
@@ -327,6 +339,7 @@ it('locks duplicate redo taps and preserves the receipt for retry after a failed
   vo.undo();
   await drain();
   vo = render(ctl);
+  const failures = draftWriteFailureVersion('draft');
   receipt.redo.mockRejectedValueOnce(new Error('disk full'));
   vo.redo();
   vo.redo();
@@ -336,6 +349,7 @@ it('locks duplicate redo taps and preserves the receipt for retry after a failed
   await drain();
   vo = render(ctl);
   expect(vo.error).toBe('disk full');
+  expect(draftWriteFailureVersion('draft')).toBe(failures);
   expect(vo.canRedo).toBe(true);
   expect(receipt.redo).toHaveBeenCalledTimes(1);
   vo.redo();
@@ -500,3 +514,36 @@ it('selects the audible take during playback and on its final paused position', 
   await drain();
   expect(mockUndoTake).toHaveBeenCalledWith('draft', true, 'second');
 });
+
+it.each(['undo', 'mute'] as const)(
+  'waits for earlier writes and preserves editor history on failed %s',
+  async (action) => {
+    const ctl = controller(12000);
+    const vo = await mount(ctl);
+    const failures = draftWriteFailureVersion('draft');
+    const earlier = deferred<void>();
+    const write = deferred<never>();
+    void trackDraftWrite('draft', earlier.promise);
+    if (action === 'undo') {
+      mockUndoTake.mockReturnValueOnce(write.promise);
+      vo.undo();
+    } else {
+      mockMute.mockReturnValueOnce(write.promise);
+      vo.toggleMute('voiceover');
+    }
+    await drain();
+    const mutate = action === 'undo' ? mockUndoTake : mockMute;
+    const exit = flushDraftWrites();
+    const callsBeforeEarlierWriteSettled = mutate.mock.calls.length;
+    earlier.resolve();
+    await drain();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(hasPendingDraftWrites('draft')).toBe(true);
+    write.reject(new Error('draft is uploading'));
+    await exit;
+    await drain();
+    expect(render(ctl).error).toBe('draft is uploading');
+    expect(draftWriteFailureVersion('draft')).toBe(failures);
+    expect(callsBeforeEarlierWriteSettled).toBe(0);
+  },
+);

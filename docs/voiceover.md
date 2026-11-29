@@ -53,7 +53,9 @@ Muted takes remain available here for editing. Speech recognition uses the same 
 as video captions. The transcript can open the model picker and returns to the selected take
 after choosing a model or going back. When the download finishes, the editor queues saved takes
 automatically. During simultaneous speech the newest audible narration cue takes priority,
-with source-video captions in the gaps. Existing source text and edits are preserved.
+with source-video captions in the gaps. If a newer take interrupts a phrase in an older one,
+the source captions return wherever the remaining narration cues leave room. Preview and
+Send use these same timings.
 
 When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous
 wording and **Redo** reapplies the edit. For example, if you mute a video clip and then delete a

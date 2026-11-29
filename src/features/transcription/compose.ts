@@ -107,18 +107,19 @@ export function composeCaptions(
     }
   }
   if (narration && !narration.voiceoverMuted) {
-    // Newest narration has caption priority during simultaneous speech. Source
-    // captions resume in the gaps; all original words remain editable per source.
-    const takes = [...narration.takes].sort((a, b) => a.sequence - b.sequence);
-    const originalMidpoints = new WeakMap<TranscriptWord, number>();
+    // Resolve newer takes first. When a newer take splits an older cue, earlier
+    // narration and video words can still fill the gap between its surviving words.
+    const takes = [...narration.takes].sort((a, b) => b.sequence - a.sequence);
+    let narrationLines: CaptionLine[] = [];
     for (const take of takes) {
       const span = voiceoverSpan(take, totalMs);
       if (span.lengthMs <= 0) continue;
       const own = voiceoverWords(take, narration.modelId);
       if (!own) missing.push(take.id);
       else if (own.failed) failed.push(take.id);
-      else lines = overlayLines(lines, sourceLines(take.id, own.words, span), originalMidpoints);
+      else narrationLines = overlayLines(sourceLines(take.id, own.words, span), narrationLines);
     }
+    lines = overlayLines(lines, narrationLines);
   }
   return { lines, missing, failed };
 }
@@ -191,16 +192,10 @@ function sourceLines(sourceId: string, sourceWords: CaptionWord[], span: ClipSpa
 
 /** Preserve each visible word's source index. If narration interrupts a lower-priority cue,
  * split the cue at the interruption and keep words whose midpoint falls on the visible side. */
-function overlayLines(
-  base: CaptionLine[],
-  top: CaptionLine[],
-  originalMidpoints: WeakMap<TranscriptWord, number>,
-): CaptionLine[] {
+function overlayLines(base: CaptionLine[], top: CaptionLine[]): CaptionLine[] {
   if (!top.length) return base;
   if (!base.length) return top;
-  // Clipping a word changes its displayed bounds, but later takes must still compare its
-  // midpoint on the original mapped timeline to decide which gap owns it.
-  const midpoint = (w: TranscriptWord) => originalMidpoints.get(w) ?? (w.t0 + w.t1) / 2;
+  const midpoint = (w: TranscriptWord) => (w.t0 + w.t1) / 2;
   const out: CaptionLine[] = [];
   let first = 0;
   for (const line of base) {
@@ -216,11 +211,8 @@ function overlayLines(
       if (firstWord < 0) return;
       const words: TranscriptWord[] = [];
       for (const word of line.words.slice(firstWord)) {
-        const mid = midpoint(word);
-        if (mid >= end) break;
-        const clipped = { ...word, t0: Math.max(begin, word.t0), t1: Math.min(end, word.t1) };
-        originalMidpoints.set(clipped, mid);
-        words.push(clipped);
+        if (midpoint(word) >= end) break;
+        words.push({ ...word, t0: Math.max(begin, word.t0), t1: Math.min(end, word.t1) });
       }
       if (words.length) {
         const from = line.from + firstWord;

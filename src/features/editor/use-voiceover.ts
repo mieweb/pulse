@@ -20,7 +20,7 @@ import { deleteQuietly } from '@/utils/file-store';
 import { userMessage } from '@/utils/user-message';
 
 import { fitNarration, takeDuration } from '@/core/media/voiceover-timing';
-import { trackDraftWrite } from './draft-writes';
+import { trackAtomicDraftWrite } from './draft-writes';
 import {
   correctionTarget,
   recordingBeat,
@@ -136,8 +136,7 @@ export function useVoiceover(
             ? null
             : fitNarration(trimEndMs - take.sourceStartMs, target.beatEnd - take.startMs);
         const rate = fit?.rate ?? 1;
-        const saved = await trackDraftWrite(
-          draftId,
+        const saved = await trackAtomicDraftWrite(draftId, () =>
           addVoiceoverTake({
             draftId,
             cacheUri: take.uri,
@@ -229,7 +228,7 @@ export function useVoiceover(
       let position: number;
       let selected: string | undefined;
       if (receipt) {
-        const restored = await trackDraftWrite(draftId, receipt.redo()).catch(
+        const restored = await trackAtomicDraftWrite(draftId, () => receipt.redo()).catch(
           (failure: unknown) => {
             if (future.current === receipts) receipts.push(receipt);
             else discardRedo([receipt]);
@@ -248,8 +247,7 @@ export function useVoiceover(
         // An Undo immediately after Stop waits for that take's durable write.
         await mic.release();
         if (session.current !== mic || mic.phase !== 'ready') return;
-        const undone = await trackDraftWrite(
-          draftId,
+        const undone = await trackAtomicDraftWrite(draftId, () =>
           undoVoiceoverTake(draftId, true, saving?.savedTakeId ?? undoTarget),
         );
         if (!undone) return;
@@ -358,8 +356,7 @@ export function useVoiceover(
     toggleMute: (track: 'source' | 'voiceover') => {
       if (busy) return;
       ctl.pause();
-      void trackDraftWrite(
-        draftId,
+      void trackAtomicDraftWrite(draftId, () =>
         setAudioTrackMuted(draftId, track, track === 'source' ? !sourceMuted : !voiceoverMuted),
       ).catch((failure: unknown) => setError(userMessage(failure, 'Try again.', 'mute voiceover')));
     },
