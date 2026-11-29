@@ -51,3 +51,23 @@ In **Transcript**, tapping the pencil beside **Take 2** opened a field containin
 At maximum Dynamic Type, the name field, **Cancel** and **Save name** all fit above the onscreen keyboard. The help text was partly offscreen with the field focused. Returning to the take picker after editing required scrolling up within Transcript. [Maximum text size](names-large-text.png)
 
 The default-size test updated an existing build 3455 simulator library in place. After reopening the draft, the selected Parakeet model, its model file and the voice activity model file all matched their pre-update state. Physical thumb reach and spoken screen-reader announcements remain unverified. [Simulator measurements](take-names-simulator-report.json)
+
+## Narration after cutting earlier picture
+
+The test draft has two 30 fps beats lasting 4 and 8 seconds. “Arrive” begins on frame 30 of Beat 2, at 5.0 seconds in the original draft. Each frame has its source number burned into the image. Selecting **Retake from word** on “Arrive” shows which picture actually plays under the narration.
+
+On build 3456, cutting one second from Beat 1 left the take at 5.0 seconds, now over frame 60 of Beat 2. Build 3457 moved the same take to 4.0 seconds and kept it over frame 30. Editor Undo and Redo returned to 5.0 and 4.0 seconds respectively, with frame 30 and the “Arrive” caption visible each time.
+
+| Original recording                                                                         | Build 3456 after the one-second cut                                                                   |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| ![The selected narration begins on frame 30 of Beat 2 at 5.0 seconds](ripple-original.png) | ![The caption remains at 5.0 seconds but the preview has advanced to frame 60](ripple-before-cut.png) |
+
+| Build 3457 after the one-second cut                                               | Build 3457 after deleting the four-second beat                                                                        |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| ![The playhead selects the take on frame 30 at 4.0 seconds](ripple-after-cut.png) | ![With only Beat 2 remaining, the selected take and caption land on frame 30 at 1.0 seconds](ripple-after-delete.png) |
+
+Dragging the leading trim handle to remove 0.7 seconds moved the take to 4.3 seconds, still at Beat 2 frame 30. Undo restored it to 5.0 seconds. The handle lacked an accessibility label and required a coordinate drag. The existing editor accessibility follow-up tracks a reachable precision control. [One-handed navigation audit](../../../docs/one-handed-navigation.md)
+
+A second take crossed the removed video range. After the cut, Transcript showed “Before” and “After.” “After” stayed on Beat 1 frame 66 as it moved from 2.2 to 1.2 seconds. Undo restored the word “Middle” and joined the two audio bars. Redo removed “Middle” again. In the exported MP4, the surviving portions of the CAF began at 0.5 and 1.0 seconds. [Selected take after a cut through its middle](ripple-crossing-cut.png)
+
+The iPhone SE (3rd generation) simulator ran iOS 26.0 with default text size. We installed build 3457 over an initialized 3456 library. The original CAF remained byte-identical, and the existing take attached to Beat 2. After deleting Beat 1, we matched the source waveform against the exported MP4 and measured the narration at **1,000 ms**. [Simulator measurements](ripple-simulator-report.json)

@@ -1,0 +1,177 @@
+{
+  "simulator": "iPhone SE (3rd generation), iOS 26.0, default Dynamic Type",
+  "fixture": "Two synthetic silent, frame-numbered videos at 30 fps. Beat 1 is 4000 ms long. The 1600 ms narration starts 1000 ms into Beat 2. The exported soundtrack is matched by cross-correlation against the source CAF, decoded at 8000 Hz.",
+  "upgrade": {
+    "fromBuild": 3456,
+    "afterBuild": 3457,
+    "sourceFileSha256": "79ec7105b20a85b573d8fdbd6362f72739b0980fee10ac3b7d21bca2605cc3b0",
+    "pictureAnchor": {
+      "version": 1,
+      "beats": [
+        {
+          "lineage": "test-beat-2",
+          "inMs": 0,
+          "outMs": 8000,
+          "speed": 1,
+          "startMs": 4000
+        }
+      ]
+    }
+  },
+  "runs": {
+    "baseline": {
+      "build": 3456,
+      "hermesSha256": "d229a6901384c1b0730ba2cec9f16fa382df49101bae0ea4c116bb54d13cb7c1",
+      "original": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "oneSecondTranscriptCut": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "editorUndo": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "editorRedo": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "deleteFirstBeat": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "cutSourceMs": [1000, 2000],
+      "firstBeatMs": 4000,
+      "secondBeatMs": 8000,
+      "fps": 30,
+      "originalBeat2Frame": 30,
+      "directTrim": {
+        "removedMs": 700,
+        "trim": {
+          "playheadMs": 5000,
+          "timelineBarSelected": true,
+          "transcriptWord": "Arrive"
+        },
+        "undo": {
+          "playheadMs": 5000,
+          "timelineBarSelected": true,
+          "transcriptWord": "Arrive"
+        },
+        "control": "Leading timeline trim grip, dragged on screen"
+      },
+      "visibleFrameInBeat2": {
+        "start": 30,
+        "cut": 60,
+        "undo": 30,
+        "redo": 60,
+        "delete": 150,
+        "grip-after": 51,
+        "grip-undo": 30
+      }
+    },
+    "after": {
+      "exportAudioAfterDelete": {
+        "offsetMs": 1000.0,
+        "normalizedCorrelation": 0.9998
+      },
+      "build": 3457,
+      "hermesSha256": "f5554c92ac5889576a73324e756dd225bb239a2fedaa11a58942770ac3b37702",
+      "original": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "oneSecondTranscriptCut": {
+        "playheadMs": 4000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "editorUndo": {
+        "playheadMs": 5000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "editorRedo": {
+        "playheadMs": 4000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "deleteFirstBeat": {
+        "playheadMs": 1000,
+        "timelineBarSelected": true,
+        "transcriptWord": "Arrive"
+      },
+      "cutSourceMs": [1000, 2000],
+      "firstBeatMs": 4000,
+      "secondBeatMs": 8000,
+      "fps": 30,
+      "originalBeat2Frame": 30,
+      "directTrim": {
+        "removedMs": 700,
+        "trim": {
+          "playheadMs": 4300,
+          "timelineBarSelected": true,
+          "transcriptWord": "Arrive"
+        },
+        "undo": {
+          "playheadMs": 5000,
+          "timelineBarSelected": true,
+          "transcriptWord": "Arrive"
+        },
+        "control": "Leading timeline trim grip, dragged on screen"
+      },
+      "visibleFrameInBeat2": {
+        "start": 30,
+        "cut": 30,
+        "undo": 30,
+        "redo": 30,
+        "delete": 30,
+        "grip-after": 30,
+        "grip-undo": 30
+      }
+    },
+    "crossingCut": {
+      "cut": {
+        "transcriptWords": ["Before", "After"],
+        "takeBars": 2,
+        "afterWordSeekReadoutMs": 1200,
+        "sourceVideoFrame": 66
+      },
+      "undo": {
+        "transcriptWords": ["Before", "Middle", "After"],
+        "takeBars": 1,
+        "afterWordSeekReadoutMs": 2200,
+        "sourceVideoFrame": 66
+      },
+      "redo": {
+        "transcriptWords": ["Before", "After"],
+        "takeBars": 2,
+        "afterWordSeekReadoutMs": 1200,
+        "sourceVideoFrame": 66
+      },
+      "exportedAudioParts": [
+        {
+          "sourceStartMs": 0,
+          "sourceEndMs": 500,
+          "offsetMs": 500.0,
+          "normalizedCorrelation": 0.9998
+        },
+        {
+          "sourceStartMs": 1500,
+          "sourceEndMs": 3200,
+          "offsetMs": 1000.0,
+          "normalizedCorrelation": 0.9998
+        }
+      ],
+      "hermesSha256": "f5554c92ac5889576a73324e756dd225bb239a2fedaa11a58942770ac3b37702"
+    }
+  },
+  "interactionCoverage": "Transcript selection, cut, Undo, Redo, Delete, narration controls and export used labeled native controls. The leading trim grip used a drag on the timeline."
+}
