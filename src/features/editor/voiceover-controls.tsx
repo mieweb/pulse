@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Accent } from '@/constants/theme';
@@ -89,6 +97,10 @@ export function VoiceoverControls({
       recordingActions.resetHold();
   }, [phase, recordingActions]);
   const actions = recordingActions.forVoiceover(voiceover);
+  useEffect(() => {
+    if (Platform.OS === 'ios' && voiceover.notice)
+      AccessibilityInfo.announceForAccessibility(voiceover.notice);
+  }, [voiceover.notice]);
   return (
     <View style={styles.root}>
       <View style={styles.row}>
@@ -137,7 +149,7 @@ export function VoiceoverControls({
           );
         })}
       </View>
-      <View style={styles.row}>
+      <View style={[styles.row, styles.centerActions]}>
         <Pressable
           accessibilityRole="switch"
           accessibilityLabel="Fit narration to end of starting beat"
@@ -225,6 +237,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 28,
   },
+  centerActions: { justifyContent: 'center', flexWrap: 'wrap', columnGap: 12 },
   title: { fontSize: 16, fontWeight: '600', flex: 1 },
   action: {
     minHeight: 30,

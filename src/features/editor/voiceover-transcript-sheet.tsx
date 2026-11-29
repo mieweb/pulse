@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  I18nManager,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -21,6 +22,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
 import { trackDraftWrite } from './draft-writes';
 import { formatTime } from './timeline-geometry';
+import { CommandButton } from './editor-controls';
 import { correctionTarget } from './voiceover-timing';
 
 type Props = {
@@ -127,8 +129,8 @@ export function VoiceoverTranscriptSheet({
         ? 'No speech in this part of the take.'
         : !captions.model
           ? 'Choose an on-device speech model.'
-          : captions.state.status === 'downloading'
-            ? `Downloading model · ${Math.round(captions.state.progress * 100)}%`
+          : captions.downloadProgress !== null
+            ? `Downloading model · ${Math.round(captions.downloadProgress * 100)}%`
             : !captions.modelReady
               ? 'Download the selected speech model.'
               : 'Transcribing narration…';
@@ -173,7 +175,7 @@ export function VoiceoverTranscriptSheet({
         </ScrollView>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          style={{ maxHeight: '53%' }}
+          style={{ maxHeight: '51%', flexGrow: 0 }}
           contentContainerStyle={styles.footer}>
           {!!error && (
             <Text accessibilityRole="alert" style={{ color: theme.text }}>
@@ -199,22 +201,13 @@ export function VoiceoverTranscriptSheet({
                   { backgroundColor: theme.backgroundElement, color: theme.text },
                 ]}
               />
-              <View style={styles.row}>
-                <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
-                <PrimaryButton
-                  variant="card"
-                  label="Save word"
-                  disabled={busy}
-                  onPress={saveWord}
-                />
-              </View>
             </>
           ) : (
             <>
-              {take && (
+              {take && takes.length > 1 && (
                 <View style={styles.row}>
-                  <PrimaryButton
-                    variant="card"
+                  <CommandButton
+                    icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
                     label="Previous take"
                     disabled={ordinal <= 0 || busy}
                     onPress={() => changeTake(ordinal - 1)}
@@ -222,8 +215,8 @@ export function VoiceoverTranscriptSheet({
                   <Text style={{ color: theme.text }}>
                     Take {ordinal + 1}/{takes.length}
                   </Text>
-                  <PrimaryButton
-                    variant="card"
+                  <CommandButton
+                    icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
                     label="Next take"
                     disabled={ordinal >= takes.length - 1 || busy}
                     onPress={() => changeTake(ordinal + 1)}
@@ -233,8 +226,8 @@ export function VoiceoverTranscriptSheet({
               {active && (
                 <>
                   <View style={styles.row}>
-                    <PrimaryButton
-                      variant="card"
+                    <CommandButton
+                      icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
                       label="Previous word"
                       disabled={index <= 0 || busy}
                       onPress={() => setIndex(index - 1)}
@@ -242,8 +235,8 @@ export function VoiceoverTranscriptSheet({
                     <Text numberOfLines={2} style={[styles.selection, { color: theme.text }]}>
                       {active.text} · {formatTime(active.at)}
                     </Text>
-                    <PrimaryButton
-                      variant="card"
+                    <CommandButton
+                      icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
                       label="Next word"
                       disabled={index >= words.length - 1 || busy}
                       onPress={() => setIndex(index + 1)}
@@ -287,7 +280,7 @@ export function VoiceoverTranscriptSheet({
                 !own &&
                 captions.model &&
                 !captions.modelReady &&
-                captions.state.status !== 'downloading' && (
+                captions.downloadProgress === null && (
                   <PrimaryButton
                     variant="card"
                     label="Download speech model"
@@ -323,10 +316,17 @@ export function VoiceoverTranscriptSheet({
                   }
                 />
               )}
-              <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
             </>
           )}
         </ScrollView>
+        {input === null ? (
+          <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
+        ) : (
+          <View style={styles.row}>
+            <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
+            <PrimaryButton variant="card" label="Save word" disabled={busy} onPress={saveWord} />
+          </View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );

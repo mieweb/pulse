@@ -35,6 +35,8 @@ export type CaptionsState =
 export type DraftCaptions = {
   model: WhisperModel | null;
   modelReady: boolean;
+  /** Speech-model download progress, including when all audible captions are already ready. */
+  downloadProgress: number | null;
   state: CaptionsState;
   /** The draft's captions, on its timeline (centiseconds), as far as they're known. */
   lines: CaptionLine[];
@@ -141,21 +143,24 @@ export function useDraftCaptions(
     if (model && ready && takeKey) requestTakes(takeKey, model);
   }, [model, ready, takeKey]);
 
+  const downloadProgress =
+    status.kind === 'downloading'
+      ? status.totalBytes
+        ? Math.min(1, status.bytesWritten / status.totalBytes)
+        : 0
+      : null;
   const state: CaptionsState = !model
     ? { status: 'no-model' }
     : composed.missing.length === 0
       ? { status: 'ready' }
-      : status.kind === 'downloading'
-        ? {
-            status: 'downloading',
-            progress: status.totalBytes ? status.bytesWritten / status.totalBytes : 0,
-          }
+      : downloadProgress !== null
+        ? { status: 'downloading', progress: downloadProgress }
         : !ready
           ? { status: 'needs-download' }
           : { status: 'transcribing' };
 
   const download = () => {
-    if (!model) return;
+    if (!model || downloadProgress !== null) return;
     setFailedDownload(null);
     downloadModel(model).catch((e) =>
       setFailedDownload({
@@ -181,6 +186,7 @@ export function useDraftCaptions(
   return {
     model,
     modelReady: ready,
+    downloadProgress,
     state,
     lines: composed.lines,
     clipRows,

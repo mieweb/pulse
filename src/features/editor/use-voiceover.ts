@@ -48,7 +48,17 @@ export function useVoiceover(
   const [error, setError] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
   const [fitEnabled, setFitEnabled] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    takeId?: string;
+    rate?: number;
+  } | null>(null);
+  const notice =
+    feedback &&
+    (!feedback.takeId ||
+      takes.some((t) => t.id === feedback.takeId && t.playbackRate === feedback.rate))
+      ? feedback.message
+      : null;
   const preferred = useRef<string | undefined>(undefined);
   const recording = useRef<{
     replaceTakeId?: string;
@@ -62,6 +72,7 @@ export function useVoiceover(
   useEffect(() => {
     if (!enabled || !focused) return;
     let live = true;
+    setFeedback(null);
     claimAudioSession();
     ctl.pause();
     const native = () => {
@@ -90,7 +101,7 @@ export function useVoiceover(
             ? null
             : fitNarration(trimEndMs - take.sourceStartMs, target.beatEnd - take.startMs);
         const rate = fit?.rate ?? 1;
-        await trackDraftWrite(
+        const saved = await trackDraftWrite(
           draftId,
           addVoiceoverTake({
             draftId,
@@ -116,7 +127,7 @@ export function useVoiceover(
         });
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
-          setNotice(fit?.message ?? null);
+          setFeedback(fit ? { message: fit.message, takeId: saved.id, rate } : null);
           preferred.current = undefined;
           ctl.endTrim(
             Math.min(ctl.totalMs, take.startMs + (trimEndMs - take.sourceStartMs) / rate),
@@ -177,8 +188,11 @@ export function useVoiceover(
     retry: () => void session.current?.retry(),
     press: () => {
       const recordStartMs = ctl.getPlayheadMs();
-      if (undoing.current || session.current?.phase !== 'ready' || recordStartMs >= ctl.totalMs - 1)
+      if (undoing.current || session.current?.phase !== 'ready') return;
+      if (recordStartMs >= ctl.totalMs - 1) {
+        setFeedback({ message: 'Move the playhead before the end to record.' });
         return;
+      }
       const beat = fitEnabled && layout ? recordingBeat(layout, recordStartMs) : null;
       const target = correctionTarget(takes, recordStartMs, preferred.current);
       recording.current = {
@@ -192,7 +206,7 @@ export function useVoiceover(
         beatEnd: beat?.endMs,
         allowOverrun: !!beat && beat.endMs === layout?.totalMs,
       };
-      setNotice(null);
+      setFeedback(null);
       session.current.press(recordStartMs);
     },
     release: () => void release(),
@@ -206,6 +220,7 @@ export function useVoiceover(
     },
     undo: () => {
       if ((busy && phase !== 'saving') || undoing.current) return;
+      setFeedback(null);
       undoing.current = true;
       setUndoBusy(true);
       ctl.pause();

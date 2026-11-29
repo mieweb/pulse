@@ -124,7 +124,7 @@ beforeEach(() => {
   mockSlots = [];
   jest.clearAllMocks();
   jest.spyOn(console, 'info').mockImplementation(() => {});
-  mockAddTake.mockResolvedValue(undefined);
+  mockAddTake.mockResolvedValue({ id: 'saved' });
   mockUndoTake.mockResolvedValue(null);
 });
 afterEach(() => {
