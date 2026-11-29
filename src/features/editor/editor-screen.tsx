@@ -1145,13 +1145,13 @@ export function EditorScreen({
 
   function seekVoiceover(ms: number) {
     if (voiceover.busy) return;
-    voiceover.clearSelection();
-    ctl.seekTo(ms);
+    voiceover.selectAt(ms);
+    ctl.seekTo(ms, { allowEnd: true });
   }
   const togglePreview = () => {
     if (voiceoverMode) {
       if (voiceover.busy) return;
-      if (!playing) voiceover.clearSelection();
+      voiceover.selectAt(ctl.getPlayheadMs());
     }
     ctl.toggle();
   };
@@ -1164,6 +1164,7 @@ export function EditorScreen({
     setMode('voiceover');
     setView('timeline');
     if (at != null && takeId) voiceover.selectCorrection(takeId, at);
+    else voiceover.selectAt(ctl.getPlayheadMs());
   };
 
   const { timeMs } = values;
@@ -1326,7 +1327,10 @@ export function EditorScreen({
                 if (voiceoverMode) voiceover.clearSelection();
                 ctl.beginDrag();
               }}
-              onScrubEnd={ctl.endScrub}
+              onScrubEnd={(ms) => {
+                ctl.endScrub(ms);
+                if (voiceoverMode) voiceover.selectAt(ms);
+              }}
               onTap={onTap}
               onTrimStart={onTrimStart}
               onTrimEnd={onTrimEnd}

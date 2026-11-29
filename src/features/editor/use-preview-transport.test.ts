@@ -346,3 +346,15 @@ describe('preview seek reconciliation', () => {
     expect(native.seek).toHaveBeenCalledTimes(1);
   });
 });
+
+it('can keep a narration selection at the exact timeline end', async () => {
+  const { ctl, values } = usePreviewTransport();
+  const native = preview();
+  ctl.setTotal(10000);
+  ctl.onReady(native.ref);
+  ctl.seekTo(12000, { allowEnd: true });
+  await drain();
+  expect(ctl.lastMs).toBe(10000);
+  expect(values.timeMs.get()).toBe(10000);
+  expect(native.seek).toHaveBeenCalledWith(10000);
+});

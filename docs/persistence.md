@@ -258,7 +258,12 @@ words and caption edits in source time. Speed and trim affect where those words 
 A correction writes the new take and the older take’s shorter source window in one transaction.
 The new row records the older take’s draft-local sequence and prior trim end. Replacing from the
 start can hide the whole older take; its row, words and original audio remain available to Undo,
-duplication and transfer. Undo restores the prior trim and removes the correction together.
+duplication and transfer.
+
+Undo can also remove a recording from the middle of a series of corrections. If A was corrected
+by B and B by C, undoing B restores A up to C’s correction point, provided A reaches that point.
+C keeps its own audio, words and timeline position. Redo restores B and the original correction
+links and trims. These changes commit together.
 
 ## Launch and recovery
 

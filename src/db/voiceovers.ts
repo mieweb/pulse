@@ -79,6 +79,16 @@ export type NewVoiceoverTake = {
   playbackRate?: number;
 };
 
+/** The first microphone sample can land just after the original button press. */
+function sourceCutAt(
+  take: Pick<VoiceoverTake, 'startMs' | 'recordStartMs' | 'trimStartMs' | 'playbackRate'>,
+  pressMs: number,
+) {
+  const offset =
+    pressMs === take.recordStartMs && pressMs < take.startMs ? 0 : pressMs - take.startMs;
+  return take.trimStartMs + offset * take.playbackRate;
+}
+
 /** Save one immutable source and one take. Failed storage leaves every earlier take intact. */
 export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<VoiceoverTake> {
   const { draftId, cacheUri, startMs, recordStartMs, durationMs } = input;
@@ -146,13 +156,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
             'The narration changed during recording. Close Voiceover and record the correction again.',
           );
         }
-        // At the original button press the microphone may not have delivered its first
-        // sample yet. Correcting there replaces the whole retained source, even at 0 ms.
-        const offset =
-          recordStartMs === target.recordStartMs && recordStartMs < target.startMs
-            ? 0
-            : recordStartMs - target.startMs;
-        const cut = target.trimStartMs + offset * target.playbackRate;
+        const cut = sourceCutAt(target, recordStartMs);
         if (cut < target.trimStartMs || cut >= target.trimEndMs) {
           throw new LibraryError(
             'invalid_options',
@@ -213,31 +217,96 @@ export type VoiceoverRedo = UndoneTake & {
   discard(): Promise<void>;
 };
 
-function newestTakeId(tx: Tx, draftId: string): string | undefined {
-  return tx
-    .select({ id: voiceoverTakes.id })
-    .from(voiceoverTakes)
-    .where(eq(voiceoverTakes.draftId, draftId))
-    .orderBy(desc(voiceoverTakes.sequence))
-    .limit(1)
-    .get()?.id;
-}
-
-const correctionWindow = {
+const correctionColumns = {
   id: voiceoverTakes.id,
   filename: voiceoverTakes.filename,
+  sequence: voiceoverTakes.sequence,
   startMs: voiceoverTakes.startMs,
+  recordStartMs: voiceoverTakes.recordStartMs,
   playbackRate: voiceoverTakes.playbackRate,
   trimStartMs: voiceoverTakes.trimStartMs,
   trimEndMs: voiceoverTakes.trimEndMs,
+  replacedSequence: voiceoverTakes.replacedSequence,
+  replacedTrimEndMs: voiceoverTakes.replacedTrimEndMs,
 };
+type Correction = Pick<VoiceoverTake, keyof typeof correctionColumns>;
+type CorrectionChange = { before: Correction; after: Correction };
 
-type CorrectionWindow = Pick<VoiceoverTake, keyof typeof correctionWindow>;
+function draftCorrections(tx: Tx, draftId: string): Correction[] {
+  return tx
+    .select(correctionColumns)
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .orderBy(asc(voiceoverTakes.sequence))
+    .all();
+}
+
+/**
+ * Undo one recording as if its cut never happened. Later takes that cut it can now cut
+ * its predecessor, if audible at their recording positions. A later take that already
+ * cut that predecessor keeps its original source-clock boundary (even if speed changed).
+ */
+function withoutTake(removed: VoiceoverTake, rows: Correction[]): CorrectionChange[] {
+  const parent = rows.find((row) => row.sequence === removed.replacedSequence);
+  const later = rows.filter(
+    (row) =>
+      row.sequence > removed.sequence &&
+      (row.replacedSequence === removed.sequence ||
+        (parent && row.replacedSequence === parent.sequence)),
+  );
+  // A cut stores the previous end. Its applied end is the next cut's previous end
+  // or the source's current end if this was its final cut.
+  const siblingEnds = new Map<string, number>();
+  if (parent) {
+    let end = parent.trimEndMs;
+    for (const row of [...later].reverse()) {
+      if (row.replacedSequence !== parent.sequence) continue;
+      siblingEnds.set(row.id, end);
+      end = row.replacedTrimEndMs!;
+    }
+  }
+  let restoredEnd = removed.replacedTrimEndMs;
+  const changes: CorrectionChange[] = [];
+  for (const before of later) {
+    let replacedSequence: number | null = null;
+    let replacedTrimEndMs: number | null = null;
+    if (parent && restoredEnd != null) {
+      const cut = siblingEnds.get(before.id) ?? sourceCutAt(parent, voiceoverUndoPosition(before));
+      if (cut >= parent.trimStartMs && cut < restoredEnd) {
+        replacedSequence = parent.sequence;
+        replacedTrimEndMs = restoredEnd;
+        restoredEnd = cut;
+      }
+    }
+    if (
+      before.replacedSequence !== replacedSequence ||
+      before.replacedTrimEndMs !== replacedTrimEndMs
+    ) {
+      changes.push({ before, after: { ...before, replacedSequence, replacedTrimEndMs } });
+    }
+  }
+  // Guard the original predecessor even when another correction keeps its trim unchanged.
+  if (parent && restoredEnd != null)
+    changes.push({ before: parent, after: { ...parent, trimEndMs: restoredEnd } });
+  return changes;
+}
+
+function writeCorrection(tx: Tx, row: Correction) {
+  const { trimEndMs, replacedSequence, replacedTrimEndMs } = row;
+  tx.update(voiceoverTakes)
+    .set({ trimEndMs, replacedSequence, replacedTrimEndMs })
+    .where(eq(voiceoverTakes.id, row.id))
+    .run();
+}
+
+function sameCorrection(a: Correction, b: Correction): boolean {
+  return (Object.keys(correctionColumns) as (keyof Correction)[]).every((key) => a[key] === b[key]);
+}
 
 function retainVoiceoverRedo(
   undo: UndoneTake,
-  predecessor: string | undefined,
-  cut: CorrectionWindow | undefined,
+  remainingIds: string[],
+  changes: CorrectionChange[],
 ): VoiceoverRedo {
   const { removed } = undo;
   const { draftId, filename } = removed;
@@ -256,34 +325,17 @@ function retainVoiceoverRedo(
       await beginDraftMutation(draftId);
       if (!release) return null;
       const restored = db.transaction((tx) => {
+        const current = draftCorrections(tx, draftId);
         if (
-          newestTakeId(tx, draftId) !== predecessor ||
+          current.length !== remainingIds.length ||
+          current.some((row, i) => row.id !== remainingIds[i]) ||
           !tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get() ||
           !relFileExists(filename)
         )
           return false;
-        if (removed.replacedSequence != null) {
-          if (!cut || removed.replacedTrimEndMs == null) return false;
-          // Restore only the affected trim. Text recognition and edits to the earlier take
-          // may have finished after Undo and are independent of this correction.
-          const result = tx
-            .update(voiceoverTakes)
-            .set({ trimEndMs: cut.trimEndMs })
-            .where(
-              and(
-                eq(voiceoverTakes.draftId, draftId),
-                eq(voiceoverTakes.id, cut.id),
-                eq(voiceoverTakes.sequence, removed.replacedSequence),
-                eq(voiceoverTakes.filename, cut.filename),
-                eq(voiceoverTakes.startMs, cut.startMs),
-                eq(voiceoverTakes.playbackRate, cut.playbackRate),
-                eq(voiceoverTakes.trimStartMs, cut.trimStartMs),
-                eq(voiceoverTakes.trimEndMs, removed.replacedTrimEndMs),
-              ),
-            )
-            .run();
-          if (!result.changes) return false;
-        }
+        const byId = new Map(current.map((row) => [row.id, row]));
+        if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return false;
+        for (const change of changes) writeCorrection(tx, change.before);
         tx.insert(voiceoverTakes).values(removed).run();
         tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
         return true;
@@ -295,46 +347,47 @@ function retainVoiceoverRedo(
   };
 }
 
-/** Remove one whole take, newest addition first. The editor can retain it for session Redo. */
+/** Remove the selected visible take, or the newest recording when no target was supplied. */
 export function undoVoiceoverTake(
   draftId: string,
   retainForRedo: true,
+  takeId?: string,
 ): Promise<VoiceoverRedo | null>;
 export function undoVoiceoverTake(draftId: string): Promise<UndoneTake | null>;
 export async function undoVoiceoverTake(
   draftId: string,
   retainForRedo = false,
+  takeId?: string,
 ): Promise<UndoneTake | VoiceoverRedo | null> {
   await beginDraftMutation(draftId);
   const result = db.transaction((tx) => {
     const removed = tx
       .select()
       .from(voiceoverTakes)
-      .where(eq(voiceoverTakes.draftId, draftId))
+      .where(
+        and(
+          eq(voiceoverTakes.draftId, draftId),
+          takeId !== undefined ? and(eq(voiceoverTakes.id, takeId), activeTake()) : undefined,
+        ),
+      )
       .orderBy(desc(voiceoverTakes.sequence))
       .limit(1)
       .get();
     if (!removed) return null;
-    let cut: CorrectionWindow | undefined;
-    if (removed.replacedSequence != null && removed.replacedTrimEndMs != null) {
-      const target = and(
-        eq(voiceoverTakes.draftId, draftId),
-        eq(voiceoverTakes.sequence, removed.replacedSequence),
-      );
-      if (retainForRedo) cut = tx.select(correctionWindow).from(voiceoverTakes).where(target).get();
-      tx.update(voiceoverTakes).set({ trimEndMs: removed.replacedTrimEndMs }).where(target).run();
-    }
+    const remaining = draftCorrections(tx, draftId).filter((row) => row.id !== removed.id);
+    const changes = withoutTake(removed, remaining);
+    for (const change of changes) writeCorrection(tx, change.after);
     tx.delete(voiceoverTakes).where(eq(voiceoverTakes.id, removed.id)).run();
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
     if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
     return {
       undo: { removed, playheadMs: voiceoverUndoPosition(removed) },
-      predecessor: retainForRedo ? newestTakeId(tx, draftId) : undefined,
-      cut,
+      remainingIds: remaining.map((row) => row.id),
+      changes,
     };
   });
   if (!result) return null;
-  if (retainForRedo) return retainVoiceoverRedo(result.undo, result.predecessor, result.cut);
+  if (retainForRedo) return retainVoiceoverRedo(result.undo, result.remainingIds, result.changes);
   await dropHistoryFiles([result.undo.removed.filename]);
   return result.undo;
 }

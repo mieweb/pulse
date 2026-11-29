@@ -19,9 +19,14 @@ import { claimAudioSession } from '@/utils/audio-session';
 import { deleteQuietly } from '@/utils/file-store';
 import { userMessage } from '@/utils/user-message';
 
-import { fitNarration } from '@/core/media/voiceover-timing';
+import { fitNarration, takeDuration } from '@/core/media/voiceover-timing';
 import { trackDraftWrite } from './draft-writes';
-import { correctionTarget, recordingBeat, type BeatLayout } from './voiceover-timing';
+import {
+  correctionTarget,
+  recordingBeat,
+  takeAtPlayhead,
+  type BeatLayout,
+} from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
 import { VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
 
@@ -70,7 +75,9 @@ export function useVoiceover(
       takes.some((t) => t.id === feedback.takeId && t.playbackRate === feedback.rate))
       ? feedback.message
       : null;
-  const [selectedTakeId, setSelectedTakeId] = useState<string>();
+  // Keeping the anchor lets a newly uncovered take become selected as its live row arrives.
+  const [selection, setSelection] = useState<{ at: number; takeId?: string }>();
+  const selectedTakeId = selection && (selection.takeId ?? takeAtPlayhead(takes, selection.at)?.id);
   const future = useRef<VoiceoverRedo[]>([]);
   const [hasRedo, setHasRedo] = useState(false);
   const recording = useRef<{
@@ -78,8 +85,10 @@ export function useVoiceover(
     replaceSnapshot?: NewVoiceoverTake['replaceSnapshot'];
     beatEnd?: number;
     allowOverrun?: boolean;
+    savedTakeId?: string;
   }>({});
   const undoing = useRef(false);
+  const wasPlaying = useRef(false);
   const session = useRef<VoiceoverSession | null>(null);
 
   // Narration history belongs to the draft editor. Closing its microphone panel keeps Redo.
@@ -143,6 +152,7 @@ export function useVoiceover(
             ...(rate > 1 ? { playbackRate: rate } : {}),
           }),
         );
+        target.savedTakeId = saved.id;
         if (future.current === receipts) {
           // A failed recording or save leaves the forward branch available.
           discardRedo(receipts);
@@ -159,10 +169,9 @@ export function useVoiceover(
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
           setFeedback(fit ? { message: fit.message, takeId: saved.id, rate } : null);
-          setSelectedTakeId(undefined);
-          ctl.endTrim(
-            Math.min(ctl.totalMs, take.startMs + (trimEndMs - take.sourceStartMs) / rate),
-          );
+          const end = Math.min(ctl.totalMs, saved.startMs + takeDuration(saved));
+          setSelection({ at: end, takeId: saved.id });
+          ctl.endTrim(end);
           await ctl.waitUntilSettled();
         }
       },
@@ -189,7 +198,7 @@ export function useVoiceover(
       sub.remove();
       current.dispose();
       setVoiceoverQueuePaused(false);
-      setSelectedTakeId(undefined);
+      setSelection(undefined);
       if (session.current === current) session.current = null;
     };
   }, [draftId, ctl, enabled, focused]);
@@ -200,6 +209,13 @@ export function useVoiceover(
     const mic = session.current;
     if (!mic || undoing.current) return;
     if (mic.phase !== 'ready' && !(direction === 'undo' && mic.phase === 'saving')) return;
+    // A queued Undo belongs to the take being saved, even if a different take is under Stop.
+    const saving = mic.phase === 'saving' ? recording.current : undefined;
+    const at = ctl.getPlayheadMs();
+    // The restored row can reach the live query a render later than this explicit selection.
+    const explicitId = selection?.at === at ? selection.takeId : undefined;
+    const undoTarget =
+      direction === 'undo' && !saving ? (explicitId ?? takeAtPlayhead(takes, at)?.id) : undefined;
     const receipts = future.current;
     // Own this one until the write settles, even if the editor closes meanwhile.
     const receipt = direction === 'redo' ? receipts.pop() : undefined;
@@ -226,24 +242,27 @@ export function useVoiceover(
             setError('The narration changed. This take can’t be redone.');
           return;
         }
-        position = restored.startMs;
+        position = Math.min(ctl.totalMs, restored.startMs + takeDuration(restored));
         selected = restored.id;
       } else {
         // An Undo immediately after Stop waits for that take's durable write.
         await mic.release();
         if (session.current !== mic || mic.phase !== 'ready') return;
-        const undone = await trackDraftWrite(draftId, undoVoiceoverTake(draftId, true));
+        const undone = await trackDraftWrite(
+          draftId,
+          undoVoiceoverTake(draftId, true, saving?.savedTakeId ?? undoTarget),
+        );
         if (!undone) return;
         if (future.current !== receipts) {
           discardRedo([undone]);
           return;
         }
         receipts.push(undone);
-        position = undone.playheadMs;
+        position = Math.min(ctl.totalMs, undone.playheadMs);
       }
       if (session.current === mic) {
-        setSelectedTakeId(selected);
-        ctl.seekTo(position);
+        setSelection({ at: position, takeId: selected });
+        ctl.seekTo(position, { allowEnd: true });
         const settled = await ctl.waitUntilSettled();
         console.info(`[voiceover] ${direction} position`, {
           targetMs: position,
@@ -269,11 +288,12 @@ export function useVoiceover(
     setFitEnabled,
     notice,
     selectedTakeId,
-    clearSelection: () => setSelectedTakeId(undefined),
+    clearSelection: () => setSelection(undefined),
+    selectAt: (at: number) => setSelection({ at }),
     selectCorrection: (takeId: string, at: number) => {
-      setSelectedTakeId(takeId);
+      setSelection({ at, takeId });
       ctl.pause();
-      ctl.seekTo(at);
+      ctl.seekTo(at, { allowEnd: true });
     },
     phase,
     error,
@@ -314,6 +334,19 @@ export function useVoiceover(
     release: () => void release(),
     onTime: (ms: number, playing: boolean) => {
       ctl.onTime(ms, playing);
+      if (enabled && !busy && !undoing.current && !ctl.dragging) {
+        if (playing) {
+          const takeId = correctionTarget(takes, ms)?.id;
+          // The native playhead reports continuously; update the highlight only at a take change.
+          setSelection((previous) => {
+            if (!takeId) return undefined;
+            return previous?.takeId === takeId ? previous : { at: ms, takeId };
+          });
+        } else if (wasPlaying.current && !ctl.inflight && ctl.afterBuild == null) {
+          setSelection({ at: ctl.getPlayheadMs() });
+        }
+      }
+      wasPlaying.current = playing;
       if (!playing && ms >= ctl.totalMs - 50) void session.current?.release();
     },
     onStatus: (status: PreviewStatus) => {

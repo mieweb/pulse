@@ -697,6 +697,104 @@ describe('Voiceover take Redo', () => {
     },
   );
 
+  it('undoes a chosen older recording and preserves the newer one through Redo', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 1000);
+    const second = await take(draft, 5000);
+    const receipt = (await undoVoiceoverTake(draft, true, first.id))!;
+    expect(receipt.removed).toEqual(first);
+    expect((await getVoiceover(draft)).takes).toEqual([second]);
+    expect(await undoVoiceoverTake(draft, true, first.id)).toBeNull();
+    const otherDraft = await draftWithVideo();
+    expect(await undoVoiceoverTake(otherDraft, true, second.id)).toBeNull();
+    expect(await receipt.redo()).toEqual(first);
+    expect((await getVoiceover(draft)).takes).toEqual([first, second]);
+  });
+
+  it('keeps later corrections audible and replays their exact links when removing a middle take', async () => {
+    const draft = await draftWithVideo();
+    const base = await take(draft, 100);
+    await setVoiceoverPlaybackRate(draft, base.id, 1.25);
+    const correct = (replaceTakeId: string, recordStartMs: number) =>
+      addVoiceoverTake({
+        draftId: draft,
+        replaceTakeId,
+        cacheUri: cache(),
+        startMs: recordStartMs + 0.25,
+        recordStartMs,
+        durationMs: 1200,
+      });
+    const middle = await correct(base.id, 200);
+    const child = await correct(middle.id, 520);
+    const sibling = await correct(base.id, 180);
+    const original = (await getVoiceover(draft)).takes;
+    const undoMiddle = (await undoVoiceoverTake(draft, true, middle.id))!;
+    // Child now cuts the restored base at its 520ms press, then the later sibling cuts at 180ms.
+    // Both new ends use the base's source trim and 1.25x speed.
+    expect((await getVoiceover(draft)).takes).toEqual([
+      original[0],
+      { ...child, replacedSequence: base.sequence, replacedTrimEndMs: 900 },
+      { ...sibling, replacedTrimEndMs: 625 },
+    ]);
+    const undoSibling = (await undoVoiceoverTake(draft, true, sibling.id))!;
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(625);
+    const undoChild = (await undoVoiceoverTake(draft, true, child.id))!;
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(900);
+    await undoChild.redo();
+    await undoSibling.redo();
+    expect(await undoMiddle.redo()).toEqual(original[1]);
+    expect((await getVoiceover(draft)).takes).toEqual(original);
+
+    const undoChildAfterRedo = (await undoVoiceoverTake(draft, true, child.id))!;
+    expect((await getVoiceoverTake(middle.id))?.trimEndMs).toBe(1200);
+    expect((await getVoiceoverTake(base.id))?.trimEndMs).toBe(200);
+    await undoChildAfterRedo.discard();
+  });
+
+  it('detaches child corrections outside the restored source and when removing a root take', async () => {
+    const draft = await draftWithVideo();
+    const root = await take(draft, 100);
+    const middle = await addVoiceoverTake({
+      draftId: draft,
+      replaceTakeId: root.id,
+      cacheUri: cache(),
+      startMs: 200,
+      recordStartMs: 200,
+      durationMs: 3000,
+    });
+    const child = await addVoiceoverTake({
+      draftId: draft,
+      replaceTakeId: middle.id,
+      cacheUri: cache(),
+      startMs: 1200,
+      recordStartMs: 1200,
+      durationMs: 900,
+    });
+    const original = (await getVoiceover(draft)).takes;
+    const undoMiddle = (await undoVoiceoverTake(draft, true, middle.id))!;
+    expect((await getVoiceover(draft)).takes).toEqual([
+      root,
+      { ...child, replacedSequence: null, replacedTrimEndMs: null },
+    ]);
+    expect(() =>
+      checkProject(
+        buildProject(expoDb, {
+          draftIds: [draft],
+          now: 1,
+          byteLength: (rel) => (exists(rel) ? readFileSync(join(env.docDir, rel)).length : null),
+        }),
+      ),
+    ).not.toThrow();
+    await undoMiddle.redo();
+    const undoRoot = (await undoVoiceoverTake(draft, true, root.id))!;
+    expect((await getVoiceover(draft)).takes).toEqual([
+      { ...original[1], replacedSequence: null, replacedTrimEndMs: null },
+      child,
+    ]);
+    expect(await undoRoot.redo()).toEqual(original[0]);
+    expect((await getVoiceover(draft)).takes).toEqual(original);
+  });
+
   it('drops a stale branch when another recording reuses the original sequence', async () => {
     const draft = await draftWithVideo();
     const original = await take(draft, 1000);

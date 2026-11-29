@@ -21,3 +21,15 @@ The iPhone SE (3rd generation) simulator ran build 3454 on iOS 26.0 at default a
 | Before Redo was added                        | Redo beside Undo                                            | Restored take selected                                                      | Maximum text size                                                            |
 | -------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | ![Earlier panel after Undo](redo-before.png) | ![Undo and Redo after removing take 3](redo-after-undo.png) | ![The playhead at the start of the outlined take 2](redo-selected-take.png) | ![Adjacent Undo and Redo controls at maximum text size](redo-large-text.png) |
+
+## Undo at the playhead and Redo to the end
+
+Build 3455 was tested with three saved takes on an iPhone SE (3rd generation) simulator running iOS 26.0. Take 2 corrected the end of take 1. During playback we paused inside take 2 and pressed **Undo**. Build 3454 had removed take 3 in this scenario. Build 3455 removed take 2, preserved take 3, restored the original length of take 1 and selected it at the correction’s 2.8-second recording position. Opening **Transcript** showed the words from take 1.
+
+**Redo** restored take 2, shortened take 1 back to its corrected length, and selected take 2 at **4.6 seconds**. Its two-second source window plays for 1.6 seconds at 1.25× from a 3.0-second start. The timeline marked take 2 as selected for accessibility and **Transcript** displayed its saved word, “Correction.”
+
+At maximum Dynamic Type, take 3 started exactly where take 2 ended. Redo selected take 2 at that shared boundary, and the next Undo removed take 2. After moving to an empty part of the timeline at 7.4 seconds, Undo removed the newest remaining take. Both buttons stayed together on the lower tool row. [Simulator measurements](playhead-simulator-report.json)
+
+| Build 3454 after Redo                                                                                  | Build 3455 after Undo                                                                                                 | Build 3455 after Redo                                                                                                       |
+| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| ![The previous build restored the latest take and parked at its 7.0-second start](playhead-before.png) | ![Original take outlined at the 2.8-second recording position after undoing the correction](playhead-undo-target.png) | ![Restored take 2 outlined with the playhead at its 4.6-second end and take 3 still on the timeline](playhead-redo-end.png) |

@@ -1,7 +1,7 @@
 import { expect, it } from '@jest/globals';
 import { fitNarration } from '@/core/media/voiceover-timing';
 import type { VoiceoverTake } from '@/db/schema';
-import { correctionTarget, recordingBeat } from './voiceover-timing';
+import { correctionTarget, recordingBeat, takeAtPlayhead } from './voiceover-timing';
 
 it.each([
   [11000, 10000, 1.1],
@@ -38,4 +38,20 @@ it('uses the starting beat and half-open take boundaries including fitted overla
   expect(correctionTarget([first, top], 7999, 'under')?.id).toBe('under');
   expect(correctionTarget([first, top], 8000, 'under')?.id).toBe('top');
   expect(correctionTarget([first, top], 10000)).toBeUndefined();
+});
+
+it('selects the next take at an unselected join and the last sole endpoint', () => {
+  const first = {
+    id: 'first',
+    startMs: 0,
+    trimStartMs: 200,
+    trimEndMs: 1450,
+    playbackRate: 1.25,
+  } as VoiceoverTake;
+  const next = { ...first, id: 'next', startMs: 1000 };
+  expect(takeAtPlayhead([first, next], 1000)?.id).toBe('next');
+  expect(takeAtPlayhead([first, next], 2000)?.id).toBe('next');
+  expect(takeAtPlayhead([first, next], 2000.01)).toBeUndefined();
+  expect(correctionTarget([first, next], 1000, 'first')?.id).toBe('next');
+  expect(correctionTarget([first, next], 2000, 'next')).toBeUndefined();
 });

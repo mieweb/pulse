@@ -107,7 +107,7 @@ export function VoiceoverControls({
   const historyActions = [
     {
       label: 'Undo',
-      accessibilityLabel: 'Undo last voiceover take',
+      accessibilityLabel: 'Undo voiceover take',
       icon: 'arrow.uturn.backward' as const,
       id: 'voiceover.undo',
       run: voiceover.undo,

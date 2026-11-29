@@ -16,18 +16,22 @@ Alternatively, tap **Start**, then **Stop** to save the take. This standard
 button activation is also available to screen readers and Switch Control, without a sustained
 touch. Both controls use the same recording and save workflow.
 
-**Undo take** removes the most recently added entire take, leaving the video unchanged. Repeated
-Undo removes earlier takes in reverse recording order. The playhead returns to the position
-where Record was pressed for the removed take, so recording again starts from the same place.
-Takes saved before this position was tracked fall back to their saved audio start. Undo accepts a
-tap while the released take is saving and applies after that commit.
+**Undo take** removes the take at the playhead. To undo an earlier recording, tap its
+timeline bar or scrub into it first. In a gap, Undo removes the most recently added take.
+The playhead returns to where you pressed Record for the removed take. If that position
+falls on another take, the timeline selects it. Older recordings that did not save the
+button-press position use their audio start. You can tap Undo as you release a recording,
+while Pulse is still saving it.
 
-After Undo, **Redo** appears beside it in the lower Voiceover panel. Tap Redo to restore the
-take with its audio, timing, speed and transcript. The playhead moves to the restored audio’s
-start, the timeline outlines the take, and **Transcript** opens on that take. For a retake,
-Redo also reapplies the cut to the previous recording. Repeated Redo restores takes in the
-reverse order you undid them. Redo stays available when you close and reopen the Voiceover
-panel in the same editor. Saving a new recording or leaving the draft editor clears it.
+After Undo, **Redo** appears beside it in the lower Voiceover panel. Redo restores the same
+audio, timing, speed and transcript, including any cut the recording made to an earlier take.
+The playhead moves to the end of the restored audio on the timeline, accounting for trims
+and **Fit to beat**. The restored take stays selected even if the next take starts there.
+**Transcript** opens its words, and pressing Undo again removes that same take.
+
+Repeated Redo restores recordings in the reverse order you undid them. Closing and reopening
+the Voiceover panel keeps Redo available. Saving a new recording or leaving the draft editor
+clears it.
 
 To correct a mistake, scrub into the take and record again. Recording at 0:50 in a one-minute
 take keeps the first fifty seconds and replaces its ending. **Undo take** removes the new
@@ -75,7 +79,8 @@ playhead at Record separately from the sample-aligned audio start; failed-save R
 duplication and transfer retain it. Older takes keep a null value and Undo uses their audio start.
 
 The file is copied into `drafts/<draftId>/voiceovers/` before its row commits. A failed commit
-keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the newest take and restores any replaced tail in one transaction. The original
+keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the chosen recording and updates the affected
+correction trims in one transaction. The original
 file stays available even when a whole take is replaced. Full-draft duplication, `.pulse` transfer,
 backup and recovery include narration and mute settings. Copying selected video clips, including
 the Summary workflow, does not copy this separate draft-level narration.

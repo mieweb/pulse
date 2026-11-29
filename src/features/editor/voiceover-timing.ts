@@ -25,3 +25,15 @@ export function correctionTarget(
   for (let i = takes.length - 1; i >= 0; i--) if (contains(takes[i])) return takes[i];
   return undefined;
 }
+
+/** Scrubbing to a shared join selects the take starting there. A lone trailing edge still
+ * selects its take for Undo; recording keeps correctionTarget’s half-open semantics. */
+export function takeAtPlayhead(takes: readonly VoiceoverTake[], at: number) {
+  const active = correctionTarget(takes, at);
+  if (active) return active;
+  for (let i = takes.length - 1; i >= 0; i--) {
+    const take = takes[i];
+    if (take.startMs + takeDuration(take) === at) return take;
+  }
+  return undefined;
+}
