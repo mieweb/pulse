@@ -85,3 +85,27 @@ With Voiceover idle, we tapped Beat 1 at 1.5 seconds. Both builds showed frame 4
 At maximum Dynamic Type, tapping the picture during playback paused on the tapped frame and opened clip editing. A caption-lane tap selected the word, a narration-lane tap opened Voiceover, a ruler tap left Voiceover open, and dragging the strip moved the playhead without leaving Voiceover. The existing total-duration readout clipped at this size on the SE.
 
 The check used coordinates for individual frames on the canvas and native accessibility labels for the resulting controls. Physical thumb reach and spoken VoiceOver were not measured. [Editor interaction follow-up](../../../docs/one-handed-navigation.md)
+
+## Snap the playhead to a cut or narration edge
+
+The iPhone SE simulator replayed three filmstrip drags from the beginning of the same draft. Build 3458 stopped just before each edge. Build 3459 produced the same result with **Snap** off. With **Snap** on, those gestures landed on the transition or narration boundary.
+
+| Edge              | Build 3458 and Snap off in 3459 | Snap on in 3459        |
+| ----------------- | ------------------------------- | ---------------------- |
+| Cut between beats | 3.8 s, Beat 1 frame 115         | 4.0 s, Beat 2 frame 0  |
+| Start of Take 1   | 4.8 s, Beat 2 frame 25          | 5.0 s, Beat 2 frame 30 |
+| End of Take 1     | 6.4 s, Beat 2 frame 73          | 6.6 s, Beat 2 frame 78 |
+
+| Build 3458                                                         | Build 3459 with Snap off                                                            | Build 3459 with Snap on                                                                      |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| ![Beat 1 frame 115 at 3.8 seconds before the cut](snap-before.png) | ![The same frame at 3.8 seconds with the Snap switch off beside Play](snap-off.png) | ![Beat 2 frame 0 at the cut, with Snap checked and the playhead at 4.0 seconds](snap-on.png) |
+
+The fixture has two 30 fps clips. In the preview, each frame shows its source number. Holding the finger near the end of the take showed frame 78. Continuing the same drag past the take moved the playhead to 7.6 s. [Take end at 6.6 seconds](snap-take-end.png)
+
+The accessibility tree identified **Snap to transitions** as a switch and reported its checked state. It started on. Toggling it kept the current playhead position, and both settings survived quitting and reopening the app. The Timeline and Clips views shared the setting, and switching to a second draft kept Snap off. In Clips, the same 78-point drag stopped at 3.9 s (Beat 1 frame 119) with Snap off and at 4.0 s (Beat 2 frame 0) with it on.
+
+At maximum Dynamic Type, pinching widened the take from 43 to 70 points without moving the playhead. At that scale, the same 186-point drag reached 3.8 s with Snap off and 4.0 s with Snap on. We verified the zoomed result using the transport and the take bar’s position. The simulator preview was black in this run.
+
+In idle Voiceover at maximum text, Snap was above the lower half of the 667-point screen (y 239–303). Tapping **Done** at the bottom returned to the editor, where Snap’s center was at y 347. [Reach measurements and fallback](../../../docs/one-handed-navigation.md)
+
+The captures use iOS 26.0. Physical thumb reach and spoken VoiceOver were not measured. [Simulator measurements](snap-simulator-report.json)

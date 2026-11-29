@@ -13,6 +13,11 @@ In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceo
 The editor pauses on the tapped picture and shows that clip’s tools. This also works after
 **Retake from word**. To move along the timeline while staying in Voiceover, drag the strip.
 
+**Snap** beside Play places the playhead on a nearby video cut or the start or end of a
+narration take as you drag. Drag farther to leave that edge. A take split by a picture edit
+has an edge at each surviving piece. Tap **Snap** to scrub freely. Snapping starts on in both
+**Timeline** and **Clips**, and Pulse remembers your choice the next time you open the editor.
+
 After the microphone is ready, hold **Hold to record** to narrate while the picture plays.
 Release to pause the picture and save one take. The playhead stays at that take's end. Repeat
 for several short takes, or hold for a continuous narration spanning clip boundaries.

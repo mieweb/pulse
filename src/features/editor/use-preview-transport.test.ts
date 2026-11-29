@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { PreviewStatus, PulsePreviewRef } from '@mieweb/pulse-editor';
 
+type ScrollSample = {
+  contentOffset: { x: number };
+  targetContentOffset?: { x: number };
+  velocity?: { x: number };
+};
+type ScrollHandlers = Record<
+  'onBeginDrag' | 'onScroll' | 'onEndDrag' | 'onMomentumEnd',
+  (sample: ScrollSample, context: { coasting?: boolean }) => void
+>;
+const mockScrollHandlers = jest.fn<(handlers: ScrollHandlers) => void>();
+
 // Exercise the hook's real controller with controlled native completions. React rendering,
 // worklet frames and the audio/device lifecycle aren't needed to reproduce seek ordering.
 jest.mock('react', () => ({
@@ -18,6 +29,7 @@ jest.mock('react-native-reanimated', () => ({
     };
   },
   useFrameCallback: () => {},
+  useAnimatedScrollHandler: (handlers: ScrollHandlers) => mockScrollHandlers(handlers),
 }));
 jest.mock('react-native', () => ({ AppState: {} }));
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: () => {} }));
@@ -25,6 +37,8 @@ jest.mock('expo-audio', () => ({ setAudioModeAsync: async () => {} }));
 jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
 
 /* eslint-disable import/first -- controller imports follow native stand-ins */
+import { snapPlayhead } from './timeline-geometry';
+import { usePlayheadScroll } from './use-playhead-scroll';
 import { usePreviewTransport } from './use-preview-transport';
 /* eslint-enable import/first */
 
@@ -105,6 +119,60 @@ it('snapshots the visible playhead between native playback reports', () => {
   expect(ctl.getPlayheadMs()).toBe(4072.375);
   ctl.onTime(4075, false);
   expect(ctl.getPlayheadMs()).toBe(4075);
+});
+
+describe('playhead drag and native seek', () => {
+  function useTestDrag(targets: number[]) {
+    const native = preview();
+    const { ctl, values } = usePreviewTransport();
+    ctl.setTotal(3000);
+    ctl.onReady(native.ref);
+    usePlayheadScroll(
+      ctl.beginDrag,
+      (x) => {
+        if (ctl.dragging) values.timeMs.set(snapPlayhead(x / 0.1, 0.1, targets));
+      },
+      () => ctl.endScrub(values.timeMs.get()),
+    );
+    const handlers = mockScrollHandlers.mock.lastCall![0];
+    const context = {};
+    handlers.onBeginDrag({ contentOffset: { x: 0 } }, context);
+    return { native, values, handlers, context };
+  }
+
+  it.each([
+    { targets: [1000.5], expected: 1000.5 },
+    { targets: [], expected: 1040 },
+  ])(
+    'seeks exactly to $expected on direct release, including a newer offset than the last scroll',
+    async ({ targets, expected }) => {
+      const { native, values, handlers, context } = useTestDrag(targets);
+      handlers.onScroll({ contentOffset: { x: 88 } }, context);
+      expect(values.timeMs.get()).toBe(880);
+      handlers.onEndDrag({ contentOffset: { x: 104 }, targetContentOffset: { x: 104 } }, context);
+      expect(native.seek.mock.calls).toEqual([[expected]]);
+      await drain();
+      expect(values.timeMs.get()).toBe(expected);
+    },
+  );
+
+  it.each([{ velocity: { x: 1 } }, { velocity: { x: 0.5 }, targetContentOffset: { x: 201 } }])(
+    'lets a fling travel through an edge, then seeks to its final snapped offset once',
+    async (release) => {
+      const { native, values, handlers, context } = useTestDrag([1000, 2000]);
+      handlers.onEndDrag({ contentOffset: { x: 104 }, ...release }, context);
+      expect(values.timeMs.get()).toBe(1000);
+      expect(native.seek).not.toHaveBeenCalled();
+      handlers.onScroll({ contentOffset: { x: 180 } }, context);
+      expect(values.timeMs.get()).toBe(1800);
+      const end = { contentOffset: { x: 202 } };
+      handlers.onMomentumEnd(end, context);
+      handlers.onMomentumEnd(end, context);
+      expect(native.seek.mock.calls).toEqual([[2000]]);
+      await drain();
+      expect(values.timeMs.get()).toBe(2000);
+    },
+  );
 });
 
 describe('preview initial placement', () => {

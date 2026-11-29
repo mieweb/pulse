@@ -5,7 +5,6 @@ import Animated, {
   scrollTo,
   useAnimatedReaction,
   useAnimatedRef,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useDerivedValue,
   useFrameCallback,
@@ -40,6 +39,7 @@ import {
   DP_PER_MS,
   MAX_DP_PER_MS,
   minDpPerMs,
+  snapPlayhead,
   snapToFrame,
   trimPreviewTarget,
   trimSourceBounds,
@@ -47,6 +47,7 @@ import {
   type ZoomRequest,
 } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
+import { usePlayheadScroll } from './use-playhead-scroll';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
@@ -137,6 +138,7 @@ type Props = {
   covers: ReadonlyMap<string, string | null>;
   peaks: ReadonlyMap<string, Peaks | null>;
   layout: TimelineLayout;
+  snapTargets: readonly number[];
   selected: number;
   trim: TrimInfo | null;
   values: PlayheadValues;
@@ -183,7 +185,7 @@ type Props = {
  */
 export function TimelineStrip(props: Props) {
   const { clips, covers, peaks, layout, selected, trim, values, captions, captionSelected } = props;
-  const { captionWord, captionDrag } = props;
+  const { captionWord, captionDrag, snapTargets } = props;
   const { timeMs, totalMs, mode, trimTarget } = values;
 
   // The strip spans the screen: start centred before the first layout (no frame off-centre).
@@ -473,23 +475,16 @@ export function TimelineStrip(props: Props) {
     mode.set(Mode.scrub);
     scheduleOnRN(dragStart);
   };
-  const onScroll = useAnimatedScrollHandler({
-    onBeginDrag: () => begin(),
-    onScroll: (e) => {
-      offsetNow.set(e.contentOffset.x);
-      if (!user.get() || pinching.get() || moving.get()) return;
-      timeMs.set(clamp(e.contentOffset.x / zoomNow.get(), 0, totalMs.get()));
-    },
-    onEndDrag: (e) => {
-      // No fling: done now; otherwise the momentum's end finishes it. (A drag that wasn't a scrub,
-      // a pinch's fingers, is put back under the playhead by the loop above, momentum and all.)
-      if (moving.get() || !user.get()) return;
-      if (Math.abs(e.velocity?.x ?? 0) < 0.01) finish();
-    },
-    onMomentumEnd: () => {
-      if (!moving.get()) finish();
-    },
-  });
+  const move = (x: number) => {
+    'worklet';
+    offsetNow.set(x);
+    if (!user.get() || moving.get() || pinchy()) return;
+    const scale = zoomNow.get();
+    const total = totalMs.get();
+    const raw = clamp(x / scale, 0, total);
+    timeMs.set(Math.min(total, snapPlayhead(raw, scale, snapTargets)));
+  };
+  const onScroll = usePlayheadScroll(begin, move, finish);
 
   const [gestures] = useState(() => {
     // The scroll view, as a gesture the others can run alongside.
@@ -535,6 +530,7 @@ export function TimelineStrip(props: Props) {
         .onStart(() => {
           const info = trimInfo.get();
           if (!info) return;
+          finish(); // A grip can be picked up over a still-coasting strip.
           side.set(s);
           delta.set(0);
           atLimit.set(false);
@@ -600,6 +596,7 @@ export function TimelineStrip(props: Props) {
         .onStart(() => {
           const info = capInfo.get();
           if (!info) return;
+          finish();
           capHeld.set(side);
           capSide.set(side);
           capSnapped.set(false);

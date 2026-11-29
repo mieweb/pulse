@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -59,6 +60,7 @@ import {
   flippedEdit,
   formatTime,
   rotated,
+  playheadSnapTargets,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
 import { captionYQuery, setCaptionY } from '@/db/captions';
@@ -71,7 +73,13 @@ import {
 } from '@/db/drafts';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
-import { getEditorView, setEditorView, type EditorView } from '@/db/settings';
+import {
+  getEditorView,
+  getPlayheadSnap,
+  setEditorView,
+  setPlayheadSnap,
+  type EditorView,
+} from '@/db/settings';
 import { useEditorDraft, type EditorClip } from '@/features/editor/use-editor-draft';
 import { useEditorAdditions } from '@/features/editor/use-editor-additions';
 import { useEditorHistory } from '@/features/editor/use-editor-history';
@@ -246,6 +254,21 @@ export function EditorScreen({
   // Clips (thumbnails, for picking and reordering) or Timeline (lengths, scrub, trim): the one
   // last switched to, remembered across sessions (Clips the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
+  const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
+  const { width, fontScale } = useWindowDimensions();
+  const wrapTransport = width < 350 || width / fontScale < 300;
+  const toggleSnap = () => {
+    const enabled = !snapEnabled;
+    haptics.tap();
+    setSnapEnabled(enabled);
+    void setPlayheadSnap(enabled).catch(() => {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t remember the Snap setting',
+        message: 'Your choice still applies in this editor.',
+      });
+    });
+  };
   const [tools, setTools] = useState<'clip' | 'speed'>('clip');
   const splitting = useRef(false);
   const [splitBusy, setSplitBusy] = useState(false);
@@ -331,6 +354,10 @@ export function EditorScreen({
     layout,
     draft.segments,
     measuredPicture,
+  );
+  const snapTargets = useMemo(
+    () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
+    [layout, snapEnabled, voiceover.takes],
   );
   const previewOptions = useMemo(
     () => (options ? { ...options, ...voiceover.mix } : null),
@@ -1269,8 +1296,11 @@ export function EditorScreen({
         </Pressable>
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
-        <Pressable style={styles.transport} onPress={deselect} accessible={false}>
-          <View style={styles.times} pointerEvents="none">
+        <Pressable
+          style={[styles.transport, wrapTransport && styles.wrappedTransport]}
+          onPress={deselect}
+          accessible={false}>
+          <View style={[styles.times, wrapTransport && styles.wrappedTimes]} pointerEvents="none">
             <AnimatedTextInput
               editable={false}
               underlineColorAndroid="transparent"
@@ -1293,7 +1323,32 @@ export function EditorScreen({
             style={styles.play}>
             <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
           </Pressable>
-          <View style={styles.switchSlot}>
+          <Pressable
+            testID="editor.snap"
+            accessibilityRole="switch"
+            accessibilityLabel="Snap to transitions"
+            accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
+            accessibilityState={{ checked: snapEnabled }}
+            onPress={toggleSnap}
+            style={styles.snapTarget}>
+            <View
+              style={[
+                styles.snapPill,
+                { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
+              ]}>
+              <Icon
+                name={snapEnabled ? 'checkmark' : 'circle'}
+                size={13}
+                weight="semibold"
+                tintColor={snapEnabled ? theme.background : theme.text}
+              />
+              <Text
+                style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}>
+                Snap
+              </Text>
+            </View>
+          </Pressable>
+          <View style={[styles.switchSlot, wrapTransport && styles.wrappedSwitchSlot]}>
             {!voiceoverMode && (
               <ViewSwitcher
                 view={view}
@@ -1320,6 +1375,7 @@ export function EditorScreen({
               clips={clips}
               covers={covers}
               peaks={peaks}
+              snapTargets={snapTargets}
               layout={layout}
               selected={current}
               trim={trim}
@@ -1354,6 +1410,7 @@ export function EditorScreen({
             />
           ) : (
             <ClipRow
+              snapTargets={snapTargets}
               clips={clips}
               covers={covers}
               layout={layout}
@@ -1642,6 +1699,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  wrappedTransport: { height: 'auto', flexWrap: 'wrap', justifyContent: 'space-evenly' },
+  wrappedTimes: { flex: 0, flexBasis: '100%', justifyContent: 'center' },
+  wrappedSwitchSlot: { flex: 0 },
+  snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  snapPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 16,
+  },
+  snapText: { fontSize: 13, fontWeight: '600' },
   time: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],

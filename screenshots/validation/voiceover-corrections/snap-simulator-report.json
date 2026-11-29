@@ -1,0 +1,202 @@
+{
+  "platform": "iPhone SE (3rd generation), iOS 26.0 simulator, 375 × 667 points",
+  "fixture": "Two frame-numbered 30 fps clips of 4 s and 8 s. The voiceover take covers 5.0–6.6 s. The center playhead is at x=187.5 pt.",
+  "method": "Each standard-size comparison starts at zero and drags the filmstrip left from x=275 pt by the measured distance. The pointer pauses before release to prevent a fling. The transport displays tenths of a second. Independent picture measurements read frame numbers burned into the clips.",
+  "scope": "The system accessibility tree supplies switch label, role and checked state. Physical thumb reach and spoken VoiceOver were not measured.",
+  "baseline": {
+    "build": 3458,
+    "hermesSha256": "7403878c2f695c5de76193b12a87b293a670b305ce42b5dc3b3d635d0d02d86b",
+    "targets": {
+      "beat": {
+        "targetMs": 4000,
+        "dragLeftPt": 119,
+        "geometry": {
+          "takeLeftPt": 219,
+          "takeWidthPt": 44,
+          "playheadXPt": 187.5,
+          "zoomPtsPerMs": 0.028125,
+          "clockMs": 3800
+        },
+        "displayedPicture": {
+          "beat": 1,
+          "frame": 115
+        }
+      },
+      "start": {
+        "targetMs": 5000,
+        "dragLeftPt": 147,
+        "geometry": {
+          "takeLeftPt": 191,
+          "takeWidthPt": 44,
+          "playheadXPt": 187.5,
+          "zoomPtsPerMs": 0.028125,
+          "clockMs": 4800
+        },
+        "displayedPicture": {
+          "beat": 2,
+          "frame": 25
+        }
+      },
+      "end": {
+        "targetMs": 6600,
+        "dragLeftPt": 192,
+        "geometry": {
+          "takeLeftPt": 147,
+          "takeWidthPt": 43,
+          "playheadXPt": 187.5,
+          "zoomPtsPerMs": 0.028125,
+          "clockMs": 6400
+        },
+        "displayedPicture": {
+          "beat": 2,
+          "frame": 73
+        }
+      }
+    }
+  },
+  "candidate": {
+    "build": 3459,
+    "hermesSha256": "fbfcf3d06199135bb5785e8182de45f354c4a34f196a257973f5dd7d0b13df96",
+    "defaultOn": true,
+    "accessibilityRole": "switch",
+    "accessibilityLabel": "Snap to transitions",
+    "noSeekOnSwitch": true,
+    "offRestoredAfterRelaunch": true,
+    "onRestoredAfterRelaunch": true,
+    "clipsAndTimelineShareSetting": true,
+    "targets": {
+      "beat": {
+        "dragLeftPt": 119,
+        "offMs": 3800,
+        "onMs": 4000,
+        "snapOnPicture": {
+          "beat": 2,
+          "frame": 0
+        },
+        "freePicture": {
+          "beat": 1,
+          "frame": 115
+        }
+      },
+      "start": {
+        "dragLeftPt": 147,
+        "offMs": 4800,
+        "onMs": 5000,
+        "snapOnPicture": {
+          "beat": 2,
+          "frame": 30
+        },
+        "freePicture": {
+          "beat": 2,
+          "frame": 25
+        }
+      },
+      "end": {
+        "dragLeftPt": 192,
+        "offMs": 6400,
+        "onMs": 6600,
+        "snapOnPicture": {
+          "beat": 2,
+          "frame": 78
+        },
+        "freePicture": {
+          "beat": 2,
+          "frame": 73
+        }
+      }
+    },
+    "sameGesture": {
+      "heldAtTakeEndPicture": {
+        "beat": 2,
+        "frame": 78
+      },
+      "escapedToMs": 7600
+    },
+    "switchBoundsPt": {
+      "x": 177,
+      "y": 333,
+      "width": 65,
+      "height": 44
+    },
+    "accessibilityValues": {
+      "off": "0",
+      "on": "1"
+    }
+  },
+  "aboutNotes": {
+    "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+    "version": "2.8.0 (3459)",
+    "notesSeen": 4,
+    "allSeenWhileScrolling": true,
+    "notes": [
+      "Build 3459. Open a project with two video clips and a voiceover take. Find Snap beside Play in either Timeline or Clips. Snap starts on.",
+      "Drag the timeline slowly toward the cut between the clips. The playhead snaps to the cut. Keep dragging past the cut to continue.",
+      "Drag near the beginning of a narration take, then near its end. The playhead snaps to each edge so you can line up with the recording.",
+      "Tap Snap to turn it off. Drag near the same edge to position the playhead freely. Close and reopen the editor to see that your setting was remembered."
+    ],
+    "sha256Config": "0706b8c9f0648c505259c73c2e465a60d82578d59cf4f08dd0b5b87b34a5c546",
+    "sha256Hermes": "fbfcf3d06199135bb5785e8182de45f354c4a34f196a257973f5dd7d0b13df96"
+  },
+  "maximumDynamicType": {
+    "textSize": "accessibility-extra-extra-extra-large",
+    "switchBoundsPt": {
+      "x": 93,
+      "y": 315,
+      "width": 141,
+      "height": 64
+    },
+    "idleVoiceoverSwitchBoundsPt": {
+      "x": 139,
+      "y": 239,
+      "width": 141,
+      "height": 64
+    },
+    "idleVoiceoverDoneBoundsPt": {
+      "x": 262,
+      "y": 613,
+      "width": 44,
+      "height": 44
+    },
+    "switchedInIdleVoiceover": true,
+    "takeWidthBeforePinchPt": 43,
+    "takeWidthAfterPinchPt": 70,
+    "pinchKeptPlayheadAtMs": 0,
+    "zoomedDragLeftPt": 186,
+    "zoomedFreeMs": 3800,
+    "zoomedSnapOnMs": 4000,
+    "zoomedFreeTakeBarBoundsPt": {
+      "x": 237,
+      "y": 513,
+      "width": 70,
+      "height": 24
+    },
+    "zoomedSnappedTakeBarBoundsPt": {
+      "x": 232,
+      "y": 513,
+      "width": 71,
+      "height": 24
+    },
+    "preview": "Preview in this maximum-size capture was black. The transport and native bar geometry verified the zoomed gesture. Standard-size runs separately verified source frames."
+  },
+  "clipsDrag": {
+    "view": "Clips",
+    "matchedDragLeftPt": 78,
+    "freeMs": 3900,
+    "snappedMs": 4000,
+    "snappedPicture": {
+      "beat": 2,
+      "frame": 0
+    },
+    "thumbnailBoundsPt": {
+      "x": 189,
+      "y": 397,
+      "width": 57,
+      "height": 84
+    },
+    "offRestoredInDifferentDraft": true,
+    "freePicture": {
+      "beat": 1,
+      "frame": 119
+    }
+  }
+}

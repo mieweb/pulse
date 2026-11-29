@@ -4,7 +4,7 @@ import { Dimensions, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   scrollTo,
   useAnimatedRef,
-  useAnimatedScrollHandler,
+  useAnimatedStyle,
   useFrameCallback,
   useScrollOffset,
   useSharedValue,
@@ -21,8 +21,9 @@ import { haptics } from '@/utils/haptics';
 import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
 import { RULER_HEIGHT, STRIP_HEIGHT } from './timeline-strip';
-import { clamp, type TimelineLayout } from './timeline-geometry';
+import { clamp, clipRowScrubPosition, type TimelineLayout } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
+import { usePlayheadScroll } from './use-playhead-scroll';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 
 const THUMB_WIDTH = 60;
@@ -49,17 +50,6 @@ function offsetOfTime(starts: readonly number[], total: number, t: number): numb
   const end = i + 1 < n ? starts[i + 1] : total;
   const frac = end > starts[i] ? clamp((t - starts[i]) / (end - starts[i]), 0, 1) : 0;
   return (i + frac) * STEP;
-}
-
-/** Timeline time for scroll offset `x` (the inverse). */
-function timeOfOffset(starts: readonly number[], total: number, x: number): number {
-  'worklet';
-  const n = starts.length;
-  if (n === 0) return 0;
-  const slot = clamp(Math.floor(x / STEP), 0, n - 1);
-  const end = slot + 1 < n ? starts[slot + 1] : total;
-  const frac = clamp(x / STEP - slot, 0, 1);
-  return starts[slot] + frac * (end - starts[slot]);
 }
 
 type ThumbProps = {
@@ -116,6 +106,7 @@ type Props = {
   clips: EditorClip[];
   covers: ReadonlyMap<string, string | null>;
   layout: TimelineLayout;
+  snapTargets: readonly number[];
   selected: number;
   values: PlayheadValues;
   /** A tap on clip `id`. */
@@ -137,7 +128,7 @@ type Props = {
  */
 export function ClipRow(props: Props) {
   const theme = useTheme();
-  const { clips, covers, layout, selected, values } = props;
+  const { clips, covers, layout, snapTargets, selected, values } = props;
   const { timeMs, totalMs, mode } = values;
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const offset = useScrollOffset(scrollRef);
@@ -155,19 +146,26 @@ export function ClipRow(props: Props) {
   }));
   const { dragStart, scrubEnd } = handlers;
 
-  const geom = useSharedValue({ starts: layout.starts, total: layout.totalMs });
+  const geom = useSharedValue({ starts: layout.starts, total: layout.totalMs, snapTargets });
   /** A finger (or its fling) is moving the row: time follows the row, not the other way. */
   const user = useSharedValue(false);
   /** A clip is being moved: the row follows neither (sortables scrolls it). */
   const moving = useSharedValue(false);
+  const shiftDp = useSharedValue(0);
 
   useEffect(() => {
-    const g = { starts: layout.starts, total: layout.totalMs };
+    const g = { starts: layout.starts, total: layout.totalMs, snapTargets };
     scheduleOnUI(() => {
       'worklet';
       geom.set(g);
     });
-  }, [layout, geom]);
+  }, [layout, snapTargets, geom]);
+
+  // Move only the drawing while a transition is held. The finger keeps its full native
+  // scroll range, and the frame loop aligns the scroll view to the exact time on release.
+  const thumbnails = useAnimatedStyle(() => ({
+    transform: [{ translateX: user.get() && !moving.get() ? shiftDp.get() : 0 }],
+  }));
 
   // The row sits under the playhead whenever nothing else moves it (a finger or its fling drives
   // the time then; a clip being moved lets sortables scroll it). One loop on the UI thread keeps it
@@ -182,34 +180,30 @@ export function ClipRow(props: Props) {
     scrollTo(scrollRef, x, 0, false);
   });
 
-  const finish = () => {
+  const finish = useCallback(() => {
     'worklet';
     if (!user.get()) return;
     user.set(false);
     mode.set(Mode.idle);
     scheduleOnRN(scrubEnd, timeMs.get());
-  };
+  }, [mode, scrubEnd, timeMs, user]);
   const begin = () => {
     'worklet';
     if (user.get() || moving.get()) return;
+    shiftDp.set(0);
     user.set(true);
     mode.set(Mode.scrub);
     scheduleOnRN(dragStart);
   };
-  const onScroll = useAnimatedScrollHandler({
-    onBeginDrag: () => begin(),
-    onScroll: (e) => {
-      if (!user.get()) return;
-      const g = geom.get();
-      timeMs.set(Math.min(totalMs.get(), timeOfOffset(g.starts, g.total, e.contentOffset.x)));
-    },
-    onEndDrag: (e) => {
-      // No fling: done now; otherwise the momentum's end finishes it.
-      if (Math.abs(e.velocity?.x ?? 0) < 0.01) finish();
-    },
-    onMomentumBegin: () => begin(),
-    onMomentumEnd: () => finish(),
-  });
+  const move = (x: number) => {
+    'worklet';
+    if (!user.get() || moving.get()) return;
+    const g = geom.get();
+    const pos = clipRowScrubPosition(g.starts, g.total, STEP, x, g.snapTargets);
+    shiftDp.set(pos.shiftDp);
+    timeMs.set(Math.min(totalMs.get(), pos.ms));
+  };
+  const onScroll = usePlayheadScroll(begin, move, finish);
 
   // Switched away mid-swipe: end the scrub, so the preview leaves scrubbing.
   useEffect(
@@ -246,10 +240,11 @@ export function ClipRow(props: Props) {
   const onDragStartSortable = useCallback(
     ({ key }: { key: string }) => {
       'worklet';
+      finish();
       moving.set(true);
       scheduleOnRN(startReorder, key);
     },
-    [moving, startReorder],
+    [finish, moving, startReorder],
   );
   const onDropped = useCallback(() => {
     'worklet';
@@ -300,37 +295,43 @@ export function ClipRow(props: Props) {
         showsHorizontalScrollIndicator={false}
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={[styles.content, { paddingHorizontal: width / 2 }]}>
-        <Sortable.Grid
-          rows={1}
-          rowHeight={THUMB_HEIGHT}
-          columnGap={THUMB_GAP}
-          data={clips}
-          keyExtractor={(c) => c.id}
-          scrollableRef={scrollRef}
-          autoScrollDirection="horizontal"
-          // The dragged clip slides into the gap and the clips it passes shift over by one.
-          strategy="insert"
-          // In place at once (opening the editor, switching views, a hold on the timeline): no
-          // entering animation. Deletes still fade out.
-          itemEntering={null}
-          // Positions animate only while a clip is dragged; the row's first layout (and any other
-          // change) puts the thumbnails straight in place.
-          itemsLayoutTransitionMode="reorder"
-          onDragStart={onDragStartSortable}
-          onDragEnd={onDragEndSortable}
-          // Also on the drop: the row must never stay frozen if a drag's end goes unreported.
-          onActiveItemDropped={onDropped}
-          renderItem={({ item, index }) => (
-            <Thumb
-              clip={item}
-              index={index}
-              cover={covers.get(item.id) ?? null}
-              selected={index === selected}
-              onTap={() => latest.current.onSelect(item.id)}
-            />
-          )}
-        />
+        contentContainerStyle={[
+          styles.content,
+          // The row ends after the last thumbnail's full slot, including its trailing gap.
+          { paddingLeft: width / 2, paddingRight: width / 2 + (clips.length ? THUMB_GAP : 0) },
+        ]}>
+        <Animated.View style={thumbnails}>
+          <Sortable.Grid
+            rows={1}
+            rowHeight={THUMB_HEIGHT}
+            columnGap={THUMB_GAP}
+            data={clips}
+            keyExtractor={(c) => c.id}
+            scrollableRef={scrollRef}
+            autoScrollDirection="horizontal"
+            // The dragged clip slides into the gap and the clips it passes shift over by one.
+            strategy="insert"
+            // In place at once (opening the editor, switching views, a hold on the timeline): no
+            // entering animation. Deletes still fade out.
+            itemEntering={null}
+            // Positions animate only while a clip is dragged; the row's first layout (and any other
+            // change) puts the thumbnails straight in place.
+            itemsLayoutTransitionMode="reorder"
+            onDragStart={onDragStartSortable}
+            onDragEnd={onDragEndSortable}
+            // Also on the drop: the row must never stay frozen if a drag's end goes unreported.
+            onActiveItemDropped={onDropped}
+            renderItem={({ item, index }) => (
+              <Thumb
+                clip={item}
+                index={index}
+                cover={covers.get(item.id) ?? null}
+                selected={index === selected}
+                onTap={() => latest.current.onSelect(item.id)}
+              />
+            )}
+          />
+        </Animated.View>
       </Animated.ScrollView>
       <View
         pointerEvents="none"
