@@ -30,12 +30,14 @@ recording and restores the complete previous take, including its transcript. A r
 gap adds a take. When existing takes overlap, the newest take at the playhead is selected.
 Other takes keep their placement. If a save fails, Retry uses the original correction point.
 
-**Transcript** lists narration words by take. Choose a word and use **Retake from word** to
-place the playhead and target that take, then press Record. **Edit word** changes its caption
+The main editor’s **Transcript** shows words from the video clips. For narration, open
+**+ → Voiceover → Transcript**. Choose a word and use **Retake from word** to place the
+playhead and target that take, then press Record. **Edit word** changes its caption
 text. Previous/Next take and word buttons give an alternative to tapping directly on words.
 Muted takes remain available here for editing. Speech recognition uses the same on-device model
 as video captions. The transcript can open the model picker and returns to the selected take
-after choosing a model or going back. During simultaneous speech the newest audible narration cue takes priority,
+after choosing a model or going back. When the download finishes, the editor queues saved takes
+automatically. During simultaneous speech the newest audible narration cue takes priority,
 with source-video captions in the gaps. Existing source text and edits are preserved.
 
 When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous

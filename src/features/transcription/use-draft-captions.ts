@@ -21,7 +21,8 @@ import { userMessage } from '@/utils/user-message';
 import { needsVoiceoverTranscript } from './voiceover-words';
 import { requestClipTranscripts, requestVoiceoverTranscripts } from './clip-queue';
 import { composeCaptions, type CaptionLine, type ClipLayout } from './compose';
-import { downloadModel, isModelReady } from './model-manager';
+import { useModelReady } from './model';
+import { downloadModel } from './model-manager';
 import { resolveSelectedModel, type WhisperModel } from './models';
 import { useTranscriptionStatus } from './transcription-status';
 
@@ -102,7 +103,7 @@ export function useDraftCaptions(
       }),
     [segments, clipRows, layout, takes, sourceMuted, voiceoverMuted, model],
   );
-  const ready = !!model && isModelReady(model);
+  const ready = useModelReady(model);
 
   // The clips still missing words, asked for whenever that set changes (or the model arrives).
   const missingKey = composed.missing.join('|');

@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import { useSyncExternalStore } from 'react';
 
 import { modelUrl, type WhisperModel } from './models';
 import { deleteDownload, downloadWhole, isWholeFile } from './verified-download';
@@ -21,6 +22,23 @@ function modelFile(m: WhisperModel): File {
 /** Whether the given model is fully downloaded. */
 export function isModelReady(m: WhisperModel): boolean {
   return isWholeFile(modelFile(m), m.bytes);
+}
+
+const listeners = new Set<() => void>();
+
+function subscribeToModelFiles(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function modelFilesChanged() {
+  for (const listener of listeners) listener();
+}
+
+/** A download can finish while the same model is still selected in an open editor. */
+export function useModelReady(model: WhisperModel | null): boolean {
+  const snapshot = () => !!model && isModelReady(model);
+  return useSyncExternalStore(subscribeToModelFiles, snapshot, snapshot);
 }
 
 /** Absolute file URI of the model's weights (only valid once downloaded). */
@@ -57,8 +75,12 @@ export function ensureModel(
   modelsDir().create({ intermediates: true, idempotent: true });
   const { task, promise } = downloadWhole(modelUrl(m), file, m.bytes, onProgress);
 
-  inFlight.set(m.filename, { promise, task });
-  return promise.finally(() => inFlight.delete(m.filename));
+  const finished = promise.finally(() => {
+    inFlight.delete(m.filename);
+    modelFilesChanged();
+  });
+  inFlight.set(m.filename, { promise: finished, task });
+  return finished;
 }
 
 /**
@@ -80,9 +102,13 @@ export function cancelModelDownloadsExcept(keep: WhisperModel | null): void {
 export function deleteModelsExcept(keep: WhisperModel | null): void {
   const dir = modelsDir();
   if (!dir.exists) return;
-  for (const entry of dir.list()) {
-    // The weights, their marker and any partial download, except `keep`'s.
-    const of = entry.name.replace(/\.(ok|part)$/, '');
-    if (entry instanceof File && of.endsWith('.bin') && of !== keep?.filename) entry.delete();
+  try {
+    for (const entry of dir.list()) {
+      // The weights, their marker and any partial download, except `keep`'s.
+      const of = entry.name.replace(/\.(ok|part)$/, '');
+      if (entry instanceof File && of.endsWith('.bin') && of !== keep?.filename) entry.delete();
+    }
+  } finally {
+    modelFilesChanged();
   }
 }
