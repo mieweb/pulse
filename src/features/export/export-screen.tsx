@@ -848,8 +848,7 @@ export function ExportScreen({
                 showToast({
                   kind: 'error',
                   title: `Couldn’t open ${nativeReturn.app}`,
-                  message:
-                    'Your recording was uploaded. Open the app that started this project to find it. You can also replay the recording in Pulse.',
+                  message: `Video uploaded. Open the ${nativeReturn.app} app that started this project.`,
                 }),
               )
             }

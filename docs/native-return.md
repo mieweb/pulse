@@ -25,7 +25,8 @@ app. Mobile web can keep sending `return`, which Pulse offers as an explicit
 For example, a release build can request
 `timehuddle://open/app/tickets/ticket42?team=team7`. Branch builds use the exact
 scheme produced by TimeHuddle's branch configuration, such as
-`timehuddle-dev-feature-a-0123456789`. Each route accepts an optional `?team=<id>`.
+`timehuddle-dev-feature-a-0123456789`. iOS selects the installed handler for that scheme, so
+each build must register a unique one. Each route accepts an optional `?team=<id>`.
 IDs contain 1–128 ASCII letters, digits, hyphens or underscores. The callback is at
 most 512 characters. Extra query fields, duplicate targets, escapes, credentials
 and fragments invalidate the native return. Hosts must supply ordinary workflow
@@ -58,3 +59,26 @@ check. Its link builder does not emit this optional field.
    and validates the stored URL before opening it. A failed or cancelled upload can
    be retried using a new link. Opening a native return never triggers a browser
    fallback.
+
+## Simulator verification
+
+On an iPhone 17 Pro simulator running iOS 26.0, the TimeHuddle release app and
+branch build 14 were installed together. The test opened a prototype-format pairing
+link with `simctl openurl`, using a real reservation on the development backend and
+a two-second synthetic video in the project's clips. Pulse handled pairing, export,
+upload and return through its normal controls. The backend confirmed the upload
+was attached to the test ticket.
+
+| Check | Observed result |
+| --- | --- |
+| Pair and approve | The sheet displayed the complete mount and branch callback, including the team ID. All three buttons were accessible at default and maximum accessibility text sizes. [Before](images/native-return/pairing-before.png) · [After](images/native-return/pairing-after.png) · [Maximum text](images/native-return/pairing-large.png) |
+| Deliver and reopen Pulse | Back to TimeHuddle appeared after upload and remained available after restarting Pulse and reopening the project. [Export](images/native-return/upload-after.png) |
+| Return to backgrounded TimeHuddle | The branch build came forward on the correct ticket. Its player opened the uploaded two-second video. The ticket belonged to the expected team, but the team switcher still showed **Personal**. [Ticket and video](images/native-return/ticket-after.png) |
+| Return to terminated TimeHuddle | iOS launched the correct branch build in a new process. Build 14 landed on Dashboard and did not restore the ticket. [Cold launch](images/native-return/cold-host-dashboard.png) |
+| Return with only the release app installed | Pulse stayed on Export and explained how to find the uploaded recording. Preview, Share, Save to Photos and Back remained available. [Missing branch app](images/native-return/missing-receiver.png) |
+
+The simulator exercised the Pulse return button and receiver. The native sender's
+outbound Universal Link, camera recording, physical thumb reach with either hand,
+VoiceOver and RTL remain separate checks. Cold-start routing, team selection and
+the two proposed workflow receivers are tracked in [Pulse #350](https://github.com/mieweb/pulse/issues/350)
+and [TimeHuddle #903](https://github.com/mieweb/timehuddle/issues/903).

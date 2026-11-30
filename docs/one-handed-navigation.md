@@ -12,7 +12,9 @@ requires applicability, flow evidence and reviewed exceptions.
 The native pairing sheet has full-width buttons to connect with return, connect without return,
 or cancel. Export keeps **Back to TimeHuddle** directly above its lower Back control after
 delivery to the project's place. A missing app leaves those controls available. The web return
-has its own browser button. See the [pairing and recovery flow](native-return.md).
+has its own browser button. On the 402 × 874 pt iPhone 17 Pro simulator at maximum accessibility
+text size, the registration buttons began at y=649, 712 and 776. The return action began at y=724
+and Back at y=787. Physical thumb reach remains unverified. [Pairing and recovery screenshots](native-return.md#simulator-verification)
 
 ## Recorder Undo and Redo
 
