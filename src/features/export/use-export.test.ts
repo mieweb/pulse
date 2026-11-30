@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type { Segment } from '@/db/schema';
 import { describeError } from '@/features/upload/core/upload-log';
 
-import { exportFailureCopy } from './use-export';
+import { exportFailureCopy, VOICEOVER_EXPORT_NEEDS_IPHONE } from './use-export';
 
 // Only the failure copy is under test: the hook's database and native merge are stubbed out.
 jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
@@ -22,6 +22,8 @@ describe('exportFailureCopy', () => {
     expect(exportFailureCopy(why, segments)).toBe(
       'This draft has voiceover audio. Open it on an iPhone to export.',
     );
+    // The export screen keys its "Export on an iPhone" title and missing Try again on this text.
+    expect(exportFailureCopy(why, segments)).toBe(VOICEOVER_EXPORT_NEEDS_IPHONE);
   });
 
   it('names the failing clip by its badge', () => {
