@@ -22,6 +22,22 @@ import {
 const BUTTON_HEIGHT = 50;
 
 /**
+ * The route's presentation (`/pair` in the root layout), decided as the sheet opens, as the sheet
+ * decides its own layout: full height when it scrolls (large text or a short screen,
+ * `tallSheetFits`) or asks about a native return; sized to its content otherwise. `nativeReturn`:
+ * the request asks about one (the provider opens `/pair?nativeReturn=1`).
+ *
+ * The route opens at full height rather than switching to it once the screen renders: on iOS a
+ * sheet opened sized to content taller than the screen can keep that height after the switch,
+ * which leaves pinned buttons below the screen and a body that never scrolls.
+ */
+export function pairingSheetOptions(nativeReturn: boolean) {
+  return nativeReturn || !tallSheetFits()
+    ? { sheetAllowedDetents: [1] }
+    : { sheetAllowedDetents: 'fitToContents' as const };
+}
+
+/**
  * The pairing sheet (#252), one layout for both ways a pairing arrives:
  * - `confirm`: a link was opened (or Android's install referrer handed one over). Shows the
  *   server and asks before Pulse contacts it (TOFU, PROTOCOL.md §3). "Don't ask again" trusts
@@ -79,24 +95,38 @@ export function PairingSheet() {
   if (!request) return null;
   const isPaste = request.kind === 'paste';
   const nativeReturn = request.kind === 'confirm' ? request.nativeReturnUrl : null;
+  const fullHeight = scrolls || !!nativeReturn;
+
+  // Leading-aligned like the app's other sheets; the buttons stay centered.
+  const title = (
+    <ThemedText type="title2">{isPaste ? 'Finish pairing' : 'Connect to this server?'}</ThemedText>
+  );
 
   return (
-    <View collapsable={false} style={scrolls || nativeReturn ? styles.fill : undefined}>
-      <Stack.Screen
-        options={{ sheetAllowedDetents: scrolls || nativeReturn ? [1] : 'fitToContents' }}
-      />
+    <View collapsable={false} style={fullHeight ? styles.fill : undefined}>
+      {/* The route opened this way already (`pairingSheetOptions`); this follows a request that
+          replaces the one the open sheet shows. */}
+      <Stack.Screen options={{ sheetAllowedDetents: fullHeight ? [1] : 'fitToContents' }} />
+      {/* A native return's sheet is the app's header, scrolling body and pinned actions. The
+          title stays above the body, which also keeps the body's scroll view off the sheet's
+          first-subview chain: on iOS react-native-screens stretches a scroll view it finds there
+          to the whole sheet, which would run the body under the pinned buttons. */}
+      {nativeReturn && (
+        <View collapsable={false} style={styles.header}>
+          {title}
+        </View>
+      )}
       {/* Sized to its content; at large text sizes or on a short screen it opens full height and
           scrolls instead, so Connect is never cut off (`tallSheetFits`). */}
       <SheetBody
-        scrolls={scrolls || !!nativeReturn}
+        scrolls={fullHeight}
         style={[
           styles.container,
-          { paddingBottom: nativeReturn ? Spacing.four : insets.bottom + Spacing.four },
+          nativeReturn
+            ? { paddingTop: 0, paddingBottom: Spacing.four }
+            : { paddingBottom: insets.bottom + Spacing.four },
         ]}>
-        {/* Leading-aligned like the app's other sheets; the buttons stay centered. */}
-        <ThemedText type="title2">
-          {isPaste ? 'Finish pairing' : 'Connect to this server?'}
-        </ThemedText>
+        {!nativeReturn && title}
 
         {/* What pairs: the server, or (paste) the link, whose server Pulse can't see until the tap. */}
         <View style={[styles.server, { backgroundColor: theme.backgroundElement }]}>
@@ -234,6 +264,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   fill: { flex: 1 },
+  // The title's place in `container`, with its gap below.
+  header: {
+    paddingTop: Spacing.five,
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.three,
+  },
   destination: { alignSelf: 'stretch', gap: Spacing.one },
   nativeActions: {
     alignSelf: 'stretch',

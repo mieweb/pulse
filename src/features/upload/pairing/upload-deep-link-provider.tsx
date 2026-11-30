@@ -212,7 +212,9 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     if (!request || sheetOpen.current || !navigationReady) return;
     sheetOpen.current = true;
-    router.push('/pair');
+    // Its presentation is decided as it opens (`pairingSheetOptions`).
+    const nativeReturn = request.kind === 'confirm' && !!request.nativeReturnUrl;
+    router.push({ pathname: '/pair', params: nativeReturn ? { nativeReturn: '1' } : {} });
   }, [request, navigationReady, sheetGone]);
 
   const closeSheet = useCallback(() => {
