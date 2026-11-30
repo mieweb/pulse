@@ -56,6 +56,7 @@ import {
 } from './link-messages';
 import { createRecorderOpener, HANDOFF_MS, type RecorderTarget } from './open-recorder';
 import {
+  answersCurrentRequest,
   createLinkGate,
   createSaveOrder,
   pairingConfirmation,
@@ -89,8 +90,11 @@ export type PairingRequest =
 
 type PairingSheet = {
   request: PairingRequest | null;
-  /** Confirm: contact the server and add it to the pool; `trust` skips the sheet next time. */
-  connect(shown: PairingRequest, trust: boolean, allowReturn?: boolean): void;
+  /**
+   * Confirm: contact the server and add it to the pool; `trust` skips the sheet next time. Returns
+   * whether the tap answered the current request (`answersCurrentRequest`); a stale one didn't.
+   */
+  connect(shown: PairingRequest, trust: boolean, allowReturn?: boolean): boolean;
   /** Paste: pair from the pasted text straight away; the person chose this link on the page. */
   pairPasted(text: string): void;
   /** Cancel: close the sheet; nothing was persisted and no request made. */
@@ -101,7 +105,7 @@ type PairingSheet = {
 
 const PairingSheetContext = createContext<PairingSheet>({
   request: null,
-  connect: () => {},
+  connect: () => false,
   pairPasted: () => {},
   cancel: () => {},
   closed: () => {},
@@ -498,8 +502,9 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
     () => ({
       request,
       connect: (shown, trust, allowReturn = false) => {
-        // A second incoming link may replace the one whose button was tapped.
-        if (shown.kind !== 'confirm' || shown !== requestRef.current) return;
+        // A second incoming link may replace the one whose button was tapped. Saying so keeps the
+        // sheet from counting the tap as its answer: the replacement is still open and unanswered.
+        if (!answersCurrentRequest(shown, requestRef.current)) return false;
         const { link } = shown;
         const approvedReturn = allowReturn ? shown.nativeReturnUrl : null;
         // "Connect without return" answers this link's return for good: reopening it, or Android
@@ -511,15 +516,20 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         // Without the return, a link the place holds has nothing to pair: it opens at once, as
         // it would have without asking, offline included.
         if (shown.held && !approvedReturn && link.place) {
-          return void openPlace({ ...link, place: link.place });
+          void openPlace({ ...link, place: link.place });
+          return true;
         }
-        if (!trust) return addToPool(link, { approvedReturn });
+        if (!trust) {
+          addToPool(link, { approvedReturn });
+          return true;
+        }
         // Pairs either way; a failed save is said in the "Connected" toast, which would cover a
         // toast of its own.
         void trustServer(link.server).then(
           () => addToPool(link, { approvedReturn }),
           () => addToPool(link, { approvedReturn, trustNotSaved: true }),
         );
+        return true;
       },
       pairPasted: (text) => {
         const url = text.trim();

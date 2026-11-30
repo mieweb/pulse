@@ -5,6 +5,7 @@ import type { TokenCheck } from '@/features/upload/core/token-check';
 
 import type { UploadDeepLink } from './deep-link';
 import {
+  answersCurrentRequest,
   createLinkGate,
   createSaveOrder,
   type PairDeps,
@@ -84,6 +85,38 @@ describe('pairingConfirmation', () => {
       ).toEqual({ required: false, nativeReturnUrl: null });
       expect(lookedUp).toBe(false);
     }
+  });
+});
+
+describe('answersCurrentRequest', () => {
+  const confirm = (link: UploadDeepLink) => ({ kind: 'confirm' as const, link });
+
+  it('accepts a Connect tap on the request the sheet is asking now', () => {
+    const shown = confirm(forPlace());
+    expect(answersCurrentRequest(shown, shown)).toBe(true);
+  });
+
+  it('refuses a stale tap once a newer link replaced the request, and accepts one on the newer', () => {
+    // The old sheet's button fires after the provider took the second link: the tap answers
+    // nothing, so the sheet must stay unanswered and a swipe on it still reports it gone.
+    const first = confirm(forPlace());
+    const second = confirm(
+      forPlace({
+        artifactId: 'art-next',
+        place: { ...forPlace().place!, nativeReturnUrl: 'timehuddle://open/app/tickets/t1' },
+      }),
+    );
+    expect(answersCurrentRequest(first, second)).toBe(false);
+    expect(answersCurrentRequest(second, second)).toBe(true);
+    // An equal-looking request is still another request: identity, not contents.
+    expect(answersCurrentRequest(confirm(first.link), first)).toBe(false);
+  });
+
+  it('refuses a tap after the request is gone, and on the paste sheet', () => {
+    const shown = confirm(forPlace());
+    expect(answersCurrentRequest(shown, null)).toBe(false);
+    const paste = { kind: 'paste' as const };
+    expect(answersCurrentRequest<{ kind: string }>(paste, paste)).toBe(false);
   });
 });
 

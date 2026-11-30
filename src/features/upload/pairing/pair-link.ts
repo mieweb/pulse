@@ -146,6 +146,19 @@ export async function pairingConfirmation(
   return { required: !trusted || !!nativeReturnUrl, nativeReturnUrl };
 }
 
+/**
+ * Whether a Connect tap answers the confirmation the pairing sheet is asking now. A second link can
+ * replace the request after the sheet rendered the tapped button and before its handler runs; that
+ * stale tap answers nothing. The sheet counts a tap as its answer only when this accepts it, so a
+ * swipe on the replacement still reports the sheet gone (`closed`).
+ */
+export function answersCurrentRequest<T extends { kind: string }>(
+  shown: T,
+  current: T | null,
+): shown is T & { kind: 'confirm' } {
+  return shown.kind === 'confirm' && shown === current;
+}
+
 export type PairFailure =
   /** The server can't be reached, or doesn't speak this app's protocol. */
   | 'unreachable'

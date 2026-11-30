@@ -121,11 +121,14 @@ export function PairingSheet() {
   // Mounted until its closing animation ends: a link's recorder waits for that.
   useEffect(() => pairingSheetPresence.enter(), []);
   // Closing to reopen, its buttons answer nothing: the request they show was replaced, and an
-  // answer would leave the waiting one without a sheet.
-  const answer = (action: () => void) => () => {
+  // answer would leave the waiting one without a sheet. Nor does a Connect tap `connect` refused
+  // (`false`): a newer link replaced the request before the tap's handler ran, and the sheet now
+  // asks about that one. Counted as answered, a swipe on it would skip `closed`, leaving the
+  // provider thinking the sheet open and every later link without one. Marked after the action:
+  // its `router.back()` only starts the dismissal, so the unmount check can't run before this.
+  const answer = (action: () => boolean | void) => () => {
     if (leaving) return;
-    answered.current = true;
-    action();
+    if (action() !== false) answered.current = true;
   };
 
   if (!request) return null;
