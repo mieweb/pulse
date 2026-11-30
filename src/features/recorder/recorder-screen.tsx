@@ -1036,36 +1036,40 @@ export function RecorderScreen({
               onStop={() => void screenCapture?.stop()}
             />
           )}
+          {/* Three zones: the side zones share the space equally, so Tools sits under Record whichever
+              commands are shown. */}
           <View style={styles.commands}>
-            <CloseButton
-              onClose={handleClose}
-              overVideo
-              label="Close recorder"
-              testID="recorder.close"
-            />
-            <View
-              // Reserve the Edit target so the other commands stay put before the first take.
-              style={!canOpenEdit && styles.hiddenCommand}
-              pointerEvents={canOpenEdit ? 'auto' : 'none'}
-              accessibilityElementsHidden={!canOpenEdit}
-              importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
-              <RecorderCommandButton
-                title="Edit"
-                label="Edit clips"
-                icon="scissors"
-                onPress={() => {
-                  if (!canOpenEdit) return;
-                  editTip.retire();
-                  open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
-                }}
-                disabled={!canOpenEdit || isRecording || dragging || history.replaying}
-                testID="recorder.edit"
+            <View style={[styles.commandZone, styles.commandZoneStart]}>
+              <CloseButton
+                onClose={handleClose}
+                overVideo
+                label="Close recorder"
+                testID="recorder.close"
               />
-              {canOpenEdit && editTip.mounted && (
-                <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                  <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
-                </View>
-              )}
+              <View
+                // Reserve the Edit target so the other commands stay put before the first take.
+                style={!canOpenEdit && styles.hiddenCommand}
+                pointerEvents={canOpenEdit ? 'auto' : 'none'}
+                accessibilityElementsHidden={!canOpenEdit}
+                importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
+                <RecorderCommandButton
+                  title="Edit"
+                  label="Edit clips"
+                  icon="scissors"
+                  onPress={() => {
+                    if (!canOpenEdit) return;
+                    editTip.retire();
+                    open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
+                  }}
+                  disabled={!canOpenEdit || isRecording || dragging || history.replaying}
+                  testID="recorder.edit"
+                />
+                {canOpenEdit && editTip.mounted && (
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
+                  </View>
+                )}
+              </View>
             </View>
             <RecorderCommandButton
               title="Tools"
@@ -1076,8 +1080,7 @@ export function RecorderScreen({
               expanded={showCameraTools}
               testID="recorder.tools"
             />
-            {/* Reserve the slot before the first clip, keeping the other commands still. */}
-            <View style={styles.exportSlot}>
+            <View style={styles.commandZone}>
               {draftId && segments.length > 0 && (
                 <ExportButton
                   onPress={() => open(() => onExport(draftId))}
@@ -1142,12 +1145,12 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: Spacing.two,
     gap: Spacing.one,
-    flexWrap: 'wrap',
   },
-  exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-end' },
+  // Each side packs against Tools with the row's gap, so the gaps match on both sides.
+  commandZone: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  commandZoneStart: { justifyContent: 'flex-end' },
   hiddenCommand: { transform: [{ scale: 0 }] },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
