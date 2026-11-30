@@ -85,6 +85,8 @@ export function clipSplitAnchor(
  * of a split keeps the rejoined clip's id on the left half, while the cut itself (the left half's
  * end) is the right half's first frame. There the playhead goes onto the boundary, as after the
  * Split, not a frame into the left half. A clip's end otherwise stops at its last source frame.
+ * Only a neighbour whose window continues the clip's is a split's other half: a duplicate of the
+ * same file that overlaps it isn't.
  *
  * A clip that went (an Undo of a split takes out its right half) hands the moment to the clip of
  * the same file whose window holds it (the rejoined original), the one nearest `keep.index`.
@@ -118,8 +120,18 @@ export function playheadAtSource(
       .reduce((best, j) => (best < 0 || Math.abs(j - near) < Math.abs(best - near) ? j : best), -1);
     if (kept < 0) return null;
   }
+  // A neighbour takes the moment only as the other half of a split: same file, its window
+  // continuing this one's. Two imports of one file can sit side by side with overlapping windows;
+  // a moment trimmed off one of those stays in it, on its nearer end.
   const holds = holdsIn(clips[kept].uri);
-  const i = [kept, kept + 1, kept - 1].find(holds) ?? kept;
+  const continues = (a: number, b: number) =>
+    !!clips[a] &&
+    !!clips[b] &&
+    Math.abs(window(a).endMs - window(b).startMs) <= SPLIT_BOUNDARY_TOLERANCE_MS;
+  const i =
+    [kept, kept + 1, kept - 1].find(
+      (j) => holds(j) && (j === kept || (j > kept ? continues(kept, j) : continues(j, kept))),
+    ) ?? kept;
   const c = clips[i];
   const { startMs, endMs } = window(i);
   const start = layout.starts[i] ?? 0;

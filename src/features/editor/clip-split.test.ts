@@ -554,3 +554,47 @@ describe('a legacy fractional window, as each engine snaps it', () => {
     },
   );
 });
+
+describe('the playhead kept on one of two clips of the same file', () => {
+  const fps = 30;
+  const f = 1000 / fps;
+  const layoutOf = (clips: { edit: { startMs: number; endMs: number; speed: number } }[]) =>
+    engineLayout(
+      clips.map((c) => c.edit),
+      fps,
+    );
+
+  it('stays in a trimmed clip whose next neighbour overlaps it rather than continuing it', () => {
+    // The same video imported twice, both from source 0; a Redo trims the first to 1000 ms.
+    const clips = [
+      { id: 'a', uri: 'v.mp4', edit: { startMs: 0, endMs: 1000, speed: 1 } },
+      { id: 'b', uri: 'v.mp4', edit: { startMs: 0, endMs: 3000, speed: 1 } },
+    ];
+    const layout = layoutOf(clips);
+    const at = playheadAtSource(clips, layout, { id: 'a', sourceMs: 1500 }, [f, f]);
+    expect(at).not.toBeNull();
+    expect(at!).toBeLessThan(layout.starts[1]);
+    expect(at!).toBeCloseTo(1000 - f, 3);
+  });
+
+  it('stays in a trimmed clip whose previous neighbour overlaps it rather than leading into it', () => {
+    const clips = [
+      { id: 'b', uri: 'v.mp4', edit: { startMs: 0, endMs: 3000, speed: 1 } },
+      { id: 'a', uri: 'v.mp4', edit: { startMs: 2000, endMs: 3000, speed: 1 } },
+    ];
+    const layout = layoutOf(clips);
+    const at = playheadAtSource(clips, layout, { id: 'a', sourceMs: 500 }, [f, f]);
+    expect(at).toBe(layout.starts[1]);
+  });
+
+  it('still moves to the other half of a split, whose window continues it', () => {
+    const clips = [
+      { id: 'a', uri: 'v.mp4', edit: { startMs: 0, endMs: 1000, speed: 1 } },
+      { id: 'b', uri: 'v.mp4', edit: { startMs: 1000, endMs: 3000, speed: 1 } },
+    ];
+    const layout = layoutOf(clips);
+    expect(playheadAtSource(clips, layout, { id: 'a', sourceMs: 1500 }, [f, f])).toBe(
+      layout.starts[1] + 500,
+    );
+  });
+});
