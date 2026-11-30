@@ -1,4 +1,5 @@
 import type { Segment } from '@/db/schema';
+import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 
 // Draft-global timeline math for the editor, export and upload. A clip's edit is stored as
 // settings (`editState`) and applied at play/export time — the editor's preview plays the
@@ -246,12 +247,14 @@ export const SPLIT_BOUNDARY_TOLERANCE_MS = 1;
 
 /**
  * `ms` on the nearest whole source frame (`frameMs` long), as the preview and export cut a trimmed
- * window; unchanged when `frameMs` is 0 (unknown). Whole microseconds, so 30 × (1000 / 30) is
- * 1000, not 1000.0000000000001.
+ * window on this platform (`WHOLE_MS_BEFORE_FRAME`); unchanged when `frameMs` is 0 (unknown).
+ * Whole microseconds, so 30 × (1000 / 30) is 1000, not 1000.0000000000001.
  */
 export function snapToFrame(ms: number, frameMs: number): number {
   'worklet';
-  return frameMs > 0 ? Math.round(Math.round(ms / frameMs) * frameMs * 1000) / 1000 : ms;
+  if (!(frameMs > 0)) return ms;
+  const at = WHOLE_MS_BEFORE_FRAME ? Math.round(ms) : ms;
+  return Math.round(Math.round(at / frameMs) * frameMs * 1000) / 1000;
 }
 
 /**

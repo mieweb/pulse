@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { anchorForExactPlayhead } from '@/core/clip-anchor';
-import { engineLayout } from '@/test-support/engine-layout';
+import { type Engine, engineFrame, engineLayout } from '@/test-support/engine-layout';
 import { sourceAtTime, timeAtSource } from '@/utils/segment-window';
 
 import {
@@ -481,4 +481,76 @@ describe('the playhead kept on a slowed clip whose slot is fractional', () => {
     expect(end!).toBeLessThan(layout.starts[1]);
     expect(shownFrame(edit, layout, end!)).toBe(last);
   });
+});
+
+describe('a legacy fractional window, as each engine snaps it', () => {
+  const fps = 30;
+  const f = 1000 / fps;
+  /** This module and its window maths as loaded on `engine`'s platform. */
+  const loadOn = (engine: Engine) => {
+    let loaded!: typeof import('./clip-split') & typeof import('@/utils/segment-window');
+    jest.isolateModules(() => {
+      jest.doMock('@/utils/engine-rounding', () => ({ WHOLE_MS_BEFORE_FRAME: engine === 'ios' }));
+      loaded = {
+        ...jest.requireActual<typeof import('./clip-split')>('./clip-split'),
+        ...jest.requireActual<typeof import('@/utils/segment-window')>('@/utils/segment-window'),
+      };
+    });
+    return loaded;
+  };
+
+  it.each<Engine>(['android', 'ios'])(
+    'cuts at the source frame the %s preview shows (a window from 416.6 ms)',
+    (engine) => {
+      const m = loadOn(engine);
+      const clip = {
+        id: 'a',
+        uri: 'a.mp4',
+        sourceKey: 'a',
+        edit: { startMs: 416.6, endMs: 3000, speed: 1 },
+      };
+      const next = {
+        id: 'b',
+        uri: 'b.mp4',
+        sourceKey: 'b',
+        edit: { startMs: 0, endMs: 1000, speed: 1 },
+      };
+      const clips = [clip, next];
+      const frames = [f, f];
+      const layout = engineLayout(
+        clips.map((c) => c.edit),
+        fps,
+        Math.floor,
+        engine,
+      );
+      // Android snaps 416.6 to frame 12 (400 ms); iOS rounds it to 417 first, then frame 13.
+      const shownStart = engineFrame(clip.edit.startMs, fps, engine) * f;
+      expect(shownStart).toBeCloseTo(engine === 'ios' ? 433.333 : 400, 3);
+      expect(m.snapToFrame(clip.edit.startMs, f)).toBeCloseTo(shownStart, 3);
+      const timeMs = 1000;
+      expect(m.sourceAtTime(clip.edit, 0, timeMs, f)).toBeCloseTo(shownStart + timeMs, 3);
+
+      const anchor = m.clipSplitAnchor(clips, layout, timeMs, () => 'r', frames);
+      const cut = anchor!.split!.sourceMs;
+      expect(cut).toBeCloseTo(shownStart + timeMs, 3);
+      const halves = [
+        { ...clip, edit: { ...clip.edit, endMs: cut } },
+        { ...clip, id: 'r', edit: { ...clip.edit, startMs: cut } },
+        next,
+      ];
+      const after = engineLayout(
+        halves.map((c) => c.edit),
+        fps,
+        Math.floor,
+        engine,
+      );
+      // The cut is where the playhead was: the right half starts under it.
+      expect(after.starts[1]).toBe(timeMs);
+      const edits = halves.map((c) => c.edit);
+      expect(m.canSplitAtPlayhead(edits, after.starts, after.totalMs, timeMs, [f, f, f])).toBe(
+        false,
+      );
+      expect(m.playheadAtSource(halves, after, { id: 'r', sourceMs: cut }, [f, f, f])).toBe(timeMs);
+    },
+  );
 });
