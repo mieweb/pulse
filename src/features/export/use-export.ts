@@ -23,8 +23,10 @@ export type ExportState =
  * named by its badge (the number on its thumb), not its position in the merge: badges are kept
  * across deletes and reorders, and zero-length clips are left out of the merge.
  */
-function exportFailureCopy(why: string, segments: Segment[]): string {
-  if (why.includes('Voiceover export is currently supported on iOS only.')) {
+export function exportFailureCopy(why: string, segments: Segment[]): string {
+  // Android's merge refuses voiceover audio. Matched without the closing period: `describeError`
+  // strips it before the text gets here.
+  if (why.includes('Voiceover export is currently supported on iOS only')) {
     return 'This draft has voiceover audio. Open it on an iPhone to export.';
   }
   // "Clip 3 (<file>): …", or iOS's "Clip 3 rendered in the wrong format."
