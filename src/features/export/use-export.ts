@@ -20,7 +20,7 @@ export type ExportState =
 /** Android can't export voiceover audio yet (pulse-editor#26): no retry can help, so the screen
  * says where to export instead of offering Try again. */
 export const VOICEOVER_EXPORT_NEEDS_IPHONE =
-  'This draft has voiceover audio. Open it on an iPhone to export.';
+  'This draft has voiceover audio. Open it on an iPhone to export it for now.';
 
 /**
  * What the export screen says when the merge fails. The native text ("Clip 3 (<file>.mp4): …",

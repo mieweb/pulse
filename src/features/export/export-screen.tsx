@@ -738,7 +738,7 @@ export function ExportScreen({
               <StateMessage
                 icon="exclamationmark.triangle.fill"
                 tone="accent"
-                title={needsIphone ? 'Export on an iPhone' : 'Export failed'}
+                title={needsIphone ? 'Voiceover export isn’t on Android yet' : 'Export failed'}
                 message={state.message}
                 messageLines={4}>
                 {/* Android can't export narration yet, so Try again would only fail again. */}

@@ -20,9 +20,9 @@ describe('exportFailureCopy', () => {
     const why = describeError(new Error('Voiceover export is currently supported on iOS only.'));
     expect(why).toBe('Voiceover export is currently supported on iOS only');
     expect(exportFailureCopy(why, segments)).toBe(
-      'This draft has voiceover audio. Open it on an iPhone to export.',
+      'This draft has voiceover audio. Open it on an iPhone to export it for now.',
     );
-    // The export screen keys its "Export on an iPhone" title and missing Try again on this text.
+    // The export screen keys its "isn’t on Android yet" title and missing Try again on this text.
     expect(exportFailureCopy(why, segments)).toBe(VOICEOVER_EXPORT_NEEDS_IPHONE);
   });
 
