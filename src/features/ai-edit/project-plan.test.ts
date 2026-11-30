@@ -84,7 +84,7 @@ describe('project timeline cuts', () => {
         ...cue,
         cue: 'cue',
       }).windows,
-    ).toEqual([{ startMs: 1720, endMs: 2720 }]);
+    ).toEqual([{ startMs: 2110, endMs: 2220 }]);
   });
 
   it('uses an exact whole word, mapped through trim and speed, even when its surrounding window crosses a beat boundary', () => {
@@ -110,7 +110,8 @@ describe('project timeline cuts', () => {
     ).toMatchObject({
       matchCount: 1,
       sourceDurationMs: 10500,
-      windows: [{ startMs: 50, endMs: 1050 }],
+      durationMs: 110,
+      windows: [{ startMs: 440, endMs: 550 }],
     });
   });
 
@@ -147,14 +148,14 @@ describe('project timeline cuts', () => {
     });
     expect(planProjectEdit(source({ sourceMuted: true, takes: [v] }), cue)).toMatchObject({
       matchCount: 1,
-      windows: [{ startMs: 1500, endMs: 2500 }],
+      windows: [{ startMs: 1890, endMs: 2000 }],
     });
     const transcripts = new Map([transcript('screen', word('beep', 500))]);
     expect(
       planProjectEdit(source({ takes: [v], transcripts, voiceoverMuted: true }), cue),
     ).toMatchObject({
       matchCount: 1,
-      windows: [{ startMs: 4600, endMs: 5600 }],
+      windows: [{ startMs: 4990, endMs: 5100 }],
     });
     expect(() => planProjectEdit(source({ takes: [v], voiceoverMuted: true }), narration)).toThrow(
       /Unmute/,

@@ -14,8 +14,8 @@ import { normalizeFillerText } from '@/features/transcription/speech-cleanup';
 import { clipRender } from '@/utils/segment-window';
 
 export const DEFAULT_CUE_WORD = 'beep';
-export const DEFAULT_CUE_BEFORE_MS = 400;
-export const DEFAULT_CUE_AFTER_MS = 600;
+export const DEFAULT_CUE_BEFORE_MS = 10;
+export const DEFAULT_CUE_AFTER_MS = 100;
 
 export type ProjectCutOptions =
   { mode: 'narration' } | { mode: 'cue'; cue?: string; beforeMs?: number; afterMs?: number };
