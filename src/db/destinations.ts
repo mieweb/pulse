@@ -190,9 +190,18 @@ async function upsertPlace(
     .select({ id: uploadDestinations.id })
     .from(uploadDestinations)
     .where(and(eq(uploadDestinations.server, dest.server), eq(uploadDestinations.ref, place.ref)));
-  if (match && !takesOver(await getDestinationToken(match.id))) return match.id;
-  const id = match?.id ?? Crypto.randomUUID();
   const { nativeReturnUrl, ...hints } = place;
+  const context = { server: dest.server, ref: place.ref };
+  if (match && !takesOver(await getDestinationToken(match.id))) {
+    // An older link opened after a newer, upload-only one: the place keeps the newer upload and
+    // token. A callback reaches here only approved and with this link's token accepted, which
+    // vouches for the place as much as the newer link would, so it still registers as a first
+    // approval (one already registered stays). A failed registration throws with the newer token
+    // untouched; this link isn't held, so opening it again asks again.
+    if (nativeReturnUrl) registerNativeReturn(match.id, context, nativeReturnUrl);
+    return match.id;
+  }
+  const id = match?.id ?? Crypto.randomUUID();
   const link = { artifactId: dest.artifactId, ...hints };
   // The row and its token live in two stores, so the two writes can't be one. The token goes
   // last, and the old one is cleared first: stopped anywhere in between, the row has no token
@@ -211,15 +220,8 @@ async function upsertPlace(
   if (nativeReturnUrl) {
     // Only a successfully paired link can register a return. Persist it before opening the
     // recorder so a restart after pairing keeps an existing project's newly approved callback.
-    const context = { server: dest.server, ref: place.ref };
     try {
-      db.transaction((tx) => {
-        if (bindOpenDraftForPlace(tx, context, nativeReturnUrl)) return;
-        tx.update(uploadDestinations)
-          .set({ nativeReturnUrl })
-          .where(and(eq(uploadDestinations.id, id), isNull(uploadDestinations.nativeReturnUrl)))
-          .run();
-      });
+      registerNativeReturn(id, context, nativeReturnUrl);
     } catch (error) {
       // A failed registration must remain retryable with the same link. A held link skips pairing.
       await setDestinationToken(id, null);
@@ -240,6 +242,18 @@ async function upsertPlace(
     .returning({ id: uploadDestinations.id });
   for (const row of plain) await deleteDestinationToken(row.id).catch(() => {});
   return id;
+}
+
+/** Bind an approved callback to the place's open project, or else hold it on the place's row
+ * until one records. Either way a callback registered first stays: renewal never changes it. */
+function registerNativeReturn(id: string, context: DraftContext, nativeReturnUrl: string): void {
+  db.transaction((tx) => {
+    if (bindOpenDraftForPlace(tx, context, nativeReturnUrl)) return;
+    tx.update(uploadDestinations)
+      .set({ nativeReturnUrl })
+      .where(and(eq(uploadDestinations.id, id), isNull(uploadDestinations.nativeReturnUrl)))
+      .run();
+  });
 }
 
 /**

@@ -328,6 +328,78 @@ describe('a place’s destination', () => {
     expect(mockTokens.get(id)).toBe('token-art-2');
   });
 
+  it('registers an approved callback from an older link without replacing the newer upload', async () => {
+    // The place holds a newer upload-only link; an older one, still accepted by its server, is
+    // opened with a native return and approved. The place keeps the newer link, whole, and the
+    // callback registers: Back to TimeHuddle appears after delivery.
+    const nativeReturnUrl = 'timehuddle://open/app/tickets/42';
+    const newer = upload('art-2');
+    const id = await addDestination(newer, place('r1', { label: 'Newer' }));
+    const older = () => false;
+
+    expect(
+      await addDestination(
+        upload('art-1'),
+        place('r1', { label: 'Older', nativeReturnUrl }),
+        older,
+      ),
+    ).toBe(id);
+    expect(await hasNativeReturnForPlace(SERVER, 'r1')).toBe(true);
+    expect(await destinationsQuery).toMatchObject([{ id, artifactId: 'art-2', label: 'Newer' }]);
+    expect(await placeHoldsLink(newer, 'r1')).toBe(true);
+
+    // Renewal never changes the first registration, from an older link either.
+    await addDestination(
+      upload('art-0'),
+      place('r1', { nativeReturnUrl: 'timehuddle://open/app/tickets/other' }),
+      older,
+    );
+    expect(
+      sqlite.prepare('SELECT native_return_url FROM upload_destinations WHERE id = ?').get(id),
+    ).toEqual({ native_return_url: nativeReturnUrl });
+  });
+
+  it('binds an older link’s approved callback to the open project, keeping one it has', async () => {
+    const nativeReturnUrl = 'timehuddle://open/app/tickets/42';
+    insertDraft('mine', 'r1', null);
+    sqlite.exec(
+      "INSERT INTO segments (id,draft_id,sort_order,original_filename,duration_ms) VALUES ('clip','mine',0,'c.mp4',1)",
+    );
+    const id = await addDestination(upload('art-2'), place('r1'));
+    const registration = () =>
+      sqlite.prepare("SELECT native_return_url FROM drafts WHERE id = 'mine'").get();
+
+    await addDestination(upload('art-1'), place('r1', { nativeReturnUrl }), () => false);
+    expect(registration()).toEqual({ native_return_url: nativeReturnUrl });
+    expect(mockTokens.get(id)).toBe('token-art-2');
+
+    await addDestination(
+      upload('art-0'),
+      place('r1', { nativeReturnUrl: 'timehuddle://open/app/tickets/other' }),
+      () => false,
+    );
+    expect(registration()).toEqual({ native_return_url: nativeReturnUrl });
+  });
+
+  it('a failed registration from an older link leaves the newer link’s token in place', async () => {
+    const id = await addDestination(upload('art-2'), place('r1'));
+    sqlite.exec(`CREATE TEMP TRIGGER fail_registration BEFORE UPDATE OF native_return_url ON upload_destinations
+      BEGIN SELECT raise(ABORT, 'storage unavailable'); END`);
+    try {
+      await expect(
+        addDestination(
+          upload('art-1'),
+          place('r1', { nativeReturnUrl: 'timehuddle://open/app/tickets/42' }),
+          () => false,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      sqlite.exec('DROP TRIGGER fail_registration');
+    }
+    expect(mockTokens.get(id)).toBe('token-art-2');
+    expect(await hasNativeReturnForPlace(SERVER, 'r1')).toBe(false);
+  });
+
   it('takes any link when it holds no token to compare with, and a first link always', async () => {
     const asked: (string | null)[] = [];
     const never = (stored: string | null) => {

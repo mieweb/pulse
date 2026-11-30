@@ -58,7 +58,9 @@ check. Its link builder does not emit this optional field.
    the project asks again.
 3. Pulse binds the first approved address to the originating draft. Renewing an
    upload link preserves it, including when the replacement omits a callback or
-   names a different build. Draft copies and transfers do not carry this permission.
+   names a different build. An older link the server still accepts, approved after
+   the place received a newer upload-only link, registers its address while the place
+   keeps the newer upload. Draft copies and transfers do not carry this permission.
 4. On delivery, Pulse compares the claimed server and place with the project's
    origin. On a return tap it reads the draft again, checks the successful delivery
    and validates the stored URL before opening it. A failed or cancelled upload can
