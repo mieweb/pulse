@@ -1306,8 +1306,12 @@ export function EditorScreen({
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
           onPress={togglePreview}
+          // Inert while the preview failed to build (#365), so screen readers don't offer a Play
+          // that does nothing. Captions inside keep their own touches.
+          disabled={playBlocked}
           accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}>
+          accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityState={{ disabled: playBlocked }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
             <PulsePreview
