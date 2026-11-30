@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,6 +29,7 @@ import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { CloseAction, CloseButton } from '@/features/recorder/close-button';
+import { commandZonesFit } from '@/features/recorder/command-row-fit';
 import { ContextBanner, RecorderNotice } from '@/features/recorder/context-banner';
 import { HistoryButtons } from '@/features/recorder/history-buttons';
 import { RecorderCommandButton } from '@/features/recorder/recorder-command-button';
@@ -150,6 +151,11 @@ export function RecorderScreen({
   const insets = useSafeAreaInsets();
   // Re-measures the timer text when the system text size changes (see `useTextSizeKey`).
   const textSizeKey = useTextSizeKey();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  // The bottom row's width, from its own layout (it spans the screen, so the window's width until
+  // then). It doesn't depend on which layout the row takes, so switching can't loop.
+  const [commandRowWidth, setCommandRowWidth] = useState<number | null>(null);
+  const commandZones = commandZonesFit(commandRowWidth ?? windowWidth, fontScale);
   // What a draft made here starts with (a place's name and context), read once like the draft id.
   const [newDraft] = useState(() => newDraftProp);
   // The host place this recording is for (embedded only): the banner, the low-disk preflight and
@@ -1036,36 +1042,49 @@ export function RecorderScreen({
               onStop={() => void screenCapture?.stop()}
             />
           )}
-          <View style={styles.commands}>
-            <CloseButton
-              onClose={handleClose}
-              overVideo
-              label="Close recorder"
-              testID="recorder.close"
-            />
+          {/* Three zones: the side zones share the space equally, so Tools sits under Record whichever
+              commands are shown. When the sides can't hold their commands (narrow screen, large
+              text), one centred group that wraps instead, so no target leaves the screen. */}
+          <View
+            style={[styles.commands, !commandZones && styles.commandsGrouped]}
+            onLayout={(e) => {
+              const width = Math.floor(e.nativeEvent.layout.width);
+              setCommandRowWidth((previous) => (previous === width ? previous : width));
+            }}>
             <View
-              // Reserve the Edit target so the other commands stay put before the first take.
-              style={!canOpenEdit && styles.hiddenCommand}
-              pointerEvents={canOpenEdit ? 'auto' : 'none'}
-              accessibilityElementsHidden={!canOpenEdit}
-              importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
-              <RecorderCommandButton
-                title="Edit"
-                label="Edit clips"
-                icon="scissors"
-                onPress={() => {
-                  if (!canOpenEdit) return;
-                  editTip.retire();
-                  open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
-                }}
-                disabled={!canOpenEdit || isRecording || dragging || history.replaying}
-                testID="recorder.edit"
+              style={
+                commandZones ? [styles.commandZone, styles.commandZoneStart] : styles.commandGroup
+              }>
+              <CloseButton
+                onClose={handleClose}
+                overVideo
+                label="Close recorder"
+                testID="recorder.close"
               />
-              {canOpenEdit && editTip.mounted && (
-                <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                  <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
-                </View>
-              )}
+              <View
+                // Reserve the Edit target so the other commands stay put before the first take.
+                style={!canOpenEdit && styles.hiddenCommand}
+                pointerEvents={canOpenEdit ? 'auto' : 'none'}
+                accessibilityElementsHidden={!canOpenEdit}
+                importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
+                <RecorderCommandButton
+                  title="Edit"
+                  label="Edit clips"
+                  icon="scissors"
+                  onPress={() => {
+                    if (!canOpenEdit) return;
+                    editTip.retire();
+                    open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
+                  }}
+                  disabled={!canOpenEdit || isRecording || dragging || history.replaying}
+                  testID="recorder.edit"
+                />
+                {canOpenEdit && editTip.mounted && (
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
+                  </View>
+                )}
+              </View>
             </View>
             <RecorderCommandButton
               title="Tools"
@@ -1076,8 +1095,7 @@ export function RecorderScreen({
               expanded={showCameraTools}
               testID="recorder.tools"
             />
-            {/* Reserve the slot before the first clip, keeping the other commands still. */}
-            <View style={styles.exportSlot}>
+            <View style={commandZones ? styles.commandZone : styles.exportSlot}>
               {draftId && segments.length > 0 && (
                 <ExportButton
                   onPress={() => open(() => onExport(draftId))}
@@ -1142,12 +1160,16 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: Spacing.two,
     gap: Spacing.one,
-    flexWrap: 'wrap',
   },
-  exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-end' },
+  // Each side packs against Tools with the row's gap, so the gaps match on both sides.
+  commandZone: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  commandZoneStart: { justifyContent: 'flex-end' },
+  // The fallback: the commands as one centred group that wraps, Export's slot reserved.
+  commandsGrouped: { justifyContent: 'center', flexWrap: 'wrap' },
+  commandGroup: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-start' },
   hiddenCommand: { transform: [{ scale: 0 }] },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.

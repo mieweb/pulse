@@ -774,7 +774,8 @@ export function ExportScreen({
               finished ||
               web) && (
               <View style={styles.uploadSection}>
-                <SectionHeader title="Upload" />
+                {/* On the content's edge: this section's text and buttons aren't in a card. */}
+                <SectionHeader title="Upload" style={styles.uploadHeader} />
 
                 {uState.status === 'uploading' ? (
                   <View style={[styles.uploadingBar, elementSurface]}>
@@ -1125,6 +1126,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
   },
   uploadSection: { alignSelf: 'stretch', gap: Spacing.two, marginTop: Spacing.two },
+  uploadHeader: { paddingHorizontal: 0 },
   // The in-flight upload, in the Upload button's place: the same 52pt card, so nothing moves.
   uploadingBar: {
     flexDirection: 'row',
