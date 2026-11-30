@@ -232,6 +232,23 @@ describe('parseUploadDeepLink: a link for a place', () => {
     });
   });
 
+  it('reads exactly one native callback on a place link in either wire form', () => {
+    const url = 'timehuddle://open/app/tickets/42?team=t1';
+    const hint = '&nativeReturn=' + encodeURIComponent(url);
+    expect(placeOf(link(FOR_HUDDLE, hint))).toMatchObject({ nativeReturnUrl: url });
+    const universal = link(FOR_HUDDLE, hint).replace(
+      'pulsecam://?',
+      'https://link.test/pulse/open#',
+    );
+    expect(parseUploadDeepLink(universal, 'link.test')).toMatchObject({
+      ok: true,
+      link: { place: { nativeReturnUrl: url } },
+    });
+    expect(placeOf(link(FOR_HUDDLE, hint + hint))).not.toHaveProperty('nativeReturnUrl');
+    expect(placeOf(link(FOR_HUDDLE, '&nativeReturn=bad'))).not.toHaveProperty('nativeReturnUrl');
+    expect(placeOf(link('opaque', hint))).toBeUndefined();
+  });
+
   it('a QR link carries only a label and a name; one with no hints still has its place', () => {
     expect(placeOf(link(FOR_HUDDLE, '&label=Huddle&name=Update'))).toEqual({
       ref: 'u1:huddle:t1',
