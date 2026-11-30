@@ -208,7 +208,8 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
 
   // Show the sheet for a request once the navigator can take a push (a cold-start link arrives
   // before it's mounted). A second link while it's open replaces what the open sheet shows; one
-  // that arrives as the sheet is swiped away opens it again (`closed`).
+  // that arrives as the sheet is swiped away opens it again (`closed`), as does one that needs a
+  // taller sheet than Android opened (the sheet closes itself to reopen: `PairingSheet`).
   useEffect(() => {
     if (!request || sheetOpen.current || !navigationReady) return;
     sheetOpen.current = true;

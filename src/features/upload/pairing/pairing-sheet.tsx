@@ -1,7 +1,12 @@
 import { ClipboardPasteButton } from 'expo-clipboard';
-import { type NativeStackNavigationProp, Stack, useNavigation } from 'expo-router';
+import {
+  type NativeStackNavigationProp,
+  Stack,
+  useLocalSearchParams,
+  useNavigation,
+} from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
@@ -49,10 +54,32 @@ export function pairingSheetOptions(nativeReturn: boolean) {
 export function PairingSheet() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { request, connect, pairPasted, cancel, closed } = usePairingSheet();
+  const { request: current, connect, pairPasted, cancel, closed } = usePairingSheet();
 
   // Decided when the sheet opens, as its route options are (`tallSheetOptions`).
   const [scrolls] = useState(() => !tallSheetFits());
+  // Whether the route opened full height, from the same inputs as `pairingSheetOptions`.
+  const { nativeReturn: openedForReturn } = useLocalSearchParams<{ nativeReturn?: string }>();
+  const openedFullHeight = scrolls || openedForReturn === '1';
+  // Android doesn't apply a detents change to an open sheet: react-native-screens reads
+  // `sheetAllowedDetents` only as it presents it (and on keyboard changes). A native-return request
+  // that replaces a plain one in a sheet opened sized to its content would keep that height, with
+  // its pinned buttons below the screen. So the sheet closes instead, and the provider opens it
+  // again, full height, for that request. iOS applies the change in place.
+  const reopens =
+    Platform.OS === 'android' &&
+    !openedFullHeight &&
+    current?.kind === 'confirm' &&
+    !!current.nativeReturnUrl;
+  // Once it starts closing to reopen, it stays closing, whatever arrives next: the reopened sheet
+  // shows the provider's newest request.
+  const [leaving, setLeaving] = useState(false);
+  if (reopens && !leaving) setLeaving(true);
+  // What this sheet shows: the provider's request, or while it closes to reopen, the one it
+  // showed before (the new one doesn't fit this sheet).
+  const [onScreen, setOnScreen] = useState(current);
+  if (!leaving && !reopens && onScreen !== current) setOnScreen(current);
+  const request = leaving ? onScreen : current;
   // Ticked for this request only: a link that replaces it in the open sheet starts unticked, so
   // it never trusts a server the person didn't see.
   const [dontAskFor, setDontAskFor] = useState<PairingRequest | null>(null);
@@ -60,7 +87,7 @@ export function PairingSheet() {
 
   // Swiped down without an answer: tell the provider which request went unanswered. Read through
   // refs so this runs on unmount only, not each time the provider hands over new callbacks.
-  const shown = useRef(request);
+  const shown = useRef(current);
   const onClosed = useRef(closed);
   const answered = useRef(false);
   // From the moment the sheet starts to close, `shown` stays the request it was closed on: one
@@ -76,9 +103,15 @@ export function PairingSheet() {
     [navigation],
   );
   useEffect(() => {
-    if (request && !closing.current) shown.current = request;
+    // Closing to reopen, `shown` stays the request the sheet showed too, never the new one: the
+    // provider's `closed` then sees a newer request waiting and opens the sheet again for it,
+    // rather than taking it as dismissed and dropping it.
+    if (current && !closing.current && !leaving) shown.current = current;
     onClosed.current = closed;
-  }, [request, closed]);
+  }, [current, closed, leaving]);
+  useEffect(() => {
+    if (leaving) navigation.goBack();
+  }, [leaving, navigation]);
   useEffect(
     () => () => {
       if (!answered.current && shown.current) onClosed.current(shown.current);
@@ -87,7 +120,10 @@ export function PairingSheet() {
   );
   // Mounted until its closing animation ends: a link's recorder waits for that.
   useEffect(() => pairingSheetPresence.enter(), []);
+  // Closing to reopen, its buttons answer nothing: the request they show was replaced, and an
+  // answer would leave the waiting one without a sheet.
   const answer = (action: () => void) => () => {
+    if (leaving) return;
     answered.current = true;
     action();
   };
@@ -105,7 +141,7 @@ export function PairingSheet() {
   return (
     <View collapsable={false} style={fullHeight ? styles.fill : undefined}>
       {/* The route opened this way already (`pairingSheetOptions`); this follows a request that
-          replaces the one the open sheet shows. */}
+          replaces the one the open sheet shows (iOS; on Android the sheet reopens, `reopens`). */}
       <Stack.Screen options={{ sheetAllowedDetents: fullHeight ? [1] : 'fitToContents' }} />
       {/* Every request's sheet is the app's header and body (and, for a native return, pinned
           actions). The title stays above the body in both, which keeps the body's scroll view off
@@ -183,7 +219,9 @@ export function PairingSheet() {
               tintColor={dontAsk ? theme.accent : theme.textSecondary}
               scalesWithText
             />
-            <ThemedText type="body">Don’t ask again for this server</ThemedText>
+            <ThemedText type="body" style={styles.dontAskLabel}>
+              Don’t ask again for this server
+            </ThemedText>
           </Pressable>
         )}
 
@@ -197,6 +235,7 @@ export function PairingSheet() {
               foregroundColor="#ffffff"
               style={styles.button}
               onPress={(data) => {
+                if (leaving) return;
                 answered.current = true;
                 pairPasted(data.type === 'text' ? data.text : '');
               }}
@@ -294,4 +333,6 @@ const styles = StyleSheet.create({
   pairButton: { flex: 1 },
   cancel: { paddingVertical: Spacing.two, paddingHorizontal: Spacing.four },
   dontAsk: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  // Wraps at large text sizes instead of running past the sheet's edge.
+  dontAskLabel: { flexShrink: 1 },
 });
