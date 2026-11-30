@@ -1,5 +1,13 @@
 # Project edit controls on iPhone
 
+## Spoken cue in build 3483
+
+**Spoken cue** opens with the word **beep**, **10 ms before** and **100 ms after** each saved word’s midpoint. The [build 3483 screenshot](cue-10-100.png) shows the fields on an iPhone 17 Pro simulator. The [project planner](../../../../src/features/ai-edit/project-plan.ts) defines the defaults used by both the [edit form](../../../../src/features/ai-edit/ai-edit-screen.tsx) and the [cut calculation](../../../../src/features/ai-edit/project-plan.test.ts).
+
+On the synthetic timeline, the new defaults produced two 110 ms clips. Setting the fields to 50 and 250 ms produced two 300 ms clips. A previously saved cut retained its two one-second clips. [Recorded source ranges and durations](simulator-report-3483.json)
+
+## Earlier project mode checks
+
 A developer Release build ran on an iPhone 17 Pro simulator with iOS 26.0. Native accessibility selectors opened a synthetic project from Drafts, tapped **AI edit**, and exercised the [edit form](../../../../src/features/ai-edit/ai-edit-screen.tsx). The [project edit guide](../../../../docs/ai-editing.md) describes the controls and their inputs.
 
 | View                                                                      | Evidence                                                                                        |

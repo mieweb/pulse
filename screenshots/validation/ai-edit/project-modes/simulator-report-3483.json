@@ -1,0 +1,50 @@
+{
+  "build": "3483",
+  "simulator": "iPhone 17 Pro, iOS 26.0",
+  "bundleSha256": "002ebc458aa026796306586c758f023176e372489ec73ffe0db341fd21a8b467",
+  "configSha256": "4d390ce2beaaa025d37d2597c4a5d0b60e0e70a3ec3fad3aa0f1ec6517f77505",
+  "assetsVerified": 23,
+  "checks": {
+    "buildDisplay": "3483",
+    "noteCount": 3,
+    "defaultMode": "narration",
+    "narration": {
+      "beats": 1,
+      "durationMs": 1500,
+      "voiceovers": 1
+    },
+    "defaults": {
+      "word": "beep",
+      "beforeMs": 10,
+      "afterMs": 100
+    },
+    "cue": {
+      "rangesMs": [
+        [2190, 2300],
+        [9190, 9300]
+      ],
+      "clipDurationsMs": [110, 110],
+      "totalMs": 220,
+      "beats": 2
+    },
+    "customCue": {
+      "rangesMs": [
+        [2150, 2450],
+        [9150, 9450]
+      ],
+      "clipDurationsMs": [300, 300],
+      "totalMs": 600,
+      "beats": 2
+    },
+    "uniqueNewDrafts": 3,
+    "previousDefaultsPreserved": {
+      "beforeMs": 400,
+      "afterMs": 600,
+      "rangesMs": [
+        [1800, 2800],
+        [8800, 9800]
+      ]
+    },
+    "endpointClosed": true
+  }
+}
