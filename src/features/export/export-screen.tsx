@@ -148,7 +148,7 @@ function fileBytes(path: string): number | null {
 /**
  * Merges the draft into one video, previews it, and offers the primary action (the pool's Upload,
  * or handing the video back to a host), Share and Save to Photos. It never navigates: the shell
- * leaves from `onClose` and goes back to a host page from `onBackToHost`.
+ * leaves from `onClose` and opens a web page from `onOpenWebReturn`.
  */
 export function ExportScreen({
   draftId,
@@ -157,7 +157,7 @@ export function ExportScreen({
   photosAddPurpose = true,
   onClose,
   onTrim,
-  onBackToHost,
+  onOpenWebReturn,
   onReady,
 }: ExportScreenProps) {
   const insets = useSafeAreaInsets();
@@ -269,20 +269,31 @@ export function ExportScreen({
   // the upload ran — and for a while after it finished, which `finished` alone (an upload that
   // ended while this screen was open) doesn't cover.
   const [openedAt] = useState(() => Date.now());
-  const back =
-    onBackToHost && announcement && (justFinished || announcement.at > openedAt - RETURN_OFFER_MS)
-      ? targets.backToHost(announcement.returnTo)
+  const nativeReturn = pool && !uploading ? targets.nativeReturn : null;
+  const web =
+    onOpenWebReturn &&
+    announcement &&
+    (justFinished || announcement.at > openedAt - RETURN_OFFER_MS)
+      ? targets.webReturn(announcement.returnTo)
       : null;
-  const backButton = back && (
+  const webButton = web && onOpenWebReturn && (
     <>
-      {/* Says where it leads: the host ends the label, which is never cut, only wrapped. */}
       <PrimaryButton
-        label={back.label}
-        icon="arrow.uturn.backward"
+        label={web.label}
+        icon="link"
+        variant={nativeReturn ? 'card' : 'filled'}
         truncate="never"
-        onPress={() => onBackToHost?.(back.url)}
+        onPress={() =>
+          void onOpenWebReturn(web.url).catch(() =>
+            showToast({
+              kind: 'error',
+              title: 'Couldn’t open the web page',
+              message: 'Your video was uploaded. You can try the web link again.',
+            }),
+          )
+        }
       />
-      {back.unusualHost && (
+      {web.unusualHost && (
         <ThemedText type="footnote" themeColor="warning">
           This address contains unusual characters. It may imitate another site’s name.
         </ThemedText>
@@ -757,7 +768,7 @@ export function ExportScreen({
               targets.reopen ||
               uState.status === 'uploading' ||
               finished ||
-              back) && (
+              web) && (
               <View style={styles.uploadSection}>
                 <SectionHeader title="Upload" />
 
@@ -785,13 +796,12 @@ export function ExportScreen({
                 ) : finished ? (
                   // Side by side in one 52pt row — the same space the Upload button took, so the
                   // preview doesn't shrink when the upload finishes. The "link copied" toast
-                  // covers what the old note under these buttons said. An upload to the draft's own
-                  // place adds "Back to <app>" above them, the step the person most likely wants next.
+                  // covers what the old note under these buttons said.
                   <View style={styles.finishedStack}>
-                    {backButton}
+                    {webButton}
                     <View style={styles.finishedRow}>
                       <PrimaryButton
-                        variant={back ? 'card' : 'filled'}
+                        variant={nativeReturn || web ? 'card' : 'filled'}
                         label="Watch"
                         icon="play.fill"
                         onPress={() => void targets.watch(finished.link.url)}
@@ -811,11 +821,11 @@ export function ExportScreen({
                       )}
                     </View>
                   </View>
-                ) : back ? (
+                ) : web ? (
                   // An upload that finished before this screen was opened again: its way back, then
                   // whatever there is to upload to next.
                   <View style={styles.finishedStack}>
-                    {backButton}
+                    {webButton}
                     {selectorAndUpload}
                   </View>
                 ) : (
@@ -826,6 +836,25 @@ export function ExportScreen({
         </View>
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.two }]}>
+        {nativeReturn && (
+          <PrimaryButton
+            label={`Back to ${nativeReturn.app}`}
+            icon="arrow.uturn.backward"
+            truncate="never"
+            style={styles.nativeReturn}
+            testID="export.nativeReturn"
+            onPress={() =>
+              void nativeReturn.open().catch(() =>
+                showToast({
+                  kind: 'error',
+                  title: `Couldn’t open ${nativeReturn.app}`,
+                  message:
+                    'Your recording was uploaded. Open the app that started this project to find it. You can also replay the recording in Pulse.',
+                }),
+              )
+            }
+          />
+        )}
         <CloseButton onClose={close} label="Back from export" testID="export.close" />
       </View>
     </KeyboardAvoidingView>
@@ -997,10 +1026,10 @@ const styles = StyleSheet.create({
   footer: {
     flexShrink: 0,
     paddingHorizontal: Spacing.three,
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: Spacing.two,
   },
+  nativeReturn: { alignSelf: 'stretch' },
   previewFrame: {
     alignSelf: 'stretch',
     alignItems: 'center',

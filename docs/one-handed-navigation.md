@@ -7,6 +7,13 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## TimeHuddle native return (#347)
+
+The native pairing sheet has full-width buttons to connect with return, connect without return,
+or cancel. Export keeps **Back to TimeHuddle** directly above its lower Back control after
+delivery to the project's place. A missing app leaves those controls available. The web return
+has its own browser button. See the [pairing and recovery flow](native-return.md).
+
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow

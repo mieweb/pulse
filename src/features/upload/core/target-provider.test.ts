@@ -81,9 +81,10 @@ describe('NO_TARGETS', () => {
     expect(NO_TARGETS.picker).toBeNull();
     expect(NO_TARGETS.picked).toBeNull();
     expect(NO_TARGETS.reopen).toBeNull();
+    expect(NO_TARGETS.nativeReturn).toBeNull();
     expect(await NO_TARGETS.resolvePicked()).toBeNull();
     expect(
-      NO_TARGETS.backToHost({ url: 'https://huddle.example.test/ticket/12', app: 'Huddle' }),
+      NO_TARGETS.webReturn({ url: 'https://huddle.example.test/ticket/12', app: 'Huddle' }),
     ).toBeNull();
   });
 });

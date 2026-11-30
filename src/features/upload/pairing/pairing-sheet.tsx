@@ -1,5 +1,5 @@
 import { ClipboardPasteButton } from 'expo-clipboard';
-import { type NativeStackNavigationProp, useNavigation } from 'expo-router';
+import { type NativeStackNavigationProp, Stack, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -78,14 +78,21 @@ export function PairingSheet() {
 
   if (!request) return null;
   const isPaste = request.kind === 'paste';
+  const nativeReturn = request.kind === 'confirm' ? request.nativeReturnUrl : null;
 
   return (
-    <View collapsable={false} style={scrolls ? styles.fill : undefined}>
+    <View collapsable={false} style={scrolls || nativeReturn ? styles.fill : undefined}>
+      <Stack.Screen
+        options={{ sheetAllowedDetents: scrolls || nativeReturn ? [1] : 'fitToContents' }}
+      />
       {/* Sized to its content; at large text sizes or on a short screen it opens full height and
           scrolls instead, so Connect is never cut off (`tallSheetFits`). */}
       <SheetBody
-        scrolls={scrolls}
-        style={[styles.container, { paddingBottom: insets.bottom + Spacing.four }]}>
+        scrolls={scrolls || !!nativeReturn}
+        style={[
+          styles.container,
+          { paddingBottom: nativeReturn ? Spacing.four : insets.bottom + Spacing.four },
+        ]}>
         {/* Leading-aligned like the app's other sheets; the buttons stay centered. */}
         <ThemedText type="title2">
           {isPaste ? 'Finish pairing' : 'Connect to this server?'}
@@ -103,7 +110,11 @@ export function PairingSheet() {
           {/* The whole host, never shortened: its end is exactly what a look-alike changes
             ("pulsevault.os.mieweb.org.evil-site.example"), so it wraps instead. */}
           <ThemedText type="headline" style={styles.serverHost}>
-            {request.kind === 'confirm' ? request.host : 'The link you copied'}
+            {request.kind === 'confirm'
+              ? nativeReturn
+                ? request.link.server
+                : request.host
+              : 'The link you copied'}
           </ThemedText>
         </View>
 
@@ -121,7 +132,17 @@ export function PairingSheet() {
             : 'Your videos will upload here. Only connect if you recognize it.'}
         </ThemedText>
 
-        {!isPaste && (
+        {nativeReturn && (
+          <View style={styles.destination}>
+            <ThemedText type="headline">Return to TimeHuddle after upload?</ThemedText>
+            <ThemedText type="body" themeColor="textSecondary">
+              Allow this project to reopen this address when you tap Back to TimeHuddle.
+            </ThemedText>
+            <ThemedText type="footnote">{nativeReturn}</ThemedText>
+          </View>
+        )}
+
+        {!isPaste && !nativeReturn && (
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: dontAsk }}
@@ -162,7 +183,7 @@ export function PairingSheet() {
               </ThemedText>
             </Pressable>
           </View>
-        ) : (
+        ) : nativeReturn ? null : (
           // The app's paired actions: side by side in one row, the choice on the right. (Paste
           // keeps Apple's own button, whose size and shape iOS fixes.)
           <View style={styles.pair}>
@@ -174,7 +195,7 @@ export function PairingSheet() {
             />
             <PrimaryButton
               label="Connect"
-              onPress={answer(() => connect(dontAsk))}
+              onPress={answer(() => connect(request, dontAsk))}
               style={styles.pairButton}
             />
           </View>
@@ -187,6 +208,20 @@ export function PairingSheet() {
           </ThemedText>
         )}
       </SheetBody>
+      {nativeReturn && (
+        <View style={[styles.nativeActions, { paddingBottom: insets.bottom + Spacing.two }]}>
+          <PrimaryButton
+            label="Connect & allow return"
+            onPress={answer(() => connect(request, false, true))}
+          />
+          <PrimaryButton
+            variant="card"
+            label="Connect without return"
+            onPress={answer(() => connect(request, false))}
+          />
+          <PrimaryButton variant="card" label="Cancel" onPress={answer(cancel)} />
+        </View>
+      )}
     </View>
   );
 }
@@ -199,6 +234,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   fill: { flex: 1 },
+  destination: { alignSelf: 'stretch', gap: Spacing.one },
+  nativeActions: {
+    alignSelf: 'stretch',
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.two,
+    gap: Spacing.two,
+  },
   footnote: { alignSelf: 'stretch', textAlign: 'center' },
   server: {
     flexDirection: 'row',

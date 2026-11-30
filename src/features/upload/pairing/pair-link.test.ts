@@ -4,7 +4,14 @@ import type { CapabilitiesResult } from '@/features/upload/core/capabilities';
 import type { TokenCheck } from '@/features/upload/core/token-check';
 
 import type { UploadDeepLink } from './deep-link';
-import { createLinkGate, createSaveOrder, type PairDeps, pairLink, screenLink } from './pair-link';
+import {
+  createLinkGate,
+  createSaveOrder,
+  type PairDeps,
+  pairingConfirmation,
+  pairLink,
+  screenLink,
+} from './pair-link';
 
 const NOW = 1_700_000_000_000;
 const token = (expMs: number, ref?: string) =>
@@ -33,6 +40,51 @@ const forPlace = (over: Partial<UploadDeepLink> = {}): UploadDeepLink => ({
   token: token(NOW + 600_000, 'r1'),
   place: { ref: 'r1', label: 'Team · Huddle', name: null, app: null, returnUrl: null },
   ...over,
+});
+
+describe('pairingConfirmation', () => {
+  const place = forPlace().place!;
+  const url = 'timehuddle://open/app/tickets/t1';
+  const native = forPlace({ place: { ...place, nativeReturnUrl: url } });
+
+  for (const trusted of [true, false]) {
+    it(`asks for a new native return even when server trust is ${trusted}`, async () => {
+      expect(
+        await pairingConfirmation(native, {
+          isTrustedServer: async () => trusted,
+          hasNativeReturnForPlace: async (server, ref) => {
+            expect([server, ref]).toEqual([SERVER, place.ref]);
+            return false;
+          },
+        }),
+      ).toEqual({ required: true, nativeReturnUrl: url });
+    });
+
+    it(`keeps the registered route on renewal with server trust ${trusted}`, async () => {
+      expect(
+        await pairingConfirmation(native, {
+          isTrustedServer: async () => trusted,
+          hasNativeReturnForPlace: async () => true,
+        }),
+      ).toEqual({ required: !trusted, nativeReturnUrl: null });
+    });
+  }
+
+  it('pairs a trusted plain or web link without a registration lookup', async () => {
+    for (const link of [plain(), forPlace({ place: { ...place, returnUrl: SERVER } })]) {
+      let lookedUp = false;
+      expect(
+        await pairingConfirmation(link, {
+          isTrustedServer: async () => true,
+          hasNativeReturnForPlace: async () => {
+            lookedUp = true;
+            return false;
+          },
+        }),
+      ).toEqual({ required: false, nativeReturnUrl: null });
+      expect(lookedUp).toBe(false);
+    }
+  });
 });
 
 describe('createLinkGate', () => {

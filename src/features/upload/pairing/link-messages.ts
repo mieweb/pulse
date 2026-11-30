@@ -1,7 +1,7 @@
 import type { ReturnTo } from '@/features/upload/core/types';
 import { hasNonAsciiHost, shortHost } from '@/utils/format';
 
-import { cleanApp, readReturnUrl } from './deep-link';
+import { readReturnUrl } from './deep-link';
 
 /**
  * The one way Pulse says a place needs a new link (its link expired, was refused, or was used up
@@ -68,24 +68,15 @@ export function recorderFailedToast(host: string): ToastText {
   };
 }
 
-/**
- * The "Back to …" button for a finished upload's way back, or `null` when there is none to offer.
- * The app's name is the link's own word and isn't signed; where the button leads is the URL's
- * host, so the host is always in the label and always at its end, and the button never cuts the
- * label, only wraps it (the host itself is shortened only by dropping subdomains, `shortHost`). `unusualHost`: the host has non-ASCII letters or their punycode, which
- * can pass for another name — the screen says so beside the button, as the pairing sheet does.
- */
-export function backToHost(
+/** The explicit browser action names the verified URL host, independently of the link's app hint. */
+export function webReturn(
   returnTo: ReturnTo | null | undefined,
 ): { url: string; label: string; unusualHost: boolean } | null {
   const target = readReturnUrl(returnTo?.url);
   if (!target) return null;
-  const app = cleanApp(returnTo?.app);
-  const host = shortHost(target.host);
   return {
     url: target.url,
-    label:
-      app && app.toLowerCase() !== target.host ? `Back to ${app} · ${host}` : `Back to ${host}`,
+    label: `Open in browser · ${shortHost(target.host)}`,
     unusualHost: hasNonAsciiHost(target.host) || /(^|\.)xn--/i.test(target.host),
   };
 }

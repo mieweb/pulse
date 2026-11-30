@@ -106,6 +106,28 @@ export async function screenLink(
   return outcome === 'paired' ? 'replayed' : (outcome ?? 'ok');
 }
 
+/**
+ * Trusting uploads to a host never grants a native app permission to open. Once a project
+ * has a registered destination, a new pairing only renews its upload capability.
+ */
+export async function pairingConfirmation(
+  link: UploadDeepLink,
+  deps: {
+    isTrustedServer(server: string): Promise<boolean>;
+    hasNativeReturnForPlace(server: string, ref: string): Promise<boolean>;
+  },
+): Promise<{ required: boolean; nativeReturnUrl: string | null }> {
+  const { place, server } = link;
+  const [trusted, registered] = await Promise.all([
+    deps.isTrustedServer(server).catch(() => false),
+    place?.nativeReturnUrl
+      ? deps.hasNativeReturnForPlace(server, place.ref).catch(() => false)
+      : false,
+  ]);
+  const nativeReturnUrl = (!registered && place?.nativeReturnUrl) || null;
+  return { required: !trusted || !!nativeReturnUrl, nativeReturnUrl };
+}
+
 export type PairFailure =
   /** The server can't be reached, or doesn't speak this app's protocol. */
   | 'unreachable'

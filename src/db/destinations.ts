@@ -2,7 +2,8 @@ import * as Crypto from 'expo-crypto';
 import { and, desc, eq, isNull, type SQL, sql } from 'drizzle-orm';
 
 import { db } from './client';
-import { drafts, uploadDestinations } from './schema';
+import { drafts, segments, uploadDestinations } from './schema';
+import type { DraftContext } from './drafts';
 import { deleteDestinationToken, getDestinationToken, setDestinationToken } from './secure-token';
 
 /**
@@ -16,6 +17,8 @@ export type PairedDestination = {
   server: string;
   token: string | null;
   artifactId: string;
+  /** Place named by the claimed upload, when present. */
+  ref?: string | null;
 };
 
 /**
@@ -29,6 +32,8 @@ export type DestinationPlace = {
   label: string | null;
   app: string | null;
   returnUrl: string | null;
+  /** Only after the person approved the callback and the server accepted its token. */
+  nativeReturnUrl?: string | null;
 };
 
 /** The non-secret portion, persisted in the `upload_destinations` table. The token (a live
@@ -60,6 +65,72 @@ function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
   const result = pairingQueue.then(run, run);
   pairingQueue = result.catch(() => {});
   return result;
+}
+
+const samePlace = ({ server, ref }: DraftContext) =>
+  and(eq(uploadDestinations.server, server), eq(uploadDestinations.ref, ref));
+
+/** The recorder reopens the most recently edited unsent project with a clip for this place. */
+function openDraftForPlace(conn: Pick<typeof db, 'select'>, context: DraftContext) {
+  return conn
+    .select({ id: drafts.id, nativeReturnUrl: drafts.nativeReturnUrl })
+    .from(drafts)
+    .where(
+      and(
+        eq(drafts.contextServer, context.server),
+        eq(drafts.contextRef, context.ref),
+        isNull(drafts.uploadStatus),
+        sql`exists (select 1 from ${segments} where ${segments.draftId} = ${drafts.id})`,
+      ),
+    )
+    .orderBy(desc(drafts.lastModified))
+    .limit(1);
+}
+
+function pendingNativeReturn(conn: Pick<typeof db, 'select'>, context: DraftContext) {
+  return conn
+    .select({ url: uploadDestinations.nativeReturnUrl })
+    .from(uploadDestinations)
+    .where(samePlace(context));
+}
+
+/** The place already has a confirmed callback awaiting recording or on the project it will open. */
+export function hasNativeReturnForPlace(server: string, ref: string): Promise<boolean> {
+  return oneAtATime(async () => {
+    const context = { server, ref };
+    const [pending] = await pendingNativeReturn(db, context);
+    if (pending?.url) return true;
+    const [draft] = await openDraftForPlace(db, context);
+    return !!draft?.nativeReturnUrl;
+  });
+}
+
+/** Move the pending registration to one draft in the caller's transaction. The pool row can
+ * outlive that project (deleted or uploaded elsewhere) and must not register its next one. */
+export function takeNativeReturn(
+  tx: Pick<typeof db, 'select' | 'update'>,
+  context: DraftContext,
+): string | null {
+  const pending = pendingNativeReturn(tx, context).get();
+  if (!pending?.url) return null;
+  tx.update(uploadDestinations).set({ nativeReturnUrl: null }).where(samePlace(context)).run();
+  return pending.url;
+}
+
+// A recorder may have finished its first clip since pairing. Bind a pending or newly approved
+// callback to that project while opening it, leaving its first registration in place.
+export function bindOpenDraftForPlace(
+  tx: Pick<typeof db, 'select' | 'update'>,
+  context: DraftContext,
+  approvedUrl?: string,
+): string | null {
+  const open = openDraftForPlace(tx, context).get();
+  if (!open) return null;
+  const nativeReturnUrl = takeNativeReturn(tx, context) ?? approvedUrl;
+  if (nativeReturnUrl && !open.nativeReturnUrl) {
+    tx.update(drafts).set({ nativeReturnUrl }).where(eq(drafts.id, open.id)).run();
+  }
+  return open.id;
 }
 
 /**
@@ -121,7 +192,8 @@ async function upsertPlace(
     .where(and(eq(uploadDestinations.server, dest.server), eq(uploadDestinations.ref, place.ref)));
   if (match && !takesOver(await getDestinationToken(match.id))) return match.id;
   const id = match?.id ?? Crypto.randomUUID();
-  const link = { artifactId: dest.artifactId, ...place };
+  const { nativeReturnUrl, ...hints } = place;
+  const link = { artifactId: dest.artifactId, ...hints };
   // The row and its token live in two stores, so the two writes can't be one. The token goes
   // last, and the old one is cleared first: stopped anywhere in between, the row has no token
   // (and isn't offered, see `useDestinations`) rather than a new upload id with the old link's
@@ -136,6 +208,24 @@ async function upsertPlace(
     await db.insert(uploadDestinations).values({ id, server: dest.server, ...link });
   }
   await setDestinationToken(id, dest.token);
+  if (nativeReturnUrl) {
+    // Only a successfully paired link can register a return. Persist it before opening the
+    // recorder so a restart after pairing keeps an existing project's newly approved callback.
+    const context = { server: dest.server, ref: place.ref };
+    try {
+      db.transaction((tx) => {
+        if (bindOpenDraftForPlace(tx, context, nativeReturnUrl)) return;
+        tx.update(uploadDestinations)
+          .set({ nativeReturnUrl })
+          .where(and(eq(uploadDestinations.id, id), isNull(uploadDestinations.nativeReturnUrl)))
+          .run();
+      });
+    } catch (error) {
+      // A failed registration must remain retryable with the same link. A held link skips pairing.
+      await setDestinationToken(id, null);
+      throw error;
+    }
+  }
   // The same upload paired as a plain link, by a build that didn't read places yet: the place's
   // row is that link now, and two rows for one upload would offer it twice.
   const plain = await db
