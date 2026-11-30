@@ -176,6 +176,8 @@ export function anchorForExactPlayhead(
   totalMs: number,
   timeMs: number,
   freshId: () => string,
+  /** Each clip's source frame length, ms: a cut within a frame of an edge is that edge. */
+  frameMs: readonly number[] = [],
 ): ClipAnchor {
   const n = Math.min(clips.length, starts.length);
   if (n === 0 || !Number.isFinite(timeMs) || timeMs >= totalMs) return END;
@@ -189,9 +191,10 @@ export function anchorForExactPlayhead(
   if (offsetMs === 0) return anchorAtSlot(i, ids);
   const clip = clips[i];
   const sourceMs = clip.edit.startMs + offsetMs * clip.edit.speed;
-  if (!isSplitInterior(sourceMs, clip.edit.startMs, clip.edit.endMs, clip.edit.speed)) {
-    // The same tolerance as Split's enabled state and the storage guard, measured after speed.
-    // Floating-point reconstruction of a fractional split can land on either side of its edge.
+  if (!isSplitInterior(sourceMs, clip.edit.startMs, clip.edit.endMs, clip.edit.speed, frameMs[i])) {
+    // The same tolerance as Split's enabled state, measured after speed. The preview cuts on
+    // whole source frames, so a fresh cut's boundary can sit up to a frame either side of the
+    // playhead that made it. Storage keeps only the 1 ms guard: it has no frame rate.
     const nearerStart = sourceMs - clip.edit.startMs <= clip.edit.endMs - sourceMs;
     return anchorAtSlot(nearerStart ? i : i + 1, ids);
   }

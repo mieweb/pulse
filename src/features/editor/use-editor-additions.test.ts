@@ -162,6 +162,7 @@ beforeEach(() => {
   props = {
     draftId: 'd',
     clips: [clip('a')],
+    frameMs: [],
     layout: { starts: [0], totalMs: 4000 },
     timeMs: { get: () => 1000 } as unknown as SharedValue<number>,
     focused: true,

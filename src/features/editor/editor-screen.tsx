@@ -246,6 +246,13 @@ export function EditorScreen({
   const captionStyle = useMemo(() => captionStyleFor(captionYValue), [captionYValue]);
   const { showToast } = useToast();
   const fpsOf = useFrameRates(clips.map((c) => c.uri));
+  // Each clip's source frame, ms (30 fps until probed). The preview cuts on whole source frames,
+  // so Split and an exact + treat a cut within a frame of a clip edge as that edge.
+  const frameRates = clips.map((c) => fpsOf(c.uri) ?? 30).join(',');
+  const frameMs = useMemo(
+    () => (frameRates ? frameRates.split(',').map((fps) => 1000 / Number(fps)) : []),
+    [frameRates],
+  );
   const peaks = useWaveforms(
     clips.map((c) => c.uri),
     !!status?.ready,
@@ -598,7 +605,7 @@ export function EditorScreen({
   };
 
   const sel = current >= 0 ? clips[current] : null;
-  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs);
+  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs, frameMs);
   const selFps = sel ? fpsOf(sel.uri) : null;
   const trim: TrimInfo | null =
     sel?.editable && selFps
@@ -717,6 +724,7 @@ export function EditorScreen({
   const add = useEditorAdditions({
     draftId,
     clips,
+    frameMs,
     layout,
     timeMs: values.timeMs,
     focused,
@@ -738,12 +746,33 @@ export function EditorScreen({
   });
   const { screen, screenLive } = add;
 
+  // After a Split, the playhead goes onto the cut as the rebuilt preview lays it out. The preview
+  // cuts on whole source frames, so that boundary can sit up to a frame from the exact playhead.
+  // Left alone if the playhead moved meanwhile, or the right half never shows up.
+  const parkOnSplit = useRef<{ id: string; fromMs: number; until: number } | null>(null);
+  useEffect(() => {
+    const p = parkOnSplit.current;
+    if (!p) return;
+    if (Date.now() > p.until) {
+      parkOnSplit.current = null;
+      return;
+    }
+    const i = clips.findIndex((c) => c.id === p.id);
+    // Wait for the engine's positions of the halves (`builtStatus` describes these clips).
+    if (i < 0 || !builtStatus) return;
+    parkOnSplit.current = null;
+    const at = layout.starts[i];
+    if (at !== undefined && Math.abs(values.timeMs.get() - p.fromMs) < 0.5) ctl.seekTo(at);
+    // Only a new layout places it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
+
   /** Split the current source window without adding media; one history step rejoins it. */
   const split = () => {
     if (splitting.current || history.busy || add.busy) return;
     ctl.pause();
     const timeMs = values.timeMs.get();
-    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID);
+    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID, frameMs);
     if (!anchor) return;
     splitting.current = true;
     setSplitBusy(true);
@@ -757,6 +786,7 @@ export function EditorScreen({
         const receipt = await splitSegment(draftId, anchor);
         history.recordAdded([], [receipt]);
         ctl.seekTo(timeMs);
+        parkOnSplit.current = { id: receipt.rightId, fromMs: timeMs, until: Date.now() + 3000 };
       } catch (error) {
         showToast({
           kind: 'error',

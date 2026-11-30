@@ -115,6 +115,16 @@ both clip edges, after applying speed. Positions within that tolerance use the e
 direct storage splits reject them. This prevents floating-point reconstruction of a fractional
 boundary from producing a fragment whose stored duration rounds to zero.
 
+The editor widens that tolerance by one source frame of the clip (its probed rate, 30 fps until
+known), also after speed, for Split's enabled state and for both Split's and the exact +'s
+anchors. Both native engines cut a trimmed window on whole source frames and report clip starts
+in whole milliseconds, and the editor positions its playhead against those reports. Right after
+a cut, the preview's boundary can sit up to a frame from the exact playhead that made it, so the
+unchanged playhead maps back to up to a frame inside a half. Without the frame, a repeat Split
+there cut a sub-frame fragment, which the engine then padded to a whole frame. After a Split, the
+playhead also moves onto the boundary the rebuilt preview reports. Storage keeps only the 1 ms
+guard, since it doesn't know frame rates.
+
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is
 canceled. A canceled partial batch keeps one history step for the clips already committed. The

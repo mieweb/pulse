@@ -244,21 +244,31 @@ export function segmentEditValue(s: Segment, value: string | null | undefined): 
 /** Timeline milliseconds treated as an existing boundary, not a new split fragment. */
 export const SPLIT_BOUNDARY_TOLERANCE_MS = 1;
 
-/** Shared by UI worklets, captured anchors and storage; persisted durations round to whole ms. */
+/**
+ * Whether `sourceMs` cuts `[startMs, endMs]` into two halves that both play. Each half must be
+ * longer than `SPLIT_BOUNDARY_TOLERANCE_MS` plus `frameMs` (one source frame) on the timeline.
+ *
+ * Why a frame: both preview/merge engines cut a trimmed window on whole source frames
+ * (pulse-editor `MergePlan.window` on Android, `Timeline.trimRange` on iOS) and report clip
+ * starts in whole ms, and the editor's playhead positions come from those reports. After a cut,
+ * the engine's boundary sits up to one source frame (plus that ms) away from the exact playhead,
+ * so converting the unchanged playhead back to source time lands up to a frame inside a half.
+ * A cut closer than a frame to an edge would also round onto that edge, and the engine pads such
+ * a fragment to a whole frame, lengthening the timeline. `frameMs` is 0 where the frame rate is
+ * unknown (storage), which keeps only the 1 ms guard against empty halves.
+ * Shared by UI worklets, captured anchors and storage; persisted durations round to whole ms.
+ */
 export function isSplitInterior(
   sourceMs: number,
   startMs: number,
   endMs: number,
   speed: number,
+  frameMs = 0,
 ): boolean {
   'worklet';
-  return (
-    Number.isFinite(sourceMs) &&
-    Number.isFinite(speed) &&
-    speed > 0 &&
-    (sourceMs - startMs) / speed > SPLIT_BOUNDARY_TOLERANCE_MS &&
-    (endMs - sourceMs) / speed > SPLIT_BOUNDARY_TOLERANCE_MS
-  );
+  if (!Number.isFinite(sourceMs) || !Number.isFinite(speed) || !(speed > 0)) return false;
+  const minMs = SPLIT_BOUNDARY_TOLERANCE_MS + (frameMs > 0 ? frameMs / speed : 0);
+  return (sourceMs - startMs) / speed > minMs && (endMs - sourceMs) / speed > minMs;
 }
 
 /** Split the rendered source interval without copying or encoding its underlying media. */

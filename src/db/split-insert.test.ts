@@ -65,6 +65,9 @@ import { heldMediaPaths } from '@/core/media-holds';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 // eslint-disable-next-line import/no-restricted-paths -- exercise the real DB/history integration
 import { createEditorHistory } from '@/features/editor/editor-history-store';
+// eslint-disable-next-line import/no-restricted-paths -- Split's availability over stored halves
+import { canSplitAtPlayhead, clipSplitAnchor } from '@/features/editor/clip-split';
+import { engineLayout } from '@/test-support/engine-layout';
 // eslint-disable-next-line import/no-restricted-paths -- verify caption projection after a stored cut
 import { composeCaptions } from '@/features/transcription/compose';
 // eslint-disable-next-line import/no-restricted-paths -- verify the real native export contract
@@ -1059,6 +1062,76 @@ describe('standalone split at playhead', () => {
         }
         expect(h.failed).not.toHaveBeenCalled();
         expect(t.heard).toEqual([]);
+      } finally {
+        h.history.dispose();
+      }
+    },
+  );
+
+  it.each([
+    { speed: 1.25, playhead: 750.123 },
+    { speed: 1.1, playhead: 750 },
+    { speed: 1, playhead: 513 },
+  ])(
+    'repeat Split at $playhead ms ($speed×) on the preview layout makes no fragment, through Undo/Redo',
+    async ({ speed, playhead }) => {
+      const t = await setup();
+      await setClipEdit(t.a, { ...edit, speed });
+      // The editor's view of the draft, with clip starts as the 30 fps preview reports them.
+      const editor = async () => {
+        const clips = (await segmentsForDraft(t.d)).map((row) => {
+          const r = clipRender(row);
+          return {
+            id: row.id,
+            sourceKey: renderKey(row),
+            edit: { startMs: r.inMs, endMs: r.outMs, speed: r.speed },
+          };
+        });
+        const layout = engineLayout(
+          clips.map((c) => c.edit),
+          30,
+        );
+        const frames = clips.map(() => 1000 / 30);
+        return {
+          clips,
+          splittable: () =>
+            canSplitAtPlayhead(
+              clips.map((c) => c.edit),
+              layout.starts,
+              layout.totalMs,
+              playhead,
+              frames,
+            ),
+          anchor: (fresh: () => string) => clipSplitAnchor(clips, layout, playhead, fresh, frames),
+        };
+      };
+      const first = (await editor()).anchor(() => `${t.d}-right`);
+      const receipt = await splitSegment(t.d, first!);
+      const applied = await segmentsForDraft(t.d);
+      expect(applied.map((row) => row.id)).toEqual([t.a, `${t.d}-right`, t.b]);
+      const fresh = jest.fn(() => `${t.d}-fragment`);
+      for (let tap = 0; tap < 3; tap++) {
+        const now = await editor();
+        expect(now.splittable()).toBe(false);
+        expect(now.anchor(fresh)).toBeNull();
+      }
+      expect(fresh).not.toHaveBeenCalled();
+      const h = databaseHistory(t.d);
+      h.history.recordAdded([], [receipt]);
+      try {
+        for (let cycle = 0; cycle < 2; cycle++) {
+          h.history.undo(await h.present(), h.apply);
+          await h.settled();
+          expect((await segmentsForDraft(t.d)).map((row) => row.id)).toEqual([t.a, t.b]);
+          expect((await editor()).splittable()).toBe(true);
+          h.history.redo(await h.present(), h.apply);
+          await h.settled();
+          expect(contentRows(await segmentsForDraft(t.d))).toEqual(contentRows(applied));
+          const redone = await editor();
+          expect(redone.splittable()).toBe(false);
+          expect(redone.anchor(fresh)).toBeNull();
+        }
+        expect(h.failed).not.toHaveBeenCalled();
       } finally {
         h.history.dispose();
       }
