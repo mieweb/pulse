@@ -440,3 +440,45 @@ describe('Split and the exact + before the frame rate is known', () => {
     expect(clipSplitAnchor([clip], layout, 960, freshId, ten)?.split?.sourceMs).toBe(1000);
   });
 });
+
+describe('the playhead kept on a slowed clip whose slot is fractional', () => {
+  const fps = 30;
+  const f = 1000 / fps;
+  /** The source frame the preview shows at `timeMs` (Android's `frameStartMs` floors the index;
+   * AVPlayer shows the frame that started at or before it). */
+  const shownFrame = (
+    edit: { startMs: number; speed: number },
+    layout: { starts: readonly number[] },
+    timeMs: number,
+  ) => Math.floor((sourceAtTime(edit, layout.starts[0], timeMs, f) * fps) / 1000 + 1e-6);
+
+  it.each([
+    // Copilot's case: a two-frame half at 0.5× has a 133 ms slot (133.333 floored); its second
+    // frame starts at 66.667, past the old cap of 133 - 66.667.
+    { startMs: 1000, endMs: 1000 + 2 * f, speed: 0.5 },
+    { startMs: 1000, endMs: 1000 + 3 * f, speed: 0.5 },
+    { startMs: 500, endMs: 500 + 5 * f, speed: 0.75 },
+    { startMs: 0, endMs: 7 * f, speed: 0.25 },
+    { startMs: 400, endMs: 400 + 4 * f, speed: 1.25 },
+  ])('stays on each source frame of [$startMs, $endMs] at $speed×', (edit) => {
+    const clip = { id: 'c', uri: 'c.mp4', edit };
+    const next = { id: 'n', uri: 'n.mp4', edit: { startMs: 0, endMs: 1000, speed: 1 } };
+    const clips = [clip, next];
+    const layout = engineLayout(
+      clips.map((c) => c.edit),
+      fps,
+    );
+    const first = Math.round(edit.startMs / f);
+    const last = Math.round(edit.endMs / f) - 1;
+    for (let k = first; k <= last; k++) {
+      const at = playheadAtSource(clips, layout, { id: 'c', sourceMs: k * f }, [f, f]);
+      expect(at).not.toBeNull();
+      expect(at!).toBeLessThan(layout.starts[1]);
+      expect(shownFrame(edit, layout, at!)).toBe(k);
+    }
+    // A moment late in the last frame, past the floored slot, is on that frame, not the next clip.
+    const end = playheadAtSource(clips, layout, { id: 'c', sourceMs: edit.endMs - 0.1 }, [f, f]);
+    expect(end!).toBeLessThan(layout.starts[1]);
+    expect(shownFrame(edit, layout, end!)).toBe(last);
+  });
+});

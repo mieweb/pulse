@@ -126,7 +126,13 @@ export function playheadAtSource(
   const end = i + 1 < layout.starts.length ? layout.starts[i + 1] : layout.totalMs;
   const frame = frameMs[i] > 0 ? frameMs[i] : 0;
   const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frame);
-  return clamp(at, start, Math.max(start, end - frame / c.edit.speed));
+  if (at < end || !(frame > 0)) return clamp(at, start, Math.max(start, end));
+  // Past the slot, the moment is on the clip's last source frame: where that frame starts, counted
+  // in whole frames from the first (not through the µs-rounded window ends, which can land a hair
+  // before it). Not the slot's end less a frame: the slot is whole ms (floored), so that can fall
+  // before the last frame, and the preview would show the one before it.
+  const frames = Math.max(1, Math.round((endMs - startMs) / frame));
+  return clamp(start + ((frames - 1) * frame) / c.edit.speed, start, Math.max(start, end));
 }
 
 /** A playhead kept on a moment of a clip's source while the clips change (`playheadAtSource`). */
