@@ -117,6 +117,7 @@ import {
   voiceoverWords,
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
+import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { useTheme } from '@/hooks/use-theme';
 import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
@@ -257,6 +258,7 @@ export function EditorScreen({
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
   const { width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
+  const textSizeKey = useTextSizeKey();
   const toggleSnap = () => {
     const enabled = !snapEnabled;
     haptics.tap();
@@ -1234,6 +1236,48 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
+  const play = (
+    <Pressable
+      onPress={togglePreview}
+      disabled={voiceoverMode && voiceover.busy}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={playing ? 'Pause' : 'Play'}
+      testID="editor.play"
+      style={styles.play}>
+      <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
+    </Pressable>
+  );
+  const snap = (
+    <Pressable
+      testID="editor.snap"
+      accessibilityRole="switch"
+      accessibilityLabel="Snap to transitions"
+      accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
+      accessibilityState={{ checked: snapEnabled }}
+      onPress={toggleSnap}
+      style={styles.snapTarget}>
+      <View
+        style={[
+          styles.snapPill,
+          { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
+        ]}>
+        <Icon
+          name={snapEnabled ? 'checkmark' : 'circle'}
+          size={13}
+          weight="semibold"
+          tintColor={snapEnabled ? theme.background : theme.text}
+        />
+        <Text
+          style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}>
+          Snap
+        </Text>
+      </View>
+    </Pressable>
+  );
+
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
     <Sortable.PortalProvider>
@@ -1297,6 +1341,8 @@ export function EditorScreen({
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
         <Pressable
+          // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
+          key={textSizeKey}
           style={[styles.transport, wrapTransport && styles.wrappedTransport]}
           onPress={deselect}
           accessible={false}>
@@ -1313,42 +1359,19 @@ export function EditorScreen({
               / {formatTime(layout.totalMs)}
             </Text>
           </View>
-          <Pressable
-            onPress={togglePreview}
-            disabled={voiceoverMode && voiceover.busy}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={playing ? 'Pause' : 'Play'}
-            testID="editor.play"
-            style={styles.play}>
-            <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
-          </Pressable>
-          <Pressable
-            testID="editor.snap"
-            accessibilityRole="switch"
-            accessibilityLabel="Snap to transitions"
-            accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
-            accessibilityState={{ checked: snapEnabled }}
-            onPress={toggleSnap}
-            style={styles.snapTarget}>
-            <View
-              style={[
-                styles.snapPill,
-                { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
-              ]}>
-              <Icon
-                name={snapEnabled ? 'checkmark' : 'circle'}
-                size={13}
-                weight="semibold"
-                tintColor={snapEnabled ? theme.background : theme.text}
-              />
-              <Text
-                style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}>
-                Snap
-              </Text>
-            </View>
-          </Pressable>
-          <View style={[styles.switchSlot, wrapTransport && styles.wrappedSwitchSlot]}>
+          {wrapTransport ? (
+            // Three equal cells under the timecode, so Play sits under it at any text size.
+            <>
+              <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
+              <View style={styles.wrappedCell}>{play}</View>
+            </>
+          ) : (
+            <>
+              {play}
+              {snap}
+            </>
+          )}
+          <View style={styles.switchSlot}>
             {!voiceoverMode && (
               <ViewSwitcher
                 view={view}
@@ -1699,9 +1722,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  wrappedTransport: { height: 'auto', flexWrap: 'wrap', justifyContent: 'space-evenly' },
+  wrappedTransport: { height: 'auto', flexWrap: 'wrap' },
   wrappedTimes: { flex: 0, flexBasis: '100%', justifyContent: 'center' },
-  wrappedSwitchSlot: { flex: 0 },
+  wrappedCell: { flex: 1, alignItems: 'center' },
+  wrappedCellStart: { alignItems: 'flex-start' },
   snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   snapPill: {
     flexDirection: 'row',
