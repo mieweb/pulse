@@ -13,6 +13,7 @@ import { userMessage } from '@/utils/user-message';
 
 import { restoreLibraryBackup } from './library-backup';
 import { exportDrafts } from './pack';
+import { saveToDevice, savedToast } from './save-to-device';
 import { importPulseFile, skippedSummary } from './unpack';
 import { importProjectFile, pulseFileKind } from './unpack-project';
 
@@ -37,10 +38,11 @@ const confirmRestore = () =>
     ),
   );
 
-type TransferState = 'idle' | 'exporting' | 'importing';
+type TransferState = 'idle' | 'exporting' | 'saving' | 'importing';
 
 /**
- * Drives `.pulse` export (multi-select → share sheet) and import (document picker → disk + DB).
+ * Drives `.pulse` export (multi-select → share sheet, or a picked folder on Android) and import
+ * (document picker → disk + DB).
  * A single `state` gates re-entry so a slow pack/unpack can't be triggered twice.
  */
 export function useDraftTransfer() {
@@ -67,6 +69,24 @@ export function useDraftTransfer() {
         kind: 'error',
         title: 'Couldn’t export drafts',
         message: userMessage(e, 'Try again.', 'export'),
+      });
+    } finally {
+      setState('idle');
+    }
+  }
+
+  /** Android: pack the selected drafts into a `.pulse` file and save it in a folder they pick. */
+  async function saveDrafts(draftIds: string[]): Promise<void> {
+    if (busy || draftIds.length === 0) return;
+    setState('saving');
+    try {
+      const saved = await saveToDevice(() => exportDrafts(expoDb, draftIds, Date.now()));
+      if (saved) showToast(savedToast(saved));
+    } catch (e) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t save drafts',
+        message: userMessage(e, 'Try again.', 'save drafts'),
       });
     } finally {
       setState('idle');
@@ -129,5 +149,5 @@ export function useDraftTransfer() {
     }
   }
 
-  return { state, busy, shareDrafts, importDrafts };
+  return { state, busy, shareDrafts, saveDrafts, importDrafts };
 }

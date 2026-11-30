@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Directory } from 'expo-file-system';
 
-jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-
-import { Directory, FileHandle } from '@/test-support/expo-fs-node';
+import { FileHandle } from '@/test-support/expo-fs-node';
 
 import {
   canSaveToDevice,
@@ -13,7 +12,12 @@ import {
   isPickerCancel,
   SAVE_MIME_TYPE,
   saveIntoFolder,
+  savedToast,
+  saveToDevice,
 } from './save-to-device';
+
+// The Node-fs stand-in, with `Directory.pickDirectoryAsync` set per test below.
+jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 
 describe('canSaveToDevice', () => {
   it('is Android only: iOS saves from its share sheet', () => {
@@ -61,7 +65,9 @@ describe('displayName', () => {
     expect(displayName(tree)).toBe('Documents');
     expect(displayName(`${tree}/`)).toBe('Documents');
     expect(
-      displayName('content://com.android.externalstorage.documents/tree/primary%3ADownload%2FPulse'),
+      displayName(
+        'content://com.android.externalstorage.documents/tree/primary%3ADownload%2FPulse',
+      ),
     ).toBe('Pulse');
   });
 
@@ -123,5 +129,74 @@ describe('saveIntoFolder', () => {
       'No space left on device',
     );
     expect(readdirSync(out)).toEqual([]);
+  });
+});
+
+describe('saveToDevice', () => {
+  let base: string;
+  let out: string;
+  let built: string;
+  const pick = jest.fn<(initialUri?: string) => Promise<Directory>>();
+  const build = jest.fn(async () => {
+    writeFileSync(built, 'zip bytes');
+    return `file://${built}`;
+  });
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'pulse-save-to-device-'));
+    out = join(base, 'Documents');
+    built = join(base, 'pulse-draft-Trip-1764500000000.pulse');
+    new Directory(out).create();
+    pick.mockReset();
+    build.mockClear();
+    (Directory as unknown as { pickDirectoryAsync: typeof pick }).pickDirectoryAsync = pick;
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('asks for the folder first: cancelling builds nothing and saves nothing', async () => {
+    pick.mockRejectedValue({ code: 'ERR_PICKER_CANCELLED', message: 'cancelled' });
+
+    await expect(saveToDevice(build)).resolves.toBeNull();
+    expect(build).not.toHaveBeenCalled();
+    expect(readdirSync(out)).toEqual([]);
+  });
+
+  it('builds, saves into the picked folder and clears the built copy', async () => {
+    pick.mockResolvedValue(new Directory(out));
+
+    const saved = await saveToDevice(build);
+
+    expect(saved).toEqual({ name: 'pulse-draft-Trip-1764500000000.pulse', folder: 'Documents' });
+    expect(readFileSync(join(out, saved!.name), 'utf8')).toBe('zip bytes');
+    expect(existsSync(built)).toBe(false);
+  });
+
+  it('passes a picker failure on', async () => {
+    pick.mockRejectedValue(new Error('No activity found'));
+    await expect(saveToDevice(build)).rejects.toThrow('No activity found');
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it('clears the built copy when the save fails', async () => {
+    pick.mockResolvedValue(new Directory(join(base, 'gone'))); // no such folder: create fails
+
+    await expect(saveToDevice(build)).rejects.toThrow();
+    expect(existsSync(built)).toBe(false);
+  });
+});
+
+describe('savedToast', () => {
+  it('says where it went, then the name', () => {
+    expect(savedToast({ name: 'pulse-library-1.pulse', folder: 'Documents' })).toEqual({
+      title: 'Saved to Documents',
+      message: 'pulse-library-1.pulse',
+    });
+    expect(savedToast({ name: 'pulse-library-1.pulse', folder: null })).toEqual({
+      title: 'Saved to device',
+      message: 'pulse-library-1.pulse',
+    });
   });
 });

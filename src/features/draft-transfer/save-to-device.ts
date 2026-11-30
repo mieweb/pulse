@@ -14,7 +14,8 @@ export const canSaveToDevice = (os: string): boolean => os === 'android';
 export const SAVE_MIME_TYPE = 'application/octet-stream';
 
 /** The folder picker opens here: the root of storage and Download can't be picked on Android 11+. */
-const DOCUMENTS_URI = 'content://com.android.externalstorage.documents/document/primary%3ADocuments';
+const DOCUMENTS_URI =
+  'content://com.android.externalstorage.documents/document/primary%3ADocuments';
 
 /** Bytes per read and write: a backup can be gigabytes, so it's copied a piece at a time. */
 const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -96,3 +97,32 @@ export async function saveIntoFolder(sourceUri: string, folder: Directory): Prom
   }
   return displayName(target.uri) ?? source.name;
 }
+
+/** What was saved, for the toast: the file's name and the folder's, when it has one. */
+export type Saved = { name: string; folder: string | null };
+
+/**
+ * Pick a folder, then build the `.pulse` file and save it there. The folder comes first, so
+ * backing out of it costs nothing and leaves no file: `null` then. The built file in the cache is
+ * removed afterwards, saved or not: a library backup can be as large as the library.
+ */
+export async function saveToDevice(build: () => Promise<string>): Promise<Saved | null> {
+  const folder = await pickSaveFolder();
+  if (!folder) return null;
+  const uri = await build();
+  try {
+    const name = await saveIntoFolder(uri, folder);
+    return { name, folder: displayName(folder.uri) };
+  } finally {
+    try {
+      const built = new File(uri);
+      if (built.exists) built.delete();
+    } catch {}
+  }
+}
+
+/** The success toast: where it went, then the file's name. */
+export const savedToast = ({ name, folder }: Saved) => ({
+  title: folder ? `Saved to ${folder}` : 'Saved to device',
+  message: name,
+});

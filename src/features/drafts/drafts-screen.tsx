@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionMenu, type Anchor } from '@/components/action-menu';
@@ -12,6 +12,7 @@ import { FloatShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import { deleteDraft, draftListQuery, duplicateDraft, renameDraft } from '@/db/drafts';
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
@@ -63,7 +64,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   // and turns each card into a checkbox; `selectedIds` tracks the chosen drafts.
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const { busy, state: transferState, shareDrafts, importDrafts } = useDraftTransfer();
+  const { busy, state: transferState, shareDrafts, saveDrafts, importDrafts } = useDraftTransfer();
   const { showToast } = useToast();
 
   // Appearance preference (system-follow / pinned light / pinned dark), persisted so it
@@ -116,6 +117,8 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
 
   const exporting = transferState === 'exporting';
   const shareDisabled = selectedIds.size === 0 || (busy && !exporting);
+  const saving = transferState === 'saving';
+  const saveDisabled = selectedIds.size === 0 || (busy && !saving);
 
   const toggleSelectAll = () =>
     setSelectedIds(allSelected ? new Set() : new Set(visibleDrafts.map((d) => d.id)));
@@ -421,6 +424,39 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         />
       )}
 
+      {/* Android's share sheet has no Files target for a .pulse, so it gets Save to device beside
+          Share. iOS saves from its share sheet. */}
+      {selectionMode && canSaveToDevice(Platform.OS) && (
+        <Pressable
+          onPress={() => saveDrafts([...selectedIds])}
+          // As Share: busy keeps full strength with its spinner, and ignores taps.
+          disabled={selectedIds.size === 0 || busy}
+          accessibilityRole="button"
+          accessibilityLabel="Save selected drafts to device"
+          accessibilityHint="Saves them as one .pulse file in a folder you choose"
+          accessibilityState={{ disabled: saveDisabled, busy: saving }}
+          style={({ pressed }) => [
+            styles.fab,
+            styles.fabSecondary,
+            {
+              backgroundColor: theme.cardRaised,
+              bottom: insets.bottom + Spacing.four,
+              opacity: saveDisabled ? Opacity.disabled : pressed ? Opacity.pressed : 1,
+            },
+          ]}>
+          {saving ? (
+            <ActivityIndicator color={theme.accent} />
+          ) : (
+            <Icon
+              name="square.and.arrow.down"
+              size={26}
+              weight="semibold"
+              tintColor={theme.accent}
+            />
+          )}
+        </Pressable>
+      )}
+
       {selectionMode ? (
         <Pressable
           onPress={() => shareDrafts([...selectedIds])}
@@ -530,4 +566,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...FloatShadow,
   },
+  // Save to device (Android), just left of the Share button.
+  fabSecondary: { right: Spacing.four + 60 + Spacing.three },
 });
