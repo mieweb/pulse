@@ -215,10 +215,16 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   // that arrives as the sheet is swiped away opens it again (`closed`), as does one that needs a
   // taller sheet than Android opened (the sheet closes itself to reopen: `PairingSheet`).
   useEffect(() => {
-    if (!request || sheetOpen.current || !navigationReady) return;
+    // The newest request, not this render's: an answer can run after a render commits and before
+    // this effect does (on Android a Connect tap on the replacement sheet lands there). It closes
+    // the sheet and clears the request, so pushing for the render's request would open an empty
+    // sheet that, dismissed unanswered with nothing shown, never reports `closed`, leaving
+    // `sheetOpen` set and every later link without a sheet.
+    const current = requestRef.current;
+    if (!current || sheetOpen.current || !navigationReady) return;
     sheetOpen.current = true;
     // Its presentation is decided as it opens (`pairingSheetOptions`).
-    const nativeReturn = request.kind === 'confirm' && !!request.nativeReturnUrl;
+    const nativeReturn = current.kind === 'confirm' && !!current.nativeReturnUrl;
     router.push({ pathname: '/pair', params: nativeReturn ? { nativeReturn: '1' } : {} });
   }, [request, navigationReady, sheetGone]);
 
