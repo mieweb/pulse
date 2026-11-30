@@ -90,7 +90,8 @@ const CHIP_TEXT_SCALE = 1.2;
 
 type Props = {
   segments: Segment[];
-  onReorder: (ids: string[]) => void;
+  keepEmptySpace: boolean;
+  onReorder: (ids: string[]) => Promise<boolean>;
   onDelete: (id: string) => void;
   onSelect: (id: string) => void;
   /** Fired true when a drag begins, false when it ends — lets the recorder hide its record
@@ -101,15 +102,27 @@ type Props = {
   /** The insert cursor (#308): where new clips go. Moved here by a tap off the clips, a drag of its
    *  handle, or VoiceOver's adjust; each move is `onInsertAnchorChange`. */
   insertAnchor: ClipAnchor;
-  onInsertAnchorChange: (anchor: ClipAnchor) => void;
+  onInsertAnchorChange: (anchor: ClipAnchor, expected?: ClipAnchor) => void;
   /** False while a take records: the cursor stays where the take will go. */
   cursorEnabled: boolean;
+  /** The draft must be ready to store the reorder and its Undo step. */
+  sortEnabled: boolean;
 };
 
 export function SegmentBar(props: Props) {
   // Gate BEFORE the hooks mount: useScrollOffset warns on every empty-draft render
   // while its ref has no ScrollView attached, so the hooks live in Bar below.
-  if (props.segments.length === 0) return null;
+  if (props.segments.length === 0) {
+    if (!props.keepEmptySpace) return null;
+    return (
+      <GlassPill
+        style={[styles.bar, styles.emptyBar]}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      />
+    );
+  }
   return <Bar {...props} />;
 }
 
@@ -123,6 +136,7 @@ function Bar({
   insertAnchor,
   onInsertAnchorChange,
   cursorEnabled,
+  sortEnabled,
 }: Props) {
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useScrollOffset(scrollRef);
@@ -181,6 +195,7 @@ function Bar({
   // (CursorTapArea) or VoiceOver's adjust. Moving it plays nothing. It goes by the order on screen:
   // after a drop, the grid shows the new order a beat before the draft's clips catch up.
   const [dropped, setDropped] = useState<{ base: Segment[]; ids: string[] } | null>(null);
+  const [gridVersion, setGridVersion] = useState(0);
   const shownIds = orderShown(segments, ids, dropped);
   const byId = new Map(segments.map((s) => [s.id, s]));
   const clipInfo = shownIds.flatMap((id) => {
@@ -328,10 +343,17 @@ function Bar({
         latest.current.onDelete(key);
       } else {
         const order = data.map((s) => s.id);
+        const nextCursor = cursorAfterReorder(cursor, before, order);
         setDropped({ base, ids: order });
-        // The cursor keeps its place on the strip while the clips move round it.
-        latest.current.onInsertAnchorChange(cursorAfterReorder(cursor, before, order));
-        latest.current.onReorder(order);
+        // A take started before the write completes uses the boundary the person sees.
+        latest.current.onInsertAnchorChange(nextCursor, cursor);
+        void latest.current.onReorder(order).then((saved) => {
+          if (saved || !mounted.current) return;
+          // Restore the committed grid and cursor, leaving a newer cursor choice alone.
+          latest.current.onInsertAnchorChange(cursor, nextCursor);
+          setDropped(null);
+          setGridVersion((version) => version + 1);
+        });
       }
       overTrash.set(false);
       draggedKey.current = null;
@@ -433,6 +455,8 @@ function Bar({
                 }
               }}>
               <Sortable.Grid
+                key={gridVersion}
+                sortEnabled={sortEnabled}
                 rows={1}
                 rowHeight={THUMB_HEIGHT}
                 columnGap={TRACK_GAP}
@@ -566,6 +590,8 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
     borderCurve: 'continuous',
   },
+  // Keep the shutter and Undo in place after the last clip is undone.
+  emptyBar: { height: THUMB_HEIGHT + 2 * (BAR_LANE + POP_LANE) },
   // The bar's glass background (dark-scrim fallback via GlassPill) — fills the bar behind
   // its content and carries the rounding.
   barSurface: {

@@ -137,7 +137,9 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   its namespace's database. A failed shutdown checkpoint leaves the library open for a retry.
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
   it in the host result. Explicitly discarding a draft made by the current flow still deletes it.
-  A recorder can reopen that empty draft in the editor for Redo; video export requires live clips.
+  The recorder and editor share the draft's history. Either screen can redo the addition that
+  emptied a draft. On the recorder, Redo appears beside Undo and Edit remains available in the
+  bottom row. Video export requires live clips.
 - **Addition Undo/Redo:** the clip rows, their transcripts and the resulting stacks commit in the
   same SQLite transaction. A failed transaction leaves both at the previous state. Dormant Redo
   rows retain their edits, labels, captions and transcripts; split receipts also retain the
