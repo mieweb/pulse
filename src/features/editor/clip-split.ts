@@ -69,12 +69,15 @@ export function clipSplitAnchor(
 
 /**
  * Where the playhead goes to stay on a moment of a clip's source after the clips changed (a speed
- * change, Reset, Undo/Redo), or null while that clip isn't in the list. `frameMs` as above.
+ * change, Reset, Undo/Redo), or null while no clip holds it. `frameMs` as above.
  *
  * The moment stays in the clip it was in, except where a split moved it to a neighbour: a Redo
  * of a split keeps the rejoined clip's id on the left half, while the cut itself (the left half's
  * end) is the right half's first frame. There the playhead goes onto the boundary, as after the
  * Split, not a frame into the left half. A clip's end otherwise stops at its last source frame.
+ *
+ * A clip that went (an Undo of a split takes out its right half) hands the moment to the clip of
+ * the same file whose window holds it (the rejoined original), the one nearest `keep.index`.
  */
 export function playheadAtSource(
   clips: readonly {
@@ -83,21 +86,29 @@ export function playheadAtSource(
     edit: { startMs: number; endMs: number; speed: number };
   }[],
   layout: { starts: readonly number[]; totalMs: number },
-  keep: { id: string; sourceMs: number },
+  keep: { id: string; sourceMs: number; uri?: string; index?: number },
   frameMs: readonly number[],
 ): number | null {
-  const kept = clips.findIndex((c) => c.id === keep.id);
-  if (kept < 0) return null;
   // The preview's whole-frame window, within a microsecond (floating-point error through speed).
   const window = (j: number) => ({
     startMs: snapToFrame(clips[j].edit.startMs, frameMs[j] ?? 0),
     endMs: snapToFrame(clips[j].edit.endMs, frameMs[j] ?? 0),
   });
-  const holds = (j: number) =>
+  const holdsIn = (uri: string | undefined) => (j: number) =>
     !!clips[j] &&
-    clips[j].uri === clips[kept].uri &&
+    clips[j].uri === uri &&
     window(j).startMs - 0.001 <= keep.sourceMs &&
     keep.sourceMs < window(j).endMs - 0.001;
+  let kept = clips.findIndex((c) => c.id === keep.id);
+  if (kept < 0) {
+    const near = keep.index ?? 0;
+    kept = clips
+      .map((_, j) => j)
+      .filter(holdsIn(keep.uri))
+      .reduce((best, j) => (best < 0 || Math.abs(j - near) < Math.abs(best - near) ? j : best), -1);
+    if (kept < 0) return null;
+  }
+  const holds = holdsIn(clips[kept].uri);
   const i = [kept, kept + 1, kept - 1].find(holds) ?? kept;
   const c = clips[i];
   const { startMs, endMs } = window(i);

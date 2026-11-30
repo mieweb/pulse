@@ -130,7 +130,9 @@ snapped to a whole frame), and Split and the exact + store the cut on a whole so
 a Split, and when Undo/Redo or a speed change keeps the playhead on its source moment, the
 playhead is placed on the clips' lengths and then again on the starts the rebuilt preview
 reports. A moment at a split's cut is the right half's first frame, so Redo of a split puts the
-playhead on the boundary rather than a frame into the left half.
+playhead on the boundary rather than a frame into the left half. Undo of a split takes out the
+right half's id; a moment kept in it moves to the rejoined clip of the same file, so Redo gets the
+cut back rather than the moment under the unchanged timeline position.
 
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is

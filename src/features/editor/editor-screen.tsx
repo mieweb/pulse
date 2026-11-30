@@ -566,6 +566,9 @@ export function EditorScreen({
   // layout's are the clips' exact lengths. A Split places it on its cut the same way.
   const keepOn = useRef<{
     id: string;
+    /** Its file and place: an Undo of a split hands the moment to the rejoined original. */
+    uri?: string;
+    index?: number;
     sourceMs: number;
     until: number;
     /** Where it was put on the clips' layout; null until then. */
@@ -577,6 +580,8 @@ export function EditorScreen({
     const { start } = slotOf(t.index);
     keepOn.current = {
       id: t.clip.id,
+      uri: t.clip.uri,
+      index: t.index,
       sourceMs: sourceAtTime(t.clip.edit, start, Math.max(start, ctl.lastMs), frameMs[t.index]),
       // The change shows on the next render; one that changed no clip (a caption undo) lapses.
       until: Date.now() + 1000,

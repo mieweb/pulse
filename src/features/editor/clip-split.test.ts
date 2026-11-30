@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { engineLayout } from '@/test-support/engine-layout';
-import { sourceAtTime } from '@/utils/segment-window';
+import { sourceAtTime, timeAtSource } from '@/utils/segment-window';
 
 import { canSplitAtPlayhead, canSplitClip, clipSplitAnchor, playheadAtSource } from './clip-split';
 import { clipIndexAt, timelineLayout } from './timeline-geometry';
@@ -262,6 +262,8 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
     const e = before[i].edit;
     const keep = {
       id: before[i].id,
+      uri: before[i].uri,
+      index: i,
       sourceMs: sourceAtTime(e, was.starts[i], Math.max(was.starts[i], timeMs), 1000 / fps),
     };
     const computed = timelineLayout(
@@ -269,9 +271,10 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
       null,
     );
     const placed = playheadAtSource(after, computed, keep, frames(after)) ?? timeMs;
-    return (
-      playheadAtSource(after, engineLayout(edits(after), fps, whole), keep, frames(after)) ?? placed
-    );
+    const at =
+      playheadAtSource(after, engineLayout(edits(after), fps, whole), keep, frames(after)) ??
+      placed;
+    return { at, sourceMs: keep.sourceMs };
   };
 
   it.each([
@@ -279,7 +282,7 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
     { speed: 1.1, startMs: 416.67, endMs: 6000, timeMs: 3925 },
     { speed: 1, startMs: 500, endMs: 3500, timeMs: 513 },
   ])(
-    'Redo at $speed× leaves Split disabled at the restored cut',
+    'Undo/Redo at $speed× keep the cut and leave Split disabled at the restored boundary',
     ({ speed, startMs, endMs, timeMs }) => {
       for (const whole of [Math.floor, Math.round]) {
         const original: Clip[] = [
@@ -297,7 +300,12 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
         const split = engineLayout(edits(halves), fps, whole);
         // After the Split the playhead is at the cut, or on the preview's boundary.
         for (const afterSplit of [timeMs, split.starts[1]]) {
-          const undone = keepThrough(halves, original, afterSplit, whole);
+          const { at: undone, sourceMs: moment } = keepThrough(halves, original, afterSplit, whole);
+          // Undo removes the right half's id: the moment stays, in the rejoined clip.
+          expect(undone).toBeCloseTo(
+            timeAtSource(original[0].edit, before.starts[0], moment, 1000 / fps),
+            6,
+          );
           expect(
             canSplitAtPlayhead(
               edits(original),
@@ -307,7 +315,10 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
               frames(original),
             ),
           ).toBe(true);
-          const redone = keepThrough(original, halves, undone, whole);
+          const { at: redone } = keepThrough(original, halves, undone, whole);
+          // Redo puts it back on the boundary the Split left it on (Copilot's 1.25× case went to
+          // 719.333, a frame into the left half, instead of 746).
+          if (afterSplit === split.starts[1]) expect(redone).toBe(split.starts[1]);
           expect(
             canSplitAtPlayhead(edits(halves), split.starts, split.totalMs, redone, frames(halves)),
           ).toBe(false);
