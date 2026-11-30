@@ -4,6 +4,23 @@ The screenshots below are from the standalone app on an iPhone 17 Pro simulator
 running iOS 26.0. The original provider checks used native accessibility labels.
 Physical thumb reach and continuous VoiceOver navigation still need verification.
 
+## About menu
+
+Build 3463 at `5c727e3` moved Endpoints from Home into the About menu.
+Compare the [previous Home](after-home.png) with the [revised Home](home-about-entry.png).
+The [About menu](about-endpoints-menu.png) shows **About Pulse** and **Endpoints**
+beneath the icon. Both rows also fit at [Accessibility Extra Large](about-endpoints-large-text.png).
+
+At standard Large and Accessibility Extra Large text sizes, the simulator tester
+opened each menu item using its native accessibility label. **Close** returned to
+Home with the menu dismissed. At standard Large, the tester also dismissed and
+reopened the menu, selected **Endpoints → Add endpoint → PulseVault**, then used
+**Back**, **Back** and **Close** to return to Home. The entry and its choices sit in
+the upper half of the screen at both sizes. Either-hand reach and continuous
+VoiceOver navigation remain open in the [one-handed navigation audit](../../../docs/one-handed-navigation.md#endpoint-manager).
+
+## Original provider checks
+
 | Screen                | Evidence                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Original Home layouts | [Main at 5076d64](before-home.png) and [the first endpoint-manager build](after-home.png). The first build placed Endpoints directly on Home. |
