@@ -234,6 +234,7 @@ describe('screenLink', () => {
       nowMs: NOW,
       holds: async () => false,
       hasNativeReturn: async () => false,
+      returnDeclined: async () => false,
       outcome: async () => null,
       ...over,
     });
@@ -295,6 +296,47 @@ describe('screenLink', () => {
       };
       expect(await screen(forPlace(), { ...held, hasNativeReturn })).toBe('held');
       expect(lookedUp).toBe(false);
+    });
+
+    it('opens without asking once the person declined this link’s return, replayed or reopened', async () => {
+      // Connect without return, then Android hands the launch intent back on every relaunch from
+      // Recents (or the person opens the same link again): the question was answered.
+      const asked: string[] = [];
+      const returnDeclined = async (artifactId: string) => {
+        asked.push(artifactId);
+        return artifactId === native.artifactId;
+      };
+      expect(await screen(native, { ...held, ...paired, launch: true, returnDeclined })).toBe(
+        'held',
+      );
+      expect(await screen(native, { ...held, returnDeclined })).toBe('held');
+      expect(asked).toEqual([native.artifactId, native.artifactId]);
+    });
+
+    it('still asks about a link whose return nobody declined, though the place declined another', async () => {
+      // Paired before Pulse read callbacks, or from a link without one: the first time it comes
+      // with a callback is the first time anyone can be asked.
+      const returnDeclined = async (artifactId: string) => artifactId === 'another-link';
+      expect(await screen(native, { ...held, returnDeclined })).toBe('held-new-return');
+      expect(await screen(native, { ...held, ...paired, launch: true, returnDeclined })).toBe(
+        'held-new-return',
+      );
+    });
+
+    it('asks when the decline can’t be read', async () => {
+      const broken = async () => {
+        throw new Error('db closed');
+      };
+      expect(await screen(native, { ...held, returnDeclined: broken })).toBe('held-new-return');
+    });
+
+    it('keeps expired and refused links as they were, declined or not', async () => {
+      const declined = { returnDeclined: async () => true };
+      const stale = forPlace({ token: token(NOW - 1000, 'r1'), place: native.place });
+      expect(await screen(stale, { ...held, ...declined })).toBe('expired');
+      expect(await screen(native, { ...refused, ...declined, launch: true })).toBe('refused');
+      // Not held (never paired, or its pairing failed): it goes on to the sheet as usual.
+      expect(await screen(native, declined)).toBe('ok');
     });
 
     it('is still refused once expired, or paired as usual when the place doesn’t hold it', async () => {

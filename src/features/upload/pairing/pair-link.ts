@@ -77,7 +77,10 @@ export function createSaveOrder() {
  * - `held-new-return`: the place holds this very link, but the link now carries a native return
  *   the place has never registered (it was paired before Pulse read callbacks, or without the
  *   return). Trusting the link's server never approves a callback, so the person is still asked;
- *   declining leaves nothing to pair, and the recorder opens as for `held`.
+ *   declining leaves nothing to pair, and the recorder opens as for `held`. Asked once per link:
+ *   after "Connect without return" (`returnDeclined`), the same link is `held`, which Android
+ *   handing its launch intent back on each relaunch would otherwise ask again every time. A new
+ *   link for the place, with its own upload id, is not held, and asks as usual.
  * - `replayed` / `refused`: only for the link the app was launched with, where the system hands an
  *   old one back (`launch`: Android, a relaunch after the process died gets the intent that first
  *   started the app). One Pulse already paired, and no longer holds, has had its upload used (or
@@ -100,6 +103,8 @@ export async function screenLink(
     holds(link: UploadDeepLink): Promise<boolean>;
     /** Whether the place already has a native return registered (`hasNativeReturnForPlace`). */
     hasNativeReturn(server: string, ref: string): Promise<boolean>;
+    /** Whether the person declined this link's native return (`returnDeclined`). */
+    returnDeclined(artifactId: string): Promise<boolean>;
     /** What a link Pulse dealt with before came to (`handledLinkOutcome`). */
     outcome(artifactId: string): Promise<'paired' | 'refused' | null>;
   },
@@ -110,8 +115,9 @@ export async function screenLink(
   if (await opts.holds(link).catch(() => false)) {
     if (!place.nativeReturnUrl) return 'held';
     // A lookup that fails asks, as `pairingConfirmation` does: never a callback nobody approved.
-    const registered = await opts.hasNativeReturn(link.server, place.ref).catch(() => false);
-    return registered ? 'held' : 'held-new-return';
+    if (await opts.hasNativeReturn(link.server, place.ref).catch(() => false)) return 'held';
+    const declined = await opts.returnDeclined(link.artifactId).catch(() => false);
+    return declined ? 'held' : 'held-new-return';
   }
   if (!opts.launch) return 'ok';
   const outcome = await opts.outcome(link.artifactId).catch(() => null);

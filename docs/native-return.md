@@ -52,7 +52,10 @@ check. Its link builder does not emit this optional field.
    saves the approval. A token check authenticates the place. The explicit choice
    authorizes the unsigned callback. If the server gives no answer, Pulse saves
    nothing, so the same link can be opened again or paired without return. A link
-   the place already holds still asks about a callback it has not registered.
+   the place already holds still asks about a callback it has not registered, once.
+   After **Connect without return**, reopening that link (or Android relaunching
+   Pulse from Recents with it) opens the recorder without asking. A new link for
+   the project asks again.
 3. Pulse binds the first approved address to the originating draft. Renewing an
    upload link preserves it, including when the replacement omits a callback or
    names a different build. Draft copies and transfers do not carry this permission.

@@ -39,7 +39,12 @@ import {
   parseUploadDeepLink,
   type UploadDeepLink,
 } from './deep-link';
-import { handledLinkOutcome, rememberHandledLink } from './handled-links';
+import {
+  handledLinkOutcome,
+  rememberHandledLink,
+  rememberReturnDeclined,
+  returnDeclined,
+} from './handled-links';
 import { LINK_HOST } from './link-host';
 import {
   linkExpiredToast,
@@ -392,6 +397,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             place.ref,
           ),
         hasNativeReturn: hasNativeReturnForPlace,
+        returnDeclined,
         outcome: handledLinkOutcome,
       })
         .then((screened) => {
@@ -407,8 +413,8 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             // The place holds this very link: nothing to pair, nobody to ask.
             case 'held':
               return place ? void openPlace({ ...link, place }) : undefined;
-            // The place holds this very link, but its native return was never approved: ask about
-            // the return alone. The recorder opens either way (`connect`).
+            // The place holds this very link, but its native return was never approved or declined:
+            // ask about the return alone. The recorder opens either way (`connect`).
             case 'held-new-return':
               return setRequest({
                 kind: 'confirm',
@@ -493,6 +499,11 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         if (shown.kind !== 'confirm' || shown !== requestRef.current) return;
         const { link } = shown;
         const approvedReturn = allowReturn ? shown.nativeReturnUrl : null;
+        // "Connect without return" answers this link's return for good: reopening it, or Android
+        // handing its launch intent back, opens it without asking again (`screenLink`).
+        if (shown.nativeReturnUrl && !approvedReturn) {
+          void rememberReturnDeclined(link.artifactId).catch(() => {});
+        }
         closeSheet();
         // Without the return, a link the place holds has nothing to pair: it opens at once, as
         // it would have without asking, offline included.
