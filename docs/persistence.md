@@ -56,8 +56,8 @@ quick action requires at least one frame on each side of the cut; use **Transcri
 selections, edge cuts and whole-beat removal.
 Caption **Edit** and **Hide word** continue to change captions only. Preview and export consume
 the saved kept ranges, and one Undo/Redo restores/reapplies the cut across reopening and transfer.
-Separate draft narration keeps its timeline placement, following the existing voiceover contract;
-the speech cut affects the selected source video's picture and sound.
+Narration follows the retained picture. A cut before a take moves it earlier. A cut through it
+removes the matching audio and captions from the mix. The original recording stays in the draft.
 
 **Transcript** opens a frozen review of the current source words. Select multiple words or use
 **Range** to select a passage, in **This beat** or **Whole Pulse**. **Clean up → Analyze** proposes
@@ -93,7 +93,7 @@ Only an explicitly fully removed beat can restore its original with no surviving
 missing ordinary split ranges are skipped. Bulk receipts track every generated range, so a later
 surviving fragment still identifies its operation. Older unmarked entries with no surviving rows
 report a recovery error and keep their history/media rather than guessing which intent occurred.
-Separate draft narration remains anchored as above. Quiet-audio detection is not a semantic speech
+Narration follows the surviving beat ranges as above. Quiet-audio detection is not a semantic speech
 classifier; review very quiet speech and music-backed recordings before applying its proposals.
 
 One Undo step owns a Timeline split and insertion together. Undo takes the inserted clips and
@@ -137,7 +137,9 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   its namespace's database. A failed shutdown checkpoint leaves the library open for a retry.
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
   it in the host result. Explicitly discarding a draft made by the current flow still deletes it.
-  A recorder can reopen that empty draft in the editor for Redo; video export requires live clips.
+  The recorder and editor share the draft's history. Either screen can redo the addition that
+  emptied a draft. On the recorder, Redo appears beside Undo and Edit remains available in the
+  bottom row. Video export requires live clips.
 - **Addition Undo/Redo:** the clip rows, their transcripts and the resulting stacks commit in the
   same SQLite transaction. A failed transaction leaves both at the previous state. Dormant Redo
   rows retain their edits, labels, captions and transcripts; split receipts also retain the
@@ -152,6 +154,15 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   [`src/db/addition-history.ts`](../src/db/addition-history.ts).
   Creating a summary establishes its collected clips as the initial baseline with empty stacks;
   subsequent additions and edits use the same durable history as other drafts.
+- A narration word edit from the Captions toolbar saves the take’s previous and new caption text
+  with its editor Undo step in the same transaction. Undo and Redo check the current take and its
+  expected text before applying the correction. This keeps later changes made in the separate
+  Voiceover transcript intact. A transferred draft remaps the saved caption edits to its own take
+  and recording file. Whole-take Undo in Voiceover holds the removed audio for Redo while that
+  draft editor is open. Redo restores the same row and any correction trim in one transaction.
+  After a new recording or editor exit, the normal media ownership checks reclaim released
+  audio. The held-file journal covers cleanup after an interrupted session. A rejected narration
+  recording, rename, or whole-take Undo/Redo preserves earlier video Undo and Redo entries.
 - **Ordinary edits:** edits, reorder and caption writes finish before the stacks are checkpointed.
   A failed queued write invalidates that draft's optimistic stacks. If Pulse is interrupted after a row
   changes but before the checkpoint commits, the stored checkpoint no longer matches the draft:
@@ -255,8 +266,26 @@ destination rows. A rejected save cleans up its staged files. [Source and audio 
 
 iOS editor **+ → Voiceover** stores narration as independent draft-level audio takes with source
 trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, full-draft transfer
-and recovery behavior are described in [voiceover.md](voiceover.md). Video clip edits retain the
-take's absolute draft position; copying selected clips does not copy narration.
+and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
+later correction, to the original beats’ picture windows. Split descendants share their beat’s
+identity. Copies of selected video clips start independently, while full-draft duplication and
+transfer preserve the narration attachments.
+
+Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
+words and caption edits in source time. Speed and trim affect where those words land in the draft.
+A correction writes the new take and the older take’s shorter source window in one transaction.
+The new row records the older take’s draft-local sequence and prior trim end. Replacing from the
+start can hide the whole older take; its row, words and original audio remain available to Undo,
+duplication and transfer.
+
+Undo can also remove a recording from the middle of a series of corrections. If A was corrected
+by B and B by C, undoing B restores A up to C’s correction point, provided A reaches that point.
+C keeps its own audio, words and timeline position. Redo restores B and the original correction
+links and trims. These changes commit together.
+
+Migration `0026` adds a nullable take name. Existing recordings use their stored recording
+sequence for the default label. Saving a name only updates the label. It travels with
+the recording through whole-take Undo and Redo, full-draft copies, and project transfer.
 
 ## Launch and recovery
 

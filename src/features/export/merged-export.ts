@@ -4,11 +4,25 @@ import {
   type ExportAudio,
 } from '@/core/media/merge-signature';
 import { getDraftUploadStatus, getMergedExport, setMergedExport } from '@/db/drafts';
+import { readPictureLayout } from '@/core/media/voiceover-layout';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import type { VoiceoverMix } from '@/core/media/voiceover';
 import type { Segment } from '@/db/schema';
 import { getVoiceover } from '@/db/voiceovers';
 import type { MergedOutput } from '@/features/upload/core/types';
 import { absolutize, exportFileExists, exportRelPath, persistExportFile } from '@/utils/file-store';
+
+async function placedMix(draftId: string, segments: Segment[]): Promise<VoiceoverMix> {
+  const mix = await getVoiceover(draftId);
+  return {
+    ...mix,
+    takes: placeVoiceoverTakes(
+      mix.takes,
+      segments,
+      readPictureLayout(segments, mix.voiceoverLayout),
+    ),
+  };
+}
 
 /**
  * The draft's persisted export, if it is a valid export of exactly `segments` (file on disk AND
@@ -20,7 +34,7 @@ export async function loadMergedExport(
   audio: ExportAudio,
   voiceover?: VoiceoverMix,
 ): Promise<MergedOutput | null> {
-  const mix = voiceover ?? (await getVoiceover(draftId));
+  const mix = voiceover ?? (await placedMix(draftId, segments));
   const record = await getMergedExport(draftId);
   if (!record) return null;
   const durationMs = currentExportDuration(
@@ -51,7 +65,7 @@ export async function resolveMergedExport(
   mergeClips: (voiceover: VoiceoverMix) => Promise<MergedOutput>,
 ): Promise<MergedOutput> {
   // Snapshot audio once: the cache key and native merge must describe the same takes and mutes.
-  const mix = await getVoiceover(draftId);
+  const mix = await placedMix(draftId, segments);
   const persisted = await loadMergedExport(draftId, segments, audio, mix);
   if (persisted) return persisted;
   const signature = exportSignature(segments, audio, mix);

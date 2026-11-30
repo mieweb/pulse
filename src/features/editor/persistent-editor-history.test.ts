@@ -44,7 +44,7 @@ jest.mock('expo-crypto', () => {
 
 /* eslint-disable import/first -- Register native stand-ins before loading the real persistence. */
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
-import { expectClipsAdded } from '@/core/clip-anchor';
+import { expectClipsAdded, takeClipsAdded } from '@/core/clip-anchor';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import { trackDraftWrite, writeEdit, writeOrder } from '@/features/editor/draft-writes';
 import type { Present, SnapshotDiff } from '@/features/editor/editor-history';
@@ -67,6 +67,7 @@ import * as draftFunctions from '@/db/drafts';
 import * as fileStore from '@/utils/file-store';
 import * as video from '@/utils/video';
 import { renderKey } from '@/utils/segment-window';
+import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
 import { referencedMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint } from '@/db/undo-history';
@@ -295,6 +296,107 @@ describe('persistent editor Undo on a migrated library', () => {
     first.store.undo(present(draftId), (diff) => apply(draftId, diff));
     await waitForUndoHistory();
     expect(clipRows(draftId).map((row) => row.id)).toEqual([a.id]);
+  });
+
+  it('replays the last take on the recorder and keeps Redo across an empty-draft handoff', async () => {
+    const draftId = await createDraft();
+    const first = open(draftId);
+    const clip = await add(draftId, 'take');
+    await runRecorderHistory(draftId, first.store, 'undo', first.failed);
+    await waitForUndoHistory();
+    expect(clipRows(draftId)).toEqual([]);
+    expect(hasRetainedUndo(draftId)).toBe(true);
+    expect(existsSync(clip.absolute)).toBe(true);
+    await first.close();
+
+    const reopened = open(draftId);
+    await runRecorderHistory(draftId, reopened.store, 'redo', reopened.failed);
+    await waitForUndoHistory();
+    expect(clipRows(draftId).map((row) => row.id)).toEqual([clip.id]);
+    expect(reopened.store.getState().future).toEqual([]);
+    expect(reopened.failed).not.toHaveBeenCalled();
+  });
+
+  it('does not let the covered editor reinsert an undone recording after the recorder branches', async () => {
+    const draftId = await createDraft();
+    const first = open(draftId);
+    const stop = expectClipsAdded(draftId);
+    try {
+      const old = await add(draftId, 'old');
+      await runRecorderHistory(draftId, first.store, 'undo', first.failed);
+      await waitForUndoHistory();
+      const newer = await add(draftId, 'newer');
+      expect(first.store.getState().future).toEqual([]);
+      const pending = takeClipsAdded(draftId);
+      expect(pending).toEqual([old.id, newer.id]);
+      first.store.recordAdded(pending);
+      expect(first.store.getState().past).toHaveLength(1);
+      expect(first.store.getState().past[0]).toMatchObject({ ids: [newer.id] });
+      expect(existsSync(old.absolute)).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it('replays editor settings, captions and order from their committed values without waiting for a UI refresh', async () => {
+    const draftId = await createDraft();
+    const a = await add(draftId, 'a');
+    const b = await add(draftId, 'b');
+    const editor = open(draftId);
+    editor.store.record(present(draftId), null);
+    const caption = JSON.stringify({ file: a.relative, words: [] });
+    writeEdit(a.id, speedEdit, draftId);
+    writeOrder([b.id, a.id], draftId);
+    await trackDraftWrite(draftId, setCaptionEdits(new Map([[a.id, caption]])));
+    await trackDraftWrite(draftId, setCaptionY(draftId, 0.7));
+    await waitForUndoHistory();
+    await editor.close();
+
+    const recorder = open(draftId);
+    await runRecorderHistory(draftId, recorder.store, 'undo', recorder.failed);
+    await waitForUndoHistory();
+    expect(clipRows(draftId).map((row) => row.id)).toEqual([a.id, b.id]);
+    expect(clipRows(draftId)[0]).toMatchObject({ editState: null, captionEdit: null });
+    expect(present(draftId).captionY).toBeNull();
+    await runRecorderHistory(draftId, recorder.store, 'redo', recorder.failed);
+    await waitForUndoHistory();
+    expect(clipRows(draftId).map((row) => row.id)).toEqual([b.id, a.id]);
+    expect(JSON.parse(clipRows(draftId)[1].editState!)).toMatchObject({ speed: 2 });
+    expect(clipRows(draftId)[1].captionEdit).toBe(caption);
+    expect(present(draftId).captionY).toBe(0.7);
+    expect(recorder.failed).not.toHaveBeenCalled();
+  });
+
+  it('records only successful recorder reorders and keeps intervening steps in chronological order', async () => {
+    const draftId = await createDraft();
+    const a = await add(draftId, 'a');
+    const b = await add(draftId, 'b');
+    const first = open(draftId);
+    const run = (action: 'undo' | 'redo' | string[]) =>
+      runRecorderHistory(draftId, first.store, action, first.failed);
+    const past = first.store.getState().past;
+    await expect(run([a.id, b.id])).resolves.toBe(true);
+    expect(first.store.getState().past).toBe(past);
+
+    const failOrder = jest
+      .spyOn(draftFunctions, 'reorderSegments')
+      .mockRejectedValueOnce(new Error('Draft is locked.'));
+    await expect(run([b.id, a.id])).resolves.toBe(false);
+    expect(first.failed).toHaveBeenCalledWith(expect.any(Error));
+    expect(first.store.getState().past).toBe(past);
+    failOrder.mockRestore();
+
+    const moving = run([b.id, a.id]);
+    await expect(run('undo')).resolves.toBe(false); // Same-event repeat before the toolbar redraws.
+    await expect(moving).resolves.toBe(true);
+    const c = await add(draftId, 'c');
+    first.store.recordAdded([b.id, c.id]); // Covered editor resumes across the recorder reorder.
+    await run('undo');
+    await waitForUndoHistory();
+    expect(clipRows(draftId).map((row) => row.id)).toEqual([b.id, a.id]);
+    await run('undo');
+    await waitForUndoHistory();
+    expect(clipRows(draftId).map((row) => row.id)).toEqual([a.id, b.id]);
   });
 
   it('rejects a matching saved checkpoint whose addition names another draft’s live clip', async () => {

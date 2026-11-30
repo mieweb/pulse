@@ -1,11 +1,33 @@
+import { randomUUID } from 'expo-crypto';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { editVoiceoverCaptionWithUndo } from '@/db/voiceovers';
 import { editorUndoSession } from '@/features/editor/persistent-editor-history';
 import { useToast } from '@/features/toast/toast-provider';
 import { userMessage } from '@/utils/user-message';
 
+import { trackAtomicDraftWrite } from './draft-writes';
 import type { Present, SnapshotDiff } from './editor-history';
 import type { EditorClip, EditValue } from './use-editor-draft';
+
+/** Keep the visible draft's durable session alive and surface storage/replay failures. */
+export function useOpenUndoSession(session: ReturnType<typeof editorUndoSession> | null) {
+  const { showToast } = useToast();
+  useEffect(() => {
+    return session?.open((direction, e) =>
+      showToast({
+        kind: 'error',
+        title:
+          direction === 'undo'
+            ? 'Couldn’t undo'
+            : direction === 'redo'
+              ? 'Couldn’t redo'
+              : 'Couldn’t save Undo',
+        message: userMessage(e, 'Try again.', `${direction} undo history`),
+      }),
+    );
+  }, [session, showToast]);
+}
 
 /**
  * Undo/redo for the editor: per-clip settings, captions, the order, and clips added (the + or a
@@ -32,20 +54,7 @@ export function useEditorHistory(
   const { showToast } = useToast();
   const [session] = useState(() => editorUndoSession(draftId));
   const store = session.store;
-  useEffect(() => {
-    return session.open((direction, e) =>
-      showToast({
-        kind: 'error',
-        title:
-          direction === 'undo'
-            ? 'Couldn’t undo'
-            : direction === 'redo'
-              ? 'Couldn’t redo'
-              : 'Couldn’t save Undo',
-        message: userMessage(e, 'Try again.', `${direction} undo history`),
-      }),
-    );
-  }, [session, showToast]);
+  useOpenUndoSession(session);
   // Deletion has no Undo step, but changes the state the existing stacks are saved against.
   useEffect(() => {
     session.changed();
@@ -64,6 +73,34 @@ export function useEditorHistory(
     /** Call before an edit. `opKey` (e.g. `speed:<id>`) merges quick repeats into one step. */
     record: (opKey: string | null) => {
       if (ready) store.record(present(), opKey);
+    },
+    editNarrationCaption: async (takeId: string, value: string | null, prior: string | null) => {
+      if (value === prior) return;
+      // Caption controls disable during Undo/Redo. An already-delivered press can still arrive
+      // before React redraws them. Starting a tracked save behind that replay could deadlock.
+      if (store.getState().busy) {
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t save narration captions',
+          message: 'An Undo or Redo is in progress. Try again.',
+        });
+        return;
+      }
+      const key = randomUUID();
+      void store.beginBatch(key);
+      try {
+        await trackAtomicDraftWrite(draftId, (otherWritesPending) =>
+          editVoiceoverCaptionWithUndo(draftId, takeId, value, prior, otherWritesPending),
+        );
+      } catch (error) {
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t save narration captions',
+          message: userMessage(error, 'Try again.', 'narration captions'),
+        });
+      } finally {
+        store.endBatch(key);
+      }
     },
     /** Added clips and/or a standalone split committed: one step reverses the whole operation. */
     recordAdded: store.recordAdded,

@@ -6,6 +6,7 @@ import type { Segment } from '@/db/schema';
 import { selectedModelQuery } from '@/db/settings';
 
 import { requestClipTranscripts } from './clip-queue';
+import { useModelReady } from './model';
 import { resolveSelectedModel } from './models';
 
 /** How long after the clips last changed the queue is asked (a burst of takes asks once). */
@@ -20,9 +21,10 @@ const SETTLE_MS = 2000;
 export function useClipTranscription(segments: Segment[], active: boolean): void {
   const { data: modelRows } = useLiveQuery(selectedModelQuery, []);
   const model = resolveSelectedModel(modelRows[0]?.value ?? null, Platform.OS);
+  const ready = useModelReady(model);
   useEffect(() => {
-    if (!active || !model || segments.length === 0) return;
+    if (!active || !model || !ready || segments.length === 0) return;
     const timer = setTimeout(() => void requestClipTranscripts(segments, model), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [active, model, segments]);
+  }, [active, model, ready, segments]);
 }

@@ -1,0 +1,48 @@
+{
+  "source": "93cf0e6a03610a69a7c23633f454a4fbe503283b",
+  "native": "a171607be8a3a59fefb77c03a50c0f725b41eb76",
+  "iOS": "26.0",
+  "target": "iPhone 17 Pro (simulator)",
+  "fixture": "10 s + 65 s beats",
+  "fit": false,
+  "crossedBoundaryMs": 10000,
+  "wallSecondsFromRecordingStateThroughSaveObservation": 62.57733387500048,
+  "db": {
+    "duration_ms": 62755.66666666667,
+    "start_ms": 0.0070426613092422485,
+    "record_start_ms": 0.0,
+    "trim_start_ms": 0.0,
+    "trim_end_ms": 62755.66666666667,
+    "playback_rate": 1.0
+  },
+  "stream": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "codec_name": "pcm_f32le",
+        "sample_rate": "48000",
+        "channels": 1,
+        "time_base": "1/48000",
+        "duration_ts": 3012272,
+        "duration": "62.755667",
+        "nb_frames": "3012272"
+      }
+    ],
+    "format": {
+      "duration": "62.755667"
+    }
+  },
+  "cafSHA256": "3457256acc86f8ab4294224bac7b10c2071fde1b86905123c0be1a533c5034aa",
+  "nativeMetricsMs": {
+    "startMs": 0.0070426613092422485,
+    "endMs": 62755.67370932798,
+    "pressToPlaybackMs": 51.423960365355015,
+    "pressToCaptureMs": 0.0070426613092422485,
+    "stopAlignmentMs": -0.6068736720189918,
+    "audioVideoOffsetMs": 0.0070426613092422485
+  },
+  "reopenedWithIdenticalTakeAndCAF": true,
+  "jsSHA256": "07abe4244d645e2d404162fb241229e1d419aba494b8fc2632643f2fe3b631bf",
+  "limitations": "Simulator microphone input. Native host-clock observations exclude acoustic latency and tactile delivery. No physical iPhone measurements or controlled listening."
+}

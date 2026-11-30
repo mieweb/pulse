@@ -1,0 +1,1 @@
+ALTER TABLE `voiceover_takes` ADD `name` text;

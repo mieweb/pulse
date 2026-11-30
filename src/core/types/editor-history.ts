@@ -17,7 +17,15 @@ export type AddedStep = {
   batchKey?: string;
 };
 
-export type Step = { kind: 'state'; snapshot: Snapshot } | AddedStep;
+/** A caption-only change belongs to the immutable take, independent of recording Undo. */
+export type NarrationCaptionStep = {
+  kind: 'narrationCaption';
+  takeId: string;
+  before: string | null;
+  after: string | null;
+};
+
+export type Step = { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep;
 
 /** What the clips are now, as far as a step can change them. */
 export type Present = {

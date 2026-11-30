@@ -1,0 +1,89 @@
+{
+  "simulator": "iPhone SE (3rd generation), iOS 26.0",
+  "fixture": "Three synthetic takes on one timeline. Take 2 replaces the tail of the opening take. Its saved audio starts at 3000 ms and its source window is 250–2250 ms at 1.25×, giving an audible end at 4600 ms. The newer take 3 starts at 7000 ms in the default-size runs and at 4600 ms in the largest-size run.",
+  "runs": {
+    "baseline": {
+      "cursorBeforeUndoMs": 3900,
+      "removedSequence": 3,
+      "redo": {
+        "ms": 7000,
+        "take": 3,
+        "barLabel": "Edit voiceover take 3",
+        "barSelectedForAccessibility": true,
+        "word": "Closing"
+      },
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "large",
+      "build": 3454,
+      "hermesSha256": "eaf57f1205491155974e7b67514ec1a76c1ef02f1dc786e6bb1706acc6dda7e6"
+    },
+    "after": {
+      "cursorBeforeUndoMs": 3500,
+      "removedSequence": 2,
+      "undoSeekMs": 2800,
+      "survivingTakeSelectedAfterUndo": 1,
+      "newerTakeUnchanged": true,
+      "correctionReappliedAndRowsMatched": true,
+      "redo": {
+        "ms": 4600,
+        "take": 2,
+        "barLabel": "Edit voiceover take 2",
+        "barSelectedForAccessibility": true,
+        "word": "Correction"
+      },
+      "exhaustedRedoHidden": true,
+      "undoBounds": {
+        "x": 190,
+        "y": 486,
+        "width": 67,
+        "height": 45
+      },
+      "redoBounds": {
+        "x": 256,
+        "y": 486,
+        "width": 65,
+        "height": 45
+      },
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "large",
+      "build": 3455,
+      "hermesSha256": "806af54cf706eea4bdd67e366cdc7c758246a22f922f2e279586901293a96ae2"
+    },
+    "large": {
+      "cursorBeforeUndoMs": 3700,
+      "removedSequence": 2,
+      "undoSeekMs": 2800,
+      "survivingTakeSelectedAfterUndo": 1,
+      "newerTakeUnchanged": true,
+      "correctionReappliedAndRowsMatched": true,
+      "redo": {
+        "ms": 4600,
+        "take": 2,
+        "barLabel": "Edit voiceover take 2",
+        "barSelectedForAccessibility": true,
+        "word": "Correction"
+      },
+      "exhaustedRedoHidden": true,
+      "undoBounds": {
+        "x": 141,
+        "y": 519,
+        "width": 45,
+        "height": 44
+      },
+      "redoBounds": {
+        "x": 189,
+        "y": 519,
+        "width": 45,
+        "height": 44
+      },
+      "undoAtTouchingEndpointRemovedSequence": 2,
+      "gapCursorMs": 7400,
+      "gapUndoRemovedNewestRemainingSequence": 3,
+      "platform": "iPhone SE (3rd generation), iOS 26.0 simulator",
+      "contentSize": "accessibility-extra-extra-extra-large",
+      "build": 3455,
+      "hermesSha256": "806af54cf706eea4bdd67e366cdc7c758246a22f922f2e279586901293a96ae2"
+    }
+  },
+  "unverified": "Physical thumb reach and spoken VoiceOver announcements."
+}

@@ -109,18 +109,62 @@ export function flushDraftWrites(): Promise<void> {
   return new Promise((resolve) => whenIdle.push(resolve));
 }
 
+function track<T>(draftId: string, write: Promise<T>): Promise<T> {
+  const tracked = write.finally(() => {
+    otherWrites.delete(tracked);
+    changed();
+  });
+  otherWrites.set(tracked, draftId);
+  changed();
+  return tracked;
+}
+
 /** Caption text/position writes participate in the same checkpoint barrier as clip edits. */
 export function trackDraftWrite<T>(draftId: string, write: Promise<T>): Promise<T> {
-  const tracked = write
-    .catch((error: unknown) => {
+  return track(
+    draftId,
+    write.catch((error: unknown) => {
       noteFailure(draftId);
       throw error;
-    })
-    .finally(() => {
-      otherWrites.delete(tracked);
-      changed();
-    });
-  otherWrites.set(tracked, draftId);
+    }),
+  );
+}
+
+const hasClipWrites = (draftId: string) =>
+  ordering.has(draftId) || [...editing.values()].includes(draftId);
+
+/** An edit that commits its own history must wait for earlier edits, and remain visible to
+ * export/close from the moment it is requested. Capture those dependencies before tracking it.
+ * A rejected atomic write rolls its own history back; earlier successful edits remain undoable. */
+export function trackAtomicDraftWrite<T>(
+  draftId: string,
+  commit: (otherWritesPending: () => boolean) => Promise<T>,
+): Promise<T> {
+  const failureVersion = draftWriteFailureVersion(draftId);
+  const pending = [...otherWrites].filter(([, owner]) => owner === draftId).map(([write]) => write);
+  if (hasClipWrites(draftId)) {
+    pending.push(
+      new Promise<void>((resolve) => {
+        const stop = subscribeWrites(() => {
+          if (hasClipWrites(draftId)) return;
+          stop();
+          resolve();
+        });
+      }),
+    );
+  }
+  const tracked: Promise<T> = track(
+    draftId,
+    Promise.allSettled(pending).then(() => {
+      if (failureVersion !== draftWriteFailureVersion(draftId))
+        throw new Error('An earlier edit could not be saved. Try again.');
+      return commit(
+        () =>
+          hasClipWrites(draftId) ||
+          [...otherWrites].some(([write, owner]) => owner === draftId && write !== tracked),
+      );
+    }),
+  );
   return tracked;
 }
 
@@ -133,8 +177,6 @@ export const draftWriteFailureVersion = (draftId: string) => failureVersions.get
 export const hasPendingDraftWrites = (draftId?: string) =>
   draftId === undefined
     ? editing.size > 0 || ordering.size > 0 || otherWrites.size > 0
-    : [...editing.values()].includes(draftId) ||
-      ordering.has(draftId) ||
-      [...otherWrites.values()].includes(draftId);
+    : hasClipWrites(draftId) || [...otherWrites.values()].includes(draftId);
 
 setClipWriteBarrier(flushDraftWrites);

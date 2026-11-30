@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 
 import { mergedSignature, voiceoverSignature } from '@/core/media/merge-signature';
-import { db } from '@/db/client';
-import { drafts } from '@/db/schema';
-import { voiceoverTakesQuery } from '@/db/voiceovers';
+import { readPictureLayout } from '@/core/media/voiceover-layout';
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { voiceoverSettingsQuery, voiceoverTakesQuery } from '@/db/voiceovers';
 import type { Segment } from '@/db/schema';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
 import { describeError } from '@/features/upload/core/upload-log';
@@ -60,18 +59,16 @@ export function useExport(draftId: string, segments: Segment[]) {
   // Stable across re-renders that don't change the actual clips, so the live query re-emitting
   // the same data doesn't kick off a second merge.
   const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
-  const { data: audioRows } = useLiveQuery(
-    db
-      .select({ sourceMuted: drafts.sourceAudioMuted, voiceoverMuted: drafts.voiceoverMuted })
-      .from(drafts)
-      .where(eq(drafts.id, draftId)),
-    [draftId],
-  );
+  const { data: audioRows } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
   const signature =
     mergedSignature(segments) +
     voiceoverSignature({
-      takes,
-      sourceMuted: audioRows[0]?.sourceMuted ?? false,
+      takes: placeVoiceoverTakes(
+        takes,
+        segments,
+        readPictureLayout(segments, audioRows[0]?.voiceoverLayout),
+      ),
+      sourceMuted: audioRows[0]?.sourceAudioMuted ?? false,
       voiceoverMuted: audioRows[0]?.voiceoverMuted ?? false,
     });
 

@@ -15,6 +15,7 @@ import {
   editTimelineMs,
   effMs,
   parseEdit,
+  originalVoiceoverLineage,
   renderKey,
   resetSegmentEdit,
   segmentDefaults,
@@ -72,6 +73,7 @@ function withPending(s: Segment, value: EditValue | undefined): Segment {
     ...s,
     editState,
     editedFilename: null,
+    voiceoverLineage: originalVoiceoverLineage(s),
     editedDurationMs: editState ? editTimelineMs(editState) : null,
   };
 }

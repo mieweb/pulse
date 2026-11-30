@@ -1,0 +1,500 @@
+{
+  "bundle": {
+    "executableSha256": "4dad7c86ed8cd3f098eafbe39ebb533a2a017c7e6ee59bef4bb4aebf40214d3e",
+    "jsSha256": "bc5612aff1cc9c6fb6ac12758a528fb6e7a766904c7f3aa501c9e5195ab5cdd8",
+    "nativeRevision": "a171607be8a3a59fefb77c03a50c0f725b41eb76",
+    "platform": "iPhone SE (3rd generation) simulator, iOS 26.0"
+  },
+  "correction": {
+    "recognizedWords": [
+      "Today",
+      "we",
+      "are",
+      "recording",
+      "a",
+      "short",
+      "demonstration.",
+      "First",
+      "choose",
+      "the",
+      "starting",
+      "beat,",
+      "then",
+      "listen",
+      "to",
+      "the",
+      "original",
+      "narration.",
+      "The",
+      "last",
+      "word",
+      "is",
+      "river."
+    ],
+    "sourceWord": {
+      "text": "are",
+      "t0": 56,
+      "t1": 72
+    },
+    "correctedText": "testing",
+    "takeBefore": {
+      "start_ms": 0.0,
+      "record_start_ms": 0.0,
+      "duration_ms": 8785.0,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 8785.0,
+      "playback_rate": 1.0,
+      "transcript_status": "done",
+      "replaced_sequence": null,
+      "replaced_trim_end_ms": null
+    },
+    "trimmedOriginal": {
+      "start_ms": 0.0,
+      "record_start_ms": 0.0,
+      "duration_ms": 8785.0,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 560.0,
+      "playback_rate": 1.0,
+      "transcript_status": "done",
+      "replaced_sequence": null,
+      "replaced_trim_end_ms": null
+    },
+    "newTake": {
+      "start_ms": 560.0061662867665,
+      "record_start_ms": 560.0,
+      "duration_ms": 972.0625,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 972.0625,
+      "playback_rate": 1.0,
+      "transcript_status": "done",
+      "replaced_sequence": 1,
+      "replaced_trim_end_ms": 8785.0
+    },
+    "restored": {
+      "start_ms": 0.0,
+      "record_start_ms": 0.0,
+      "duration_ms": 8785.0,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 8785.0,
+      "playback_rate": 1.0,
+      "transcript_status": "done",
+      "replaced_sequence": null,
+      "replaced_trim_end_ms": null
+    }
+  },
+  "finalBeat": {
+    "saved": {
+      "start_ms": 0.020459294319152832,
+      "record_start_ms": 0.0,
+      "duration_ms": 11136.916666666666,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 11136.916666666666,
+      "playback_rate": 1.1136939452058872,
+      "transcript_status": "done",
+      "replaced_sequence": null,
+      "replaced_trim_end_ms": null
+    },
+    "effectiveEndMs": 10000.0,
+    "restoredRate": 1.0,
+    "elapsedWallSeconds": 15.09
+  },
+  "overLimit": {
+    "start_ms": 0.019375234842300415,
+    "record_start_ms": 0.0,
+    "duration_ms": 12886.520833333334,
+    "trim_start_ms": 0.0,
+    "trim_end_ms": 12886.520833333334,
+    "playback_rate": 1.0,
+    "transcript_status": "done",
+    "replaced_sequence": null,
+    "replaced_trim_end_ms": null
+  },
+  "reopen": {
+    "beforeRestart": [
+      {
+        "start_ms": 0.0,
+        "record_start_ms": 0.0,
+        "duration_ms": 8785.0,
+        "trim_start_ms": 0.0,
+        "trim_end_ms": 400.0,
+        "playback_rate": 1.0,
+        "transcript_status": "done",
+        "replaced_sequence": null,
+        "replaced_trim_end_ms": null
+      },
+      {
+        "start_ms": 400.0055842101574,
+        "record_start_ms": 400.0,
+        "duration_ms": 904.4166666666666,
+        "trim_start_ms": 0.0,
+        "trim_end_ms": 904.4166666666665,
+        "playback_rate": 1.0,
+        "transcript_status": "done",
+        "replaced_sequence": 1,
+        "replaced_trim_end_ms": 8785.0
+      }
+    ],
+    "afterUndo": {
+      "start_ms": 0.0,
+      "record_start_ms": 0.0,
+      "duration_ms": 8785.0,
+      "trim_start_ms": 0.0,
+      "trim_end_ms": 8785.0,
+      "playback_rate": 1.0,
+      "transcript_status": "done",
+      "replaced_sequence": null,
+      "replaced_trim_end_ms": null
+    },
+    "preservedCaptionEdit": true
+  },
+  "uiBundle": {
+    "main.jsbundle": "00d98aa1f75a70681def20ac7f04d1b39d92bc3e5278439e0475b0f6953586be",
+    "Pulse": "8fb7247f6b3bbbe2999f126b10539aa1ae21004fcb1002af9f394e96502ade65"
+  },
+  "largeTypeUI": {
+    "contentSize": "accessibility-extra-extra-extra-large",
+    "bounds": {
+      "recordingTools": {
+        "voiceover.transcript": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "67",
+          "y": "509",
+          "width": "242",
+          "height": "64"
+        },
+        "voiceover.toggle": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "115",
+          "y": "577",
+          "width": "143",
+          "height": "64"
+        },
+        "voiceover.done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "262",
+          "y": "587",
+          "width": "44",
+          "height": "44"
+        }
+      },
+      "wordActions": {
+        "Done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "599",
+          "width": "343",
+          "height": "56"
+        },
+        "Edit word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "107",
+          "y": "449",
+          "width": "162",
+          "height": "56"
+        },
+        "Retake from word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "51",
+          "y": "511",
+          "width": "274",
+          "height": "56"
+        },
+        "Next word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "165",
+          "y": "399",
+          "width": "45",
+          "height": "45"
+        }
+      },
+      "keyboardActions": {
+        "Cancel": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "32",
+          "y": "366",
+          "width": "129",
+          "height": "56"
+        },
+        "Save word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "167",
+          "y": "366",
+          "width": "176",
+          "height": "56"
+        },
+        "Narration word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "265",
+          "width": "343",
+          "height": "98"
+        }
+      }
+    },
+    "onScreenKeyboard": {
+      "top": 451,
+      "controlBottom": {
+        "Cancel": 422,
+        "Save word": 422,
+        "Narration word": 363
+      },
+      "canceled": true,
+      "saved": true
+    }
+  },
+  "defaultTypeUI": {
+    "contentSize": "large",
+    "bounds": {
+      "recordingTools": {
+        "voiceover.transcript": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "210",
+          "y": "561",
+          "width": "82",
+          "height": "31"
+        },
+        "voiceover.toggle": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "279",
+          "y": "595",
+          "width": "80",
+          "height": "45"
+        },
+        "voiceover.done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "321",
+          "y": "493",
+          "width": "38",
+          "height": "31"
+        }
+      },
+      "wordActions": {
+        "Done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "603",
+          "width": "343",
+          "height": "52"
+        },
+        "Edit word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "45",
+          "y": "489",
+          "width": "107",
+          "height": "52"
+        },
+        "Retake from word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "158",
+          "y": "489",
+          "width": "173",
+          "height": "52"
+        },
+        "Next word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "239",
+          "y": "439",
+          "width": "45",
+          "height": "44"
+        }
+      },
+      "keyboardActions": {
+        "Cancel": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "84",
+          "y": "370",
+          "width": "87",
+          "height": "52"
+        },
+        "Save word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "177",
+          "y": "370",
+          "width": "115",
+          "height": "52"
+        },
+        "Narration word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "324",
+          "width": "343",
+          "height": "42"
+        }
+      }
+    },
+    "onScreenKeyboard": {
+      "top": 451,
+      "controlBottom": {
+        "Cancel": 422,
+        "Save word": 422,
+        "Narration word": 366
+      },
+      "canceled": true,
+      "saved": true
+    }
+  },
+  "defaultRTLTypeUI": {
+    "contentSize": "large",
+    "bounds": {
+      "recordingTools": {
+        "voiceover.transcript": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "84",
+          "y": "561",
+          "width": "82",
+          "height": "31"
+        },
+        "voiceover.toggle": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "595",
+          "width": "80",
+          "height": "45"
+        },
+        "voiceover.done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "493",
+          "width": "38",
+          "height": "31"
+        }
+      },
+      "wordActions": {
+        "Done": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "603",
+          "width": "343",
+          "height": "52"
+        },
+        "Edit word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "223",
+          "y": "489",
+          "width": "108",
+          "height": "52"
+        },
+        "Retake from word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "45",
+          "y": "489",
+          "width": "173",
+          "height": "52"
+        },
+        "Next word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "91",
+          "y": "439",
+          "width": "45",
+          "height": "44"
+        }
+      },
+      "keyboardActions": {
+        "Cancel": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "204",
+          "y": "370",
+          "width": "88",
+          "height": "52"
+        },
+        "Save word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "84",
+          "y": "370",
+          "width": "115",
+          "height": "52"
+        },
+        "Narration word": {
+          "enabled": "true",
+          "visible": "true",
+          "x": "16",
+          "y": "324",
+          "width": "343",
+          "height": "42"
+        }
+      }
+    },
+    "onScreenKeyboard": {
+      "top": 451,
+      "controlBottom": {
+        "Cancel": 422,
+        "Save word": 422,
+        "Narration word": 366
+      },
+      "canceled": true,
+      "saved": true
+    }
+  },
+  "modelPicker": {
+    "returnedAfterCancel": true,
+    "returnedAfterSelection": true,
+    "persistedModel": "parakeet-tdt-0.6b-v3-q4_0"
+  },
+  "simulatorTimingsMs": [
+    {
+      "startMs": 560.0062,
+      "endMs": 1532.0687,
+      "pressToPlaybackMs": 66.9728,
+      "pressToCaptureMs": 0.0062,
+      "stopAlignmentMs": -0.0279,
+      "audioVideoOffsetMs": 0.0062
+    },
+    {
+      "startMs": 0.0205,
+      "endMs": 11136.9371,
+      "pressToPlaybackMs": 50.6642,
+      "pressToCaptureMs": 0.0205,
+      "stopAlignmentMs": -0.0858,
+      "audioVideoOffsetMs": 0.0205
+    },
+    {
+      "startMs": 0.0194,
+      "endMs": 12886.5402,
+      "pressToPlaybackMs": 49.5748,
+      "pressToCaptureMs": 0.0194,
+      "stopAlignmentMs": -0.1069,
+      "audioVideoOffsetMs": 0.0194
+    },
+    {
+      "startMs": 400.0056,
+      "endMs": 1304.4223,
+      "pressToPlaybackMs": 16.2267,
+      "pressToCaptureMs": 0.0056,
+      "stopAlignmentMs": -0.0469,
+      "audioVideoOffsetMs": 0.0056
+    }
+  ],
+  "model": "parakeet-tdt-0.6b-v3-q4_0",
+  "fixture": "Synthetic spoken CAF and a silent 10-second video beat. No transcript supplied.",
+  "uiSource": "93cf0e6",
+  "verificationScope": "Capture times in milliseconds are native simulator host-clock metrics. No physical acoustic or thumb reach measurements."
+}

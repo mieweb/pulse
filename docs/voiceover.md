@@ -1,14 +1,23 @@
-# Voiceover prototype (iOS)
+# Voiceover (iOS)
 
-[Issue #224](https://github.com/mieweb/pulse/issues/224), phase one, adds narration to the
-whole draft rather than individual video clips. Android capture and phase two's replacement
-and transcript assistance are deferred.
+Pulse records narration on the draft timeline. A take can span video clips. On iOS you can
+correct a take from the playhead, edit its transcript, or fit a short overrun to a beat.
+See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
 ## Using it
 
 Open a draft in the editor, tap **+ → Voiceover**, and scrub the timeline to choose a position.
 To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
+In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceover** panel.
+The editor pauses on the tapped picture and shows that clip’s tools. This also works after
+**Retake from word**. To move along the timeline while staying in Voiceover, drag the strip.
+
+**Snap** beside Play places the playhead on a nearby video cut or the start or end of a
+narration take as you drag. Drag farther to leave that edge. A take split by a picture edit
+has an edge at each surviving piece. Tap **Snap** to scrub freely. Snapping starts on in both
+**Timeline** and **Clips**, and Pulse remembers your choice the next time you open the editor.
+
 After the microphone is ready, hold **Hold to record** to narrate while the picture plays.
 Release to pause the picture and save one take. The playhead stays at that take's end. Repeat
 for several short takes, or hold for a continuous narration spanning clip boundaries.
@@ -16,16 +25,75 @@ Alternatively, tap **Start**, then **Stop** to save the take. This standard
 button activation is also available to screen readers and Switch Control, without a sustained
 touch. Both controls use the same recording and save workflow.
 
-**Undo take** removes the most recently added entire take, leaving the video unchanged. Repeated
-Undo removes earlier takes in reverse recording order. The playhead returns to the end of the
-previous retained take, or to the first removed take's start when none remain. Undo accepts a
-tap while the released take is saving and applies after that commit. There is no narration Redo
-in this prototype. Narration Undo is in the lower Voiceover panel; the usual editor toolbar
-returns when that panel closes. Tapping a take does not change which take Undo removes.
+**Undo take** removes the take at the playhead. To undo an earlier recording, tap its
+timeline bar or scrub into it first. In a gap, Undo removes the most recently added take.
+The playhead returns to the left edge of the removed take’s timeline bar. If another
+take covers that position, the timeline selects it. You can tap Undo as you release
+a recording, while Pulse is still saving it.
 
-The narration lane uses the same ruler, scroll and pinch scale as the video. Seeking backward
-and recording adds another independent take; overlapping takes play together. It does not
-truncate or replace earlier narration. Use Undo for an immediate retake.
+After Undo, **Redo** appears beside it in the lower Voiceover panel. Redo restores the same
+audio, timing, speed and transcript, including any cut the recording made to an earlier take.
+The playhead moves to the end of the restored audio on the timeline, accounting for trims
+and **Fit to beat**. The restored take stays selected even if the next take starts there.
+**Transcript** opens its words, and pressing Undo again removes that same take.
+
+Repeated Redo restores recordings in the reverse order you undid them. Closing and reopening
+the Voiceover panel keeps Redo available. Saving a new recording or leaving the draft editor
+clears it.
+
+Take numbers follow recording order and stay with each recording. Removing **Take 2**
+leaves **Take 3** labeled **Take 3**. To give a recording your own name, open
+**Voiceover → Transcript**, choose the take, and tap its name beside the pencil. The field starts
+with the current name. Enter a name and tap **Save name** to use it on the timeline and in the transcript, or clear
+the field and save to restore the original number. You can name a take before its words
+are transcribed.
+
+To correct a mistake, scrub into the take and record again. Recording at 0:50 in a one-minute
+take keeps the first fifty seconds and replaces its ending. **Undo take** removes the new
+recording and restores the complete previous take, including its transcript. A recording in a
+gap adds a take. When existing takes overlap, the newest take at the playhead is selected.
+Other takes keep their placement. If a save fails, Retry uses the original correction point.
+
+The main editor’s **Transcript** shows words from the video clips. For narration, open
+**+ → Voiceover → Transcript**. Choose a word and use **Retake from word** to place the
+playhead and target that take, then press Record. **Edit word** changes its caption
+text. Previous/Next take and word buttons give an alternative to tapping directly on words.
+Muted takes remain available here for editing. Speech recognition uses the same on-device model
+as video captions. The transcript can open the model picker and returns to the selected take
+after choosing a model or going back. When the download finishes, the editor queues saved takes
+automatically. During simultaneous speech the newest audible narration cue takes priority,
+with source-video captions in the gaps. If a newer take interrupts a phrase in an older one,
+the source captions return wherever the remaining narration cues leave room. Preview and
+Send use these same timings.
+
+When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous
+wording and **Redo** reapplies the edit. For example, if you mute a video clip and then delete a
+narration word, the first Undo restores the word. The second Undo restores the clip’s audio.
+In **Voiceover**, **Undo take** still operates on entire recordings.
+
+**Fit to beat** targets the end of the beat containing the playhead when recording starts.
+Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
+recorded duration by the time from the audio start to the beat end. An eleven-second take
+with ten seconds available plays at 1.10×. Fit preserves pitch and applies when the overrun
+is at most two seconds and the required speed is at most 1.25×. Shorter takes play at 1×.
+At the final beat, the picture can hold on its last frame while the microphone continues until release or Stop. If a take exceeds either limit, its full source is saved at original speed.
+Playback and export end with the video. Open **Transcript → Restore original speed** to
+reset a fitted take. Picture edits preserve the take’s chosen playback rate.
+
+**Editing picture with narration.** If a take starts one second into Beat 2, it stays one second
+into Beat 2 when you trim or delete Beat 1. Removing one second before the take moves the
+narration and its captions one second earlier. A cut through a take omits the matching audio
+and words from preview and export. Both surviving pieces keep the same take number, name,
+and original recording. Removing all the picture under a take hides it. Undoing a transcript
+cut restores the picture, audio and words together.
+
+Older beats can play an edited video file with its own timeline. Splitting or copying one keeps
+its narration aligned. Resetting that beat to the original video hides the narration recorded
+over the edited file. Pulse keeps the microphone recording and its transcript.
+
+When upgrading an existing project, Pulse attaches its saved recordings to the picture at their
+current positions. Earlier edits whose original alignment was never saved cannot be reconstructed
+from a take’s timestamp alone.
 
 **Video audio** and **Narration** independently mute those tracks in preview and export.
 Unmuted video audio continues under narration and in gaps. Recording temporarily silences
@@ -36,17 +104,30 @@ then export normally. Takes and mute settings survive reopening the draft.
 
 Migration `0023` adds draft track mutes and `voiceover_takes`. Each take stores its own relative
 CAF path, draft timeline start, source duration and source trim interval, plus its recording
-sequence. Video edits do not move narration: placement remains on the draft clock. Trims and
-shorter video timelines clip playback/export at the draft end without deleting narration media.
+sequence. The original draft position and source trims remain available for correction history.
+Migration `0024` adds a nullable `recordStartMs` per take. New recordings preserve the visible
+playhead at Record separately from the sample-aligned audio start; failed-save Retry, reopening,
+duplication and transfer retain it. Correction cuts use this press position when available. Undo seeks
+to the first surviving audio on the current timeline.
 
 The file is copied into `drafts/<draftId>/voiceovers/` before its row commits. A failed commit
-keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo deletes
-one row transactionally before removing its file. Full-draft duplication, `.pulse` transfer,
+keeps the original capture available for Retry, and leaves earlier takes unchanged. Undo removes the chosen recording and updates the affected
+correction trims in one transaction. The original
+file stays available even when a whole take is replaced. Full-draft duplication, `.pulse` transfer,
 backup and recovery include narration and mute settings. Copying selected video clips, including
 the Summary workflow, does not copy this separate draft-level narration.
 
+Migration `0025` stores the playback rate, source-time transcript and edits, and the previous
+trim needed for correction Undo. Legacy takes play at 1×. Migration `0026` adds an optional
+take name. An unnamed take displays its existing recording sequence.
+
+Migration `0027` records the source windows of the beats a take covered. Split and cut pieces
+retain their original beat identity. Pulse intersects those saved windows with the current
+picture and maps the surviving intervals back to the immutable narration file. The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
+editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
+
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
-Export and Send. The export cache signature includes take placement, source trims and both track
+Export and Send. The export cache signature includes take placement, source trims, playback rate and both track
 mutes. AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
 and encodes one continuous audio stream while preserving the existing video merge paths.
 Android refuses audible narration preview/export instead of silently dropping it.
@@ -56,8 +137,7 @@ Android refuses audible narration preview/export instead of silently dropping it
 The native microphone is prepared before enabling the hold control and stays warm between takes.
 The native player and timestamped input samples share the host clock. A press starts playback
 and selects input samples; release pauses playback and closes the sample interval. The saved
-start comes from the first included input sample, and the end is bounded by both the paused
-player and available samples. File I/O runs off the main thread. A new take waits for the saved
+audio start comes from the first included input sample, and the end is bounded by the picture or the final-beat allowance and available samples. File I/O runs off the main thread. A new take waits for the saved
 mix's composition swap and playhead seek before becoming recordable again.
 
 Backgrounding, audio interruptions, lost routes, playback stalls and unexpected seeks cancel
@@ -77,6 +157,9 @@ Each saved take logs `[voiceover] capture timing` with timeline bounds and these
 | `pressToCaptureMs` | Native start anchor to the first included input sample's host timestamp |
 | `stopAlignmentMs` | Captured sample duration minus the paused timeline interval |
 | `audioVideoOffsetMs` | Input sample-clock offset from the scheduled video clock |
+
+For simulator measurements, native render checks and audible fitted examples, see the
+[correction and beat-fit validation](../screenshots/validation/voiceover-corrections/README.md).
 
 These measure native command and sample timing. They do not measure touch delivery through
 React Native, acoustic input latency, or lip sync. Those measurements and a real one-minute

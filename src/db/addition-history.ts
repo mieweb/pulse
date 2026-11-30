@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { undoAdditionBatch, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
-import type { AddedStep } from '@/core/types/editor-history';
+import type { AddedStep, NarrationCaptionStep } from '@/core/types/editor-history';
 import { absolutize } from '@/utils/file-store';
 import type { db } from './client';
 import type { SplitReceipt } from './drafts';
@@ -89,8 +89,26 @@ export function checkpointInsertedClips(
   };
   if (at >= 0) past[at] = step;
   else past.push(step);
-  const stacks: UndoStacks = { past, future: [] };
+  return checkpointHistoryStacks(conn, tx, draftId, before, { past, future: [] });
+}
+
+/** Store new undo stacks and journal obsolete files in the same transaction as the edit. */
+export function checkpointHistoryStacks(
+  conn: SQLiteDatabase,
+  tx: Tx,
+  draftId: string,
+  before: PersistedHistory | null,
+  stacks: UndoStacks,
+  required?: NarrationCaptionStep,
+  otherWritesPending = false,
+): AdditionHistory {
   const next = trimAdditionHistory(conn, draftId, stacks);
+  if (required && !next.past.includes(required) && !next.future.includes(required))
+    throw new Error('This caption edit is too large to keep in Undo history.');
+  // Another optimistic write still owns its eventual rows. Keep the retained media named, but
+  // a crash must never attach these stacks to a partially committed draft. The editor's normal
+  // write barrier replaces this provisional checkpoint when all outstanding writes have settled.
+  if (otherWritesPending) next.checkpoint = 'pending';
   const retained = historyMediaPaths(next);
   const removed = before
     ? [...historyMediaPaths(before)].filter((path) => !retained.has(path))

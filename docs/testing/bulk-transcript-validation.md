@@ -28,7 +28,7 @@ requires explicit selection, and muted/no-audio material is skipped.
 Filler matching finds `um`, `umm`, `uh`, `uhh`, `er`, `erm`, `hm` and `hmm` when present in the
 transcript. A speech model may omit these words. Meaningful words such as “like” and “so” are
 kept by default. Very quiet speech can resemble silence, and background sound can hide pauses;
-review the proposals. Separate narration retains its existing draft-clock placement.
+review the proposals. This historical check predates beat-relative narration. For current behavior, see [Voiceover](../voiceover.md#using-it).
 
 ## Native simulator demonstration
 

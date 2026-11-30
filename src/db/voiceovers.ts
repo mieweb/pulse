@@ -1,33 +1,71 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
+import { holdMediaPaths } from '@/core/media-holds';
+import {
+  captureVoiceoverAnchor,
+  correctionSourceCut,
+  placeVoiceoverTakes,
+} from '@/core/media/voiceover-placement';
+import { MAX_VOICEOVER_RATE } from '@/core/media/voiceover-timing';
+import type { NarrationCaptionStep } from '@/core/types/editor-history';
+import { acceptUndoAddition } from '@/core/undo-additions';
+import type { TranscriptWord } from '@/core/types/transcription';
 import {
   absolutize,
   deleteQuietly,
   persistVoiceoverRecording,
+  relFileExists,
   toFileUri,
 } from '@/utils/file-store';
-import { db } from './client';
+import { parseCaptionEdit } from './captions';
+import { voiceoverPictureSignature } from '@/utils/segment-window';
+import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
+import { db, expoDb } from './client';
 import { beginDraftMutation, dropHistoryFiles } from './drafts';
+import { noteHeldFiles } from './held-files';
 import { assertEditable, LibraryError } from './host-context';
-import { drafts, voiceoverTakes, type VoiceoverTake } from './schema';
+import { drafts, segments, voiceoverTakes, type VoiceoverTake } from './schema';
+
+// Fully replaced takes retain their source and transcript for Undo.
+const activeTake = () => gt(voiceoverTakes.trimEndMs, voiceoverTakes.trimStartMs);
+
+export async function getVoiceoverTake(takeId: string): Promise<VoiceoverTake | null> {
+  return (
+    db
+      .select()
+      .from(voiceoverTakes)
+      .where(and(eq(voiceoverTakes.id, takeId), activeTake()))
+      .get() ?? null
+  );
+}
 
 export function voiceoverTakesQuery(draftId: string) {
   return db
     .select()
     .from(voiceoverTakes)
-    .where(eq(voiceoverTakes.draftId, draftId))
+    .where(and(eq(voiceoverTakes.draftId, draftId), activeTake()))
     .orderBy(asc(voiceoverTakes.sequence));
 }
 
 export function voiceoverSettingsQuery(draftId: string) {
   return db
-    .select({ sourceAudioMuted: drafts.sourceAudioMuted, voiceoverMuted: drafts.voiceoverMuted })
+    .select({
+      sourceAudioMuted: drafts.sourceAudioMuted,
+      voiceoverMuted: drafts.voiceoverMuted,
+      voiceoverLayout: drafts.voiceoverLayout,
+    })
     .from(drafts)
     .where(eq(drafts.id, draftId));
 }
 
+/** This derived preview measurement has its own picture key. It does not edit the draft or its history. */
+export function rememberVoiceoverLayout(draftId: string, voiceoverLayout: string) {
+  db.update(drafts).set({ voiceoverLayout }).where(eq(drafts.id, draftId)).run();
+}
+
 export type VoiceoverState = {
+  voiceoverLayout?: string;
   takes: VoiceoverTake[];
   sourceMuted: boolean;
   voiceoverMuted: boolean;
@@ -38,6 +76,7 @@ export async function getVoiceover(draftId: string): Promise<VoiceoverState> {
   const draft = db.select().from(drafts).where(eq(drafts.id, draftId)).get();
   return {
     takes: voiceoverTakesQuery(draftId).all(),
+    ...(draft?.voiceoverLayout ? { voiceoverLayout: draft.voiceoverLayout } : {}),
     sourceMuted: draft?.sourceAudioMuted ?? false,
     voiceoverMuted: draft?.voiceoverMuted ?? false,
   };
@@ -47,19 +86,30 @@ export type NewVoiceoverTake = {
   draftId: string;
   cacheUri: string;
   startMs: number;
+  recordStartMs: number;
   durationMs: number;
   trimStartMs?: number;
   trimEndMs?: number;
+  replaceTakeId?: string;
+  replaceSourceMs?: number;
+  pictureSignature?: string;
+  layout?: { starts: readonly number[]; totalMs: number };
+  /** Source window the narrator heard when Record was pressed, including for failed-save Retry. */
+  replaceSnapshot?: Pick<VoiceoverTake, 'startMs' | 'trimStartMs' | 'trimEndMs' | 'playbackRate'>;
+  playbackRate?: number;
 };
 
 /** Save one immutable source and one take. Failed storage leaves every earlier take intact. */
 export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<VoiceoverTake> {
-  const { draftId, cacheUri, startMs, durationMs } = input;
+  const { draftId, cacheUri, startMs, recordStartMs, durationMs } = input;
+  const playbackRate = input.playbackRate ?? 1;
+  checkRate(playbackRate);
   const trimStartMs = input.trimStartMs ?? 0;
   const trimEndMs = input.trimEndMs ?? durationMs;
   if (
-    ![startMs, durationMs, trimStartMs, trimEndMs].every(Number.isFinite) ||
+    ![startMs, recordStartMs, durationMs, trimStartMs, trimEndMs].every(Number.isFinite) ||
     startMs < 0 ||
+    recordStartMs < 0 ||
     durationMs <= 0 ||
     trimStartMs < 0 ||
     trimEndMs > durationMs ||
@@ -78,20 +128,99 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
       if (!tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get()) {
         throw new LibraryError('not_found', 'The draft no longer exists.');
       }
+      const picture = tx
+        .select()
+        .from(segments)
+        .where(eq(segments.draftId, draftId))
+        .orderBy(asc(segments.order))
+        .all();
+      if (
+        input.pictureSignature !== undefined &&
+        voiceoverPictureSignature(picture) !== input.pictureSignature
+      ) {
+        throw new LibraryError(
+          'invalid_options',
+          'The picture changed during recording. Record this take again.',
+        );
+      }
       const previous = tx
         .select({ sequence: voiceoverTakes.sequence })
         .from(voiceoverTakes)
         .where(eq(voiceoverTakes.draftId, draftId))
         .orderBy(desc(voiceoverTakes.sequence))
         .get();
+      const recording = { startMs, recordStartMs, durationMs, trimStartMs, playbackRate };
+      const pictureAnchor = captureVoiceoverAnchor(recording, picture, input.layout);
+      let replacedSequence: number | null = null;
+      let replacedTrimEndMs: number | null = null;
+      if (input.replaceTakeId != null) {
+        const target = tx
+          .select()
+          .from(voiceoverTakes)
+          .where(
+            and(
+              eq(voiceoverTakes.draftId, draftId),
+              eq(voiceoverTakes.id, input.replaceTakeId),
+              activeTake(),
+            ),
+          )
+          .get();
+        if (!target)
+          throw new LibraryError(
+            'not_found',
+            'The narration to correct is no longer available. Close Voiceover and record the correction again.',
+          );
+        const expected = input.replaceSnapshot;
+        if (
+          expected &&
+          (target.startMs !== expected.startMs ||
+            target.trimStartMs !== expected.trimStartMs ||
+            target.trimEndMs !== expected.trimEndMs ||
+            target.playbackRate !== expected.playbackRate)
+        ) {
+          throw new LibraryError(
+            'invalid_options',
+            'The narration changed during recording. Close Voiceover and record the correction again.',
+          );
+        }
+        const cut =
+          input.replaceSourceMs ?? correctionSourceCut(target, { ...recording, pictureAnchor });
+        if (
+          cut == null ||
+          !Number.isFinite(cut) ||
+          cut < target.trimStartMs ||
+          cut >= target.trimEndMs
+        ) {
+          throw new LibraryError(
+            'invalid_options',
+            'The recording position is outside the selected narration.',
+          );
+        }
+        replacedSequence = target.sequence;
+        replacedTrimEndMs = target.trimEndMs;
+        tx.update(voiceoverTakes)
+          .set({ trimEndMs: cut })
+          .where(eq(voiceoverTakes.id, target.id))
+          .run();
+      }
       const take: VoiceoverTake = {
         id,
         draftId,
         filename: filename!,
+        name: null,
+        pictureAnchor,
         startMs,
+        recordStartMs,
         durationMs,
         trimStartMs,
         trimEndMs,
+        playbackRate,
+        replacedSequence,
+        replacedTrimEndMs,
+        transcriptModel: null,
+        transcriptStatus: null,
+        transcriptWords: null,
+        captionEdit: null,
         sequence: (previous?.sequence ?? 0) + 1,
         createdAt: Date.now(),
       };
@@ -107,38 +236,197 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
   }
 }
 
-/** End of the prior-added take, even when the person sought backwards before adding a take. */
-export function voiceoverUndoPosition(
-  removed: Pick<VoiceoverTake, 'startMs'>,
-  retained: readonly Pick<VoiceoverTake, 'startMs' | 'trimStartMs' | 'trimEndMs' | 'sequence'>[],
-): number {
-  const previous = retained.reduce<(typeof retained)[number] | undefined>(
-    (latest, take) => (!latest || take.sequence > latest.sequence ? take : latest),
-    undefined,
-  );
-  return previous ? previous.startMs + previous.trimEndMs - previous.trimStartMs : removed.startMs;
+type UndoneTake = { removed: VoiceoverTake; playheadMs: number };
+
+export type VoiceoverRedo = UndoneTake & {
+  /** A failed write can be retried. A stale branch consumes the receipt and returns null. */
+  redo(): Promise<VoiceoverTake | null>;
+  /** Drop an abandoned branch, checking the other owners of its audio before deleting it. */
+  discard(): Promise<void>;
+};
+
+const correctionColumns = {
+  id: voiceoverTakes.id,
+  filename: voiceoverTakes.filename,
+  sequence: voiceoverTakes.sequence,
+  startMs: voiceoverTakes.startMs,
+  recordStartMs: voiceoverTakes.recordStartMs,
+  pictureAnchor: voiceoverTakes.pictureAnchor,
+  playbackRate: voiceoverTakes.playbackRate,
+  trimStartMs: voiceoverTakes.trimStartMs,
+  trimEndMs: voiceoverTakes.trimEndMs,
+  replacedSequence: voiceoverTakes.replacedSequence,
+  replacedTrimEndMs: voiceoverTakes.replacedTrimEndMs,
+};
+type Correction = Pick<VoiceoverTake, keyof typeof correctionColumns>;
+type CorrectionChange = { before: Correction; after: Correction };
+
+function draftCorrections(tx: Tx, draftId: string): Correction[] {
+  return tx
+    .select(correctionColumns)
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .orderBy(asc(voiceoverTakes.sequence))
+    .all();
 }
 
-/** Remove one whole take, newest addition first, without mutating video or preceding takes. */
+/**
+ * Undo one recording as if its cut never happened. Later takes that cut it can now cut
+ * its predecessor, if audible at their recording positions. A later take that already
+ * cut that predecessor keeps its original source-clock boundary (even if speed changed).
+ */
+function withoutTake(removed: VoiceoverTake, rows: Correction[]): CorrectionChange[] {
+  const parent = rows.find((row) => row.sequence === removed.replacedSequence);
+  const later = rows.filter(
+    (row) =>
+      row.sequence > removed.sequence &&
+      (row.replacedSequence === removed.sequence ||
+        (parent && row.replacedSequence === parent.sequence)),
+  );
+  // A cut stores the previous end. Its applied end is the next cut's previous end
+  // or the source's current end if this was its final cut.
+  const siblingEnds = new Map<string, number>();
+  if (parent) {
+    let end = parent.trimEndMs;
+    for (const row of [...later].reverse()) {
+      if (row.replacedSequence !== parent.sequence) continue;
+      siblingEnds.set(row.id, end);
+      end = row.replacedTrimEndMs!;
+    }
+  }
+  let restoredEnd = removed.replacedTrimEndMs;
+  const changes: CorrectionChange[] = [];
+  for (const before of later) {
+    let replacedSequence: number | null = null;
+    let replacedTrimEndMs: number | null = null;
+    if (parent && restoredEnd != null) {
+      // Rebase at the original press; input latency can put the recording’s audio start later.
+      const cut = siblingEnds.get(before.id) ?? correctionSourceCut(parent, before);
+      if (cut != null && cut >= parent.trimStartMs && cut < restoredEnd) {
+        replacedSequence = parent.sequence;
+        replacedTrimEndMs = restoredEnd;
+        restoredEnd = cut;
+      }
+    }
+    if (
+      before.replacedSequence !== replacedSequence ||
+      before.replacedTrimEndMs !== replacedTrimEndMs
+    ) {
+      changes.push({ before, after: { ...before, replacedSequence, replacedTrimEndMs } });
+    }
+  }
+  // Guard the original predecessor even when another correction keeps its trim unchanged.
+  if (parent && restoredEnd != null)
+    changes.push({ before: parent, after: { ...parent, trimEndMs: restoredEnd } });
+  return changes;
+}
+
+function writeCorrection(tx: Tx, row: Correction) {
+  const { trimEndMs, replacedSequence, replacedTrimEndMs } = row;
+  tx.update(voiceoverTakes)
+    .set({ trimEndMs, replacedSequence, replacedTrimEndMs })
+    .where(eq(voiceoverTakes.id, row.id))
+    .run();
+}
+
+function sameCorrection(a: Correction, b: Correction): boolean {
+  return (Object.keys(correctionColumns) as (keyof Correction)[]).every((key) => a[key] === b[key]);
+}
+
+function retainVoiceoverRedo(
+  undo: UndoneTake,
+  remainingIds: string[],
+  changes: CorrectionChange[],
+): VoiceoverRedo {
+  const { removed } = undo;
+  const { draftId, filename } = removed;
+  let release: (() => void) | null = holdMediaPaths([filename]);
+  const discard = async () => {
+    if (!release) return;
+    release();
+    release = null;
+    await dropHistoryFiles([filename]);
+  };
+  return {
+    ...undo,
+    discard,
+    async redo() {
+      if (!release) return null;
+      await beginDraftMutation(draftId);
+      if (!release) return null;
+      const restored = db.transaction((tx) => {
+        const current = draftCorrections(tx, draftId);
+        if (
+          current.length !== remainingIds.length ||
+          current.some((row, i) => row.id !== remainingIds[i]) ||
+          !tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get() ||
+          !relFileExists(filename)
+        )
+          return false;
+        const byId = new Map(current.map((row) => [row.id, row]));
+        if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return false;
+        for (const change of changes) writeCorrection(tx, change.before);
+        tx.insert(voiceoverTakes).values(removed).run();
+        tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+        return true;
+      });
+      // After commit the restored row protects the same immutable file.
+      await discard();
+      return restored ? removed : null;
+    },
+  };
+}
+
+/** Remove the selected visible take, or the newest recording when no target was supplied. */
+export function undoVoiceoverTake(
+  draftId: string,
+  retainForRedo: true,
+  takeId?: string,
+): Promise<VoiceoverRedo | null>;
+export function undoVoiceoverTake(draftId: string): Promise<UndoneTake | null>;
 export async function undoVoiceoverTake(
   draftId: string,
-): Promise<{ removed: VoiceoverTake; playheadMs: number } | null> {
+  retainForRedo = false,
+  takeId?: string,
+): Promise<UndoneTake | VoiceoverRedo | null> {
   await beginDraftMutation(draftId);
   const result = db.transaction((tx) => {
-    const takes = tx
+    const removed = tx
       .select()
       .from(voiceoverTakes)
-      .where(eq(voiceoverTakes.draftId, draftId))
-      .orderBy(asc(voiceoverTakes.sequence))
-      .all();
-    const removed = takes.pop();
+      .where(
+        and(
+          eq(voiceoverTakes.draftId, draftId),
+          takeId !== undefined ? and(eq(voiceoverTakes.id, takeId), activeTake()) : undefined,
+        ),
+      )
+      .orderBy(desc(voiceoverTakes.sequence))
+      .limit(1)
+      .get();
     if (!removed) return null;
+    const picture = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const [placed] = placeVoiceoverTakes([removed], picture);
+    const remaining = draftCorrections(tx, draftId).filter((row) => row.id !== removed.id);
+    const changes = withoutTake(removed, remaining);
+    for (const change of changes) writeCorrection(tx, change.after);
     tx.delete(voiceoverTakes).where(eq(voiceoverTakes.id, removed.id)).run();
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
-    return { removed, playheadMs: voiceoverUndoPosition(removed, takes) };
+    if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
+    return {
+      undo: { removed, playheadMs: placed?.parts[0]?.startMs ?? removed.startMs },
+      remainingIds: remaining.map((row) => row.id),
+      changes,
+    };
   });
-  if (result) await dropHistoryFiles([result.removed.filename]);
-  return result;
+  if (!result) return null;
+  if (retainForRedo) return retainVoiceoverRedo(result.undo, result.remainingIds, result.changes);
+  await dropHistoryFiles([result.undo.removed.filename]);
+  return result.undo;
 }
 
 export async function setAudioTrackMuted(
@@ -156,4 +444,225 @@ export async function setAudioTrackMuted(
     .set({ [column]: muted, lastModified: Date.now() })
     .where(eq(drafts.id, draftId))
     .run();
+}
+
+function checkRate(rate: number) {
+  if (!Number.isFinite(rate) || rate < 1 || rate > MAX_VOICEOVER_RATE) {
+    throw new LibraryError(
+      'invalid_options',
+      'The narration playback speed is outside its supported range.',
+    );
+  }
+}
+
+/** Update only the selected live recording, preserving its placement and edit history. */
+async function updateActiveTake(
+  draftId: string,
+  takeId: string,
+  values: Pick<VoiceoverTake, 'playbackRate'> | Pick<VoiceoverTake, 'name'>,
+): Promise<void> {
+  await beginDraftMutation(draftId);
+  db.transaction((tx) => {
+    const result = tx
+      .update(voiceoverTakes)
+      .set(values)
+      .where(and(eq(voiceoverTakes.draftId, draftId), eq(voiceoverTakes.id, takeId), activeTake()))
+      .run();
+    if (!result.changes)
+      throw new LibraryError('not_found', 'The narration take is no longer available.');
+    tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+  });
+}
+
+/** A blank name restores the take's default sequence-based label. */
+export function renameVoiceoverTake(draftId: string, takeId: string, name: string): Promise<void> {
+  return updateActiveTake(draftId, takeId, { name: name.trim() || null });
+}
+
+/** Keep the source and source-clock transcript intact when changing playback speed. */
+export async function setVoiceoverPlaybackRate(
+  draftId: string,
+  takeId: string,
+  rate: number,
+): Promise<void> {
+  checkRate(rate);
+  await updateActiveTake(draftId, takeId, { playbackRate: rate });
+}
+
+/** Source-clock words remain valid across trim/fit. Updating an active row never resurrects a removed take. */
+export async function saveVoiceoverTranscript(
+  takeId: string,
+  model: string,
+  filename: string,
+  words: TranscriptWord[] | null,
+): Promise<void> {
+  assertEditable();
+  db.update(voiceoverTakes)
+    .set({
+      transcriptModel: model,
+      transcriptStatus: words == null ? 'error' : 'done',
+      transcriptWords: words == null ? null : JSON.stringify(words),
+    })
+    .where(and(eq(voiceoverTakes.id, takeId), eq(voiceoverTakes.filename, filename), activeTake()))
+    .run();
+}
+
+export async function clearVoiceoverTranscriptFailures(
+  takeIds: string[],
+  model: string,
+): Promise<void> {
+  if (!takeIds.length) return;
+  assertEditable();
+  db.update(voiceoverTakes)
+    .set({ transcriptModel: null, transcriptStatus: null, transcriptWords: null })
+    .where(
+      and(
+        inArray(voiceoverTakes.id, takeIds),
+        eq(voiceoverTakes.transcriptModel, model),
+        eq(voiceoverTakes.transcriptStatus, 'error'),
+        activeTake(),
+      ),
+    )
+    .run();
+}
+
+export async function setVoiceoverCaptionEdit(
+  draftId: string,
+  takeId: string,
+  value: string | null,
+  expectedPrior?: string | null,
+): Promise<void> {
+  await beginDraftMutation(draftId);
+  db.transaction((tx) => {
+    if (!writeCaption(tx, draftId, takeId, value, expectedPrior)) throw changedCaption();
+  });
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const changedCaption = () =>
+  new LibraryError(
+    'invalid_options',
+    'This narration changed. Reopen the transcript and select the word again.',
+  );
+
+function writeCaption(
+  tx: Tx,
+  draftId: string,
+  takeId: string,
+  value: string | null,
+  expectedPrior?: string | null,
+  expectedFile?: string,
+): boolean {
+  const edit = parseCaptionEdit(value);
+  if (value !== null && !edit)
+    throw new LibraryError('invalid_options', 'Invalid narration captions.');
+  const result = tx
+    .update(voiceoverTakes)
+    .set({ captionEdit: value })
+    .where(
+      and(
+        eq(voiceoverTakes.id, takeId),
+        eq(voiceoverTakes.draftId, draftId),
+        activeTake(),
+        edit ? eq(voiceoverTakes.filename, edit.file) : undefined,
+        expectedFile ? eq(voiceoverTakes.filename, expectedFile) : undefined,
+        expectedPrior === undefined
+          ? undefined
+          : expectedPrior === null
+            ? isNull(voiceoverTakes.captionEdit)
+            : eq(voiceoverTakes.captionEdit, expectedPrior),
+      ),
+    )
+    .run();
+  if (result.changes)
+    tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
+  return result.changes > 0;
+}
+
+/** A Captions toolbar edit and its Undo entry succeed or fail together. */
+export async function editVoiceoverCaptionWithUndo(
+  draftId: string,
+  takeId: string,
+  value: string | null,
+  expectedPrior: string | null,
+  otherWritesPending?: () => boolean,
+): Promise<void> {
+  if (value === expectedPrior) return;
+  const previous = parseCaptionEdit(expectedPrior);
+  if (expectedPrior !== null && !previous) throw changedCaption();
+  await beginDraftMutation(draftId);
+  const committed = db.transaction((tx) => {
+    const history = additionHistoryBefore(expoDb, draftId);
+    if (!writeCaption(tx, draftId, takeId, value, expectedPrior, previous?.file))
+      throw changedCaption();
+    const step: NarrationCaptionStep = {
+      kind: 'narrationCaption',
+      takeId,
+      before: expectedPrior,
+      after: value,
+    };
+    return checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      history,
+      { past: [...(history?.past ?? []), step], future: [] },
+      step,
+      otherWritesPending?.(),
+    );
+  });
+  acceptUndoAddition(draftId, committed.stacks);
+  // Eviction of an unrelated step can free media. Its durable deletion journal covers a retry.
+  if (committed.removed.length)
+    await dropHistoryFiles(committed.removed).catch((error) =>
+      console.warn('[undo] caption history cleanup', error),
+    );
+}
+
+/** A deleted take or intervening word edit makes just this receipt obsolete. */
+export async function replayVoiceoverCaptionEdit(
+  draftId: string,
+  step: NarrationCaptionStep,
+  direction: 'undo' | 'redo',
+  otherWritesPending?: () => boolean,
+): Promise<void> {
+  await beginDraftMutation(draftId);
+  const committed = db.transaction((tx) => {
+    const history = additionHistoryBefore(expoDb, draftId);
+    const undoing = direction === 'undo';
+    const from = undoing ? 'past' : 'future';
+    const to = undoing ? 'future' : 'past';
+    const top = history?.[from].at(-1);
+    if (
+      !history ||
+      top?.kind !== 'narrationCaption' ||
+      top.takeId !== step.takeId ||
+      top.before !== step.before ||
+      top.after !== step.after
+    )
+      throw new Error('The editor history changed. Try again.');
+    const file = parseCaptionEdit(top.before ?? top.after)?.file;
+    if (!file) throw changedCaption();
+    const applied = writeCaption(
+      tx,
+      draftId,
+      top.takeId,
+      undoing ? top.before : top.after,
+      undoing ? top.after : top.before,
+      file,
+    );
+    const stacks = { past: history.past, future: history.future };
+    stacks[from] = history[from].slice(0, -1);
+    if (applied) stacks[to] = [...history[to], top];
+    return checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      history,
+      stacks,
+      applied ? top : undefined,
+      otherWritesPending?.(),
+    );
+  });
+  acceptUndoAddition(draftId, committed.stacks);
 }

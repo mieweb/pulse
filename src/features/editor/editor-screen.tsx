@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -59,6 +60,7 @@ import {
   flippedEdit,
   formatTime,
   rotated,
+  playheadSnapTargets,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
 import { captionYQuery, setCaptionY } from '@/db/captions';
@@ -71,7 +73,13 @@ import {
 } from '@/db/drafts';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
-import { getEditorView, setEditorView, type EditorView } from '@/db/settings';
+import {
+  getEditorView,
+  getPlayheadSnap,
+  setEditorView,
+  setPlayheadSnap,
+  type EditorView,
+} from '@/db/settings';
 import { useEditorDraft, type EditorClip } from '@/features/editor/use-editor-draft';
 import { useEditorAdditions } from '@/features/editor/use-editor-additions';
 import { useEditorHistory } from '@/features/editor/use-editor-history';
@@ -82,6 +90,7 @@ import { clipSplitAnchor } from '@/features/editor/clip-split';
 import { usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
+import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
 import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/voiceover-controls';
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
@@ -105,6 +114,7 @@ import {
   timelineCs,
   toFileCs,
   wordGripLimits,
+  voiceoverWords,
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
@@ -210,15 +220,12 @@ export function EditorScreen({
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover'>('main');
+  const wantCaptions = useRef(false);
+  const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
   const focused = useScreenFocused();
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
-  const voiceover = useVoiceover(draftId, ctl, voiceoverMode, focused);
-  const previewOptions = useMemo(
-    () => (options ? { ...options, ...voiceover.mix } : null),
-    [options, voiceover.mix],
-  );
   const {
     data: captionRows,
     updatedAt: draftRowUpdatedAt,
@@ -248,6 +255,21 @@ export function EditorScreen({
   // Clips (thumbnails, for picking and reordering) or Timeline (lengths, scrub, trim): the one
   // last switched to, remembered across sessions (Clips the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
+  const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
+  const { width, fontScale } = useWindowDimensions();
+  const wrapTransport = width < 350 || width / fontScale < 300;
+  const toggleSnap = () => {
+    const enabled = !snapEnabled;
+    haptics.tap();
+    setSnapEnabled(enabled);
+    void setPlayheadSnap(enabled).catch(() => {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t remember the Snap setting',
+        message: 'Your choice still applies in this editor.',
+      });
+    });
+  };
   const [tools, setTools] = useState<'clip' | 'speed'>('clip');
   const splitting = useRef(false);
   const [splitBusy, setSplitBusy] = useState(false);
@@ -318,6 +340,29 @@ export function EditorScreen({
         builtStatus,
       ),
     [clips, builtStatus],
+  );
+  const measuredPicture =
+    !!builtStatus?.ready &&
+    trimmingId === null &&
+    builtStatus.durationMs === layout.totalMs &&
+    builtStatus.clipStartsMs.length === layout.starts.length &&
+    layout.starts.every((start, i) => start === builtStatus.clipStartsMs[i]);
+  const voiceover = useVoiceover(
+    draftId,
+    ctl,
+    voiceoverMode,
+    focused,
+    layout,
+    draft.segments,
+    measuredPicture,
+  );
+  const snapTargets = useMemo(
+    () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
+    [layout, snapEnabled, voiceover.takes],
+  );
+  const previewOptions = useMemo(
+    () => (options ? { ...options, ...voiceover.mix } : null),
+    [options, voiceover.mix],
   );
   // The playhead's range is the layout's, known as soon as the clips are (before the preview is up).
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
@@ -469,23 +514,27 @@ export function EditorScreen({
     ctl.seekTo(at + Math.min(100, heldMs / 2));
   };
 
-  /** A tap on a clip (either view): edit mode, on that clip. The playhead moves onto it if it
-   * isn't there (to where the tap was on the timeline, to its start in the row). */
+  /** A picture tap switches from the caption or voiceover tools to the clip at the tapped time. */
   const tapClip = (i: number, ms?: number) => {
-    if (voiceoverMode) {
-      if (!voiceover.busy && ms != null) ctl.seekTo(ms);
-      return;
-    }
     const c = clips[i];
     if (!c) {
       deselect();
       return;
     }
+    if (voiceoverMode && !voiceover.leaveForPicture()) return;
     haptics.tap();
     keepTyped();
+    const fromTranscript = captionTools || voiceoverMode;
+    wantCaptions.current = false;
+    if (fromTranscript) {
+      ctl.pause();
+      setPicked(null);
+    }
     enterEdit(i);
     zoomToClip(i);
-    if (i !== clipIndexAt(layout.starts, ctl.lastMs)) ctl.seekTo(ms ?? layout.starts[i] ?? 0);
+    if ((fromTranscript && ms != null) || i !== clipIndexAt(layout.starts, ctl.lastMs)) {
+      ctl.seekTo(ms ?? layout.starts[i] ?? 0);
+    }
   };
 
   const slotOf = (i: number) => {
@@ -736,7 +785,6 @@ export function EditorScreen({
   // --- Captions ---------------------------------------------------------------------------
   // Captions with no model opens the model picker; once one is picked, the captions tools open
   // and its download starts here (the person asked for captions).
-  const wantCaptions = useRef(false);
   const captionStatus = captions.state.status;
   const { download: downloadCaptionsModel } = captions;
   useEffect(() => {
@@ -829,7 +877,7 @@ export function EditorScreen({
    * the selected word lets it go. */
   const onCaptionTap = (ms: number, toggle = false) => {
     if (voiceoverMode) {
-      if (!voiceover.busy) ctl.seekTo(ms);
+      seekVoiceover(ms);
       return;
     }
     // A tap while typing finishes the word (keeping what's typed); the next tap selects.
@@ -853,13 +901,16 @@ export function EditorScreen({
   };
 
   const segmentOf = (id: string) => draft.segments.find((s) => s.id === id);
+  const narrationOf = (id: string) => voiceover.takes.find((t) => t.id === id);
   /** A clip's caption words as they are now (its edit, else the model's with the sentences shown
    * marked, so the first edit keeps them). */
   const wordsOf = (clipId: string): CaptionWord[] => {
     const seg = segmentOf(clipId);
-    const own = seg && clipWords(seg, captions.clipRows);
+    const take = narrationOf(clipId);
+    const own = take ? voiceoverWords(take, modelId) : seg && clipWords(seg, captions.clipRows);
     if (!own) return [];
-    const shown = lines.filter((l) => l.clipId === clipId);
+    // Beat reorders can put a recording's later source words first on the timeline.
+    const shown = lines.filter((l) => l.clipId === clipId).sort((a, b) => a.from - b.from);
     return seedStarts(
       own.words,
       shown.map((l) => l.from),
@@ -1018,6 +1069,15 @@ export function EditorScreen({
   };
   /** Store a clip's caption words, in the file it plays (one undo step). */
   const saveCaptionWords = (clipId: string, words: CaptionWord[]) => {
+    const take = narrationOf(clipId);
+    if (take) {
+      void history.editNarrationCaption(
+        take.id,
+        JSON.stringify({ file: take.filename, words }),
+        take.captionEdit,
+      );
+      return;
+    }
     const seg = segmentOf(clipId);
     if (!seg) return;
     history.record(null);
@@ -1033,7 +1093,7 @@ export function EditorScreen({
    * only). Saved in the clip's file time, one undo step. */
   const onCaptionDragEnd = (side: number, ms: number) => {
     const line = selLine >= 0 ? lines[selLine] : null;
-    const span = line ? spans.get(line.clipId) : undefined;
+    const span = line?.span ?? (line ? spans.get(line.clipId) : undefined);
     if (!line || !span || !captionDrag) {
       ctl.endScrub(ctl.lastMs);
       return;
@@ -1081,8 +1141,17 @@ export function EditorScreen({
     haptics.tap();
     saveCaptionWords(clipId, mergeWithNext(wordsOf(clipId), to));
   };
-  const captionsEdited = [...draft.captionEdits.values()].some((v) => v != null);
+  const pickedTake = picked && narrationOf(picked.clipId);
+  const captionsEdited = pickedTake
+    ? pickedTake.captionEdit != null
+    : [...draft.captionEdits.values()].some((v) => v != null);
   const resetCaptions = () => {
+    if (pickedTake) {
+      haptics.tap();
+      letGo();
+      void history.editNarrationCaption(pickedTake.id, null, pickedTake.captionEdit);
+      return;
+    }
     const edited = [...draft.captionEdits].filter(([, v]) => v != null);
     if (!edited.length) return;
     haptics.tap();
@@ -1119,15 +1188,28 @@ export function EditorScreen({
       saveCaptionWords(t.clipId, replaceWordText(wordsOf(t.clipId), t.i, clean));
   };
 
+  function seekVoiceover(ms: number) {
+    if (voiceover.busy) return;
+    voiceover.selectAt(ms);
+    ctl.seekTo(ms, { allowEnd: true });
+  }
+  const togglePreview = () => {
+    if (voiceoverMode) {
+      if (voiceover.busy) return;
+      voiceover.selectAt(ctl.getPlayheadMs());
+    }
+    ctl.toggle();
+  };
   const voiceoverEntryDisabled = add.busy || history.busy || splitBusy || voiceover.busy;
   /** The existing take and the + menu enter the same workflow; neither adds a recording. */
-  const openVoiceover = (at?: number) => {
+  const openVoiceover = (at?: number, takeId?: string) => {
     if (voiceoverEntryDisabled) return;
     keepTyped();
     ctl.pause();
     setMode('voiceover');
     setView('timeline');
-    if (at != null) ctl.seekTo(at);
+    if (at != null && takeId) voiceover.selectCorrection(takeId, at);
+    else voiceover.selectAt(ctl.getPlayheadMs());
   };
 
   const { timeMs } = values;
@@ -1167,9 +1249,7 @@ export function EditorScreen({
             setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
-          onPress={() => {
-            if (!voiceoverMode || !voiceover.busy) ctl.toggle();
-          }}
+          onPress={togglePreview}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}>
           {/* Created once the area is measured, at the picture's size. */}
@@ -1217,8 +1297,11 @@ export function EditorScreen({
         </Pressable>
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
-        <Pressable style={styles.transport} onPress={deselect} accessible={false}>
-          <View style={styles.times} pointerEvents="none">
+        <Pressable
+          style={[styles.transport, wrapTransport && styles.wrappedTransport]}
+          onPress={deselect}
+          accessible={false}>
+          <View style={[styles.times, wrapTransport && styles.wrappedTimes]} pointerEvents="none">
             <AnimatedTextInput
               editable={false}
               underlineColorAndroid="transparent"
@@ -1232,7 +1315,7 @@ export function EditorScreen({
             </Text>
           </View>
           <Pressable
-            onPress={ctl.toggle}
+            onPress={togglePreview}
             disabled={voiceoverMode && voiceover.busy}
             hitSlop={10}
             accessibilityRole="button"
@@ -1241,7 +1324,32 @@ export function EditorScreen({
             style={styles.play}>
             <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
           </Pressable>
-          <View style={styles.switchSlot}>
+          <Pressable
+            testID="editor.snap"
+            accessibilityRole="switch"
+            accessibilityLabel="Snap to transitions"
+            accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
+            accessibilityState={{ checked: snapEnabled }}
+            onPress={toggleSnap}
+            style={styles.snapTarget}>
+            <View
+              style={[
+                styles.snapPill,
+                { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
+              ]}>
+              <Icon
+                name={snapEnabled ? 'checkmark' : 'circle'}
+                size={13}
+                weight="semibold"
+                tintColor={snapEnabled ? theme.background : theme.text}
+              />
+              <Text
+                style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}>
+                Snap
+              </Text>
+            </View>
+          </Pressable>
+          <View style={[styles.switchSlot, wrapTransport && styles.wrappedSwitchSlot]}>
             {!voiceoverMode && (
               <ViewSwitcher
                 view={view}
@@ -1268,12 +1376,14 @@ export function EditorScreen({
               clips={clips}
               covers={covers}
               peaks={peaks}
+              snapTargets={snapTargets}
               layout={layout}
               selected={current}
               trim={trim}
               values={values}
               captions={captions.lines}
               voiceovers={voiceover.takes}
+              selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
               onVoiceoverTap={Platform.OS === 'ios' ? openVoiceover : undefined}
               voiceoversDisabled={voiceoverEntryDisabled}
@@ -1287,14 +1397,21 @@ export function EditorScreen({
               }}
               onCaptionDragEnd={onCaptionDragEnd}
               zoomTo={zoomTo}
-              onDragStart={ctl.beginDrag}
-              onScrubEnd={ctl.endScrub}
+              onDragStart={() => {
+                if (voiceoverMode) voiceover.clearSelection();
+                ctl.beginDrag();
+              }}
+              onScrubEnd={(ms) => {
+                ctl.endScrub(ms);
+                if (voiceoverMode) voiceover.selectAt(ms);
+              }}
               onTap={onTap}
               onTrimStart={onTrimStart}
               onTrimEnd={onTrimEnd}
             />
           ) : (
             <ClipRow
+              snapTargets={snapTargets}
               clips={clips}
               covers={covers}
               layout={layout}
@@ -1385,13 +1502,33 @@ export function EditorScreen({
             },
           ]}>
           {voiceoverMode ? (
-            <VoiceoverControls
-              voiceover={voiceover}
-              onDone={() => {
-                ctl.pause();
-                setMode('main');
-              }}
-            />
+            <>
+              {narrationTranscript && (
+                <VoiceoverTranscriptSheet
+                  takes={voiceover.takes}
+                  preferredTakeId={voiceover.selectedTakeId}
+                  position={ctl.lastMs}
+                  totalMs={layout.totalMs}
+                  captions={captions}
+                  onClose={() => setNarrationTranscript(false)}
+                  onCorrect={(takeId, at) => {
+                    setNarrationTranscript(false);
+                    voiceover.selectCorrection(takeId, at);
+                  }}
+                />
+              )}
+              <VoiceoverControls
+                onTranscript={() => {
+                  ctl.pause();
+                  setNarrationTranscript(true);
+                }}
+                voiceover={voiceover}
+                onDone={() => {
+                  ctl.pause();
+                  setMode('main');
+                }}
+              />
+            </>
           ) : typing ? (
             <CaptionTextBar
               key={`${typing.clipId}:w${typing.i}`}
@@ -1572,6 +1709,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  wrappedTransport: { height: 'auto', flexWrap: 'wrap', justifyContent: 'space-evenly' },
+  wrappedTimes: { flex: 0, flexBasis: '100%', justifyContent: 'center' },
+  wrappedSwitchSlot: { flex: 0 },
+  snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  snapPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 16,
+  },
+  snapText: { fontSize: 13, fontWeight: '600' },
   time: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],

@@ -4,6 +4,7 @@ import { getCaptionY, isCaptionsOff } from '@/db/captions';
 import { getClipTranscripts } from '@/db/clip-transcripts';
 import { segmentsForDraft } from '@/db/drafts';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import { getVoiceover } from '@/db/voiceovers';
 import { selectedModelQuery } from '@/db/settings';
 import { effMs } from '@/utils/segment-window';
 
@@ -34,7 +35,11 @@ export async function getDraftCaptions(
         model.id,
       )
     : new Map();
-  const composed = composeCaptions(segments, clips);
+  const voiceover = await getVoiceover(draftId);
+  const composed = composeCaptions(segments, clips, undefined, {
+    ...voiceover,
+    modelId: model?.id ?? null,
+  });
   const complete = !model || composed.missing.length === 0;
   return { lines: complete ? composed.lines : [], y: await getCaptionY(draftId) };
 }

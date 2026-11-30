@@ -1,6 +1,7 @@
 import type { Segment } from '@/db/schema';
 import { segmentSignature } from '@/utils/segment-window';
 
+import { voiceoverParts } from './voiceover-placement';
 import type { VoiceoverMix } from './voiceover';
 
 // The app's export contract: reels-style portrait 1080×1920 H.264 30fps, on every platform.
@@ -53,7 +54,15 @@ export function voiceoverSignature(mix?: VoiceoverMix): string {
   return `|voiceover ${JSON.stringify([
     mix.sourceMuted,
     mix.voiceoverMuted,
-    mix.takes.map((take) => [take.filename, take.startMs, take.trimStartMs, take.trimEndMs]),
+    mix.takes.flatMap((take) =>
+      voiceoverParts(take).map((part) => [
+        take.filename,
+        part.startMs,
+        part.trimStartMs,
+        part.trimEndMs,
+        ...(part.playbackRate > 1 ? [part.playbackRate] : []),
+      ]),
+    ),
   ])}`;
 }
 

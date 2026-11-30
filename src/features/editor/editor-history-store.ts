@@ -1,3 +1,4 @@
+import type { NarrationCaptionStep } from '@/core/types/editor-history';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import {
   closeCoalescing,
@@ -20,6 +21,8 @@ import {
 /** What the history does to the draft, so it runs (and is tested) without the database. */
 export type HistoryDeps = {
   initial?: History<Step>;
+  /** The clip transaction already published each addition; a delayed UI event can only group it. */
+  additionsCommittedByStorage?: boolean;
   /** Durable sessions retain redo when React closes; completed operations still checkpoint. */
   retainOnClose?: boolean;
   /** Save the resulting stacks in the same transaction as moving addition rows. */
@@ -33,6 +36,11 @@ export type HistoryDeps = {
     taken: TakenOutClips,
     next: () => History<Step>,
     step: AddedStep,
+  ) => Promise<void>;
+  /** Commits the caption and moves its step together, then publishes the resulting stacks. */
+  replayNarrationCaption?: (
+    step: NarrationCaptionStep,
+    direction: 'undo' | 'redo',
   ) => Promise<void>;
   /** Every edit asked for is stored (draft-writes.ts): an addition's rows are read after them. */
   flush: () => Promise<void>;
@@ -68,6 +76,7 @@ export function createEditorHistory(deps: HistoryDeps) {
   let changes = 0;
   let running: Promise<void> | null = null;
   let pendingAddition = false;
+  let pendingNarration = false;
   const openBatches = new Set<string>();
   let snapshot = {
     ...history,
@@ -85,7 +94,7 @@ export function createEditorHistory(deps: HistoryDeps) {
       ...history,
       keepEmptyOpen: pendingAddition || openBatches.size > 0 || hasRestorableClips(history),
       batchOpen: openBatches.size > 0,
-      busy: pendingAddition,
+      busy: pendingAddition || pendingNarration,
     };
     for (const l of listeners) l();
   };
@@ -238,6 +247,18 @@ export function createEditorHistory(deps: HistoryDeps) {
         apply(plan.diff);
         set(plan.history);
         return null;
+      case 'narrationCaption':
+        pendingNarration = true;
+        // Skipped empty state steps must be gone before the transaction checks its stack top.
+        set(plan.history);
+        return deps
+          .flush()
+          .then(() => {
+            if (!deps.replayNarrationCaption)
+              throw new Error('Narration caption history is unavailable.');
+            return deps.replayNarrationCaption(plan.step, direction);
+          })
+          .catch((error: unknown) => deps.failed(direction, error));
       case 'takeOut':
       case 'putBack': {
         // Set before either operation publishes an empty stack or the database removes rows.
@@ -250,12 +271,13 @@ export function createEditorHistory(deps: HistoryDeps) {
   };
 
   const step = (direction: 'undo' | 'redo', now: Present, apply: (diff: SnapshotDiff) => void) => {
-    if (running || pendingAddition || disposed || openBatches.size > 0) return;
+    if (running || pendingAddition || pendingNarration || disposed || openBatches.size > 0) return;
     const run = runStep(direction, now, apply);
     if (run) {
       running = run.finally(() => {
         running = null;
         pendingAddition = false;
+        pendingNarration = false;
         set(history);
       });
     }
@@ -301,30 +323,37 @@ export function createEditorHistory(deps: HistoryDeps) {
       const knownSplits = new Set(
         matching.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
       );
-      const undone = history.future.filter(
-        (candidate): candidate is AddedStep => candidate.kind === 'added',
-      );
-      const undoneIds = new Set(undone.flatMap((candidate) => candidate.ids));
-      const undoneSplits = new Set(
-        undone.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
-      );
-      // A delayed journal delivery can follow an Undo of the already committed addition.
-      // It must not turn that old event into a new edit that clears the retained Redo.
-      if (
-        (ids.some((id) => undoneIds.has(id)) ||
-          splits.some((split) => undoneSplits.has(split.rightId))) &&
-        ids.every((id) => knownIds.has(id) || undoneIds.has(id)) &&
-        splits.every((split) => knownSplits.has(split.rightId) || undoneSplits.has(split.rightId))
-      )
-        return;
-      if (batchKey) openBatches.add(batchKey);
-      if (
-        matching.length &&
+      const allCommitted =
         ids.every((id) => knownIds.has(id)) &&
-        splits.every((split) => knownSplits.has(split.rightId))
-      ) {
+        splits.every((split) => knownSplits.has(split.rightId));
+      // The recorder may have undone an addition and started a new branch before the
+      // covered editor receives its journal. Only the committed stacks own those clips.
+      if (!allCommitted) {
+        if (deps.additionsCommittedByStorage) return;
+        const undone = history.future.filter(
+          (candidate): candidate is AddedStep => candidate.kind === 'added',
+        );
+        const undoneIds = new Set(undone.flatMap((candidate) => candidate.ids));
+        const undoneSplits = new Set(
+          undone.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
+        );
+        if (
+          ids.every((id) => knownIds.has(id) || undoneIds.has(id)) &&
+          splits.every((split) => knownSplits.has(split.rightId) || undoneSplits.has(split.rightId))
+        )
+          return;
+      }
+      if (batchKey) openBatches.add(batchKey);
+      if (matching.length && allCommitted) {
         if (matching.length === 1 && (!batchKey || matching[0].batchKey === batchKey)) return;
         const first = matching[0];
+        // Group only a consecutive run of recordings. Each picker action and any
+        // intervening timeline edit already has its own chronological Undo step.
+        if (!batchKey) {
+          const start = history.past.indexOf(first);
+          if (matching.some((step, index) => step.batchKey || history.past[start + index] !== step))
+            return;
+        }
         const allSplits = [
           ...new Map(
             matching.flatMap((candidate) =>

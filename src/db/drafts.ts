@@ -25,6 +25,7 @@ import {
   clipRender,
   editTimelineMs,
   parseEdit,
+  originalVoiceoverLineage,
   renderKey,
   resetSegmentEdit,
   segmentEditValue,
@@ -579,6 +580,7 @@ export async function cutTranscriptRanges(
         const kept: Segment = {
           ...original,
           id,
+          voiceoverLineage: original.voiceoverLineage ?? original.id,
           originalFilename: file,
           durationMs: original.editedFilename
             ? (original.editedDurationMs ?? original.durationMs)
@@ -1574,6 +1576,7 @@ async function saveEdit(segmentId: string, value: string): Promise<void> {
         editState,
         editedDurationMs: durationMs,
         editedFilename: null,
+        voiceoverLineage: originalVoiceoverLineage(seg),
         thumbnail: ok ? coverRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -1633,6 +1636,7 @@ export async function resetEdit(segmentId: string): Promise<void> {
         editedFilename: null,
         editedDurationMs: null,
         editState: null,
+        voiceoverLineage: originalVoiceoverLineage(seg),
         thumbnail: ok ? thumbRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -1757,7 +1761,17 @@ export async function duplicateDraft(draftId: string): Promise<string> {
       if (!(await copyRelFile(take.filename, filename))) {
         throw new Error('One of its narration recordings is missing.');
       }
-      narrationRows.push({ ...take, id: takeId, draftId: copyId, filename });
+      const edit = parseCaptionEdit(take.captionEdit);
+      narrationRows.push({
+        ...take,
+        id: takeId,
+        draftId: copyId,
+        filename,
+        captionEdit:
+          edit?.file === take.filename
+            ? JSON.stringify({ ...edit, file: filename })
+            : take.captionEdit,
+      });
     }
     const segmentRows: (typeof segments.$inferInsert)[] = [];
     // Clips can share an original: each file is copied once.
@@ -1780,6 +1794,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
       const caption = parseCaptionEdit(seg.captionEdit);
       segmentRows.push({
         ...seg,
+        voiceoverLineage: seg.voiceoverLineage ?? seg.id,
         addedAt: Date.now(),
         id: newIds.get(seg.id)!,
         draftId: copyId,
@@ -1796,6 +1811,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           name: `${source.draft.name || 'Untitled'} copy`,
           captionY: source.draft.captionY,
           sourceAudioMuted: source.draft.sourceAudioMuted,
+          voiceoverLayout: source.draft.voiceoverLayout,
           voiceoverMuted: source.draft.voiceoverMuted,
           isSummary: source.draft.isSummary,
           lastClipNumber: source.draft.lastClipNumber,

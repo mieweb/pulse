@@ -26,7 +26,7 @@ export type RecorderNewDraft = {
 export type RecorderCloseResult = {
   /**
    * The draft this recorder worked on, or null when it never made one. An in-flight take is saved
-   * into it before `onClose` runs. A draft left with no clips is dropped as the recorder unmounts.
+   * into it before `onClose` runs. An empty draft stays available if its history can restore clips.
    */
   draftId: string | null;
 };

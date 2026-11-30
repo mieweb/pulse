@@ -76,6 +76,8 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       playing: false,
       lastMs: 0,
       totalMs: 0,
+      /** Snapshot the visible playhead, including UI-thread interpolation during playback. */
+      getPlayheadMs: () => timeMs.get(),
       /** Seek here once the next timeline is built (a trim's new edge). */
       afterBuild: null as number | null,
       /** Where the editor opened (a clip's start): the preview's first seek goes there. */
@@ -299,9 +301,9 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         covered.set(1);
       },
       /** Move the playhead and the preview to `ms` (a tap, a selection). */
-      seekTo: (ms: number) => {
+      seekTo: (ms: number, { allowEnd = false } = {}) => {
         c.cancelPlace();
-        const t = Math.max(0, Math.min(ms, Math.max(0, c.totalMs - 1)));
+        const t = Math.max(0, Math.min(ms, allowEnd ? c.totalMs : c.totalMs - 1));
         c.target = t;
         c.afterBuild = null;
         timeMs.set(t);

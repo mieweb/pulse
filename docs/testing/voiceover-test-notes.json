@@ -1,14 +1,16 @@
 {
-  "version": "2.7.0",
-  "date": "2026-11-25",
+  "version": "2.8.0",
+  "date": "2026-11-29",
   "notes": [
-    "Voiceover phone test: Home → open an existing project in Edit → + → Voiceover. Allow microphone access if asked. Hold to narrate while the picture plays; release should pause, save one take and leave the playhead at its end.",
-    "After saving a take, tap ✓ to leave Voiceover, then tap the saved narration block in the timeline. The Voiceover controls should reopen and the playhead should move to where you tapped. Tapping a gap should keep the usual editor controls.",
-    "Try Start, then Stop without holding the screen. The picture should play until Stop, then pause and save one take. This button is also available through standard VoiceOver and Switch Control activation; physical assistive-technology checks remain unverified.",
-    "Make five short takes, then tap Undo take repeatedly, including immediately after release. Each Undo should remove the latest whole take and return to the preceding take’s end. The video stays unchanged. Hold again for an immediate retake.",
-    "Record across clip boundaries, including a continuous minute. Say a cue at obvious picture changes near the beginning and end, then compare editor playback and export for delayed starts, clipped words or growing drift. Simulator checks passed; physical microphone timing needs your review.",
-    "Preview audio is temporarily silent while recording. On playback, source audio and narration should mix, and source audio should continue in narration gaps. Try Video audio and Narration mutes independently, then both together for silence.",
-    "Tap ✓, close and reopen the project, then export. Takes, placement and mute settings should survive. Backgrounding during a hold should cancel that unfinished take, preserve earlier takes and offer Retry.",
-    "Prototype limits: no narration Redo, transcript assistance or replacement yet. Seeking backward and recording adds another take; overlapping takes play together."
+    "Open a project in Edit and tap + → Voiceover. Hold to record, or tap Start and Stop. The picture plays while you narrate. On release, playback pauses at the end of the saved take. Tap a narration bar to reopen its tools.",
+    "Move the playhead into a take and record again. The original narration before that point stays in place. Undo take removes the correction and restores the earlier ending. A failed save offers Retry with the original recording.",
+    "Open Voiceover → Transcript. Choose a speech model if prompted. Saved takes begin transcribing when the download finishes. Select a word to edit its caption or use Retake from word. The editor’s Captions toolbar supports Undo and Redo of narration word edits. If Undo removes the selected take while Transcript is open, its words and name give way to a surviving take.",
+    "Record three takes, move into Take 2, and tap Undo take. The playhead returns to its audible start and Take 3 keeps its number. Redo appears beside Undo and selects Take 2 at its restored end. Rename a take in Transcript or clear the name to restore its original number.",
+    "Turn on Fit to beat. An eleven-second take with ten seconds available plays at 1.10× with its pitch preserved. A take more than two seconds over, or one that would need more than 1.25× speed, stays at its original speed. Restore original speed is in Transcript.",
+    "Trim or delete picture before a narrated beat. The take and its captions move with the surviving frames. A cut through narration removes that interval from playback and captions. Undo a transcript cut to restore it. For an older clip whose edits were saved as a separate video, Reset hides narration tied to that edit when the original picture replaces it.",
+    "In Timeline, tap the video strip from Captions or idle Voiceover. The editor opens the tapped clip’s tools and pauses at that frame. Drag the strip to scrub while keeping Voiceover open.",
+    "Snap beside Play starts on in Clips and Timeline. Drag near a cut or either end of a narration take to land on it. Keep dragging to move past, or turn Snap off to scrub freely. Your choice is remembered across projects and app restarts.",
+    "Check preview and Send with both video audio and narration. Narration captions appear where spoken. Source captions return in gaps. Try each track’s mute, then reopen the draft and export to verify timing and saved edits.",
+    "For a physical listening check, record across several beats for a minute. Compare sync at the start and end in preview and export. Try the fitted voice at 1.25× and check that you can reach the transport and recording controls with either hand."
   ]
 }

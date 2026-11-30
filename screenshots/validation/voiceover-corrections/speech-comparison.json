@@ -1,0 +1,298 @@
+{
+  "reference": "Today we are recording a short demonstration. First choose the starting beat. Then listen to the original narration. The last word is river.",
+  "input": "Synthetic English speech (macOS Samantha), fixed single utterance. Fitted sample from native AVFoundation MP4 render with a silent source video and playbackRate=1.25.",
+  "recognizer": {
+    "name": "Systran/faster-whisper-base.en",
+    "revision": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+    "implementation": "faster-whisper 1.2.1, CTranslate2 4.9.1",
+    "device": "CPU, float32",
+    "language": "en",
+    "beam_size": 5,
+    "temperature": 0,
+    "word_timestamps": true,
+    "vad_filter": false,
+    "condition_on_previous_text": false,
+    "reference_prompt_provided": false
+  },
+  "method": {
+    "decode": "ffmpeg AAC to mono 16 kHz signed 16-bit PCM, no level normalization or silence removal",
+    "word_error_rate": "Levenshtein word edits / reference word count, English lowercase words ignoring punctuation",
+    "active_span": "First through last 25 ms RMS window above peak-window RMS minus 35 dB, 10 ms hop",
+    "pitch": "Praat autocorrelation via praat-parselmouth 0.4.7, 10 ms step, 75\u2013500 Hz, voiced frames only",
+    "pitch_comparison": "1200 * log2(fitted median F0 / original median F0), using the rounded medians reported here"
+  },
+  "samples": [
+    {
+      "file": "speech-original.m4a",
+      "sha256": "1d05d516a3fc23b4b4a93af3c2a3f78a596a7d06ef67bd0b337f7630a5ea4645",
+      "container_duration_s": 8.785,
+      "energy_start_s": 0.0,
+      "energy_end_s": 8.575,
+      "active_span_s": 8.575,
+      "voiced_frames": 619,
+      "voiced_f0_hz": {
+        "p10": 126.7,
+        "median": 174.4,
+        "p90": 202.1
+      },
+      "transcript": "Today we are recording a short demonstration, first choose the starting bead, then listen to the original narration, the last word is river.",
+      "word_edits": 1,
+      "reference_words": 23,
+      "word_error_rate": 0.0435,
+      "words": [
+        {
+          "word": "Today",
+          "start_s": 0.0,
+          "end_s": 0.22
+        },
+        {
+          "word": "we",
+          "start_s": 0.22,
+          "end_s": 0.44
+        },
+        {
+          "word": "are",
+          "start_s": 0.44,
+          "end_s": 0.6
+        },
+        {
+          "word": "recording",
+          "start_s": 0.6,
+          "end_s": 1.06
+        },
+        {
+          "word": "a",
+          "start_s": 1.06,
+          "end_s": 1.26
+        },
+        {
+          "word": "short",
+          "start_s": 1.26,
+          "end_s": 1.54
+        },
+        {
+          "word": "demonstration,",
+          "start_s": 1.54,
+          "end_s": 2.22
+        },
+        {
+          "word": "first",
+          "start_s": 2.94,
+          "end_s": 3.12
+        },
+        {
+          "word": "choose",
+          "start_s": 3.12,
+          "end_s": 3.46
+        },
+        {
+          "word": "the",
+          "start_s": 3.46,
+          "end_s": 3.7
+        },
+        {
+          "word": "starting",
+          "start_s": 3.7,
+          "end_s": 4.04
+        },
+        {
+          "word": "bead,",
+          "start_s": 4.04,
+          "end_s": 4.34
+        },
+        {
+          "word": "then",
+          "start_s": 4.84,
+          "end_s": 4.98
+        },
+        {
+          "word": "listen",
+          "start_s": 4.98,
+          "end_s": 5.24
+        },
+        {
+          "word": "to",
+          "start_s": 5.24,
+          "end_s": 5.58
+        },
+        {
+          "word": "the",
+          "start_s": 5.58,
+          "end_s": 5.7
+        },
+        {
+          "word": "original",
+          "start_s": 5.7,
+          "end_s": 5.94
+        },
+        {
+          "word": "narration,",
+          "start_s": 5.94,
+          "end_s": 6.64
+        },
+        {
+          "word": "the",
+          "start_s": 7.24,
+          "end_s": 7.38
+        },
+        {
+          "word": "last",
+          "start_s": 7.38,
+          "end_s": 7.56
+        },
+        {
+          "word": "word",
+          "start_s": 7.56,
+          "end_s": 7.9
+        },
+        {
+          "word": "is",
+          "start_s": 7.9,
+          "end_s": 8.08
+        },
+        {
+          "word": "river.",
+          "start_s": 8.08,
+          "end_s": 8.32
+        }
+      ]
+    },
+    {
+      "file": "speech-at-1.25x.m4a",
+      "sha256": "752dacc0f139e13801e49d3a274fcc9f4ae6e2554ed2b75037f0c690a07ae0ff",
+      "container_duration_s": 7.167,
+      "energy_start_s": 0.0,
+      "energy_end_s": 6.865,
+      "active_span_s": 6.865,
+      "voiced_frames": 503,
+      "voiced_f0_hz": {
+        "p10": 127.4,
+        "median": 174.8,
+        "p90": 202.0
+      },
+      "transcript": "Today we are recording a short demonstration, first choose the starting beat, then listen to the original narration, the last word is river.",
+      "word_edits": 0,
+      "reference_words": 23,
+      "word_error_rate": 0.0,
+      "words": [
+        {
+          "word": "Today",
+          "start_s": 0.0,
+          "end_s": 0.2
+        },
+        {
+          "word": "we",
+          "start_s": 0.2,
+          "end_s": 0.36
+        },
+        {
+          "word": "are",
+          "start_s": 0.36,
+          "end_s": 0.48
+        },
+        {
+          "word": "recording",
+          "start_s": 0.48,
+          "end_s": 0.72
+        },
+        {
+          "word": "a",
+          "start_s": 0.72,
+          "end_s": 1.02
+        },
+        {
+          "word": "short",
+          "start_s": 1.02,
+          "end_s": 1.22
+        },
+        {
+          "word": "demonstration,",
+          "start_s": 1.22,
+          "end_s": 1.76
+        },
+        {
+          "word": "first",
+          "start_s": 2.32,
+          "end_s": 2.5
+        },
+        {
+          "word": "choose",
+          "start_s": 2.5,
+          "end_s": 2.76
+        },
+        {
+          "word": "the",
+          "start_s": 2.76,
+          "end_s": 2.96
+        },
+        {
+          "word": "starting",
+          "start_s": 2.96,
+          "end_s": 3.24
+        },
+        {
+          "word": "beat,",
+          "start_s": 3.24,
+          "end_s": 3.48
+        },
+        {
+          "word": "then",
+          "start_s": 3.86,
+          "end_s": 3.98
+        },
+        {
+          "word": "listen",
+          "start_s": 3.98,
+          "end_s": 4.2
+        },
+        {
+          "word": "to",
+          "start_s": 4.2,
+          "end_s": 4.46
+        },
+        {
+          "word": "the",
+          "start_s": 4.46,
+          "end_s": 4.58
+        },
+        {
+          "word": "original",
+          "start_s": 4.58,
+          "end_s": 4.76
+        },
+        {
+          "word": "narration,",
+          "start_s": 4.76,
+          "end_s": 5.32
+        },
+        {
+          "word": "the",
+          "start_s": 5.8,
+          "end_s": 5.9
+        },
+        {
+          "word": "last",
+          "start_s": 5.9,
+          "end_s": 6.04
+        },
+        {
+          "word": "word",
+          "start_s": 6.04,
+          "end_s": 6.32
+        },
+        {
+          "word": "is",
+          "start_s": 6.32,
+          "end_s": 6.46
+        },
+        {
+          "word": "river.",
+          "start_s": 6.46,
+          "end_s": 6.66
+        }
+      ]
+    }
+  ],
+  "observed_active_span_speed_ratio": 1.2491,
+  "median_pitch_delta_cents": 4.0
+}
