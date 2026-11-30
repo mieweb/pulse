@@ -76,11 +76,18 @@ const DRAFT_TABLES = new Set([
 ]);
 const LIBRARY_TABLES = new Set(['settings', 'upload_destinations']);
 /**
- * Tables that never travel: the upload outbox, the receipts of sent drafts and this install's own
- * values. No document or library backup carries them, and a document naming one is refused. A
+ * Tables that never travel: the outbox, receipts, installation settings and endpoint registrations.
+ * No document or library backup carries them, and a document naming one is refused. A
  * restore keeps this phone's receipts and values; the jobs go with the drafts it replaces.
  */
-export const LOCAL_TABLES = new Set(['upload_jobs', 'upload_receipts', 'local_settings']);
+export const LOCAL_TABLES = new Set([
+  'upload_jobs',
+  'upload_receipts',
+  'local_settings',
+  'endpoints',
+  'endpoint_grants',
+  'pending_endpoint_detaches',
+]);
 const isLocal = (t: SQLiteTable) => LOCAL_TABLES.has(tableName(t));
 /** The tables documents and restores carry, parents first. */
 const CARRIED = TABLES.filter((t) => !isLocal(t));
@@ -141,6 +148,14 @@ export function assertSchemaCoverage(conn: SQLiteDatabase): void {
         throw new Error(`Export coverage: column ${name}.${column} is not in schema.ts`);
       }
     }
+  }
+}
+
+/** Pulse migrations create neither views nor triggers. Reject archive-supplied ones before
+ * reading backup rows, migrating them, or carrying private local rows into the staged file. */
+export function assertBackupSchemaObjects(conn: SQLiteDatabase): void {
+  if (conn.getFirstSync("SELECT 1 FROM sqlite_schema WHERE type IN ('view', 'trigger') LIMIT 1")) {
+    throw new Error('The backup contains an unsupported database view or trigger.');
   }
 }
 
@@ -455,39 +470,34 @@ function localTablesIn(conn: SQLiteDatabase): SQLiteTable[] {
 export function clearLocalTables(conn: SQLiteDatabase): void {
   const tables = localTablesIn(conn);
   drizzle(conn).transaction((tx) => {
-    for (const t of tables) tx.delete(t).run();
+    for (const t of tables.reverse()) tx.delete(t).run();
   });
 }
 
 /**
- * Before a library backup's database (`to`) replaces this phone's (`from`), as `restoreProject`
- * does for a document: `to` gets this phone's receipts and local settings instead of any it has,
- * and no outbox jobs (the restore replaces every draft). A table `to` lacks (a backup from before
- * migration 0020) can't take rows: they're dropped, as on a fresh install. If the rows can't be
- * carried, `to` is left with none rather than another phone's.
+ * The staged backup has already been migrated. Carry local rows from this device at the last
+ * possible moment, with child-first deletes and parent-first inserts. Any failure aborts the
+ * restore before its database replaces the working library.
  */
 export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void {
   const target = localTablesIn(to);
-  try {
-    const source = new Set(localTablesIn(from));
-    const read = drizzle(from);
-    const rows = KEPT_BY_RESTORE.filter((t) => target.includes(t) && source.has(t)).map(
-      (t) => [t, read.select().from(t).all() as Row[]] as const,
-    );
-    drizzle(to).transaction((tx) => {
-      for (const t of target) tx.delete(t).run();
-      for (const [t, list] of rows) {
-        for (let i = 0; i < list.length; i += 100) {
-          tx.insert(t)
-            .values(list.slice(i, i + 100))
-            .run();
-        }
+  const source = new Set(localTablesIn(from));
+  const read = drizzle(from);
+  drizzle(to).transaction((tx) => {
+    for (const t of [...target].reverse()) tx.delete(t).run();
+    for (const t of KEPT_BY_RESTORE.filter((table) => source.has(table))) {
+      const rows = read.select().from(t).all() as Row[];
+      // An older app may already have staged this restore before an app update. Refuse to
+      // discard a populated local table if that older staged database cannot accept it.
+      if (rows.length && !target.includes(t))
+        throw new Error('Restore the backup again with this version of Pulse.');
+      for (let i = 0; i < rows.length; i += 100) {
+        tx.insert(t)
+          .values(rows.slice(i, i + 100))
+          .run();
       }
-    });
-  } catch (e) {
-    console.warn('[db] this phone’s local rows could not be carried into the restore', e);
-    clearLocalTables(to);
-  }
+    }
+  });
 }
 
 export type CopyPlan = {

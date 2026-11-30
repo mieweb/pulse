@@ -4,6 +4,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionMenu, type Anchor } from '@/components/action-menu';
+import { PrimaryButton } from '@/components/primary-button';
 import { Icon } from '@/components/icon';
 import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
@@ -35,13 +36,20 @@ const DevSeedRow = __DEV__
 
 /** How often the cards' date labels ("Just now", "Today, 2:30 PM", …) re-evaluate. */
 const DATE_LABEL_REFRESH_MS = 60_000;
+const HOME_FAB_SIZE = 60;
 
 /**
  * Home: the drafts, newest first, with rename, duplicate, delete and `.pulse` import and export,
  * and + for a new project. No router: where a draft, + and About go is the caller's
  * (`DraftsScreenProps`), and whether the screen is the one on top comes through the focus port.
  */
-export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: DraftsScreenProps) {
+export function DraftsScreen({
+  onRecord,
+  onOpenDraft,
+  onAbout,
+  onEndpoints,
+  onClose,
+}: DraftsScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
@@ -375,7 +383,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.list,
-            { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
+            {
+              paddingBottom:
+                onEndpoints && !selectionMode
+                  ? Spacing.two
+                  : insets.bottom + Spacing.six + Spacing.four,
+            },
           ]}
           renderItem={({ item }) => {
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
@@ -468,6 +481,19 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </Pressable>
       )}
 
+      {!selectionMode && onEndpoints && (
+        <PrimaryButton
+          variant="card"
+          label="Endpoints"
+          icon="link"
+          onPress={onEndpoints}
+          style={{
+            marginHorizontal: Spacing.four,
+            marginBottom: insets.bottom + Spacing.four + HOME_FAB_SIZE + Spacing.two,
+          }}
+        />
+      )}
+
       {/* Bottom-left float for the paired upload-destination pool (view/delete); clears the +
           FAB at bottom-right. Hidden during .pulse multi-select to avoid crowding that toolbar. */}
       {!selectionMode && <DestinationsFloat />}
@@ -523,8 +549,8 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.four,
-    width: 60,
-    height: 60,
+    width: HOME_FAB_SIZE,
+    height: HOME_FAB_SIZE,
     borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',

@@ -29,6 +29,7 @@ async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<
   const timeout = AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS);
   const res = await fetch(`${server}/capabilities`, {
     headers: clientHeaders(),
+    redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!res.ok) throw new Error(`Server responded with ${res.status}`);

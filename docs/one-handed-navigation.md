@@ -7,6 +7,19 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Endpoint manager
+
+Home has an **Endpoints** button above its recording and pending-link controls. Inside
+the manager, Add, Close, Back, Cancel and confirmations span the lower panel. More choices
+and First choices page through providers, saved accounts and management actions without
+a swipe. Server and nickname fields sit with their buttons above the keyboard. At large
+text sizes, choices appear one per page. The host and provider sign-in pages and the
+system-browser consent panel are outside the app's layout.
+
+The [simulator checks and screenshots](../screenshots/validation/endpoint-manager/README.md)
+cover the manager and its tested providers. Actual thumb reach with either hand and
+continuous VoiceOver navigation remain physical acceptance work.
+
 ## Voiceover correction and captions (#224, #345)
 
 The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript

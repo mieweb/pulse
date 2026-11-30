@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { Platform } from 'react-native';
 
-import { addDestination, placeHoldsLink } from '@/db/destinations';
+import { placeHoldsLink } from '@/db/destinations';
 import { findOpenDraftForContext } from '@/db/drafts';
 import { isOnboardingComplete } from '@/db/settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
@@ -23,23 +23,22 @@ import {
   recordersGone,
 } from '@/features/recorder/recorder-presence';
 import { useToast } from '@/features/toast/toast-provider';
-import {
-  CAPABILITIES_REJECTION_MESSAGE,
-  checkCapabilities,
-} from '@/features/upload/core/capabilities';
-import { expiresAtMs, takesOver } from '@/features/upload/core/capability-token';
-import { checkToken } from '@/features/upload/core/token-check';
+import { CAPABILITIES_REJECTION_MESSAGE } from '@/features/upload/core/capabilities';
+import { expiresAtMs } from '@/features/upload/core/capability-token';
+import { saveEndpoint } from '@/db/endpoints';
+import { pulseVaultRegistration } from '@/features/endpoints/pulsevault-registration';
 import { hostOf, shortHost } from '@/utils/format';
 import { createPresence } from '@/utils/presence';
 
 import { checkDeferredPairing } from './deferred-pairing';
 import {
+  isEndpointAuthReturn,
   type LinkPlace,
   pairingLinkParams,
   parseUploadDeepLink,
   type UploadDeepLink,
 } from './deep-link';
-import { handledLinkOutcome, rememberHandledLink } from './handled-links';
+import { handledLinkOutcome } from './handled-links';
 import { LINK_HOST } from './link-host';
 import {
   linkExpiredToast,
@@ -49,9 +48,9 @@ import {
   recorderFailedToast,
 } from './link-messages';
 import { createRecorderOpener, HANDOFF_MS, type RecorderTarget } from './open-recorder';
-import { createLinkGate, createSaveOrder, pairLink, screenLink } from './pair-link';
+import { createLinkGate, screenLink } from './pair-link';
 import { isTrustedServer, trustServer } from './trusted-servers';
-import { reloadDestinationTokens } from './use-destinations';
+import { pairConfirmedLink } from './pair-confirmed-link';
 
 const REJECTION_MESSAGE: Record<'unsupported-version' | 'invalid-link', string> = {
   'unsupported-version':
@@ -161,7 +160,6 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   // opened again (its row may be spent).
   const [gate] = useState(() => createLinkGate());
   // Links are stored in the order they arrive, though each pairing waits on its own server.
-  const [saveOrder] = useState(() => createSaveOrder());
   const { showToast } = useToast();
   const [request, setRequestState] = useState<PairingRequest | null>(null);
   // The current request for `closed`, which can run before this render's effects would update a
@@ -260,29 +258,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
       // Added to the device-wide pool (not a single slot) — any draft can pick it at upload
       // time, and several servers can be paired at once. A place has one row there, which a
       // newer link takes over: of two that expire in the same second, the one received last.
-      const turn = saveOrder.join();
-      void pairLink(link, {
-        checkCapabilities,
-        checkToken: (asked) =>
-          checkToken({ server: asked.server, artifactId: asked.artifactId, token: asked.token }),
-        save: (paired, accepted) =>
-          turn.save(() =>
-            addDestination(
-              { server: paired.server, token: paired.token, artifactId: paired.artifactId },
-              paired.place && {
-                ref: paired.place.ref,
-                label: paired.place.label,
-                app: paired.place.app,
-                returnUrl: paired.place.returnUrl,
-              },
-              // Only a link its server accepted, and the newer of the two, replaces the link the
-              // place holds; a place that holds none takes any (PROTOCOL.md §5.6).
-              (stored) => takesOver({ token: paired.token, accepted }, stored, Date.now()),
-            ),
-          ),
-        remember: rememberHandledLink,
-      })
-        .finally(turn.leave)
+      void pairConfirmedLink(link)
         .then(async (result) => {
           if (!result.ok) {
             // The link came to nothing: the same one opened again, even at once, is a new try.
@@ -301,8 +277,20 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             });
             return;
           }
-          // The same link (or place) again keeps its row id: open screens reload its fresh token.
-          reloadDestinationTokens();
+          // Only the service address is reusable. The reservation stays in the upload pool.
+          const registration = pulseVaultRegistration(link.server, Date.now());
+          if (registration) {
+            try {
+              saveEndpoint(registration);
+            } catch {
+              // An endpoint write must not undo an already accepted reservation.
+              showToast({
+                kind: 'error',
+                title: 'Upload link saved',
+                message: 'Add the server in Endpoints to keep its address.',
+              });
+            }
+          }
           // A link for a place opens the recorder on it, whichever link the place now holds.
           if (place && (await openPlace({ ...link, place }, trustNotSaved))) return;
           // A trusted server pairs without the sheet, so the toast says why nothing asked.
@@ -327,7 +315,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
           });
         });
     },
-    [gate, saveOrder, openPlace, showToast],
+    [gate, openPlace, showToast],
   );
 
   // A link in either form (`pulsecam://` or the https link): validate it, then ask the sheet to
@@ -425,6 +413,9 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
     void getInitialURL()
       .catch(() => null)
       .then((initial) => {
+        // A terminated authorization attempt restarts in Endpoints. Do not ask about the
+        // clipboard or install referrer while handling its old browser return.
+        if (initial && isEndpointAuthReturn(initial)) return null;
         if (initial) handleUrl(initial, true);
         return checkDeferredPairing(!!initial && !!pairingLinkParams(initial, LINK_HOST));
       })

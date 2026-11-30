@@ -114,6 +114,19 @@ function parseAllowedUrl(raw: string | null | undefined): URL | null {
   return url.protocol === 'https:' || isPrivateDevOrigin(url) ? url : null;
 }
 
+/** A reusable service address must not persist a credential, query or fragment. */
+export function serverBaseUrl(raw: string): string | null {
+  if (!/^https?:\/\/[^/]/i.test(raw) || /[?#]/.test(raw)) return null;
+  const url = parseAllowedUrl(raw);
+  if (!url || url.username || url.password) return null;
+  return url.href.replace(/\/$/, '');
+}
+
+/** Browser authorization returns belong to the active system browser session. */
+export function isEndpointAuthReturn(url: string): boolean {
+  return /^pulsecam:\/\/auth(?:[/?#]|$)/i.test(url);
+}
+
 /** A place's `label` as shown: one clean line of at most 60 characters, or `null`. */
 export function cleanLabel(raw: string | null | undefined): string | null {
   return cleanDisplayText(raw, MAX_LABEL_LENGTH);
@@ -163,6 +176,7 @@ export const PAIRING_LINK_PATH = '/pulse/open';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
+  if (isEndpointAuthReturn(url)) return null;
   if (url.startsWith('pulsecam://')) {
     const queryIndex = url.indexOf('?');
     return queryIndex >= 0 ? url.slice(queryIndex + 1) : '';

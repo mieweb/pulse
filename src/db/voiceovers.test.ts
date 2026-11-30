@@ -1267,7 +1267,7 @@ describe('phone persistent-Undo library upgrade', () => {
       conn.execSync('PRAGMA foreign_keys=ON');
       await migrate(db, migrations);
       finishVoiceoverPictureMigration(expoDb);
-      expect(migrations.journal.entries.at(-1)).toMatchObject({
+      expect(migrations.journal.entries[27]).toMatchObject({
         idx: 27,
         tag: '0027_voiceover_picture',
       });

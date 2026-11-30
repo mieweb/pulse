@@ -49,7 +49,7 @@ db and utils never import a feature.
 | ------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pulse app shell     | `src/app/`, `src/shell/standalone/`                                  | Thin expo-router routes that mount feature screens and pass them callbacks; `closeToHome`; the expo-status-bar side of the status-bar port.                                                                                                  |
 | PulseKit shell      | `embed/src/`                                                         | The entry (`embed-root.tsx`), the entry registry, the router-free flow stack, the results inbox writer, the command channel to the native facade, the theme bridge and the status-bar port over `pulse.ui`. Stubs for modules it leaves out. |
-| Feature modules     | `src/features/<name>/`                                               | `<Name>Screen` plus a `contract.ts` with its props: recorder, editor, export, drafts, transcription, upload, tips, toast, logs. Standalone-only: onboarding, about, draft-transfer.                                                          |
+| Feature modules     | `src/features/<name>/`                                               | `<Name>Screen` plus a `contract.ts` with its props: recorder, editor, export, drafts, transcription, upload, tips, toast, logs. Standalone-only: onboarding, about, draft-transfer and endpoints.                                            |
 | Core                | `src/core/`                                                          | `PulseCore` (gesture root, safe area, theme, status-bar port, migrations with the shell's recovery screen), the focus port, recovery, `resetSession`, types the database shares with features.                                               |
 | Data and files      | `src/db/`, `src/utils/`                                              | SQLite through Drizzle, migrations, snapshots, `.pulse` documents; `storage-root.ts`, through which every path goes.                                                                                                                         |
 | Native facade (iOS) | `embed/native/ios/`                                                  | `PulseKit*.swift`: the JSON transport, presentation in a container view controller, the results inbox, `info()`. It never opens SQLite.                                                                                                      |
@@ -60,6 +60,21 @@ db and utils never import a feature.
 `embed/` is an Expo project of its own (`embed/app.json`, `embed/package.json`). It bundles `src/`
 with the root `node_modules`, so both shells always run the same dependency versions;
 `embed/package.json` only says which native modules PulseKit links.
+
+## Standalone endpoint management
+
+Home → **Endpoints** opens the device’s provider registry. The screen asks each provider
+to prepare a local consent summary, connect, offer verified resources, and check access.
+The common manager persists the selected identity and handles pending remote detachments.
+PulseVault keeps the full server base URL. Its deep links still select the server-issued
+reservation and ticket or check-in through the existing pairing flow. A compatible server
+appears as **Upload link only**.
+
+On configured iOS builds, Instagram opens the system browser to the product’s signed-in
+host. That host mounts the connection service and holds the Meta credentials. Pulse
+stores its own device-bound host session in SecureStore. PulseKit continues to take
+destinations from its host. See the [implementation checklist](endpoint-manager-plan.md),
+[service setup](../services/social-broker/README.md) and [storage rules](persistence.md).
 
 ## How a host call reaches Pulse
 
@@ -119,7 +134,7 @@ recorder, `edit` → editor, `export` → Export), and the flow ends with exactl
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Shared code (`src/features`, `core`, `db`, `utils`, `components`, `hooks`, `constants`) never imports `src/app` or `embed/`.                    | ESLint `import/no-restricted-paths`, by resolved path, so relative imports are caught too. |
 | `src/core`, `src/db` and `src/utils` never import a feature.                                                                                    | ESLint `import/no-restricted-paths`.                                                       |
-| Features PulseKit runs never import a standalone-only feature (onboarding, about, draft-transfer).                                              | ESLint `import/no-restricted-paths`.                                                       |
+| Features PulseKit runs never import a standalone-only feature (including onboarding, about, draft-transfer and endpoints).                      | ESLint `import/no-restricted-paths`.                                                       |
 | Shared code doesn't use `expo-router`, `expo-status-bar` or `expo-linking`, whether imported, `require()`d or `import()`ed.                     | ESLint `no-restricted-imports` and `no-restricted-syntax`.                                 |
 | Only pairing listens for incoming links (`Linking.getInitialURL`, `addEventListener`, `useURL`, `useLinkingURL`).                               | ESLint `no-restricted-syntax`. Opening a URL or Settings is allowed everywhere.            |
 | `embed/src/embed-root.tsx` statically imports only `@/utils/storage-root`.                                                                      | ESLint `no-restricted-imports`.                                                            |
