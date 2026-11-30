@@ -1277,6 +1277,15 @@ export function EditorScreen({
       </View>
     </Pressable>
   );
+  const switcher = !voiceoverMode && (
+    <ViewSwitcher
+      view={view}
+      onChange={(v) => {
+        setView(v);
+        void setEditorView(v).catch(() => {});
+      }}
+    />
+  );
 
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
@@ -1360,28 +1369,21 @@ export function EditorScreen({
             </Text>
           </View>
           {wrapTransport ? (
-            // Three equal cells under the timecode, so Play sits under it at any text size.
-            <>
+            // Its own row of three equal cells under the timecode, so Play sits under it at any
+            // text size. A row of its own, not `flexWrap`: flex cells measure zero width when
+            // Yoga decides where to wrap, so they'd stay beside the timecode and run off screen.
+            <View style={styles.wrappedRow}>
               <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
               <View style={styles.wrappedCell}>{play}</View>
-            </>
+              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>{switcher}</View>
+            </View>
           ) : (
             <>
               {play}
               {snap}
+              <View style={styles.switchSlot}>{switcher}</View>
             </>
           )}
-          <View style={styles.switchSlot}>
-            {!voiceoverMode && (
-              <ViewSwitcher
-                view={view}
-                onChange={(v) => {
-                  setView(v);
-                  void setEditorView(v).catch(() => {});
-                }}
-              />
-            )}
-          </View>
         </Pressable>
 
         {/* One container for both views: hidden until the playhead is placed (its style stays on one
@@ -1722,10 +1724,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  wrappedTransport: { height: 'auto', flexWrap: 'wrap' },
-  wrappedTimes: { flex: 0, flexBasis: '100%', justifyContent: 'center' },
+  wrappedTransport: { height: 'auto', flexDirection: 'column', alignItems: 'stretch' },
+  wrappedTimes: { flex: 0, justifyContent: 'center' },
   wrappedCell: { flex: 1, alignItems: 'center' },
   wrappedCellStart: { alignItems: 'flex-start' },
+  wrappedCellEnd: { alignItems: 'flex-end' },
+  wrappedRow: { flexDirection: 'row', alignItems: 'center' },
   snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   snapPill: {
     flexDirection: 'row',
