@@ -24,6 +24,10 @@ export type EndpointProviderOption = {
   unavailableReason?: string;
   canRevoke?: boolean;
   managesSession?: boolean;
+  authorityDisplay?: string;
+  resourceLabel?: string;
+  permissionLabels?: Readonly<Record<string, string>>;
+  removeDescription?: string;
   revokeLabel?: string;
   revokeDescription?: string;
 };

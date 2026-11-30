@@ -444,11 +444,27 @@ export function EndpointManager({
           {endpoint.nickname && <Metadata label="Original name" value={endpoint.displayName} />}
           {endpoint.serviceUrl && <Metadata label="Server" value={endpoint.serviceUrl} />}
           {endpoint.authority && endpoint.authority !== endpoint.serviceUrl && (
-            <Metadata label="Account authority" value={endpoint.authority} />
+            <Metadata
+              label="Account authority"
+              value={provider?.authorityDisplay ?? endpoint.authority}
+            />
           )}
-          {endpoint.resourceId && <Metadata label="Resource ID" value={endpoint.resourceId} />}
+          {endpoint.resourceId && (
+            <Metadata
+              label={provider?.resourceLabel ?? 'Resource ID'}
+              value={endpoint.resourceId}
+            />
+          )}
           {endpoint.permissions.length > 0 && (
-            <Metadata label="Granted permissions" value={endpoint.permissions.join(', ')} />
+            <Metadata
+              label="Granted permissions"
+              value={endpoint.permissions
+                .map((scope) => {
+                  const label = provider?.permissionLabels?.[scope];
+                  return typeof label === 'string' ? label : scope;
+                })
+                .join(', ')}
+            />
           )}
           <Metadata
             label="Last successful check"
@@ -529,9 +545,11 @@ export function EndpointManager({
       info = note(
         endpoint.localOnly
           ? 'Forget this connection on this device. When the provider is unavailable, Pulse cannot confirm whether remote access has ended.'
-          : endpoint.grantId
-            ? `Remove ${nameOf(endpoint)} from this device. Pulse will finish detaching it when online. Other endpoints using the same provider access stay connected.`
-            : `Remove ${nameOf(endpoint)} from this device. Its pending upload links remain available.`,
+          : provider?.removeDescription
+            ? `Remove ${nameOf(endpoint)} from this device. ${provider.removeDescription}`
+            : endpoint.grantId
+              ? `Remove ${nameOf(endpoint)} from this device. Pulse will finish detaching it when online. Other endpoints using the same provider access stay connected.`
+              : `Remove ${nameOf(endpoint)} from this device. Its pending upload links remain available.`,
       );
       primary = {
         label: 'Remove endpoint',

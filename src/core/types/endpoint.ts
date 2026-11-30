@@ -8,7 +8,7 @@ export interface EndpointIdentity {
   serviceUrl: string;
   /** Authority that verified the identity. */
   authority: string;
-  /** Broker owner, or '' for an unverified registration. */
+  /** Provider's local or signed-in owner, or '' for an unverified registration. */
   ownerId: string;
   /** Stable provider resource ID, or '' for a server saved without account access. */
   resourceId: string;

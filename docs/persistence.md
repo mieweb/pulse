@@ -452,6 +452,14 @@ server attachment was removed. Reconnect verifies the selected account and repai
 If saving is interrupted, the pending operation lets the broker undo only the attachment created
 by that attempt. [Broker contract](../services/social-broker/README.md)
 
+For YouTube the endpoint holds the selected channel ID, title and verification
+state. The iPhone stores the Google grant in device-only Keychain and uses it for
+access checks and refresh. A missing credential requires reconnecting. Removing
+one channel preserves the credentials needed by other channels on the same grant.
+After Google confirms revocation, a credential-free receipt in Keychain lets
+Pulse finish updating all local channels on that grant after a restart. Revocation
+affects the Google account’s authorization for the entire Google Cloud project. [YouTube setup and acceptance](endpoint-manager-plan.md#milestone-6--youtube-registration-and-authorization)
+
 ## Upload outbox (PulseKit)
 
 An embedded draft's upload state is its `upload_jobs` row and nothing else (the Pulse app keeps

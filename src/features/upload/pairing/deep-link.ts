@@ -124,7 +124,10 @@ export function serverBaseUrl(raw: string): string | null {
 
 /** Browser authorization returns belong to the active system browser session. */
 export function isEndpointAuthReturn(url: string): boolean {
-  return /^pulsecam:\/\/auth(?:[/?#]|$)/i.test(url);
+  return (
+    /^pulsecam:\/\/auth(?:[/?#]|$)/i.test(url) ||
+    /^com\.googleusercontent\.apps\.[a-z0-9-]+:\/oauthredirect(?:[?#]|$)/i.test(url)
+  );
 }
 
 /** A place's `label` as shown: one clean line of at most 60 characters, or `null`. */

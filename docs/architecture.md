@@ -73,9 +73,14 @@ appears as **Upload link only**.
 
 On configured iOS builds, Instagram opens the system browser to the product’s signed-in
 host. That host mounts the connection service and holds the Meta credentials. Pulse
-stores its own device-bound host session in SecureStore. PulseKit continues to take
-destinations from its host. See the [implementation checklist](endpoint-manager-plan.md),
-[service setup](../services/social-broker/README.md) and [storage rules](persistence.md).
+stores its own device-bound host session in SecureStore. [Instagram service setup](../services/social-broker/README.md)
+
+The YouTube adapter uses Pulse’s public iOS OAuth client. Google returns to the
+client-specific URL scheme in the system browser session. Pulse exchanges the code
+using PKCE, checks the Google account and lists its channels through the YouTube
+Data API. The selected channel is an endpoint. Its Google credentials live in this
+iPhone’s Keychain. PulseKit continues to take destinations from its host.
+[YouTube build setup](endpoint-manager-plan.md#configure-once-for-a-pulse-build) · [Storage rules](persistence.md)
 
 ## How a host call reaches Pulse
 

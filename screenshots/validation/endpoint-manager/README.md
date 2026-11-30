@@ -19,6 +19,28 @@ reopened the menu, selected **Endpoints → Add endpoint → PulseVault**, then 
 the upper half of the screen at both sizes. Either-hand reach and continuous
 VoiceOver navigation remain open in the [one-handed navigation audit](../../../docs/one-handed-navigation.md#endpoint-manager).
 
+## YouTube setup and cancellation
+
+On an iPhone 17 Pro simulator running iOS 26.0, **About → Endpoints → Add endpoint → YouTube**
+opened the [previous setup screen](youtube-before.png) in build 3463. A development
+build with a disposable Google iOS client ID offered [Review connection](youtube-setup.png).
+The [review screen](youtube-review.png) explained the read-only permission and
+where the iPhone stores credentials. A separate build without a Google client ID
+displayed “YouTube sign-in is unavailable in this build.”
+
+At standard Large text size, **Continue** opened Apple’s system sign-in prompt.
+Dismissing that prompt returned to Pulse with “Connection cancelled.” The tester
+returned to the empty endpoint list and closed the manager. The tester also
+cancelled directly from the review screen at both standard Large and
+[Accessibility Extra Large in dark mode](youtube-review-large.png). At both
+sizes, **Continue** and **Cancel** were full-width buttons in the lower half of
+the screen. The run used native accessibility labels and both disposable
+simulators were deleted.
+
+An authorized Google test client and channel are still needed to verify live
+consent, channel selection, renewal and revocation. Physical reach with either
+hand and continuous VoiceOver navigation also remain open.
+
 ## Original provider checks
 
 | Screen                | Evidence                                                                                                                                      |

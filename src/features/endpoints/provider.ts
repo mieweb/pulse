@@ -12,6 +12,7 @@ export type ResourceChoices = {
   /** The verified resource to journal before attaching it remotely. */
   attachment?(id: string): EndpointConnection & { remoteGrantId: string };
   stillOwned?(): Promise<boolean>;
+  cancel?(): void;
   select(id: string, signal: AbortSignal, attachId?: string): Promise<EndpointConnection>;
 };
 
@@ -21,6 +22,7 @@ export type EndpointProvider = {
   prepare?(
     input: string,
     replacing?: EndpointRecord,
+    replacingGrant?: EndpointGrant | null,
   ): {
     title: string;
     message: string;
@@ -36,6 +38,8 @@ export type EndpointProvider = {
   signIn?(signal: AbortSignal): Promise<void>;
   signOut?(signal: AbortSignal): Promise<void>;
   detach?(pending: PendingDetach, signal: AbortSignal): Promise<void>;
+  /** Forget local bindings for an earlier build configuration, after checking installation ownership. */
+  recoverLocalDetach?(pending: PendingDetach, signal: AbortSignal): Promise<boolean>;
   revoke?(grant: EndpointGrant, signal: AbortSignal): Promise<void>;
 };
 

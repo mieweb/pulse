@@ -10,6 +10,8 @@ import {
 import { AccessCheckError, ensureActive, type EndpointProvider } from './provider';
 import { pulseVaultProvider } from './pulsevault';
 import { instagramClient } from './social/instagram-runtime';
+import { localYouTubeBindings, youtubeClient } from './social/youtube-runtime';
+import { youtubeProvider } from './youtube-provider';
 
 function changed(): never {
   throw new EndpointManagerError('This endpoint changed. Open it again and retry.');
@@ -56,13 +58,16 @@ export function createEndpointManager(
     // The local commit can consume an attach marker while this cleanup waits for the mutex.
     if (!db.listPendingDetaches().some((item) => item.id === pending.id)) return true;
     const provider = registry.get(pending.providerId);
+    const signal = AbortSignal.timeout(10000);
     if (
-      !provider?.detach ||
-      provider.authority !== pending.authority ||
-      (await provider.currentOwner?.()) !== pending.ownerId
-    )
+      provider?.detach &&
+      provider.authority === pending.authority &&
+      (await provider.currentOwner?.()) === pending.ownerId
+    ) {
+      await provider.detach(pending, signal);
+    } else if (!(await provider?.recoverLocalDetach?.(pending, signal))) {
       return false;
-    await provider.detach(pending, AbortSignal.timeout(10000));
+    }
     db.completeDetach(pending.id);
     return true;
   }
@@ -133,15 +138,23 @@ export function createEndpointManager(
         );
       const previous = replacing ? snapshot(replacing) : undefined;
       if (previous && previous.providerId !== providerId) return changed();
-      const review = provider.prepare(input, previous);
+      const review = provider.prepare(
+        input,
+        previous,
+        previous?.grantId ? db.getEndpointGrant(previous.grantId) : null,
+      );
       return {
         ...review,
         async connect(signal) {
           const choices = await review.connect(signal);
-          ensureActive(signal);
+          if (signal.aborted) {
+            choices.cancel?.();
+            ensureActive(signal);
+          }
           return {
             resources: choices.resources,
             stillOwned: choices.stillOwned,
+            cancel: choices.cancel,
             save(id, saveSignal) {
               return inOrder(async () => {
                 ensureActive(saveSignal);
@@ -234,12 +247,5 @@ export function createEndpointManager(
 export const endpointManager = createEndpointManager([
   pulseVaultProvider,
   instagramProvider(instagramClient),
-  {
-    option: {
-      id: 'youtube',
-      name: 'YouTube',
-      description: 'Connect a YouTube channel.',
-      unavailableReason: 'YouTube setup is planned for a later release.',
-    },
-  },
+  youtubeProvider(youtubeClient, localYouTubeBindings),
 ]);

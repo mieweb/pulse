@@ -2,7 +2,7 @@
 
 Implementation began November 30, 2026 from Pulse main at
 [5076d64](https://github.com/mieweb/pulse/commit/5076d6416127492e15f7632f9e4d1161c03b56a4).
-Milestones 0–5 are in scope. Checkmarks record implemented and verified work. Open
+Milestones 0–6 are in scope. Checkmarks record implemented and verified work. Open
 items under these milestones include external integrations and acceptance checks.
 
 ### Where implementation stands
@@ -15,6 +15,7 @@ items under these milestones include external integrations and acceptance checks
 | 3. PulseVault            | Register by full server URL or upload link. Existing and newly paired servers appear as **Upload link only**. Protocol checks and the existing named-place reservation flow work with the pinned server. | A reusable account authorization API supplied by the host.                                          |
 | 4. Authorization service | The server can mount in an existing signed-in host. Its iOS client uses the system browser, one-use proof-bound callbacks, SecureStore and account-scoped attachment recovery.                           | Hosting integration and deployment.                                                                 |
 | 5. Instagram             | A configured iOS build resolves professional accounts, saves a selected account and checks its permissions. The server holds Meta credentials.                                                           | Live Meta login, approved dashboard permissions, public rollout and provider verification.          |
+| 6. YouTube               | A configured iOS build obtains read-only channel access directly from Google and keeps the grant on this iPhone.                                                                                         | A real Google iOS client, live test-channel acceptance and public consent verification.             |
 
 ### Using this build
 
@@ -31,8 +32,13 @@ items under these milestones include external integrations and acceptance checks
 4. **Remove endpoint** forgets this device’s selection. To end Meta access, remove
    the integration in Meta Business Settings and use **Verify access ended** in
    Pulse. Pulse checks the saved token and updates the affected local rows.
+5. On an iOS build configured for YouTube, choose **YouTube**. Review the read-only
+   access request, sign in with Google and select the channel to save. Check or
+   reconnect it from the saved row. **Remove endpoint** forgets the selection on
+   this iPhone. **Revoke Google access** ends this Google account’s authorization
+   across the Pulse Google Cloud project after confirmation.
 
-The server code and deployment contract are in [services/social-broker](../services/social-broker/README.md).
+The Instagram server code and deployment contract are in [services/social-broker](../services/social-broker/README.md).
 The pinned [PulseVault protocol](../pulsevault-mieweb/PROTOCOL.md) exposes a public
 compatibility check and per-upload capabilities. TimeHuddle checks the signed-in
 user’s rights before issuing a link for one target. It verifies those rights again
@@ -40,10 +46,9 @@ at delivery. Its [destination registry at 8948165d](https://github.com/mieweb/ti
 covers tickets and clock actions. Neither inspected revision supplies persistent
 PulseVault account authorization to the standalone app.
 
-Standalone iPhone is the validation target. Instagram setup is gated off on Android
+Standalone iPhone is the validation target. Instagram and YouTube setup are gated off on Android
 and web. PulseKit uses its existing host-owned routes and accounts. The existing
-Apple share sheet is available from Export. Publishing and YouTube authorization
-belong to later milestones.
+Apple share sheet is available from Export. Direct publishing belongs to a later phase.
 
 ### Verification
 
@@ -51,10 +56,14 @@ An iPhone 17 Pro simulator running iOS 26.0 registered and checked the pinned
 PulseVault server. It also exercised the system-browser sign-in and the actual
 broker with a fixture host and two fixture Instagram accounts. The run covered
 consent denial, account selection, sign-out, relaunch, ending access and removing
-one shared-grant account while keeping the other. See [simulator evidence and screenshots](../screenshots/validation/endpoint-manager/README.md).
+one shared-grant account while keeping the other. For YouTube, the simulator
+opened Apple’s sign-in prompt from a configured build, cancelled it, and showed
+setup as unavailable in a build without a public client ID. The review controls
+were checked at Large and Accessibility Extra Large text sizes. Live Google
+authorization remains open. [Simulator evidence and screenshots](../screenshots/validation/endpoint-manager/README.md)
 
-On Node 24.18.0, `PULSE_INTEGRATION=1 npm test -- --runInBand` passed 2,666 tests in
-184 suites with the pinned PulseVault built from its lockfile. Both service tests
+On Node 24.18.0, `PULSE_INTEGRATION=1 npm test -- --runInBand` passed all 186
+suites with the pinned PulseVault built from its lockfile. All six Instagram service tests
 passed with `node --test services/social-broker/*.test.mjs`. Root and embed
 TypeScript, lint, generated protocol checks and the iOS/Android embed bundles passed.
 
@@ -133,10 +142,9 @@ implemented for publishing.
 Use direct PulseVault/host authorization only through a documented server
 contract. Instagram uses the **social authorization service** in this repository.
 Deploy it under an existing, product-owned HTTPS service that already signs in
-users. The YouTube milestone can reuse that service.
+users. YouTube uses Google’s native iOS authorization flow directly on the phone.
 
-The broker owns provider token exchange, token storage, refresh, identity lookup
-and revocation. The app stores its broker session credential in SecureStore and
+The Instagram broker handles Meta token exchange, storage and identity lookup. The app stores its broker session credential in SecureStore and
 keeps non-secret endpoint/grant IDs in device-local storage. Social credentials
 must never be sent to an arbitrary registered PulseVault. Meta explicitly
 requires server-side exchange and storage for Unified Login tokens; see
@@ -385,36 +393,64 @@ relaunch/check/reconnect/removal and honest permission display. Nothing is poste
 
 ## Milestone 6 — YouTube registration and authorization
 
-Reuse the broker and Google's
-[web-server authorization flow](https://developers.google.com/identity/protocols/oauth2/web-server).
-Do not copy desktop loopback/client examples into the iPhone app. A native-only
-alternative would require a separately documented supported iOS/Android flow.
+Pulse is a public iOS OAuth client. The iPhone opens Google in the system browser,
+exchanges the returned code using PKCE, and contacts YouTube directly. The Google
+account that grants access and the YouTube channel the user selects have separate
+identities. The app keeps the former’s credentials in this iPhone’s Keychain.
+[Google client-side API access](https://developers.google.com/identity/sign-in/ios/api-access)
 
-- [ ] Configure the Google project, YouTube Data API, consent screen, server OAuth
-      client, redirect URLs and test users. Record public-launch verification and
-      test-mode restrictions before release.
-- [ ] Add the YouTube adapter through the existing registry/lifecycle, without
-      provider-specific authorization logic in the manager screen.
-- [ ] Request the justified read permission needed to identify the channel, normally
-      youtube.readonly. Defer youtube.upload until publication exists; upload-only
-      permission is not sufficient for the planned channel identity query. Verify
-      the accepted scopes in Google's
-      [discovery schema](https://youtube.googleapis.com/$discovery/rest?version=v3).
-- [ ] Resolve the authenticated channel through channels.list with mine=true;
-      verify and persist its canonical channel ID and title. Handle successful
-      Google login with no usable YouTube channel. See
-      [channel lookup](https://developers.google.com/youtube/data/reference/rest/v3/channels/list).
-- [ ] Store and refresh Google credentials on the broker. Preserve an existing
-      refresh token when a subsequent response omits a replacement; handle revoked
-      consent or invalid grants by requiring reconnection.
-- [ ] Test consent cancellation, missing read scope, no channel, supported channel
-      selections, expiry/refresh, reconnect to a different identity and relaunch.
-- [ ] Explain grant-wide revocation before invoking it. Google revocation can affect
-      the user's other tokens/scopes for this project; update all affected endpoint
-      states. See [Google revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
+### Configure once for a Pulse build
 
-Exit evidence: live test-channel registration, verified identity and the same
-check/reconnect/removal behaviors as the other providers. No video is uploaded.
+1. In a Google Cloud project for Pulse, enable **YouTube Data API v3**. Under
+   **Google Auth Platform**, configure branding and audience. For an external
+   app in **Testing**, add the Google account that owns the test channel.
+   [YouTube Data API in Cloud Console](https://console.cloud.google.com/apis/library/youtube.googleapis.com) ·
+   [Google Auth Platform](https://console.cloud.google.com/auth/overview)
+2. Under **Data Access**, configure `openid` to identify the authorizing account
+   and `https://www.googleapis.com/auth/youtube.readonly` to list its channels.
+   A video upload will need separate consent when publishing is implemented.
+3. Under **Clients**, create an **iOS** OAuth client for bundle ID
+   `com.mieweb.pulse`. Set the public client ID as
+   `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` before running Expo prebuild and bundling
+   the app. For the TestFlight workflow, set the same GitHub Actions repository
+   variable. Rebuild the native iOS app whenever the ID changes. Expo registers
+   the reversed client ID as an iOS URL scheme, for example
+   `com.googleusercontent.apps.123-example:/oauthredirect`.
+   [Google’s iOS client setup](https://developers.google.com/identity/sign-in/ios/start-integrating)
+   This client uses PKCE. A project enforcing Firebase App Check for its iOS
+   client also needs an App Check integration before sign-in can succeed.
+   [Google’s App Check enforcement guide](https://developers.google.com/identity/sign-in/ios/appcheck/enable-enforcement)
+4. With a test channel, run **About → Endpoints → Add endpoint → YouTube**. Verify
+   channel ID and title, relaunch, check access and reconnect. For a disposable
+   Google account, verify revocation separately after reviewing its project-wide
+   impact. External **Testing** refresh tokens with the YouTube scope expire in
+   seven days. Review Google’s verification requirements before public launch.
+   [Token expiration](https://developers.google.com/identity/protocols/oauth2#expiration) ·
+   [Sensitive-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+
+### Acceptance checklist
+
+- [ ] Configure a real iOS OAuth client, test user and channel in Google Cloud.
+- [x] Register YouTube through the same manager lifecycle as PulseVault and Instagram.
+- [x] Request only account identification and read-only YouTube access.
+- [x] Resolve channels with `channels.list(mine=true)`, display eligible resources
+      and persist the selected canonical channel ID and title. Explain an empty list.
+      [Channel lookup](https://developers.google.com/youtube/data/reference/rest/v3/channels/list)
+- [x] Store credentials in device-only Keychain, refresh access, retain the verified
+      account’s existing refresh token if Google omits a replacement, and require
+      reconnect after access ends.
+- [x] Test cancellation, missing permission, empty and multiple channels, expiry,
+      wrong-account reconnect, relaunch and removal.
+- [x] Explain and confirm Google project-wide revocation and reflect its outcome
+      on the affected local channels. [Revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+- [ ] Verify live test-channel registration, identity, check, reconnect, removal
+      and revocation. Record public-release approval separately.
+
+Fixture tests exercise the Google responses and the real endpoint manager with
+SQLite and a Keychain stand-in. They cover denied consent, channel selection,
+wrong-account reconnect, missing and rotated refresh tokens, relaunch, interrupted
+writes, removing a single channel, and project-wide revocation. The unchecked
+items above require Google Cloud configuration and a live Google account.
 
 ## Milestone 7 — Integration, documentation and release acceptance
 

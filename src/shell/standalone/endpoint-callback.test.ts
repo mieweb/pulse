@@ -10,6 +10,8 @@ it('reserves the auth namespace before upload deduplication, even for a late or 
     'pulsecam://auth/instagram?state=s&result=r',
     'pulsecam://auth/instagram?v=1&artifactId=x',
     'pulsecam://auth/unknown',
+    'com.googleusercontent.apps.123-abc:/oauthredirect?state=s&code=c',
+    'com.googleusercontent.apps.123-abc:/oauthredirect?error=access_denied',
   ]) {
     expect(pairingLinkParams(path, 'links.example')).toBeNull();
     expect(redirectSystemPath({ path, initial: true })).toBe('/endpoints');
