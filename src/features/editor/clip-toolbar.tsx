@@ -323,6 +323,7 @@ export function MainToolbar({
     <View style={styles.row}>
       <ScrollView
         horizontal
+        style={styles.scroll}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.mainTools}>
         {tools.map((t) => (
@@ -453,7 +454,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-evenly',
     paddingHorizontal: 4,
   },
-  mainTools: { flexGrow: 1, alignItems: 'center', gap: 4 },
+  mainTools: { flexGrow: 1, alignItems: 'center', justifyContent: 'space-evenly', gap: 4 },
   scroll: { flex: 1, minWidth: 0 },
   scrollTools: { flexGrow: 1, gap: 8, justifyContent: 'space-evenly', alignItems: 'center' },
   input: { flex: 1, height: 40, borderRadius: 20, paddingHorizontal: 16, fontSize: 16 },
