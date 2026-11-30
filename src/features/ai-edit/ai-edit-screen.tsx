@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +23,7 @@ import {
   validateAiEditPrompt,
 } from '../../../modules/expo-ai-editor/src/prompt';
 import { Icon } from '@/components/icon';
+import { PrimaryButton } from '@/components/primary-button';
 import { useScreenFocused } from '@/core/navigation/focus';
 import { useToast } from '@/features/toast/toast-provider';
 import { useTheme } from '@/hooks/use-theme';
@@ -31,6 +33,37 @@ import { isAiEditingEnabled } from './enabled';
 import { loadAiEditPrompt, saveAiEditPrompt } from './preferences';
 import { initialPromptEditorState, presetForPrompt, promptEditorReducer } from './prompt-editor';
 import { AiEditSetupError, runAiEdit } from './run-ai-edit';
+import { runProjectCut, type ProjectCutOptions } from './run-project-cut';
+import { DEFAULT_CUE_AFTER_MS, DEFAULT_CUE_BEFORE_MS, DEFAULT_CUE_WORD } from './project-plan';
+
+const PROJECT_MODES = [
+  {
+    id: 'narration',
+    label: 'Narration only',
+    description:
+      'Keep the picture wherever a recorded voiceover plays. Use the narration as the audio.',
+  },
+  {
+    id: 'cue',
+    label: 'Spoken cue',
+    description:
+      'Keep a clip around each cue in the saved captions. Review the timing against the picture.',
+  },
+] as const;
+
+const SPEECH_HIGHLIGHTS = {
+  id: 'speech',
+  label: 'Speech highlights',
+  description:
+    'Use an on-device language model to select spoken passages for a cut under two minutes.',
+} as const;
+
+function paddingMs(input: string, label: string): number {
+  const ms = Number(input);
+  if (!/^\d+$/.test(input.trim()) || !Number.isSafeInteger(ms))
+    throw new Error(`Enter the time ${label} the cue in whole milliseconds, such as 500.`);
+  return ms;
+}
 
 type Props = {
   draftId: string;
@@ -42,8 +75,17 @@ type Props = {
 export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const details = useRef<ScrollView>(null);
   const focused = useScreenFocused();
   const { showToast } = useToast();
+  const [projectMode, setProjectMode] = useState<ProjectCutOptions['mode']>('narration');
+  const [showHighlights, setShowHighlights] = useState(false);
+  const mode = showHighlights ? 'speech' : projectMode;
+  const [cue, setCue] = useState<string>(DEFAULT_CUE_WORD);
+  const [before, setBefore] = useState(String(DEFAULT_CUE_BEFORE_MS));
+  const [after, setAfter] = useState(String(DEFAULT_CUE_AFTER_MS));
+  const [typing, setTyping] = useState(false);
   const [editor, dispatch] = useReducer(promptEditorReducer, undefined, initialPromptEditorState);
   const [progress, setProgress] = useState('Preparing your cut…');
   const [error, setError] = useState<{ message: string; models: boolean } | null>(null);
@@ -52,46 +94,46 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
   const mounted = useRef(true);
   const enabled = isAiEditingEnabled();
   const preset = presetForPrompt(editor.text);
+  const selectedMode = showHighlights
+    ? SPEECH_HIGHLIGHTS
+    : PROJECT_MODES.find((option) => option.id === projectMode)!;
+  const waitingForPrompt = mode === 'speech' && editor.loading;
 
   const start = useCallback(async () => {
-    if (active.current || editor.loading || !isAiEditingEnabled()) return;
+    if (active.current || waitingForPrompt || !isAiEditingEnabled()) return;
     Keyboard.dismiss();
-    let editingPrompt: string;
-    try {
-      editingPrompt = validateAiEditPrompt(editor.text);
-    } catch (cause) {
-      const message = userMessage(
-        cause,
-        'Enter editing instructions before creating your cut.',
-        'AI edit',
-      );
-      setError({ message, models: false });
-      AccessibilityInfo.announceForAccessibility(message);
-      return;
-    }
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     setError(null);
     setProgress('Preparing your cut…');
     try {
-      // Freeze this job's text before any async work. Later renders and preference loads cannot
-      // change the instructions used by the running selection or its subsequent batches.
-      await saveAiEditPrompt(editingPrompt);
-      if (controller.signal.aborted) throw new Error('AI edit cancelled.');
-      const result = await runAiEdit(
-        draftId,
-        (message) => {
-          if (!controller.signal.aborted && mounted.current) setProgress(message);
-        },
-        controller.signal,
-        { editingPrompt },
-      );
+      const updateProgress = (message: string) => {
+        if (!controller.signal.aborted && mounted.current) setProgress(message);
+      };
+      let result;
+      if (mode === 'speech') {
+        const editingPrompt = validateAiEditPrompt(editor.text);
+        await saveAiEditPrompt(editingPrompt);
+        if (controller.signal.aborted) throw new Error('AI edit cancelled.');
+        result = await runAiEdit(draftId, updateProgress, controller.signal, { editingPrompt });
+      } else {
+        const options: ProjectCutOptions =
+          mode === 'narration'
+            ? { mode }
+            : {
+                mode,
+                cue: cue.trim(),
+                beforeMs: paddingMs(before, 'before'),
+                afterMs: paddingMs(after, 'after'),
+              };
+        result = await runProjectCut(draftId, updateProgress, controller.signal, options);
+      }
       if (!controller.signal.aborted && mounted.current) {
         showToast({
           kind: 'success',
           title: 'Your AI cut is ready',
-          message: `${result.clipCount} cuts · ${Math.ceil(result.durationMs / 1000)} seconds. Review before sharing.`,
+          message: `${result.clipCount} ${result.clipCount === 1 ? 'clip' : 'clips'} · ${(result.durationMs / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s`,
         });
         onResult(result.draftId);
       }
@@ -106,7 +148,7 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
       if (active.current === controller) active.current = null;
       if (mounted.current) setBusy(false);
     }
-  }, [draftId, editor.loading, editor.text, onResult, showToast]);
+  }, [after, before, cue, draftId, editor.text, mode, onResult, showToast, waitingForPrompt]);
 
   useEffect(() => {
     mounted.current = true;
@@ -117,10 +159,7 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
   }, []);
   useEffect(() => {
     let cancelled = false;
-    if (!isAiEditingEnabled()) {
-      dispatch({ type: 'load-failed' });
-      return;
-    }
+    if (!enabled || !waitingForPrompt) return;
     void loadAiEditPrompt()
       .then((prompt) => {
         if (!cancelled && mounted.current) dispatch({ type: 'loaded', prompt });
@@ -137,7 +176,7 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled, waitingForPrompt]);
   useEffect(() => {
     if (!focused) active.current?.abort();
   }, [focused]);
@@ -160,44 +199,23 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={close}
-          accessibilityRole="button"
-          accessibilityLabel="Close AI editing"
-          testID="ai-edit.close"
-          style={styles.close}>
-          <Icon name="xmark" size={20} tintColor={theme.text} />
-        </Pressable>
-        <Text style={[styles.developer, { color: theme.textSecondary }]}>Developer preview</Text>
-        <Pressable
-          onPress={Keyboard.dismiss}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss keyboard"
-          testID="ai-edit.dismiss-keyboard"
-          style={styles.inlineButton}>
-          <Text style={[styles.buttonText, { color: theme.text }]}>Done</Text>
-        </Pressable>
-      </View>
-      <KeyboardAvoidingView
+    <KeyboardAvoidingView
+      key={fontScale}
+      style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        ref={details}
         style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          style={styles.root}
-          contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag">
-          <View style={styles.titleRow}>
-            <Icon name="sparkles" size={30} tintColor={theme.text} />
-            <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
-              AI edit
-            </Text>
-          </View>
-          <Text style={[styles.detail, { color: theme.textSecondary }]}>
-            Create an editable cut under two minutes using your original voice and video. Your
-            source project stays unchanged.
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
+        <View style={styles.titleRow}>
+          <Icon name="sparkles" size={30} tintColor={theme.text} />
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
+            AI edit
           </Text>
+        </View>
+        <View style={styles.options}>
           {!enabled ? (
             <Text testID="ai-edit.status" style={[styles.status, { color: theme.text }]}>
               AI editing is available in developer builds.
@@ -211,90 +229,156 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
                 style={[styles.status, { color: theme.text }]}>
                 {progress}
               </Text>
-              <Text style={[styles.detail, { color: theme.textSecondary }]}>
-                {preset?.label ?? 'Custom'} instructions
-              </Text>
             </View>
           ) : (
             <>
               <View style={styles.section}>
                 <Text accessibilityRole="header" style={[styles.label, { color: theme.text }]}>
-                  Editing style
+                  {selectedMode.label}
                 </Text>
-                <View style={styles.presets}>
-                  {AI_EDIT_PROMPT_PRESETS.map((option) => {
-                    const selected = preset?.id === option.id;
-                    return (
-                      <Pressable
-                        key={option.id}
-                        onPress={() => editPrompt(option.prompt)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${option.label} editing style`}
-                        accessibilityState={{ selected }}
-                        testID={`ai-edit.preset.${option.id}`}
-                        style={[
-                          styles.preset,
-                          { backgroundColor: selected ? theme.text : theme.backgroundElement },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.presetText,
-                            { color: selected ? theme.background : theme.text },
-                          ]}>
-                          {option.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
                 <Text
                   accessibilityLiveRegion="polite"
                   style={[styles.detail, { color: theme.textSecondary }]}>
-                  {preset ? `${preset.label} instructions` : 'Custom instructions'}
+                  {selectedMode.description}
                 </Text>
               </View>
-              <View style={styles.section}>
-                <Text accessibilityRole="header" style={[styles.label, { color: theme.text }]}>
-                  Editing instructions
-                </Text>
-                <TextInput
-                  value={editor.text}
-                  onChangeText={editPrompt}
-                  multiline
-                  textAlignVertical="top"
-                  accessibilityLabel="Editing instructions"
-                  accessibilityHint={`Describe what to keep in the cut. Maximum ${MAX_AI_EDIT_PROMPT_LENGTH} characters.`}
-                  testID="ai-edit.prompt"
-                  placeholder="Describe what to keep in the cut…"
-                  placeholderTextColor={theme.textSecondary}
-                  selectionColor={theme.text}
-                  style={[
-                    styles.prompt,
-                    { color: theme.text, backgroundColor: theme.backgroundElement },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.characterCount,
-                    {
-                      color:
-                        editor.text.trim().length > MAX_AI_EDIT_PROMPT_LENGTH
-                          ? theme.destructive
-                          : theme.textSecondary,
-                    },
-                  ]}>
-                  {editor.text.trim().length.toLocaleString()} /{' '}
-                  {MAX_AI_EDIT_PROMPT_LENGTH.toLocaleString()} characters
-                </Text>
-                <Pressable
-                  onPress={() => editPrompt(DEFAULT_AI_EDIT_PROMPT)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset editing instructions to default"
-                  testID="ai-edit.reset"
-                  style={styles.reset}>
-                  <Text style={[styles.buttonText, { color: theme.text }]}>Reset to default</Text>
-                </Pressable>
-              </View>
+              {mode === 'cue' && (
+                <View style={styles.section}>
+                  <Text style={[styles.label, { color: theme.text }]}>Cue word</Text>
+                  <TextInput
+                    testID="ai-edit.cue"
+                    accessibilityLabel="Cue word"
+                    value={cue}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    onFocus={() => setTyping(true)}
+                    onBlur={() => setTyping(false)}
+                    onChangeText={(text) => {
+                      setCue(text);
+                      setError(null);
+                    }}
+                    style={[
+                      styles.field,
+                      { color: theme.text, backgroundColor: theme.backgroundElement },
+                    ]}
+                  />
+                  <View style={styles.timingFields}>
+                    {(['before', 'after'] as const).map((position) => {
+                      const earlier = position === 'before';
+                      const label = earlier ? 'Before cue (ms)' : 'After cue (ms)';
+                      return (
+                        <View key={position} style={styles.timingField}>
+                          <Text style={[styles.label, { color: theme.text }]}>{label}</Text>
+                          <TextInput
+                            testID={`ai-edit.${position}`}
+                            accessibilityLabel={`${earlier ? 'Time before' : 'Time after'} cue in milliseconds`}
+                            keyboardType="number-pad"
+                            selectTextOnFocus
+                            value={earlier ? before : after}
+                            onFocus={() => setTyping(true)}
+                            onBlur={() => setTyping(false)}
+                            onChangeText={(text) => {
+                              (earlier ? setBefore : setAfter)(text);
+                              setError(null);
+                            }}
+                            style={[
+                              styles.field,
+                              { color: theme.text, backgroundColor: theme.backgroundElement },
+                            ]}
+                          />
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+              {mode === 'speech' && (
+                <>
+                  <View style={styles.section}>
+                    <Text accessibilityRole="header" style={[styles.label, { color: theme.text }]}>
+                      Editing style
+                    </Text>
+                    <View style={styles.presets}>
+                      {AI_EDIT_PROMPT_PRESETS.map((option) => {
+                        const selected = preset?.id === option.id;
+                        return (
+                          <Pressable
+                            key={option.id}
+                            onPress={() => editPrompt(option.prompt)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${option.label} editing style`}
+                            accessibilityState={{ selected }}
+                            testID={`ai-edit.preset.${option.id}`}
+                            style={[
+                              styles.preset,
+                              { backgroundColor: selected ? theme.text : theme.backgroundElement },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.presetText,
+                                { color: selected ? theme.background : theme.text },
+                              ]}>
+                              {option.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[styles.detail, { color: theme.textSecondary }]}>
+                      {preset ? `${preset.label} instructions` : 'Custom instructions'}
+                    </Text>
+                  </View>
+                  <View style={styles.section}>
+                    <Text accessibilityRole="header" style={[styles.label, { color: theme.text }]}>
+                      Editing instructions
+                    </Text>
+                    <TextInput
+                      value={editor.text}
+                      onChangeText={editPrompt}
+                      multiline
+                      onFocus={() => setTyping(true)}
+                      onBlur={() => setTyping(false)}
+                      textAlignVertical="top"
+                      accessibilityLabel="Editing instructions"
+                      accessibilityHint={`Describe what to keep in the cut. Maximum ${MAX_AI_EDIT_PROMPT_LENGTH} characters.`}
+                      testID="ai-edit.prompt"
+                      placeholder="Describe what to keep in the cut…"
+                      placeholderTextColor={theme.textSecondary}
+                      selectionColor={theme.text}
+                      style={[
+                        styles.prompt,
+                        { color: theme.text, backgroundColor: theme.backgroundElement },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.characterCount,
+                        {
+                          color:
+                            editor.text.trim().length > MAX_AI_EDIT_PROMPT_LENGTH
+                              ? theme.destructive
+                              : theme.textSecondary,
+                        },
+                      ]}>
+                      {editor.text.trim().length.toLocaleString()} /{' '}
+                      {MAX_AI_EDIT_PROMPT_LENGTH.toLocaleString()} characters
+                    </Text>
+                    <Pressable
+                      onPress={() => editPrompt(DEFAULT_AI_EDIT_PROMPT)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Reset editing instructions to default"
+                      testID="ai-edit.reset"
+                      style={styles.reset}>
+                      <Text style={[styles.buttonText, { color: theme.text }]}>
+                        Reset to default
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              )}
               {error && (
                 <View style={styles.section}>
                   <Text
@@ -314,49 +398,140 @@ export function AiEditScreen({ draftId, onClose, onResult, onOpenModels }: Props
                   )}
                 </View>
               )}
-              {editor.loading && (
+              {waitingForPrompt && (
                 <Text
                   accessibilityLiveRegion="polite"
                   style={[styles.detail, { color: theme.textSecondary }]}>
                   Loading saved instructions…
                 </Text>
               )}
-              <Pressable
-                onPress={() => void start()}
-                disabled={editor.loading}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: editor.loading }}
-                testID="ai-edit.create"
-                style={[
-                  styles.button,
-                  { backgroundColor: theme.text, opacity: editor.loading ? 0.5 : 1 },
-                ]}>
-                <Text style={[styles.buttonText, { color: theme.background }]}>Create AI cut</Text>
-              </Pressable>
             </>
           )}
-          <Pressable onPress={close} accessibilityRole="button" style={styles.close}>
+        </View>
+      </ScrollView>
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: Math.max(insets.bottom, 8), borderColor: theme.backgroundElement },
+        ]}>
+        {enabled && !busy && !typing && !showHighlights && (
+          <View style={styles.modes}>
+            {PROJECT_MODES.map((option) => {
+              const selected = option.id === mode;
+              return (
+                <Pressable
+                  key={option.id}
+                  testID={`ai-edit.mode.${option.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${option.label} edit mode`}
+                  accessibilityHint={
+                    selected && mode === 'cue'
+                      ? 'Shows the cue word and clip timing fields.'
+                      : undefined
+                  }
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    if (selected && mode === 'cue') details.current?.scrollToEnd();
+                    setProjectMode(option.id);
+                    setError(null);
+                  }}
+                  style={[
+                    styles.mode,
+                    { backgroundColor: selected ? theme.text : theme.backgroundElement },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.presetText,
+                      styles.modeLabel,
+                      { color: selected ? theme.background : theme.text },
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        {enabled && !busy && (
+          <PrimaryButton
+            label="Create edited copy"
+            testID="ai-edit.create"
+            onPress={() => void start()}
+            disabled={waitingForPrompt}
+          />
+        )}
+        {enabled && !busy && !typing && (
+          <Pressable
+            accessibilityRole="button"
+            testID={showHighlights ? 'ai-edit.project-modes' : 'ai-edit.mode.speech'}
+            style={styles.secondary}
+            onPress={() => {
+              setShowHighlights(!showHighlights);
+              setError(null);
+            }}>
+            <Text style={[styles.buttonText, { color: theme.text }]}>
+              {showHighlights ? 'Back to project edits' : 'Speech highlights…'}
+            </Text>
+          </Pressable>
+        )}
+        <View style={styles.backRow}>
+          <Pressable
+            onPress={close}
+            accessibilityRole="button"
+            testID="ai-edit.close"
+            style={styles.close}>
             <Text style={[styles.buttonText, { color: theme.textSecondary }]}>
               {busy ? 'Cancel' : 'Back to editor'}
             </Text>
           </Pressable>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </View>
+          {typing && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss keyboard"
+              testID="ai-edit.dismiss-keyboard"
+              style={styles.close}
+              onPress={Keyboard.dismiss}>
+              <Text style={[styles.buttonText, { color: theme.text }]}>Done</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  close: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  content: { flexGrow: 1, gap: 24, paddingHorizontal: 24, paddingVertical: 16 },
+  options: { flexGrow: 1, justifyContent: 'flex-end', gap: 16 },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 8,
   },
-  close: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  developer: { fontSize: 13 },
-  content: { flexGrow: 1, gap: 20, paddingHorizontal: 24, paddingTop: 12 },
+  secondary: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  modes: { gap: 4 },
+  mode: {
+    alignSelf: 'stretch',
+    minHeight: 44,
+    paddingHorizontal: 3,
+    paddingVertical: 6,
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
+  modeLabel: { textAlign: 'center' },
+  backRow: { flexDirection: 'row', justifyContent: 'center' },
+  field: {
+    minHeight: 48,
+    fontSize: 18,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  timingFields: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  timingField: { flexGrow: 1, flexBasis: 120, gap: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   title: { flexShrink: 1, fontSize: 30, fontWeight: '700' },
   detail: { fontSize: 15, lineHeight: 22 },
@@ -372,7 +547,6 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   presetText: { flexShrink: 1, fontSize: 15, fontWeight: '600' },
-  inlineButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' },
   prompt: {
     minHeight: 220,
     maxHeight: 360,

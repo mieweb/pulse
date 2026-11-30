@@ -11,10 +11,11 @@ The Swift bridge exposes these calls through a TypeScript wrapper using Expo's M
 [Expo reference](https://docs.expo.dev/modules/module-api/).
 
 [Feature guide and pipeline](../../docs/ai-editing.md) ·
+[Narration only and Spoken cue use saved project timing](../../docs/ai-editing.md#project-based-cuts) ·
 [Phone build and acceptance checks](../../docs/testing/ai-edit-phone-build.md) ·
 [Simulator screenshots and results](../../screenshots/validation/ai-edit/editable-prompt/README.md)
 
-The supported workflow is the [standalone iPhone preview](../../docs/ai-editing.md#enable-and-test).
+The [Speech highlights mode](../../docs/ai-editing.md#speech-highlights-setup) calls this module.
 The native availability check requires iOS 26+, rejects simulators and reports an ineligible device,
 disabled Apple Intelligence or a model that is not ready.
 [Availability implementation](ios/AiEditorEngine.swift#L30),

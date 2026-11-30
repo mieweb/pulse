@@ -159,11 +159,15 @@ The general cut workflow needs only timestamps and visual comparisons.
 
 ## What is already in Pulse
 
-The current **AI edit** on the phone sends an editable prompt and **transcript passages** to
+The **Speech highlights** option in AI edit sends an editable prompt and **transcript passages** to
 Apple's on-device language model and receives passage IDs. Beatlapse would be a separate visual
 mode. The speech editor's prompt and model-download checks do not supply video frames.
 [Current job](../src/features/ai-edit/run-ai-edit.ts#L57-L129) ·
 [Exact model request](../modules/expo-ai-editor/ios/AiEditorEngine.swift#L165-L203)
+
+**Narration only** and **Spoken cue** use saved voiceover placements and caption timing to select
+picture intervals. [Project-based editing workflow](ai-editing.md#project-based-cuts) ·
+[Planner](../src/features/ai-edit/project-plan.ts)
 
 Pulse's native batch extractor already returns upright source JPEGs and source times. It can
 skip undecodable frames, and its reported time falls back to the request when the decoder omits

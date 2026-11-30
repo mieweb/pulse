@@ -251,7 +251,13 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 ## AI cut projects
 
-AI edit creates an ordinary draft from selected windows in the source media. It stages independent
+Narration only and Spoken cue create editable drafts with independent media. The writer projects
+the kept windows back onto each source beat, then maps retained voiceover audio to the new
+picture timeline. A source change during staging invalidates the save.
+[Project-based cuts](ai-editing.md#project-based-cuts) · [Writer and transaction](../src/db/project-cut.ts) ·
+[Media and rollback tests](../src/db/project-cut.test.ts)
+
+Speech highlights creates an ordinary draft from selected windows in the source media. It stages independent
 copies and commits the draft, excerpt segments and matching transcripts together using the existing
 tables. The operation preserves the source edits and Summary cutoff. Speech analysis can add a
 missing transcript to the source clip's cache. [AI editing pipeline](ai-editing.md#processing-and-persistence) ·

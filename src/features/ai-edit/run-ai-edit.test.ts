@@ -39,7 +39,6 @@ import {
 import { aiEditSourceSignature, assertAiEditAudioSupported, createAiEdit } from '@/db/ai-edits';
 import { getClipTranscripts, saveClipTranscript } from '@/db/clip-transcripts';
 import { getDraftName, segmentsForDraft } from '@/db/drafts';
-import type { Segment } from '@/db/schema';
 import { getSetting } from '@/db/settings';
 import { pauseClipQueueForAiEdit } from '@/features/transcription/clip-queue';
 import { clipWords } from '@/features/transcription/compose';
@@ -72,12 +71,13 @@ const model: WhisperModel = {
   note: 'English',
   lang: 'en',
 };
-let segment: Segment;
+let segment: Awaited<ReturnType<typeof segmentsForDraft>>[number];
 
 beforeEach(() => {
   jest.resetAllMocks();
   segment = {
     id: 'source-clip',
+    voiceoverLineage: null,
     draftId: 'source',
     order: 0,
     addedAt: 1000,

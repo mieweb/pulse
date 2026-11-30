@@ -9,11 +9,11 @@ artifact hashes, compared library metadata and release evidence.
 Use the [feature guide](../ai-editing.md) for behavior and limits, the
 [native module reference](../../modules/expo-ai-editor/README.md) for its API/runtime requirements,
 and [AI cut persistence](../persistence.md#ai-cut-projects) for media ownership and recovery.
-[Current simulator evidence](../../screenshots/validation/ai-edit/editable-prompt/README.md) records
-the editable form; the [initial MVP evidence](../../screenshots/validation/ai-edit/README.md) is
-historical.
+The [project mode simulator check](../../screenshots/validation/ai-edit/project-modes/README.md)
+covers Narration only and Spoken cue. The [editable prompt evidence](../../screenshots/validation/ai-edit/editable-prompt/README.md)
+and [initial MVP evidence](../../screenshots/validation/ai-edit/README.md) describe earlier builds.
 
-## Where to start
+## Using the November 25 phone build
 
 Open a project, enter its editor and tap **AI edit**, the sparkle beside Export in this phone
 integration. The form opens before analysis starts. **Default** contains the original MVP

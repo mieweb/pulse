@@ -1,0 +1,100 @@
+import { beforeEach, expect, it, jest } from '@jest/globals';
+
+import type { ClipTranscript } from '@/db/schema';
+import { createProjectCut, readProjectCutSource } from '@/db/project-cut';
+import { getSetting } from '@/db/settings';
+import { isAiEditingEnabled } from './enabled';
+import { runProjectCut } from './run-project-cut';
+
+jest.mock('@/db/client', () => ({}));
+jest.mock('@/db/project-cut', () => ({
+  createProjectCut: jest.fn(),
+  readProjectCutSource: jest.fn(),
+}));
+jest.mock('@/db/settings', () => ({ getSetting: jest.fn() }));
+jest.mock('./enabled', () => ({ isAiEditingEnabled: jest.fn() }));
+
+type Snapshot = ReturnType<typeof readProjectCutSource>;
+const beat: Snapshot['segments'][number] = {
+  draftId: 'src',
+  order: 0,
+  addedAt: 1,
+  label: null,
+  thumbnail: null,
+  voiceoverLineage: null,
+  id: 'clip',
+  originalFilename: 'video.mp4',
+  durationMs: 10000,
+  editedDurationMs: null,
+  editState: null,
+  captionEdit: null,
+  editedFilename: null,
+};
+function transcript(model: string, time: number, createdAt: number): ClipTranscript {
+  return {
+    segmentId: beat.id,
+    model,
+    file: beat.originalFilename,
+    status: 'done',
+    words: JSON.stringify([{ text: 'marker', t0: time, t1: time + 20 }]),
+    createdAt,
+  };
+}
+function snapshot(transcripts: ClipTranscript[]) {
+  jest.mocked(readProjectCutSource).mockReturnValue({
+    draft: {
+      name: 'Screen',
+      voiceoverLayout: null,
+      sourceAudioMuted: false,
+      voiceoverMuted: false,
+    } as Snapshot['draft'],
+    segments: [beat],
+    takes: [],
+    transcripts,
+    signature: 'original',
+  });
+}
+const cue = { mode: 'cue', cue: 'marker', beforeMs: 100, afterMs: 100 } as const;
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(isAiEditingEnabled).mockReturnValue(true);
+  jest
+    .mocked(createProjectCut)
+    .mockResolvedValue({ draftId: 'new', clipCount: 1, durationMs: 200 });
+});
+
+it('uses eligible saved words from the selected model and falls back to the newest matching file', async () => {
+  snapshot([
+    transcript('old', 100, 1),
+    transcript('new', 300, 9),
+    { ...transcript('stale', 200, 10), file: 'earlier-file.mp4' },
+    { ...transcript('failed', 500, 11), status: 'error', words: null },
+  ]);
+  for (const [model, startMs] of [
+    ['old', 1000],
+    ['uninstalled', 3000],
+  ] as const) {
+    jest.mocked(getSetting).mockResolvedValue(model);
+    await runProjectCut('src', () => {}, new AbortController().signal, cue);
+    expect(createProjectCut).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: 'cue',
+        expectedSourceSignature: 'original',
+        windows: [{ startMs, endMs: startMs + 200 }],
+      }),
+    );
+  }
+});
+
+it('refuses disabled and cancelled requests before reading project media or creating a draft', async () => {
+  const controller = new AbortController();
+  jest.mocked(isAiEditingEnabled).mockReturnValue(false);
+  await expect(runProjectCut('src', () => {}, controller.signal, cue)).rejects.toThrow('developer');
+  jest.mocked(isAiEditingEnabled).mockReturnValue(true);
+  controller.abort();
+  await expect(
+    runProjectCut('src', () => {}, controller.signal, { mode: 'narration' }),
+  ).rejects.toThrow('cancelled');
+  expect(readProjectCutSource).not.toHaveBeenCalled();
+  expect(createProjectCut).not.toHaveBeenCalled();
+});

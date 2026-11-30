@@ -1,14 +1,14 @@
 # Developer AI editing preview
 
-Pulse turns speech from one or more video beats into a separate, editable iPhone draft. Pulse uses
-whisper.rn to run Parakeet or Whisper and obtain timed words. Apple's on-device
-`SystemLanguageModel` ranks passages, and Pulse fits them to one 115-second budget across the
-project.
-[Speech engine binding and Pulse’s word-timing adapter](../src/features/transcription/whisper.ts#L1-L53)
-· [whisper.rn upstream](https://github.com/mybigday/whisper.rn) ·
-[Speech and edit pipeline](../src/features/ai-edit/run-ai-edit.ts#L55-L129) ·
-[Apple model session](../modules/expo-ai-editor/ios/AiEditorEngine.swift#L165-L203) ·
-[Cut duration constant](../src/core/types/ai-edit.ts#L1-L2)
+**AI edit** offers two project-based modes on iPhone. **Narration only** keeps the picture under
+recorded voiceover takes. **Spoken cue** keeps a short window around each occurrence of a chosen
+word in saved captions. Both create a new editable project and run offline. **Speech highlights**
+is the separate experiment that sends transcript passages and a prompt to Apple’s on-device
+language model. Its 115-second limit applies to that experiment.
+[Project planner](../src/features/ai-edit/project-plan.ts) ·
+[Mode controls](../src/features/ai-edit/ai-edit-screen.tsx) ·
+[Speech selection](../src/features/ai-edit/run-ai-edit.ts) ·
+[Apple model session](../modules/expo-ai-editor/ios/AiEditorEngine.swift)
 
 [Project README](../README.md#editing--export) ·
 [Native module and API](../modules/expo-ai-editor/README.md) ·
@@ -16,10 +16,11 @@ project.
 [Speech and caption engines](captions-engines.md) ·
 [Draft and media ownership](persistence.md#ai-cut-projects) ·
 [iPhone build and test guide](testing/ai-edit-phone-build.md) ·
-[Simulator screenshots and results](../screenshots/validation/ai-edit/editable-prompt/README.md)
+[Project mode simulator checks](../screenshots/validation/ai-edit/project-modes/README.md) ·
+[Earlier speech prompt simulator checks](../screenshots/validation/ai-edit/editable-prompt/README.md)
 
 OmniShotCut detects visual shot boundaries. Issue #341 proposes evaluating it as an additional
-signal and generating written summaries in a later experiment. The shipped selector takes transcript
+signal and generating written summaries in a later experiment. The Speech highlights selector takes transcript
 passages. Pulse's separate **Summary** project feature collects existing beats.
 [OmniShotCut upstream README](https://github.com/UVA-Computer-Vision-Lab/OmniShotCut) ·
 [MVP and research scope](https://github.com/mieweb/pulse/issues/341) ·
@@ -50,29 +51,56 @@ testing skill’s device lease, and verify release after installation.
 [Phone handoff](testing/ai-edit-phone-build.md) ·
 [Device acceptance procedure](https://github.com/mieweb/pulse/issues/341)
 
-On an eligible iPhone with iOS 26 or later, enable Apple Intelligence and wait for the system model
-to be ready. Download a speech model in **On-device AI** before going offline. AI edit checks local
-model readiness and disables speech-model downloads while it reads the recording.
-[Apple model availability](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel)
-· [Pulse availability check](../modules/expo-ai-editor/ios/AiEditorEngine.swift#L30-L70) ·
-[Speech model catalog](../src/features/transcription/models.ts#L39-L79) ·
-[Offline run](../src/features/ai-edit/run-ai-edit.ts#L57-L98)
+## Project-based cuts
 
-Open a spoken-video project, tap **AI edit** in the editor’s lower command row, review **Editing instructions**, and tap
-**Create AI cut**. A successful run opens the new project in Timeline view for review, trimming and
-export. [Editor button](../src/features/editor/editor-screen.tsx#L1497-L1505) ·
-[Prompt screen](../src/features/ai-edit/ai-edit-screen.tsx#L221-L336) ·
-[Result navigation](../src/app/ai-edit.tsx#L9-L15) · [Editor controls](../README.md#editing--export)
+Open the project in Pulse, tap **AI edit**, choose a mode and tap **Create edited copy**. The
+result opens in Timeline for review. The planner reads the same saved beats, takes and word
+timings that travel in a project’s `.pulse` archive. It can operate on a project imported from
+another device. [Editor screen](../src/features/ai-edit/ai-edit-screen.tsx) ·
+[Result navigation](../src/app/ai-edit.tsx) · [Archive format](../src/db/project.ts) ·
+[Job and saved-transcript selection](../src/features/ai-edit/run-project-cut.ts)
 
-## Editing instructions and styles
+| Mode | Input | How it decides what to keep |
+| --- | --- | --- |
+| Narration only | Audible, separately recorded voiceover takes | Projects each take onto the current picture using its trim, speed and placement. Keeps the union of those spans, including any pauses inside a take. The new project uses the voiceover audio and mutes the source track. [Placement](../src/core/media/voiceover-placement.ts) · [Planner](../src/features/ai-edit/project-plan.ts) · [Output audio mix](../src/db/project-cut.ts) |
+| Spoken cue | Timed words from audible clips or placed voiceovers | Matches a single word, ignoring case and surrounding punctuation. Centers each window on the word’s timed midpoint. The defaults are **beep**, **400 ms before**, and **600 ms after**. Windows can cross beat boundaries, stop at the ends of the project, and merge where they overlap or touch. [Matching and timing](../src/features/ai-edit/project-plan.ts) · [Examples and boundary tests](../src/features/ai-edit/project-plan.test.ts) |
+
+For cue cuts, Pulse uses matching caption corrections first and can read saved transcripts even
+if the model that created them is no longer installed. If an audible beat or take lacks timings,
+generate its captions before running the cut. A missed or mistimed caption carries through to the
+result. Review cue cuts against the recording when an action must land inside the kept window.
+[Transcript selection](../src/features/ai-edit/run-project-cut.ts) ·
+[Caption corrections](../src/features/transcription/compose.ts) · [Cue matching](../src/features/ai-edit/project-plan.ts)
+
+Both modes preserve source order, picture transforms and the narration that falls within the
+kept windows. They save independent media and re-anchor narration on the new timeline. The
+evidence determines the duration, so a long narration take can produce a cut longer than two
+minutes. Preview and export snap the chosen times to video frames. A window starting within
+the last half-frame of a source can round to its end and fail to render. Increasing the time
+before that cue moves its start earlier.
+[Native trim rules](https://github.com/morepriyam/pulse-editor/blob/a171607be8a3a59fefb77c03a50c0f725b41eb76/ios/Merge/Join.swift#L101-L125) ·
+[Project writer](../src/db/project-cut.ts) ·
+[Persistence tests](../src/db/project-cut.test.ts) · [Media ownership](persistence.md#ai-cut-projects)
+
+## Speech highlights setup
+
+Speech highlights requires Apple Intelligence on an eligible iPhone and a downloaded speech
+model. Choose **Speech highlights** in AI edit, review the editing instructions and create the
+cut. The two project-based modes use saved project data directly.
+[Apple model availability](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) ·
+[Offline speech job](../src/features/ai-edit/run-ai-edit.ts) · [Project-based job](../src/features/ai-edit/run-project-cut.ts)
+
+<a name="editing-instructions-and-styles"></a>
+
+## Speech highlights instructions and styles
 
 On first use the field contains the original editorial prompt. **Default**, **Highlights**, **Work
 update** and **Story** each fill the field with editable text. **Reset to default** restores the
-original. Tapping **Create AI cut** saves the validated text to local settings before the model
+original. Tapping **Create edited copy** saves the validated text to local settings before the model
 runs, so even an unavailable-model error can leave that prompt saved for next time. Missing or
 invalid saved text falls back to Default.
 [Preset text and validation](../modules/expo-ai-editor/src/prompt.ts) ·
-[Save on Create](../src/features/ai-edit/ai-edit-screen.tsx#L55-L89) ·
+[Save on Create](../src/features/ai-edit/ai-edit-screen.tsx) ·
 [Local preference](../src/features/ai-edit/preferences.ts) ·
 [Simulator interaction results](../screenshots/validation/ai-edit/editable-prompt/simulator-report.json)
 
@@ -86,6 +114,8 @@ two parts reproduce the original instructions.
 [Original instructions before prompt editing](https://github.com/mieweb/pulse/blob/fe06763ecdc9d27e0985e27d3f7b5f33609b2727/modules/expo-ai-editor/ios/AiEditorEngine.swift#L162-L170)
 
 ## Processing and persistence
+
+The following steps describe **Speech highlights**. [Project-based cuts](#project-based-cuts) use the two timing rules above.
 
 ```mermaid
 flowchart LR
@@ -135,7 +165,9 @@ flowchart LR
    [Persistence tests](../src/db/ai-edits.test.ts) ·
    [Export path](../src/features/export/editor-merge.ts#L20-L70)
 
-## Limits and verification
+<a name="limits-and-verification"></a>
+
+## Speech highlights limits and verification
 
 - **Recording and runtime.** The sprint targets English spoken video. Pulse rejects projects whose
   summed effective duration exceeds 20 minutes. Closing the screen, leaving it, or sending the app
@@ -167,9 +199,11 @@ flowchart LR
   [Phone results and remaining checks](testing/ai-edit-phone-handoff.json) ·
   [Acceptance criteria](https://github.com/mieweb/pulse/issues/341)
 
-## Audio support follow-up — proposed, not implemented
+<a name="audio-support-follow-up--proposed-not-implemented"></a>
 
-These are proposed changes to the preview. The links identify the current behavior each change would
+## Speech highlights audio follow-up
+
+These are proposed changes to Speech highlights. The links identify the current behavior each change would
 extend. [Existing audio guard and rationale](../src/db/ai-edits.ts#L15-L43) ·
 [Broader MVP scope](https://github.com/mieweb/pulse/issues/341)
 

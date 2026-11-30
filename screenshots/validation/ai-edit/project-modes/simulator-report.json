@@ -1,0 +1,43 @@
+{
+  "platform": "iPhone 17 Pro simulator, iOS 26.0",
+  "build": "Developer-configured Release simulator app with bundled Hermes JavaScript",
+  "source": "Synthetic 16-second project",
+  "defaultType": "large",
+  "default": "narration",
+  "narrationEmpty": "Record a voiceover take on the current picture before creating a narration cut.",
+  "cueEmpty": "Generate captions for the audible beats and voiceovers, then try the cue cut again.",
+  "secondarySpeechPreservesMode": true,
+  "largeText": "accessibility-extra-large",
+  "narrationCopy": {
+    "beats": 1,
+    "durationMs": 1500,
+    "voiceovers": 1,
+    "sourceRangesMs": [[3000, 4500]],
+    "sourceAudioMuted": true
+  },
+  "cueCopy": {
+    "beats": 2,
+    "durationMs": 2000,
+    "voiceovers": 0,
+    "sourceRangesMs": [
+      [1800, 2800],
+      [8800, 9800]
+    ],
+    "sourceAudioMuted": false
+  },
+  "customCueNoMatch": "No audible caption matches \u201cother\u201d. Check the cue word and saved captions.",
+  "customPaddingCopy": {
+    "beats": 2,
+    "durationMs": 1400,
+    "voiceovers": 0,
+    "sourceRangesMs": [
+      [2100, 2800],
+      [9100, 9800]
+    ],
+    "sourceAudioMuted": false
+  },
+  "cleanup": {
+    "wdaEndpointClosed": true,
+    "restoredContentSize": "large"
+  }
+}
