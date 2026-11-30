@@ -76,6 +76,7 @@ flowchart TB
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
 - Import existing videos from Photos instead of recording
+- Tap **Undo** beside Record to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **Edit** in the bottom row to continue at the insert cursor. The recorder and editor share the draft’s history.
 
 ### Editing & export
 

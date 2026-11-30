@@ -26,6 +26,23 @@ The [simulator checks and screenshots](../screenshots/validation/endpoint-manage
 cover the manager and its tested providers. Actual thumb reach with either hand and
 continuous VoiceOver navigation remain physical acceptance work.
 
+## Recorder Undo and Redo
+
+Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
+has a 44-point target, and the recorder reserves space for both so neither Undo nor Record moves.
+The bottom row reads Close, Edit, Tools, Export. Edit opens the editor at the insert cursor and
+stays available when Undo removes the last clip. Redo can restore that clip on either screen.
+
+The [approved design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
+arrows over the camera preview. The iPhone SE (3rd generation) simulator at 375 × 667 points on
+iOS 26.0 shows the recorder
+[before](../screenshots/validation/recorder-history/before.png) and
+[after an undo](../screenshots/validation/recorder-history/after-undo.png). Undo and Record
+held their positions through the final clip. All four footer controls fit at
+[maximum Dynamic Type](../screenshots/validation/recorder-history/large-text.png).
+The mirrored controls also supported Undo and Redo in RTL. Actual thumb reach with either hand
+remains a physical check.
+
 ## Voiceover correction and captions (#224, #345)
 
 The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript

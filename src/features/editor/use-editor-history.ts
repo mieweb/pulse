@@ -10,6 +10,25 @@ import { trackAtomicDraftWrite } from './draft-writes';
 import type { Present, SnapshotDiff } from './editor-history';
 import type { EditorClip, EditValue } from './use-editor-draft';
 
+/** Keep the visible draft's durable session alive and surface storage/replay failures. */
+export function useOpenUndoSession(session: ReturnType<typeof editorUndoSession> | null) {
+  const { showToast } = useToast();
+  useEffect(() => {
+    return session?.open((direction, e) =>
+      showToast({
+        kind: 'error',
+        title:
+          direction === 'undo'
+            ? 'Couldn’t undo'
+            : direction === 'redo'
+              ? 'Couldn’t redo'
+              : 'Couldn’t save Undo',
+        message: userMessage(e, 'Try again.', `${direction} undo history`),
+      }),
+    );
+  }, [session, showToast]);
+}
+
 /**
  * Undo/redo for the editor: per-clip settings, captions, the order, and clips added (the + or a
  * recorder over the editor). The steps and their rules are editor-history.ts; the store that runs
@@ -35,20 +54,7 @@ export function useEditorHistory(
   const { showToast } = useToast();
   const [session] = useState(() => editorUndoSession(draftId));
   const store = session.store;
-  useEffect(() => {
-    return session.open((direction, e) =>
-      showToast({
-        kind: 'error',
-        title:
-          direction === 'undo'
-            ? 'Couldn’t undo'
-            : direction === 'redo'
-              ? 'Couldn’t redo'
-              : 'Couldn’t save Undo',
-        message: userMessage(e, 'Try again.', `${direction} undo history`),
-      }),
-    );
-  }, [session, showToast]);
+  useOpenUndoSession(session);
   // Deletion has no Undo step, but changes the state the existing stacks are saved against.
   useEffect(() => {
     session.changed();
