@@ -60,6 +60,18 @@ export function linkRefusedToast(from: { label?: string | null; host: string }):
   };
 }
 
+/**
+ * "Connect & allow return" was chosen, but the server didn't confirm the link's place (no answer
+ * in time, or no status route). Nothing was saved, so the same link can be opened again; a server
+ * that can't confirm it at all still pairs without the return.
+ */
+export function returnUnconfirmedToast(host: string): ToastText {
+  return {
+    title: 'Couldn’t allow return',
+    message: `${host} didn’t confirm this link. Open it again to retry, or connect without return.`,
+  };
+}
+
 /** The link was paired, but its recorder couldn't be opened. */
 export function recorderFailedToast(host: string): ToastText {
   return {

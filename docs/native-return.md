@@ -50,7 +50,9 @@ check. Its link builder does not emit this optional field.
    server previously marked “Don’t ask again” needs that choice for a new native
    return. Pulse also requires the server to accept the place token before it
    saves the approval. A token check authenticates the place. The explicit choice
-   authorizes the unsigned callback.
+   authorizes the unsigned callback. If the server gives no answer, Pulse saves
+   nothing, so the same link can be opened again or paired without return. A link
+   the place already holds still asks about a callback it has not registered.
 3. Pulse binds the first approved address to the originating draft. Renewing an
    upload link preserves it, including when the replacement omits a callback or
    names a different build. Draft copies and transfers do not carry this permission.

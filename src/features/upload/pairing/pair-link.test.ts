@@ -233,6 +233,7 @@ describe('screenLink', () => {
       launch: false,
       nowMs: NOW,
       holds: async () => false,
+      hasNativeReturn: async () => false,
       outcome: async () => null,
       ...over,
     });
@@ -251,6 +252,56 @@ describe('screenLink', () => {
     expect(await screen(forPlace(), { ...held, ...paired, launch: true })).toBe('held');
     // Not one that has expired, even if its row is still there.
     expect(await screen(expired, held)).toBe('expired');
+  });
+
+  describe('a held link that now carries a native return', () => {
+    const url = 'timehuddle://open/app/tickets/t1';
+    const native = forPlace({ place: { ...forPlace().place!, nativeReturnUrl: url } });
+
+    it('asks about a return the place never registered, though its link is held', async () => {
+      // Paired before Pulse read callbacks (or without the return): the held-link shortcut must
+      // not skip the only question that registers it.
+      const asked: string[][] = [];
+      const hasNativeReturn = async (server: string, ref: string) => {
+        asked.push([server, ref]);
+        return false;
+      };
+      expect(await screen(native, { ...held, hasNativeReturn })).toBe('held-new-return');
+      expect(await screen(native, { ...held, ...paired, launch: true, hasNativeReturn })).toBe(
+        'held-new-return',
+      );
+      expect(asked).toEqual([
+        [SERVER, 'r1'],
+        [SERVER, 'r1'],
+      ]);
+    });
+
+    it('asks when the registration can’t be read: never a callback nobody approved', async () => {
+      const broken = async () => {
+        throw new Error('db closed');
+      };
+      expect(await screen(native, { ...held, hasNativeReturn: broken })).toBe('held-new-return');
+    });
+
+    it('opens at once, as before, once the place has the return registered', async () => {
+      expect(await screen(native, { ...held, hasNativeReturn: async () => true })).toBe('held');
+    });
+
+    it('never looks up a registration for a held link without a native return', async () => {
+      let lookedUp = false;
+      const hasNativeReturn = async () => {
+        lookedUp = true;
+        return false;
+      };
+      expect(await screen(forPlace(), { ...held, hasNativeReturn })).toBe('held');
+      expect(lookedUp).toBe(false);
+    });
+
+    it('is still refused once expired, or paired as usual when the place doesn’t hold it', async () => {
+      const stale = forPlace({ token: token(NOW - 1000, 'r1'), place: native.place });
+      expect(await screen(stale, held)).toBe('expired');
+      expect(await screen(native)).toBe('ok');
+    });
   });
 
   it('never pairs a launch link a second time: one whose upload was used is dropped silently', async () => {
@@ -398,5 +449,51 @@ describe('pairLink', () => {
     });
     expect(await pairLink(forPlace(), all)).toEqual({ ok: false, reason: 'not-saved' });
     expect(calls).toEqual(['capabilities', 'token:unchanged']);
+  });
+
+  describe('with a native return approved', () => {
+    const approved = (over: Partial<PairDeps> & { check?: TokenCheck } = {}) =>
+      deps({ ...over, returnApproved: true });
+
+    it('pairs and remembers a link the server accepted, stored as accepted', async () => {
+      const { all, calls } = approved();
+      expect(await pairLink(forPlace(), all)).toEqual({ ok: true });
+      expect(calls).toEqual([
+        'capabilities',
+        'token:unchanged',
+        'save:art-place:accepted',
+        'remember:art-place:paired',
+      ]);
+    });
+
+    it('saves and remembers nothing when the token check times out, so it can be tried again', async () => {
+      // Saved upload-only, the place would hold the link and its next opening would skip the
+      // sheet: the approved return would be gone for good.
+      const timedOut = approved({
+        checkToken: async () => {
+          throw new DOMException('The operation timed out.', 'TimeoutError');
+        },
+      });
+      expect(await pairLink(forPlace(), timedOut.all)).toEqual({
+        ok: false,
+        reason: 'unconfirmed',
+      });
+      expect(timedOut.calls).toEqual(['capabilities']);
+    });
+
+    it('saves nothing when the server can’t say (no status route, a server error)', async () => {
+      const { all, calls } = approved({ check: 'unknown' });
+      expect(await pairLink(forPlace(), all)).toEqual({ ok: false, reason: 'unconfirmed' });
+      expect(calls).toEqual(['capabilities', 'token:unchanged']);
+    });
+
+    it('still says a refused or unreachable server as such', async () => {
+      const refused = approved({ check: 'refused' });
+      expect(await pairLink(forPlace(), refused.all)).toEqual({ ok: false, reason: 'refused' });
+      const down = approved({
+        checkCapabilities: async () => ({ ok: false, reason: 'unreachable' }),
+      });
+      expect(await pairLink(forPlace(), down.all)).toEqual({ ok: false, reason: 'unreachable' });
+    });
   });
 });

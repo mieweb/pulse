@@ -47,6 +47,7 @@ import {
   placeCheckingToast,
   placeOpenedToast,
   recorderFailedToast,
+  returnUnconfirmedToast,
 } from './link-messages';
 import { createRecorderOpener, HANDOFF_MS, type RecorderTarget } from './open-recorder';
 import {
@@ -67,8 +68,17 @@ const REJECTION_MESSAGE: Record<'unsupported-version' | 'invalid-link', string> 
 
 /** What the pairing sheet (`/pair`) is asking. */
 export type PairingRequest =
-  /** A link was opened: confirm its server before Pulse contacts it (TOFU, PROTOCOL.md §3). */
-  | { kind: 'confirm'; link: UploadDeepLink; host: string; nativeReturnUrl: string | null }
+  /**
+   * A link was opened: confirm its server before Pulse contacts it (TOFU, PROTOCOL.md §3).
+   * `held`: the place already holds this link, and only its new native return is being asked.
+   */
+  | {
+      kind: 'confirm';
+      link: UploadDeepLink;
+      host: string;
+      nativeReturnUrl: string | null;
+      held?: boolean;
+    }
   /** iOS first launch after a store install: paste the link the `/pulse/open` page copied. */
   | { kind: 'paste' };
 
@@ -299,6 +309,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             ),
           ),
         remember: rememberHandledLink,
+        returnApproved: !!approvedReturn,
       })
         .finally(turn.leave)
         .then(async (result) => {
@@ -307,6 +318,10 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             gate.release();
             if (result.reason === 'refused') {
               showToast({ kind: 'error', ...linkRefusedToast({ label: place?.label, host }) });
+              return;
+            }
+            if (result.reason === 'unconfirmed') {
+              showToast({ kind: 'error', ...returnUnconfirmedToast(host) });
               return;
             }
             showToast({
@@ -376,6 +391,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             { server: link.server, token: link.token, artifactId: link.artifactId },
             place.ref,
           ),
+        hasNativeReturn: hasNativeReturnForPlace,
         outcome: handledLinkOutcome,
       })
         .then((screened) => {
@@ -391,6 +407,16 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             // The place holds this very link: nothing to pair, nobody to ask.
             case 'held':
               return place ? void openPlace({ ...link, place }) : undefined;
+            // The place holds this very link, but its native return was never approved: ask about
+            // the return alone. The recorder opens either way (`connect`).
+            case 'held-new-return':
+              return setRequest({
+                kind: 'confirm',
+                link,
+                host: hostOf(link.server),
+                nativeReturnUrl: place?.nativeReturnUrl ?? null,
+                held: true,
+              });
             default:
               return pairingConfirmation(link, { isTrustedServer, hasNativeReturnForPlace }).then(
                 ({ required, nativeReturnUrl }) => {
@@ -468,6 +494,11 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         const { link } = shown;
         const approvedReturn = allowReturn ? shown.nativeReturnUrl : null;
         closeSheet();
+        // Without the return, a link the place holds has nothing to pair: it opens at once, as
+        // it would have without asking, offline included.
+        if (shown.held && !approvedReturn && link.place) {
+          return void openPlace({ ...link, place: link.place });
+        }
         if (!trust) return addToPool(link, { approvedReturn });
         // Pairs either way; a failed save is said in the "Connected" toast, which would cover a
         // toast of its own.
@@ -511,7 +542,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         setRequest(null);
       },
     }),
-    [request, gate, closeSheet, addToPool, confirmLink, setRequest, showToast],
+    [request, gate, closeSheet, addToPool, openPlace, confirmLink, setRequest, showToast],
   );
 
   return <PairingSheetContext.Provider value={sheet}>{children}</PairingSheetContext.Provider>;

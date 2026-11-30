@@ -69,6 +69,7 @@ import {
   deleteDestinationIfExpired,
   destinationsQuery,
   getDestination,
+  hasNativeReturnForPlace,
   placeHoldsLink,
 } from './destinations';
 /* eslint-enable import/first */
@@ -232,6 +233,20 @@ describe('a place’s destination', () => {
     }
     await addDestination(destination, registration);
     expect(await placeHoldsLink(destination, 'r1')).toBe(true);
+  });
+
+  it('registers a return approved later for the very link the place already holds', async () => {
+    // Paired without a return (or before Pulse read callbacks), then opened again with one and
+    // approved: the same link, accepted again, takes over its own row and registers the return.
+    const nativeReturnUrl = 'timehuddle://open/app/tickets/42';
+    const destination = upload('art');
+    const id = await addDestination(destination, place('r1'));
+    expect(await placeHoldsLink(destination, 'r1')).toBe(true);
+    expect(await hasNativeReturnForPlace(SERVER, 'r1')).toBe(false);
+
+    expect(await addDestination(destination, place('r1', { nativeReturnUrl }))).toBe(id);
+    expect(await placeHoldsLink(destination, 'r1')).toBe(true);
+    expect(await hasNativeReturnForPlace(SERVER, 'r1')).toBe(true);
   });
 
   it('holds the first registered callback while the upload link is renewed before recording', async () => {

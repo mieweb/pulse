@@ -8,6 +8,7 @@ import {
   placeCheckingToast,
   placeOpenedToast,
   recorderFailedToast,
+  returnUnconfirmedToast,
 } from './link-messages';
 
 const HOST = 'vault.example.org';
@@ -58,6 +59,14 @@ describe('link messages', () => {
       'vault.example.org didn’t accept it. Open a new link from vault.example.org to upload.',
     );
     expect(recorderFailedToast(HOST).message).toContain(HOST);
+  });
+
+  it('names the host that couldn’t confirm an approved return, and both ways on', () => {
+    expect(returnUnconfirmedToast(HOST)).toEqual({
+      title: 'Couldn’t allow return',
+      message:
+        'vault.example.org didn’t confirm this link. Open it again to retry, or connect without return.',
+    });
   });
 });
 
