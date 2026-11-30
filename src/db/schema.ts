@@ -9,6 +9,8 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
+import type { EndpointStatus, PendingDetach } from '@/core/types/endpoint';
+
 const now = sql`(unixepoch('subsec') * 1000)`;
 
 /**
@@ -355,6 +357,64 @@ export const uploadReceipts = sqliteTable(
 export const localSettings = sqliteTable('local_settings', {
   key: text('key').primaryKey(),
   value: text('value'),
+});
+
+/** Non-secret references to authorizations held by a broker. An owner can share a grant
+ * across several selected resources. These tables belong to this device. */
+export const endpointGrants = sqliteTable(
+  'endpoint_grants',
+  {
+    id: text('id').primaryKey(),
+    providerId: text('provider_id').notNull(),
+    authority: text('authority').notNull(),
+    ownerId: text('owner_id').notNull(),
+    remoteGrantId: text('remote_grant_id').notNull(),
+  },
+  (t) => [
+    uniqueIndex('endpoint_grants_remote').on(t.providerId, t.authority, t.ownerId, t.remoteGrantId),
+  ],
+);
+
+const endpointIdentity = () => ({
+  providerId: text('provider_id').notNull(),
+  serviceUrl: text('service_url').notNull(),
+  authority: text('authority').notNull(),
+  ownerId: text('owner_id').notNull(),
+  resourceId: text('resource_id').notNull(),
+});
+
+export const endpoints = sqliteTable(
+  'endpoints',
+  {
+    id: text('id').primaryKey(),
+    ...endpointIdentity(),
+    displayName: text('display_name').notNull(),
+    nickname: text('nickname'),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    status: text('status').$type<EndpointStatus>().notNull(),
+    permissions: text('permissions', { mode: 'json' }).$type<string[]>().notNull(),
+    lastCheckedAt: integer('last_checked_at'),
+    grantId: text('grant_id').references(() => endpointGrants.id),
+  },
+  (t) => [
+    uniqueIndex('endpoints_resource').on(
+      t.providerId,
+      t.serviceUrl,
+      t.authority,
+      t.ownerId,
+      t.resourceId,
+    ),
+  ],
+);
+
+/** Removing a row works offline. Keep a separate, owner-bound request until its broker
+ * acknowledges it. A later removal of the same resource gets a fresh request ID. */
+export const pendingEndpointDetaches = sqliteTable('pending_endpoint_detaches', {
+  id: text('id').primaryKey(),
+  // A selection journals its operation ID before the broker can create a binding.
+  kind: text('kind').$type<PendingDetach['kind']>().notNull().default('detach'),
+  ...endpointIdentity(),
+  remoteGrantId: text('remote_grant_id').notNull(),
 });
 
 export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout'> & {

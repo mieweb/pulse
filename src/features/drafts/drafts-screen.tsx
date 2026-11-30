@@ -35,13 +35,20 @@ const DevSeedRow = __DEV__
 
 /** How often the cards' date labels ("Just now", "Today, 2:30 PM", …) re-evaluate. */
 const DATE_LABEL_REFRESH_MS = 60_000;
+const HOME_FAB_SIZE = 60;
 
 /**
  * Home: the drafts, newest first, with rename, duplicate, delete and `.pulse` import and export,
  * and + for a new project. No router: where a draft, + and About go is the caller's
  * (`DraftsScreenProps`), and whether the screen is the one on top comes through the focus port.
  */
-export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: DraftsScreenProps) {
+export function DraftsScreen({
+  onRecord,
+  onOpenDraft,
+  onAbout,
+  onEndpoints,
+  onClose,
+}: DraftsScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
@@ -70,9 +77,17 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   // survives restarts (see `useTheme`).
   const { preference: themePref, mode: themeMode, setPreference } = useThemePreference();
   const appearanceRef = useRef<View>(null);
-  const [appearanceAnchor, setAppearanceAnchor] = useState<Anchor | null>(null);
+  const aboutRef = useRef<View>(null);
+  const [menu, setMenu] = useState<{ kind: 'appearance' | 'about'; anchor: Anchor } | null>(null);
+  const openMenu = (kind: 'appearance' | 'about') => {
+    const ref = kind === 'about' ? aboutRef : appearanceRef;
+    ref.current?.measureInWindow((x, y, width, height) => {
+      setMenu({ kind, anchor: { x, y, width, height } });
+    });
+  };
+  const closeMenu = () => setMenu(null);
   const chooseAppearance = (preference: ThemePreference) => {
-    setAppearanceAnchor(null);
+    closeMenu();
     setPreference(preference).catch((error) => {
       showToast({
         kind: 'error',
@@ -274,16 +289,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
             </Pressable>
             <Pressable
               ref={appearanceRef}
-              onPress={() =>
-                appearanceRef.current?.measureInWindow((x, y, width, height) =>
-                  setAppearanceAnchor({ x, y, width, height }),
-                )
-              }
+              onPress={() => openMenu('appearance')}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="Appearance"
               accessibilityHint="Choose System to follow your device, or lock Light or Dark"
-              accessibilityState={{ expanded: appearanceAnchor !== null }}
+              accessibilityState={{ expanded: menu?.kind === 'appearance' }}
               accessibilityValue={{
                 text: themePref === 'system' ? `System (${themeMode})` : themePref,
               }}
@@ -307,11 +318,17 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
               </ThemedText>
             </Pressable>
             <Pressable
-              onPress={onAbout}
+              ref={aboutRef}
+              onPress={onEndpoints ? () => openMenu('about') : onAbout}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="About"
-              accessibilityHint="Shows the version, build details and debug logs"
+              accessibilityHint={
+                onEndpoints
+                  ? 'Opens About Pulse and Endpoints'
+                  : 'Shows build details and debug logs'
+              }
+              accessibilityState={onEndpoints ? { expanded: menu?.kind === 'about' } : undefined}
               style={({ pressed }) => [
                 styles.headerButton,
                 pressed && { backgroundColor: theme.backgroundSelected },
@@ -325,9 +342,36 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </View>
       )}
 
+      {menu?.kind === 'about' && onEndpoints && (
+        <ActionMenu
+          visible
+          anchor={menu.anchor}
+          actions={[
+            {
+              key: 'about',
+              label: 'About Pulse',
+              icon: 'info.circle',
+              onPress: () => {
+                closeMenu();
+                onAbout();
+              },
+            },
+            {
+              key: 'endpoints',
+              label: 'Endpoints',
+              icon: 'link',
+              onPress: () => {
+                closeMenu();
+                onEndpoints();
+              },
+            },
+          ]}
+          onClose={closeMenu}
+        />
+      )}
       <ActionMenu
-        visible={appearanceAnchor !== null}
-        anchor={appearanceAnchor}
+        visible={menu?.kind === 'appearance'}
+        anchor={menu?.kind === 'appearance' ? menu.anchor : null}
         actions={[
           {
             key: 'system',
@@ -351,7 +395,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
             onPress: () => chooseAppearance('dark'),
           },
         ]}
-        onClose={() => setAppearanceAnchor(null)}
+        onClose={closeMenu}
       />
 
       {/* Dev-only seeding controls live on their own line so they never crowd the AI action. */}
@@ -523,8 +567,8 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.four,
-    width: 60,
-    height: 60,
+    width: HOME_FAB_SIZE,
+    height: HOME_FAB_SIZE,
     borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',

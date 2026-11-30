@@ -5,6 +5,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 // Expo transpiles this config alone; Node 24 loads the helper's TypeScript by explicit path.
 const { collectReleaseNotes } =
   require('./scripts/release-notes.ts') as typeof import('./scripts/release-notes');
+const { googleIOSConfig } =
+  require('./src/features/endpoints/social/youtube-ios-config.ts') as typeof import('./src/features/endpoints/social/youtube-ios-config');
 
 /** Runs a git command in the repo; `null` if git or the repo isn't available. */
 function git(args: string): string | null {
@@ -42,10 +44,15 @@ const LINK_HOST = 'mieweb.github.io';
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const ci = !!process.env.GITHUB_SHA;
+  const clientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+  const google = googleIOSConfig(clientId);
+  if (clientId && !google)
+    throw new Error('EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID must be a Google iOS OAuth client ID.');
   return {
     ...(config as ExpoConfig),
     ios: {
       ...config.ios,
+      ...(google && { scheme: [google.scheme].concat(config.ios?.scheme ?? []) }),
       associatedDomains: [`applinks:${LINK_HOST}`],
     },
     android: {

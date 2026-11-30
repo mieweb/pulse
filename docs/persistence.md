@@ -335,8 +335,8 @@ if a schema column is missing from the export.
 - A backup's manifest paths must stay under `drafts/` and be unique, and each entry must be a plain, unique name in the archive.
 - The restored database's draft and clip ids and its stored paths must stay under `drafts/` too
   (`assertSafeLibrary`).
-- A throwaway copy of the restored database is migrated, and must then hold this build's whole
-  schema (`assertCurrentSchema`).
+- Pulse rejects archive-defined views and triggers before reading backup rows and again before applying a staged restore. Pulse migrates the staged database and checks its complete schema (`assertCurrentSchema`).
+  This gives an older backup the tables it needs to retain the device’s existing connections.
 - Upload destinations are never restored: their tokens stay in this phone's secure store, keyed by
   id, so a backup must not pair one with another server.
 - Only one restore waits at a time.
@@ -430,20 +430,35 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 
 ## Local tables
 
-`upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
-`src/db/project.ts`):
+The tables in `LOCAL_TABLES` in `src/db/project.ts` belong to this phone.
 
-| Table             | Holds                                                                            | Restore                         |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | The installation id (made on first use) and the Wi-Fi-only choice.               | Kept.                           |
+| Table                       | Holds                                                                                                   | Restore                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`               | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                        | Goes with the replaced drafts. |
+| `upload_receipts`           | A retired draft's name, place, outcome and dates, for 7 days. No media.                                 | Kept.                          |
+| `local_settings`            | The installation id (made on first use) and the Wi-Fi-only choice.                                      | Kept.                          |
+| `endpoint_grants`           | Non-secret provider, authority, owner and grant IDs.                                                    | Kept.                          |
+| `endpoints`                 | Selected resource, display preferences and verification state. Several endpoints can share a grant.     | Kept.                          |
+| `pending_endpoint_detaches` | An attachment awaiting local commit or a removal awaiting acknowledgement from the same owner’s broker. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
 - The export coverage check still covers their columns, so a new column needs a scope like any
   other.
+
+Automatic recovery from an older snapshot can bring back a local Instagram endpoint after its
+server attachment was removed. Reconnect verifies the selected account and repairs that attachment.
+If saving is interrupted, the pending operation lets the broker undo only the attachment created
+by that attempt. [Broker contract](../services/social-broker/README.md)
+
+For YouTube the endpoint holds the selected channel ID, title and verification
+state. The iPhone stores the Google grant in device-only Keychain and uses it for
+access checks and refresh. A missing credential requires reconnecting. Removing
+one channel preserves the credentials needed by other channels on the same grant.
+After Google confirms revocation, a credential-free receipt in Keychain lets
+Pulse finish updating all local channels on that grant after a restart. Revocation
+affects the Google account’s authorization for the entire Google Cloud project. [YouTube setup and acceptance](endpoint-manager-plan.md#milestone-6--youtube-registration-and-authorization)
 
 ## Upload outbox (PulseKit)
 

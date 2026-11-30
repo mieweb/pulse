@@ -6,6 +6,7 @@ import { useOnboardingRedirect } from '@/features/onboarding/use-onboarding-redi
 
 const newProject = () => router.push('/new-project');
 const openDraft = (draftId: string) => router.push({ pathname: '/editor', params: { draftId } });
+const openEndpoints = () => router.push('/endpoints');
 const openAbout = () => router.push('/about');
 
 /**
@@ -17,7 +18,12 @@ export default function HomeRoute() {
   const focused = useIsFocused();
   return (
     <ScreenFocusProvider focused={focused}>
-      <DraftsScreen onRecord={newProject} onOpenDraft={openDraft} onAbout={openAbout} />
+      <DraftsScreen
+        onRecord={newProject}
+        onOpenDraft={openDraft}
+        onAbout={openAbout}
+        onEndpoints={openEndpoints}
+      />
     </ScreenFocusProvider>
   );
 }

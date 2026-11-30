@@ -14,6 +14,7 @@ import {
 } from '@/db/media-refs';
 import {
   APP_SCHEMA_VERSION,
+  assertBackupSchemaObjects,
   assertCurrentSchema,
   clearLocalTables,
   KNOWN_SCHEMA_VERSIONS,
@@ -150,7 +151,9 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       copy.execSync('PRAGMA journal_mode = DELETE;'); // one self-contained file, no -wal beside it
       // Exports aren't carried: a restored draft merges again instead of trusting a stale one.
       copy.execSync('UPDATE drafts SET merged_signature = NULL, merged_duration_ms = NULL');
-      clearLocalTables(copy); // this phone's outbox, receipts and installation id stay here
+      clearLocalTables(copy);
+      // Rebuild the copy so deleted endpoint identities cannot travel in unused pages.
+      copy.execSync('VACUUM');
       version = schemaVersion(copy);
       // The files the COPY's rows reference, so the manifest matches the database in it.
       media = [...referencedMediaPaths(copy)]
@@ -253,23 +256,6 @@ function readManifest(stage: Directory): BackupManifest {
 }
 
 /**
- * Migrate a throwaway copy of a backup's database and check it holds this build's whole schema: a
- * file with a valid migration log but missing tables would otherwise replace a working library
- * and fail on the next launch.
- */
-async function assertCompleteOnceMigrated(db: SQLiteDatabase, stage: Directory): Promise<void> {
-  const check = openDatabaseSync('check.db', { useNewConnection: true }, plainPath(stage.uri));
-  try {
-    backupDatabaseSync({ sourceDatabase: db, destDatabase: check });
-    await migrate(drizzle(check), migrations);
-    assertCurrentSchema(check);
-    finishVoiceoverPictureMigration(check);
-  } finally {
-    check.closeSync();
-  }
-}
-
-/**
  * Check a library backup and stage it for the next launch (the app reloads to finish). Refuses a
  * backup from a newer Pulse, a damaged or unsafe one (any listed file whose MD5 differs; ids or
  * paths that reach outside `drafts/`) and one the phone has no room for — before anything in the
@@ -314,16 +300,19 @@ export async function restoreLibraryBackup(
     // The database is checked on its own connection before the library is touched.
     const db = openDatabaseSync(DATABASE, { useNewConnection: true }, plainPath(stage.uri));
     try {
+      assertBackupSchemaObjects(db);
       if (!quickCheckOk(db) || schemaVersion(db) !== manifest.schemaVersion) {
         throw new Error(DAMAGED);
       }
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
-      await assertCompleteOnceMigrated(db, stage);
-      const tables = db.getAllSync<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'upload_destinations'",
-      );
-      if (tables.length > 0) db.execSync('DELETE FROM upload_destinations');
+      // Upgrade the disposable staged file itself. On next launch its current schema can
+      // accept the device's local rows, including when this archive predates those tables.
+      db.execSync('PRAGMA journal_mode = DELETE;'); // only this file will be moved
+      await migrate(drizzle(db), migrations);
+      assertCurrentSchema(db);
+      finishVoiceoverPictureMigration(db);
+      db.execSync('DELETE FROM upload_destinations');
     } catch (e) {
       throw e instanceof Error && e.message === DAMAGED ? e : new Error(DAMAGED);
     } finally {

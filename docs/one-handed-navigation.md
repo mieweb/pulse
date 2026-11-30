@@ -7,6 +7,25 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Endpoint manager
+
+Tap the **About** icon on Home and choose **Endpoints** from its menu. Closing the
+manager returns to Home. The menu opens below its header icon so the choices stay
+beside the control that opened them. The entry is in the upper half of the screen.
+A lower entry for use with either hand remains a follow-up under
+[#310](https://github.com/mieweb/pulse/issues/310).
+
+Inside the manager, Add, Close, Back, Cancel and confirmations span the lower
+panel. More choices and First choices page through providers, saved accounts and
+management actions without a swipe. Server and nickname fields sit with their
+buttons above the keyboard. At large text sizes, choices appear one per page. The
+host and provider sign-in pages and the system-browser consent panel are outside
+the app's layout.
+
+The [simulator checks and screenshots](../screenshots/validation/endpoint-manager/README.md)
+cover the manager and its tested providers. Actual thumb reach with either hand and
+continuous VoiceOver navigation remain physical acceptance work.
+
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
