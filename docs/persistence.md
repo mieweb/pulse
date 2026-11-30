@@ -131,7 +131,11 @@ between timeline and source as the preview plays a clip (its slot starts at the 
 snapped to a whole frame), and Split and the exact + store the cut on a whole source frame. After
 a Split, and when Undo/Redo or a speed change keeps the playhead on its source moment, the
 playhead is placed on the clips' lengths and then again on the starts the rebuilt preview
-reports. A moment at a split's cut is the right half's first frame, so Redo of a split puts the
+reports. Both matter: the lengths and the reported starts can differ by more than a frame (three
+517 ms trims at 30 fps are 1551 ms long, but the preview's slots add up to 1599 ms), so a playhead
+left where the old preview had the cut can sit inside the new right half until the rebuild
+reports. A Split waits for its halves' rows, which can come before or after its commit returns.
+A moment at a split's cut is the right half's first frame, so Redo of a split puts the
 playhead on the boundary rather than a frame into the left half. Undo of a split takes out the
 right half's id; a moment kept in it moves to the rejoined clip of the same file, so Redo gets the
 cut back rather than the moment under the unchanged timeline position.

@@ -128,3 +128,71 @@ export function playheadAtSource(
   const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frame);
   return clamp(at, start, Math.max(start, end - frame / c.edit.speed));
 }
+
+/** A playhead kept on a moment of a clip's source while the clips change (`playheadAtSource`). */
+export type KeptPlayhead = {
+  id: string;
+  /** Its file and place: an Undo of a split hands the moment to the rejoined original. */
+  uri?: string;
+  index?: number;
+  sourceMs: number;
+  until: number;
+  /** Where it was put on the clips' layout; null until then. */
+  placedMs: number | null;
+  /** A Split's right half, not among the clips until its commit shows: waited for, not lapsed. */
+  arriving?: boolean;
+};
+
+/**
+ * A Split keeps the playhead on its cut, the right half's first frame. It's kept from the tap, so
+ * it's placed on the halves whether their rows or the split's receipt come first.
+ */
+export function keptAtSplit(split: { sourceMs: number; rightId: string }): KeptPlayhead {
+  return {
+    id: split.rightId,
+    sourceMs: split.sourceMs,
+    until: Infinity,
+    placedMs: null,
+    arriving: true,
+  };
+}
+
+type KeptStep = { keep: KeptPlayhead | null; at: number | null };
+
+/**
+ * On a change of the clips: where the kept playhead goes on their layout, which is the clips'
+ * lengths until the rebuilt preview reports its starts, and what's kept to place it again then.
+ */
+export function placeKept(
+  k: KeptPlayhead,
+  clips: Parameters<typeof playheadAtSource>[0],
+  layout: { starts: readonly number[]; totalMs: number },
+  frameMs: readonly number[],
+  now: number,
+): KeptStep {
+  if (k.placedMs !== null) return { keep: k, at: null };
+  const at = now > k.until ? null : playheadAtSource(clips, layout, k, frameMs);
+  if (at === null) return { keep: k.arriving && now <= k.until ? k : null, at: null };
+  return { keep: { ...k, arriving: false, placedMs: at, until: now + 3000 }, at };
+}
+
+/**
+ * Once the rebuilt preview reports these clips' starts: where the placed playhead goes on them,
+ * unless it was moved since (`timeMs` isn't where it was placed) or the clip never showed up.
+ */
+export function settleKept(
+  k: KeptPlayhead,
+  clips: Parameters<typeof playheadAtSource>[0],
+  layout: { starts: readonly number[]; totalMs: number },
+  frameMs: readonly number[],
+  now: number,
+  timeMs: number,
+): KeptStep {
+  if (k.placedMs === null) return { keep: k, at: null };
+  const at = playheadAtSource(clips, layout, k, frameMs);
+  if (at === null && now <= k.until) return { keep: k, at: null };
+  if (at === null || now > k.until || Math.abs(timeMs - k.placedMs) >= 0.5) {
+    return { keep: null, at: null };
+  }
+  return { keep: null, at: at === k.placedMs ? null : at };
+}

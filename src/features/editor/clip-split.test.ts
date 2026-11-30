@@ -8,7 +8,11 @@ import {
   canSplitAtPlayhead,
   canSplitClip,
   clipSplitAnchor,
+  keptAtSplit,
+  type KeptPlayhead,
+  placeKept,
   playheadAtSource,
+  settleKept,
   sourceFrameMs,
 } from './clip-split';
 import { clipIndexAt, timelineLayout } from './timeline-geometry';
@@ -332,6 +336,79 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
           expect(clipSplitAnchor(halves, split, redone, () => 'tiny', frames(halves))).toBeNull();
         }
       }
+    },
+  );
+});
+
+describe('the playhead after a Split, before and after the preview rebuilds', () => {
+  type Clip = {
+    id: string;
+    uri: string;
+    sourceKey: string;
+    edit: { startMs: number; endMs: number; speed: number };
+  };
+  const fps = 30;
+  const frames = (clips: Clip[]) => clips.map(() => 1000 / fps);
+  const edits = (clips: Clip[]) => clips.map((c) => c.edit);
+  // The clips' lengths, as the editor lays them out until the rebuilt preview reports its starts.
+  const provisional = (clips: Clip[]) =>
+    timelineLayout(
+      clips.map((c) => (c.edit.endMs - c.edit.startMs) / c.edit.speed),
+      null,
+    );
+  const canSplit = (clips: Clip[], layout: ReturnType<typeof provisional>, at: number) =>
+    canSplitAtPlayhead(edits(clips), layout.starts, layout.totalMs, at, frames(clips));
+
+  it.each([Math.floor, Math.round])(
+    'is on the right half at each layout, so Split stays off (three 517 ms trims, %p)',
+    (whole) => {
+      const trimmed = (id: string): Clip => ({
+        id,
+        uri: `${id}.mp4`,
+        sourceKey: id,
+        edit: { startMs: 0, endMs: 517, speed: 1 },
+      });
+      const q: Clip = {
+        id: 'q',
+        uri: 'q.mp4',
+        sourceKey: 'q',
+        edit: { startMs: 0, endMs: 4000, speed: 1 },
+      };
+      const clips = [trimmed('p1'), trimmed('p2'), trimmed('p3'), q];
+      const before = engineLayout(edits(clips), fps, whole);
+      const tap = before.starts[3] + 510;
+      const anchor = clipSplitAnchor(clips, before, tap, () => 'r', frames(clips))!;
+      const cut = anchor.split!.sourceMs;
+      expect(cut).toBe(500);
+      let keep: KeptPlayhead | null = keptAtSplit(anchor.split!);
+      let playhead = tap;
+      const step = (s: { keep: KeptPlayhead | null; at: number | null }) => {
+        keep = s.keep;
+        if (s.at !== null) playhead = s.at;
+      };
+
+      // A change of the clips before the halves show (a pending edit landing) waits for them.
+      step(placeKept(keep, [...clips], provisional(clips), frames(clips), 0));
+      expect(keep).not.toBeNull();
+      expect(playhead).toBe(tap);
+
+      const halves: Clip[] = [
+        ...clips.slice(0, 3),
+        { ...q, edit: { ...q.edit, endMs: cut } },
+        { ...q, id: 'r', edit: { ...q.edit, startMs: cut } },
+      ];
+      // On the clips' lengths, the right half starts 1551 + 500 in, not the engine's 1599 + 500.
+      const lengths = provisional(halves);
+      expect(lengths.starts[4]).toBe(2051);
+      step(placeKept(keep!, halves, lengths, frames(halves), 10));
+      expect(playhead).toBe(lengths.starts[4]);
+      expect(canSplit(halves, lengths, playhead)).toBe(false);
+
+      const engine = engineLayout(edits(halves), fps, whole);
+      step(settleKept(keep!, halves, engine, frames(halves), 20, playhead));
+      expect(keep).toBeNull();
+      expect(playhead).toBe(engine.starts[4]);
+      expect(canSplit(halves, engine, playhead)).toBe(false);
     },
   );
 });
