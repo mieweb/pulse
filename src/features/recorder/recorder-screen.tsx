@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,11 +20,9 @@ import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
 import { getSetting, setSetting } from '@/db/settings';
 import { GlassPill } from '@/components/glass-pill';
-import { Icon } from '@/components/icon';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
-import { hasRetainedUndo } from '@/features/editor/persistent-editor-history';
 import { CameraControls } from '@/features/recorder/camera-controls';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { ExportButton } from '@/components/export-button';
@@ -32,7 +30,8 @@ import { AddMenu } from '@/features/recorder/add-menu';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { CloseAction, CloseButton } from '@/features/recorder/close-button';
 import { ContextBanner, RecorderNotice } from '@/features/recorder/context-banner';
-import { EditButton } from '@/features/recorder/edit-button';
+import { HistoryButtons } from '@/features/recorder/history-buttons';
+import { RecorderCommandButton } from '@/features/recorder/recorder-command-button';
 import {
   DEFAULT_LENS_LABEL,
   type LensPreset,
@@ -48,6 +47,7 @@ import { useAudioFocus } from '@/features/recorder/use-audio-focus';
 import { type MountedRecorder, registerRecorder } from '@/features/recorder/recorder-presence';
 import { useScreenTake } from '@/features/recorder/screen-take';
 import { useRecorder } from '@/features/recorder/use-recorder';
+import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
 import { useRecorderGestures } from '@/features/recorder/use-recorder-gestures';
 import { useRecorderPermissions } from '@/features/recorder/use-recorder-permissions';
@@ -200,7 +200,6 @@ export function RecorderScreen({
     toggleMute,
     cycleStabilization,
     deleteSegment,
-    reorderSegments,
   } = useRecorder(initialDraftId, newDraft, screenCapture, {
     insertAnchor: initialInsertAnchor,
   });
@@ -298,6 +297,7 @@ export function RecorderScreen({
   // While the editor or Export is presented over this one, the recorder is unfocused — drop the
   // camera session so it isn't capturing (and burning power) behind the modal. Restored on return.
   const [focused, setFocused] = useState(true);
+  const history = useRecorderHistory(draftId, focused);
   // One screen opened per tap: the shell adds a screen each time, and two taps before it's shown
   // would stack two editors over the same draft. Open again once back on this screen. Edits an
   // editor just closed is still storing land first (export reads the stored clips).
@@ -315,7 +315,7 @@ export function RecorderScreen({
   const cameraShown = permissions.ready && permissions.granted && prefsReady;
   useStatusBarStyle(focused && cameraShown ? 'light' : null);
   const open = (go: () => void) => {
-    if (opening.current) return;
+    if (opening.current || history.replaying) return;
     opening.current = true;
     void flushDraftWrites().then(go);
   };
@@ -640,7 +640,7 @@ export function RecorderScreen({
 
   // The record button's gestures, and a screen reader's activation of it: not while "Record
   // without sound?" waits for an answer.
-  const recordEnabled = cameraReady && !dragging && !micQuestion;
+  const recordEnabled = cameraReady && !dragging && !micQuestion && !history.replaying;
   const {
     zoomSv,
     chipTarget,
@@ -760,6 +760,20 @@ export function RecorderScreen({
   // segment isn't lost when the camera unmounts. (Hooks above the early returns register the same
   // finalize for navigation from outside, see `registerRecorder`.)
   const handleClose = () => void finalizeRecording().then(() => onClose({ draftId }));
+  const historyDisabled =
+    history.busy ||
+    takeBusy ||
+    startQueued ||
+    screen.starting ||
+    screen.importing ||
+    isImporting ||
+    dragging;
+  const canOpenEdit = draftId !== null && (segments.length > 0 || history.keepEmptyOpen);
+  const applyHistory = (apply: () => void) => {
+    // The gesture can start a take or queue one before the next render disables these buttons.
+    if (!historyDisabled && !opening.current && !recordingShownNow() && !recordingShown.get())
+      apply();
+  };
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -908,6 +922,21 @@ export function RecorderScreen({
           </View>
 
           <View style={styles.buttonRow}>
+            <View style={styles.historySlot} pointerEvents="box-none">
+              <Animated.View
+                pointerEvents={dragging ? 'none' : 'box-none'}
+                accessibilityElementsHidden={dragging}
+                importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
+                style={[CONTROLS_FADE, { opacity: dragging ? 0 : 1 }]}>
+                <HistoryButtons
+                  canUndo={history.canUndo}
+                  canRedo={history.canRedo}
+                  disabled={historyDisabled}
+                  onUndo={() => applyHistory(history.undo)}
+                  onRedo={() => applyHistory(history.redo)}
+                />
+              </Animated.View>
+            </View>
             <RecordButton
               gesture={buttonGesture}
               holdActive={holdActive}
@@ -927,28 +956,6 @@ export function RecorderScreen({
                 <TipAnchor id="record" shown={recordTip.shown} onDismiss={recordTip.dismiss} />
               </View>
             )}
-            {/* The draft in the editor, including an empty draft whose Redo can restore a clip.
-                Faded out with the record button during a drag, like the "+". */}
-            {draftId && (segments.length > 0 || hasRetainedUndo(draftId)) && (
-              <View style={styles.editSlot} pointerEvents="box-none">
-                <Animated.View style={[CONTROLS_FADE, { opacity: dragging ? 0 : 1 }]}>
-                  <EditButton
-                    onPress={() => {
-                      editTip.retire();
-                      // The cursor as it is once pending writes are stored (a take landing at it).
-                      open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
-                    }}
-                    disabled={isRecording || dragging}
-                    testID="recorder.edit"
-                  />
-                  {editTip.mounted && (
-                    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                      <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
-                    </View>
-                  )}
-                </Animated.View>
-              </View>
-            )}
             {/* Faded out with the record button during a drag so the trash has clear space. */}
             <Animated.View
               style={[styles.importWrap, CONTROLS_FADE, { opacity: dragging ? 0 : 1 }]}>
@@ -959,7 +966,7 @@ export function RecorderScreen({
                 onFromAnotherPulse={anotherPulse.action?.onPress}
                 // Importing works during a screen take; only a second screen take can't start.
                 screenAvailable={screenCapture != null && !screenLive}
-                disabled={isRecording || dragging}
+                disabled={isRecording || dragging || history.replaying}
                 // A screen recording converting into a draft shows here too, as a Photos import.
                 busy={isImporting || screen.importing}
                 progress={isImporting ? importProgress : screen.progress}
@@ -972,17 +979,22 @@ export function RecorderScreen({
           <SegmentBar
             key={bar.key}
             segments={bar.segments}
+            // Redo may be committed a render before the restored clip reaches the live query.
+            keepEmptySpace={history.keepEmptyOpen || history.canUndo}
             firstClipOverlay={
               clipsTip.mounted && (
                 <TipAnchor id="clips" shown={clipsTip.shown} onDismiss={clipsTip.dismiss} />
               )
             }
             // The bar keeps the insert cursor in its place across a reorder itself.
-            onReorder={reorderSegments}
+            onReorder={history.reorder}
             insertAnchor={insertAnchor}
-            onInsertAnchorChange={setInsertAnchor}
+            onInsertAnchorChange={(anchor, expected) => {
+              if (!expected || getInsertAnchor() === expected) setInsertAnchor(anchor);
+            }}
             // Held still while a take records: it's where the take goes.
-            cursorEnabled={!isRecording}
+            cursorEnabled={!isRecording && !history.replaying}
+            sortEnabled={!history.busy}
             // Drag-to-trash deletes at once.
             onDelete={deleteSegment}
             onDragActiveChange={setDragging}
@@ -1031,32 +1043,45 @@ export function RecorderScreen({
               label="Close recorder"
               testID="recorder.close"
             />
-            <Pressable
+            <View
+              // Reserve the Edit target so the other commands stay put before the first take.
+              style={!canOpenEdit && styles.hiddenCommand}
+              pointerEvents={canOpenEdit ? 'auto' : 'none'}
+              accessibilityElementsHidden={!canOpenEdit}
+              importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
+              <RecorderCommandButton
+                title="Edit"
+                label="Edit clips"
+                icon="scissors"
+                onPress={() => {
+                  if (!canOpenEdit) return;
+                  editTip.retire();
+                  open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
+                }}
+                disabled={!canOpenEdit || isRecording || dragging || history.replaying}
+                testID="recorder.edit"
+              />
+              {canOpenEdit && editTip.mounted && (
+                <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                  <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
+                </View>
+              )}
+            </View>
+            <RecorderCommandButton
+              title="Tools"
+              label="Camera tools"
+              icon="slider.horizontal.3"
               onPress={() => setShowCameraTools((shown) => !shown)}
               disabled={dragging}
-              accessibilityRole="button"
-              accessibilityLabel="Camera tools"
-              accessibilityState={{ expanded: showCameraTools, disabled: dragging }}
-              testID="recorder.tools">
-              {({ pressed }) => (
-                <GlassPill style={styles.toolsToggle}>
-                  <View
-                    collapsable={false}
-                    style={[styles.toolsLabel, pressed && { opacity: 0.6 }]}>
-                    <Icon name="slider.horizontal.3" size={20} tintColor="#fff" />
-                    <Text style={styles.toolsText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-                      Tools
-                    </Text>
-                  </View>
-                </GlassPill>
-              )}
-            </Pressable>
+              expanded={showCameraTools}
+              testID="recorder.tools"
+            />
             {/* Reserve the slot before the first clip, keeping the other commands still. */}
             <View style={styles.exportSlot}>
               {draftId && segments.length > 0 && (
                 <ExportButton
                   onPress={() => open(() => onExport(draftId))}
-                  disabled={isRecording || dragging}
+                  disabled={isRecording || dragging || history.replaying}
                   testID="recorder.export"
                 />
               )}
@@ -1118,18 +1143,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: Spacing.three,
-    gap: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    gap: Spacing.one,
+    flexWrap: 'wrap',
   },
   exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-end' },
-  toolsToggle: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.three,
-    borderRadius: 22,
-  },
-  toolsLabel: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
-  toolsText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  hiddenCommand: { transform: [{ scale: 0 }] },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
   buttonRow: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
@@ -1152,9 +1171,8 @@ const styles = StyleSheet.create({
     top: '50%',
     marginTop: -22,
   },
-  // The gap between the screen's left edge and the record button, with the Edit button centred in
-  // it: the mirror image of the "+" (centred in the right-hand gap), whatever the label's width.
-  editSlot: {
+  // Centre the history pair in the gap opposite Add, independent of the shutter.
+  historySlot: {
     position: 'absolute',
     left: 0,
     right: '50%',

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import type { CameraRef } from 'react-native-vision-camera';
 
 import type { ClipAnchor } from '@/core/clip-anchor';
+import { undoAdditionBatch } from '@/core/undo-additions';
 
 import { useRecorder } from './use-recorder';
 
@@ -39,6 +40,7 @@ jest.mock('react-native', () => ({
 }));
 jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
 jest.mock('expo-image-picker', () => ({}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'picker-action' }));
 jest.mock('@mieweb/pulse-editor', () => ({}), { virtual: true });
 
 const mockCreateRecorder = jest.fn<() => Promise<unknown>>();
@@ -63,9 +65,17 @@ jest.mock('@/db/drafts', () => ({
 jest.mock('@/db/settings', () => ({
   getRecorderPrefs: async () => ({ facing: 'back', stabilization: 'off', muted: false }),
 }));
+const mockRelease = jest.fn();
+const mockBeginBatch = jest.fn<(key: string) => Promise<void>>();
+const mockEndBatch = jest.fn();
+const mockSession = jest.fn(() => ({
+  open: () => mockRelease,
+  store: { beginBatch: mockBeginBatch, endBatch: mockEndBatch },
+}));
 const mockHasRetainedUndo = jest.fn<() => boolean>();
 jest.mock('@/features/editor/persistent-editor-history', () => ({
   hasRetainedUndo: () => mockHasRetainedUndo(),
+  editorUndoSession: () => mockSession(),
 }));
 const mockWaitForUndoHistory = jest.fn<() => Promise<void>>();
 jest.mock('@/core/undo-write-barrier', () => ({
@@ -95,7 +105,17 @@ jest.mock('./add-external-clip', () => ({}));
 jest.mock('./photos-access', () => ({ usePhotosAccess: () => () => true }));
 jest.mock('./recorder-format', () => ({ learnRecorderFormat: async () => {} }));
 jest.mock('./screen-take', () => ({ useScreenTake: () => ({ phase: 'idle' }) }));
-jest.mock('./use-import-images', () => ({ useImportImages: () => ({ importing: false }) }));
+const mockImportImages =
+  jest.fn<
+    (
+      target: () => Promise<string>,
+      anchor: () => ClipAnchor,
+      callbacks: { onWriting(id: string): void },
+    ) => Promise<void>
+  >();
+jest.mock('./use-import-images', () => ({
+  useImportImages: () => ({ importing: false, importImages: mockImportImages }),
+}));
 jest.mock('./use-call-state', () => ({
   useCallState: () => ({ callActive: false, appActive: true }),
 }));
@@ -187,6 +207,32 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('recorder image selection history', () => {
+  it('opens no Undo batch for a picker canceled before it produces media', async () => {
+    mockImportImages.mockResolvedValueOnce();
+    renderRecorder().importImages();
+    await mockImportImages.mock.results[0].value;
+    expect(mockSession).not.toHaveBeenCalled();
+  });
+
+  it('gives committed images one step and closes its batch after a partial import', async () => {
+    mockBeginBatch.mockResolvedValueOnce();
+    mockImportImages.mockImplementationOnce(async (target, _anchor, { onWriting }) => {
+      expect(await target()).toBe('draft');
+      onWriting('first');
+      onWriting('second');
+      expect(undoAdditionBatch('draft', ['first', 'second'])).toBe('picker-action');
+      // The real converter can stop here with the first image committed.
+    });
+    renderRecorder().importImages();
+    await mockImportImages.mock.results[0].value;
+    expect(mockBeginBatch).toHaveBeenCalledWith('picker-action');
+    expect(mockEndBatch).toHaveBeenCalledWith('picker-action');
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(undoAdditionBatch('draft', ['first'])).toBeUndefined();
+  });
 });
 
 describe('saving a camera take at the insertion point', () => {

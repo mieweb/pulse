@@ -97,7 +97,8 @@ function createSession(draftId: string) {
   let closing = false;
   const report: Failure = (direction, error) => {
     if (!failures.size) console.warn(`[undo] ${direction} failed`, error);
-    for (const listener of failures) listener(direction, error);
+    // Stacked screens share a toast surface. The most recently opened reader reports once.
+    [...failures].at(-1)?.(direction, error);
   };
 
   /** Synchronous: can also run inside the addition's row transaction; a failure rolls it back. */
@@ -176,6 +177,7 @@ function createSession(draftId: string) {
       ? { past: initial.past, future: initial.future, lastOp: null }
       : emptyHistory(),
     retainOnClose: true,
+    additionsCommittedByStorage: true,
     replayNarrationCaption: (step, direction) =>
       replayVoiceoverCaptionEdit(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     flush: async () => {
@@ -298,16 +300,16 @@ function createSession(draftId: string) {
       revision++;
       void flush().catch((error: unknown) => report('save', error));
     },
-    open(failed: Failure) {
+    open(failed?: Failure) {
       readers++;
       closing = false;
-      failures.add(failed);
+      if (failed) failures.add(failed);
       store.open();
       // Checkpoint hydrated retention, including any stale/missing-media history discarded above.
       revision++;
       void flush().catch((error: unknown) => report('save', error));
       return () => {
-        failures.delete(failed);
+        if (failed) failures.delete(failed);
         readers--;
         if (readers) return;
         closing = true;
@@ -316,6 +318,11 @@ function createSession(draftId: string) {
       };
     },
   };
+}
+
+/** A permanent deletion changes the rows an open draft's existing history is saved against. */
+export function noteUndoDraftChanged(draftId: string) {
+  sessions.get(draftId)?.changed();
 }
 
 /** Reopening during an asynchronous Undo reuses the same store until it commits. */

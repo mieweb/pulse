@@ -21,6 +21,8 @@ import {
 /** What the history does to the draft, so it runs (and is tested) without the database. */
 export type HistoryDeps = {
   initial?: History<Step>;
+  /** The clip transaction already published each addition; a delayed UI event can only group it. */
+  additionsCommittedByStorage?: boolean;
   /** Durable sessions retain redo when React closes; completed operations still checkpoint. */
   retainOnClose?: boolean;
   /** Save the resulting stacks in the same transaction as moving addition rows. */
@@ -321,30 +323,37 @@ export function createEditorHistory(deps: HistoryDeps) {
       const knownSplits = new Set(
         matching.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
       );
-      const undone = history.future.filter(
-        (candidate): candidate is AddedStep => candidate.kind === 'added',
-      );
-      const undoneIds = new Set(undone.flatMap((candidate) => candidate.ids));
-      const undoneSplits = new Set(
-        undone.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
-      );
-      // A delayed journal delivery can follow an Undo of the already committed addition.
-      // It must not turn that old event into a new edit that clears the retained Redo.
-      if (
-        (ids.some((id) => undoneIds.has(id)) ||
-          splits.some((split) => undoneSplits.has(split.rightId))) &&
-        ids.every((id) => knownIds.has(id) || undoneIds.has(id)) &&
-        splits.every((split) => knownSplits.has(split.rightId) || undoneSplits.has(split.rightId))
-      )
-        return;
-      if (batchKey) openBatches.add(batchKey);
-      if (
-        matching.length &&
+      const allCommitted =
         ids.every((id) => knownIds.has(id)) &&
-        splits.every((split) => knownSplits.has(split.rightId))
-      ) {
+        splits.every((split) => knownSplits.has(split.rightId));
+      // The recorder may have undone an addition and started a new branch before the
+      // covered editor receives its journal. Only the committed stacks own those clips.
+      if (!allCommitted) {
+        if (deps.additionsCommittedByStorage) return;
+        const undone = history.future.filter(
+          (candidate): candidate is AddedStep => candidate.kind === 'added',
+        );
+        const undoneIds = new Set(undone.flatMap((candidate) => candidate.ids));
+        const undoneSplits = new Set(
+          undone.flatMap((candidate) => (candidate.splits ?? []).map((split) => split.rightId)),
+        );
+        if (
+          ids.every((id) => knownIds.has(id) || undoneIds.has(id)) &&
+          splits.every((split) => knownSplits.has(split.rightId) || undoneSplits.has(split.rightId))
+        )
+          return;
+      }
+      if (batchKey) openBatches.add(batchKey);
+      if (matching.length && allCommitted) {
         if (matching.length === 1 && (!batchKey || matching[0].batchKey === batchKey)) return;
         const first = matching[0];
+        // Group only a consecutive run of recordings. Each picker action and any
+        // intervening timeline edit already has its own chronological Undo step.
+        if (!batchKey) {
+          const start = history.past.indexOf(first);
+          if (matching.some((step, index) => step.batchKey || history.past[start + index] !== step))
+            return;
+        }
         const allSplits = [
           ...new Map(
             matching.flatMap((candidate) =>

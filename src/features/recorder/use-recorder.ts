@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
+import { randomUUID } from 'expo-crypto';
 import {
   launchImageLibraryAsync,
   UIImagePickerPreferredAssetRepresentationMode,
@@ -16,6 +17,7 @@ import {
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
 import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
+import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import {
   addSegment,
   addSegmentCover,
@@ -23,7 +25,6 @@ import {
   deleteDraft,
   deleteSegment,
   expectSegmentCover,
-  reorderSegments,
   segmentsForDraft,
 } from '@/db/drafts';
 import {
@@ -33,7 +34,12 @@ import {
   getRecorderPrefs,
   setSetting,
 } from '@/db/settings';
-import { hasRetainedUndo } from '@/features/editor/persistent-editor-history';
+import { trackAtomicDraftWrite } from '@/features/editor/draft-writes';
+import {
+  editorUndoSession,
+  hasRetainedUndo,
+  noteUndoDraftChanged,
+} from '@/features/editor/persistent-editor-history';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import { describeError, formatBytes, formatSeconds } from '@/features/upload/core/upload-log';
@@ -637,11 +643,31 @@ export function useRecorder(
   async function importImages() {
     if (isRecordingRef.current || isImporting || imagesRunningRef.current) return;
     imagesRunningRef.current = true;
+    const key = randomUUID();
+    let finishBatch: (() => void) | undefined;
+    // The image encoder asks for the draft only when its first clip is ready. Keep the
+    // batch alive across screen changes, including a close during a partial import.
+    const target = async () => {
+      const id = await ensureDraft();
+      const session = editorUndoSession(id);
+      const release = session.open();
+      finishBatch = () => {
+        clearUndoAdditionBatch(id, key);
+        session.store.endBatch(key);
+        release();
+      };
+      await session.store.beginBatch(key);
+      return id;
+    };
     try {
-      await images.importImages(ensureDraft, () => anchorRef.current, {
+      await images.importImages(target, () => anchorRef.current, {
+        onWriting: (id) => {
+          if (draftIdRef.current) markUndoAdditionBatch(draftIdRef.current, id, key);
+        },
         onAdded: noteSegmentAdded,
       });
     } finally {
+      finishBatch?.();
       imagesRunningRef.current = false;
       // The recorder closed while this ran: the empty-draft cleanup it left to the batch.
       if (unmountedRef.current) dropEmptyDraft();
@@ -748,7 +774,13 @@ export function useRecorder(
       // The cursor leaves a clip that's going now, before a take can be written at it.
       setInsertAnchor(cursorBeforeDelete(anchorRef.current, shownIds.current, id));
       dropClipJobs({ segmentIds: [id] });
-      await deleteSegment(id);
+      const owner = draftIdRef.current;
+      if (owner) {
+        await trackAtomicDraftWrite(owner, async () => {
+          await deleteSegment(id);
+          noteUndoDraftChanged(owner);
+        });
+      }
     } catch (e) {
       showToast({
         kind: 'error',
@@ -813,6 +845,5 @@ export function useRecorder(
     toggleMute: () => setMuted((prev) => !prev),
     cycleStabilization,
     deleteSegment: (id: string) => void removeSegment(id),
-    reorderSegments: (ids: string[]) => void reorderSegments(ids),
   };
 }

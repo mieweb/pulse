@@ -115,6 +115,7 @@ function track<T>(draftId: string, write: Promise<T>): Promise<T> {
     changed();
   });
   otherWrites.set(tracked, draftId);
+  changed();
   return tracked;
 }
 
