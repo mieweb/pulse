@@ -121,9 +121,16 @@ anchors. Both native engines cut a trimmed window on whole source frames and rep
 in whole milliseconds, and the editor positions its playhead against those reports. Right after
 a cut, the preview's boundary can sit up to a frame from the exact playhead that made it, so the
 unchanged playhead maps back to up to a frame inside a half. Without the frame, a repeat Split
-there cut a sub-frame fragment, which the engine then padded to a whole frame. After a Split, the
-playhead also moves onto the boundary the rebuilt preview reports. Storage keeps only the 1 ms
-guard, since it doesn't know frame rates.
+there cut a sub-frame fragment, which the engine then padded to a whole frame. Storage keeps only
+the 1 ms guard, since it doesn't know frame rates.
+
+So that the stored cut and the preview's boundary are the same point, the editor converts
+between timeline and source as the preview plays a clip (its slot starts at the window start
+snapped to a whole frame), and Split and the exact + store the cut on a whole source frame. After
+a Split, and when Undo/Redo or a speed change keeps the playhead on its source moment, the
+playhead is placed on the clips' lengths and then again on the starts the rebuilt preview
+reports. A moment at a split's cut is the right half's first frame, so Redo of a split puts the
+playhead on the boundary rather than a frame into the left half.
 
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is

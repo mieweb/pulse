@@ -245,6 +245,42 @@ export function segmentEditValue(s: Segment, value: string | null | undefined): 
 export const SPLIT_BOUNDARY_TOLERANCE_MS = 1;
 
 /**
+ * `ms` on the nearest whole source frame (`frameMs` long), as the preview and export cut a trimmed
+ * window; unchanged when `frameMs` is 0 (unknown). Whole microseconds, so 30 × (1000 / 30) is
+ * 1000, not 1000.0000000000001.
+ */
+export function snapToFrame(ms: number, frameMs: number): number {
+  'worklet';
+  return frameMs > 0 ? Math.round(Math.round(ms / frameMs) * frameMs * 1000) / 1000 : ms;
+}
+
+/**
+ * The source moment under `timeMs` in a clip whose slot starts at `slotStartMs`, as the preview
+ * plays it: its slot begins at the window start snapped to a whole frame, not the stored start.
+ * The editor's clip starts are the preview's, so conversions against them use this origin.
+ */
+export function sourceAtTime(
+  edit: { startMs: number; speed: number },
+  slotStartMs: number,
+  timeMs: number,
+  frameMs = 0,
+): number {
+  'worklet';
+  return snapToFrame(edit.startMs, frameMs) + (timeMs - slotStartMs) * edit.speed;
+}
+
+/** The inverse of `sourceAtTime`. */
+export function timeAtSource(
+  edit: { startMs: number; speed: number },
+  slotStartMs: number,
+  sourceMs: number,
+  frameMs = 0,
+): number {
+  'worklet';
+  return slotStartMs + (sourceMs - snapToFrame(edit.startMs, frameMs)) / edit.speed;
+}
+
+/**
  * Whether `sourceMs` cuts `[startMs, endMs]` into two halves that both play. Each half must be
  * longer than `SPLIT_BOUNDARY_TOLERANCE_MS` plus `frameMs` (one source frame) on the timeline.
  *

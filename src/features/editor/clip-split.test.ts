@@ -1,8 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { engineLayout } from '@/test-support/engine-layout';
+import { sourceAtTime } from '@/utils/segment-window';
 
-import { canSplitAtPlayhead, canSplitClip, clipSplitAnchor } from './clip-split';
+import { canSplitAtPlayhead, canSplitClip, clipSplitAnchor, playheadAtSource } from './clip-split';
+import { clipIndexAt, timelineLayout } from './timeline-geometry';
 
 describe('standalone clip splitting at the playhead', () => {
   const a = { id: 'a', sourceKey: 'a.mp4#trim', edit: { startMs: 1000, endMs: 5000, speed: 2 } };
@@ -132,13 +134,14 @@ describe('repeat Split at the same playhead against the preview layout', () => {
       fresh,
       frames(clips),
     );
-    expect(first?.split?.sourceMs).toBe(8510);
+    // The cut is stored on the whole frame the preview cuts at: frame 255.
+    expect(first?.split?.sourceMs).toBe(8500);
     const halves = commit(clips, first);
     const layout = engineLayout(
       halves.map((c) => c.edit),
       30,
     );
-    // The engine cuts at frame 255 (8500 ms): the playhead is 10 ms into the right half.
+    // The playhead is 10 ms into the right half.
     expect(layout.starts[1]).toBe(8500);
     const edits = halves.map((c) => c.edit);
     for (let tap = 0; tap < 3; tap++) {
@@ -230,6 +233,85 @@ describe('repeat Split at the same playhead against the preview layout', () => {
               frames(clips),
             ),
           ).toBe(true);
+        }
+      }
+    },
+  );
+});
+
+describe('Split, Undo, Redo with the playhead kept on its source moment (Clips view)', () => {
+  type Clip = {
+    id: string;
+    uri: string;
+    sourceKey: string;
+    edit: { startMs: number; endMs: number; speed: number };
+  };
+  const fps = 30;
+  const frames = (clips: Clip[]) => clips.map(() => 1000 / fps);
+  const edits = (clips: Clip[]) => clips.map((c) => c.edit);
+  /** The editor keeps the playhead in the clip under it, on the same moment of its source: placed
+   * on the layout from the clips' lengths, then again once the preview reports its starts. */
+  const keepThrough = (
+    before: Clip[],
+    after: Clip[],
+    timeMs: number,
+    whole: (ms: number) => number,
+  ) => {
+    const was = engineLayout(edits(before), fps, whole);
+    const i = clipIndexAt(was.starts, timeMs);
+    const e = before[i].edit;
+    const keep = {
+      id: before[i].id,
+      sourceMs: sourceAtTime(e, was.starts[i], Math.max(was.starts[i], timeMs), 1000 / fps),
+    };
+    const computed = timelineLayout(
+      after.map((c) => (c.edit.endMs - c.edit.startMs) / c.edit.speed),
+      null,
+    );
+    const placed = playheadAtSource(after, computed, keep, frames(after)) ?? timeMs;
+    return (
+      playheadAtSource(after, engineLayout(edits(after), fps, whole), keep, frames(after)) ?? placed
+    );
+  };
+
+  it.each([
+    { speed: 1.25, startMs: 500, endMs: 3500, timeMs: 750.123 },
+    { speed: 1.1, startMs: 416.67, endMs: 6000, timeMs: 3925 },
+    { speed: 1, startMs: 500, endMs: 3500, timeMs: 513 },
+  ])(
+    'Redo at $speed× leaves Split disabled at the restored cut',
+    ({ speed, startMs, endMs, timeMs }) => {
+      for (const whole of [Math.floor, Math.round]) {
+        const original: Clip[] = [
+          { id: 'a', uri: 'a.mp4', sourceKey: 'a', edit: { startMs, endMs, speed } },
+          { id: 'b', uri: 'b.mp4', sourceKey: 'b', edit: { startMs: 0, endMs: 1000, speed: 1 } },
+        ];
+        const before = engineLayout(edits(original), fps, whole);
+        const anchor = clipSplitAnchor(original, before, timeMs, () => 'r', frames(original));
+        const cut = anchor!.split!.sourceMs;
+        const halves: Clip[] = [
+          { ...original[0], edit: { ...original[0].edit, endMs: cut } },
+          { ...original[0], id: 'r', edit: { ...original[0].edit, startMs: cut } },
+          original[1],
+        ];
+        const split = engineLayout(edits(halves), fps, whole);
+        // After the Split the playhead is at the cut, or on the preview's boundary.
+        for (const afterSplit of [timeMs, split.starts[1]]) {
+          const undone = keepThrough(halves, original, afterSplit, whole);
+          expect(
+            canSplitAtPlayhead(
+              edits(original),
+              before.starts,
+              before.totalMs,
+              undone,
+              frames(original),
+            ),
+          ).toBe(true);
+          const redone = keepThrough(original, halves, undone, whole);
+          expect(
+            canSplitAtPlayhead(edits(halves), split.starts, split.totalMs, redone, frames(halves)),
+          ).toBe(false);
+          expect(clipSplitAnchor(halves, split, redone, () => 'tiny', frames(halves))).toBeNull();
         }
       }
     },
