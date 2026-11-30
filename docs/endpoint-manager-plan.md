@@ -11,15 +11,16 @@ items under these milestones include external integrations and acceptance checks
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | 0. Contracts             | Inspected the pinned PulseVault server and TimeHuddle reservation issuer. Defined a mountable Instagram service with a host authentication contract.                                                     | A hosting owner, deployed HTTPS service, approved Meta configuration and professional test account. |
 | 1. Storage               | Migration 0028, local endpoint and shared grant records, device-bound credentials, durable recovery of in-flight attachment and removal, and carry-forward from older backups.                           | Production recovery with live credentials.                                                          |
-| 2. Configuration         | Home → Endpoints provides add, rename, check, reconnect, enable, disable and remove. A separate control opens pending upload links.                                                                      | Physical reach in either hand and outstanding accessibility checks.                                 |
+| 2. Configuration         | Home → About → Endpoints provides add, rename, check, reconnect, enable, disable and remove. A separate control opens pending upload links.                                                              | Physical reach in either hand and outstanding accessibility checks.                                 |
 | 3. PulseVault            | Register by full server URL or upload link. Existing and newly paired servers appear as **Upload link only**. Protocol checks and the existing named-place reservation flow work with the pinned server. | A reusable account authorization API supplied by the host.                                          |
 | 4. Authorization service | The server can mount in an existing signed-in host. Its iOS client uses the system browser, one-use proof-bound callbacks, SecureStore and account-scoped attachment recovery.                           | Hosting integration and deployment.                                                                 |
 | 5. Instagram             | A configured iOS build resolves professional accounts, saves a selected account and checks its permissions. The server holds Meta credentials.                                                           | Live Meta login, approved dashboard permissions, public rollout and provider verification.          |
 
 ### Using this build
 
-1. Open **Home → Endpoints → Add endpoint → PulseVault**, then enter a server address
-   or paste a Pulse upload link. Review the full address before continuing.
+1. On Home, tap the **About** icon and choose **Endpoints**. Choose
+   **Add endpoint → PulseVault**, then enter a server address or paste a Pulse upload
+   link. Review the full address before continuing.
 2. Choose the verified server to save it. Open the saved row to rename, disable,
    check or remove it. Enable/disable is an endpoint preference. Existing upload
    links still reach the ticket or check-in their host assigned.
@@ -247,7 +248,7 @@ after recovery.
 ## Milestone 2 — Endpoint list, detail and add flows
 
 Suggested files: src/features/endpoints/ screens and contract; thin standalone
-route src/app/endpoints.tsx; a reachable entry from the existing app menu.
+route src/app/endpoints.tsx and a menu item under the About icon on Home.
 
 - [x] Make Endpoints available with zero connections. Show an empty state and
       lower Add endpoint action; removing the last row keeps this screen usable.

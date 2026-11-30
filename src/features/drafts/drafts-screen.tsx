@@ -4,7 +4,6 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionMenu, type Anchor } from '@/components/action-menu';
-import { PrimaryButton } from '@/components/primary-button';
 import { Icon } from '@/components/icon';
 import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
@@ -78,9 +77,17 @@ export function DraftsScreen({
   // survives restarts (see `useTheme`).
   const { preference: themePref, mode: themeMode, setPreference } = useThemePreference();
   const appearanceRef = useRef<View>(null);
-  const [appearanceAnchor, setAppearanceAnchor] = useState<Anchor | null>(null);
+  const aboutRef = useRef<View>(null);
+  const [menu, setMenu] = useState<{ kind: 'appearance' | 'about'; anchor: Anchor } | null>(null);
+  const openMenu = (kind: 'appearance' | 'about') => {
+    const ref = kind === 'about' ? aboutRef : appearanceRef;
+    ref.current?.measureInWindow((x, y, width, height) => {
+      setMenu({ kind, anchor: { x, y, width, height } });
+    });
+  };
+  const closeMenu = () => setMenu(null);
   const chooseAppearance = (preference: ThemePreference) => {
-    setAppearanceAnchor(null);
+    closeMenu();
     setPreference(preference).catch((error) => {
       showToast({
         kind: 'error',
@@ -282,16 +289,12 @@ export function DraftsScreen({
             </Pressable>
             <Pressable
               ref={appearanceRef}
-              onPress={() =>
-                appearanceRef.current?.measureInWindow((x, y, width, height) =>
-                  setAppearanceAnchor({ x, y, width, height }),
-                )
-              }
+              onPress={() => openMenu('appearance')}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="Appearance"
               accessibilityHint="Choose System to follow your device, or lock Light or Dark"
-              accessibilityState={{ expanded: appearanceAnchor !== null }}
+              accessibilityState={{ expanded: menu?.kind === 'appearance' }}
               accessibilityValue={{
                 text: themePref === 'system' ? `System (${themeMode})` : themePref,
               }}
@@ -315,11 +318,17 @@ export function DraftsScreen({
               </ThemedText>
             </Pressable>
             <Pressable
-              onPress={onAbout}
+              ref={aboutRef}
+              onPress={onEndpoints ? () => openMenu('about') : onAbout}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="About"
-              accessibilityHint="Shows the version, build details and debug logs"
+              accessibilityHint={
+                onEndpoints
+                  ? 'Opens About Pulse and Endpoints'
+                  : 'Shows build details and debug logs'
+              }
+              accessibilityState={onEndpoints ? { expanded: menu?.kind === 'about' } : undefined}
               style={({ pressed }) => [
                 styles.headerButton,
                 pressed && { backgroundColor: theme.backgroundSelected },
@@ -333,9 +342,36 @@ export function DraftsScreen({
         </View>
       )}
 
+      {menu?.kind === 'about' && onEndpoints && (
+        <ActionMenu
+          visible
+          anchor={menu.anchor}
+          actions={[
+            {
+              key: 'about',
+              label: 'About Pulse',
+              icon: 'info.circle',
+              onPress: () => {
+                closeMenu();
+                onAbout();
+              },
+            },
+            {
+              key: 'endpoints',
+              label: 'Endpoints',
+              icon: 'link',
+              onPress: () => {
+                closeMenu();
+                onEndpoints();
+              },
+            },
+          ]}
+          onClose={closeMenu}
+        />
+      )}
       <ActionMenu
-        visible={appearanceAnchor !== null}
-        anchor={appearanceAnchor}
+        visible={menu?.kind === 'appearance'}
+        anchor={menu?.kind === 'appearance' ? menu.anchor : null}
         actions={[
           {
             key: 'system',
@@ -359,7 +395,7 @@ export function DraftsScreen({
             onPress: () => chooseAppearance('dark'),
           },
         ]}
-        onClose={() => setAppearanceAnchor(null)}
+        onClose={closeMenu}
       />
 
       {/* Dev-only seeding controls live on their own line so they never crowd the AI action. */}
@@ -383,12 +419,7 @@ export function DraftsScreen({
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.list,
-            {
-              paddingBottom:
-                onEndpoints && !selectionMode
-                  ? Spacing.two
-                  : insets.bottom + Spacing.six + Spacing.four,
-            },
+            { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
           ]}
           renderItem={({ item }) => {
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
@@ -479,19 +510,6 @@ export function DraftsScreen({
           ]}>
           <Icon name="plus" size={28} weight="semibold" tintColor={theme.onAccent} />
         </Pressable>
-      )}
-
-      {!selectionMode && onEndpoints && (
-        <PrimaryButton
-          variant="card"
-          label="Endpoints"
-          icon="link"
-          onPress={onEndpoints}
-          style={{
-            marginHorizontal: Spacing.four,
-            marginBottom: insets.bottom + Spacing.four + HOME_FAB_SIZE + Spacing.two,
-          }}
-        />
       )}
 
       {/* Bottom-left float for the paired upload-destination pool (view/delete); clears the +

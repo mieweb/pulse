@@ -1,16 +1,15 @@
 # Endpoint manager on iPhone
 
 The screenshots below are from the standalone app on an iPhone 17 Pro simulator
-running iOS 26.0. The baseline Home screen uses main at 5076d64. Each action in
-the endpoint flow used its native accessibility label. Native role and label
-checks do not establish physical thumb reach or continuous VoiceOver navigation.
+running iOS 26.0. The original provider checks used native accessibility labels.
+Physical thumb reach and continuous VoiceOver navigation still need verification.
 
-| Screen                | Evidence                                                                                                                           |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Home before and after | [Before](before-home.png) and [after](after-home.png). Endpoints is available with an empty library and no upload links.           |
-| Empty manager         | [Empty state](empty.png). Add endpoint and Close are below the content.                                                            |
-| Saved server          | [Details](detail.png). The loopback server is the actual pinned PulseVault at 15514db. Setup explicitly reports Upload link only.  |
-| Large text            | [Dark appearance with maximum Dynamic Type](accessibility-dark.png). The server field, review action and Back are placed together. |
+| Screen                | Evidence                                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Original Home layouts | [Main at 5076d64](before-home.png) and [the first endpoint-manager build](after-home.png). The first build placed Endpoints directly on Home. |
+| Empty manager         | [Empty state](empty.png). Add endpoint and Close are below the content.                                                                       |
+| Saved server          | [Details](detail.png). The loopback server is the actual pinned PulseVault at 15514db. Setup explicitly reports Upload link only.             |
+| Large text            | [Dark appearance with maximum Dynamic Type](accessibility-dark.png). The server field, review action and Back are placed together.            |
 
 The PulseVault run registered a server with a base path, checked its access,
 renamed it, disabled and enabled it, cancelled reconnection, and removed the

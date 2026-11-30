@@ -3,7 +3,7 @@
 For phone handoffs with local or uncommitted changes, set `PULSE_TEST_NOTES_FILE`
 to a JSON file containing this app's version, a `YYYY-MM-DD` date and a nonempty
 `notes` array. Use concrete app paths, actions, expected results and relevant
-limitations so the user can test from **About → Release notes**.
+limitations so the user can test from **About → About Pulse → Release notes**.
 
 For example, prepare the Summary build with:
 

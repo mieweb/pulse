@@ -63,8 +63,9 @@ with the root `node_modules`, so both shells always run the same dependency vers
 
 ## Standalone endpoint management
 
-Home → **Endpoints** opens the device’s provider registry. The screen asks each provider
-to prepare a local consent summary, connect, offer verified resources, and check access.
+On Home, the **About** icon opens a menu with **About Pulse** and **Endpoints**.
+**Endpoints** opens the device’s provider registry. The screen asks each provider to
+prepare a local consent summary, connect, offer verified resources, and check access.
 The common manager persists the selected identity and handles pending remote detachments.
 PulseVault keeps the full server base URL. Its deep links still select the server-issued
 reservation and ticket or check-in through the existing pairing flow. A compatible server
