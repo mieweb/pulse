@@ -81,6 +81,9 @@ export function createSocialBroker({
       operationId TEXT NOT NULL, finished INTEGER NOT NULL, PRIMARY KEY(owner,grantId,resourceId,installation,operationId));
     CREATE TABLE IF NOT EXISTS attachments (grantId TEXT NOT NULL REFERENCES grants(id) ON DELETE CASCADE, resourceId TEXT NOT NULL,
       installation TEXT NOT NULL, PRIMARY KEY(grantId, resourceId, installation));
+    CREATE TABLE IF NOT EXISTS attachment_creators (grantId TEXT NOT NULL, resourceId TEXT NOT NULL, installation TEXT NOT NULL,
+      operationId TEXT NOT NULL, PRIMARY KEY(grantId, resourceId, installation),
+      FOREIGN KEY(grantId, resourceId, installation) REFERENCES attachments(grantId, resourceId, installation) ON DELETE CASCADE);
   `);
   const sql = (query) => db.prepare(query);
   function transaction(write) {
@@ -173,7 +176,13 @@ export function createSocialBroker({
       .update(connection.token)
       .digest('hex');
     const id = randomUUID();
-    sql('INSERT INTO grants VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(fingerprint) DO NOTHING').run(
+    // A repeated consent starts a fresh selection window, even for a long-lived shared grant.
+    const grant = sql(`
+      INSERT INTO grants VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(fingerprint) DO UPDATE SET created=max(grants.created, excluded.created)
+        WHERE grants.owner=excluded.owner AND grants.business=excluded.business AND grants.config=excluded.config
+      RETURNING id, owner
+    `).get(
       id,
       owner,
       connection.businessId,
@@ -182,14 +191,13 @@ export function createSocialBroker({
       protect(connection.token, 'grant:' + id + ':' + owner),
       now(),
     );
-    const grant = sql('SELECT * FROM grants WHERE fingerprint=?').get(fingerprint);
-    if (
-      grant.owner !== owner ||
-      grant.config !== connection.configId ||
-      grant.business !== connection.businessId
-    )
-      throw forbidden();
+    if (!grant) throw forbidden();
     return grant;
+  }
+  function pruneUnattachedGrants(timestamp) {
+    sql(
+      'DELETE FROM grants WHERE created<=? AND NOT EXISTS (SELECT 1 FROM attachments WHERE grantId=grants.id)',
+    ).run(timestamp - ATTEMPT_MS);
   }
   function result(grant, connection) {
     return json({
@@ -211,9 +219,7 @@ export function createSocialBroker({
     sql('DELETE FROM detaches WHERE finished<?').run(timestamp - 2 * SESSION_MS);
     sql('DELETE FROM ended_grants WHERE ended<?').run(timestamp - 90 * 86400000);
     sql('DELETE FROM sessions WHERE expires<=?').run(timestamp);
-    sql(
-      'DELETE FROM grants WHERE created<=? AND NOT EXISTS (SELECT 1 FROM attachments WHERE grantId=grants.id)',
-    ).run(timestamp - ATTEMPT_MS);
+    pruneUnattachedGrants(timestamp);
     if (
       request.method === 'GET' &&
       ['/session/browser', '/instagram/browser', '/instagram/callback'].includes(path)
@@ -290,15 +296,21 @@ export function createSocialBroker({
       await current(request);
       return result(register(session.owner, connection), connection);
     }
+    // A new client calls select so an older worker that cannot cancel by creator will reject it.
+    const selecting = path === '/instagram/select' || path === '/instagram/attach';
     if (
-      !['/instagram/attach', '/instagram/check', '/instagram/detach', '/instagram/revoke'].includes(
-        path,
-      )
+      !selecting &&
+      ![
+        '/instagram/check',
+        '/instagram/detach',
+        '/instagram/cancel-attach',
+        '/instagram/revoke',
+      ].includes(path)
     )
       return json({ error: 'invalid' }, 404);
     const id = textId(body.grantId);
     const grant = sql('SELECT * FROM grants WHERE id=? AND owner=?').get(id, session.owner);
-    if (path === '/instagram/detach') {
+    if (path === '/instagram/detach' || path === '/instagram/cancel-attach') {
       const resource = textId(body.resourceId);
       const operationId = textId(body.operationId);
       if (grant)
@@ -312,14 +324,19 @@ export function createSocialBroker({
             now(),
           );
           if (!receipted.changes) return;
-          sql('DELETE FROM attachments WHERE grantId=? AND resourceId=? AND installation=?').run(
-            id,
-            resource,
-            session.installation,
-          );
-          sql(
-            'DELETE FROM grants WHERE id=? AND NOT EXISTS (SELECT 1 FROM attachments WHERE grantId=?)',
-          ).run(id, id);
+          const binding = [id, resource, session.installation];
+          // A reconnect may have verified an existing binding, including one from an older
+          // broker database. Only undo this operation's insert when compensating a failed save.
+          if (
+            path === '/instagram/detach' ||
+            sql(
+              'SELECT 1 FROM attachment_creators WHERE grantId=? AND resourceId=? AND installation=? AND operationId=?',
+            ).get(...binding, operationId)
+          )
+            sql('DELETE FROM attachments WHERE grantId=? AND resourceId=? AND installation=?').run(
+              ...binding,
+            );
+          pruneUnattachedGrants(now());
         });
       return json({});
     }
@@ -340,7 +357,7 @@ export function createSocialBroker({
       return json({});
     }
     const resource = textId(body.resourceId);
-    const operationId = path === '/instagram/attach' ? textId(body.operationId) : null;
+    const operationId = selecting ? textId(body.operationId) : null;
     const cancelledAttach = () =>
       sql(
         'SELECT 1 FROM detaches WHERE owner=? AND grantId=? AND resourceId=? AND installation=? AND operationId=?',
@@ -362,11 +379,10 @@ export function createSocialBroker({
         if (cancelledAttach()) throw new BrokerError('cancelled', 409);
         if (!sql('SELECT 1 FROM grants WHERE id=? AND owner=?').get(id, session.owner))
           throw forbidden();
-        sql('INSERT OR IGNORE INTO attachments VALUES (?,?,?)').run(
-          id,
-          resource,
-          session.installation,
-        );
+        const binding = [id, resource, session.installation];
+        if (sql('INSERT OR IGNORE INTO attachments VALUES (?,?,?)').run(...binding).changes) {
+          sql('INSERT INTO attachment_creators VALUES (?,?,?,?)').run(...binding, operationId);
+        }
       });
     } else if (
       !sql('SELECT 1 FROM attachments WHERE grantId=? AND resourceId=? AND installation=?').get(

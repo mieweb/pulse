@@ -447,6 +447,11 @@ The tables in `LOCAL_TABLES` in `src/db/project.ts` belong to this phone.
 - The export coverage check still covers their columns, so a new column needs a scope like any
   other.
 
+Automatic recovery from an older snapshot can bring back a local Instagram endpoint after its
+server attachment was removed. Reconnect verifies the selected account and repairs that attachment.
+If saving is interrupted, the pending operation lets the broker undo only the attachment created
+by that attempt. [Broker contract](../services/social-broker/README.md)
+
 ## Upload outbox (PulseKit)
 
 An embedded draft's upload state is its `upload_jobs` row and nothing else (the Pulse app keeps

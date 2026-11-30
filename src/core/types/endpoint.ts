@@ -40,5 +40,7 @@ export interface EndpointGrant {
 
 export interface PendingDetach extends EndpointIdentity {
   id: string;
+  /** Prior versions journalled 'attach' before creating a new resource binding. */
+  kind: 'select' | 'attach' | 'detach';
   remoteGrantId: string;
 }

@@ -144,7 +144,7 @@ export function saveEndpoint(
     if (connection.remoteGrantId) {
       const pending = pendingBinding(tx, key, connection.remoteGrantId);
       if (pendingAttachmentId) {
-        if (pending?.id !== pendingAttachmentId || pending.kind !== 'attach') {
+        if (pending?.id !== pendingAttachmentId || pending.kind !== 'select') {
           throw new Error('The connection attempt expired. Connect the account again.');
         }
         tx.delete(pendingEndpointDetaches)
@@ -224,28 +224,18 @@ function pendingBinding(tx: Transaction, key: EndpointIdentity, remoteGrantId: s
     .get();
 }
 
-/** Before contacting the broker, record how to undo a possibly successful attach after a crash.
- * Re-checks of a resource already attached under this grant need no compensation. */
-export function beginEndpointAttachment(
-  key: EndpointIdentity,
-  remoteGrantId: string,
-): string | null {
+/** Journal every selection before attaching. A restored local row can outlive its remote binding.
+ * If saving is interrupted, the broker can undo only the binding created by this operation. */
+export function beginEndpointAttachment(key: EndpointIdentity, remoteGrantId: string): string {
   if (!key.providerId || !key.ownerId || !key.resourceId || !key.authority || !remoteGrantId) {
     throw new Error('Missing account or authorization identity.');
   }
   return db.transaction((tx) => {
     if (pendingBinding(tx, key, remoteGrantId))
       throw new Error('Finish removing this account before reconnecting it.');
-    const current = tx
-      .select({ grant: endpointGrants.remoteGrantId })
-      .from(endpoints)
-      .innerJoin(endpointGrants, eq(endpoints.grantId, endpointGrants.id))
-      .where(sameResource(endpoints, key))
-      .get();
-    if (current?.grant === remoteGrantId) return null;
     const id = Crypto.randomUUID();
     tx.insert(pendingEndpointDetaches)
-      .values({ ...identityOf(key), id, remoteGrantId, kind: 'attach' })
+      .values({ ...identityOf(key), id, remoteGrantId, kind: 'select' })
       .run();
     return id;
   });

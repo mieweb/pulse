@@ -4,6 +4,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createSocialBroker } from './broker.mjs';
 
@@ -62,8 +63,8 @@ test('existing host sign-in → PKCE → assigned resources → independent deta
   let broker = createSocialBroker(config);
   t.after(() => broker.close());
   const get = (path) => broker.handle(new Request(baseUrl + path));
-  const post = (path, body, token) =>
-    broker.handle(
+  const post = (path, body, token, handler = broker) =>
+    handler.handle(
       new Request(baseUrl + path, {
         method: 'POST',
         headers: {
@@ -91,11 +92,71 @@ test('existing host sign-in → PKCE → assigned resources → independent deta
     return session.token;
   }
   const token = await login();
-  async function start() {
+  async function start(session = token) {
     const p = newProof();
-    const { ticket } = await (await post('/instagram/start', p, token)).json();
+    const { ticket } = await (await post('/instagram/start', p, session)).json();
     return { ...p, ticket };
   }
+  await t.test(
+    'cleanup keeps fresh account choices usable until their selection window ends',
+    async () => {
+      async function offer(session, expectedStatus = 200) {
+        const attempt = await start(session);
+        const provider = location(await get('/instagram/browser?ticket=' + attempt.ticket));
+        const query = new URLSearchParams({
+          state: provider.searchParams.get('state'),
+          code: 'fixture-meta-code',
+        });
+        const callback = location(await get('/instagram/callback?' + query));
+        const response = await post(
+          '/instagram/complete',
+          {
+            result: callback.searchParams.get('result'),
+            verifier: attempt.verifier,
+          },
+          session,
+        );
+        assert.equal(response.status, expectedStatus);
+        return (await response.json()).grantId;
+      }
+      const cleanupWorker = createSocialBroker(config);
+      try {
+        const grantId = await offer(token);
+        const resource = { grantId, resourceId: '123' };
+        const cleanup = (path, operationId, session = token) =>
+          post(path, { ...resource, operationId }, session, cleanupWorker);
+        const select = (operationId, session) =>
+          post('/instagram/select', { ...resource, operationId }, session);
+
+        // An attach timed out without a remote binding. Its cleanup runs after repeated consent.
+        assert.equal(await offer(token), grantId);
+        assert.equal((await cleanup('/instagram/cancel-attach', 'interrupted-attach')).status, 200);
+        assert.equal((await select('retry', token)).status, 200);
+
+        // Old grant, fresh offer: another installation chooses while the last attachment is removed.
+        now += 300001;
+        const otherDevice = await login('device-picking');
+        assert.equal(await offer(otherDevice), grantId);
+        assert.equal((await cleanup('/instagram/detach', 'remove-last')).status, 200);
+        assert.equal((await post('/instagram/check', resource, token)).status, 403);
+        now += 299999;
+        assert.equal((await select('save-before-expiry', otherDevice)).status, 200);
+        assert.equal((await cleanup('/instagram/detach', 'remove-saved', otherDevice)).status, 200);
+        // The same token under a different configuration cannot renew this grant.
+        const originalConfig = connection.configId;
+        connection.configId = 'different-config';
+        try {
+          await offer(otherDevice, 403);
+        } finally {
+          connection.configId = originalConfig;
+        }
+        now += 1;
+        assert.equal((await select('after-expiry', otherDevice)).status, 403);
+      } finally {
+        cleanupWorker.close();
+      }
+    },
+  );
   const attempt = await start();
   owner = 'other-owner';
   assert.equal((await get('/instagram/browser?ticket=' + attempt.ticket)).status, 401);
@@ -138,6 +199,25 @@ test('existing host sign-in → PKCE → assigned resources → independent deta
   assert.equal((await post('/instagram/check', first, token)).status, 403);
   assert.equal((await post('/instagram/attach', first, token)).status, 200);
   assert.equal((await post('/instagram/attach', second, token)).status, 200);
+  await t.test('cancelling a duplicate selection preserves the existing binding', async () => {
+    const duplicate = { ...first, operationId: 'repeat-selection' };
+    assert.equal((await post('/instagram/select', duplicate, token)).status, 200);
+    assert.equal((await post('/instagram/cancel-attach', duplicate, token)).status, 200);
+    assert.equal((await post('/instagram/select', duplicate, token)).status, 409);
+    assert.equal((await post('/instagram/check', first, token)).status, 200);
+  });
+  await t.test('upgrading preserves bindings that predate operation tracking', async () => {
+    broker.close();
+    // Reopen the on-disk fixture with the original attachments schema and existing rows.
+    const previous = new DatabaseSync(config.filename);
+    previous.exec('DROP TABLE attachment_creators');
+    previous.close();
+    broker = createSocialBroker(config);
+    const reconnect = { ...first, operationId: 'reconnect-after-upgrade' };
+    assert.equal((await post('/instagram/select', reconnect, token)).status, 200);
+    assert.equal((await post('/instagram/cancel-attach', reconnect, token)).status, 200);
+    assert.equal((await post('/instagram/check', first, token)).status, 200);
+  });
   const secondDevice = await login('device-two');
   assert.equal((await post('/instagram/check', first, secondDevice)).status, 403);
   assert.equal((await post('/instagram/attach', first, secondDevice)).status, 200);
@@ -169,7 +249,7 @@ test('existing host sign-in → PKCE → assigned resources → independent deta
   t.after(() => worker.close());
   const interrupted = { ...first, operationId: 'interrupted-select' };
   const outstanding = worker.handle(
-    new Request(baseUrl + '/instagram/attach', {
+    new Request(baseUrl + '/instagram/select', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + token,
@@ -179,17 +259,21 @@ test('existing host sign-in → PKCE → assigned resources → independent deta
     }),
   );
   await inspected.promise;
-  assert.equal((await post('/instagram/detach', interrupted, token)).status, 200);
+  assert.equal((await post('/instagram/cancel-attach', interrupted, token)).status, 200);
   resume.resolve();
   assert.equal((await outstanding).status, 409);
-  assert.equal((await post('/instagram/attach', interrupted, token)).status, 409);
+  assert.equal((await post('/instagram/select', interrupted, token)).status, 409);
   assert.equal((await post('/instagram/check', first, token)).status, 403);
-  assert.equal(
-    (await post('/instagram/attach', { ...first, operationId: 'new-selection' }, token)).status,
-    200,
-  );
-  assert.equal((await post('/instagram/detach', interrupted, token)).status, 200);
+  const repair = { ...first, operationId: 'new-selection' };
+  assert.equal((await post('/instagram/select', repair, token)).status, 200);
+  assert.equal((await post('/instagram/cancel-attach', interrupted, token)).status, 200);
   assert.equal((await post('/instagram/check', first, token)).status, 200);
+  await t.test('cancelling a repair removes only the attachment it created', async () => {
+    assert.equal((await post('/instagram/cancel-attach', repair, token)).status, 200);
+    assert.equal((await post('/instagram/check', first, token)).status, 403);
+    assert.equal((await post('/instagram/check', second, token)).status, 200);
+    assert.equal((await post('/instagram/check', first, secondDevice)).status, 200);
+  });
 
   assert.equal(
     (await (await post('/instagram/revoke', grant, token)).json()).error,

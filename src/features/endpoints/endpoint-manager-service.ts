@@ -165,15 +165,10 @@ export function createEndpointManager(
                 const binding = choices.attachment?.(id);
                 const marker = binding
                   ? db.beginEndpointAttachment(binding, binding.remoteGrantId)
-                  : null;
-                const verified = await choices.select(id, saveSignal, marker ?? undefined);
+                  : undefined;
+                const verified = await choices.select(id, saveSignal, marker);
                 ensureActive(saveSignal);
-                return db.saveEndpoint(
-                  verified,
-                  previous?.id,
-                  previous?.grantId,
-                  marker ?? undefined,
-                );
+                return db.saveEndpoint(verified, previous?.id, previous?.grantId, marker);
               });
             },
           };

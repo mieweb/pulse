@@ -1,5 +1,4 @@
-import { randomBytes, createHash } from 'node:crypto';
-import { createSocialBroker } from '../../../../services/social-broker/broker.mjs';
+import { instagramBrokerFixture } from '@/test-support/instagram-broker';
 import { expect, it, jest } from '@jest/globals';
 
 import {
@@ -39,7 +38,7 @@ function setup(failToSave = false) {
         return Response.json({ ticket: 'browser-ticket' });
       case '/instagram/complete':
       case '/instagram/check':
-      case '/instagram/attach':
+      case '/instagram/select':
         return Response.json(sample);
       case '/session/check':
         return Response.json({ ownerId: 'owner' });
@@ -87,7 +86,22 @@ it('signs in through the configured browser origin, selects the verified Instagr
     sample,
   );
   expect(await client.check('owner', 'grant', '3201', signal)).toEqual(sample);
-  await client.detach('owner', 'grant', '3201', signal, 'fixture-operation');
+  const pending = {
+    ownerId: 'owner',
+    remoteGrantId: 'grant',
+    resourceId: '3201',
+    id: 'fixture-operation',
+  };
+  for (const kind of ['select', 'detach', 'attach'] as const) {
+    await client.detach({ ...pending, kind }, signal);
+    const [url, init] = request.mock.calls.at(-1)!;
+    expect(url).toBe(base + (kind === 'select' ? '/instagram/cancel-attach' : '/instagram/detach'));
+    expect(JSON.parse(init.body as string)).toEqual({
+      grantId: 'grant',
+      resourceId: '3201',
+      operationId: pending.id,
+    });
+  }
   await client.revoke('owner', 'grant', signal);
   for (const [url, init] of request.mock.calls.filter(
     ([url]) => !url.endsWith('/session/redeem'),
@@ -181,79 +195,23 @@ it('restores a host session without Instagram consent and signs out offline', as
 });
 
 it('runs the mobile client against the actual host-mounted broker, including a denied second authorization', async () => {
-  const resources = [{ id: '7001', displayName: '@team' }];
-  const grant = {
-    token: 'fixture-provider-only',
-    configId: '123',
-    businessId: '456',
-    resources,
-    permissions: ['instagram_basic', 'instagram_manage_messages'],
-  };
-  const broker = createSocialBroker({
-    filename: ':memory:',
-    key: randomBytes(32),
-    baseUrl: base,
-    browserSession: () => ({
-      ownerId: 'fixture-owner',
-      sessionId: 'host-session',
-      expiresAt: Date.now() + 3600000,
-    }),
-    sessionActive: async (owner: string, session: string) =>
-      owner === 'fixture-owner' && session === 'host-session',
-    meta: {
-      exchange: async () => grant,
-      inspect: async () => grant,
-      accessEnded: async () => false,
-      loginUrl: (state: string) => 'https://www.facebook.com/dialog/oauth?state=' + state,
-    },
-  });
-  const nonce = () => randomBytes(32).toString('base64url');
+  const { client, close, denyConsent } = instagramBrokerFixture();
   const signal = new AbortController().signal;
-  let session: BrokerSession | null = null;
-  let deny = false;
-  const client = createInstagramClient({
-    baseUrl: base,
-    getSession: async () => session,
-    setSession: async (value) => {
-      session = value;
-    },
-    clearSession: async () => {
-      session = null;
-    },
-    installationId: () => 'fixture-install',
-    proof: async () => {
-      const verifier = nonce();
-      return {
-        verifier,
-        state: nonce(),
-        challenge: createHash('sha256').update(verifier).digest('base64url'),
-      };
-    },
-    request: (url, init) => broker.handle(new Request(url, init)),
-    browse: async (url) => {
-      let res = await broker.handle(new Request(url));
-      const next = new URL(res.headers.get('location')!);
-      if (next.origin === 'https://www.facebook.com') {
-        const q = new URLSearchParams({
-          state: next.searchParams.get('state')!,
-          ...(deny ? { error: 'access_denied' } : { code: 'fixture-code' }),
-        });
-        res = await broker.handle(new Request(base + '/instagram/callback?' + q));
-      }
-      return res.headers.get('location')!;
-    },
-  });
+  const resources = [{ id: '7001', displayName: '@team' }];
   try {
     const { grantId, ownerId } = await client.connect(signal);
     expect(await client.owner()).toBe(ownerId);
     expect(
       (await client.attach(ownerId, grantId, '7001', signal, 'fixture-operation')).resources,
     ).toEqual(resources);
-    deny = true;
+    denyConsent();
     await expect(client.connect(signal, ownerId)).rejects.toMatchObject({ kind: 'cancelled' });
     expect((await client.check(ownerId, grantId, '7001', signal)).resources).toEqual(resources);
-    await client.detach(ownerId, grantId, '7001', signal, 'fixture-operation');
+    await client.detach(
+      { ownerId, remoteGrantId: grantId, resourceId: '7001', id: 'fixture-remove', kind: 'detach' },
+      signal,
+    );
   } finally {
-    broker.close();
+    close();
   }
 });

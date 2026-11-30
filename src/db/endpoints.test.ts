@@ -234,7 +234,9 @@ it('an attach intent survives an interrupted save, and only the matching attempt
     'attempt expired',
   );
   const saved = saveEndpoint(account, undefined, undefined, a);
-  expect(beginEndpointAttachment(account, account.remoteGrantId!)).toBeNull();
+  const retry = beginEndpointAttachment(account, account.remoteGrantId!);
+  expect(retry).not.toBe(a);
+  expect(saveEndpoint(account, saved.id, saved.grantId, retry)).toEqual(saved);
   expect(listPendingDetaches().map((row) => row.id)).toEqual([b]);
   removeEndpoint(saved.id);
   const removal = listPendingDetaches().find((row) => row.id !== b)!;

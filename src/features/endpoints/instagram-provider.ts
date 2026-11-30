@@ -85,10 +85,10 @@ export function instagramProvider(client: InstagramClient | null): EndpointProvi
             },
             async select(id, saveSignal, attachId) {
               ensureActive(saveSignal);
+              if (!attachId)
+                throw new EndpointManagerError('The connection attempt expired. Try again.');
               const verified = await withInstagram(() =>
-                attachId
-                  ? client.attach(grant.ownerId, grant.grantId, id, saveSignal, attachId)
-                  : client.check(grant.ownerId, grant.grantId, id, saveSignal),
+                client.attach(grant.ownerId, grant.grantId, id, saveSignal, attachId),
               );
               return connection(verified, id);
             },
@@ -106,16 +106,7 @@ export function instagramProvider(client: InstagramClient | null): EndpointProvi
         record.resourceId,
       );
     },
-    detach: (pending, signal) =>
-      withInstagram(() =>
-        client.detach(
-          pending.ownerId,
-          pending.remoteGrantId,
-          pending.resourceId,
-          signal,
-          pending.id,
-        ),
-      ),
+    detach: (pending, signal) => withInstagram(() => client.detach(pending, signal)),
     revoke: (grant, signal) =>
       withInstagram(() => client.revoke(grant.ownerId, grant.remoteGrantId, signal)),
   };

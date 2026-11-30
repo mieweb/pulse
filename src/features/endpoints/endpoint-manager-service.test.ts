@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 
 import { expoDb } from '@/db/client';
-import { importPairedServers, listEndpoints, listPendingDetaches } from '@/db/endpoints';
+import {
+  getEndpointGrant,
+  importPairedServers,
+  listEndpoints,
+  listPendingDetaches,
+} from '@/db/endpoints';
+import { instagramBrokerFixture } from '@/test-support/instagram-broker';
+import type { ManagedEndpoint } from './manager-contract';
 import { createEndpointManager } from './endpoint-manager-service';
 import { instagramProvider } from './instagram-provider';
 import { InstagramError, type InstagramClient, type InstagramConnection } from './social/instagram';
@@ -72,6 +79,15 @@ function setup() {
     return choices.save(id, fresh());
   }
   return { manager, client, add };
+}
+function setupWithBroker() {
+  const { client, close } = instagramBrokerFixture();
+  const manager = createEndpointManager([instagramProvider(client)]);
+  async function select(id: string, previous?: ManagedEndpoint, signal = fresh()) {
+    const choices = await manager.prepare('instagram', '', previous).connect(signal);
+    return choices.save(id, signal);
+  }
+  return { client, close, manager, select };
 }
 beforeEach(() => {
   expoDb.execSync(
@@ -159,15 +175,99 @@ it('retains the last verified identity and check time if a service is offline', 
   });
 });
 it('keeps an interrupted attach retryable without creating a connected endpoint', async () => {
-  const { manager, client, add } = setup();
-  client.attach.mockRejectedValueOnce(new InstagramError('unavailable'));
-  await expect(add('a')).rejects.toThrow(/unavailable/);
-  expect(listEndpoints()).toEqual([]);
-  expect(listPendingDetaches()).toHaveLength(1);
-  const row = await add('a');
-  expect(client.detach).toHaveBeenCalledTimes(1);
+  const { client, close, manager, select } = setupWithBroker();
+  try {
+    const attach = client.attach;
+    jest.spyOn(client, 'attach').mockImplementationOnce(async (...args) => {
+      await attach(...args);
+      throw new InstagramError('unavailable'); // The broker committed but the phone lost the reply.
+    });
+    await expect(select('7001')).rejects.toThrow(/unavailable/);
+    expect(listEndpoints()).toEqual([]);
+    expect(listPendingDetaches()).toHaveLength(1);
+    const saved = await select('7001');
+    expect(listPendingDetaches()).toEqual([]);
+    await expect(manager.check(saved, fresh())).resolves.toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+it('re-adds an endpoint removed offline on the first selection after reconnecting', async () => {
+  const { client, close, manager, select } = setupWithBroker();
+  try {
+    const original = await select('7001');
+    jest.spyOn(client, 'detach').mockRejectedValueOnce(new InstagramError('unavailable'));
+    await manager.remove(original, fresh());
+    expect(listPendingDetaches()).toMatchObject([{ kind: 'detach', resourceId: '7001' }]);
+    const saved = await select('7001');
+    expect(listPendingDetaches()).toEqual([]);
+    await expect(manager.check(saved, fresh())).resolves.toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+it('reconciles an attachment journalled by an older app before retrying the selection', async () => {
+  const { client, add } = setup();
+  // Earlier app versions stored 'attach' when the broker did not track binding creators.
+  expoDb.runSync(
+    `INSERT INTO pending_endpoint_detaches
+       (id,kind,provider_id,service_url,authority,owner_id,resource_id,remote_grant_id)
+     VALUES ('original-operation','attach','instagram','',?,'owner','a','grant')`,
+    client.baseUrl,
+  );
+  await add('a');
+  expect(client.detach).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'original-operation', kind: 'attach', resourceId: 'a' }),
+    expect.anything(),
+  );
   expect(listPendingDetaches()).toEqual([]);
-  expect(await manager.list()).toEqual([row]);
+});
+
+it('repairs a restored endpoint with a missing broker attachment while preserving the shared account', async () => {
+  const { client, close, manager, select } = setupWithBroker();
+  try {
+    const a = await select('7001');
+    const b = await select('7002');
+    await manager.rename(a, 'Studio', fresh());
+    await manager.setEnabled(a, false, fresh());
+    // An older local snapshot still has A after the broker detached A. B keeps their grant alive.
+    const grant = getEndpointGrant(a.grantId!)!;
+    await client.detach(
+      { ...grant, resourceId: '7001', kind: 'detach', id: 'prior-removal' },
+      fresh(),
+    );
+    await expect(manager.check(a, fresh())).rejects.toThrow(/Reconnect/);
+    const repaired = await select('7001', a);
+    expect(repaired).toMatchObject({
+      id: a.id,
+      grantId: b.grantId,
+      nickname: 'Studio',
+      enabled: false,
+      status: 'connected',
+    });
+    await expect(manager.check(repaired, fresh())).resolves.toBeUndefined();
+    await expect(manager.check(b, fresh())).resolves.toBeUndefined();
+
+    // Cancel another reconnect after its idempotent attach has already reached the broker.
+    const cancel = new AbortController();
+    const attach = client.attach;
+    jest.spyOn(client, 'attach').mockImplementationOnce(async (...args) => {
+      const result = await attach(...args);
+      cancel.abort();
+      return result;
+    });
+    await expect(select('7001', repaired, cancel.signal)).rejects.toThrow(/cancelled/);
+    expect(listPendingDetaches()).toMatchObject([{ kind: 'select', resourceId: '7001' }]);
+    await manager.list(); // queues recovery before the next serialized write
+    await select('7002', b);
+    expect(listPendingDetaches()).toEqual([]);
+    await expect(manager.check(repaired, fresh())).resolves.toBeUndefined();
+    await expect(manager.check(b, fresh())).resolves.toBeUndefined();
+  } finally {
+    close();
+  }
 });
 
 it('lets the owner of the device forget an unavailable provider without exposing stored identities', async () => {

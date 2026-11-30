@@ -9,7 +9,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
-import type { EndpointStatus } from '@/core/types/endpoint';
+import type { EndpointStatus, PendingDetach } from '@/core/types/endpoint';
 
 const now = sql`(unixepoch('subsec') * 1000)`;
 
@@ -411,11 +411,8 @@ export const endpoints = sqliteTable(
  * acknowledges it. A later removal of the same resource gets a fresh request ID. */
 export const pendingEndpointDetaches = sqliteTable('pending_endpoint_detaches', {
   id: text('id').primaryKey(),
-  // A pending attachment records how to detach its resource if Pulse stops before saving it.
-  // Only the successful attachment can consume its own intent without contacting the broker.
-  kind: text('kind', { enum: ['attach', 'detach'] })
-    .notNull()
-    .default('detach'),
+  // A selection journals its operation ID before the broker can create a binding.
+  kind: text('kind').$type<PendingDetach['kind']>().notNull().default('detach'),
   ...endpointIdentity(),
   remoteGrantId: text('remote_grant_id').notNull(),
 });

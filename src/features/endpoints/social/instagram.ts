@@ -1,3 +1,4 @@
+import type { PendingDetach } from '@/core/types/endpoint';
 import { cleanDisplayText } from '@/utils/display-text';
 
 export const INSTAGRAM_CALLBACK = 'pulsecam://auth/instagram';
@@ -286,17 +287,22 @@ export function createInstagramClient(p: Ports) {
       return readConnection(data, session.ownerId);
     },
     attach: (owner: string, grant: string, id: string, signal: AbortSignal, operationId: string) =>
-      resource('attach', owner, grant, id, signal, field(operationId)),
+      resource('select', owner, grant, id, signal, field(operationId)),
     check: (owner: string, grant: string, id: string, signal: AbortSignal) =>
       resource('check', owner, grant, id, signal),
     async detach(
-      owner: string,
-      grant: string,
-      id: string,
+      pending: Pick<PendingDetach, 'ownerId' | 'remoteGrantId' | 'resourceId' | 'id' | 'kind'>,
       signal: AbortSignal,
-      operationId: string,
     ) {
-      await withGrant('detach', owner, grant, id, signal, field(operationId));
+      const action = pending.kind === 'select' ? 'cancel-attach' : 'detach';
+      await withGrant(
+        action,
+        pending.ownerId,
+        pending.remoteGrantId,
+        pending.resourceId,
+        signal,
+        field(pending.id),
+      );
     },
     async revoke(owner: string, grant: string, signal: AbortSignal) {
       await withGrant('revoke', owner, grant, undefined, signal);
