@@ -715,6 +715,8 @@ export function TranscriptEditorSheet({
               </View>
             )}
             <View style={styles.row}>
+              {/* Balances Listen on the other side, so the label is centred. */}
+              <View style={styles.spacer} />
               <CommandButton
                 icon="chevron.left"
                 label="Previous transcript item"
@@ -830,7 +832,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   footer: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingTop: 8,
     gap: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -847,6 +849,8 @@ const styles = StyleSheet.create({
   },
   summary: { textAlign: 'center' },
   cursor: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  // A command button's width (editor-controls).
+  spacer: { width: 44 },
   candidate: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 8 },
   candidateChoice: {
     flex: 1,
