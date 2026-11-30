@@ -64,8 +64,7 @@ describe('link messages', () => {
   it('names the host that couldn’t confirm an approved return, and both ways on', () => {
     expect(returnUnconfirmedToast(HOST)).toEqual({
       title: 'Couldn’t allow return',
-      message:
-        'vault.example.org didn’t confirm this link. Open it again to retry, or connect without return.',
+      message: 'vault.example.org didn’t confirm this link. Try again, or connect without return.',
     });
   });
 });

@@ -68,7 +68,7 @@ export function linkRefusedToast(from: { label?: string | null; host: string }):
 export function returnUnconfirmedToast(host: string): ToastText {
   return {
     title: 'Couldn’t allow return',
-    message: `${host} didn’t confirm this link. Open it again to retry, or connect without return.`,
+    message: `${host} didn’t confirm this link. Try again, or connect without return.`,
   };
 }
 

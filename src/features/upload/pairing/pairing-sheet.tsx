@@ -107,27 +107,25 @@ export function PairingSheet() {
       {/* The route opened this way already (`pairingSheetOptions`); this follows a request that
           replaces the one the open sheet shows. */}
       <Stack.Screen options={{ sheetAllowedDetents: fullHeight ? [1] : 'fitToContents' }} />
-      {/* A native return's sheet is the app's header, scrolling body and pinned actions. The
-          title stays above the body, which also keeps the body's scroll view off the sheet's
-          first-subview chain: on iOS react-native-screens stretches a scroll view it finds there
-          to the whole sheet, which would run the body under the pinned buttons. */}
-      {nativeReturn && (
-        <View collapsable={false} style={styles.header}>
-          {title}
-        </View>
-      )}
+      {/* Every request's sheet is the app's header and body (and, for a native return, pinned
+          actions). The title stays above the body in both, which keeps the body's scroll view off
+          the sheet's first-subview chain: on iOS react-native-screens stretches a scroll view it
+          finds there to the whole sheet when it opens, and doesn't look again when a native-return
+          request replaces a plain one, which would run the body under the pinned buttons. */}
+      <View collapsable={false} style={styles.header}>
+        {title}
+      </View>
       {/* Sized to its content; at large text sizes or on a short screen it opens full height and
           scrolls instead, so Connect is never cut off (`tallSheetFits`). */}
       <SheetBody
         scrolls={fullHeight}
         style={[
           styles.container,
+          { paddingTop: 0 },
           nativeReturn
-            ? { paddingTop: 0, paddingBottom: Spacing.four }
+            ? { paddingBottom: Spacing.four }
             : { paddingBottom: insets.bottom + Spacing.four },
         ]}>
-        {!nativeReturn && title}
-
         {/* What pairs: the server, or (paste) the link, whose server Pulse can't see until the tap. */}
         <View style={[styles.server, { backgroundColor: theme.backgroundElement }]}>
           <Icon
