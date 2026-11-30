@@ -290,8 +290,9 @@ export function timeAtSource(
  * the engine's boundary sits up to one source frame (plus that ms) away from the exact playhead,
  * so converting the unchanged playhead back to source time lands up to a frame inside a half.
  * A cut closer than a frame to an edge would also round onto that edge, and the engine pads such
- * a fragment to a whole frame, lengthening the timeline. `frameMs` is 0 where the frame rate is
- * unknown (storage), which keeps only the 1 ms guard against empty halves.
+ * a fragment to a whole frame, lengthening the timeline. `frameMs` is 0 where no frame rule
+ * applies (storage), which keeps only the 1 ms guard against empty halves, and NaN in the editor
+ * until the clip's frame rate is known, which refuses every cut.
  * Shared by UI worklets, captured anchors and storage; persisted durations round to whole ms.
  */
 export function isSplitInterior(
@@ -303,6 +304,7 @@ export function isSplitInterior(
 ): boolean {
   'worklet';
   if (!Number.isFinite(sourceMs) || !Number.isFinite(speed) || !(speed > 0)) return false;
+  if (!(frameMs >= 0)) return false;
   const minMs = SPLIT_BOUNDARY_TOLERANCE_MS + (frameMs > 0 ? frameMs / speed : 0);
   return (sourceMs - startMs) / speed > minMs && (endMs - sourceMs) / speed > minMs;
 }

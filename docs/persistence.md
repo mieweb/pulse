@@ -115,9 +115,11 @@ both clip edges, after applying speed. Positions within that tolerance use the e
 direct storage splits reject them. This prevents floating-point reconstruction of a fractional
 boundary from producing a fragment whose stored duration rounds to zero.
 
-The editor widens that tolerance by one source frame of the clip (its probed rate, 30 fps until
-known), also after speed, for Split's enabled state and for both Split's and the exact +'s
-anchors. Both native engines cut a trimmed window on whole source frames and report clip starts
+The editor widens that tolerance by one source frame of the clip (its probed rate), also after
+speed, for Split's enabled state and for both Split's and the exact +'s anchors. Until a clip's
+probe answers, the editor cuts nothing in it, as trimming waits for the probe: Split is off there
+and an exact + goes to the nearer clip edge. A guessed grid would cut a lower-rate clip off its
+frames (30 fps in a 10 fps clip), and Android pads such a half to a whole frame. Both native engines cut a trimmed window on whole source frames and report clip starts
 in whole milliseconds, and the editor positions its playhead against those reports. Right after
 a cut, the preview's boundary can sit up to a frame from the exact playhead that made it, so the
 unchanged playhead maps back to up to a frame inside a half. Without the frame, a repeat Split

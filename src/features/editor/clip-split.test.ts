@@ -1,9 +1,16 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
+import { anchorForExactPlayhead } from '@/core/clip-anchor';
 import { engineLayout } from '@/test-support/engine-layout';
 import { sourceAtTime, timeAtSource } from '@/utils/segment-window';
 
-import { canSplitAtPlayhead, canSplitClip, clipSplitAnchor, playheadAtSource } from './clip-split';
+import {
+  canSplitAtPlayhead,
+  canSplitClip,
+  clipSplitAnchor,
+  playheadAtSource,
+  sourceFrameMs,
+} from './clip-split';
 import { clipIndexAt, timelineLayout } from './timeline-geometry';
 
 describe('standalone clip splitting at the playhead', () => {
@@ -327,4 +334,32 @@ describe('Split, Undo, Redo with the playhead kept on its source moment (Clips v
       }
     },
   );
+});
+
+describe('Split and the exact + before the frame rate is known', () => {
+  // A 10 fps import (Android keeps lower rates), probed later. A guessed 30 fps grid would cut at
+  // 33.333 ms, and Android's one-frame minimum would pad that half to 100 ms over the right half.
+  const clip = { id: 'ten', sourceKey: 'ten', edit: { startMs: 0, endMs: 2000, speed: 1 } };
+  const layout = { starts: [0], totalMs: 2000 };
+
+  it('cuts nothing while the rate is unknown, and on its own grid once probed', () => {
+    const unknown = [sourceFrameMs(null)];
+    for (const at of [35, 950]) {
+      expect(canSplitAtPlayhead([clip.edit], layout.starts, layout.totalMs, at, unknown)).toBe(
+        false,
+      );
+    }
+    const freshId = jest.fn(() => 'r');
+    expect(clipSplitAnchor([clip], layout, 950, freshId, unknown)).toBeNull();
+    // The exact + goes to the nearer clip edge rather than cutting on a guessed grid.
+    expect(
+      anchorForExactPlayhead([clip], layout.starts, layout.totalMs, 35, freshId, unknown),
+    ).toEqual({ before: 'ten' });
+    expect(freshId).not.toHaveBeenCalled();
+
+    const ten = [sourceFrameMs(10)];
+    expect(ten).toEqual([100]);
+    expect(canSplitAtPlayhead([clip.edit], layout.starts, layout.totalMs, 35, ten)).toBe(false);
+    expect(clipSplitAnchor([clip], layout, 960, freshId, ten)?.split?.sourceMs).toBe(1000);
+  });
 });

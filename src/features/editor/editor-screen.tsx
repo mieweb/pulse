@@ -86,7 +86,7 @@ import { useEditorHistory } from '@/features/editor/use-editor-history';
 import { useEditorBack } from '@/features/editor/use-editor-back';
 import { keepEmptyEditorOpen, shouldLeaveEmptyEditor } from '@/features/editor/editor-history';
 import { useCanSplitAtPlayhead, usePlayheadClip } from '@/features/editor/use-playhead-clip';
-import { clipSplitAnchor, playheadAtSource } from '@/features/editor/clip-split';
+import { clipSplitAnchor, playheadAtSource, sourceFrameMs } from '@/features/editor/clip-split';
 import { usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
@@ -252,11 +252,11 @@ export function EditorScreen({
   const captionStyle = useMemo(() => captionStyleFor(captionYValue), [captionYValue]);
   const { showToast } = useToast();
   const fpsOf = useFrameRates(clips.map((c) => c.uri));
-  // Each clip's source frame, ms (30 fps until probed). The preview cuts on whole source frames,
-  // so Split and an exact + treat a cut within a frame of a clip edge as that edge.
-  const frameRates = clips.map((c) => fpsOf(c.uri) ?? 30).join(',');
+  // Each clip's source frame, ms (NaN until probed: no cut then). The preview cuts on whole source
+  // frames, so Split and an exact + treat a cut within a frame of a clip edge as that edge.
+  const frameRates = clips.map((c) => fpsOf(c.uri) ?? 0).join(',');
   const frameMs = useMemo(
-    () => (frameRates ? frameRates.split(',').map((fps) => 1000 / Number(fps)) : []),
+    () => (frameRates ? frameRates.split(',').map((fps) => sourceFrameMs(Number(fps))) : []),
     [frameRates],
   );
   const peaks = useWaveforms(

@@ -10,6 +10,16 @@ import {
 import { clamp, clipIndexAt } from './timeline-geometry';
 
 /**
+ * One source frame of a clip at `fps`, ms, or NaN until its rate is known. The editor doesn't guess
+ * a grid: a guessed 30 fps would cut a 10 fps clip a third of a frame in (Android pads that half to
+ * a whole frame, playing one twice). NaN refuses a cut (`isSplitInterior`), so Split is off and an
+ * exact + goes to the nearer clip edge until the probe answers, as trimming waits for it.
+ */
+export function sourceFrameMs(fps: number | null): number {
+  return fps != null && fps > 0 ? 1000 / fps : NaN;
+}
+
+/**
  * Whether a selected clip contains two nonempty halves at this timeline position. `frameMs` is
  * one of the clip's source frames: the preview cuts on whole frames, so a half shorter than that
  * is the existing boundary (see `isSplitInterior`).
@@ -114,6 +124,7 @@ export function playheadAtSource(
   const { startMs, endMs } = window(i);
   const start = layout.starts[i] ?? 0;
   const end = i + 1 < layout.starts.length ? layout.starts[i + 1] : layout.totalMs;
-  const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frameMs[i] ?? 0);
-  return clamp(at, start, Math.max(start, end - (frameMs[i] ?? 0) / c.edit.speed));
+  const frame = frameMs[i] > 0 ? frameMs[i] : 0;
+  const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frame);
+  return clamp(at, start, Math.max(start, end - frame / c.edit.speed));
 }
