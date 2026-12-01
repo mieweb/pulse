@@ -41,6 +41,7 @@ export function DestinationsFloat() {
   );
 
   if (destinations.length === 0) return null;
+  const single = destinations.length === 1;
 
   return (
     // The lane runs from the left margin to just short of the + FAB, so a long host truncates
@@ -72,15 +73,18 @@ export function DestinationsFloat() {
           },
         ]}>
         <Icon name="icloud.and.arrow.up" size={18} tintColor={theme.text} scalesWithText={1.6} />
-        {/* Middle truncation keeps the domain's end (e.g. "…mieweb.org") visible. Capped so the
-            largest text sizes grow the pill without it towering over the FAB beside it. */}
+        {/* A host is cut in the middle, which keeps its domain's end (e.g. "…mieweb.org")
+            visible. The count shrinks to fit instead (a narrow screen at the largest text sizes):
+            cut, it read "41 de…tions". Capped so the largest text sizes grow the pill without it
+            towering over the FAB beside it. */}
         <ThemedText
           type="subheadlineEmphasized"
           numberOfLines={1}
-          ellipsizeMode="middle"
+          ellipsizeMode={single ? 'middle' : 'tail'}
+          adjustsFontSizeToFit={!single}
           maxFontSizeMultiplier={1.6}
           style={styles.pillLabel}>
-          {destinations.length === 1
+          {single
             ? hostOf(destinations[0].server)
             : formatCount(destinations.length, 'destination', 'destinations')}
         </ThemedText>
