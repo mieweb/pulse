@@ -39,6 +39,13 @@ const SEEK_GIVE_UP_MS = 1500;
 /** Tries at the playback session, 250 ms apart (5 s). */
 const AUDIO_MODE_ATTEMPTS = 20;
 
+/** The preview couldn't build its timeline, so it has nothing to play (#365): the engine reports
+ * that error with `ready: false`. A voiceover interruption reports its error on a ready preview,
+ * which still plays. */
+export function previewBuildFailed(status: PreviewStatus | null): boolean {
+  return !!status?.error && !status.ready;
+}
+
 /**
  * Owns the preview's handle and keeps the playhead on the UI thread:
  * - playing: `onTime` (~12 Hz) anchors the playhead and a frame callback moves it at wall-clock

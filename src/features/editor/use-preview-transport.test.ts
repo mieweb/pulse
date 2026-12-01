@@ -39,7 +39,7 @@ jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
 /* eslint-disable import/first -- controller imports follow native stand-ins */
 import { snapPlayhead } from './timeline-geometry';
 import { usePlayheadScroll } from './use-playhead-scroll';
-import { usePreviewTransport } from './use-preview-transport';
+import { previewBuildFailed, usePreviewTransport } from './use-preview-transport';
 /* eslint-enable import/first */
 
 function gate() {
@@ -425,4 +425,30 @@ it('can keep a narration selection at the exact timeline end', async () => {
   expect(ctl.lastMs).toBe(10000);
   expect(values.timeMs.get()).toBe(10000);
   expect(native.seek).toHaveBeenCalledWith(10000);
+});
+
+describe('previewBuildFailed', () => {
+  const status = (s: Partial<PreviewStatus>): PreviewStatus => ({
+    durationMs: 0,
+    clipStartsMs: [],
+    ready: false,
+    ...s,
+  });
+
+  it('blocks Play while the timeline failed to build (#365)', () => {
+    expect(previewBuildFailed(status({ error: 'The trim starts at 11990 ms, past the end' }))).toBe(
+      true,
+    );
+  });
+
+  it('keeps Play for a ready preview, an interrupted voiceover, or no status yet', () => {
+    expect(previewBuildFailed(null)).toBe(false);
+    expect(previewBuildFailed(status({ ready: false }))).toBe(false);
+    expect(previewBuildFailed(status({ ready: true, durationMs: 5000 }))).toBe(false);
+    expect(
+      previewBuildFailed(
+        status({ ready: true, durationMs: 5000, error: 'Voiceover was cancelled' }),
+      ),
+    ).toBe(false);
+  });
 });

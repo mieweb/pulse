@@ -87,7 +87,7 @@ import { useEditorBack } from '@/features/editor/use-editor-back';
 import { keepEmptyEditorOpen, shouldLeaveEmptyEditor } from '@/features/editor/editor-history';
 import { useCanSplitAtPlayhead, usePlayheadClip } from '@/features/editor/use-playhead-clip';
 import { clipSplitAnchor } from '@/features/editor/clip-split';
-import { usePreviewTransport } from '@/features/editor/use-preview-transport';
+import { previewBuildFailed, usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
@@ -1194,7 +1194,10 @@ export function EditorScreen({
     voiceover.selectAt(ms);
     ctl.seekTo(ms, { allowEnd: true });
   }
+  // Nothing to play until an edit (or Undo) builds a timeline again (#365). Pause still works.
+  const playBlocked = previewBuildFailed(status) && !playing;
   const togglePreview = () => {
+    if (playBlocked) return;
     if (voiceoverMode) {
       if (voiceover.busy) return;
       voiceover.selectAt(ctl.getPlayheadMs());
@@ -1239,12 +1242,13 @@ export function EditorScreen({
   const play = (
     <Pressable
       onPress={togglePreview}
-      disabled={voiceoverMode && voiceover.busy}
+      disabled={(voiceoverMode && voiceover.busy) || playBlocked}
       hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel={playing ? 'Pause' : 'Play'}
+      accessibilityState={{ disabled: playBlocked }}
       testID="editor.play"
-      style={styles.play}>
+      style={[styles.play, playBlocked && styles.playBlocked]}>
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
     </Pressable>
   );
@@ -1302,8 +1306,12 @@ export function EditorScreen({
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
           onPress={togglePreview}
+          // Inert while the preview failed to build (#365), so screen readers don't offer a Play
+          // that does nothing. Captions inside keep their own touches.
+          disabled={playBlocked}
           accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}>
+          accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityState={{ disabled: playBlocked }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
             <PulsePreview
@@ -1753,5 +1761,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  playBlocked: { opacity: 0.4 },
   tools: { justifyContent: 'center' },
 });
