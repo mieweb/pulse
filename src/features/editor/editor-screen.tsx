@@ -1465,7 +1465,7 @@ export function EditorScreen({
               voiceovers={voiceover.takes}
               selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
-              onVoiceoverTap={Platform.OS === 'ios' ? openVoiceover : undefined}
+              onVoiceoverTap={openVoiceover}
               voiceoversDisabled={voiceoverEntryDisabled}
               captionSelected={selLine}
               captionWord={selWord}
@@ -1511,19 +1511,15 @@ export function EditorScreen({
           {!voiceoverMode && (
             <View style={styles.add} pointerEvents="box-none">
               <EditorAddMenu
-                actions={
-                  Platform.OS === 'ios'
-                    ? [
-                        ...add.actions,
-                        {
-                          key: 'voiceover',
-                          label: 'Voiceover',
-                          icon: 'mic.fill',
-                          onPress: () => openVoiceover(),
-                        },
-                      ]
-                    : add.actions
-                }
+                actions={[
+                  ...add.actions,
+                  {
+                    key: 'voiceover',
+                    label: 'Voiceover',
+                    icon: 'mic.fill',
+                    onPress: () => openVoiceover(),
+                  },
+                ]}
                 view={view}
                 busy={add.busy || history.busy || splitBusy}
                 progress={add.progress}

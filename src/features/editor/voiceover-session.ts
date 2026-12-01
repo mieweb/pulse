@@ -171,3 +171,17 @@ export class VoiceoverSession {
     else discard();
   }
 }
+
+/**
+ * Whether the app leaving the `active` state cancels Voiceover. The microphone permission dialog
+ * takes the app out of `active` while the microphone is still preparing: iOS reports `inactive`,
+ * and Android, whose AppState has no `inactive`, reports `background`. No take exists then, so
+ * the answer may finish. Real backgrounding during preparation is still caught: by this on iOS,
+ * and on Android by the engine, which opens the microphone only once the activity resumes and
+ * releases it (with a status error) when the activity pauses.
+ */
+export function appStateInterrupts(state: string, phase: VoiceoverPhase, os: string): boolean {
+  if (state === 'active') return false;
+  if (phase !== 'preparing') return true;
+  return state !== 'inactive' && os !== 'android';
+}

@@ -52,7 +52,7 @@ import { drafts } from '@/db/schema';
 import type { ExportScreenProps } from '@/features/export/contract';
 import { exportActions } from '@/features/export/primary-action';
 import { checkSend, TRIM_LABEL, uploadRulesOf } from '@/features/export/send-checks';
-import { useExport, VOICEOVER_EXPORT_NEEDS_IPHONE } from '@/features/export/use-export';
+import { useExport } from '@/features/export/use-export';
 import {
   confirmCopy,
   KEEP_DRAFT_LABEL,
@@ -178,7 +178,6 @@ export function ExportScreen({
 
   // The merge runs on mount: Share/Save/Preview and the upload all need the one video.
   const { state, run } = useExport(draftId, clips);
-  const needsIphone = state.status === 'error' && state.message === VOICEOVER_EXPORT_NEEDS_IPHONE;
   // The upload reads `mergedRef.current` at enqueue time, not via a reactive prop — update it
   // whenever the merge's own state changes instead of threading `merged` through as a value.
   useEffect(() => {
@@ -749,13 +748,10 @@ export function ExportScreen({
               <StateMessage
                 icon="exclamationmark.triangle.fill"
                 tone="accent"
-                title={needsIphone ? 'Voiceover export isn’t on Android yet' : 'Export failed'}
+                title="Export failed"
                 message={state.message}
                 messageLines={4}>
-                {/* Android can't export narration yet, so Try again would only fail again. */}
-                {!needsIphone && (
-                  <PrimaryButton label="Try again" icon="arrow.clockwise" onPress={run} />
-                )}
+                <PrimaryButton label="Try again" icon="arrow.clockwise" onPress={run} />
               </StateMessage>
             </View>
           )}
