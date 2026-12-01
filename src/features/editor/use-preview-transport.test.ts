@@ -31,7 +31,9 @@ jest.mock('react-native-reanimated', () => ({
   useFrameCallback: () => {},
   useAnimatedScrollHandler: (handlers: ScrollHandlers) => mockScrollHandlers(handlers),
 }));
-jest.mock('react-native', () => ({ AppState: {} }));
+// Android's seeks unless a test says otherwise (iOS lands on the exact time asked for).
+jest.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }));
+const mockPlatform = jest.requireMock<{ Platform: { OS: string } }>('react-native').Platform;
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: () => {} }));
 jest.mock('expo-audio', () => ({ setAudioModeAsync: async () => {} }));
 jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
@@ -108,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
+  mockPlatform.OS = 'android';
 });
 
 it('snapshots the visible playhead between native playback reports', () => {
@@ -400,6 +403,44 @@ describe('preview seek reconciliation', () => {
     jest.advanceTimersByTime(5000);
     await drain();
     expect(native.seek).toHaveBeenCalledTimes(3);
+  });
+
+  it('on iOS, seeks again from a rebuild landing a frame off, later while it answers at once', async () => {
+    // An end trim on an iPhone at 1.1x: the swap kept the grip's frame (7303.333), and the new
+    // timeline answered seeks to the clip's last frame (7300) at once from there.
+    mockPlatform.OS = 'ios';
+    const early = [gate(), gate(), gate()];
+    const native = preview(...early);
+    const { ctl, values } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(7333);
+    ctl.seekTo(7300);
+    for (const answer of early) {
+      answer.resolve(7303.333);
+      await drain();
+    }
+    expect(native.seek.mock.calls).toEqual([[7300], [7300], [7300]]);
+    expect(values.timeMs.get()).toBe(7300);
+    jest.advanceTimersByTime(100);
+    await drain();
+    expect(native.seek).toHaveBeenCalledTimes(4);
+    expect(values.timeMs.get()).toBe(7300);
+    jest.advanceTimersByTime(5000);
+    await drain();
+    expect(native.seek).toHaveBeenCalledTimes(4);
+  });
+
+  it('on iOS, seeks to the end without retrying its 1 ms short landing', async () => {
+    mockPlatform.OS = 'ios';
+    const native = preview();
+    native.seek.mockResolvedValue(9999);
+    const { ctl, values } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(10000);
+    ctl.seekTo(10000, { allowEnd: true });
+    await drain();
+    expect(native.seek).toHaveBeenCalledTimes(1);
+    expect(values.timeMs.get()).toBe(10000);
   });
 
   it('accepts normal frame rounding without another seek', async () => {
