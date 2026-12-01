@@ -16,7 +16,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { Accent, MaxTextScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
-import { nextPageStart, partialChildren, type Span } from './tool-row-fit';
+import { EDGE_SLACK, nextPageStart, partialChildren, type Span } from './tool-row-fit';
 import { speedLabel } from './timeline-geometry';
 
 export const TOOLBAR_HEIGHT = 60;
@@ -138,7 +138,8 @@ function ScrollableTools({
           offset.current = androidRTL
             ? end - nativeEvent.contentOffset.x
             : nativeEvent.contentOffset.x;
-          setAtEnd(offset.current >= end - 4);
+          // Same slack as the hiding rule, so First only shows once the last tool is whole.
+          setAtEnd(offset.current >= end - EDGE_SLACK);
           updateHidden();
         }}
         scrollEventThrottle={16}>

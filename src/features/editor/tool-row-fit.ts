@@ -1,6 +1,9 @@
 /** A child's place in a horizontal row, as laid out (physical: from the row's left). */
 export type Span = { x: number; width: number };
 
+/** Layout rounding allowed at the viewport's edges (dp): within it, a child counts as whole. */
+export const EDGE_SLACK = 1;
+
 /**
  * Which children don't fit whole in the viewport at `offset` (logical: from the row's start), and
  * so are hidden: a tool cut at the edge beside More read "Rese" or "1.2". Spans are physical, as
@@ -13,11 +16,11 @@ export function partialChildren(
   contentWidth: number,
   rtl: boolean,
 ): boolean[] {
-  const overflows = contentWidth > viewportWidth + 1;
+  const overflows = contentWidth > viewportWidth + EDGE_SLACK;
   return spans.map((span) => {
     if (!overflows || !span) return false;
     const start = rtl ? contentWidth - span.x - span.width : span.x;
-    return start < offset - 1 || start + span.width > offset + viewportWidth + 1;
+    return start < offset - EDGE_SLACK || start + span.width > offset + viewportWidth + EDGE_SLACK;
   });
 }
 
@@ -35,7 +38,8 @@ export function nextPageStart(
   for (const span of spans) {
     if (!span) continue;
     const start = rtl ? contentWidth - span.x - span.width : span.x;
-    if (start + span.width > offset + viewportWidth + 1) return start > offset ? start : null;
+    if (start + span.width > offset + viewportWidth + EDGE_SLACK)
+      return start > offset ? start : null;
   }
   return null;
 }
