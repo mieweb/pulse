@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ButtonPair } from '@/components/button-pair';
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
 import { SheetBody } from '@/components/sheet-body';
@@ -254,21 +255,13 @@ export function PairingSheet() {
             </Pressable>
           </View>
         ) : nativeReturn ? null : (
-          // The app's paired actions: side by side in one row, the choice on the right. (Paste
-          // keeps Apple's own button, whose size and shape iOS fixes.)
-          <View style={styles.pair}>
-            <PrimaryButton
-              variant="card"
-              label="Cancel"
-              onPress={answer(cancel)}
-              style={styles.pairButton}
-            />
-            <PrimaryButton
-              label="Connect"
-              onPress={answer(() => connect(request, dontAsk))}
-              style={styles.pairButton}
-            />
-          </View>
+          // The app's paired actions: side by side in one row, the choice on the right, stacked
+          // when a label wouldn't fit. (Paste keeps Apple's own button, whose size and shape iOS
+          // fixes.)
+          <ButtonPair
+            secondary={{ variant: 'card', label: 'Cancel', onPress: answer(cancel) }}
+            primary={{ label: 'Connect', onPress: answer(() => connect(request, dontAsk)) }}
+          />
         )}
 
         {isPaste && (
@@ -332,8 +325,6 @@ const styles = StyleSheet.create({
   serverHost: { flexShrink: 1 },
   actions: { alignSelf: 'stretch', alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
   button: { alignSelf: 'stretch', height: BUTTON_HEIGHT },
-  pair: { alignSelf: 'stretch', flexDirection: 'row', gap: Spacing.two, marginTop: Spacing.two },
-  pairButton: { flex: 1 },
   cancel: { paddingVertical: Spacing.two, paddingHorizontal: Spacing.four },
   dontAsk: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   // Wraps at large text sizes instead of running past the sheet's edge.

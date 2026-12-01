@@ -29,7 +29,7 @@ import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { CloseAction, CloseButton } from '@/features/recorder/close-button';
-import { commandZonesFit } from '@/features/recorder/command-row-fit';
+import { commandRowLayout, EXPORT_SLOT } from '@/features/recorder/command-row-fit';
 import { ContextBanner, RecorderNotice } from '@/features/recorder/context-banner';
 import { HistoryButtons } from '@/features/recorder/history-buttons';
 import { RecorderCommandButton } from '@/features/recorder/recorder-command-button';
@@ -155,7 +155,9 @@ export function RecorderScreen({
   // The bottom row's width, from its own layout (it spans the screen, so the window's width until
   // then). It doesn't depend on which layout the row takes, so switching can't loop.
   const [commandRowWidth, setCommandRowWidth] = useState<number | null>(null);
-  const commandZones = commandZonesFit(commandRowWidth ?? windowWidth, fontScale);
+  const commandLayout = commandRowLayout(commandRowWidth ?? windowWidth, fontScale);
+  const commandZones = commandLayout === 'zones';
+  const narrowCommands = commandLayout === 'narrow';
   // What a draft made here starts with (a place's name and context), read once like the draft id.
   const [newDraft] = useState(() => newDraftProp);
   // The host place this recording is for (embedded only): the banner, the low-disk preflight and
@@ -1044,7 +1046,8 @@ export function RecorderScreen({
           )}
           {/* Three zones: the side zones share the space equally, so Tools sits under Record whichever
               commands are shown. When the sides can't hold their commands (narrow screen, large
-              text), one centred group that wraps instead, so no target leaves the screen. */}
+              text), one centred group instead, with narrower buttons where it would otherwise wrap;
+              it still wraps past that, so no target leaves the screen (`commandRowLayout`). */}
           <View
             style={[styles.commands, !commandZones && styles.commandsGrouped]}
             onLayout={(e) => {
@@ -1071,6 +1074,7 @@ export function RecorderScreen({
                   title="Edit"
                   label="Edit clips"
                   icon="scissors"
+                  narrow={narrowCommands}
                   onPress={() => {
                     if (!canOpenEdit) return;
                     editTip.retire();
@@ -1090,6 +1094,7 @@ export function RecorderScreen({
               title="Tools"
               label="Camera tools"
               icon="slider.horizontal.3"
+              narrow={narrowCommands}
               onPress={() => setShowCameraTools((shown) => !shown)}
               disabled={dragging}
               expanded={showCameraTools}
@@ -1098,6 +1103,7 @@ export function RecorderScreen({
             <View style={commandZones ? styles.commandZone : styles.exportSlot}>
               {draftId && segments.length > 0 && (
                 <ExportButton
+                  narrow={narrowCommands}
                   onPress={() => open(() => onExport(draftId))}
                   disabled={isRecording || dragging || history.replaying}
                   testID="recorder.export"
@@ -1169,7 +1175,7 @@ const styles = StyleSheet.create({
   // The fallback: the commands as one centred group that wraps, Export's slot reserved.
   commandsGrouped: { justifyContent: 'center', flexWrap: 'wrap' },
   commandGroup: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
-  exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-start' },
+  exportSlot: { minWidth: EXPORT_SLOT, minHeight: 44, alignItems: 'flex-start' },
   hiddenCommand: { transform: [{ scale: 0 }] },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.

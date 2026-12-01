@@ -5,6 +5,7 @@ import {
   StyleSheet,
   type PressableProps,
   type StyleProp,
+  type TextProps,
   type ViewStyle,
 } from 'react-native';
 
@@ -27,6 +28,8 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
    * takes (a label whose every character matters).
    */
   truncate?: 'middle' | 'never';
+  /** The label's text layout (its lines), for a container that arranges by fit (`ButtonPair`). */
+  onLabelLayout?: TextProps['onTextLayout'];
   style?: StyleProp<ViewStyle>;
 };
 
@@ -41,6 +44,7 @@ export function PrimaryButton({
   icon,
   busy = false,
   truncate,
+  onLabelLayout,
   disabled,
   style,
   ...rest
@@ -71,7 +75,7 @@ export function PrimaryButton({
       ) : (
         icon && <Icon name={icon} size={18} tintColor={color} scalesWithText />
       )}
-      <ButtonLabel color={color} truncate={truncate}>
+      <ButtonLabel color={color} truncate={truncate} onLayout={onLabelLayout}>
         {label}
       </ButtonLabel>
     </Pressable>
@@ -82,16 +86,19 @@ function ButtonLabel({
   children,
   color,
   truncate,
+  onLayout,
 }: {
   children: ReactNode;
   color: string;
   truncate: 'middle' | 'never' | undefined;
+  onLayout: TextProps['onTextLayout'];
 }) {
   return (
     <ThemedText
       type="headline"
       numberOfLines={truncate === 'never' ? undefined : truncate ? 1 : 2}
       ellipsizeMode={truncate === 'middle' ? 'middle' : 'tail'}
+      onTextLayout={onLayout}
       style={[styles.label, { color }]}>
       {children}
     </ThemedText>

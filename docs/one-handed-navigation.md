@@ -19,8 +19,11 @@ and Back at y=787. Physical thumb reach remains unverified. [Pairing and recover
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
-has a 44-point target, and the recorder reserves space for both so neither Undo nor Record moves.
-The bottom row reads Close, Edit, Tools, Export. Edit opens the editor at the insert cursor and
+has a 44 pt target on iOS and a 48 dp target on Android (#368), and the recorder reserves space
+for both so neither Undo nor Record moves. The bottom row reads Close, Edit, Tools, Export, with
+Tools under Record where the row has room. Where it doesn't (narrow screens, large text), the
+commands form one centred group, with narrower buttons on a 320 dp screen at the largest text
+size so Export stays on the same line (#368). Edit opens the editor at the insert cursor and
 stays available when Undo removes the last clip. Redo can restore that clip on either screen.
 
 The [approved design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
@@ -62,7 +65,9 @@ physical check. [Simulator measurements](../screenshots/validation/voiceover-cor
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and
 Export. Clip tools start with Delete, Split, Speed and Reset. Done scrolls with the tools;
 More/First provide a button alternative to horizontal swipes, including long speed menus.
-Enlarged labels can grow vertically, and scrolling or tapping gaps does not leave Edit.
+Only whole tools show: a tool the row's edge would cut is hidden until it scrolls fully into
+view, and More pages to the first tool not shown whole (#368; it read "Rese" or "1.2" beside
+More). Enlarged labels can grow vertically, and scrolling or tapping gaps does not leave Edit.
 
 This supersedes the compact single-row geometry described in the historical #327 checkpoints
 below. The global commands remain lower; actual reach with either hand is still a physical

@@ -1,9 +1,10 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Opacity } from '@/constants/theme';
 
-const TARGET = 44;
+/** Each arrow's touch target: Android's 48 dp minimum, Apple's 44 pt. */
+const TARGET = Platform.OS === 'android' ? 48 : 44;
 
 export function HistoryButtons({
   canUndo,
@@ -59,7 +60,12 @@ export function HistoryButtons({
 
 const styles = StyleSheet.create({
   slot: { width: 2 * TARGET + 1, alignItems: 'flex-start' },
-  pill: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 22 },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: TARGET / 2,
+  },
   target: { width: TARGET, height: TARGET, justifyContent: 'center', alignItems: 'center' },
   divider: { width: 1, height: 28, backgroundColor: '#c7c7cc' },
   disabled: { opacity: Opacity.disabled },

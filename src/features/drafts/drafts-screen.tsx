@@ -502,7 +502,16 @@ const styles = StyleSheet.create({
   selectionAction: { minHeight: 44, justifyContent: 'center' },
   pressedText: { opacity: Opacity.pressedGlyph },
   disabled: { opacity: Opacity.disabled },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  // Wraps onto a second line, trailing-aligned, when the actions don't fit (a narrow screen at the
+  // largest text and display sizes), instead of running off the leading edge.
+  headerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
   // Shared header action: icon stacked above its label, with a ≥44×44pt touch target (HIG).
   headerButton: {
     flexDirection: 'column',
