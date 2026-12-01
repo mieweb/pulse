@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react';
+import { Children, isValidElement, type ReactNode, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -16,6 +16,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { Accent, MaxTextScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { EDGE_SLACK, nextPageStart, partialChildren, type Span } from './tool-row-fit';
 import { speedLabel } from './timeline-geometry';
 
 export const TOOLBAR_HEIGHT = 60;
@@ -76,7 +77,11 @@ function ToolButton({ tool }: { tool: Tool }) {
   );
 }
 
-/** Scroll with a gesture or a button; Done remains reachable without a required swipe. */
+/**
+ * Scroll with a gesture or a button; Done remains reachable without a required swipe. Only whole
+ * tools show: one the viewport cuts is hidden until it scrolls fully into view, and More pages to
+ * the first tool not shown whole.
+ */
 function ScrollableTools({
   children,
   contentContainerStyle = styles.scrollTools,
@@ -86,10 +91,27 @@ function ScrollableTools({
 }) {
   const scroll = useRef<ScrollView>(null);
   const offset = useRef(0);
+  const spans = useRef<(Span | undefined)[]>([]);
+  const size = useRef({ viewport: 0, content: 0 });
   const [contentWidth, setContentWidth] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [atEnd, setAtEnd] = useState(false);
-  const androidRTL = Platform.OS === 'android' && I18nManager.isRTL;
+  const [hidden, setHidden] = useState<readonly boolean[]>([]);
+  const rtl = I18nManager.isRTL;
+  const androidRTL = Platform.OS === 'android' && rtl;
+  const items = Children.toArray(children);
+  const updateHidden = () => {
+    const next = partialChildren(
+      spans.current.slice(0, items.length),
+      offset.current,
+      size.current.viewport,
+      size.current.content,
+      rtl,
+    );
+    setHidden((previous) =>
+      previous.length === next.length && previous.every((h, i) => h === next[i]) ? previous : next,
+    );
+  };
   return (
     <>
       <ScrollView
@@ -97,8 +119,16 @@ function ScrollableTools({
         horizontal
         style={styles.scroll}
         contentContainerStyle={contentContainerStyle}
-        onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
-        onContentSizeChange={(width) => setContentWidth(width)}
+        onLayout={(event) => {
+          size.current.viewport = event.nativeEvent.layout.width;
+          setViewportWidth(size.current.viewport);
+          updateHidden();
+        }}
+        onContentSizeChange={(width) => {
+          size.current.content = width;
+          setContentWidth(width);
+          updateHidden();
+        }}
         onScroll={({ nativeEvent }) => {
           const end = Math.max(
             0,
@@ -108,10 +138,23 @@ function ScrollableTools({
           offset.current = androidRTL
             ? end - nativeEvent.contentOffset.x
             : nativeEvent.contentOffset.x;
-          setAtEnd(offset.current >= end - 4);
+          // Same slack as the hiding rule, so First only shows once the last tool is whole.
+          setAtEnd(offset.current >= end - EDGE_SLACK);
+          updateHidden();
         }}
         scrollEventThrottle={16}>
-        {children}
+        {items.map((child, i) => (
+          <View
+            key={isValidElement(child) && child.key != null ? child.key : i}
+            style={[styles.item, hidden[i] && styles.offPage]}
+            pointerEvents={hidden[i] ? 'none' : 'box-none'}
+            onLayout={({ nativeEvent }) => {
+              spans.current[i] = { x: nativeEvent.layout.x, width: nativeEvent.layout.width };
+              updateHidden();
+            }}>
+            {child}
+          </View>
+        ))}
       </ScrollView>
       {contentWidth > viewportWidth + 1 && (
         <ToolButton
@@ -122,8 +165,15 @@ function ScrollableTools({
             icon: 'ellipsis',
             onPress: () => {
               const end = Math.max(0, contentWidth - viewportWidth);
-              // Half-page overlap keeps enlarged labels fully reachable between pages.
-              const next = Math.min(end, offset.current + Math.max(44, viewportWidth / 2));
+              // The first tool not shown whole starts the next page (half a page on if unmeasured).
+              const start = nextPageStart(
+                spans.current.slice(0, items.length),
+                offset.current,
+                viewportWidth,
+                contentWidth,
+                rtl,
+              );
+              const next = Math.min(end, start ?? offset.current + Math.max(44, viewportWidth / 2));
               const target = atEnd ? 0 : next;
               scroll.current?.scrollTo({ x: androidRTL ? end - target : target, animated: true });
             },
@@ -457,6 +507,10 @@ const styles = StyleSheet.create({
   mainTools: { flexGrow: 1, alignItems: 'center', justifyContent: 'space-evenly', gap: 4 },
   scroll: { flex: 1, minWidth: 0 },
   scrollTools: { flexGrow: 1, gap: 8, justifyContent: 'space-evenly', alignItems: 'center' },
+  // A ScrollableTools child's wrapper; the tools inside don't shrink either.
+  item: { flexShrink: 0 },
+  // Cut by the viewport's edge: hidden until it scrolls fully into view.
+  offPage: { opacity: 0 },
   input: { flex: 1, height: 40, borderRadius: 20, paddingHorizontal: 16, fontSize: 16 },
   doneEnd: { marginRight: 0, marginLeft: 8 },
   // Gaps let a swipe begin without activating a tool.
