@@ -72,6 +72,11 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * Copy a file into a picked folder as a new document of the same name, a piece at a time, never
  * the whole archive in memory. A copy that fails is removed, so no partial file is left. Returns
  * the saved name (the provider adds ` (1)` when the folder already has one).
+ *
+ * Each piece is appended with `write`, which opens and closes its own stream, not through a write
+ * handle: on a `content://` document, expo-file-system 57's handle keeps only the channel and
+ * drops the file descriptor's owner, so a garbage collection during a long copy closes the
+ * descriptor under it ("Bad file descriptor"). The source is a cache file, whose handle is safe.
  */
 export async function saveIntoFolder(sourceUri: string, folder: Directory): Promise<string> {
   const source = new File(sourceUri);
@@ -80,20 +85,15 @@ export async function saveIntoFolder(sourceUri: string, folder: Directory): Prom
   try {
     const reader = source.open(FileMode.ReadOnly);
     try {
-      const writer = target.open(FileMode.WriteOnly);
-      try {
-        let copied = 0;
-        for (;;) {
-          const bytes = reader.readBytes(CHUNK_BYTES);
-          if (bytes.length === 0) break;
-          writer.writeBytes(bytes);
-          copied += bytes.length;
-          await nextTick();
-        }
-        if (copied !== expected) throw new Error('The file was not saved whole. Try again.');
-      } finally {
-        writer.close();
+      let copied = 0;
+      for (;;) {
+        const bytes = reader.readBytes(CHUNK_BYTES);
+        if (bytes.length === 0) break;
+        target.write(bytes, { append: true });
+        copied += bytes.length;
+        await nextTick();
       }
+      if (copied !== expected) throw new Error('The file was not saved whole. Try again.');
     } finally {
       reader.close();
     }

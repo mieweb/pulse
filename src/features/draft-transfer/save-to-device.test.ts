@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Directory } from 'expo-file-system';
 
-import { FileHandle } from '@/test-support/expo-fs-node';
+import { File } from '@/test-support/expo-fs-node';
 
 import {
   canSaveToDevice,
@@ -127,7 +127,7 @@ describe('saveIntoFolder', () => {
 
   it('removes the partial file when a write fails', async () => {
     writeFileSync(source, Buffer.alloc(5 * 1024 * 1024));
-    jest.spyOn(FileHandle.prototype, 'writeBytes').mockImplementationOnce(() => {
+    jest.spyOn(File.prototype, 'write').mockImplementationOnce(() => {
       throw new Error('No space left on device');
     });
 
