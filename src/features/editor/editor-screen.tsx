@@ -138,15 +138,6 @@ import type { EditorScreenProps } from './contract';
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
-/**
- * Voiceover recording: iOS, and Android only in builds made with EXPO_PUBLIC_ANDROID_VOICEOVER=1
- * until Android capture passes its device checks (pulse-editor#26 M5–M7). Narration plays and
- * exports on both platforms without it.
- */
-const CAN_RECORD_VOICEOVER =
-  Platform.OS === 'ios' ||
-  (Platform.OS === 'android' && process.env.EXPO_PUBLIC_ANDROID_VOICEOVER === '1');
-
 /** Tries at the preview's playback session while the camera underneath still holds the mic. */
 const PLAYBACK_SESSION_ATTEMPTS = 20;
 const PLAYBACK_SESSION_RETRY_MS = 250;
@@ -1453,7 +1444,7 @@ export function EditorScreen({
               voiceovers={voiceover.takes}
               selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
-              onVoiceoverTap={CAN_RECORD_VOICEOVER ? openVoiceover : undefined}
+              onVoiceoverTap={openVoiceover}
               voiceoversDisabled={voiceoverEntryDisabled}
               captionSelected={selLine}
               captionWord={selWord}
@@ -1499,19 +1490,15 @@ export function EditorScreen({
           {!voiceoverMode && (
             <View style={styles.add} pointerEvents="box-none">
               <EditorAddMenu
-                actions={
-                  CAN_RECORD_VOICEOVER
-                    ? [
-                        ...add.actions,
-                        {
-                          key: 'voiceover',
-                          label: 'Voiceover',
-                          icon: 'mic.fill',
-                          onPress: () => openVoiceover(),
-                        },
-                      ]
-                    : add.actions
-                }
+                actions={[
+                  ...add.actions,
+                  {
+                    key: 'voiceover',
+                    label: 'Voiceover',
+                    icon: 'mic.fill',
+                    onPress: () => openVoiceover(),
+                  },
+                ]}
                 view={view}
                 busy={add.busy || history.busy || splitBusy}
                 progress={add.progress}

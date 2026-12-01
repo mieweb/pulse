@@ -2,8 +2,7 @@
 
 Pulse records narration on the draft timeline. A take can span video clips. You can
 correct a take from the playhead, edit its transcript, or fit a short overrun to a beat.
-Narration plays in the editor and exports on iOS and Android. Recording is on iOS; on Android
-it is only in builds made with `EXPO_PUBLIC_ANDROID_VOICEOVER=1` (see [Android](#android)).
+Narration records, plays in the editor and exports on iOS and Android (see [Android](#android)).
 See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
 ## Using it
@@ -141,18 +140,11 @@ Android plays and exports narration with no setting, so a draft made on an iPhon
 narration when it is opened, sent or exported on Android. The engine's rules are in
 pulse-editor's [voiceover notes](https://github.com/morepriyam/pulse-editor/blob/main/docs/voiceover.md).
 
-Recording on Android is still being checked on phones (lip sync, takes, interruptions; see
-[pulse-editor#26](https://github.com/morepriyam/pulse-editor/issues/26)). Until then
-**+ → Voiceover** and tapping a take only appear in a build made with the variable set:
-
-```sh
-EXPO_PUBLIC_ANDROID_VOICEOVER=1 npx expo run:android
-```
-
-Expo inlines `EXPO_PUBLIC_` variables when the JavaScript is bundled, so the variable must be
-set for the Metro server or the release build, not just the native build. Without it, Android
-shows saved takes in the timeline but has no way into the Voiceover panel. Android takes are
-WAV files; the microphone permission dialog doesn't cancel preparation.
+Android records narration too (**+ → Voiceover**, or tap a take). Takes are WAV files. The
+microphone permission dialog doesn't cancel preparation. Device results and the timing rules
+are in [pulse-editor#31](https://github.com/morepriyam/pulse-editor/pull/31); a measured
+display-latency constant is still open
+([pulse-editor#26](https://github.com/morepriyam/pulse-editor/issues/26)).
 
 ## Capture and synchronization
 
