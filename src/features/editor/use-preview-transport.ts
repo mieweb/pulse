@@ -117,7 +117,16 @@ export function usePreviewTransport(recordingSession = false, active = true) {
        * to one earlier, and the playhead stays here rather than following it there (on a word's
        * or a clip's exact start, the frame before is the end of the one before it). */
       target: null as number | null,
+      /** An iOS seek to retry shortly (`missedSeek`): outstanding like one in flight. */
+      retry: null as ReturnType<typeof setTimeout> | null,
 
+      /** A seek is still on its way: in flight, queued, or a retry scheduled. */
+      seeking: () => c.inflight || c.pending != null || c.retry != null,
+      /** A newer intent owns the preview: drop a scheduled retry. */
+      cancelRetry: () => {
+        if (c.retry != null) clearTimeout(c.retry);
+        c.retry = null;
+      },
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
         c.playing = p;
@@ -125,6 +134,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         setPlaying(p);
       },
       seek: (ms: number, retries = 0) => {
+        c.cancelRetry();
         c.lastMs = ms;
         const ref = c.ref;
         if (!ref) return;
@@ -173,10 +183,9 @@ export function usePreviewTransport(recordingSession = false, active = true) {
                 // iOS: still answered at once from the old position (its new timeline can't seek
                 // yet, even once its frame shows): again a little later, while still the target.
                 if (Platform.OS === 'ios' && retries < MAX_SEEK_RETRIES + LATE_SEEK_RETRIES) {
-                  setTimeout(() => {
-                    const idle = !c.dragging && !c.playing && !c.inflight && c.pending == null;
-                    if (idle && c.target === ms && c.afterBuild == null && c.placeMs == null)
-                      c.seek(ms, retries + 1);
+                  c.retry = setTimeout(() => {
+                    c.retry = null;
+                    c.seek(ms, retries + 1);
                   }, LATE_SEEK_RETRY_MS);
                   return;
                 }
@@ -223,7 +232,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         if (c.placeMs != null) return;
         // Paused with a seek still on its way (or one waiting for a rebuild): an earlier seek's
         // frame, not where the playhead is going (the last seek's landing settles it).
-        const superseded = !isPlaying && (c.inflight || c.pending != null || c.afterBuild != null);
+        const superseded = !isPlaying && (c.seeking() || c.afterBuild != null);
         if (isPlaying && !c.dragging) {
           c.lastMs = ms;
           anchorMs.set(ms);
@@ -261,6 +270,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** The preview view went away: Nitro never hands back a null ref, so drop it here (calls
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
+        c.cancelRetry();
         c.giveUp();
         c.cancelPlace();
         c.ref = null;
@@ -273,13 +283,14 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** A saved narration option swap must land before another hold can anchor to the player. */
       waitUntilSettled: async () => {
         const deadline = Date.now() + SEEK_GIVE_UP_MS;
-        while (c.afterBuild != null || c.inflight || c.pending != null) {
+        while (c.afterBuild != null || c.seeking()) {
           if (Date.now() >= deadline) return false;
           await new Promise<void>((resolve) => setTimeout(resolve, 16));
         }
         return true;
       },
       play: () => {
+        c.cancelRetry();
         const ref = c.ref;
         if (!ref) return;
         c.cancelPlace();
@@ -325,6 +336,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** Open at `ms` (before the preview is up): the playhead starts there, and so does the
        * preview, without showing its first frame. */
       place: (ms: number) => {
+        c.cancelRetry();
         c.cancelPlace();
         c.lastMs = ms;
         c.target = ms;
@@ -345,6 +357,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         c.seek(t);
       },
       beginDrag: () => {
+        c.cancelRetry();
         c.cancelPlace();
         c.dragging = true;
         c.target = null;
@@ -372,6 +385,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       /** A trim ended: the playhead goes to the new edge once the trimmed timeline is up. */
       endTrim: (ms: number) => {
+        c.cancelRetry();
         c.cancelPlace();
         c.ref?.setScrubbing(false);
         c.dragging = false;

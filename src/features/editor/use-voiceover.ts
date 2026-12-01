@@ -163,7 +163,7 @@ export function useVoiceover(
       prepare: () => native().prepareVoiceover(),
       start: async () => {
         // A fling or unfinished seek cannot race the native capture/playback anchor.
-        if (ctl.dragging || ctl.afterBuild != null || ctl.inflight || ctl.pending != null)
+        if (ctl.dragging || ctl.afterBuild != null || ctl.seeking())
           throw new Error('Let the timeline settle, then hold to record.');
         return native().startVoiceover(recording.current.allowOverrun ?? false);
       },
