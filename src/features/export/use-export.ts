@@ -17,11 +17,6 @@ export type ExportState =
   | { status: 'done'; outputPath: string; durationMs: number }
   | { status: 'error'; message: string };
 
-/** Android can't export voiceover audio yet (pulse-editor#26): no retry can help, so the screen
- * says where to export instead of offering Try again. */
-export const VOICEOVER_EXPORT_NEEDS_IPHONE =
-  'This draft has voiceover audio. Open it on an iPhone to export it for now.';
-
 /**
  * What the export screen says when the merge fails. The native text ("Clip 3 (<file>.mp4): …",
  * sometimes with encoder fallbacks appended) goes to the log, not the screen. A failing clip is
@@ -29,11 +24,6 @@ export const VOICEOVER_EXPORT_NEEDS_IPHONE =
  * across deletes and reorders, and zero-length clips are left out of the merge.
  */
 export function exportFailureCopy(why: string, segments: Segment[]): string {
-  // Android's merge refuses voiceover audio. Matched without the closing period: `describeError`
-  // strips it before the text gets here.
-  if (why.includes('Voiceover export is currently supported on iOS only')) {
-    return VOICEOVER_EXPORT_NEEDS_IPHONE;
-  }
   // "Clip 3 (<file>): …", or iOS's "Clip 3 rendered in the wrong format."
   const position = Number(/\bClip (\d+)\b/.exec(why)?.[1]);
   const seg = Number.isInteger(position) ? segments[position - 1] : undefined;
