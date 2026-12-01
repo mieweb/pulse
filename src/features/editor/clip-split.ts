@@ -100,6 +100,7 @@ export function playheadAtSource(
   layout: { starts: readonly number[]; totalMs: number },
   keep: { id: string; sourceMs: number; uri?: string; index?: number },
   frameMs: readonly number[],
+  canvasFrameMs = 0,
 ): number | null {
   // The preview's whole-frame window, within a microsecond (floating-point error through speed).
   const window = (j: number) => ({
@@ -139,12 +140,51 @@ export function playheadAtSource(
   const frame = frameMs[i] > 0 ? frameMs[i] : 0;
   const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frame);
   if (at < end || !(frame > 0)) return clamp(at, start, Math.max(start, end));
-  // Past the slot, the moment is on the clip's last source frame: where that frame starts, counted
-  // in whole frames from the first (not through the µs-rounded window ends, which can land a hair
-  // before it). Not the slot's end less a frame: the slot is whole ms (floored), so that can fall
-  // before the last frame, and the preview would show the one before it.
-  const frames = Math.max(1, Math.round((endMs - startMs) / frame));
-  return clamp(start + ((frames - 1) * frame) / c.edit.speed, start, Math.max(start, end));
+  // Past the slot, the moment is on the clip's last output frame.
+  return clamp(lastFrameAt(c.edit, start, frame, canvasFrameMs), start, Math.max(start, end));
+}
+
+/**
+ * Where to put the playhead on a clip's last output frame, its slot starting at `slotStartMs`,
+ * `frameMs` its source frame (> 0) and `canvasFrameMs` the canvas's (the preview's and export's
+ * frame rate, `MergeOptions.fps`; 0 when unknown), so the preview shows there the frame that
+ * playing to the clip's end and the export end on.
+ *
+ * The preview and the export sample a clip once per canvas frame (the video composition's
+ * `frameDuration` on iOS; on Android the canvas grid for a clip sped past the canvas rate,
+ * `HybridPulsePreview.frameStartMs`), counted from the slot's start as the export renders it (the
+ * iOS preview plays on the whole timeline's grid, the same for a first clip). So the last output
+ * frame is the source frame under the last canvas frame that starts inside the slot (whole ms,
+ * floored, as both engines cut it), and the playhead goes to that canvas frame. Sped up (a 30 fps
+ * clip at 1.1× or 1.25×) or a little slower than the canvas (29.97 fps), the last source frame can
+ * fall after that sample and never show. A paused iOS seek renders the exact time asked for, so the
+ * last source frame's start would show a frame that playback and the export skip; Android snaps a
+ * seek to the start of the (canvas or source) frame the time is in, the same frame. At the canvas
+ * rate it is where the last source frame starts.
+ *
+ * The slot is counted in whole frames from the first frame of the preview's window
+ * (`snapToFrame`), not from the stored ends: a trim grip stores whole ms (19733 for the frame at
+ * 19733.333). Without a canvas rate the playhead goes to where the last source frame starts.
+ *
+ * Rounded up to a whole µs: the iOS preview seeks to the nearest µs and shows the frame at or
+ * before it, so a frame start between two µs (18333.3333 ms) rounded down would show the frame
+ * before. On Android a time 1 µs later is still in the same frame.
+ */
+export function lastFrameAt(
+  edit: { startMs: number; endMs: number; speed: number },
+  slotStartMs: number,
+  frameMs: number,
+  canvasFrameMs = 0,
+): number {
+  const startMs = snapToFrame(edit.startMs, frameMs);
+  const frames = Math.max(1, Math.round((snapToFrame(edit.endMs, frameMs) - startMs) / frameMs));
+  const slotMs = Math.floor((frames * frameMs) / edit.speed + 1e-6);
+  const at =
+    slotStartMs +
+    (canvasFrameMs > 0
+      ? Math.max(0, Math.ceil(slotMs / canvasFrameMs - 1e-6) - 1) * canvasFrameMs
+      : ((frames - 1) * frameMs) / edit.speed);
+  return Math.ceil(at * 1000 - 1e-6) / 1000;
 }
 
 /** A playhead kept on a moment of a clip's source while the clips change (`playheadAtSource`). */
@@ -187,9 +227,10 @@ export function placeKept(
   layout: { starts: readonly number[]; totalMs: number },
   frameMs: readonly number[],
   now: number,
+  canvasFrameMs = 0,
 ): KeptStep {
   if (k.placedMs !== null) return { keep: k, at: null };
-  const at = now > k.until ? null : playheadAtSource(clips, layout, k, frameMs);
+  const at = now > k.until ? null : playheadAtSource(clips, layout, k, frameMs, canvasFrameMs);
   if (at === null) return { keep: k.arriving && now <= k.until ? k : null, at: null };
   return { keep: { ...k, arriving: false, placedMs: at, until: now + 3000 }, at };
 }
@@ -205,9 +246,10 @@ export function settleKept(
   frameMs: readonly number[],
   now: number,
   timeMs: number,
+  canvasFrameMs = 0,
 ): KeptStep {
   if (k.placedMs === null) return { keep: k, at: null };
-  const at = playheadAtSource(clips, layout, k, frameMs);
+  const at = playheadAtSource(clips, layout, k, frameMs, canvasFrameMs);
   if (at === null && now <= k.until) return { keep: k, at: null };
   if (at === null || now > k.until || Math.abs(timeMs - k.placedMs) >= 0.5) {
     return { keep: null, at: null };
