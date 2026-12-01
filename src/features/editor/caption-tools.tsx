@@ -118,22 +118,23 @@ export function CaptionWordPicker({
       ? 'Choose a transcript word'
       : `Word ${selected + 1} of ${words.length}: ${words[selected].text}`;
   return (
-    <View style={styles.wordPicker}>
-      <CommandButton
-        icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
-        label="Select previous word"
-        disabled={busy || words.length === 0 || selected === 0}
-        onPress={() => select(-1)}
-        testID="editor.previousWord"
-      />
-      <View style={styles.wordActions}>
-        <Text
-          style={[styles.selectedWord, { color: theme.text }]}
-          accessibilityLiveRegion="polite"
-          testID="editor.selectedWord"
-          numberOfLines={2}>
-          {label}
-        </Text>
+    // The word label spans the row, so the arrows centre on the buttons they flank.
+    <View style={styles.wordPanel}>
+      <Text
+        style={[styles.selectedWord, { color: theme.text }]}
+        accessibilityLiveRegion="polite"
+        testID="editor.selectedWord"
+        numberOfLines={2}>
+        {label}
+      </Text>
+      <View style={styles.wordPicker}>
+        <CommandButton
+          icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
+          label="Select previous word"
+          disabled={busy || words.length === 0 || selected === 0}
+          onPress={() => select(-1)}
+          testID="editor.previousWord"
+        />
         <View style={styles.wordButtons}>
           <Pressable
             onPress={onOpenTranscript}
@@ -179,14 +180,14 @@ export function CaptionWordPicker({
             </Text>
           </Pressable>
         </View>
+        <CommandButton
+          icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+          label="Select next word"
+          disabled={busy || words.length === 0 || selected === words.length - 1}
+          onPress={() => select(1)}
+          testID="editor.nextWord"
+        />
       </View>
-      <CommandButton
-        icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
-        label="Select next word"
-        disabled={busy || words.length === 0 || selected === words.length - 1}
-        onPress={() => select(1)}
-        testID="editor.nextWord"
-      />
     </View>
   );
 }
@@ -246,9 +247,15 @@ export function CaptionStatus({
 }
 
 const styles = StyleSheet.create({
-  wordPicker: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4 },
-  wordActions: { flex: 1, alignItems: 'center', paddingVertical: 4 },
-  wordButtons: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
+  wordPanel: { paddingHorizontal: 4, paddingVertical: 4 },
+  wordPicker: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  wordButtons: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
   selectedWord: { fontSize: 13, textAlign: 'center', paddingBottom: 4 },
   cutSpeech: {
     minHeight: 44,

@@ -25,7 +25,7 @@ export interface UploadTargetProvider {
 export type UploadTarget = Pick<UploadClaim, 'destinationId' | 'destination' | 'returnTo'>;
 
 /** The way back to the host page an upload came from, as the export screen offers it. */
-export type BackToHost = { url: string; label: string; unusualHost: boolean };
+export type WebReturn = { url: string; label: string; unusualHost: boolean };
 
 /**
  * The upload targets the shell offers one draft, as the export screen shows them. Picking is the
@@ -43,8 +43,10 @@ export type UploadTargets = {
   readonly reopen: string | null;
   /** The picked target, read fresh for claiming; null when none is picked, or it's gone or spent. */
   resolvePicked(): Promise<UploadTarget | null>;
-  /** The way back to the host page a finished upload came from, or null. */
-  backToHost(returnTo: ReturnTo | null | undefined): BackToHost | null;
+  /** The originating app for a draft successfully uploaded to its own place. */
+  readonly nativeReturn: { app: string; open(): Promise<void> } | null;
+  /** A separate, explicit action for the web page a finished upload came from. */
+  webReturn(returnTo: ReturnTo | null | undefined): WebReturn | null;
   /** Opens a finished upload's link. */
   watch(url: string): Promise<void>;
   /** Offers a finished upload's link in the share sheet. */
@@ -58,7 +60,8 @@ export const NO_TARGETS: UploadTargets = {
   picked: null,
   reopen: null,
   resolvePicked: async () => null,
-  backToHost: () => null,
+  nativeReturn: null,
+  webReturn: () => null,
   watch: async () => {},
   share: async () => {},
 };

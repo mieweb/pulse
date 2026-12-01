@@ -478,7 +478,7 @@ describe('durability pragmas', () => {
 });
 
 describe('schema-driven project document', () => {
-  it('carries every table and every column (all non-null in the fixture)', async () => {
+  it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
@@ -488,16 +488,21 @@ describe('schema-driven project document', () => {
       D,
       VOICEOVER,
     );
+    conn.runSync("UPDATE drafts SET native_return_url = 'approved', upload_ref = 'place'");
+    conn.runSync("UPDATE upload_destinations SET native_return_url = 'pending'");
     assertSchemaCoverage(conn);
     const doc = buildProject(conn, { now: 1, byteLength });
     expect(Object.keys(doc.tables).sort()).toEqual(carriedNames().sort());
     for (const t of TABLES.filter((t) => !LOCAL.includes(getTableConfig(t).name))) {
       const rows = doc.tables[getTableConfig(t).name];
       for (const key of Object.keys(getTableColumns(t))) {
+        const deviceOnly =
+          (t === schema.drafts && (key === 'nativeReturnUrl' || key === 'uploadRef')) ||
+          (t === schema.uploadDestinations && key === 'nativeReturnUrl');
         expect([getTableConfig(t).name, key, rows.some((r) => r[key] != null)]).toEqual([
           getTableConfig(t).name,
           key,
-          true,
+          !deviceOnly,
         ]);
       }
     }
@@ -541,6 +546,24 @@ describe('schema-driven project document', () => {
     restoreProject(dst, doc);
     expect(dump(dst, REPLACED())).toEqual(before);
     expect(dump(dst, LOCAL)).toEqual({ upload_jobs: [], upload_receipts: [], local_settings: [] });
+  });
+
+  it('discards launch permissions inserted into a project document before import', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const doc = buildProject(conn, { now: 1, byteLength });
+    doc.tables.drafts[0].nativeReturnUrl = 'timehuddle://open/app/tickets/42';
+    doc.tables.drafts[0].uploadRef = '42';
+    doc.tables.upload_destinations[0].nativeReturnUrl = 'timehuddle://open/app/tickets/new/pending';
+    restoreProject(conn, doc);
+    expect(
+      conn.getAllSync(
+        'SELECT id FROM drafts WHERE native_return_url IS NOT NULL OR upload_ref IS NOT NULL',
+      ),
+    ).toEqual([]);
+    expect(
+      conn.getAllSync('SELECT id FROM upload_destinations WHERE native_return_url IS NOT NULL'),
+    ).toEqual([]);
   });
 
   it('a restore keeps this phone’s receipts and local settings; jobs go with the drafts', async () => {
@@ -2385,6 +2408,27 @@ describe('library backup', () => {
     expect(
       drizzle(relaunched.conn, { schema }).select().from(schema.uploadDestinations).all(),
     ).toEqual([]);
+  });
+
+  it('drops native return registration and delivery proof even when the incoming backup contains them', async () => {
+    const source = newDevice();
+    use(source);
+    const src = await openMigrated();
+    src.runSync(
+      "INSERT INTO drafts (id, native_return_url, upload_ref) VALUES ('project', 'timehuddle://open/app/tickets/42', '42')",
+    );
+    const uri = oldBackup(src, []);
+    const target = newDevice();
+    use(target);
+    const dst = await openMigrated();
+    await restoreLibraryBackup(dst, uri, 100);
+    dst.closeSync();
+    const relaunched = openLibrary(200);
+    expect(
+      relaunched.conn.getFirstSync(
+        "SELECT native_return_url, upload_ref FROM drafts WHERE id = 'project'",
+      ),
+    ).toEqual({ native_return_url: null, upload_ref: null });
   });
 
   it('backs up two files that share a name (a duplicated draft keeps a shared original’s)', async () => {

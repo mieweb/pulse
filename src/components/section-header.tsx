@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 
@@ -10,9 +10,18 @@ import { ThemedText } from './themed-text';
  * AI's captions models): small uppercase secondary text, inset to the card's content, with an
  * optional small action at the right end.
  */
-export function SectionHeader({ title, action }: { title: string; action?: ReactNode }) {
+export function SectionHeader({
+  title,
+  action,
+  style,
+}: {
+  title: string;
+  action?: ReactNode;
+  /** E.g. no inset, over content that isn't in a card. */
+  style?: StyleProp<ViewStyle>;
+}) {
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, style]}>
       <ThemedText
         type="caption1"
         themeColor="textSecondary"

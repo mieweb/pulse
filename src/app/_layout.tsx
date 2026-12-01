@@ -21,6 +21,7 @@ import { setClientIdentity } from '@/features/upload/core/client-identity';
 import { startUploads } from '@/features/upload/core/start-uploads';
 import { UploadStrategyContext } from '@/features/upload/core/target-provider';
 import { destinationsSheetOptions } from '@/features/upload/pairing/destinations-sheet';
+import { pairingSheetOptions } from '@/features/upload/pairing/pairing-sheet';
 import { poolProvider } from '@/features/upload/pairing/pool-provider';
 import { UploadDeepLinkProvider } from '@/features/upload/pairing/upload-deep-link-provider';
 import { useThemeMode } from '@/hooks/use-theme';
@@ -127,11 +128,15 @@ function ThemedNavigation() {
           />
           <Stack.Screen
             name="pair"
-            options={{
+            options={({ route }) => ({
               presentation: 'formSheet',
-              ...tallSheetOptions(),
+              // Decided as it opens: the text size then, and whether it asks about a native
+              // return (`pairingSheetOptions`).
+              ...pairingSheetOptions(
+                (route.params as { nativeReturn?: string } | undefined)?.nativeReturn === '1',
+              ),
               sheetGrabberVisible: true,
-            }}
+            })}
           />
           <Stack.Screen name="onboarding" options={{ ...fullScreen, gestureEnabled: false }} />
         </Stack>

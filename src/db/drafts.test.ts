@@ -235,12 +235,13 @@ describe('draft names', () => {
     const context = { server: 'https://vault.example.org', ref: 'u1:huddle:t1' };
     await createDraft({ name: 'Huddle update', context });
     await createDraft({ name: null, context });
-    expect(mockWrites.map((w) => w.values)).toEqual([
+    expect(mockWrites.filter((w) => w.op === 'insert').map((w) => w.values)).toEqual([
       {
         id: 'uuid',
         name: 'Huddle update',
         contextServer: context.server,
         contextRef: context.ref,
+        nativeReturnUrl: null,
         createdVia: 'app',
       },
       {
@@ -248,6 +249,7 @@ describe('draft names', () => {
         name: null,
         contextServer: context.server,
         contextRef: context.ref,
+        nativeReturnUrl: null,
         createdVia: 'app',
       },
     ]);

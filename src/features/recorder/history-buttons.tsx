@@ -21,7 +21,9 @@ export function HistoryButtons({
   return (
     // Reserve the two targets so Undo stays under the thumb when Redo appears.
     <View style={styles.slot} pointerEvents="box-none">
-      <View style={styles.pill}>
+      {/* Disabled as a whole (while a take records or saves), the pill dims like the + opposite;
+          a single unavailable action dims only its glyph. */}
+      <View style={[styles.pill, disabled && styles.disabled]}>
         <Pressable
           onPress={onUndo}
           disabled={disabled || !canUndo}
@@ -31,7 +33,7 @@ export function HistoryButtons({
           testID="recorder.undo"
           style={({ pressed }) => [
             styles.target,
-            disabled || !canUndo ? styles.disabled : pressed && styles.pressed,
+            disabled ? null : !canUndo ? styles.disabled : pressed && styles.pressed,
           ]}>
           <Icon name="arrow.uturn.backward" size={22} weight="semibold" tintColor="#000" />
         </Pressable>
@@ -45,10 +47,7 @@ export function HistoryButtons({
               accessibilityLabel="Redo"
               accessibilityState={{ disabled }}
               testID="recorder.redo"
-              style={({ pressed }) => [
-                styles.target,
-                disabled ? styles.disabled : pressed && styles.pressed,
-              ]}>
+              style={({ pressed }) => [styles.target, !disabled && pressed && styles.pressed]}>
               <Icon name="arrow.uturn.forward" size={22} weight="semibold" tintColor="#000" />
             </Pressable>
           </>

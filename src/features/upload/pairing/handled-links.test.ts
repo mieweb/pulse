@@ -13,6 +13,8 @@ import {
   handledLinkOutcome,
   parseHandled,
   rememberHandledLink,
+  rememberReturnDeclined,
+  returnDeclined,
   withHandled,
 } from './handled-links';
 /* eslint-enable import/first */
@@ -36,6 +38,29 @@ describe('handled links', () => {
     await rememberHandledLink('art-1', 'paired');
     expect(await handledLinkOutcome('art-1')).toBe('paired');
     expect(parseHandled([...mockStore.values()][0])).toEqual(['art-1']);
+  });
+
+  it('remembers a declined return beside the link’s outcome, changing neither', async () => {
+    expect(await returnDeclined('art-1')).toBe(false);
+    await rememberReturnDeclined('art-1');
+    await rememberHandledLink('art-1', 'paired');
+    expect(await returnDeclined('art-1')).toBe(true);
+    expect(await handledLinkOutcome('art-1')).toBe('paired');
+    // Per link: another upload id for the same place has answered nothing.
+    expect(await returnDeclined('art-2')).toBe(false);
+    // A later outcome replaces the earlier one, never the decline.
+    await rememberHandledLink('art-1', 'refused');
+    expect(await returnDeclined('art-1')).toBe(true);
+    expect(await handledLinkOutcome('art-1')).toBe('refused');
+    expect(parseHandled([...mockStore.values()][0])).toEqual([
+      'return-declined:art-1',
+      'refused:art-1',
+    ]);
+  });
+
+  it('never reads a declined return as an outcome', async () => {
+    await rememberReturnDeclined('art-1');
+    expect(await handledLinkOutcome('art-1')).toBeNull();
   });
 
   it('reads the ids an earlier build stored as paired', async () => {

@@ -497,7 +497,7 @@ export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSum
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   header: {
-    paddingHorizontal: Spacing.four,
+    paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
     flexDirection: 'row',
     alignItems: 'center',

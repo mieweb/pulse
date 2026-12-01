@@ -33,6 +33,8 @@ export const drafts = sqliteTable(
     // artifact id from the pairing deep link — the TUS artifactId of the video, and the `relatedTo`
     // of its captions / beat manifest / thumbnail.
     uploadServer: text('upload_server'),
+    // The actual place claimed, including when the user picked another project on the same server.
+    uploadRef: text('upload_ref'),
     // The link's bearer token isn't stored with the draft at all: the upload carries it in memory.
     uploadArtifactId: text('upload_artifact_id'),
     uploadStatus: text('upload_status', { enum: ['uploading', 'uploaded'] }).$type<UploadStatus>(),
@@ -42,6 +44,8 @@ export const drafts = sqliteTable(
     // while it is unsent. Null otherwise.
     contextServer: text('context_server'),
     contextRef: text('context_ref'),
+    // First confirmed native callback for this project on this device. Renewals keep it.
+    nativeReturnUrl: text('native_return_url'),
     // The persisted merged export at `drafts/{id}/export.mp4` (see `exportRelPath`): the
     // `mergedSignature` of the clip set it was merged from, and its true duration (feeds the beat
     // manifest). Written only after the file is in place. Clip edits leave it alone: the export
@@ -262,6 +266,8 @@ export const uploadDestinations = sqliteTable(
     label: text('label'),
     app: text('app'),
     returnUrl: text('return_url'),
+    // Held until the originating recorder creates or reopens its project.
+    nativeReturnUrl: text('native_return_url'),
     createdAt: integer('created_at').notNull().default(now),
   },
   // NULLs are distinct in a SQLite unique index, so rows without a place never collide.

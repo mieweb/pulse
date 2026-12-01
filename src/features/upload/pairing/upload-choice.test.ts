@@ -1,7 +1,7 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 
 import type { DestinationOption } from './destination-options';
-import { type DraftPlace, returnToFor, uploadChoice } from './upload-choice';
+import { type DraftPlace, nativeReturnFor, returnToFor, uploadChoice } from './upload-choice';
 
 const SERVER = 'https://vault.example.org/pulsevault';
 const REF = 'ticket%3A12:a/b';
@@ -160,5 +160,66 @@ describe('returnToFor', () => {
       url: RETURN,
       app: 'Time Huddle',
     });
+  });
+});
+
+describe('nativeReturnFor', () => {
+  const callback = 'timehuddle-dev-feature-a-bad12ef345://open/app/tickets/123?team=t1';
+  const delivered = {
+    server: SERVER,
+    nativeReturnUrl: callback,
+    uploadStatus: 'uploaded' as const,
+    uploadedToOwnPlace: true,
+  };
+
+  it('opens the originating build only after the user chooses Back', async () => {
+    const open = jest.fn(async (_url: string) => true);
+    const action = nativeReturnFor(delivered, () => delivered, open);
+    expect(action?.app).toBe('TimeHuddle');
+    expect(open).not.toHaveBeenCalled();
+    await action!.open();
+    expect(open.mock.calls).toEqual([[callback]]);
+  });
+
+  it('offers nothing while pending, after a failed or different-place upload, or for an unusable callback', () => {
+    for (const draft of [
+      undefined,
+      { ...delivered, uploadStatus: null },
+      { ...delivered, uploadStatus: 'uploading' as const },
+      { ...delivered, uploadedToOwnPlace: false },
+      { ...delivered, server: null },
+      { ...delivered, nativeReturnUrl: null },
+      { ...delivered, nativeReturnUrl: 'https://host.example.org/app/tickets/123' },
+    ]) {
+      expect(
+        nativeReturnFor(
+          draft,
+          () => draft,
+          async () => {},
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it('rechecks the project, delivery and registered callback when Back is tapped', async () => {
+    const open = jest.fn(async () => true);
+    for (const current of [
+      undefined,
+      { ...delivered, uploadedToOwnPlace: false },
+      { ...delivered, nativeReturnUrl: 'timehuddle://open/app/tickets/123?team=t1' },
+    ]) {
+      const action = nativeReturnFor(delivered, () => current, open)!;
+      await expect(action.open()).rejects.toThrow();
+    }
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a missing app without opening another destination', async () => {
+    const open = jest.fn(async (_url: string) => {
+      throw new Error('No installed handler');
+    });
+    const action = nativeReturnFor(delivered, () => delivered, open)!;
+    await expect(action.open()).rejects.toThrow('No installed handler');
+    expect(open.mock.calls).toEqual([[callback]]);
   });
 });

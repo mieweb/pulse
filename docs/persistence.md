@@ -364,6 +364,10 @@ if a schema column is missing from the export.
   schema (`assertCurrentSchema`).
 - Upload destinations are never restored: their tokens stay in this phone's secure store, keyed by
   id, so a backup must not pair one with another server.
+- Migration 0028 binds a standalone project's native return address to its draft. The claimed upload's
+  `upload_ref`, server and completion status determine whether Export offers the native return.
+  Draft copies, draft transfers and library backups clear this device-local permission. See
+  [native return registration](native-return.md).
 - Only one restore waits at a time.
 
 **Exports:** a draft's `export.mp4` is the one file rewritten in place, so:

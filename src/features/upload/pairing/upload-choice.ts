@@ -4,6 +4,7 @@ import { hostOf, shortHost } from '@/utils/format';
 import { cleanApp, readReturnUrl } from './deep-link';
 import type { DestinationOption } from './destination-options';
 import { openNewLink } from './link-messages';
+import { readNativeReturnUrl } from './native-return';
 
 /** What the export screen knows of the draft (`draftPlaceQuery`): its place, if it has one. */
 export type DraftPlace = {
@@ -85,4 +86,34 @@ export function returnToFor(
   if (destination.server !== draft.server || destination.ref !== draft.ref) return null;
   const url = readReturnUrl(destination.returnUrl)?.url;
   return url ? { url, app: cleanApp(destination.app) } : null;
+}
+
+type NativeReturnProject = Pick<DraftPlace, 'uploadStatus' | 'server'> & {
+  nativeReturnUrl: string | null;
+  uploadedToOwnPlace: boolean;
+};
+
+/** Only a delivery to this project's registered place unlocks the originating app. */
+function deliveredCallback(draft: NativeReturnProject | undefined): string | null {
+  return draft?.uploadStatus === 'uploaded' && draft.uploadedToOwnPlace && draft.server
+    ? readNativeReturnUrl(draft.nativeReturnUrl, draft.server)
+    : null;
+}
+
+export function nativeReturnFor(
+  draft: NativeReturnProject | undefined,
+  readProject: () => NativeReturnProject | undefined,
+  openUrl: (url: string) => Promise<unknown>,
+): { app: string; open(): Promise<void> } | null {
+  const url = deliveredCallback(draft);
+  if (!url) return null;
+  return {
+    app: 'TimeHuddle',
+    async open() {
+      // Recheck the project and its last delivery at the tap. A newer upload, deletion or
+      // invalid stored route can invalidate the action between rendering and pressing it.
+      if (deliveredCallback(readProject()) !== url) throw new Error('Return is unavailable.');
+      await openUrl(url);
+    },
+  };
 }
