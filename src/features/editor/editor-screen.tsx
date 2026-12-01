@@ -86,7 +86,14 @@ import { useEditorHistory } from '@/features/editor/use-editor-history';
 import { useEditorBack } from '@/features/editor/use-editor-back';
 import { keepEmptyEditorOpen, shouldLeaveEmptyEditor } from '@/features/editor/editor-history';
 import { useCanSplitAtPlayhead, usePlayheadClip } from '@/features/editor/use-playhead-clip';
-import { clipSplitAnchor } from '@/features/editor/clip-split';
+import {
+  clipSplitAnchor,
+  keptAtSplit,
+  type KeptPlayhead,
+  placeKept,
+  settleKept,
+  sourceFrameMs,
+} from '@/features/editor/clip-split';
 import { previewBuildFailed, usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
@@ -123,7 +130,7 @@ import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
 import { userMessage } from '@/utils/user-message';
 import { TILE_HEIGHT } from '@/features/editor/clip-tile';
-import { clipRender, type ClipCrop, type ParsedEdit } from '@/utils/segment-window';
+import { clipRender, sourceAtTime, type ClipCrop, type ParsedEdit } from '@/utils/segment-window';
 import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
@@ -247,6 +254,13 @@ export function EditorScreen({
   const captionStyle = useMemo(() => captionStyleFor(captionYValue), [captionYValue]);
   const { showToast } = useToast();
   const fpsOf = useFrameRates(clips.map((c) => c.uri));
+  // Each clip's source frame, ms (NaN until probed: no cut then). The preview cuts on whole source
+  // frames, so Split and an exact + treat a cut within a frame of a clip edge as that edge.
+  const frameRates = clips.map((c) => fpsOf(c.uri) ?? 0).join(',');
+  const frameMs = useMemo(
+    () => (frameRates ? frameRates.split(',').map((fps) => sourceFrameMs(Number(fps))) : []),
+    [frameRates],
+  );
   const peaks = useWaveforms(
     clips.map((c) => c.uri),
     !!status?.ready,
@@ -549,37 +563,44 @@ export function EditorScreen({
     current >= 0 ? { clip: clips[current], index: current } : null;
 
   // A change to a clip's length (speed, Reset, undo/redo) moves every later clip, so the playhead
-  // would land in another one (and edit mode with it). It stays in the clip it was in, on the same
-  // moment of its source, placed once the new layout is known (as a trim's end is).
-  const keepOn = useRef<{ id: string; sourceMs: number; until: number } | null>(null);
+  // would land in another one (and edit mode with it). It stays on the same moment of its source
+  // (`playheadAtSource`), placed once the new layout is known (as a trim's end is), and again
+  // once the rebuilt preview reports its clip starts, which sit on whole source frames: the first
+  // layout's are the clips' exact lengths. A Split places it on its cut the same way, on both.
+  const keepOn = useRef<KeptPlayhead | null>(null);
   const keepPlayhead = () => {
     const t = target();
     if (!t) return;
     const { start } = slotOf(t.index);
-    const e = t.clip.edit;
     keepOn.current = {
       id: t.clip.id,
-      sourceMs: e.startMs + Math.max(0, ctl.lastMs - start) * e.speed,
+      uri: t.clip.uri,
+      index: t.index,
+      sourceMs: sourceAtTime(t.clip.edit, start, Math.max(start, ctl.lastMs), frameMs[t.index]),
       // The change shows on the next render; one that changed no clip (a caption undo) lapses.
       until: Date.now() + 1000,
+      placedMs: null,
     };
   };
   useEffect(() => {
     const k = keepOn.current;
-    keepOn.current = null;
-    if (!k || Date.now() > k.until) return;
-    const i = clips.findIndex((c) => c.id === k.id);
-    if (i < 0) return;
-    const c = clips[i];
-    const start = layout.starts[i] ?? 0;
-    const end = i + 1 < layout.starts.length ? layout.starts[i + 1] : layout.totalMs;
-    const frameMs = 1000 / (fpsOf(c.uri) ?? 30);
-    const at =
-      start + (clamp(k.sourceMs, c.edit.startMs, c.edit.endMs) - c.edit.startMs) / c.edit.speed;
-    ctl.endTrim(clamp(at, start, Math.max(start, end - frameMs)));
+    if (!k) return;
+    const { keep, at } = placeKept(k, clips, layout, frameMs, Date.now());
+    keepOn.current = keep;
+    if (at !== null) ctl.endTrim(at);
     // Only a change of the clips places it (the layout follows them).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips]);
+  useEffect(() => {
+    const k = keepOn.current;
+    // Wait for the preview's positions of these clips (`builtStatus` describes them).
+    if (!k || !builtStatus) return;
+    const step = settleKept(k, clips, layout, frameMs, Date.now(), values.timeMs.get());
+    keepOn.current = step.keep;
+    if (step.at !== null) ctl.seekTo(step.at);
+    // Only a new layout places it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
 
   const edit = (opKey: string | null, change: (e: ParsedEdit) => ParsedEdit) => {
     const t = target();
@@ -600,7 +621,7 @@ export function EditorScreen({
   };
 
   const sel = current >= 0 ? clips[current] : null;
-  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs);
+  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs, frameMs);
   const selFps = sel ? fpsOf(sel.uri) : null;
   const trim: TrimInfo | null =
     sel?.editable && selFps
@@ -719,6 +740,7 @@ export function EditorScreen({
   const add = useEditorAdditions({
     draftId,
     clips,
+    frameMs,
     layout,
     timeMs: values.timeMs,
     focused,
@@ -745,7 +767,7 @@ export function EditorScreen({
     if (splitting.current || history.busy || add.busy) return;
     ctl.pause();
     const timeMs = values.timeMs.get();
-    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID);
+    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID, frameMs);
     if (!anchor) return;
     splitting.current = true;
     setSplitBusy(true);
@@ -755,11 +777,16 @@ export function EditorScreen({
       // Finish an Undo already in flight and keep further history taps out until the receipt
       // owns the committed halves. The database also waits for pending clip edits.
       await history.beginBatch(key);
+      // Onto the cut, the right half's first frame: on the halves' lengths as soon as their rows
+      // show (before or after the receipt), then on the boundary the rebuilt preview reports.
+      const kept = keptAtSplit(anchor.split!);
+      keepOn.current = kept;
       try {
         const receipt = await splitSegment(draftId, anchor);
         history.recordAdded([], [receipt]);
-        ctl.seekTo(timeMs);
+        if (keepOn.current === kept) keepOn.current = { ...kept, until: Date.now() + 3000 };
       } catch (error) {
+        if (keepOn.current === kept) keepOn.current = null;
         showToast({
           kind: 'error',
           title: 'Couldn’t split the clip',

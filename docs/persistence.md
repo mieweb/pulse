@@ -115,6 +115,31 @@ both clip edges, after applying speed. Positions within that tolerance use the e
 direct storage splits reject them. This prevents floating-point reconstruction of a fractional
 boundary from producing a fragment whose stored duration rounds to zero.
 
+The editor widens that tolerance by one source frame of the clip (its probed rate), also after
+speed, for Split's enabled state and for both Split's and the exact +'s anchors. Until a clip's
+probe answers, the editor cuts nothing in it, as trimming waits for the probe: Split is off there
+and an exact + goes to the nearer clip edge. A guessed grid would cut a lower-rate clip off its
+frames (30 fps in a 10 fps clip), and Android pads such a half to a whole frame. Both native engines cut a trimmed window on whole source frames and report clip starts
+in whole milliseconds, and the editor positions its playhead against those reports. Right after
+a cut, the preview's boundary can sit up to a frame from the exact playhead that made it, so the
+unchanged playhead maps back to up to a frame inside a half. Without the frame, a repeat Split
+there cut a sub-frame fragment, which the engine then padded to a whole frame. Storage keeps only
+the 1 ms guard, since it doesn't know frame rates.
+
+So that the stored cut and the preview's boundary are the same point, the editor converts
+between timeline and source as the preview plays a clip (its slot starts at the window start
+snapped to a whole frame), and Split and the exact + store the cut on a whole source frame. After
+a Split, and when Undo/Redo or a speed change keeps the playhead on its source moment, the
+playhead is placed on the clips' lengths and then again on the starts the rebuilt preview
+reports. Both matter: the lengths and the reported starts can differ by more than a frame (three
+517 ms trims at 30 fps are 1551 ms long, but the preview's slots add up to 1599 ms), so a playhead
+left where the old preview had the cut can sit inside the new right half until the rebuild
+reports. A Split waits for its halves' rows, which can come before or after its commit returns.
+A moment at a split's cut is the right half's first frame, so Redo of a split puts the
+playhead on the boundary rather than a frame into the left half. Undo of a split takes out the
+right half's id; a moment kept in it moves to the rejoined clip of the same file, so Redo gets the
+cut back rather than the moment under the unchanged timeline position.
+
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is
 canceled. A canceled partial batch keeps one history step for the clips already committed. The
