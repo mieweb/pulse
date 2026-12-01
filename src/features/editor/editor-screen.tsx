@@ -1378,8 +1378,18 @@ export function EditorScreen({
               onOpenModelSheet={onOpenModelSheet}
             />
           )}
-          {status?.error && (
-            <Text style={[styles.error, { color: theme.textSecondary }]}>{status.error}</Text>
+          {/* Over the foot of the preview, not under it: the picture fills the area, so text
+              stacked below it ran over the time and Play row (#375). In Voiceover the panel
+              already shows the message that stopped the take. */}
+          {status?.error && !(voiceoverMode && voiceover.error) && (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.error,
+                { color: theme.textSecondary, backgroundColor: theme.background },
+              ]}>
+              {status.error}
+            </Text>
           )}
         </Pressable>
 
@@ -1747,7 +1757,7 @@ const styles = StyleSheet.create({
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
-  error: { textAlign: 'center', padding: 16 },
+  error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
     height: 48,
     flexDirection: 'row',

@@ -34,6 +34,11 @@ import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
+import {
+  canSaveToDevice,
+  saveToDevice,
+  savedToast,
+} from '@/features/draft-transfer/save-to-device';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
 import { useToast } from '@/features/toast/toast-provider';
 import {
@@ -92,7 +97,7 @@ export default function AboutScreen() {
       }),
     );
   };
-  const [sharing, setSharing] = useState<'logs' | 'library' | null>(null);
+  const [sharing, setSharing] = useState<'logs' | 'library' | 'save-library' | null>(null);
   const logCount = useMemo(() => logEntries().length, []);
 
   const details = () =>
@@ -151,6 +156,27 @@ export default function AboutScreen() {
       showToast({
         kind: 'error',
         title: 'Couldn’t share the library backup',
+        message: userMessage(e, 'Try again.', 'library backup'),
+      });
+    } finally {
+      backingUp.current = false;
+      setSharing(null);
+    }
+  };
+
+  // Android: the same backup, saved in a folder the person picks (its share sheet has no Files
+  // target for a .pulse).
+  const saveLibrary = async () => {
+    if (sharing || backingUp.current) return;
+    backingUp.current = true;
+    setSharing('save-library');
+    try {
+      const saved = await saveToDevice(() => createLibraryBackup(expoDb, Date.now()));
+      if (saved) showToast(savedToast(saved));
+    } catch (e) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t save the library backup',
         message: userMessage(e, 'Try again.', 'library backup'),
       });
     } finally {
@@ -305,6 +331,31 @@ export default function AboutScreen() {
             )}
             <ThemedText themeColor="accent">Share library backup</ThemedText>
           </Pressable>
+          {canSaveToDevice(Platform.OS) && (
+            <Pressable
+              onPress={() => void saveLibrary()}
+              disabled={sharing !== null}
+              accessibilityRole="button"
+              accessibilityLabel="Save library backup to device"
+              accessibilityHint="Saves every draft, its videos, captions and settings as one .pulse file in a folder you choose. Upload tokens are left out."
+              accessibilityState={{ busy: sharing === 'save-library', disabled: sharing !== null }}
+              style={({ pressed }) => [
+                styles.inlineButton,
+                pressed && { backgroundColor: theme.backgroundSelected },
+              ]}>
+              {sharing === 'save-library' ? (
+                <ActivityIndicator size="small" color={theme.accent} />
+              ) : (
+                <Icon
+                  name="square.and.arrow.down"
+                  size={18}
+                  tintColor={theme.accent}
+                  scalesWithText
+                />
+              )}
+              <ThemedText themeColor="accent">Save library backup to device</ThemedText>
+            </Pressable>
+          )}
           <ThemedText type="footnote" themeColor="textSecondary" style={styles.note}>
             Recent app activity, kept on this device ({formatCount(logCount, 'entry', 'entries')}).
             Upload tokens are removed before anything is saved.
