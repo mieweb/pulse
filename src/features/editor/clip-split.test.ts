@@ -645,11 +645,10 @@ describe('the playhead after an end trim (#369)', () => {
       const slotMs = layout.starts[2] - slot;
       // The last canvas frame starting inside the slot (k / 30 s < slotMs), in integers.
       const tick = Math.floor((slotMs * fps - 1) / 1000);
-      // What playback and the export end on: the last source frame, or sped past the canvas, the
-      // source frame under the last canvas frame (iOS renders each canvas frame's exact time).
-      const last = sped
-        ? first + Math.floor((tick * sp[0]) / sp[1])
-        : engineFrame(edit.endMs, fps, engine) - 1;
+      // What playback and the export end on: the source frame under the last canvas frame (iOS
+      // renders each canvas frame's exact time). At 1× and slower, the last source frame.
+      const last = first + Math.floor((tick * sp[0]) / sp[1]);
+      if (!sped) expect(last).toBe(engineFrame(edit.endMs, fps, engine) - 1);
       const at = m.lastFrameAt(edit, slot, f, f);
       expect(at).toBeLessThan(layout.starts[2]);
       if (engine === 'ios') expect(iosShown(first, slot, sp, at)).toBe(last);
@@ -658,8 +657,8 @@ describe('the playhead after an end trim (#369)', () => {
       // otherwise on the source frame grid.
       else if (sped) expect(Math.floor((at - slot) / f + 1e-6)).toBe(tick);
       else expect(Math.floor(((first * f + (at - slot) * speed) * fps) / 1000 + 1e-6)).toBe(last);
-      // Without the canvas sped up clips go to their last source frame, else nothing changes.
-      if (!sped) expect(m.lastFrameAt(edit, slot, f)).toBe(at);
+      // At the canvas rate, where the last source frame starts, as without the canvas.
+      if (sp[0] === sp[1]) expect(m.lastFrameAt(edit, slot, f)).toBe(at);
     }
   });
 
@@ -687,4 +686,20 @@ describe('the playhead after an end trim (#369)', () => {
       expect(lastFrameAt(edit, 0, f)).toBe(old);
     },
   );
+
+  it.each([
+    ['exact', 1001 / 30],
+    ['probed (29.97 fps)', 1000 / 29.97],
+  ])('ends a 29.97 fps clip at 1× on the frame the canvas plays last (%s frame)', (_, frame) => {
+    // Frames 0 to 1001 kept, a 33433 ms slot. Its last 30 fps canvas frame starts at 33400 ms,
+    // on source frame 1000; frame 1001 starts at 33400.033 and never plays.
+    const edit = { startMs: 0, endMs: 33433, speed: 1 };
+    const at = lastFrameAt(edit, 0, frame, f);
+    expect(at).toBe(33400);
+    expect(Math.floor(at / frame)).toBe(1000);
+    // Android's seek, on the source grid below the canvas rate, snaps to frame 1000's start.
+    expect(Math.floor((at * 29.97) / 1000 + 1e-6)).toBe(1000);
+    // The last source frame's start, where the playhead went before.
+    expect(lastFrameAt(edit, 0, frame)).toBeGreaterThan(33400.03);
+  });
 });

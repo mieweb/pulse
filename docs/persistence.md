@@ -141,17 +141,18 @@ right half's id; a moment kept in it moves to the rejoined clip of the same file
 cut back rather than the moment under the unchanged timeline position.
 
 A playhead placed on a clip's end (after an end trim, or a kept moment past the clip's slot) goes
-to where the clip's last output frame starts (`lastFrameAt`), the frame that playing to the end and
-the export end on. Usually that is the last source frame, counted in whole frames from the first
-frame of the preview's window, not as the stored end less a frame, since a trim grip stores its end
-in whole ms (19733 for the frame at 19733.333). A clip sped past the canvas rate (a 30 fps clip at
-1.1× or 1.25× on the 30 fps canvas) plays and exports one frame per canvas frame from its slot's
-start, so some source frames never show, possibly the last; there the playhead goes to the last
-canvas frame that starts inside the slot. (The export renders each such clip on its own grid; the
-iOS preview plays on the whole timeline's, so for a later clip whose slot doesn't start on a canvas
-frame, playing to its end can show a frame either side of the export's.) The time is rounded up to
-a whole microsecond: the iOS preview seeks to the nearest µs and shows the frame at or before that
-time, so a frame start rounded down would show the frame before.
+to the clip's last output frame (`lastFrameAt`), the frame that playing to the end and the export
+end on. The preview and the export sample a clip once per canvas frame from its slot's start, so
+that is the source frame under the last canvas frame starting inside the slot, and the playhead goes
+to that canvas frame. At the canvas rate it is where the last source frame starts; sped up (a 30 fps
+clip at 1.1× or 1.25×) or a little slower than the canvas (29.97 fps), the last source frame can
+fall after that sample and never show. The slot is counted in whole frames from the first frame of
+the preview's window, not from the stored end, since a trim grip stores its end in whole ms (19733
+for the frame at 19733.333). (The export renders each clip on its own grid; the iOS preview plays on
+the whole timeline's, so for a later clip whose slot doesn't start on a canvas frame, playing to its
+end can show a frame either side of the export's.) The time is rounded up to a whole microsecond:
+the iOS preview seeks to the nearest µs and shows the frame at or before that time, so a frame start
+rounded down would show the frame before.
 
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is

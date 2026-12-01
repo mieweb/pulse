@@ -145,29 +145,30 @@ export function playheadAtSource(
 }
 
 /**
- * Where a clip's last output frame starts on the timeline, its slot starting at `slotStartMs`,
+ * Where to put the playhead on a clip's last output frame, its slot starting at `slotStartMs`,
  * `frameMs` its source frame (> 0) and `canvasFrameMs` the canvas's (the preview's and export's
  * frame rate, `MergeOptions.fps`; 0 when unknown), so the preview shows there the frame that
  * playing to the clip's end and the export end on.
  *
- * - Usually the last source frame: counted in whole frames from the first frame of the preview's
- *   window (`snapToFrame`), not through the µs-rounded window ends, which can land a hair before
- *   it. Not the slot's end less a frame: the stored end can be off the grid (a trim grip stores
- *   whole ms, 19733 for the frame at 19733.333), and the slot is whole ms (floored), so that can
- *   fall before the last frame, and the preview would show the one before.
- * - A clip sped past the canvas rate (a 30 fps clip at 1.1× or 1.25× on a 30 fps canvas) plays
- *   and exports one frame per canvas frame (the video composition's `frameDuration` on iOS,
- *   `HybridPulsePreview.frameStartMs` on Android), so some source frames are never shown,
- *   possibly the last. Its last output frame is the last canvas frame that starts inside the slot
- *   (whole ms, floored, as both engines cut it), counted from the slot's start as the export
- *   renders it (the iOS preview plays on the whole timeline's grid, the same for a first clip). A
- *   paused iOS seek renders the exact time asked for, so the last source frame's start would show
- *   a frame that playback and the export skip.
+ * The preview and the export sample a clip once per canvas frame (the video composition's
+ * `frameDuration` on iOS; on Android the canvas grid for a clip sped past the canvas rate,
+ * `HybridPulsePreview.frameStartMs`), counted from the slot's start as the export renders it (the
+ * iOS preview plays on the whole timeline's grid, the same for a first clip). So the last output
+ * frame is the source frame under the last canvas frame that starts inside the slot (whole ms,
+ * floored, as both engines cut it), and the playhead goes to that canvas frame. Sped up (a 30 fps
+ * clip at 1.1× or 1.25×) or a little slower than the canvas (29.97 fps), the last source frame can
+ * fall after that sample and never show. A paused iOS seek renders the exact time asked for, so the
+ * last source frame's start would show a frame that playback and the export skip; Android snaps a
+ * seek to the start of the (canvas or source) frame the time is in, the same frame. At the canvas
+ * rate it is where the last source frame starts.
+ *
+ * The slot is counted in whole frames from the first frame of the preview's window
+ * (`snapToFrame`), not from the stored ends: a trim grip stores whole ms (19733 for the frame at
+ * 19733.333). Without a canvas rate the playhead goes to where the last source frame starts.
  *
  * Rounded up to a whole µs: the iOS preview seeks to the nearest µs and shows the frame at or
  * before it, so a frame start between two µs (18333.3333 ms) rounded down would show the frame
- * before. Android seeks to the start of the frame the time is in (for a clip sped past the canvas
- * rate, the canvas frame it is in), which a µs later still is.
+ * before. On Android a time 1 µs later is still in the same frame.
  */
 export function lastFrameAt(
   edit: { startMs: number; endMs: number; speed: number },
@@ -177,12 +178,10 @@ export function lastFrameAt(
 ): number {
   const startMs = snapToFrame(edit.startMs, frameMs);
   const frames = Math.max(1, Math.round((snapToFrame(edit.endMs, frameMs) - startMs) / frameMs));
-  // As Android's `spedPastCanvas`.
-  const spedPastCanvas = canvasFrameMs > 0 && frameMs / edit.speed < canvasFrameMs - 0.01;
   const slotMs = Math.floor((frames * frameMs) / edit.speed + 1e-6);
   const at =
     slotStartMs +
-    (spedPastCanvas
+    (canvasFrameMs > 0
       ? Math.max(0, Math.ceil(slotMs / canvasFrameMs - 1e-6) - 1) * canvasFrameMs
       : ((frames - 1) * frameMs) / edit.speed);
   return Math.ceil(at * 1000 - 1e-6) / 1000;
