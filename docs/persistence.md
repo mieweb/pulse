@@ -350,6 +350,7 @@ cause videos to be deleted.
 | Contents | `project.json`: every row and column of the chosen drafts, built from `schema.ts` (`src/db/project.ts`), plus their media, each listed with its archive entry, size and MD5 | `pulse.db` (via the backup API), `manifest.json` (each file's library path, archive entry, size and MD5), and exactly the files the database references, except each draft's `export.mp4` |
 | Import | copy with new ids (`unpack-project.ts`); a file two copies share is moved once and copied for the other; v1 bundles still go to the v1 importer | exact restore, staged for the next launch, then migrated (`library-backup.ts`) |
 | Zip | native both ways (`react-native-zip-archive`; `native-zip.ts` writes): flat, each file under its base name; a second file with a taken name (a duplicated draft keeps a shared original's) goes in as a renamed copy. Import unzips beside `drafts/`, checks sizes and MD5s, then moves each file into place. Draft files from before entry names (`media/<path>`) still import | (same) |
+| Out | the share sheet; on Android also **Save to device** (`save-to-device.ts`): the system folder picker first, then a new `application/octet-stream` document in that folder (so the provider keeps the `.pulse` name), copied from the cache in 4 MiB pieces. A partial copy is deleted, and the cache copy is deleted either way | (same) |
 
 **Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
 if a schema column is missing from the export.
