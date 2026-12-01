@@ -29,10 +29,14 @@ export function isPickerCancel(error: unknown): boolean {
   );
 }
 
+/** Android's own storage provider: its document ids are `<volume>:<path>`. */
+const EXTERNAL_STORAGE = 'content://com.android.externalstorage.documents/';
+
 /**
  * The last name in a document or tree URI, as the person sees it. A storage URI's id is encoded
  * whole (`primary%3ADocuments%2Fpulse-x.pulse`), so it's decoded, then the part after the last
- * `/` (or after the volume's `:` at the top of a volume) is the name.
+ * `/` (or after the volume's `:` at the top of an external-storage volume) is the name. Other
+ * providers may use opaque ids (`msf:123`), which aren't names: `null` then.
  */
 export function displayName(uri: string): string | null {
   const segment = uri.replace(/\/+$/, '').split('/').pop() ?? '';
@@ -43,7 +47,11 @@ export function displayName(uri: string): string | null {
     decoded = segment;
   }
   const slash = decoded.lastIndexOf('/');
-  const name = slash >= 0 ? decoded.slice(slash + 1) : decoded.slice(decoded.indexOf(':') + 1);
+  let name: string;
+  if (slash >= 0) name = decoded.slice(slash + 1);
+  else if (uri.startsWith(EXTERNAL_STORAGE)) name = decoded.slice(decoded.indexOf(':') + 1);
+  else if (uri.startsWith('file:')) name = decoded;
+  else return null;
   return name || null;
 }
 

@@ -518,6 +518,9 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   );
 }
 
+/** The New, Share and Save to device floats. */
+const FAB_SIZE = 60;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -566,13 +569,13 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.four,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: FAB_SIZE,
+    height: FAB_SIZE,
+    borderRadius: FAB_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     ...FloatShadow,
   },
   // Save to device (Android), just left of the Share button.
-  fabSecondary: { right: Spacing.four + 60 + Spacing.three },
+  fabSecondary: { right: Spacing.four + FAB_SIZE + Spacing.three },
 });

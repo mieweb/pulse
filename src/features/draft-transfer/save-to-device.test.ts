@@ -77,6 +77,12 @@ describe('displayName', () => {
     ).toBeNull();
   });
 
+  it('has no name for another provider’s opaque id', () => {
+    expect(
+      displayName('content://com.android.providers.downloads.documents/document/msf%3A123'),
+    ).toBeNull();
+  });
+
   it('reads a plain file URI', () => {
     expect(displayName('file:///data/cache/pulse-exports/drafts-1/pulse-library-1.pulse')).toBe(
       'pulse-library-1.pulse',
