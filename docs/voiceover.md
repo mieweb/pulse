@@ -1,7 +1,9 @@
-# Voiceover (iOS)
+# Voiceover
 
-Pulse records narration on the draft timeline. A take can span video clips. On iOS you can
+Pulse records narration on the draft timeline. A take can span video clips. You can
 correct a take from the playhead, edit its transcript, or fit a short overrun to a beat.
+Narration plays in the editor and exports on iOS and Android. Recording is on iOS; on Android
+it is only in builds made with `EXPO_PUBLIC_ANDROID_VOICEOVER=1` (see [Android](#android)).
 See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
 ## Using it
@@ -130,7 +132,27 @@ editor, exporting, sending, copying a draft and restoring a backup use the same 
 Export and Send. The export cache signature includes take placement, source trims, playback rate and both track
 mutes. AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
 and encodes one continuous audio stream while preserving the existing video merge paths.
-Android refuses audible narration preview/export instead of silently dropping it.
+On Android, Media3 mixes the same takes in the preview and the export, including CAF takes
+recorded on an iPhone.
+
+## Android
+
+Android plays and exports narration with no setting, so a draft made on an iPhone keeps its
+narration when it is opened, sent or exported on Android. The engine's rules are in
+pulse-editor's [voiceover notes](https://github.com/morepriyam/pulse-editor/blob/main/docs/voiceover.md).
+
+Recording on Android is still being checked on phones (lip sync, takes, interruptions; see
+[pulse-editor#26](https://github.com/morepriyam/pulse-editor/issues/26)). Until then
+**+ → Voiceover** and tapping a take only appear in a build made with the variable set:
+
+```sh
+EXPO_PUBLIC_ANDROID_VOICEOVER=1 npx expo run:android
+```
+
+Expo inlines `EXPO_PUBLIC_` variables when the JavaScript is bundled, so the variable must be
+set for the Metro server or the release build, not just the native build. Without it, Android
+shows saved takes in the timeline but has no way into the Voiceover panel. Android takes are
+WAV files; the microphone permission dialog doesn't cancel preparation.
 
 ## Capture and synchronization
 

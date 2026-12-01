@@ -33,7 +33,7 @@ import {
   type BeatLayout,
 } from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
-import { VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
+import { appStateInterrupts, VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
 
 /** Each receipt owns the audio of an undone take until redo, a new take, or editor exit. */
 function discardRedo(receipts: VoiceoverRedo[]) {
@@ -239,10 +239,7 @@ export function useVoiceover(
     session.current = current;
     void current.prepare();
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') return;
-      // iOS's microphone permission dialog briefly makes the app inactive. No take exists
-      // during preparation; allow the answer to finish, while real backgrounding still cancels.
-      if (state === 'inactive' && current.phase === 'preparing') return;
+      if (!appStateInterrupts(state, current.phase, process.env.EXPO_OS ?? '')) return;
       current.interrupt(new Error('Recording interrupted. Tap Retry before recording again.'));
       ctl.pause();
     });

@@ -1,6 +1,6 @@
 import { expect, it, jest } from '@jest/globals';
 
-import { VoiceoverSession, type CapturedVoiceover } from './voiceover-session';
+import { appStateInterrupts, VoiceoverSession, type CapturedVoiceover } from './voiceover-session';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -340,4 +340,15 @@ it('does not replace a newer interruption with a stale retry rearm failure', asy
   await retry;
   expect(session.phase).toBe('failed');
   expect(ports.changed).toHaveBeenLastCalledWith('failed', interruption);
+});
+
+it('lets the microphone permission dialog finish on both platforms', () => {
+  // The dialog: iOS goes inactive, Android (no inactive state) goes to the background.
+  expect(appStateInterrupts('inactive', 'preparing', 'ios')).toBe(false);
+  expect(appStateInterrupts('background', 'preparing', 'android')).toBe(false);
+  // Backgrounding iOS while preparing, and leaving either app with the microphone ready, cancel.
+  expect(appStateInterrupts('background', 'preparing', 'ios')).toBe(true);
+  expect(appStateInterrupts('inactive', 'recording', 'ios')).toBe(true);
+  expect(appStateInterrupts('background', 'ready', 'android')).toBe(true);
+  expect(appStateInterrupts('active', 'recording', 'android')).toBe(false);
 });
