@@ -1,6 +1,15 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  Pressable,
+  StyleSheet,
+  type TextLayoutEvent,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionMenu, type Anchor } from '@/components/action-menu';
@@ -179,30 +188,18 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   return (
     <ThemedView type="groupedBackground" style={styles.container}>
       {selectionMode ? (
-        <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-          <Pressable
-            onPress={exitSelection}
-            hitSlop={12}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.selectionAction, pressed && styles.pressedText]}>
-            <ThemedText themeColor="accent">Cancel</ThemedText>
-          </Pressable>
-          <ThemedText type="subheadlineEmphasized">
-            {selectedIds.size === 0
+        <SelectionHeader
+          paddingTop={insets.top + Spacing.three}
+          title={
+            selectedIds.size === 0
               ? 'Select drafts'
-              : formatCount(selectedIds.size, 'selected', 'selected')}
-          </ThemedText>
-          <Pressable
-            onPress={toggleSelectAll}
-            hitSlop={12}
-            accessibilityRole="button"
-            disabled={visibleDrafts.length === 0}
-            style={({ pressed }) => [styles.selectionAction, pressed && styles.pressedText]}>
-            <ThemedText themeColor={visibleDrafts.length === 0 ? 'textSecondary' : 'accent'}>
-              {allSelected ? 'Deselect all' : 'Select all'}
-            </ThemedText>
-          </Pressable>
-        </View>
+              : formatCount(selectedIds.size, 'selected', 'selected')
+          }
+          onCancel={exitSelection}
+          selectAllLabel={allSelected ? 'Deselect all' : 'Select all'}
+          onSelectAll={toggleSelectAll}
+          selectAllDisabled={visibleDrafts.length === 0}
+        />
       ) : (
         <View style={[styles.header, styles.headerEnd, { paddingTop: insets.top + Spacing.three }]}>
           <View style={styles.headerActions}>
@@ -518,6 +515,90 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   );
 }
 
+/**
+ * Export selection's header: Cancel, the title and Select all in one row. When the title doesn't
+ * fit between them on one line (a narrow screen at the largest text and display sizes, where it
+ * ran into both and pushed Select all off the screen), the title moves to its own line under
+ * Cancel and Select all. Measured again whenever the window's width or text size changes.
+ */
+function SelectionHeader({
+  paddingTop,
+  title,
+  onCancel,
+  selectAllLabel,
+  onSelectAll,
+  selectAllDisabled,
+}: {
+  paddingTop: number;
+  title: string;
+  onCancel: () => void;
+  selectAllLabel: string;
+  onSelectAll: () => void;
+  selectAllDisabled: boolean;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const fit = `${width}:${fontScale}`;
+  const [stackedFor, setStackedFor] = useState<string | null>(null);
+  const stacked = stackedFor === fit;
+
+  const actionStyle = ({ pressed }: { pressed: boolean }) => [
+    styles.selectionAction,
+    stacked && styles.selectionActionShrinks,
+    pressed && styles.pressedText,
+  ];
+  const cancel = (
+    <Pressable onPress={onCancel} hitSlop={12} accessibilityRole="button" style={actionStyle}>
+      <ThemedText themeColor="accent">Cancel</ThemedText>
+    </Pressable>
+  );
+  const selectAll = (
+    <Pressable
+      onPress={onSelectAll}
+      hitSlop={12}
+      accessibilityRole="button"
+      disabled={selectAllDisabled}
+      style={actionStyle}>
+      <ThemedText
+        themeColor={selectAllDisabled ? 'textSecondary' : 'accent'}
+        style={styles.selectAllLabel}>
+        {selectAllLabel}
+      </ThemedText>
+    </Pressable>
+  );
+  const titleText = (
+    <ThemedText
+      type="subheadlineEmphasized"
+      accessibilityRole="header"
+      style={stacked ? styles.selectionTitleStacked : styles.selectionTitle}
+      // Only the row measures: on its own line, the title has the full width and may wrap there.
+      onTextLayout={
+        stacked
+          ? undefined
+          : (e: TextLayoutEvent) => {
+              if (e.nativeEvent.lines.length !== 1) setStackedFor(fit);
+            }
+      }>
+      {title}
+    </ThemedText>
+  );
+
+  return stacked ? (
+    <View style={[styles.selectionHeaderStacked, { paddingTop }]}>
+      <View style={styles.selectionActions}>
+        {cancel}
+        {selectAll}
+      </View>
+      {titleText}
+    </View>
+  ) : (
+    <View style={[styles.header, { paddingTop }]}>
+      {cancel}
+      {titleText}
+      {selectAll}
+    </View>
+  );
+}
+
 /** The New, Share and Save to device floats. */
 const FAB_SIZE = 60;
 
@@ -539,9 +620,31 @@ const styles = StyleSheet.create({
   // Same 44pt row as the normal header's buttons (`headerButton.minHeight`), so entering or
   // leaving export selection doesn't change the header's height and shift the drafts.
   selectionAction: { minHeight: 44, justifyContent: 'center' },
+  // On its own line the title leaves Cancel and Select all the row, and a long label wraps by word.
+  selectionActionShrinks: { flexShrink: 1 },
+  selectAllLabel: { textAlign: 'right' },
+  // In the row, the title takes what Cancel and Select all leave (measured by `SelectionHeader`).
+  selectionTitle: { flexShrink: 1, textAlign: 'center', marginHorizontal: Spacing.two },
+  selectionHeaderStacked: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  selectionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  selectionTitleStacked: { textAlign: 'center' },
   pressedText: { opacity: Opacity.pressedGlyph },
   disabled: { opacity: Opacity.disabled },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  // Wraps onto a second line, trailing-aligned, when the actions don't fit (a narrow screen at the
+  // largest text and display sizes), instead of running off the leading edge.
+  headerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
   // Shared header action: icon stacked above its label, with a ≥44×44pt touch target (HIG).
   headerButton: {
     flexDirection: 'column',
