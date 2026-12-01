@@ -131,6 +131,16 @@ function checkUndoMedia(
   }
 }
 
+// Both a backup we write and a database we import must drop this install's launch permissions.
+// A staged database can predate migration 0028.
+function clearNativeReturns(conn: SQLiteDatabase): void {
+  const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(drafts)');
+  if (columns.some((column) => column.name === 'native_return_url')) {
+    conn.execSync('UPDATE drafts SET native_return_url = NULL, upload_ref = NULL');
+    conn.execSync('UPDATE upload_destinations SET native_return_url = NULL');
+  }
+}
+
 /** Write the whole library to a `.pulse` backup in the cache and return its URI for sharing. */
 export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Promise<string> {
   await waitForUndoHistory();
@@ -150,6 +160,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       copy.execSync('PRAGMA journal_mode = DELETE;'); // one self-contained file, no -wal beside it
       // Exports aren't carried: a restored draft merges again instead of trusting a stale one.
       copy.execSync('UPDATE drafts SET merged_signature = NULL, merged_duration_ms = NULL');
+      clearNativeReturns(copy);
       clearLocalTables(copy); // this phone's outbox, receipts and installation id stay here
       version = schemaVersion(copy);
       // The files the COPY's rows reference, so the manifest matches the database in it.
@@ -320,6 +331,7 @@ export async function restoreLibraryBackup(
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
       await assertCompleteOnceMigrated(db, stage);
+      clearNativeReturns(db);
       const tables = db.getAllSync<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'upload_destinations'",
       );

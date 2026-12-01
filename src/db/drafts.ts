@@ -49,7 +49,7 @@ import {
   type AdditionHistory,
 } from './addition-history';
 import { referencedMediaPaths } from './media-refs';
-import type { PairedDestination } from './destinations';
+import { bindOpenDraftForPlace, takeNativeReturn, type PairedDestination } from './destinations';
 import {
   assertEditable,
   hostContextColumns,
@@ -214,14 +214,25 @@ export async function createDraft(
   assertEditable();
   const host = opts.hostContext ? hostContextColumns(opts.hostContext, opts.uploadType) : null;
   const id = Crypto.randomUUID();
-  await db.insert(drafts).values({
+  const values = {
     id,
     name: opts.name ?? null,
     contextServer: opts.context?.server ?? null,
     contextRef: opts.context?.ref ?? null,
     ...host,
     createdVia: opts.createdVia ?? 'app',
-  });
+  };
+  const context = opts.context;
+  if (context) {
+    db.transaction((tx) => {
+      const nativeReturnUrl = takeNativeReturn(tx, context);
+      tx.insert(drafts)
+        .values({ ...values, nativeReturnUrl })
+        .run();
+    });
+  } else {
+    await db.insert(drafts).values(values);
+  }
   return id;
 }
 
@@ -325,6 +336,10 @@ export function draftPlaceQuery(draftId: string) {
       ref: drafts.contextRef,
       name: drafts.name,
       uploadStatus: drafts.uploadStatus,
+      nativeReturnUrl: drafts.nativeReturnUrl,
+      uploadedToOwnPlace: sql`coalesce(${drafts.uploadStatus} = 'uploaded'
+        and ${drafts.uploadServer} = ${drafts.contextServer}
+        and ${drafts.uploadRef} = ${drafts.contextRef}, 0)`.mapWith(Boolean),
     })
     .from(drafts)
     .where(eq(drafts.id, draftId));
@@ -337,20 +352,7 @@ export function draftPlaceQuery(draftId: string) {
  * place's next link comes back to it. `null` when there's none, and the link starts a new one.
  */
 export async function findOpenDraftForContext(context: DraftContext): Promise<string | null> {
-  const [row] = await db
-    .select({ id: drafts.id })
-    .from(drafts)
-    .where(
-      and(
-        eq(drafts.contextServer, context.server),
-        eq(drafts.contextRef, context.ref),
-        isNull(drafts.uploadStatus),
-        sql`exists (select 1 from ${segments} where ${segments.draftId} = ${drafts.id})`,
-      ),
-    )
-    .orderBy(desc(drafts.lastModified))
-    .limit(1);
-  return row?.id ?? null;
+  return db.transaction((tx) => bindOpenDraftForPlace(tx, context));
 }
 
 /** Add a clip at the end of the draft, or at `anchor` (`insertSegments`). */
@@ -2109,12 +2111,13 @@ export function deleteDraftMedia(draftId: string): boolean {
  */
 export async function setUploadDestination(
   draftId: string,
-  destination: Pick<PairedDestination, 'server' | 'artifactId'>,
+  destination: Pick<PairedDestination, 'server' | 'artifactId' | 'ref'>,
 ): Promise<void> {
   await db
     .update(drafts)
     .set({
       uploadServer: destination.server,
+      uploadRef: destination.ref ?? null,
       uploadArtifactId: destination.artifactId,
       uploadStatus: 'uploading',
       lastModified: now,
@@ -2151,7 +2154,13 @@ export async function markUploaded(draftId: string, artifactId: string): Promise
 export async function burnUploadPairing(draftId: string, artifactId?: string): Promise<boolean> {
   const rows = await db
     .update(drafts)
-    .set({ uploadServer: null, uploadArtifactId: null, uploadStatus: null, lastModified: now })
+    .set({
+      uploadServer: null,
+      uploadRef: null,
+      uploadArtifactId: null,
+      uploadStatus: null,
+      lastModified: now,
+    })
     .where(
       and(
         eq(drafts.id, draftId),

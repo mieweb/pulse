@@ -67,10 +67,9 @@ export type ExportScreenProps = {
    */
   onTrim?: () => void;
   /**
-   * Go back to the page a place's link came from, once its upload is in. Without it the screen
-   * offers no way back.
+   * Open the web return page in a browser when the person chooses the web action.
    */
-  onBackToHost?: (url: string) => void;
+  onOpenWebReturn?: (url: string) => Promise<unknown>;
   /**
    * The video matches the draft's clips now: a merge finished, or the export saved on an earlier
    * visit still matched and was used as is. Called each time the merge reaches done.

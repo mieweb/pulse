@@ -197,6 +197,16 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
     .all();
 }
 
+// Host launch permissions belong to this install. Apply this on both sides of a transfer,
+// including when importing a document produced by another implementation.
+function withoutNativeReturns(table: SQLiteTable, rows: Row[]): Row[] {
+  if (table === schema.drafts)
+    return rows.map((r) => ({ ...r, nativeReturnUrl: null, uploadRef: null }));
+  if (table === schema.uploadDestinations)
+    return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
+  return rows;
+}
+
 /**
  * The document for the given drafts (`selection`, without their merged exports: those are
  * merged again) or, with no ids, the whole library — settings and upload destinations included,
@@ -213,7 +223,7 @@ export function buildProject(
   for (const t of CARRIED) {
     const name = tableName(t);
     if (draftIds && !DRAFT_TABLES.has(name)) continue;
-    tables[name] = selectRows(conn, t, draftIds);
+    tables[name] = withoutNativeReturns(t, selectRows(conn, t, draftIds));
   }
   const owners = historyOwners(conn);
   for (const row of tables.drafts ?? []) {
@@ -404,7 +414,7 @@ function insertAll(
     (rows.drafts ?? []).map((draft) => [draft.id, draft.lastModified ?? draft.createdAt ?? 0]),
   );
   for (const t of CARRIED) {
-    const source = rows[tableName(t)] ?? [];
+    const source = withoutNativeReturns(t, rows[tableName(t)] ?? []);
     const list =
       t === schema.segments
         ? source.map((row) => ({

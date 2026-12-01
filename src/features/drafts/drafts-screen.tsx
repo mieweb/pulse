@@ -219,7 +219,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                   styles.headerButton,
                   pressed && { backgroundColor: theme.backgroundSelected },
                 ]}>
-                <Icon name="xmark" size={20} tintColor={theme.text} />
+                <Icon name="xmark" size={20} tintColor={theme.text} scalesWithText={1.3} />
                 <ThemedText type="caption2" style={styles.headerButtonLabel}>
                   Close
                 </ThemedText>
@@ -246,6 +246,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                   name="square.and.arrow.down"
                   size={20}
                   tintColor={busy ? theme.textSecondary : theme.text}
+                  scalesWithText={1.3}
                 />
               )}
               <ThemedText
@@ -270,7 +271,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 visibleDrafts.length === 0 && styles.disabled,
                 pressed && { backgroundColor: theme.backgroundSelected },
               ]}>
-              <Icon name="square.and.arrow.up" size={20} tintColor={theme.text} />
+              <Icon
+                name="square.and.arrow.up"
+                size={20}
+                tintColor={theme.text}
+                scalesWithText={1.3}
+              />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 Export
               </ThemedText>
@@ -304,6 +310,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 }
                 size={20}
                 tintColor={theme.text}
+                scalesWithText={1.3}
               />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 {themePref === 'system' ? 'System' : themePref === 'dark' ? 'Dark' : 'Light'}
@@ -319,7 +326,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 styles.headerButton,
                 pressed && { backgroundColor: theme.backgroundSelected },
               ]}>
-              <Icon name="info.circle" size={20} tintColor={theme.text} />
+              <Icon name="info.circle" size={20} tintColor={theme.text} scalesWithText={1.3} />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 About
               </ThemedText>

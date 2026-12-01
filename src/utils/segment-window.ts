@@ -1,4 +1,5 @@
 import type { Segment } from '@/db/schema';
+import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 
 // Draft-global timeline math for the editor, export and upload. A clip's edit is stored as
 // settings (`editState`) and applied at play/export time — the editor's preview plays the
@@ -244,21 +245,71 @@ export function segmentEditValue(s: Segment, value: string | null | undefined): 
 /** Timeline milliseconds treated as an existing boundary, not a new split fragment. */
 export const SPLIT_BOUNDARY_TOLERANCE_MS = 1;
 
-/** Shared by UI worklets, captured anchors and storage; persisted durations round to whole ms. */
+/**
+ * `ms` on the nearest whole source frame (`frameMs` long), as the preview and export cut a trimmed
+ * window on this platform (`WHOLE_MS_BEFORE_FRAME`); unchanged when `frameMs` is 0 (unknown).
+ * Whole microseconds, so 30 × (1000 / 30) is 1000, not 1000.0000000000001.
+ */
+export function snapToFrame(ms: number, frameMs: number): number {
+  'worklet';
+  if (!(frameMs > 0)) return ms;
+  const at = WHOLE_MS_BEFORE_FRAME ? Math.round(ms) : ms;
+  return Math.round(Math.round(at / frameMs) * frameMs * 1000) / 1000;
+}
+
+/**
+ * The source moment under `timeMs` in a clip whose slot starts at `slotStartMs`, as the preview
+ * plays it: its slot begins at the window start snapped to a whole frame, not the stored start.
+ * The editor's clip starts are the preview's, so conversions against them use this origin.
+ */
+export function sourceAtTime(
+  edit: { startMs: number; speed: number },
+  slotStartMs: number,
+  timeMs: number,
+  frameMs = 0,
+): number {
+  'worklet';
+  return snapToFrame(edit.startMs, frameMs) + (timeMs - slotStartMs) * edit.speed;
+}
+
+/** The inverse of `sourceAtTime`. */
+export function timeAtSource(
+  edit: { startMs: number; speed: number },
+  slotStartMs: number,
+  sourceMs: number,
+  frameMs = 0,
+): number {
+  'worklet';
+  return slotStartMs + (sourceMs - snapToFrame(edit.startMs, frameMs)) / edit.speed;
+}
+
+/**
+ * Whether `sourceMs` cuts `[startMs, endMs]` into two halves that both play. Each half must be
+ * longer than `SPLIT_BOUNDARY_TOLERANCE_MS` plus `frameMs` (one source frame) on the timeline.
+ *
+ * Why a frame: both preview/merge engines cut a trimmed window on whole source frames
+ * (pulse-editor `MergePlan.window` on Android, `Timeline.trimRange` on iOS) and report clip
+ * starts in whole ms, and the editor's playhead positions come from those reports. After a cut,
+ * the engine's boundary sits up to one source frame (plus that ms) away from the exact playhead,
+ * so converting the unchanged playhead back to source time lands up to a frame inside a half.
+ * A cut closer than a frame to an edge would also round onto that edge, and the engine pads such
+ * a fragment to a whole frame, lengthening the timeline. `frameMs` is 0 where no frame rule
+ * applies (storage), which keeps only the 1 ms guard against empty halves, and NaN in the editor
+ * until the clip's frame rate is known, which refuses every cut.
+ * Shared by UI worklets, captured anchors and storage; persisted durations round to whole ms.
+ */
 export function isSplitInterior(
   sourceMs: number,
   startMs: number,
   endMs: number,
   speed: number,
+  frameMs = 0,
 ): boolean {
   'worklet';
-  return (
-    Number.isFinite(sourceMs) &&
-    Number.isFinite(speed) &&
-    speed > 0 &&
-    (sourceMs - startMs) / speed > SPLIT_BOUNDARY_TOLERANCE_MS &&
-    (endMs - sourceMs) / speed > SPLIT_BOUNDARY_TOLERANCE_MS
-  );
+  if (!Number.isFinite(sourceMs) || !Number.isFinite(speed) || !(speed > 0)) return false;
+  if (!(frameMs >= 0)) return false;
+  const minMs = SPLIT_BOUNDARY_TOLERANCE_MS + (frameMs > 0 ? frameMs / speed : 0);
+  return (sourceMs - startMs) / speed > minMs && (endMs - sourceMs) / speed > minMs;
 }
 
 /** Split the rendered source interval without copying or encoding its underlying media. */

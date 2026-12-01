@@ -1,0 +1,34 @@
+diff --git a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/AppContext.kt b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/AppContext.kt
+index 7bb61c6..037aef1 100644
+--- a/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/AppContext.kt
++++ b/node_modules/expo-modules-core/android/src/main/java/expo/modules/kotlin/AppContext.kt
+@@ -68,6 +68,9 @@ class AppContext(
+ 
+   private var hostWasDestroyed = false
+ 
++  // Pulse patch: the Activity the activity contracts were last bound to (see onHostResume).
++  private var contractsActivity = WeakReference<Activity>(null)
++
+   private val modulesQueueDispatcher = HandlerThread("expo.modules.AsyncFunctionQueue")
+     .apply { start() }
+     .looper.let { Handler(it) }
+@@ -308,10 +311,18 @@ class AppContext(
+     }
+ 
+     // We need to re-register activity contracts when reusing AppContext with new Activity after host destruction.
+-    if (hostWasDestroyed) {
++    // Pulse patch: also when the Activity is a new one. On a configuration change (font size,
++    // display size) expo's ReactActivityDelegateWrapper runs the old Activity's onDestroy in a
++    // posted coroutine, after the new Activity has resumed, so ReactHost drops that late
++    // onHostDestroy (the old Activity is no longer current) and hostWasDestroyed is never set.
++    // The old Activity's Lifecycle ON_DESTROY still unregisters every launcher bound to it, and
++    // each launch after that threw "Attempting to launch an unregistered ActivityResultLauncher".
++    val contractsBoundTo = contractsActivity.get()
++    if (hostWasDestroyed || (contractsBoundTo != null && contractsBoundTo !== activity)) {
+       hostWasDestroyed = false
+       registry.registerActivityContracts()
+     }
++    contractsActivity = WeakReference(activity)
+ 
+     activityResultsManager.onHostResume(activity)
+     registry.post(EventName.ACTIVITY_ENTERS_FOREGROUND)

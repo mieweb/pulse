@@ -6,6 +6,7 @@ import {
   Bug,
   Camera,
   Captions,
+  Clapperboard,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   CircleDot,
   CircleSlash,
   CircleX,
+  CloudUpload,
   Columns3,
   Contrast,
   Copy,
@@ -48,13 +50,14 @@ import {
   RotateCw,
   Scissors,
   Share,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   SwitchCamera,
+  TextAlignStart,
   Trash2,
   TriangleAlert,
   Undo2,
-  Upload,
   Video,
   Volume2,
   VolumeX,
@@ -72,7 +75,8 @@ type SymbolWeight = SymbolViewProps['weight'];
 
 /**
  * SF Symbol → Lucide glyph. SF Symbols (expo-symbols) are Apple-only, so on Android we
- * render the closest Lucide equivalent. Keep this in sync with every `name` passed to <Icon>.
+ * render the closest Lucide equivalent. Keep this in sync with every `name` passed to <Icon>
+ * (icon.test.ts checks the names written in src/).
  */
 const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'arrow.clockwise': RotateCw,
@@ -94,6 +98,7 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'chevron.compact.left': ChevronLeft,
   'chevron.compact.right': ChevronRight,
   'chevron.left': ChevronLeft,
+  'chevron.right': ChevronRight,
   'chevron.up': ChevronUp,
   circle: Circle,
   'circle.lefthalf.filled': Contrast,
@@ -127,22 +132,32 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'rectangle.stack': Layers,
   'rotate.left': RotateCcwSquare,
   scissors: Scissors,
+  'slider.horizontal.3': SlidersHorizontal,
   'speaker.slash.fill': VolumeX,
   'speaker.wave.2.fill': Volume2,
   sparkles: Sparkles,
   'square.and.arrow.down': Download,
   'square.and.arrow.up': Share,
   'sun.max.fill': Sun,
+  'text.alignleft': TextAlignStart,
   trash: Trash2,
   'trash.fill': Trash2,
-  'icloud.and.arrow.up': Upload,
-  'video.badge.plus': Camera,
+  // A cloud keeps "to the server"; Upload's tray and arrow read as Share.
+  'icloud.and.arrow.up': CloudUpload,
+  // Lucide has no camcorder with a plus. Video is already the import row's "Video" beside Record
+  // in the + menu, and Camera reads as taking a photo.
+  'video.badge.plus': Clapperboard,
   'video.fill': Video,
   'wand.and.stars': WandSparkles,
   waveform: AudioWaveform,
   xmark: X,
   'xmark.circle.fill': CircleX,
 };
+
+/** Whether Android draws `name` as its own glyph rather than the fallback circle. */
+export function hasAndroidGlyph(name: string): boolean {
+  return ANDROID_GLYPHS[name] != null;
+}
 
 // SF Symbol weights don't map 1:1 to stroke width; approximate so heavier glyphs read bolder.
 function strokeWidthFor(weight?: SymbolWeight): number {
