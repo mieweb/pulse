@@ -18,8 +18,9 @@ export type CommandRowLayout = 'zones' | 'group' | 'narrow';
 /** The labels' `maxFontSizeMultiplier`: larger text sizes draw them no bigger. */
 export const COMMAND_TEXT_SCALE_CAP = 1.3;
 
-/** RecorderCommandButton's side padding, and in the `narrow` layout (ExportButton's is 8 there too). */
+/** RecorderCommandButton's side padding. */
 export const COMMAND_PADDING = 12;
+/** Its side padding in the `narrow` layout; ExportButton's `narrow` padding is 8 too. */
 export const NARROW_COMMAND_PADDING = 8;
 /** ExportButton's side padding. */
 const EXPORT_PADDING = 14;
