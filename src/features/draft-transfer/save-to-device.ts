@@ -26,14 +26,17 @@ const PICKER_CANCELLED_MESSAGE = 'The file picker was cancelled by the user';
 /**
  * Whether the folder picker rejected because the person backed out of it. Expo infers the code
  * from the exception's class name, so a minified (release) build reports a renamed code such as
- * `ERR_Z`; the message survives minification, so it is matched too.
+ * `ERR_Z`; the message survives minification, so it is matched too. Expo wraps it as
+ * "Call to function … has been rejected.\n→ Caused by: <message>", so it's the message's end.
  */
 export function isPickerCancel(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const { code, message } = error as { code?: unknown; message?: unknown };
   return (
     code === 'ERR_PICKER_CANCELLED' ||
-    (typeof code === 'string' && message === PICKER_CANCELLED_MESSAGE)
+    (typeof code === 'string' &&
+      typeof message === 'string' &&
+      message.endsWith(PICKER_CANCELLED_MESSAGE))
   );
 }
 

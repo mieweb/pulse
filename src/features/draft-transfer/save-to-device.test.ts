@@ -39,9 +39,13 @@ describe('isPickerCancel', () => {
   });
 
   it('matches it in a minified release build, where the inferred code is renamed', () => {
-    const error = Object.assign(new Error('The file picker was cancelled by the user'), {
-      code: 'ERR_Z',
-    });
+    // As logged on a Galaxy S24 release build: Expo wraps the native message.
+    const error = Object.assign(
+      new Error(
+        "Call to function 'FileSystem.pickDirectoryAsync' has been rejected.\n→ Caused by: The file picker was cancelled by the user",
+      ),
+      { code: 'ERR_Z' },
+    );
     expect(isPickerCancel(error)).toBe(true);
   });
 
