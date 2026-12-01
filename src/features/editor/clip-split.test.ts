@@ -641,7 +641,8 @@ describe('the playhead after an end trim (#369)', () => {
       const at = m.lastFrameAt(edit, slot, f);
       expect(at).toBeLessThan(layout.starts[2]);
       if (engine === 'ios') expect(iosShown(first, slot, sp, at)).toBe(last);
-      // Android's `frameStartMs`: the frame the time is in.
+      // Android's `frameStartMs` on the source frame grid: a canvas at or above the clip's rate ×
+      // speed. Sped past the canvas rate, Android plays on the canvas grid, not modelled here.
       else expect(Math.floor(((first * f + (at - slot) * speed) * fps) / 1000 + 1e-6)).toBe(last);
     }
   });

@@ -153,7 +153,8 @@ export function playheadAtSource(
  *
  * Rounded up to a whole µs: the iOS preview seeks to the nearest µs and shows the frame at or
  * before it, so a frame start between two µs (18333.3333 ms) rounded down would show the frame
- * before. Android shows the frame the time is in, which a µs later still is.
+ * before. Android seeks to the start of the frame the time is in (for a clip sped past the canvas
+ * rate, the canvas frame it is in), which a µs later still is.
  */
 export function lastFrameAt(
   edit: { startMs: number; endMs: number; speed: number },
