@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 
-import { Icon } from '@/components/icon';
+import { Icon, type IconName } from '@/components/icon';
 import { Accent } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -138,18 +138,15 @@ export function VoiceoverControls({
           disabled={disabled}
         />
       ) : (
-        <Pressable
+        <PanelCell
           key={id}
+          icon={icon}
+          label={voiceover.hasRedo ? label : 'Undo take'}
           onPress={run}
           disabled={disabled}
-          accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
-          accessibilityState={{ disabled }}
           testID={id}
-          style={[styles.historyButton, disabled && styles.dim]}>
-          <Icon name={icon} size={17} tintColor={theme.text} />
-          <Text style={{ color: theme.text }}>{voiceover.hasRedo ? label : 'Undo take'}</Text>
-        </Pressable>
+        />
       ),
   );
   useEffect(() => {
@@ -265,66 +262,58 @@ export function VoiceoverControls({
       </View>
     );
   }
+  // Each control is an equal cell whose label spans the cell and wraps between words, so a
+  // label drawn wider than React Native measured it (Android's Bold text draws regular-weight
+  // text bolder than it is measured) still fits instead of losing its last letters (#375).
   return (
     <View style={styles.root}>
       <View style={styles.row}>
         <Text style={[styles.title, { color: theme.text }]}>Voiceover</Text>
-        {historyButtons}
         <Pressable
           onPress={onDone}
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel="Done recording voiceover"
           testID="voiceover.done"
-          style={styles.action}>
+          style={styles.done}>
           <Icon name="checkmark" size={22} tintColor={theme.text} />
         </Pressable>
       </View>
-      <View style={styles.row}>
+      <View style={styles.cells}>
+        {historyButtons}
         {(['source', 'voiceover'] as const).map((track) => {
           const muted = track === 'source' ? voiceover.sourceMuted : voiceover.voiceoverMuted;
           const label = track === 'source' ? 'Video audio' : 'Narration';
           return (
-            <Pressable
+            <PanelCell
               key={track}
+              icon={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+              label={label}
               onPress={() => voiceover.toggleMute(track)}
               disabled={busy}
-              accessibilityRole="button"
               accessibilityLabel={`${muted ? 'Unmute' : 'Mute'} ${label.toLowerCase()}`}
-              accessibilityState={{ selected: muted, disabled: busy }}
+              selected={muted}
               testID={`voiceover.mute.${track}`}
-              style={styles.action}>
-              <Icon
-                name={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-                size={16}
-                tintColor={theme.text}
-              />
-              <Text style={[styles.small, { color: theme.text }]}>{label}</Text>
-            </Pressable>
+            />
           );
         })}
       </View>
-      <View style={[styles.row, styles.centerActions]}>
-        <Pressable
+      <View style={styles.cells}>
+        <PanelCell
+          label={`Fit to beat · ${voiceover.fitEnabled ? 'On' : 'Off'}`}
+          onPress={() => voiceover.setFitEnabled(!voiceover.fitEnabled)}
+          disabled={busy}
           accessibilityRole="switch"
           accessibilityLabel="Fit narration to end of starting beat"
-          accessibilityState={{ checked: voiceover.fitEnabled, disabled: busy }}
-          disabled={busy}
+          checked={voiceover.fitEnabled}
           testID="voiceover.fit"
-          onPress={() => voiceover.setFitEnabled(!voiceover.fitEnabled)}
-          style={styles.action}>
-          <Text style={{ color: theme.text }}>
-            Fit to beat · {voiceover.fitEnabled ? 'On' : 'Off'}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
+        />
+        <PanelCell
+          label="Transcript"
+          onPress={onTranscript}
           disabled={busy}
           testID="voiceover.transcript"
-          onPress={onTranscript}
-          style={styles.action}>
-          <Text style={{ color: theme.text }}>Transcript</Text>
-        </Pressable>
+        />
       </View>
       {phase === 'failed' ? (
         <Pressable
@@ -332,9 +321,7 @@ export function VoiceoverControls({
           accessibilityRole="button"
           accessibilityLabel="Retry voiceover"
           style={[styles.record, { backgroundColor: theme.backgroundElement }]}>
-          <Text numberOfLines={2} style={[styles.small, { color: theme.text }]}>
-            {error} Retry
-          </Text>
+          <Text style={[styles.small, styles.retryText, { color: theme.text }]}>{error} Retry</Text>
         </Pressable>
       ) : (
         <View style={styles.recordingRow}>
@@ -384,6 +371,47 @@ export function VoiceoverControls({
   );
 }
 
+/** Android's minimum touch target is 48 dp; iOS's is 44 pt. */
+const TARGET = Platform.OS === 'android' ? 48 : 44;
+
+/** One of the panel's equal cells: an optional icon above a label that spans the cell. */
+function PanelCell({
+  icon,
+  label,
+  onPress,
+  disabled,
+  accessibilityRole = 'button',
+  accessibilityLabel,
+  selected,
+  checked,
+  testID,
+}: {
+  icon?: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  accessibilityRole?: 'button' | 'switch';
+  accessibilityLabel?: string;
+  selected?: boolean;
+  checked?: boolean;
+  testID?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: !!disabled, selected, checked }}
+      testID={testID}
+      style={({ pressed }) => [styles.cell, (disabled || pressed) && styles.dim]}>
+      {icon && <Icon name={icon} size={17} tintColor={theme.text} style={styles.cellIcon} />}
+      <Text style={[styles.cellLabel, { color: theme.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   centerRow: {
     minHeight: 52,
@@ -401,8 +429,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     minHeight: 28,
   },
-  centerActions: { justifyContent: 'center', flexWrap: 'wrap', columnGap: 12 },
   title: { fontSize: 16, fontWeight: '600', flex: 1 },
+  done: { width: TARGET, height: TARGET, alignItems: 'center', justifyContent: 'center' },
+  cells: { flexDirection: 'row', alignItems: 'stretch' },
+  cell: {
+    flex: 1,
+    minHeight: TARGET,
+    paddingHorizontal: 4,
+    alignItems: 'stretch',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  cellIcon: { alignSelf: 'center' },
+  // Stretched across the cell (wider than the text it holds) and centred in it.
+  cellLabel: { fontSize: 13, textAlign: 'center' },
   action: {
     minHeight: 30,
     paddingHorizontal: 8,
@@ -410,16 +450,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  historyButton: {
-    minHeight: 44,
-    minWidth: 44,
-    paddingHorizontal: 5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
   small: { fontSize: 12 },
+  // Across the button, so the message wraps between words instead of losing letters.
+  retryText: { flex: 1, textAlign: 'center' },
   recordingRow: { flexDirection: 'row', gap: 8 },
   shortcut: { flex: 1 },
   toggle: { minWidth: 80 },

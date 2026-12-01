@@ -39,7 +39,9 @@ remains a physical check.
 ## Voiceover correction and captions (#224, #345)
 
 The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
-are lower-panel buttons. At large text sizes, Previous/Next tool pages through Fit, Transcript,
+are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
+Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
+words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
 Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
@@ -59,6 +61,10 @@ above the lower half of the screen (y 239–303). **Done** at the bottom (y 613�
 returns to the editor, where Snap spans y 315–379 and its center is in the lower
 half. The simulator verified this path. Thumb reach from either hand remains a
 physical check. [Simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
+
+On the Crop screen, Cancel and Done are still at the top (the deferred P1 item in the audit
+below). At large text sizes the title moves under them and the aspect presets wrap onto a
+second line, so every preset and Reset stays on screen (#375).
 
 ## Editor toolbar follow-up (#337)
 
