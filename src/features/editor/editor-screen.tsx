@@ -376,6 +376,8 @@ export function EditorScreen({
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
     [layout, snapEnabled, voiceover.takes],
   );
+  // The canvas's frame, ms: the preview and the export play a clip sped past it on its grid.
+  const canvasFrameMs = options ? 1000 / options.fps : 0;
   const previewOptions = useMemo(
     () => (options ? { ...options, ...voiceover.mix } : null),
     [options, voiceover.mix],
@@ -586,7 +588,7 @@ export function EditorScreen({
   useEffect(() => {
     const k = keepOn.current;
     if (!k) return;
-    const { keep, at } = placeKept(k, clips, layout, frameMs, Date.now());
+    const { keep, at } = placeKept(k, clips, layout, frameMs, Date.now(), canvasFrameMs);
     keepOn.current = keep;
     if (at !== null) ctl.endTrim(at);
     // Only a change of the clips places it (the layout follows them).
@@ -596,7 +598,15 @@ export function EditorScreen({
     const k = keepOn.current;
     // Wait for the preview's positions of these clips (`builtStatus` describes them).
     if (!k || !builtStatus) return;
-    const step = settleKept(k, clips, layout, frameMs, Date.now(), values.timeMs.get());
+    const step = settleKept(
+      k,
+      clips,
+      layout,
+      frameMs,
+      Date.now(),
+      values.timeMs.get(),
+      canvasFrameMs,
+    );
     keepOn.current = step.keep;
     if (step.at !== null) ctl.seekTo(step.at);
     // Only a new layout places it.
@@ -668,8 +678,8 @@ export function EditorScreen({
     }
     const lengthMs = (next.endMs - next.startMs) / next.speed;
     const start = trim.slotStartMs;
-    // The playhead goes to the new start, or to the last frame before the new end.
-    ctl.endTrim(side === 1 ? start : lastFrameAt(next, start, trim.frameMs));
+    // The playhead goes to the new start, or to the last frame played before the new end.
+    ctl.endTrim(side === 1 ? start : lastFrameAt(next, start, trim.frameMs, canvasFrameMs));
     return { leftMs: start, lengthMs };
   };
 
