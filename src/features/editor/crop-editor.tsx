@@ -1,17 +1,25 @@
 import { thumbnail } from '@mieweb/pulse-editor';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { Accent } from '@/constants/theme';
+import { Accent, MaxTextScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { ClipCrop } from '@/utils/segment-window';
 import { haptics } from '@/utils/haptics';
 
+import { cropHeaderStacked } from './crop-header-fit';
 import { clamp, normalizedCrop } from './timeline-geometry';
 
 const MIN_SIDE = 60;
@@ -52,6 +60,8 @@ type Props = {
  * outside the box. The crop is normalized to the displayed frame; Done stores it.
  */
 export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onDone }: Props) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = cropHeaderStacked(width, fontScale);
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const [frame, setFrame] = useState<{ uri: string; width: number; height: number } | null>(null);
@@ -282,6 +292,15 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
     return { left: b.x + b.w, right: 0, top: b.y, height: b.h };
   });
 
+  const title = (
+    <Text
+      accessibilityRole="header"
+      style={[styles.title, { color: theme.text }]}
+      maxFontSizeMultiplier={MaxTextScale}>
+      Crop
+    </Text>
+  );
+
   return (
     <View
       style={[
@@ -289,14 +308,35 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
         { paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: theme.background },
       ]}>
       <View style={styles.header}>
-        <Pressable onPress={onCancel} hitSlop={8} accessibilityRole="button">
-          <Text style={[styles.headerButton, { color: theme.text }]}>Cancel</Text>
+        {/* Cancel and Done fill the two sides, so each label has room to spare (Android's Bold
+            text draws "Cancel" wider than it is measured, #375); "Crop" goes under them where
+            the three wouldn't fit on one line. */}
+        <Pressable
+          onPress={onCancel}
+          hitSlop={8}
+          accessibilityRole="button"
+          style={styles.headerSide}>
+          <Text
+            style={[styles.headerButton, { color: theme.text }]}
+            maxFontSizeMultiplier={MaxTextScale}>
+            Cancel
+          </Text>
         </Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>Crop</Text>
-        <Pressable onPress={done} hitSlop={8} accessibilityRole="button" disabled={!image}>
-          <Text style={[styles.headerButton, styles.headerDone]}>Done</Text>
+        {!stacked && title}
+        <Pressable
+          onPress={done}
+          hitSlop={8}
+          accessibilityRole="button"
+          disabled={!image}
+          style={styles.headerSide}>
+          <Text
+            style={[styles.headerButton, styles.headerDone]}
+            maxFontSizeMultiplier={MaxTextScale}>
+            Done
+          </Text>
         </Pressable>
       </View>
+      {stacked && <View style={styles.stackedTitle}>{title}</View>}
       <GestureDetector gesture={gesture}>
         <View
           style={styles.stage}
@@ -359,6 +399,8 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
           )}
         </View>
       </GestureDetector>
+      {/* The presets and Reset wrap onto a second line rather than running off the screen's
+          sides at large text sizes (#375). */}
       <View style={styles.bottom}>
         {ASPECTS.map((a) => {
           const on = aspect === a.ratio;
@@ -369,7 +411,9 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
               style={[styles.chip, { backgroundColor: on ? theme.text : theme.backgroundElement }]}>
-              <Text style={[styles.chipText, { color: on ? theme.background : theme.text }]}>
+              <Text
+                style={[styles.chipText, { color: on ? theme.background : theme.text }]}
+                maxFontSizeMultiplier={MaxTextScale}>
                 {a.label}
               </Text>
             </Pressable>
@@ -379,7 +423,11 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
           onPress={reset}
           accessibilityRole="button"
           style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
-          <Text style={[styles.chipText, { color: theme.text }]}>Reset</Text>
+          <Text
+            style={[styles.chipText, { color: theme.text }]}
+            maxFontSizeMultiplier={MaxTextScale}>
+            Reset
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -391,14 +439,17 @@ const LINE = 'rgba(255,255,255,0.9)';
 const styles = StyleSheet.create({
   root: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   header: {
-    height: 48,
+    minHeight: 48,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
   },
-  headerButton: { fontSize: 17 },
-  headerDone: { fontWeight: '600', color: Accent },
+  headerSide: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  stackedTitle: { alignItems: 'center', paddingBottom: 8 },
+  // Spans its side: Cancel at the leading edge, Done at the trailing one.
+  headerButton: { fontSize: 17, textAlign: 'left' },
+  headerDone: { fontWeight: '600', color: Accent, textAlign: 'right' },
   title: { fontSize: 17, fontWeight: '600' },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   dim: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.55)' },
@@ -452,17 +503,19 @@ const styles = StyleSheet.create({
   },
   failed: {},
   bottom: {
-    height: 72,
+    minHeight: 72,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   chip: {
-    height: 34,
+    minHeight: 44,
     paddingHorizontal: 12,
-    borderRadius: 17,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
