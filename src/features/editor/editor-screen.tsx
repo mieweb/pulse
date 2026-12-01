@@ -90,6 +90,7 @@ import {
   clipSplitAnchor,
   keptAtSplit,
   type KeptPlayhead,
+  lastFrameAt,
   placeKept,
   settleKept,
   sourceFrameMs,
@@ -668,7 +669,7 @@ export function EditorScreen({
     const lengthMs = (next.endMs - next.startMs) / next.speed;
     const start = trim.slotStartMs;
     // The playhead goes to the new start, or to the last frame before the new end.
-    ctl.endTrim(side === 1 ? start : Math.max(start, start + lengthMs - trim.frameMs / next.speed));
+    ctl.endTrim(side === 1 ? start : lastFrameAt(next, start, trim.frameMs));
     return { leftMs: start, lengthMs };
   };
 

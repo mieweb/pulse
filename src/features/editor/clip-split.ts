@@ -139,12 +139,31 @@ export function playheadAtSource(
   const frame = frameMs[i] > 0 ? frameMs[i] : 0;
   const at = timeAtSource(c.edit, start, clamp(keep.sourceMs, startMs, endMs), frame);
   if (at < end || !(frame > 0)) return clamp(at, start, Math.max(start, end));
-  // Past the slot, the moment is on the clip's last source frame: where that frame starts, counted
-  // in whole frames from the first (not through the µs-rounded window ends, which can land a hair
-  // before it). Not the slot's end less a frame: the slot is whole ms (floored), so that can fall
-  // before the last frame, and the preview would show the one before it.
-  const frames = Math.max(1, Math.round((endMs - startMs) / frame));
-  return clamp(start + ((frames - 1) * frame) / c.edit.speed, start, Math.max(start, end));
+  // Past the slot, the moment is on the clip's last source frame.
+  return clamp(lastFrameAt(c.edit, start, frame), start, Math.max(start, end));
+}
+
+/**
+ * Where a clip's last source frame starts on the timeline, its slot starting at `slotStartMs` and
+ * `frameMs` its source frame (> 0), so the preview shows that frame there. Counted in whole frames
+ * from the first frame of the preview's window (`snapToFrame`), not through the µs-rounded window
+ * ends, which can land a hair before it. Not the slot's end less a frame: the stored end can be off
+ * the grid (a trim grip stores whole ms, 19733 for the frame at 19733.333), and the slot is whole
+ * ms (floored), so that can fall before the last frame, and the preview would show the one before.
+ *
+ * Rounded up to a whole µs: the iOS preview seeks to the nearest µs and shows the frame at or
+ * before it, so a frame start between two µs (18333.3333 ms) rounded down would show the frame
+ * before. Android shows the frame the time is in, which a µs later still is.
+ */
+export function lastFrameAt(
+  edit: { startMs: number; endMs: number; speed: number },
+  slotStartMs: number,
+  frameMs: number,
+): number {
+  const startMs = snapToFrame(edit.startMs, frameMs);
+  const frames = Math.max(1, Math.round((snapToFrame(edit.endMs, frameMs) - startMs) / frameMs));
+  const at = slotStartMs + ((frames - 1) * frameMs) / edit.speed;
+  return Math.ceil(at * 1000 - 1e-6) / 1000;
 }
 
 /** A playhead kept on a moment of a clip's source while the clips change (`playheadAtSource`). */

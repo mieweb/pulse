@@ -140,6 +140,13 @@ playhead on the boundary rather than a frame into the left half. Undo of a split
 right half's id; a moment kept in it moves to the rejoined clip of the same file, so Redo gets the
 cut back rather than the moment under the unchanged timeline position.
 
+A playhead placed on a clip's end (after an end trim, or a kept moment past the clip's slot) goes
+to where the clip's last source frame starts (`lastFrameAt`): counted in whole frames from the
+first frame of the preview's window, not as the stored end less a frame, since a trim grip stores
+its end in whole ms (19733 for the frame at 19733.333). It is rounded up to a whole microsecond:
+the iOS preview seeks to the nearest µs and shows the frame at or before that time, so a frame
+start rounded down would show the frame before.
+
 An image batch creates its history step with the first committed clip and extends that same step
 beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is
 canceled. A canceled partial batch keeps one history step for the clips already committed. The

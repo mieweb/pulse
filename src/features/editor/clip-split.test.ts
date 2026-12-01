@@ -10,6 +10,7 @@ import {
   clipSplitAnchor,
   keptAtSplit,
   type KeptPlayhead,
+  lastFrameAt,
   placeKept,
   playheadAtSource,
   settleKept,
@@ -596,5 +597,60 @@ describe('the playhead kept on one of two clips of the same file', () => {
     expect(playheadAtSource(clips, layout, { id: 'a', sourceMs: 1500 }, [f, f])).toBe(
       layout.starts[1] + 500,
     );
+  });
+});
+
+describe('the playhead after an end trim (#369)', () => {
+  const fps = 30;
+  const f = 1000 / fps;
+  /** The frame a paused seek to `timeMs` shows on iOS: the native seek rounds to the nearest µs,
+   * and AVPlayer shows the frame that started at or before it. Exact (no float slack). */
+  const iosShown = (
+    first: number,
+    slotStartMs: number,
+    speed: [number, number],
+    timeMs: number,
+  ) => {
+    const us = BigInt(Math.round(timeMs * 1000) - slotStartMs * 1000);
+    return first + Number((us * BigInt(speed[0] * fps)) / BigInt(speed[1] * 1_000_000));
+  };
+
+  it.each<[Engine, number, [number, number]]>([
+    ['ios', 1266.667, [1, 1]],
+    ['ios', 1266.667, [11, 10]],
+    ['ios', 0, [5, 4]],
+    ['ios', 1250, [1, 2]],
+    ['android', 1266.667, [1, 1]],
+    ['android', 1266.667, [11, 10]],
+    ['android', 0, [5, 4]],
+  ])('shows the last kept frame of each grip end on %s (start %s, speed %j)', (engine, s, sp) => {
+    let m!: typeof import('./clip-split');
+    jest.isolateModules(() => {
+      jest.doMock('@/utils/engine-rounding', () => ({ WHOLE_MS_BEFORE_FRAME: engine === 'ios' }));
+      m = jest.requireActual<typeof import('./clip-split')>('./clip-split');
+    });
+    const speed = sp[0] / sp[1];
+    const lead = { startMs: 0, endMs: 1234.5, speed: 1 };
+    const first = engineFrame(s, fps, engine);
+    for (let n = first + 2; n < first + 200; n++) {
+      // A trim grip stores its frame in whole ms (`timeline-geometry` snapToFrame).
+      const edit = { startMs: s, endMs: Math.round(n * f), speed };
+      const layout = engineLayout([lead, edit, lead], fps, Math.floor, engine);
+      const slot = layout.starts[1];
+      const last = engineFrame(edit.endMs, fps, engine) - 1;
+      const at = m.lastFrameAt(edit, slot, f);
+      expect(at).toBeLessThan(layout.starts[2]);
+      if (engine === 'ios') expect(iosShown(first, slot, sp, at)).toBe(last);
+      // Android's `frameStartMs`: the frame the time is in.
+      else expect(Math.floor(((first * f + (at - slot) * speed) * fps) / 1000 + 1e-6)).toBe(last);
+    }
+  });
+
+  it('is not the slot end less a frame (the reported 1× case: grip at 19733 ms)', () => {
+    const edit = { startMs: 1266.667, endMs: 19733, speed: 1 };
+    // Frames 38 to 591 play; 591 starts 553 frames in (18433.333 ms), here rounded up to the µs.
+    // The old placement landed 0.33 ms before it.
+    expect(lastFrameAt(edit, 0, f)).toBe(18433.334);
+    expect((edit.endMs - edit.startMs - f) / edit.speed).toBeLessThan(553 * f);
   });
 });
