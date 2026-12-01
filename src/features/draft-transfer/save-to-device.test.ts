@@ -38,9 +38,17 @@ describe('isPickerCancel', () => {
     expect(isPickerCancel({ code: 'ERR_PICKER_CANCELLED', message: 'cancelled' })).toBe(true);
   });
 
+  it('matches it in a minified release build, where the inferred code is renamed', () => {
+    const error = Object.assign(new Error('The file picker was cancelled by the user'), {
+      code: 'ERR_Z',
+    });
+    expect(isPickerCancel(error)).toBe(true);
+  });
+
   it('leaves real failures alone', () => {
     expect(isPickerCancel(new Error('ERR_PICKER_CANCELLED'))).toBe(false);
     expect(isPickerCancel({ code: 'ERR_UNABLE_TO_CREATE' })).toBe(false);
+    expect(isPickerCancel({ code: 'ERR_Z', message: 'Unable to create file' })).toBe(false);
     expect(isPickerCancel(null)).toBe(false);
     expect(isPickerCancel('ERR_PICKER_CANCELLED')).toBe(false);
   });
