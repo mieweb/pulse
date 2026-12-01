@@ -38,9 +38,21 @@ describe('isPickerCancel', () => {
     expect(isPickerCancel({ code: 'ERR_PICKER_CANCELLED', message: 'cancelled' })).toBe(true);
   });
 
+  it('matches it in a minified release build, where the inferred code is renamed', () => {
+    // As logged on a Galaxy S24 release build: Expo wraps the native message.
+    const error = Object.assign(
+      new Error(
+        "Call to function 'FileSystem.pickDirectoryAsync' has been rejected.\n→ Caused by: The file picker was cancelled by the user",
+      ),
+      { code: 'ERR_Z' },
+    );
+    expect(isPickerCancel(error)).toBe(true);
+  });
+
   it('leaves real failures alone', () => {
     expect(isPickerCancel(new Error('ERR_PICKER_CANCELLED'))).toBe(false);
     expect(isPickerCancel({ code: 'ERR_UNABLE_TO_CREATE' })).toBe(false);
+    expect(isPickerCancel({ code: 'ERR_Z', message: 'Unable to create file' })).toBe(false);
     expect(isPickerCancel(null)).toBe(false);
     expect(isPickerCancel('ERR_PICKER_CANCELLED')).toBe(false);
   });

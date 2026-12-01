@@ -20,12 +20,23 @@ const DOCUMENTS_URI =
 /** Bytes per read and write: a backup can be gigabytes, so it's copied a piece at a time. */
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
-/** The folder picker rejects with this code when the person backs out of it. */
+/** expo-file-system's `PickerCancelledException` message, the same in every build. */
+const PICKER_CANCELLED_MESSAGE = 'The file picker was cancelled by the user';
+
+/**
+ * Whether the folder picker rejected because the person backed out of it. Expo infers the code
+ * from the exception's class name, so a minified (release) build reports a renamed code such as
+ * `ERR_Z`; the message survives minification, so it is matched too. Expo wraps it as
+ * "Call to function … has been rejected.\n→ Caused by: <message>", so it's the message's end.
+ */
 export function isPickerCancel(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { code?: unknown }).code === 'ERR_PICKER_CANCELLED'
+    code === 'ERR_PICKER_CANCELLED' ||
+    (typeof code === 'string' &&
+      typeof message === 'string' &&
+      message.endsWith(PICKER_CANCELLED_MESSAGE))
   );
 }
 
