@@ -164,6 +164,11 @@ export function availableSetupGuides(
             'Once the preview appears, hold the round shutter to record. Slide up to zoom in or back down to widen the shot. Release to finish the beat. You can also tap to start and tap again to stop.',
         },
         {
+          title: 'Choose where the next beat goes',
+          instruction:
+            'With Pulse unlocked and clips in the recorder, lightly press Camera Control to show Insert Position. Slide to Start, a beat, or End. For example, Before beat 2 puts your next take between beats 1 and 2. Fully press and hold to record there. You can also tap a gap in the clip strip.',
+        },
+        {
           title: 'Find your locked recordings',
           instruction:
             'While locked, each finished beat appears in the strip at the bottom. Unlock and open Pulse to find the beats together in a new project.',

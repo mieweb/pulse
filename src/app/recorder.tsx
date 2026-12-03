@@ -1,5 +1,6 @@
 import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { anchorFromRouteParam, returnEditorTo } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
@@ -80,7 +81,7 @@ export default function RecorderRoute() {
         screenCapture={screenCapturePort}
         reserveForCapture={focused && blankProject === '1' && screenBeatInbox !== null}
         onProjectFocus={rememberCaptureProject}
-        HardwareShutter={HardwareShutter}
+        HardwareShutter={Platform.OS === 'ios' ? HardwareShutter : undefined}
         insertAnchor={insertAnchor}
         placeLabels={placeLabels}
       />

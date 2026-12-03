@@ -6,6 +6,7 @@ import type { ComponentType } from 'react';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { DraftContext } from '@/db/drafts';
 import type { HostContext } from '@/db/host-context';
+import type { InsertionPickerConfiguration, InsertionSelection } from './insertion-picker';
 
 /** What a draft this recorder creates starts with (read once, on mount). */
 export type RecorderNewDraft = {
@@ -39,6 +40,9 @@ export type RecorderEditAt = { clipId: string } | { anchor: ClipAnchor };
 
 export type HardwareShutterProps = {
   holdDurationMs: number;
+  cameraViewTag?: number;
+  insertionPicker?: InsertionPickerConfiguration;
+  onInsertionSelected?(event: { nativeEvent: InsertionSelection }): void;
   onShutter(): void;
   onHoldStart(): void;
   onHoldEnd(): void;

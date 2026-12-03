@@ -40,10 +40,11 @@ jest.mock('expo-crypto', () => {
 });
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
-import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
+import { END, anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { expoDb } from '@/db/client';
 import { addSegment, createDraft, deleteSegment, segmentsForDraft } from '@/db/drafts';
 import { parseEdit, renderKey } from '@/utils/segment-window';
+import { insertionPicker } from './insertion-picker';
 import {
   anchorAtBoundary,
   boundaryOf,
@@ -98,6 +99,49 @@ describe('the recorder’s insert cursor over real inserts', () => {
     };
   }
 
+  it.each([0, 1, 2, 3])('records at wheel boundary %i of a three-clip draft', async (index) => {
+    const draft = await abc();
+    const before = ids(draft);
+    const picker = insertionPicker(before, await segmentsForDraft(draft), END)!;
+    expect(picker.config).toMatchObject({
+      titles: ['Start', 'Before beat 2', 'Before beat 3', 'End'],
+      selectedIndex: 3,
+    });
+    const cursor =
+      picker.selection({ index, revision: picker.config.revision, selectionId: 1 }, END) ?? END;
+    const take = s(draft, 'take');
+    await addSegment(draft, clip(take), () => cursor);
+    expect(ids(draft)).toEqual([...before.slice(0, index), take, ...before.slice(index)]);
+  });
+
+  it('reflects a touch move, rejects an outdated clip order, and accepts rapid wheel selections', async () => {
+    const draft = await abc();
+    const rows = await segmentsForDraft(draft);
+    const original = ids(draft);
+    const order = [...original].reverse();
+    const beforeDrop = insertionPicker(original, rows, END)!;
+    const touch = anchorAtBoundary(1, order);
+    const afterDrop = insertionPicker(order, rows, touch)!;
+    expect(afterDrop.config.selectedIndex).toBe(1);
+    expect(afterDrop.config.titles).toEqual(['Start', 'Before beat 2', 'Before beat 1', 'End']);
+    expect(
+      afterDrop.selection(
+        { index: 0, revision: beforeDrop.config.revision, selectionId: 1 },
+        touch,
+      ),
+    ).toBeNull();
+    const event = (index: number) => ({
+      index,
+      revision: afterDrop.config.revision,
+      selectionId: index + 2,
+    });
+    for (const index of [-1, 0.5, 4]) expect(afterDrop.selection(event(index), touch)).toBeNull();
+    const first = afterDrop.selection(event(2), touch)!;
+    expect(first).toEqual(anchorAtBoundary(2, order));
+    expect(afterDrop.selection(event(1), first)).toEqual(touch);
+    expect(insertionPicker([], [], END)).toBeNull();
+  });
+
   it('keeps an exact editor point through the route and first load, then adds later takes before the right half', async () => {
     const d = await createDraft();
     const a = s(d, 'a');
@@ -114,6 +158,21 @@ describe('the recorder’s insert cursor over real inserts', () => {
     cursor.sync();
     expect(cursor.get()).toEqual(exact);
 
+    const wheel = insertionPicker(ids(d), [original], received, received)!;
+    expect(wheel.config.titles).toEqual(['Start', 'Editor position', 'End']);
+    expect(wheel.config.selectedIndex).toBe(1);
+    const select = (index: number, current: ClipAnchor) =>
+      wheel.selection({ index, revision: wheel.config.revision, selectionId: index + 1 }, current);
+    expect(select(1, received)).toBeNull();
+    expect(select(2, received)).toEqual(END);
+    expect(select(1, END)).toBe(received);
+    expect(
+      insertionPicker(ids(d), [{ ...original, originalFilename: 'replacement.mp4' }], received),
+    ).toBeNull();
+    expect(insertionPicker(ids(d), [original], END, received)?.config.revision).toBe(
+      wheel.config.revision,
+    );
+
     await addSegment(d, clip(s(d, 'x')), cursor.get);
     cursor.sync();
     expect(cursor.get()).toEqual({ before: right });
@@ -123,6 +182,9 @@ describe('the recorder’s insert cursor over real inserts', () => {
     const rows = await segmentsForDraft(d);
     expect(rows[0].originalFilename).toBe(original.originalFilename);
     expect(rows[3].originalFilename).toBe(original.originalFilename);
+    const afterSplit = insertionPicker(ids(d), rows, cursor.get(), received)!;
+    expect(afterSplit.config.titles).not.toContain('Editor position');
+    expect(afterSplit.config.selectedIndex).toBe(3);
     expect(parseEdit(rows[0].editState)?.endMs).toBe(1500);
     expect(parseEdit(rows[3].editState)?.startMs).toBe(1500);
   });

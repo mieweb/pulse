@@ -45,6 +45,14 @@ After unlock, the library imports the beats into one new local project in record
 [Saving locked sessions](persistence.md#lock-screen-recording-sessions-on-ios) ·
 [Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
 
+In the **unlocked recorder**, open a project with clips or record your first beat. Lightly press
+the lower-right Camera Control to show **Insert Position**. If another adjustment is selected,
+lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
+Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
+For example, to add a take between clips 1 and 2, slide to **Before beat 2**, then fully press
+and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
+below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
+
 On the iPhone 17 Pro simulator running iOS 26.0 at default text size, the circular widget
 appeared in **Add Widgets** alongside the existing system controls. A tap on the widget
 cold-launched Pulse, and a second tap with the recorder open returned to that recorder.
@@ -92,10 +100,9 @@ and zoom in the saved video still need a physical iPhone check.
 [After the same drag](images/ios-camera/locked-zoom-after.jpg).
 The viewfinder uses a frame from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
 
-During earlier testing, the upper-left Action button opened the standard recorder on an unlocked iPhone 17 Pro
-running iOS 27.2.1 with **Controls → Pulse Camera** selected. A physical iPhone check is
-still needed to establish whether that assignment delivers a second Action button press
-and release to the live recorder.
+The tester confirmed that the upper-left Action button and the lower-right Camera Control both
+supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
+needs a physical slide-and-record check, including thumb reach with each hand.
 
 ## TimeHuddle native return (#347)
 

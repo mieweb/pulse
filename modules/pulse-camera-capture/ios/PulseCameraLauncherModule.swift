@@ -93,8 +93,11 @@ public final class PulseCameraLauncherModule: Module {
     }
 
     View(PulseCameraShutterView.self) {
-      Events("onShutter", "onHoldStart", "onHoldEnd")
+      Events("onShutter", "onHoldStart", "onHoldEnd", "onInsertionSelected")
       Prop("holdDurationMs") { (view, duration: Double) in view.holdDurationMs = duration }
+      Prop("cameraViewTag") { (view, tag: Int?) in view.cameraViewTag = tag }
+      Prop("insertionPicker") { (view, props: InsertionPickerProps?) in view.insertionPicker = props }
+      OnViewDidUpdateProps { view in view.updatePicker() }
     }
   }
 
@@ -106,6 +109,20 @@ final class PulseCameraShutterView: ExpoView {
   let onShutter = EventDispatcher()
   let onHoldStart = EventDispatcher()
   let onHoldEnd = EventDispatcher()
+  let onInsertionSelected = EventDispatcher()
+  var cameraViewTag: Int?
+  var insertionPicker: InsertionPickerProps? {
+    didSet {
+      if insertionPicker?.revision != oldValue?.revision || insertionPicker?.titles != oldValue?.titles {
+        // Invalidate callbacks already en route to main, even if this clip order returns later.
+        unbindPicker()
+      } else if insertionPicker?.selectionId == nil, insertionPicker?.selectedIndex != oldValue?.selectedIndex {
+        pickerSelectionGeneration += 1
+      }
+    }
+  }
+  private var pickerBinding: InsertionPickerBinding?
+  private var pickerSelectionGeneration = 0
   private var press = HardwareShutterPress()
   var holdDurationMs: Double = 0 {
     didSet { updateInteraction() }
@@ -121,17 +138,55 @@ final class PulseCameraShutterView: ExpoView {
       for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
         center.addObserver(self, selector: #selector(sceneChanged(_:)), name: name, object: nil)
       }
+      center.addObserver(self, selector: #selector(previewChanged), name: .init("VisionCamera.previewSessionDidChange"), object: nil)
     }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     updateInteraction()
+    updatePicker()
   }
 
   @objc private func sceneChanged(_ note: Notification) {
     guard let scene = note.object as? UIScene, scene === window?.windowScene else { return }
-    updateInteraction(deactivating: note.name == UIScene.willDeactivateNotification)
+    let deactivating = note.name == UIScene.willDeactivateNotification
+    updateInteraction(deactivating: deactivating)
+    if deactivating { unbindPicker() } else { updatePicker() }
+  }
+
+  @objc private func previewChanged() { updatePicker() }
+
+  private func unbindPicker() {
+    pickerBinding?.update(nil, generation: pickerSelectionGeneration)
+    pickerBinding = nil
+  }
+
+  func updatePicker() {
+    guard #available(iOS 18.0, *), canCapture, let props = insertionPicker,
+          props.titles.indices.contains(props.selectedIndex), let cameraViewTag,
+          let preview = appContext?.findView(withTag: cameraViewTag, ofType: UIView.self)
+    else { unbindPicker(); return }
+
+    // The scoped VisionCamera patch replies synchronously on main for this specific React
+    // preview. A session replacement or front/back reconfiguration refreshes the binding.
+    var attached: AVCaptureSession?
+    let reply: (AVCaptureSession, DispatchQueue) -> Void = { session, queue in
+      attached = session
+      if self.pickerBinding?.session !== session {
+        self.unbindPicker()
+        self.pickerBinding = InsertionPositionPicker(session: session, queue: queue) {
+          [weak self] binding, revision, index, selectionId, generation in
+          guard let self, self.pickerBinding === binding, self.canCapture,
+                self.insertionPicker?.revision == revision, self.pickerSelectionGeneration == generation else { return }
+          self.onInsertionSelected(["revision": revision, "index": index, "selectionId": selectionId])
+        }
+      }
+      self.pickerBinding?.update(props, generation: self.pickerSelectionGeneration)
+    }
+    NotificationCenter.default.post(name: .init("VisionCamera.requestPreviewSession"),
+                                    object: preview, userInfo: ["reply": reply])
+    if attached == nil { unbindPicker() }
   }
 
   private var canCapture: Bool {
