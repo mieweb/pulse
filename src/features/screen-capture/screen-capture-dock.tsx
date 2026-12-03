@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { type ReactNode, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -5,7 +6,10 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { db } from '@/db/client';
 import { draftDisplayName, draftPlaceQuery } from '@/db/drafts';
+import { uploadJobs } from '@/db/schema';
+import { isLockedJobState } from '@/db/upload-jobs';
 import { useScreenTake } from '@/features/recorder/screen-take';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { useTheme } from '@/hooks/use-theme';
@@ -62,9 +66,24 @@ function DockBar({
 }) {
   const theme = useTheme();
   const placeLabels = usePlaceLabels();
-  const { data } = useLiveQuery(draftPlaceQuery(draftId ?? ''), [draftId]);
+  const { data, updatedAt } = useLiveQuery(draftPlaceQuery(draftId ?? ''), [draftId]);
+  const { data: jobs } = useLiveQuery(
+    db
+      .select({ state: uploadJobs.state })
+      .from(uploadJobs)
+      .where(eq(uploadJobs.draftId, draftId ?? '')),
+    [draftId],
+  );
   const row = data[0];
-  const project = row ? draftDisplayName(row.name, placeLabels(row.server, row.ref)) : null;
+  // The same rule the import applies (`draftTakesClips`): a project that is gone, uploading or
+  // locked by its upload job can't take the clip, so it goes to a new project instead.
+  const takesClips =
+    row != null &&
+    row.uploadStatus !== 'uploading' &&
+    !jobs.some((job) => isLockedJobState(job.state));
+  const project = takesClips ? draftDisplayName(row.name, placeLabels(row.server, row.ref)) : null;
+  const destination =
+    project != null ? `Saves to ${project}` : updatedAt ? 'Saves to a new project' : null;
   return (
     <View
       style={[
@@ -75,7 +94,7 @@ function DockBar({
           borderTopColor: theme.border,
         },
       ]}>
-      {project != null && (
+      {destination != null && (
         <ThemedText
           type="footnote"
           themeColor="textSecondary"
@@ -84,7 +103,7 @@ function DockBar({
           // The pill's label says it.
           importantForAccessibility="no"
           accessibilityElementsHidden>
-          {`Saves to ${project}`}
+          {destination}
         </ThemedText>
       )}
       <ScreenStopPill
@@ -95,7 +114,7 @@ function DockBar({
         stopping={stopping}
         onStop={() => void stopScreenCapture()}
         accessibilityLabel={
-          project != null ? `Stop screen recording. Saves to ${project}` : 'Stop screen recording'
+          destination != null ? `Stop screen recording. ${destination}` : 'Stop screen recording'
         }
       />
     </View>
