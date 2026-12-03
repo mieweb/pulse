@@ -905,13 +905,20 @@ export function RecorderScreen({
         <HardwareShutter
           holdDurationMs={RECORD_HOLD_MS}
           cameraViewTag={cameraViewTag}
+          // Stays attached through takes: adding or removing the control reconfigures the
+          // capture session, and doing that as a take starts can stall the recording for good.
           insertionPicker={
-            cameraViewTag && picker && !historyDisabled
+            cameraViewTag && picker
               ? { ...picker.config, selectionId: wheelEvent?.selectionId }
               : undefined
           }
           onInsertionSelected={({ nativeEvent }) => {
-            if (!cameraViewTag || !canChangePositionNow()) return;
+            if (!cameraViewTag) return;
+            if (!canChangePositionNow()) {
+              // Busy: keep the position, and step the Camera Control back to it.
+              setWheelMove({ anchor: getInsertAnchor(), event: nativeEvent });
+              return;
+            }
             const next = picker?.selection(nativeEvent, getInsertAnchor());
             if (next) {
               setInsertAnchor(next);

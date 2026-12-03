@@ -15,11 +15,34 @@ protocol InsertionPickerBinding: AnyObject {
 
 // Apple requires a controls delegate, including for custom pickers. If another client has
 // already supplied one, keep it. The shared fallback stays alive for any controls left over.
+//
+// Adding or removing a control while the system's Camera Control overlay presents it can stall
+// AVFoundation's capture-graph rebuild for good: the session never reconfigures again, so no
+// later recording starts or finishes (iPhone 17 Pro Max, iOS 26.5). Session control changes wait
+// until the overlay closes. Its callbacks and every change run on the session queue.
 @available(iOS 18.0, *)
 private final class PickerControlsDelegate: NSObject, AVCaptureSessionControlsDelegate {
   static let shared = PickerControlsDelegate()
-  func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
-  func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
+  private var active = Set<ObjectIdentifier>()
+  private var deferred: [ObjectIdentifier: [() -> Void]] = [:]
+
+  /// Runs `change` now, or once this session's controls overlay closes.
+  func whenInactive(_ session: AVCaptureSession, _ change: @escaping () -> Void) {
+    let id = ObjectIdentifier(session)
+    guard session.controlsDelegate === self, active.contains(id) else { return change() }
+    deferred[id, default: []].append(change)
+  }
+
+  func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {
+    active.insert(ObjectIdentifier(session))
+  }
+
+  func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {
+    let id = ObjectIdentifier(session)
+    active.remove(id)
+    for change in deferred.removeValue(forKey: id) ?? [] { change() }
+  }
+
   func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {}
   func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {}
 }
@@ -35,6 +58,7 @@ final class InsertionPositionPicker: InsertionPickerBinding {
   private var effectiveIndex = 0
   private var lastSelectionId = 0
   private var generation = 0
+  private var pendingChanges = 0
 
   init(session: AVCaptureSession, queue: DispatchQueue, selected: @escaping Selected) {
     self.session = session
@@ -46,8 +70,21 @@ final class InsertionPositionPicker: InsertionPickerBinding {
     // Use VisionCamera's capture queue for both AVFoundation configuration and picker actions.
     queue.async {
       self.generation = generation
-      self.apply(props)
+      // A step on the attached picker leaves the session alone. Anything that adds or removes
+      // a control waits for the overlay to close, and later updates queue behind it in order.
+      if self.pendingChanges == 0, self.isSelectionOnly(props) { return self.apply(props) }
+      self.pendingChanges += 1
+      PickerControlsDelegate.shared.whenInactive(self.session) {
+        self.pendingChanges -= 1
+        self.apply(props)
+      }
     }
+  }
+
+  private func isSelectionOnly(_ props: InsertionPickerProps?) -> Bool {
+    guard let props, picker != nil, let prior = rendered else { return false }
+    return props.titles.indices.contains(props.selectedIndex) && prior.revision == props.revision
+      && prior.titles == props.titles
   }
 
   private func apply(_ props: InsertionPickerProps?) {
