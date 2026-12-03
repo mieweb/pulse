@@ -38,7 +38,10 @@ export type UploadChoice = {
  * draft's own name, else by the place's label while its expired row is still in the pool
  * (`placeLabel`), else by the server's host. The person can still pick another destination.
  *
- * Any other draft defaults to the newest destination, as it always has.
+ * Any other draft (a Blank project, a Duplicate, an imported `.pulse`) is never given a place:
+ * a place's link is another ticket's single upload, so one tap must not spend it on this draft.
+ * It defaults to the newest destination that isn't a place (a server paired without a `ref`),
+ * else to nothing, and the person picks. Places stay in the list to pick.
  *
  * Nothing is decided before it is known: no default until the draft has loaded (`draft`
  * undefined), and no "open a new link" until the pool has (`poolReady`) — an empty pool that
@@ -59,7 +62,11 @@ export function uploadChoice(args: {
   const destinations = ownDestination
     ? [ownDestination, ...pool.filter((d) => d !== ownDestination)]
     : [...pool];
-  const defaultId = !draft ? null : place ? (ownDestination?.id ?? null) : (pool[0]?.id ?? null);
+  const defaultId = !draft
+    ? null
+    : place
+      ? (ownDestination?.id ?? null)
+      : (pool.find((d) => d.ref === null)?.id ?? null);
   const selectedId = pickedId && pool.some((d) => d.id === pickedId) ? pickedId : defaultId;
   // Only an unsent draft: uploading, its link was just claimed; uploaded, it needs none.
   const reopen =

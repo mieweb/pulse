@@ -4,6 +4,7 @@ import type { CameraRef } from 'react-native-vision-camera';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import { undoAdditionBatch } from '@/core/undo-additions';
 
+import { RecordingHold } from './recording-hold';
 import { useRecorder } from './use-recorder';
 
 // Run the recorder's save flow through its public controls. Native effects are intentionally
@@ -55,12 +56,14 @@ const mockAddSegment = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockAddSegmentCover = jest.fn<() => Promise<void>>();
 const mockExpectCover = jest.fn();
 const mockDeleteDraft = jest.fn<() => Promise<void>>();
+const mockCreateDraft = jest.fn<(draft: unknown) => Promise<string>>();
 jest.mock('@/db/drafts', () => ({
   addSegment: (...args: unknown[]) => mockAddSegment(...args),
   addSegmentCover: () => mockAddSegmentCover(),
   expectSegmentCover: (...args: unknown[]) => mockExpectCover(...args),
   segmentsForDraft: () => [],
   deleteDraft: () => mockDeleteDraft(),
+  createDraft: (draft: unknown) => mockCreateDraft(draft),
 }));
 jest.mock('@/db/settings', () => ({
   getRecorderPrefs: async () => ({ facing: 'back', stabilization: 'off', muted: false }),
@@ -128,18 +131,26 @@ const anchor: ClipAnchor = {
   split: { sourceMs: 1500, offsetMs: 1500, sourceKey: 'original.mp4', rightId: 'right' },
 };
 
-function renderRecorder() {
+const blank = { name: 'Project from link', context: { server: 'https://pulse.test', ref: 'room' } };
+function renderRecorder(initial: string | null = 'draft', reserveForCapture = false) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness, without a native renderer.
-  return useRecorder('draft', undefined, undefined, { insertAnchor: anchor });
+  return useRecorder(initial ?? undefined, initial ? undefined : blank, undefined, {
+    insertAnchor: anchor,
+    reserveForCapture,
+  });
+}
+
+function readyRecorder() {
+  const recorder = renderRecorder();
+  recorder.cameraRef.current = {} as CameraRef;
+  recorder.onCameraReady();
+  return renderRecorder();
 }
 
 async function recordTake() {
-  let recorder = renderRecorder();
-  recorder.cameraRef.current = {} as CameraRef;
-  recorder.onCameraReady();
-  recorder = renderRecorder();
+  const recorder = readyRecorder();
   recorder.toggleRecording();
   await recorder.finalizeRecording();
   return renderRecorder();
@@ -163,6 +174,75 @@ beforeEach(() => {
   mockHasRetainedUndo.mockReturnValue(false);
   mockWaitForUndoHistory.mockResolvedValue();
 });
+
+it('reserves an explicitly chosen blank project for its first external beat and uses it for later takes', async () => {
+  const creation = Promise.withResolvers<string>();
+  mockCreateDraft.mockReturnValueOnce(creation.promise);
+  const recorder = renderRecorder(null, true);
+  mockEffects.forEach((effect) => effect());
+  expect(mockCreateDraft).toHaveBeenCalledWith(blank);
+  const concurrentTake = recorder.ensureDraft();
+  creation.resolve('blank-project');
+  await expect(concurrentTake).resolves.toBe('blank-project');
+  const resumed = renderRecorder(null, true);
+  expect(resumed.draftId).toBe('blank-project');
+  await expect(resumed.ensureDraft()).resolves.toBe('blank-project');
+  expect(mockCreateDraft).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a blank recorder lazy when it was not explicitly chosen for capture', () => {
+  renderRecorder(null);
+  mockEffects.forEach((effect) => effect());
+  expect(mockCreateDraft).not.toHaveBeenCalled();
+});
+
+it('cleans up an empty reservation if the recorder closes while the project is being created', async () => {
+  const creation = Promise.withResolvers<string>();
+  mockCreateDraft.mockReturnValueOnce(creation.promise);
+  const recorder = renderRecorder(null, true);
+  const cleanup = mockEffects.map((effect) => effect());
+  const reservation = recorder.ensureDraft();
+  for (const dispose of cleanup) if (typeof dispose === 'function') dispose();
+  creation.resolve('abandoned-project');
+  await reservation;
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  expect(mockDeleteDraft).toHaveBeenCalledTimes(1);
+});
+
+it.each(['hold', 'tap'] as const)(
+  'a hardware hold release only saves a take started by that hold (%s)',
+  async (startedBy) => {
+    const recorder = readyRecorder();
+    const hold = new RecordingHold();
+    const saved = Promise.withResolvers<void>();
+    mockAddSegment.mockImplementationOnce(async () => saved.resolve());
+    let writeFile: (path: string) => void;
+    const stop = jest.fn(async () => writeFile('/camera/new.mov'));
+    mockCreateRecorder.mockResolvedValueOnce({
+      filePath: '/camera/new.mov',
+      startRecording: async (finished: (path: string) => void) => {
+        writeFile = finished;
+      },
+      stopRecording: stop,
+    });
+
+    if (startedBy === 'tap') recorder.toggleRecording();
+    await hold.begin('hardware', null, recorder.startHoldRecording);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(recorder.recordingShownNow()).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+    hold.end('hardware', recorder.endHoldRecording);
+    if (startedBy === 'tap') {
+      expect(stop).not.toHaveBeenCalled();
+      expect(recorder.recordingShownNow()).toBe(true);
+      recorder.toggleRecording();
+    }
+    await saved.promise;
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(mockPersistRecording).toHaveBeenCalledTimes(1);
+    expect(mockAddSegment).toHaveBeenCalledTimes(1);
+  },
+);
 
 describe('leaving a recorder whose last clip was taken out', () => {
   // Run the lifecycle effects only for cleanup checks; capture the native-free latest render.

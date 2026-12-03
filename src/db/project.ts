@@ -1,6 +1,6 @@
 import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { bindLegacyPicture } from './voiceover-picture-migration';
-import { eq, getTableColumns, inArray, is, sql } from 'drizzle-orm';
+import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -20,6 +20,7 @@ import {
 import { exportRelPath } from '@/utils/media-paths';
 import { liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
 import * as schema from './schema';
+import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
 
 // The `pulse-project` document (v2): every row of the chosen drafts — or of the whole library —
@@ -197,9 +198,9 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
     .all();
 }
 
-// Host launch permissions belong to this install. Apply this on both sides of a transfer,
-// including when importing a document produced by another implementation.
-function withoutNativeReturns(table: SQLiteTable, rows: Row[]): Row[] {
+// Launch permissions and pending screen-recording receipts belong to the originating phone.
+function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
+  if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
   if (table === schema.drafts)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null, uploadRef: null }));
   if (table === schema.uploadDestinations)
@@ -223,7 +224,7 @@ export function buildProject(
   for (const t of CARRIED) {
     const name = tableName(t);
     if (draftIds && !DRAFT_TABLES.has(name)) continue;
-    tables[name] = withoutNativeReturns(t, selectRows(conn, t, draftIds));
+    tables[name] = portableRows(t, selectRows(conn, t, draftIds));
   }
   const owners = historyOwners(conn);
   for (const row of tables.drafts ?? []) {
@@ -414,7 +415,7 @@ function insertAll(
     (rows.drafts ?? []).map((draft) => [draft.id, draft.lastModified ?? draft.createdAt ?? 0]),
   );
   for (const t of CARRIED) {
-    const source = withoutNativeReturns(t, rows[tableName(t)] ?? []);
+    const source = portableRows(t, rows[tableName(t)] ?? []);
     const list =
       t === schema.segments
         ? source.map((row) => ({
@@ -441,7 +442,12 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
   if (doc.scope !== 'library') throw new Error('Only a library backup can replace the library.');
   drizzle(conn).transaction((tx) => {
     tx.delete(schema.uploadJobs).run();
-    for (const t of [...CARRIED].reverse()) tx.delete(t).run();
+    for (const t of [...CARRIED].reverse()) {
+      // Leave a pre-upgrade receipt on this phone for the screen recorder to reconcile.
+      const replacedRows =
+        t === schema.settings ? ne(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY) : undefined;
+      tx.delete(t).where(replacedRows).run();
+    }
     insertAll(tx, doc.tables);
     if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
       for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
@@ -449,16 +455,18 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
   });
 }
 
+function hasTable(conn: SQLiteDatabase, table: SQLiteTable): boolean {
+  return (
+    conn.getFirstSync(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      tableName(table),
+    ) != null
+  );
+}
+
 /** The LOCAL tables `conn` has (a library before migration 0020 has none). */
 function localTablesIn(conn: SQLiteDatabase): SQLiteTable[] {
-  return TABLES.filter(
-    (t) =>
-      isLocal(t) &&
-      conn.getFirstSync(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        tableName(t),
-      ) != null,
-  );
+  return TABLES.filter((t) => isLocal(t) && hasTable(conn, t));
 }
 
 /** Empty `conn`'s LOCAL tables: a library backup's copy of the database carries none of them. */
@@ -466,15 +474,18 @@ export function clearLocalTables(conn: SQLiteDatabase): void {
   const tables = localTablesIn(conn);
   drizzle(conn).transaction((tx) => {
     for (const t of tables) tx.delete(t).run();
+    if (hasTable(conn, schema.settings)) {
+      tx.delete(schema.settings).where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY)).run();
+    }
   });
 }
 
 /**
  * Before a library backup's database (`to`) replaces this phone's (`from`), as `restoreProject`
  * does for a document: `to` gets this phone's receipts and local settings instead of any it has,
- * and no outbox jobs (the restore replaces every draft). A table `to` lacks (a backup from before
- * migration 0020) can't take rows: they're dropped, as on a fresh install. If the rows can't be
- * carried, `to` is left with none rather than another phone's.
+ * and no outbox jobs (the restore replaces every draft). New restores stage a schema with LOCAL
+ * tables. Older staged files can predate those tables. On a read failure, strip the incoming
+ * phone's LOCAL rows and its pre-upgrade screen recording receipt.
  */
 export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void {
   const target = localTablesIn(to);
@@ -484,8 +495,23 @@ export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void
     const rows = KEPT_BY_RESTORE.filter((t) => target.includes(t) && source.has(t)).map(
       (t) => [t, read.select().from(t).all() as Row[]] as const,
     );
+    // An older build may still have this phone's receipt in settings. Keep it there for
+    // the recorder to verify against the native inbox, even when a local receipt also exists.
+    const legacyReceipt = hasTable(from, schema.settings)
+      ? read
+          .select()
+          .from(schema.settings)
+          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
+          .get()
+      : undefined;
     drizzle(to).transaction((tx) => {
       for (const t of target) tx.delete(t).run();
+      if (hasTable(to, schema.settings)) {
+        tx.delete(schema.settings)
+          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
+          .run();
+        if (legacyReceipt) tx.insert(schema.settings).values(legacyReceipt).run();
+      }
       for (const [t, list] of rows) {
         for (let i = 0; i < list.length; i += 100) {
           tx.insert(t)

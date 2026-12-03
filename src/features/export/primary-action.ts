@@ -5,6 +5,11 @@ import type { ExportPolicy } from './contract';
 export const USE_VIDEO_LABEL = 'Use this video';
 export const UPLOAD_LABEL = 'Upload';
 export const PREPARING_LABEL = 'Preparing video…';
+/**
+ * Shown over the destinations while none is picked and the draft has no place of its own to
+ * wait for: nothing is chosen for it (`uploadChoice`), so Upload stays off until the person picks.
+ */
+export const CHOOSE_DESTINATION_LINE = 'Choose where to upload this project.';
 
 export type ExportActionsInput = {
   /** The shell's primary action (`onUse` isn't needed here). */

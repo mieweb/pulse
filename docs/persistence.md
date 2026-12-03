@@ -22,6 +22,50 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 The app logs the values it reads back as `[db] durability`.
 
+### iOS screen beats
+
+Opening a Pulse project in its recorder or editor selects it for quick capture on this device.
+The standalone app and its ReplayKit extension share that selection in their app group.
+Choosing **New project → Blank project** clears the previous selection and reserves the new
+recorder’s project so its first beat can come from another app. Closing an empty recorder uses
+the usual empty-project cleanup. Opening the library leaves the last project selected. A shortcut checks that the project can still accept beats.
+
+A broadcast started from Control Center snapshots the selected project at the start of recording.
+Starting from the project's **+ → Screen** also supplies its insertion point. After the broadcast
+finishes, the extension publishes each movie to its own folder in the app group with its captured
+destination. Pulse checks for completed movies when it opens or returns to the foreground.
+Recordings waiting from the same day can therefore belong to different projects. If the project
+is missing, deleted, or locked for upload when the clip is imported, Pulse creates a new one.
+
+Each broadcast ID supplies a stable segment ID. Before conversion, Pulse records the ID and
+destination in this phone’s `local_settings`. A library backup carries beats already saved in
+projects. A pending broadcast and its import receipt stay on the recording phone. Restoring a
+library keeps that phone’s pending import. For receipts from an earlier build, Pulse resumes
+the import or cleanup when the broadcast ID matches a movie in this phone’s inbox.
+
+A retry checks for the committed segment before importing again. Once the
+segment is saved, Pulse acknowledges just that movie and proceeds to the next recording. A failed
+conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
+recoverable through the screen recorder's existing shared-file location.
+
+### Lock Screen recording sessions on iOS
+
+While the phone is locked, the capture extension writes each beat into its system-managed
+recording session on the device. Its strip shows only beats from that session. After unlock,
+Pulse imports the session into a new local project. The regular recorder keeps using its
+selected project when launched on an unlocked phone.
+
+Pulse checks for sessions when the app opens or returns to the foreground and listens for
+delivery after launch. Sessions from earlier builds use the same import path.
+[Apple’s capture session documentation](https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager/sessioncontenturls)
+
+Pulse checks each movie against the recorder's media contract, copies the playable takes in
+recording order, then commits the draft, clip rows and a receipt in `local_settings` together.
+Pulse asks iOS to delete the session only after all its takes have been saved. If that request
+fails, the receipt lets Pulse retry even if the user has edited or deleted the draft.
+An interrupted take in the session's `Recording/` folder can be recovered if it contains
+playable video. If it becomes readable on a later attempt, Pulse puts it in a separate draft.
+
 ## Editor operations and Undo
 
 The editor has **one sticky + at the right edge of the clip row**, visible in both editor views
@@ -410,7 +454,9 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.
 - Each export builds its file in its own folder under `Caches/pulse-exports/`
   (`workspace.ts`), so a backup and a draft export never clear each other's files.
-- A backup from a newer schema is refused; an older one is migrated after the swap.
+- Pulse refuses backups from a newer schema. For backups that predate `local_settings`
+  (migration 0020), it stages the validated, migrated database so the receiving phone can
+  keep its pending receipts during the swap. Other older backups migrate after the swap.
 
 ## Namespaces (PulseKit)
 
@@ -481,7 +527,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | The installation id (made on first use) and the Wi-Fi-only choice.               | Kept.                           |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

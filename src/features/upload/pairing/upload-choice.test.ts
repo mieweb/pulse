@@ -38,13 +38,42 @@ const choose = (args: Partial<Parameters<typeof uploadChoice>[0]>) =>
   });
 
 describe('uploadChoice: a draft recorded for no place', () => {
-  it('defaults to the newest destination, in the pool’s own order', () => {
+  it('defaults to the newest destination that isn’t a place, in the pool’s own order', () => {
     const pool = [option('newest'), option('older', { ref: 'some-place' })];
     const choice = choose({ pool });
     expect(choice.selectedId).toBe('newest');
     expect(choice.destinations.map((d) => d.id)).toEqual(['newest', 'older']);
     expect(choice.ownDestination).toBeNull();
     expect(choice.reopen).toBeNull();
+  });
+
+  it('never preselects another ticket’s place, even when it is the newest', () => {
+    const pool = [
+      option('place-b', { ref: 'ticket:B', label: 'Ticket B' }),
+      option('plain'),
+      option('place-a', { ref: 'ticket:A', label: 'Ticket A' }),
+      option('older-plain'),
+    ];
+    const choice = choose({ pool });
+    expect(choice.selectedId).toBe('plain');
+    // The places stay listed, in the pool's order.
+    expect(choice.destinations.map((d) => d.id)).toEqual([
+      'place-b',
+      'plain',
+      'place-a',
+      'older-plain',
+    ]);
+  });
+
+  it('selects nothing when every destination is a place, and the person can pick one', () => {
+    const pool = [option('place-b', { ref: 'ticket:B' }), option('place-a', { ref: 'ticket:A' })];
+    const choice = choose({ pool });
+    expect(choice.selectedId).toBeNull();
+    expect(choice.reopen).toBeNull();
+    expect(choice.destinations.map((d) => d.id)).toEqual(['place-b', 'place-a']);
+    expect(choose({ pool, pickedId: 'place-a' }).selectedId).toBe('place-a');
+    // A pick that left the pool goes back to no default, not to another place.
+    expect(choose({ pool, pickedId: 'gone' }).selectedId).toBeNull();
   });
 
   it('never asks for a new link, with an empty pool or a full one', () => {

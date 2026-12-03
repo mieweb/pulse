@@ -58,6 +58,9 @@
   "expo": {
     "autolinking": {
       "nativeModulesDir": "../modules",
+      "exclude": [
+        "pulse-camera-capture"
+      ],
       "ios": {
         "buildFromSource": [
           "expo-file-system"

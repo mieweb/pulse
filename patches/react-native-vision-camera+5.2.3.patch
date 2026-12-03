@@ -21,3 +21,69 @@ index d75f186..f8c68a8 100644
    }
  
  val CameraCharacteristics.supportsDistortionCorrection: Boolean
+diff --git a/node_modules/react-native-vision-camera/ios/Hybrid Objects/HybridCameraSession.swift b/node_modules/react-native-vision-camera/ios/Hybrid Objects/HybridCameraSession.swift
+index c74356e..4fd86b4 100644
+--- a/node_modules/react-native-vision-camera/ios/Hybrid Objects/HybridCameraSession.swift
++++ b/node_modules/react-native-vision-camera/ios/Hybrid Objects/HybridCameraSession.swift
+@@ -10,7 +10,7 @@ import NitroModules
+
+ final class HybridCameraSession: HybridCameraSessionSpec {
+   let session: AVCaptureSession
+-  private static let queue: DispatchQueue = DispatchQueue(
++  static let queue: DispatchQueue = DispatchQueue(
+     label: "com.margelo.camera.session",
+     qos: .userInteractive,
+     attributes: [],
+diff --git a/node_modules/react-native-vision-camera/ios/Hybrid Objects/Views/HybridPreviewView.swift b/node_modules/react-native-vision-camera/ios/Hybrid Objects/Views/HybridPreviewView.swift
+index 00d7532..7f55a7c 100644
+--- a/node_modules/react-native-vision-camera/ios/Hybrid Objects/Views/HybridPreviewView.swift
++++ b/node_modules/react-native-vision-camera/ios/Hybrid Objects/Views/HybridPreviewView.swift
+@@ -10,6 +10,32 @@ import NitroImage
+ import NitroModules
+
+ final class HybridPreviewView: HybridPreviewViewSpec {
++  // A native client can configure the session belonging to a specific React preview on
++  // VisionCamera's own serial queue, without looking through preview layer internals.
++  private var sessionRequest: NSObjectProtocol?
++  override init() {
++    super.init()
++    sessionRequest = NotificationCenter.default.addObserver(
++      forName: Notification.Name("VisionCamera.requestPreviewSession"), object: nil, queue: .main
++    ) { [weak self] request in
++      guard let self, let root = request.object as? UIView, self.view.isDescendant(of: root),
++        let layer = self.previewLayer, layer.isPreviewing, let session = layer.session,
++        let reply = request.userInfo?["reply"] as? (AVCaptureSession, DispatchQueue) -> Void
++      else { return }
++      reply(session, HybridCameraSession.queue)
++    }
++  }
++
++  deinit {
++    if let sessionRequest { NotificationCenter.default.removeObserver(sessionRequest) }
++  }
++
++  private func notifySessionChanged() {
++    DispatchQueue.main.async {
++      NotificationCenter.default.post(name: Notification.Name("VisionCamera.previewSessionDidChange"), object: self.view)
++    }
++  }
++
+   var view: UIView = AutoLayerResizingView()
+   var previewOutput: (any HybridCameraPreviewOutputSpec)? {
+     didSet {
+@@ -125,6 +151,7 @@ final class HybridPreviewView: HybridPreviewViewSpec {
+
+   private func updatePreviewLayer() {
+     DispatchQueue.main.async {
++      self.notifySessionChanged()
+       if let previewLayer = self.previewLayer {
+         // Remove all sublayers that are not our AVCaptureVideoPreviewLayer
+         self.view.layer.sublayers?.removeAll { $0 != previewLayer }
+@@ -148,6 +175,7 @@ final class HybridPreviewView: HybridPreviewViewSpec {
+               let isPreviewing = change.newValue
+             else { return }
+             guard wasPreviewing != isPreviewing else { return }
++            self.notifySessionChanged()
+             if isPreviewing {
+               logger.info("PreviewView started!")
+               self.onPreviewStarted?()

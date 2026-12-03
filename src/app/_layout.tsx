@@ -26,6 +26,8 @@ import { pairingSheetOptions } from '@/features/upload/pairing/pairing-sheet';
 import { poolProvider } from '@/features/upload/pairing/pool-provider';
 import { UploadDeepLinkProvider } from '@/features/upload/pairing/upload-deep-link-provider';
 import { useThemeMode } from '@/hooks/use-theme';
+import { LockedCaptureLifecycle } from '@/shell/standalone/locked-camera/lifecycle';
+import { CameraLaunchListener } from '@/shell/standalone/camera-controls';
 import { copyToClipboard } from '@/utils/clipboard';
 import { tallSheetOptions } from '@/utils/sheet-fit';
 
@@ -83,10 +85,14 @@ function ThemedNavigation() {
       {/* First, so the upload manager has its toast before any link or screen starts an upload. */}
       <UploadsStarter />
       <ScreenCaptureLifecycle />
+      <LockedCaptureLifecycle />
+      <CameraLaunchListener />
       <UploadDeepLinkProvider>
         {/* A screen take's Stop under every screen that doesn't show its own (#354). */}
         <ScreenCaptureDock>
           <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="ios-setup" options={fullScreen} />
+            <Stack.Screen name="capture-beat" options={fullScreen} />
             <Stack.Screen name="recorder" options={fullScreen} />
             <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="export" options={fullScreen} />

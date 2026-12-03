@@ -14,16 +14,20 @@ import {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { ThemedView } from '@/components/themed-view';
-import { END } from '@/core/clip-anchor';
+import { END, type ClipAnchor } from '@/core/clip-anchor';
+import { orderShown } from '@/features/recorder/insert-point';
+import { insertionPicker, type InsertionSelection } from '@/features/recorder/insertion-picker';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
 import { getSetting, setSetting } from '@/db/settings';
+import type { Segment } from '@/db/schema';
 import { GlassPill } from '@/components/glass-pill';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { CameraControls } from '@/features/recorder/camera-controls';
+import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
@@ -52,6 +56,11 @@ import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
 import { useRecorderGestures } from '@/features/recorder/use-recorder-gestures';
 import { useRecorderPermissions } from '@/features/recorder/use-recorder-permissions';
+import {
+  RECORD_HOLD_MS,
+  RecordingHold,
+  type ShutterSource,
+} from '@/features/recorder/recording-hold';
 import { RecordingTimer } from '@/features/recorder/recording-timer';
 import type { RecorderScreenProps } from '@/features/recorder/contract';
 import { setClipQueuePaused } from '@/features/transcription/clip-queue';
@@ -124,7 +133,7 @@ function pickCamera(devices: CameraDevice[], position: 'front' | 'back'): Camera
 
 // Upper zoom cap (factor). Devices expose 100x+ of mostly-unusable digital zoom; cap so the
 // drag/pinch range stays useful. Tunable on-device.
-const MAX_ZOOM_FACTOR = 16;
+const MAX_ZOOM_FACTOR = recorderStyle.maxZoomFactor;
 // A second -11800 landing this soon after a recovery bounce means the rebuilt session hit the
 // same wall (an undetected call still owns the mic) — stop bouncing and drop the mic instead.
 const SESSION_ERROR_ESCALATION_MS = 3000;
@@ -145,6 +154,9 @@ export function RecorderScreen({
   onExport,
   onClose,
   screenCapture,
+  HardwareShutter,
+  onProjectFocus,
+  reserveForCapture,
   insertAnchor: initialInsertAnchor,
   placeLabels,
 }: RecorderScreenProps) {
@@ -210,6 +222,7 @@ export function RecorderScreen({
     deleteSegment,
   } = useRecorder(initialDraftId, newDraft, screenCapture, {
     insertAnchor: initialInsertAnchor,
+    reserveForCapture,
   });
   // Clips copied from another draft go in at the insert cursor, into this draft (made if needed).
   const anotherPulse = useFromAnotherPulse({
@@ -305,6 +318,11 @@ export function RecorderScreen({
   // While the editor or Export is presented over this one, the recorder is unfocused — drop the
   // camera session so it isn't capturing (and burning power) behind the modal. Restored on return.
   const [focused, setFocused] = useState(true);
+  useScreenFocusEffect(
+    useCallback(() => {
+      if (draftId) onProjectFocus?.(draftId);
+    }, [draftId, onProjectFocus]),
+  );
   const history = useRecorderHistory(draftId, focused);
   // One screen opened per tap: the shell adds a screen each time, and two taps before it's shown
   // would stack two editors over the same draft. Open again once back on this screen. Edits an
@@ -369,6 +387,26 @@ export function RecorderScreen({
     } else if (!bar.stale) setBar({ ...bar, stale: true });
   }
 
+  const [dropped, setDropped] = useState<{ base: Segment[]; ids: string[] } | null>(null);
+  const segmentIds = useMemo(() => bar.segments.map((s) => s.id), [bar.segments]);
+  const shownIds = orderShown(bar.segments, segmentIds, dropped);
+  const [wheelMove, setWheelMove] = useState<{
+    anchor: ClipAnchor;
+    event: InsertionSelection;
+  } | null>(null);
+  const picker = useMemo(
+    () =>
+      HardwareShutter
+        ? insertionPicker(shownIds, bar.segments, insertAnchor, initialInsertAnchor)
+        : null,
+    [HardwareShutter, shownIds, bar.segments, insertAnchor, initialInsertAnchor],
+  );
+
+  const wheelEvent =
+    wheelMove?.anchor === insertAnchor && wheelMove.event.revision === picker?.config.revision
+      ? wheelMove.event
+      : undefined;
+
   // Captions: each clip is transcribed in the background between takes (never while recording:
   // the model would compete with the capture, so the queue pauses and resumes after the take).
   // In the embed the host can turn that off (`configure({captions: {autoGenerate: false}})`), and
@@ -424,6 +462,7 @@ export function RecorderScreen({
   // would open nothing (see camera-holder.ts). Same commit as the focus, like the handoff.
   const [cameraHolder] = useState(() => ({}));
   const [cameraKey, setCameraKey] = useState(0);
+  const [cameraViewTag, setCameraViewTag] = useState<number>();
   useEffect(() => takeCamera(cameraHolder), [cameraHolder, cameraKey]);
   useEffect(() => () => releaseCamera(cameraHolder), [cameraHolder]);
   const [wasFocused, setWasFocused] = useState(focused);
@@ -592,6 +631,15 @@ export function RecorderScreen({
   // writes back what it actually did (a start it refused, a hold dropped below), and the button
   // follows the take's own state too (see RecordButton).
   const recordingShown = useSharedValue(false);
+  const shutterStarting = useRef(0);
+  const acquireForShutter = useCallback(async () => {
+    shutterStarting.current++;
+    try {
+      await acquireFocus();
+    } finally {
+      shutterStarting.current--;
+    }
+  }, [acquireFocus]);
 
   const onToggle = useCallback(async () => {
     const starting = !recordingShownNow();
@@ -602,7 +650,7 @@ export function RecorderScreen({
     // Only a tap that starts (or queues) a take waits: one that stops a take or takes back a
     // queued one must act at once, or the queued take could start during the wait and this tap
     // then stop it, leaving a short clip.
-    if (starting && !micOff && !callActive) await acquireFocus();
+    if (starting && !micOff && !callActive) await acquireForShutter();
     toggleRecording();
     recordingShown.set(recordingShownNow());
   }, [
@@ -611,40 +659,43 @@ export function RecorderScreen({
     recordingShown,
     micOff,
     callActive,
-    acquireFocus,
+    acquireForShutter,
     diskAllowsTake,
   ]);
 
-  // Hold-to-record needs more than onToggle: acquire() is awaited, and the gesture's
-  // release reaches JS straight away via scheduleOnRN — a quick press-release could run onHoldEnd
-  // BEFORE the delayed startHoldRecording() (holdInitiatedRef still false, so nothing to
-  // stop), and the start would then fire AFTER the gesture ended, leaving an unheld
-  // in-progress recording. Every hold edge bumps a sequence number; the delayed start is
-  // dropped when its hold is no longer the live one.
-  const holdSeqRef = useRef(0);
-  const onHoldStart = useCallback(async () => {
-    const seq = ++holdSeqRef.current;
-    if (!recordingShownNow() && !diskAllowsTake()) {
+  // The first shutter held owns the take, including while waiting for audio focus.
+  const [hold] = useState(() => new RecordingHold());
+  const onHoldStart = useCallback(
+    async (source: ShutterSource = 'touch') => {
+      if (!recordingShownNow() && !diskAllowsTake()) {
+        recordingShown.set(recordingShownNow());
+        return;
+      }
+      await hold.begin(
+        source,
+        !micOff && !callActive ? acquireForShutter : null,
+        startHoldRecording,
+      );
       recordingShown.set(recordingShownNow());
-      return;
-    }
-    if (!micOff && !callActive) await acquireFocus();
-    if (seq === holdSeqRef.current) startHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [
-    micOff,
-    callActive,
-    acquireFocus,
-    startHoldRecording,
-    recordingShownNow,
-    recordingShown,
-    diskAllowsTake,
-  ]);
-  const onHoldEnd = useCallback(() => {
-    holdSeqRef.current++;
-    endHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [endHoldRecording, recordingShownNow, recordingShown]);
+    },
+    [
+      hold,
+      micOff,
+      callActive,
+      acquireForShutter,
+      startHoldRecording,
+      recordingShownNow,
+      recordingShown,
+      diskAllowsTake,
+    ],
+  );
+  const onHoldEnd = useCallback(
+    (source: ShutterSource = 'touch') => {
+      hold.end(source, endHoldRecording);
+      recordingShown.set(recordingShownNow());
+    },
+    [hold, endHoldRecording, recordingShownNow, recordingShown],
+  );
 
   // The record button's gestures, and a screen reader's activation of it: not while "Record
   // without sound?" waits for an answer.
@@ -777,11 +828,12 @@ export function RecorderScreen({
     isImporting ||
     dragging;
   const canOpenEdit = draftId !== null && (segments.length > 0 || history.keepEmptyOpen);
-  const applyHistory = (apply: () => void) => {
-    // The gesture can start a take or queue one before the next render disables these buttons.
-    if (!historyDisabled && !opening.current && !recordingShownNow() && !recordingShown.get())
-      apply();
-  };
+  const canChangePositionNow = () =>
+    !historyDisabled &&
+    !opening.current &&
+    shutterStarting.current === 0 &&
+    !recordingShownNow() &&
+    !recordingShown.get();
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -789,6 +841,15 @@ export function RecorderScreen({
         <Camera
           key={cameraKey}
           ref={cameraRef}
+          onLayout={
+            HardwareShutter
+              ? ({ nativeEvent }) => {
+                  // Fabric adds the emitting view's tag to every event, including layout.
+                  if ('target' in nativeEvent && typeof nativeEvent.target === 'number')
+                    setCameraViewTag(nativeEvent.target);
+                }
+              : undefined
+          }
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={cameraActive}
@@ -837,6 +898,36 @@ export function RecorderScreen({
             if (!micOff && !callActive) void acquireFocus();
           }}
           onError={onCameraError}
+        />
+      )}
+
+      {HardwareShutter && device && cameraActive && appActive && recordEnabled && (
+        <HardwareShutter
+          holdDurationMs={RECORD_HOLD_MS}
+          cameraViewTag={cameraViewTag}
+          // Stays attached through takes: adding or removing the control reconfigures the
+          // capture session, and doing that as a take starts can stall the recording for good.
+          insertionPicker={
+            cameraViewTag && picker
+              ? { ...picker.config, selectionId: wheelEvent?.selectionId }
+              : undefined
+          }
+          onInsertionSelected={({ nativeEvent }) => {
+            if (!cameraViewTag) return;
+            if (!canChangePositionNow()) {
+              // Busy: keep the position, and step the Camera Control back to it.
+              setWheelMove({ anchor: getInsertAnchor(), event: nativeEvent });
+              return;
+            }
+            const next = picker?.selection(nativeEvent, getInsertAnchor());
+            if (next) {
+              setInsertAnchor(next);
+              setWheelMove({ anchor: next, event: nativeEvent });
+            }
+          }}
+          onShutter={onToggle}
+          onHoldStart={() => void onHoldStart('hardware')}
+          onHoldEnd={() => onHoldEnd('hardware')}
         />
       )}
 
@@ -940,8 +1031,8 @@ export function RecorderScreen({
                   canUndo={history.canUndo}
                   canRedo={history.canRedo}
                   disabled={historyDisabled}
-                  onUndo={() => applyHistory(history.undo)}
-                  onRedo={() => applyHistory(history.redo)}
+                  onUndo={() => canChangePositionNow() && history.undo()}
+                  onRedo={() => canChangePositionNow() && history.redo()}
                 />
               </Animated.View>
             </View>
@@ -987,6 +1078,10 @@ export function RecorderScreen({
           <SegmentBar
             key={bar.key}
             segments={bar.segments}
+            ids={segmentIds}
+            shownIds={shownIds}
+            onDropOrderChange={setDropped}
+            revealCursorRequest={wheelEvent?.selectionId}
             // Redo may be committed a render before the restored clip reaches the live query.
             keepEmptySpace={history.keepEmptyOpen || history.canUndo}
             firstClipOverlay={
@@ -998,7 +1093,10 @@ export function RecorderScreen({
             onReorder={history.reorder}
             insertAnchor={insertAnchor}
             onInsertAnchorChange={(anchor, expected) => {
-              if (!expected || getInsertAnchor() === expected) setInsertAnchor(anchor);
+              if (!expected || getInsertAnchor() === expected) {
+                setWheelMove(null);
+                setInsertAnchor(anchor);
+              }
             }}
             // Held still while a take records: it's where the take goes.
             cursorEnabled={!isRecording && !history.replaying}

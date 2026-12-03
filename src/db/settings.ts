@@ -37,6 +37,13 @@ export async function setSelectedModel(id: string | null): Promise<void> {
     .onConflictDoUpdate({ target: settings.key, set: { value: id } });
 }
 
+// A timestamp postpones the setup reminder. Opening the guide retires it.
+export const IOS_SETUP_REMINDER_KEY = 'iosSetup.reminder';
+export const iosSetupReminderQuery = db
+  .select({ value: settings.value })
+  .from(settings)
+  .where(eq(settings.key, IOS_SETUP_REMINDER_KEY));
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 /** Live-queryable: the stored appearance preference, if the user has set one. */

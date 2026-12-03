@@ -16,6 +16,11 @@ export function closeToHome() {
   else router.replace('/');
 }
 
+/** Preserve a visible recorder's draft and insert point. Coalesce taps queued from another screen. */
+export function openRecorderFromControl(pathname: string) {
+  if (pathname !== '/recorder' && pathname !== '/capture-beat') router.navigate('/capture-beat');
+}
+
 /**
  * The params of an editor the recorder's Edit opens (src/app/editor.tsx reads them): on the clip
  * tapped, else at the insert cursor (`anchorToRouteParam`).

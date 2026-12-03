@@ -51,7 +51,13 @@ const DATE_LABEL_REFRESH_MS = 60_000;
  * and + for a new project. No router: where a draft, + and About go is the caller's
  * (`DraftsScreenProps`), and whether the screen is the one on top comes through the focus port.
  */
-export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: DraftsScreenProps) {
+export function DraftsScreen({
+  onRecord,
+  onOpenDraft,
+  onAbout,
+  onClose,
+  aboutTip,
+}: DraftsScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
@@ -318,12 +324,21 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="About"
-              accessibilityHint="Shows the version, build details and debug logs"
+              accessibilityHint={
+                aboutTip
+                  ? 'Includes a guide to quick capture on iOS'
+                  : 'Shows the version, build details and debug logs'
+              }
               style={({ pressed }) => [
                 styles.headerButton,
                 pressed && { backgroundColor: theme.backgroundSelected },
               ]}>
-              <Icon name="info.circle" size={20} tintColor={theme.text} scalesWithText={1.3} />
+              <Icon
+                name={aboutTip ? 'info.circle.fill' : 'info.circle'}
+                size={20}
+                tintColor={aboutTip ? theme.accent : theme.text}
+                scalesWithText={1.3}
+              />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 About
               </ThemedText>
@@ -382,7 +397,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.list,
-            { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
+            {
+              paddingBottom:
+                aboutTip && !selectionMode
+                  ? Spacing.two
+                  : insets.bottom + Spacing.six + Spacing.four,
+            },
           ]}
           renderItem={({ item }) => {
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
@@ -426,6 +446,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
             );
           }}
         />
+      )}
+
+      {!selectionMode && aboutTip && (
+        <View style={{ marginBottom: insets.bottom + FAB_SIZE + Spacing.four + Spacing.two }}>
+          {aboutTip}
+        </View>
       )}
 
       {/* Android's share sheet has no Files target for a .pulse, so it gets Save to device beside
