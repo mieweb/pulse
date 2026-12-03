@@ -104,6 +104,7 @@ module.exports = function withIosCameraControls(config) {
           'Resources',
         );
       } else {
+        addMember(project, group, sources, 'LockedCameraLifecycle.swift', 'Sources');
         const generated = path.join(
           cfg.modRequest.platformProjectRoot,
           capture,

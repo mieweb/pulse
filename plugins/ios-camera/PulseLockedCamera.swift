@@ -40,10 +40,9 @@ private struct LockedRecorderView: View {
         }
         .background(.black)
         .preferredColorScheme(.dark)
-        .task { await recorder.activate() }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
-            case .active: Task { await recorder.activate() }
+            case .active: recorder.activate()
             case .inactive, .background: recorder.deactivate()
             @unknown default: break
             }
@@ -52,13 +51,13 @@ private struct LockedRecorderView: View {
                                                         object: recorder.engine.session)) { _ in recorder.interrupt() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.interruptionEndedNotification,
                                                         object: recorder.engine.session)) { _ in
-            if scenePhase == .active { Task { await recorder.activate() } }
+            if scenePhase == .active { recorder.activate() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.runtimeErrorNotification,
                                                         object: recorder.engine.session)) { note in
             recorder.interrupt()
             if scenePhase == .active, (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset {
-                Task { await recorder.activate() }
+                recorder.activate()
             }
         }
         .onDisappear { recorder.deactivate() }
@@ -315,32 +314,32 @@ private final class MovieSession: @unchecked Sendable {
         }
     }
 
-    func start(allowAudio: Bool) async -> (running: Bool, hasAudio: Bool) {
-        await withCheckedContinuation { continuation in
-            queue.async { [self] in
-                if session.inputs.isEmpty {
-                    guard configureVideo() else {
-                        continuation.resume(returning: (false, false))
-                        return
-                    }
-                    if let camera = (session.inputs.first as? AVCaptureDeviceInput)?.device {
-                        applyRecorderFormat(camera)
-                    }
-                }
-                // iOS expects a live viewfinder immediately, including while someone
-                // decides whether to unlock the app to grant microphone access.
-                if allowAudio, output.connection(with: .audio) == nil,
-                   let mic = AVCaptureDevice.default(for: .audio),
-                   let input = try? AVCaptureDeviceInput(device: mic) {
-                    session.beginConfiguration()
-                    if session.canAddInput(input) { session.addInput(input) }
-                    session.commitConfiguration()
-                }
-                if !session.isRunning { session.startRunning() }
-                continuation.resume(returning: (session.isRunning && !session.isInterrupted,
-                                                output.connection(with: .audio) != nil))
+    // Enqueue synchronously so starts and stops follow the order of the scene events.
+    func start(allowAudio: Bool, completion: @escaping @MainActor ((running: Bool, hasAudio: Bool)) -> Void) {
+        queue.async { [self] in
+            let state = startRunning(allowAudio: allowAudio)
+            Task { @MainActor in completion(state) }
+        }
+    }
+
+    private func startRunning(allowAudio: Bool) -> (running: Bool, hasAudio: Bool) {
+        if session.inputs.isEmpty {
+            guard configureVideo() else { return (false, false) }
+            if let camera = (session.inputs.first as? AVCaptureDeviceInput)?.device {
+                applyRecorderFormat(camera)
             }
         }
+        // iOS expects a live viewfinder immediately, including while someone
+        // decides whether to unlock the app to grant microphone access.
+        if allowAudio, output.connection(with: .audio) == nil,
+           let mic = AVCaptureDevice.default(for: .audio),
+           let input = try? AVCaptureDeviceInput(device: mic) {
+            session.beginConfiguration()
+            if session.canAddInput(input) { session.addInput(input) }
+            session.commitConfiguration()
+        }
+        if !session.isRunning { session.startRunning() }
+        return (session.isRunning && !session.isInterrupted, output.connection(with: .audio) != nil)
     }
 
     func stop() {
@@ -438,7 +437,7 @@ private final class LockedRecorder: NSObject, ObservableObject, AVCaptureFileOut
     @Published private(set) var beats = [LockedBeat]()
     @Published private(set) var message: String?
     private var shouldRun = false
-    private var preparing = false
+    private var lifecycle = LockedCameraLifecycle()
     private var activeMovie: URL?
     private var takeStarted = Date()
     private var takeStopped: Date?
@@ -450,31 +449,28 @@ private final class LockedRecorder: NSObject, ObservableObject, AVCaptureFileOut
 
     init(session: LockedCameraCaptureSession) { self.session = session }
 
-    func activate() async {
+    func activate() {
         shouldRun = true
-        guard !preparing, !ready else { return }
+        guard !ready else { return }
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             report(String(localized: "Open Pulse to allow camera access."))
             return
         }
-        preparing = true
+        guard let generation = lifecycle.beginStart() else { return }
         let allowAudio = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        let state = await engine.start(allowAudio: allowAudio)
-        preparing = false
-        guard shouldRun else {
-            if activeMovie == nil { engine.stop() }
-            return
-        }
-        syncZoom()
-        ready = state.running && allowAudio && state.hasAudio
-        if !state.running {
-            report(String(localized: "Camera unavailable. Open Pulse to continue."))
-        } else if !allowAudio {
-            report(String(localized: "Open Pulse to allow microphone access for recording."))
-        } else if !state.hasAudio {
-            report(String(localized: "Microphone unavailable. Open Pulse to continue."))
-        } else {
-            message = nil
+        engine.start(allowAudio: allowAudio) { [weak self] state in
+            guard let self, self.lifecycle.finishStart(generation) else { return }
+            self.syncZoom()
+            self.ready = state.running && allowAudio && state.hasAudio
+            if !state.running {
+                self.report(String(localized: "Camera unavailable. Open Pulse to continue."))
+            } else if !allowAudio {
+                self.report(String(localized: "Open Pulse to allow microphone access for recording."))
+            } else if !state.hasAudio {
+                self.report(String(localized: "Microphone unavailable. Open Pulse to continue."))
+            } else {
+                self.message = nil
+            }
         }
     }
 
@@ -485,6 +481,7 @@ private final class LockedRecorder: NSObject, ObservableObject, AVCaptureFileOut
     }
 
     func interrupt() {
+        lifecycle.invalidate()
         ready = false
         queuedTake = false
         if let source = pressSource { endPress(source, cancelled: true) }
@@ -496,9 +493,11 @@ private final class LockedRecorder: NSObject, ObservableObject, AVCaptureFileOut
         guard ready, activeMovie == nil, !busy, pressSource == nil else { return }
         ready = false
         busy = true
+        let generation = lifecycle.generation
         let changed = await engine.flip()
-        syncZoom()
         busy = false
+        guard generation == lifecycle.generation else { return }
+        syncZoom()
         ready = shouldRun && engine.session.isRunning && !engine.session.isInterrupted
         if !changed { report(String(localized: "Couldn’t switch cameras.")) }
     }
@@ -676,10 +675,13 @@ private final class LockedRecorder: NSObject, ObservableObject, AVCaptureFileOut
         if let source = pressSource { endPress(source, cancelled: true) }
         busy = true
         let wasReady = ready
+        let generation = lifecycle.generation
         ready = false
         defer {
             busy = false
-            ready = shouldRun && wasReady && engine.session.isRunning && !engine.session.isInterrupted
+            if wasReady, generation == lifecycle.generation {
+                ready = shouldRun && engine.session.isRunning && !engine.session.isInterrupted
+            }
         }
         let activity = NSUserActivity(activityType: NSUserActivityTypeLockedCameraCapture)
         if beats.isEmpty { activity.userInfo = ["destination": "recorder"] }
