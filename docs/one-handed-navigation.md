@@ -81,7 +81,8 @@ shutter changed the zoom from 1× to 2×. Releasing outside the button finished 
 beat. During a tap-started take, another drag zoomed in and back out to 1.4×.
 Recording continued after release until the next tap. The labeled Zoom in and
 Zoom out buttons beside the shutter changed 1.4× to 2.8× and back. Both buttons
-exposed the current zoom to accessibility.
+exposed the current zoom to accessibility. At maximum Dynamic Type on the same
+simulator, both zoom buttons remained 52 × 53 pt in the lower half.
 
 The simulator host exercised the production shutter input and recorder gesture
 handling. A fixture image was scaled by the zoom supplied to a test camera.
