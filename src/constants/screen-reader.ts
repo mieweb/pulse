@@ -18,8 +18,6 @@ export const Announce = {
   editingClip: (name: string) => `Editing clip ${name}`,
   clipSplit: 'Clip split',
   clipDeleted: 'Clip deleted',
-  undone: 'Undone',
-  redone: 'Redone',
   videoReady: 'Video ready',
   exportFailed: (message: string) => `Export failed. ${message}`,
   uploadStarted: 'Upload started',

@@ -909,14 +909,12 @@ export function EditorScreen({
     letGo();
     keepPlayhead();
     history.undo();
-    AccessibilityInfo.announceForAccessibility(Announce.undone);
   };
   const redo = () => {
     if (!history.canRedo) return;
     letGo();
     keepPlayhead();
     history.redo();
-    AccessibilityInfo.announceForAccessibility(Announce.redone);
   };
 
   /** A tap on a caption selects the word tapped and moves the playhead to its start (in a gap:
@@ -1269,6 +1267,9 @@ export function EditorScreen({
   });
 
   const cropClip = cropping ? clips.find((c) => c.id === cropping.id) : null;
+  // Crop draws over the editor. VoiceOver stays inside it (`accessibilityViewIsModal`); TalkBack
+  // has no equivalent, so the editor underneath leaves the accessibility tree while cropping.
+  const behindCrop = cropping ? 'no-hide-descendants' : 'auto';
   const aspect = options ? options.width / options.height : 9 / 16;
   const fitW = Math.min(stage.w, stage.h * aspect);
   const picture = { width: fitW, height: fitW / aspect };
@@ -1347,6 +1348,7 @@ export function EditorScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         <Pressable
+          importantForAccessibility={behindCrop}
           style={[styles.preview, { backgroundColor: theme.background }]}
           onLayout={(e) =>
             setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
@@ -1415,6 +1417,7 @@ export function EditorScreen({
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
         <Pressable
+          importantForAccessibility={behindCrop}
           // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
           key={textSizeKey}
           style={[styles.transport, wrapTransport && styles.wrappedTransport]}
@@ -1454,6 +1457,7 @@ export function EditorScreen({
         {/* One container for both views: hidden until the playhead is placed (its style stays on one
             view, never moved between two). */}
         <Animated.View
+          importantForAccessibility={behindCrop}
           style={[
             styles.track,
             trackStyle,
@@ -1575,6 +1579,7 @@ export function EditorScreen({
         )}
 
         <View
+          importantForAccessibility={behindCrop}
           // Full-width tools above the lower commands; caption entry replaces both rows.
           // Keep the home inset once and allow enlarged labels to grow without clipping.
           style={[
