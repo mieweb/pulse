@@ -32,7 +32,8 @@ export function RecordingTimer({
     <Text
       style={style}
       maxFontSizeMultiplier={1.3}
-      accessibilityLabel={`${startedAt != null ? 'Recording' : 'Recorded'}, ${total}`}>
+      // Stopped (saving) reads as recorded: the total is frozen at `stoppedAt` by then.
+      accessibilityLabel={`${startedAt != null && stoppedAt == null ? 'Recording' : 'Recorded'}, ${total}`}>
       {total}
     </Text>
   );
