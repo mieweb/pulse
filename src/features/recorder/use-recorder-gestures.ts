@@ -13,8 +13,8 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '@/utils/haptics';
 
-/** Press-and-hold this long on the record button to enter hold-to-record. */
-const HOLD_MS = 250;
+import { RECORD_HOLD_MS } from './recording-hold';
+
 /** Vertical drag distance (px) that doubles (drag up) or halves (drag down) the zoom factor.
  * Drag-zoom is multiplicative so the feel is consistent regardless of the device's zoom range.
  * Smaller ⇒ more sensitive (less travel to double). Tuned by feel — wants an on-device pass. */
@@ -112,7 +112,7 @@ export function useRecorderGestures({
     // cross-component touch coordination to race against the button.
     const holdPan = Gesture.Pan()
       .enabled(enabled)
-      .activateAfterLongPress(HOLD_MS)
+      .activateAfterLongPress(RECORD_HOLD_MS)
       // Touch-down on the button, before tap or hold has been decided.
       .onBegin(() => {
         pressed.set(true);
@@ -142,7 +142,7 @@ export function useRecorderGestures({
 
     const recordTap = Gesture.Tap()
       .enabled(enabled)
-      .maxDuration(HOLD_MS) // a completed hold can never also fire the toggle
+      .maxDuration(RECORD_HOLD_MS) // a completed hold can never also fire the toggle
       .onEnd((_e, success) => {
         if (!success) return;
         recordingShown.set(!recordingShown.get());
@@ -165,7 +165,7 @@ export function useRecorderGestures({
     // pinch's two, so they coexist; the record button owns its own taps separately.
     const focusTap = Gesture.Tap()
       .enabled(enabled)
-      .maxDuration(HOLD_MS)
+      .maxDuration(RECORD_HOLD_MS)
       .onEnd((e, success) => {
         if (success) scheduleOnRN(fireFocus, e.x, e.y);
       });

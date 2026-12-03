@@ -52,6 +52,11 @@ import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
 import { useRecorderGestures } from '@/features/recorder/use-recorder-gestures';
 import { useRecorderPermissions } from '@/features/recorder/use-recorder-permissions';
+import {
+  RECORD_HOLD_MS,
+  RecordingHold,
+  type ShutterSource,
+} from '@/features/recorder/recording-hold';
 import { RecordingTimer } from '@/features/recorder/recording-timer';
 import type { RecorderScreenProps } from '@/features/recorder/contract';
 import { setClipQueuePaused } from '@/features/transcription/clip-queue';
@@ -616,36 +621,35 @@ export function RecorderScreen({
     diskAllowsTake,
   ]);
 
-  // Hold-to-record needs more than onToggle: acquire() is awaited, and the gesture's
-  // release reaches JS straight away via scheduleOnRN — a quick press-release could run onHoldEnd
-  // BEFORE the delayed startHoldRecording() (holdInitiatedRef still false, so nothing to
-  // stop), and the start would then fire AFTER the gesture ended, leaving an unheld
-  // in-progress recording. Every hold edge bumps a sequence number; the delayed start is
-  // dropped when its hold is no longer the live one.
-  const holdSeqRef = useRef(0);
-  const onHoldStart = useCallback(async () => {
-    const seq = ++holdSeqRef.current;
-    if (!recordingShownNow() && !diskAllowsTake()) {
+  // The first shutter held owns the take, including while waiting for audio focus.
+  const [hold] = useState(() => new RecordingHold());
+  const onHoldStart = useCallback(
+    async (source: ShutterSource = 'touch') => {
+      if (!recordingShownNow() && !diskAllowsTake()) {
+        recordingShown.set(recordingShownNow());
+        return;
+      }
+      await hold.begin(source, !micOff && !callActive ? acquireFocus : null, startHoldRecording);
       recordingShown.set(recordingShownNow());
-      return;
-    }
-    if (!micOff && !callActive) await acquireFocus();
-    if (seq === holdSeqRef.current) startHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [
-    micOff,
-    callActive,
-    acquireFocus,
-    startHoldRecording,
-    recordingShownNow,
-    recordingShown,
-    diskAllowsTake,
-  ]);
-  const onHoldEnd = useCallback(() => {
-    holdSeqRef.current++;
-    endHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [endHoldRecording, recordingShownNow, recordingShown]);
+    },
+    [
+      hold,
+      micOff,
+      callActive,
+      acquireFocus,
+      startHoldRecording,
+      recordingShownNow,
+      recordingShown,
+      diskAllowsTake,
+    ],
+  );
+  const onHoldEnd = useCallback(
+    (source: ShutterSource = 'touch') => {
+      hold.end(source, endHoldRecording);
+      recordingShown.set(recordingShownNow());
+    },
+    [hold, endHoldRecording, recordingShownNow, recordingShown],
+  );
 
   // The record button's gestures, and a screen reader's activation of it: not while "Record
   // without sound?" waits for an answer.
@@ -842,7 +846,12 @@ export function RecorderScreen({
       )}
 
       {HardwareShutter && device && cameraActive && appActive && recordEnabled && (
-        <HardwareShutter onShutter={onToggle} />
+        <HardwareShutter
+          holdDurationMs={RECORD_HOLD_MS}
+          onShutter={onToggle}
+          onHoldStart={() => void onHoldStart('hardware')}
+          onHoldEnd={() => onHoldEnd('hardware')}
+        />
       )}
 
       {/* Tap-to-focus + pinch-to-zoom surface. Camera can't take children, so this sits between

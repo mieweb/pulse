@@ -4,6 +4,7 @@ import type { CameraRef } from 'react-native-vision-camera';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import { undoAdditionBatch } from '@/core/undo-additions';
 
+import { RecordingHold } from './recording-hold';
 import { useRecorder } from './use-recorder';
 
 // Run the recorder's save flow through its public controls. Native effects are intentionally
@@ -135,11 +136,15 @@ function renderRecorder() {
   return useRecorder('draft', undefined, undefined, { insertAnchor: anchor });
 }
 
-async function recordTake() {
-  let recorder = renderRecorder();
+function readyRecorder() {
+  const recorder = renderRecorder();
   recorder.cameraRef.current = {} as CameraRef;
   recorder.onCameraReady();
-  recorder = renderRecorder();
+  return renderRecorder();
+}
+
+async function recordTake() {
+  const recorder = readyRecorder();
   recorder.toggleRecording();
   await recorder.finalizeRecording();
   return renderRecorder();
@@ -163,6 +168,41 @@ beforeEach(() => {
   mockHasRetainedUndo.mockReturnValue(false);
   mockWaitForUndoHistory.mockResolvedValue();
 });
+
+it.each(['hold', 'tap'] as const)(
+  'a hardware hold release only saves a take started by that hold (%s)',
+  async (startedBy) => {
+    const recorder = readyRecorder();
+    const hold = new RecordingHold();
+    const saved = Promise.withResolvers<void>();
+    mockAddSegment.mockImplementationOnce(async () => saved.resolve());
+    let writeFile: (path: string) => void;
+    const stop = jest.fn(async () => writeFile('/camera/new.mov'));
+    mockCreateRecorder.mockResolvedValueOnce({
+      filePath: '/camera/new.mov',
+      startRecording: async (finished: (path: string) => void) => {
+        writeFile = finished;
+      },
+      stopRecording: stop,
+    });
+
+    if (startedBy === 'tap') recorder.toggleRecording();
+    await hold.begin('hardware', null, recorder.startHoldRecording);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(recorder.recordingShownNow()).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+    hold.end('hardware', recorder.endHoldRecording);
+    if (startedBy === 'tap') {
+      expect(stop).not.toHaveBeenCalled();
+      expect(recorder.recordingShownNow()).toBe(true);
+      recorder.toggleRecording();
+    }
+    await saved.promise;
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(mockPersistRecording).toHaveBeenCalledTimes(1);
+    expect(mockAddSegment).toHaveBeenCalledTimes(1);
+  },
+);
 
 describe('leaving a recorder whose last clip was taken out', () => {
   // Run the lifecycle effects only for cleanup checks; capture the native-free latest render.

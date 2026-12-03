@@ -1,7 +1,9 @@
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { usePathname, useRootNavigationState } from 'expo-router';
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect } from 'react';
 import { Platform, StyleSheet, type ViewProps } from 'react-native';
+
+import type { HardwareShutterProps } from '@/features/recorder/contract';
 
 import { openRecorderFromControl } from './navigation';
 
@@ -13,11 +15,14 @@ type CameraLauncher = {
 const launcher =
   Platform.OS === 'ios' ? requireOptionalNativeModule<CameraLauncher>('PulseCameraLauncher') : null;
 const ShutterView = launcher
-  ? requireNativeView<ViewProps & { onShutter(): void }>('PulseCameraLauncher')
+  ? requireNativeView<ViewProps & HardwareShutterProps>('PulseCameraLauncher')
   : null;
 
-export function HardwareShutter({ onShutter }: { onShutter(): void }) {
-  return ShutterView ? <ShutterView style={StyleSheet.absoluteFill} onShutter={onShutter} /> : null;
+export function HardwareShutter(props: HardwareShutterProps) {
+  // Detached native views can no longer deliver their final event to React.
+  const endHold = useEffectEvent(() => props.onHoldEnd());
+  useLayoutEffect(() => () => endHold(), []);
+  return ShutterView ? <ShutterView style={StyleSheet.absoluteFill} {...props} /> : null;
 }
 
 /** Subscribe before reading the cold-start request. The library gate mounts this after recovery. */

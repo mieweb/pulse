@@ -38,7 +38,8 @@ public final class PulseCameraLauncherModule: Module {
     }
 
     View(PulseCameraShutterView.self) {
-      Events("onShutter")
+      Events("onShutter", "onHoldStart", "onHoldEnd")
+      Prop("holdDurationMs") { (view, duration: Double) in view.holdDurationMs = duration }
     }
   }
 
@@ -48,13 +49,72 @@ public final class PulseCameraLauncherModule: Module {
 /// Mounted only over the live standalone viewfinder while its on-screen shutter is enabled.
 final class PulseCameraShutterView: ExpoView {
   let onShutter = EventDispatcher()
+  let onHoldStart = EventDispatcher()
+  let onHoldEnd = EventDispatcher()
+  private var press = HardwareShutterPress()
+  var holdDurationMs: Double = 0 {
+    didSet { updateInteraction() }
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     if #available(iOS 17.2, *) {
-      addInteraction(AVCaptureEventInteraction { [weak self] event in
-        if event.phase == .ended { self?.onShutter() }
-      })
+      let interaction = AVCaptureEventInteraction { [weak self] event in self?.handle(event.phase) }
+      interaction.isEnabled = false
+      addInteraction(interaction)
+      let center = NotificationCenter.default
+      for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
+        center.addObserver(self, selector: #selector(sceneChanged(_:)), name: name, object: nil)
+      }
+    }
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    updateInteraction()
+  }
+
+  @objc private func sceneChanged(_ note: Notification) {
+    guard let scene = note.object as? UIScene, scene === window?.windowScene else { return }
+    updateInteraction(deactivating: note.name == UIScene.willDeactivateNotification)
+  }
+
+  private var canCapture: Bool {
+    window?.windowScene?.activationState == .foregroundActive &&
+      holdDurationMs.isFinite && holdDurationMs > 0
+  }
+
+  private func updateInteraction(deactivating: Bool = false) {
+    guard #available(iOS 17.2, *),
+          let interaction = interactions.compactMap({ $0 as? AVCaptureEventInteraction }).first
+    else { return }
+    let enabled = !deactivating && canCapture
+    if !enabled { finish(cancelled: true) }
+    interaction.isEnabled = enabled
+  }
+
+  @available(iOS 17.2, *)
+  func handle(_ phase: AVCaptureEventPhase) {
+    switch phase {
+    case .began:
+      guard canCapture else { return }
+      let deadline = DispatchTime.now() + holdDurationMs / 1000
+      guard press.begin(deadline: deadline) else { return }
+      DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+        guard let self, self.canCapture, self.press.recognizeHold(deadline: deadline) else { return }
+        self.onHoldStart()
+      }
+    case .ended: finish(cancelled: !canCapture)
+    case .cancelled: finish(cancelled: true)
+    @unknown default: finish(cancelled: true)
+    }
+  }
+
+  private func finish(cancelled: Bool) {
+    switch press.finish(at: .now(), cancelled: cancelled) {
+    case .tap: onShutter()
+    case .holdEnd: onHoldEnd()
+    case nil: break
     }
   }
 

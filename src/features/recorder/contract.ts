@@ -37,6 +37,13 @@ export type RecorderCloseResult = {
  */
 export type RecorderEditAt = { clipId: string } | { anchor: ClipAnchor };
 
+export type HardwareShutterProps = {
+  holdDurationMs: number;
+  onShutter(): void;
+  onHoldStart(): void;
+  onHoldEnd(): void;
+};
+
 export type RecorderScreenProps = {
   /** An existing draft to add clips to; without it the first take creates one from `newDraft`. */
   draftId?: string;
@@ -59,7 +66,7 @@ export type RecorderScreenProps = {
    */
   screenCapture?: ScreenCapturePort;
   /** The standalone shell's hardware capture interaction while its shutter is available. */
-  HardwareShutter?: ComponentType<{ onShutter(): void }>;
+  HardwareShutter?: ComponentType<HardwareShutterProps>;
   /**
    * Where the recorder's clips go in the draft at first (its insert cursor, #308): the editor's
    * add position when the editor's "Record a clip here" opened it. Default: the end.
