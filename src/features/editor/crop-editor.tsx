@@ -28,12 +28,13 @@ const BRACKET = 20;
 const BRACKET_THICK = 4;
 
 /** Aspect presets, width / height (0 = free). */
-const ASPECTS: { label: string; ratio: number }[] = [
-  { label: 'Free', ratio: 0 },
-  { label: '9:16', ratio: 9 / 16 },
-  { label: '4:5', ratio: 4 / 5 },
-  { label: '1:1', ratio: 1 },
-  { label: '16:9', ratio: 16 / 9 },
+/** `a11y`: what a screen reader says, which would read "9:16" as a time. */
+const ASPECTS: { label: string; a11y: string; ratio: number }[] = [
+  { label: 'Free', a11y: 'Free aspect', ratio: 0 },
+  { label: '9:16', a11y: '9 by 16', ratio: 9 / 16 },
+  { label: '4:5', a11y: '4 by 5', ratio: 4 / 5 },
+  { label: '1:1', a11y: 'Square', ratio: 1 },
+  { label: '16:9', a11y: '16 by 9', ratio: 16 / 9 },
 ];
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -303,6 +304,8 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
 
   return (
     <View
+      // Over the editor, not a modal: VoiceOver stays on the crop screen's controls.
+      accessibilityViewIsModal
       style={[
         styles.root,
         { paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: theme.background },
@@ -327,6 +330,7 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
           onPress={done}
           hitSlop={8}
           accessibilityRole="button"
+          accessibilityState={{ disabled: !image }}
           disabled={!image}
           style={styles.headerSide}>
           <Text
@@ -409,6 +413,7 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
               key={a.label}
               onPress={() => pickAspect(a.ratio)}
               accessibilityRole="button"
+              accessibilityLabel={a.a11y}
               accessibilityState={{ selected: on }}
               style={[styles.chip, { backgroundColor: on ? theme.text : theme.backgroundElement }]}>
               <Text
@@ -422,6 +427,7 @@ export function CropEditor({ uri, rotation, flipped, timeMs, crop, onCancel, onD
         <Pressable
           onPress={reset}
           accessibilityRole="button"
+          accessibilityLabel="Reset crop"
           style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
           <Text
             style={[styles.chipText, { color: theme.text }]}
