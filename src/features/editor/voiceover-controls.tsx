@@ -228,7 +228,11 @@ export function VoiceoverControls({
         </View>
         <View style={styles.centerRow}>
           {phase === 'failed' ? (
-            <Pressable accessibilityRole="button" onPress={voiceover.retry} style={styles.action}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry voiceover"
+              onPress={voiceover.retry}
+              style={styles.action}>
               <Text style={[styles.largeLabel, { color: theme.text }]}>Retry</Text>
             </Pressable>
           ) : (

@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
+import { AccessibilityInfo } from 'react-native';
 
+import { Announce } from '@/constants/screen-reader';
 import { hasPendingDraftWrites, subscribeWrites } from '@/features/editor/draft-writes';
 import { editorUndoSession } from '@/features/editor/persistent-editor-history';
 import { useOpenUndoSession } from '@/features/editor/use-editor-history';
@@ -41,14 +43,18 @@ export function useRecorderHistory(draftId: string | null, focused: boolean) {
       }),
     );
   };
+  const announceIf = (done: boolean, message: string) => {
+    if (done) AccessibilityInfo.announceForAccessibility(message);
+    return done;
+  };
   return {
     canUndo: !!state?.past.length,
     canRedo: !!state?.future.length,
     busy: !!state?.busy || !!state?.batchOpen || writing,
     replaying: !!state?.busy,
     keepEmptyOpen: !!state?.keepEmptyOpen,
-    undo: () => run('undo'),
-    redo: () => run('redo'),
+    undo: () => run('undo').then((done) => announceIf(done, Announce.undone)),
+    redo: () => run('redo').then((done) => announceIf(done, Announce.redone)),
     reorder: (ids: string[]) => run(ids),
   };
 }

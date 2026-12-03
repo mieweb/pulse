@@ -36,6 +36,7 @@ jest.mock('react', () => ({
   useEffect: (effect: () => void | (() => void)) => mockEffects.push(effect),
 }));
 jest.mock('react-native', () => ({
+  AccessibilityInfo: { announceForAccessibility: () => {} },
   Platform: { OS: 'ios' },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));

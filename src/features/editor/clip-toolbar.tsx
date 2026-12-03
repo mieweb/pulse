@@ -218,11 +218,19 @@ type Props = {
 /** Frequent edits come first; ✓ and the tools scroll together across the full row. */
 export function ClipToolbar(p: Props) {
   const tools: Tool[] = [
-    { key: 'delete', label: 'Delete', icon: 'trash', onPress: p.onDelete, destructive: true },
+    {
+      key: 'delete',
+      label: 'Delete',
+      accessibilityLabel: 'Delete clip',
+      icon: 'trash',
+      onPress: p.onDelete,
+      destructive: true,
+    },
     splitTool(p.canSplit, p.onSplit),
     {
       key: 'speed',
       label: 'Speed',
+      accessibilityLabel: `Speed, ${speedLabel(p.speed)}`,
       text: speedLabel(p.speed),
       onPress: p.onSpeed,
       disabled: !p.editable,
@@ -238,6 +246,7 @@ export function ClipToolbar(p: Props) {
     {
       key: 'mute',
       label: p.muted ? 'Unmute' : 'Mute',
+      accessibilityLabel: p.muted ? 'Unmute clip' : 'Mute clip',
       icon: p.muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
       onPress: p.onMute,
       disabled: !p.editable,

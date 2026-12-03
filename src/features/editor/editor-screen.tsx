@@ -4,6 +4,7 @@ import { setAudioModeAsync } from 'expo-audio';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Dimensions,
   KeyboardAvoidingView,
   Platform,
@@ -23,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
+import { Announce } from '@/constants/screen-reader';
 import { END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
@@ -395,9 +397,11 @@ export function EditorScreen({
   const [editOn, setEditOn] = useState(-1);
   const current =
     mode !== 'edit' ? -1 : tracked >= 0 ? tracked : editOn < clips.length ? editOn : -1;
-  const enterEdit = (i: number) => {
+  /** `label`: clip `i`'s, when `clips` is still in the order before a reorder. */
+  const enterEdit = (i: number, label = clips[i]?.label) => {
     setEditOn(i);
     setMode('edit');
+    AccessibilityInfo.announceForAccessibility(Announce.editingClip(label || String(i + 1)));
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
@@ -522,7 +526,7 @@ export function EditorScreen({
     haptics.drop();
     history.record(null);
     draft.reorder(ids);
-    enterEdit(ids.indexOf(held));
+    enterEdit(ids.indexOf(held), clips.find((c) => c.id === held)?.label);
     let at = 0;
     for (const id of ids) {
       if (id === held) break;
@@ -724,6 +728,7 @@ export function EditorScreen({
     void draft.remove(t.clip.id).then((deleted) => {
       // Deleted: the guard goes once the clip is gone from the clips (above).
       if (!deleted) deleting.current = null;
+      else AccessibilityInfo.announceForAccessibility(Announce.clipDeleted);
     });
   };
 
@@ -796,6 +801,7 @@ export function EditorScreen({
         const receipt = await splitSegment(draftId, anchor);
         history.recordAdded([], [receipt]);
         if (keepOn.current === kept) keepOn.current = { ...kept, until: Date.now() + 3000 };
+        AccessibilityInfo.announceForAccessibility(Announce.clipSplit);
       } catch (error) {
         if (keepOn.current === kept) keepOn.current = null;
         showToast({
@@ -903,12 +909,14 @@ export function EditorScreen({
     letGo();
     keepPlayhead();
     history.undo();
+    AccessibilityInfo.announceForAccessibility(Announce.undone);
   };
   const redo = () => {
     if (!history.canRedo) return;
     letGo();
     keepPlayhead();
     history.redo();
+    AccessibilityInfo.announceForAccessibility(Announce.redone);
   };
 
   /** A tap on a caption selects the word tapped and moves the playhead to its start (in a gap:
@@ -1277,14 +1285,15 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
+  const playDisabled = (voiceoverMode && voiceover.busy) || playBlocked;
   const play = (
     <Pressable
       onPress={togglePreview}
-      disabled={(voiceoverMode && voiceover.busy) || playBlocked}
+      disabled={playDisabled}
       hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel={playing ? 'Pause' : 'Play'}
-      accessibilityState={{ disabled: playBlocked }}
+      accessibilityState={{ disabled: playDisabled }}
       testID="editor.play"
       style={[styles.play, playBlocked && styles.playBlocked]}>
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />

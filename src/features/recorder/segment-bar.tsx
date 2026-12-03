@@ -21,6 +21,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { GlassPill } from '@/components/glass-pill';
 import { EaseOut } from '@/constants/motion';
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Accent, Spacing } from '@/constants/theme';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { Segment } from '@/db/schema';
@@ -475,9 +476,10 @@ function Bar({
                 onDragStart={onDragStart}
                 onDragMove={onDragMove}
                 onDragEnd={onDragEnd}
-                renderItem={({ item }) => (
+                renderItem={({ item, index }) => (
                   <SegmentThumb
                     segment={item}
+                    index={index}
                     onSelect={() => onSelect(item.id)}
                     overlay={item.id === segments[0]?.id ? firstClipOverlay : undefined}
                   />
@@ -508,10 +510,13 @@ function Bar({
 
 function SegmentThumb({
   segment,
+  index,
   onSelect,
   overlay,
 }: {
   segment: Segment;
+  /** Its place in the strip, its name when it has no label. */
+  index: number;
   onSelect: () => void;
   overlay?: ReactNode;
 }) {
@@ -534,7 +539,10 @@ function SegmentThumb({
           drag. */}
       <Sortable.Touchable
         onTap={onSelect}
-        accessibilityLabel="Edit clip (hold to reorder)"
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={clipA11yLabel(segment.label || String(index + 1), durationMs)}
+        accessibilityHint="Opens the clip in the editor. Hold to reorder."
         style={styles.thumbTouch}>
         {thumbnail ? (
           <Image source={thumbnail} style={styles.thumbImage} contentFit="cover" />

@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   BackHandler,
   KeyboardAvoidingView,
@@ -33,6 +34,7 @@ import { SectionHeader } from '@/components/section-header';
 import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
 import { CloseButton } from '@/features/recorder/close-button';
+import { Announce } from '@/constants/screen-reader';
 import {
   ButtonHeight,
   CardShadow,
@@ -191,6 +193,14 @@ export function ExportScreen({
       onReady?.({ draftId, path: state.outputPath, durationMs: state.durationMs });
     }
   }, [state, draftId, onReady]);
+  // A screen reader hears the merge end: the ring and its text are replaced where they were.
+  const exportFailure = state.status === 'error' ? state.message : null;
+  useEffect(() => {
+    if (state.status === 'done') AccessibilityInfo.announceForAccessibility(Announce.videoReady);
+    else if (exportFailure) {
+      AccessibilityInfo.announceForAccessibility(Announce.exportFailed(exportFailure));
+    }
+  }, [state.status, exportFailure]);
 
   // Embedded, the person can turn captions off for this video (O6): its clips aren't
   // transcribed for it from then on, and it goes without them (getDraftCaptions). The Pulse app
@@ -255,6 +265,10 @@ export function ExportScreen({
   // cancelled: no caption edits here, and leaving skips the recorder underneath — an editable
   // timeline under a locked draft — for Home.
   const uploading = uState.status === 'uploading';
+  // Its start is said here; its end and a failure are toasts, which speak.
+  useEffect(() => {
+    if (uploading) AccessibilityInfo.announceForAccessibility(Announce.uploadStarted);
+  }, [uploading]);
   // An upload that finishes while this screen is open turns the UPLOAD section into Watch / Share
   // link (the toast still says it uploaded, and that the link was copied). Only announcements
   // newer than the one current when the screen opened count, so leaving the screen puts the
