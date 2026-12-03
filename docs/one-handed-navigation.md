@@ -22,7 +22,10 @@ Apple’s Camera Control launch-app chooser requires a locked capture extension.
 opens the app after unlock. [Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
 
 On the iPhone 17 Pro simulator at the default text size, the Pulse mark rendered in the placed
-Control Center button and lower-left Lock Screen slot.
+Control Center button and lower-left Lock Screen slot. A cold launch from the installed control
+opened the standard recorder with the accessible Start recording and Close recorder buttons.
+The simulator preview is black because it has no camera feed.
+[Standard recorder after launch](images/ios-camera/standard-recorder.jpg) ·
 [Control Center search before installation](images/ios-camera/control-gallery-before.jpg) ·
 [Control Center search after installation](images/ios-camera/control-gallery-after.jpg) ·
 [Control Center after placement](images/ios-camera/control-center.jpg) ·
