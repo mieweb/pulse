@@ -30,6 +30,9 @@ public final class PulseCameraLauncherModule: Module {
     }
     OnDestroy { NotificationCenter.default.removeObserver(self) }
 
+    // A Lock Screen widget tap while Pulse is open follows the same route as the control intent.
+    AsyncFunction("requestLaunch") { () async in await PulseCameraLaunch.request() }
+
     AsyncFunction("takeLaunchRequest") { () async -> Bool in
       await PulseCameraLaunch.take()
     }

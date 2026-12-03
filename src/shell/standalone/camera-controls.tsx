@@ -24,7 +24,7 @@ export function CameraLaunchListener() {
   const ready = !!useRootNavigationState()?.key;
   const openRecorder = useEffectEvent(() => {
     // Keep the underlying screen and its edits. The visible recorder keeps its current draft.
-    if (pathname !== '/recorder') router.push('/recorder');
+    if (pathname !== '/recorder') router.navigate('/recorder');
   });
   useEffect(() => {
     if (!launcher || !ready) return;

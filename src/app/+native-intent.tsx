@@ -1,3 +1,6 @@
+import { requireOptionalNativeModule } from 'expo';
+
+import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import { LINK_HOST } from '@/features/upload/pairing/link-host';
 
@@ -8,6 +11,17 @@ import { LINK_HOST } from '@/features/upload/pairing/link-host';
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {
   try {
+    if (path === CAMERA_WIDGET_URL) {
+      // Cold start opens the recorder directly. While running, use the control intent's
+      // listener so a tap over a recorder opened for a draft preserves its route and edits.
+      if (!initial) {
+        const camera = requireOptionalNativeModule<{ requestLaunch?(): Promise<void> }>(
+          'PulseCameraLauncher',
+        );
+        if (camera?.requestLaunch) return camera.requestLaunch().then(() => null, () => '/recorder');
+      }
+      return '/recorder';
+    }
     // Development only: `pulsecam://bench?...` is a route (the git-excluded bench screen,
     // .devrun/), not a pairing link, so it goes to the router as is.
     if (__DEV__ && path.startsWith('pulsecam://bench')) return path;

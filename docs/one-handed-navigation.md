@@ -9,11 +9,14 @@ requires applicability, flow evidence and reviewed exceptions.
 
 ## iOS system camera controls
 
-On iOS 18 and later, **Pulse Camera** can occupy either lower Lock Screen slot or a
-user-chosen position in Control Center. iOS handles placement and asks for local device
-authentication when needed. Both controls open Pulse’s regular recorder. An open recorder
-keeps its current draft. On first use Pulse asks for the camera and microphone permissions
-needed to record.
+On iOS 18 and later, **Pulse Camera** is available in the widget row beneath the Lock Screen
+clock, in either bottom control slot, and in Control Center. To add the circular widget, touch
+and hold the Lock Screen, tap **Customize**, tap **Add Widgets** or the existing widget row,
+and choose **Pulse**. Tap its widget to place it, close the picker and tap **Done**.
+
+Tap the placed widget to open the standard recorder. The bottom Lock Screen control uses a
+press and hold. iOS owns placement and unlock. An open recorder keeps its current draft.
+On first use Pulse asks for the camera and microphone permissions needed to record.
 
 Hold the circular shutter and release to finish a take. Tapping to start and tapping to stop
 provides a one-thumb and screen-reader alternative to holding. The existing shutter and Close

@@ -1,3 +1,4 @@
+import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
 import { decodeCapabilityClaims } from '@/features/upload/core/capability-token';
 import { cleanDisplayText, codePointLength, cutToFit } from '@/utils/display-text';
 import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
@@ -109,6 +110,7 @@ export const PAIRING_LINK_PATH = '/pulse/open';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
+  if (url === CAMERA_WIDGET_URL) return null;
   if (url.startsWith('pulsecam://')) {
     const queryIndex = url.indexOf('?');
     return queryIndex >= 0 ? url.slice(queryIndex + 1) : '';
