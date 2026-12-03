@@ -13,8 +13,6 @@ export function clipA11yLabel(name: string, durationMs: number): string {
 
 /** Said through `AccessibilityInfo.announceForAccessibility`. */
 export const Announce = {
-  /** After a take's clip is stored. Not as a take starts: the speech would be recorded in it. */
-  clipSaved: 'Clip saved',
   editingClip: (name: string) => `Editing clip ${name}`,
   clipSplit: 'Clip split',
   clipDeleted: 'Clip deleted',

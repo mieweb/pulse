@@ -5,7 +5,7 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
 } from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { probe } from '@mieweb/pulse-editor';
 import {
   type CameraRef,
@@ -14,7 +14,6 @@ import {
   useVideoOutput,
 } from 'react-native-vision-camera';
 
-import { Announce } from '@/constants/screen-reader';
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
 import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
@@ -557,8 +556,6 @@ export function useRecorder(
       // Imports are conformed to exactly what the recorder writes on this device (so mixed
       // drafts merge without re-encoding) — keep that signature current.
       void learnRecorderFormat(absolutize(originalFilename));
-      // Not with a take queued behind this save: it would record the speech.
-      if (!queuedStartRef.current) AccessibilityInfo.announceForAccessibility(Announce.clipSaved);
     } catch (e) {
       if (uncommittedFile) {
         const uri = absolutize(uncommittedFile);
