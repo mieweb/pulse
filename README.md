@@ -74,6 +74,7 @@ flowchart TB
 
 - On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. If your phone is locked, unlock to open the standard Pulse recorder.
 - To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget to open the recorder.
+- On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. Press and hold the upper-left Action button to open the recorder.
 - Hold the circular shutter and release to finish a clip, or tap once to start and again to stop. On supported iPhones, the hardware shutter also toggles recording while Pulse’s recorder is open. [Control setup and screenshots](docs/one-handed-navigation.md#ios-system-camera-controls)
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions

@@ -9,34 +9,44 @@ requires applicability, flow evidence and reviewed exceptions.
 
 ## iOS system camera controls
 
-On iOS 18 and later, **Pulse Camera** is available in the widget row beneath the Lock Screen
-clock, in either bottom control slot, and in Control Center. To add the circular widget, touch
-and hold the Lock Screen, tap **Customize**, tap **Add Widgets** or the existing widget row,
-and choose **Pulse**. Tap its widget to place it, close the picker and tap **Done**.
+On iOS 18 and later, **Pulse Camera** opens the standard Pulse recorder. iOS owns the
+placement and authentication screens. An open recorder keeps its current draft.
 
-Tap the placed widget to open the standard recorder. The bottom Lock Screen control uses a
-press and hold. iOS owns placement and unlock. An open recorder keeps its current draft.
-On first use Pulse asks for the camera and microphone permissions needed to record.
+| Entry point | Setup and use |
+| --- | --- |
+| Widget beneath the Lock Screen clock | Touch and hold the Lock Screen and tap **Customize**. Tap **Add Widgets** or the existing widget row, choose **Pulse**, and tap the circular **Pulse Camera** widget. Close the picker and tap **Done**. Tap the placed widget once to open the recorder. On iOS 26, if the widget row is near the bottom, drag the row beneath the clock while customizing. |
+| Bottom Lock Screen control | While customizing, choose **Pulse Camera** for either bottom control. Press and hold it to open the recorder. |
+| Control Center | Open **Add a Control**, choose **Pulse Camera**, then tap the placed control to open the recorder. |
+| Upper-left Action button on supported iPhones | In **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. Press and hold the physical Action button to open the recorder. |
 
-Hold the circular shutter and release to finish a take. Tapping to start and tapping to stop
-provides a one-thumb and screen-reader alternative to holding. The existing shutter and Close
-button sit at the bottom. A hardware shutter press toggles a take while the recorder is active.
-Apple’s Camera Control launch-app chooser requires a locked capture extension. This shortcut
-opens the app after unlock. [Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
+On first use, Pulse asks for camera and microphone access. Hold the circular shutter and
+release to finish a take. Tap to start and tap again to stop hands-free. The shutter and
+Close button sit at the bottom. While the recorder is active, a hardware shutter press
+also toggles a take. The separate camera launch picker in **Settings → Camera → Camera
+Control** requires a locked capture extension. Pulse opens the standard recorder after
+unlock. [Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
 
-On the iPhone 17 Pro simulator at the default text size, the Pulse mark rendered in the placed
-Control Center button and lower-left Lock Screen slot. A cold launch from the installed control
-opened the standard recorder with the accessible Start recording and Close recorder buttons.
-The simulator preview is black because it has no camera feed.
+On the iPhone 17 Pro simulator running iOS 26.0 at default text size, the circular widget
+appeared in **Add Widgets** alongside the existing system controls. A tap on the widget
+cold-launched Pulse, and a second tap with the recorder open returned to that recorder.
+One tap on Close returned to the library. Both a cold and a warm Control Center launch
+reached the same accessible **Start recording** and **Close recorder** buttons. The
+simulator preview is black because it has no camera feed.
+[Widget chooser before](images/ios-camera/widget-chooser-before.jpg) ·
+[Widget chooser after](images/ios-camera/widget-chooser-after.jpg) ·
+[Pulse widget in the gallery](images/ios-camera/widget-family.jpg) ·
+[Widget beneath the clock](images/ios-camera/widget-placed.jpg) ·
 [Standard recorder after launch](images/ios-camera/standard-recorder.jpg) ·
 [Control Center search before installation](images/ios-camera/control-gallery-before.jpg) ·
 [Control Center search after installation](images/ios-camera/control-gallery-after.jpg) ·
 [Control Center after placement](images/ios-camera/control-center.jpg) ·
-[Lock Screen before](images/ios-camera/lock-screen-before.jpg) ·
-[Lock Screen after](images/ios-camera/lock-screen-after.jpg)
+[Bottom Lock Screen control before](images/ios-camera/lock-screen-before.jpg) ·
+[Bottom Lock Screen control after](images/ios-camera/lock-screen-after.jpg)
 
-Physical Face ID or passcode unlock, real video capture, either-hand reach, large text and
-spoken VoiceOver remain device acceptance checks.
+The upper-left Action button opened the standard recorder on an unlocked iPhone 17 Pro
+running iOS 27.2.1 with **Controls → Pulse Camera** selected. Physical Face ID or passcode
+unlock, real video capture, either-hand reach, large text, and spoken VoiceOver remain
+unverified for these launch paths.
 
 ## TimeHuddle native return (#347)
 
