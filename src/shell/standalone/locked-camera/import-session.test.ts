@@ -93,6 +93,26 @@ it('keeps the source through staging failures and acknowledges a committed sessi
   expect(expoDb.getAllSync('SELECT key FROM local_settings')).toEqual([]);
 });
 
+it('recovers a pending beta take after upgrade without recreating a previously deleted draft', async () => {
+  // The beta imported the first take, the user deleted its draft, and the second take
+  // was still in the interrupted writer's folder when the app updated.
+  expoDb.runSync('INSERT INTO local_settings (key, value) VALUES (?, ?)', [
+    `lockedCamera.${first}`,
+    JSON.stringify([first]),
+  ]);
+  mkdirSync(join(session, 'Recording'));
+  renameSync(join(session, names[1]), join(session, 'Recording', names[1]));
+  const ack = jest.fn(async (_url: string, _files: string[]) => {});
+
+  await expect(run(ack)).resolves.toBe(1);
+  expect(expoDb.getAllSync('SELECT id FROM drafts')).toEqual([{ id: second }]);
+  expect(expoDb.getAllSync('SELECT id FROM segments')).toEqual([{ id: second }]);
+  expect(ack.mock.calls[0][1].sort()).toEqual(
+    [names[0], 'Recording', `Recording/${names[1]}`].sort(),
+  );
+  expect(expoDb.getAllSync('SELECT key FROM local_settings')).toEqual([]);
+});
+
 it.each(['zero duration', 'failed probe', 'failed conversion'])(
   'retains an interrupted take with %s and imports its playable siblings',
   async (failure) => {

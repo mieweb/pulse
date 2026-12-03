@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name             = 'PulseCameraCapture'
   s.version          = '1.0.0'
-  s.summary          = 'Standalone Pulse camera controls and locked capture handoff.'
+  s.summary          = 'Standalone Pulse camera controls and recovery of earlier Lock Screen recordings.'
   s.author           = 'Pulse'
   s.homepage         = 'https://github.com/mieweb/pulse'
   s.source           = { git: '' }

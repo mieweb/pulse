@@ -16,8 +16,8 @@ import {
 import type { RecorderFormat } from '@/utils/import-normalization';
 import { generateThumbnailFile, getDurationMs } from '@/utils/video';
 
-// The extension moves finalized movies into the session under this name. A future or
-// unexpected format must survive until a version capable of importing it is installed.
+// The earlier beta named each movie <UTC milliseconds>-<UUID>.mov.
+// Leave sessions with unexpected contents intact.
 const MOVIE = /^(\d{13})-([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\.mov$/i;
 
 function captureFiles(url: string) {

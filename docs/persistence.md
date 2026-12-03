@@ -22,18 +22,21 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 The app logs the values it reads back as `[db] durability`.
 
-### iOS Lock Screen recordings
+### Recovering Lock Screen recordings from the earlier iOS beta
 
-On iOS 18 and later the camera extension writes fragmented movies in the capture session's
-system-provided folder and moves finished recordings to its root. Pulse can recover a playable
-fragment if the extension is interrupted. When standalone Pulse opens, it imports the session into
-one draft in recording order. Pulse checks each movie against the recorder's media contract, copies it into
-the draft, and commits the draft, its clip rows and a receipt in `local_settings` together.
-Only then does it ask iOS to delete the session folder. A failed import keeps the source for
-the next foreground attempt. If acknowledgment fails after commit, the receipt lets Pulse retry
-without recreating a draft the user has since edited or deleted.
-If an interrupted take is unreadable, Pulse saves its playable siblings first. A later recovery
-of that take creates a separate draft so it can be found even if the first draft has since changed.
+New recordings started from Control Center or the Lock Screen use the standalone recorder's
+normal draft storage. An earlier iOS beta recorded movies in system-managed capture sessions.
+After an in-place upgrade, standalone Pulse checks for any sessions iOS makes available when
+the app opens or returns to the foreground, and listens for sessions delivered after launch.
+Apple locates these directories in the containing app's data container.
+[Apple’s capture session documentation](https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager/sessioncontenturls)
+
+Pulse checks each movie against the recorder's media contract, copies the playable takes in
+recording order, then commits the draft, clip rows and a receipt in `local_settings` together.
+Pulse asks iOS to delete the session only after all its takes have been saved. If that request
+fails, the receipt lets Pulse retry even if the user has edited or deleted the draft.
+An interrupted take in the session's `Recording/` folder can be recovered if it contains
+playable video. If it becomes readable on a later attempt, Pulse puts it in a separate draft.
 
 ## Editor operations and Undo
 

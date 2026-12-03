@@ -16,6 +16,7 @@ const inbox =
 // A remount must wait for the old conversion's cancellation and file cleanup.
 let flight: Promise<void> = Promise.resolve();
 
+/** Recover earlier beta recordings when iOS makes their session directories available. */
 export function LockedCaptureLifecycle(): null {
   const { showToast } = useToast();
   useEffect(() => {

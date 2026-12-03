@@ -102,7 +102,6 @@ jobs:
           extension_identifiers: |
             com.mieweb.pulse.BroadcastExtension
             com.mieweb.pulse.PulseCameraControl
-            com.mieweb.pulse.PulseLockedCamera
           apple_team_id: ${{ secrets.APPLE_TEAM_ID }}
           match_git_basic_authorization: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
           match_password: ${{ secrets.MATCH_PASSWORD }}

@@ -1,7 +1,6 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["LockedCaptureInboxModule", "PulseCameraLauncherModule"],
-    "appDelegateSubscribers": ["PulseCameraActivitySubscriber"]
+    "modules": ["LockedCaptureInboxModule", "PulseCameraLauncherModule"]
   }
 }

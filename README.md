@@ -72,8 +72,8 @@ flowchart TB
 
 ### Recording & camera
 
-- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a Lock Screen control while customizing your wallpaper. On iPhones with Camera Control, choose **Pulse** in **Settings → Camera → Camera Control**. Click the hardware button to open the recorder, then click to start or stop a take. You can also tap the on-screen shutter.
-- Open the Pulse recorder once to grant camera and microphone access. When the phone is locked, the control opens a video-only viewfinder. Tap **Open Pulse** to unlock. Saved Lock Screen clips appear in your drafts the next time Pulse opens. [Setup and simulator evidence](docs/one-handed-navigation.md#ios-system-camera-controls)
+- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. If your phone is locked, unlock to open the standard Pulse recorder.
+- Hold the circular shutter and release to finish a clip, or tap once to start and again to stop. On supported iPhones, the hardware shutter also toggles recording while Pulse’s recorder is open. [Control setup and screenshots](docs/one-handed-navigation.md#ios-system-camera-controls)
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
@@ -195,10 +195,10 @@ For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existi
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;
 the plugin preserves the startup fix when regenerating `ios/` with a clean prebuild.
 
-Standalone iOS prebuild adds the WidgetKit control and locked capture extension from
-`plugins/ios-camera/`. TestFlight distribution needs App Store provisioning profiles for
-`com.mieweb.pulse.PulseCameraControl` and `com.mieweb.pulse.PulseLockedCamera`.
-The release workflow includes both bundle IDs when signing.
+Standalone iOS prebuild adds the WidgetKit control from `plugins/ios-camera/`.
+The release workflow signs it with an App Store provisioning profile for
+`com.mieweb.pulse.PulseCameraControl`. If you previously generated the experimental locked
+capture target locally, regenerate the native project with `npx expo prebuild --clean --platform ios`.
 
 The [iOS release workflow](.github/workflows/build-ios-from-expo.yml) uses GitHub's
 `xcode-27` runner and selects `/Applications/Xcode_27.2.app`. Before prebuild,

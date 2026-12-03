@@ -5,9 +5,25 @@ internal import PulseCameraCapture
 #endif
 
 @available(iOS 18.0, *)
-struct PulseCameraIntent: CameraCaptureIntent {
+enum PulseCameraDestination: String, AppEnum {
+  case recorder
+
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Pulse screen"
+  static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [.recorder: "Recorder"]
+}
+
+@available(iOS 18.0, *)
+struct PulseCameraIntent: OpenIntent {
   static let title: LocalizedStringResource = "Open Pulse Camera"
   static let description = IntentDescription("Open the Pulse video recorder.")
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+  static let openAppWhenRun = true
+
+  @available(iOS 26.0, *)
+  static var supportedModes: IntentModes { .foreground(.immediate) }
+
+  @Parameter(title: "Destination", default: .recorder)
+  var target: PulseCameraDestination
 
   @MainActor
   func perform() async throws -> some IntentResult {

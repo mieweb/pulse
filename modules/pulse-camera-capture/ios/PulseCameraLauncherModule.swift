@@ -1,6 +1,5 @@
 import AVKit
 import ExpoModulesCore
-import LockedCameraCapture
 
 /// The intent can arrive before React Native starts or while the library is migrating.
 @MainActor
@@ -16,19 +15,6 @@ public enum PulseCameraLaunch {
   fileprivate static func take() -> Bool {
     defer { pending = false }
     return pending
-  }
-}
-
-public final class PulseCameraActivitySubscriber: ExpoAppDelegateSubscriber {
-  public func application(
-    _ application: UIApplication,
-    continue userActivity: NSUserActivity,
-    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
-  ) -> Bool {
-    guard #available(iOS 18.0, *),
-          userActivity.activityType == NSUserActivityTypeLockedCameraCapture else { return false }
-    PulseCameraLaunch.request()
-    return true
   }
 }
 
