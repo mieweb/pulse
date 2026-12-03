@@ -16,6 +16,7 @@ import {
 } from '@/features/draft-transfer/library-backup';
 import { installLogCapture } from '@/features/logs/logger';
 import { ScreenCaptureLifecycle } from '@/features/screen-capture/screen-capture';
+import { ScreenCaptureDock } from '@/features/screen-capture/screen-capture-dock';
 import { ToastProvider, useToast } from '@/features/toast/toast-provider';
 import { setClientIdentity } from '@/features/upload/core/client-identity';
 import { startUploads } from '@/features/upload/core/start-uploads';
@@ -83,63 +84,66 @@ function ThemedNavigation() {
       <UploadsStarter />
       <ScreenCaptureLifecycle />
       <UploadDeepLinkProvider>
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="recorder" options={fullScreen} />
-          <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
-          <Stack.Screen name="export" options={fullScreen} />
-          <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
-          <Stack.Screen
-            name="about"
-            options={() => ({
-              presentation: 'formSheet',
-              sheetGrabberVisible: true,
-              // Notes vary in length; the full-height sheet keeps every section reachable.
-              sheetAllowedDetents: [1],
-            })}
-          />
-          <Stack.Screen
-            name="release-history"
-            options={{
-              presentation: 'formSheet',
-              sheetGrabberVisible: true,
-              sheetAllowedDetents: [1],
-            }}
-          />
-          <Stack.Screen
-            name="on-device-ai"
-            options={() => ({
-              presentation: 'formSheet',
-              sheetGrabberVisible: true,
-              // Sized to its content, or full height and scrolling at large text sizes.
-              ...tallSheetOptions(),
-            })}
-          />
-          <Stack.Screen
-            name="destinations"
-            options={({ route }) => ({
-              presentation: 'formSheet',
-              sheetGrabberVisible: true,
-              // The home pill passes `?count`; a link without it gives NaN, which sizes the
-              // sheet for a long list (`destinationsSheetOptions`).
-              ...destinationsSheetOptions(
-                Number((route.params as { count?: string } | undefined)?.count),
-              ),
-            })}
-          />
-          <Stack.Screen
-            name="pair"
-            options={({ route }) => ({
-              presentation: 'formSheet',
-              // Decided as it opens: the text size then, and whether it asks about a native
-              // return (`pairingSheetOptions`).
-              ...pairingSheetOptions(
-                (route.params as { nativeReturn?: string } | undefined)?.nativeReturn === '1',
-              ),
-              sheetGrabberVisible: true,
-            })}
-          />
-          <Stack.Screen name="onboarding" options={{ ...fullScreen, gestureEnabled: false }} />
-        </Stack>
+        {/* A screen take's Stop under every screen that doesn't show its own (#354). */}
+        <ScreenCaptureDock>
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="recorder" options={fullScreen} />
+            <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
+            <Stack.Screen name="export" options={fullScreen} />
+            <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
+            <Stack.Screen
+              name="about"
+              options={() => ({
+                presentation: 'formSheet',
+                sheetGrabberVisible: true,
+                // Notes vary in length; the full-height sheet keeps every section reachable.
+                sheetAllowedDetents: [1],
+              })}
+            />
+            <Stack.Screen
+              name="release-history"
+              options={{
+                presentation: 'formSheet',
+                sheetGrabberVisible: true,
+                sheetAllowedDetents: [1],
+              }}
+            />
+            <Stack.Screen
+              name="on-device-ai"
+              options={() => ({
+                presentation: 'formSheet',
+                sheetGrabberVisible: true,
+                // Sized to its content, or full height and scrolling at large text sizes.
+                ...tallSheetOptions(),
+              })}
+            />
+            <Stack.Screen
+              name="destinations"
+              options={({ route }) => ({
+                presentation: 'formSheet',
+                sheetGrabberVisible: true,
+                // The home pill passes `?count`; a link without it gives NaN, which sizes the
+                // sheet for a long list (`destinationsSheetOptions`).
+                ...destinationsSheetOptions(
+                  Number((route.params as { count?: string } | undefined)?.count),
+                ),
+              })}
+            />
+            <Stack.Screen
+              name="pair"
+              options={({ route }) => ({
+                presentation: 'formSheet',
+                // Decided as it opens: the text size then, and whether it asks about a native
+                // return (`pairingSheetOptions`).
+                ...pairingSheetOptions(
+                  (route.params as { nativeReturn?: string } | undefined)?.nativeReturn === '1',
+                ),
+                sheetGrabberVisible: true,
+              })}
+            />
+            <Stack.Screen name="onboarding" options={{ ...fullScreen, gestureEnabled: false }} />
+          </Stack>
+        </ScreenCaptureDock>
       </UploadDeepLinkProvider>
       <StandaloneStatusBar fallback={isDark ? 'light' : 'dark'} />
     </ThemeProvider>
