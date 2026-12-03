@@ -1,7 +1,9 @@
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
-import { router, usePathname, useRootNavigationState } from 'expo-router';
+import { usePathname, useRootNavigationState } from 'expo-router';
 import { useEffect, useEffectEvent } from 'react';
 import { Platform, StyleSheet, type ViewProps } from 'react-native';
+
+import { openRecorderFromControl } from './navigation';
 
 type CameraLauncher = {
   takeLaunchRequest(): Promise<boolean>;
@@ -22,10 +24,7 @@ export function HardwareShutter({ onShutter }: { onShutter(): void }) {
 export function CameraLaunchListener() {
   const pathname = usePathname();
   const ready = !!useRootNavigationState()?.key;
-  const openRecorder = useEffectEvent(() => {
-    // Keep the underlying screen and its edits. The visible recorder keeps its current draft.
-    if (pathname !== '/recorder') router.navigate('/recorder');
-  });
+  const openRecorder = useEffectEvent(() => openRecorderFromControl(pathname));
   useEffect(() => {
     if (!launcher || !ready) return;
     const camera = launcher;

@@ -18,7 +18,11 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
         const camera = requireOptionalNativeModule<{ requestLaunch?(): Promise<void> }>(
           'PulseCameraLauncher',
         );
-        if (camera?.requestLaunch) return camera.requestLaunch().then(() => null, () => '/recorder');
+        if (camera?.requestLaunch)
+          return camera.requestLaunch().then(
+            () => null,
+            () => '/recorder',
+          );
       }
       return '/recorder';
     }
