@@ -33,3 +33,17 @@ struct PulseCameraIntent: OpenIntent {
     return .result()
   }
 }
+
+#if PULSE_CAMERA_HOST
+@available(iOS 18.0, *)
+struct PulseAppShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: PulseCameraIntent(),
+      phrases: ["Open \(.applicationName) recorder"],
+      shortTitle: "Open Pulse Recorder",
+      systemImageName: "video.fill"
+    )
+  }
+}
+#endif

@@ -36,11 +36,15 @@ it('sends warm taps to the control listener and preserves the visible recorder',
 });
 
 it('preserves existing custom-scheme and universal pairing links, including legacy paths', () => {
+  Object.assign(globalThis, { __DEV__: false });
   for (const path of [
     'pulsecam://?v=1',
     'pulsecam:///recorder?v=1',
     'https://links.example.org/pulse/open#v=1',
   ]) {
     expect(pairingLinkParams(path, 'links.example.org')).toBe('v=1');
+    expect(redirectSystemPath({ path, initial: true })).toBe('/');
+    expect(redirectSystemPath({ path, initial: false })).toBeNull();
   }
+  expect(requestLaunch).not.toHaveBeenCalled();
 });
