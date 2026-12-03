@@ -24,6 +24,7 @@ import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { CameraControls } from '@/features/recorder/camera-controls';
+import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
@@ -129,7 +130,7 @@ function pickCamera(devices: CameraDevice[], position: 'front' | 'back'): Camera
 
 // Upper zoom cap (factor). Devices expose 100x+ of mostly-unusable digital zoom; cap so the
 // drag/pinch range stays useful. Tunable on-device.
-const MAX_ZOOM_FACTOR = 16;
+const MAX_ZOOM_FACTOR = recorderStyle.maxZoomFactor;
 // A second -11800 landing this soon after a recovery bounce means the rebuilt session hit the
 // same wall (an undetected call still owns the mic) — stop bouncing and drop the mic instead.
 const SESSION_ERROR_ESCALATION_MS = 3000;

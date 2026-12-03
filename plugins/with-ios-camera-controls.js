@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { withXcodeProject } = require('@expo/config-plugins');
+const { swiftRecorderStyle } = require('../scripts/gen-recorder-zoom');
 
 const sourceDir = '../plugins/ios-camera';
 const sharedIntent = 'PulseCameraIntent.swift';
@@ -103,20 +104,13 @@ module.exports = function withIosCameraControls(config) {
           'Resources',
         );
       } else {
-        const style = require('../src/features/recorder/recorder-style.json');
         const generated = path.join(
           cfg.modRequest.platformProjectRoot,
           capture,
           'PulseRecorderStyle.swift',
         );
         fs.mkdirSync(path.dirname(generated), { recursive: true });
-        const constants = Object.entries(style).map(
-          ([key, value]) => `    static let ${key}: CGFloat = ${value}`,
-        );
-        fs.writeFileSync(
-          generated,
-          `import CoreGraphics\n\nenum PulseRecorderStyle {\n${constants.join('\n')}\n}\n`,
-        );
+        fs.writeFileSync(generated, swiftRecorderStyle);
         addMember(
           project,
           group,

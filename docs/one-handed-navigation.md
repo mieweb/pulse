@@ -76,6 +76,21 @@ spoken VoiceOver and physical reach with either hand still require an iPhone che
 [Largest text on iPhone SE](images/ios-camera/locked-recorder-large-text.jpg).
 Fixture thumbnails are frames from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
 
+On the iPhone 17 Pro simulator, an upward drag of 180 pt starting on the locked
+shutter changed the zoom from 1× to 2×. Releasing outside the button finished one
+beat. During a tap-started take, another drag zoomed in and back out to 1.4×.
+Recording continued after release until the next tap. The labeled Zoom in and
+Zoom out buttons beside the shutter changed 1.4× to 2.8× and back. Both buttons
+exposed the current zoom to accessibility.
+
+The simulator host exercised the production shutter input and recorder gesture
+handling. A fixture image was scaled by the zoom supplied to a test camera.
+The same drag against the previous build left the image at 1×. Lens changes
+and zoom in the saved video still need a physical iPhone check.
+[Before the drag fix](images/ios-camera/locked-zoom-before.jpg) ·
+[After the same drag](images/ios-camera/locked-zoom-after.jpg).
+The viewfinder uses a frame from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
+
 During earlier testing, the upper-left Action button opened the standard recorder on an unlocked iPhone 17 Pro
 running iOS 27.2.1 with **Controls → Pulse Camera** selected. A physical iPhone check is
 still needed to establish whether that assignment delivers a second Action button press

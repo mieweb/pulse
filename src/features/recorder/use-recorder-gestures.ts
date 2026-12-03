@@ -13,12 +13,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '@/utils/haptics';
 
+import { dragZoom } from './drag-zoom.gen';
 import { RECORD_HOLD_MS } from './recording-hold';
 
-/** Vertical drag distance (px) that doubles (drag up) or halves (drag down) the zoom factor.
- * Drag-zoom is multiplicative so the feel is consistent regardless of the device's zoom range.
- * Smaller ⇒ more sensitive (less travel to double). Tuned by feel — wants an on-device pass. */
-const DRAG_DOUBLING_PX = 180;
 /** Pinch scale is multiplicative and VisionCamera's `zoom` is an absolute factor, so the pinch
  * scale maps onto the factor. We raise the raw scale to this exponent (>1) to make the pinch a
  * touch more sensitive than the physically-exact 1:1 (scale 2 ⇒ 2× the zoom factor at 1.0). */
@@ -47,7 +44,7 @@ export function useRecorderGestures({
   neutralZoom: number;
   /** Device's minimum zoom factor (the widest lens; 1 on devices without an ultra-wide). */
   minZoom: number;
-  /** Capped maximum zoom factor we allow (see MAX_ZOOM_FACTOR in recorder.tsx). */
+  /** Capped maximum zoom factor we allow (see recorder-style.json). */
   maxZoom: number;
 }) {
   // VisionCamera reads the `zoom` prop as a Reanimated SharedValue directly, so the gesture
@@ -104,7 +101,7 @@ export function useRecorderGestures({
       'worklet';
       // A finger took over (cancelling any chip ramp): the highlight follows the live zoom again.
       chipTarget.set(-1);
-      zoomSv.set(Math.min(Math.max(next, minSv.get()), maxSv.get()));
+      zoomSv.set(next);
     };
 
     // Hold-to-record and vertical drag-zoom are ONE recognizer on the record button: the
@@ -128,7 +125,7 @@ export function useRecorderGestures({
       })
       .onUpdate((e) => {
         // Finger up (negative translationY) zooms in; multiplicative so it scales with range.
-        writeZoom(dragBase.get() * 2 ** (-e.translationY / DRAG_DOUBLING_PX));
+        writeZoom(dragZoom(dragBase.get(), e.translationY, minSv.get(), maxSv.get()));
       })
       .onFinalize(() => {
         pressed.set(false);
@@ -158,7 +155,8 @@ export function useRecorderGestures({
         pinchBase.set(zoomSv.get());
       })
       .onUpdate((e) => {
-        writeZoom(pinchBase.get() * e.scale ** PINCH_SENSITIVITY);
+        const next = pinchBase.get() * e.scale ** PINCH_SENSITIVITY;
+        writeZoom(Math.min(Math.max(next, minSv.get()), maxSv.get()));
       });
 
     // Single-finger tap on the preview → focus to that point (tap-to-focus). One finger vs the

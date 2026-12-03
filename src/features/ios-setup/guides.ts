@@ -161,7 +161,7 @@ export function availableSetupGuides(
         {
           title: 'Capture a beat',
           instruction:
-            'Once the preview appears, hold the round on-screen shutter and release to finish a beat. Tap once to start and again to stop if you prefer.',
+            'Once the preview appears, hold the round shutter to record. Slide up to zoom in or back down to widen the shot. Release to finish the beat. You can also tap to start and tap again to stop.',
         },
         {
           title: 'Find your locked recordings',
@@ -199,7 +199,7 @@ export function availableSetupGuides(
         {
           title: 'Open Pulse with a tap',
           instruction:
-            'Tap a blank area to finish editing. Any time you want to capture a beat, open Control Center and tap the Pulse mark.',
+            'Tap a blank area to finish editing. To switch from Apple Camera to Pulse, open Control Center and tap Pulse Camera.',
           photo: controlCenter,
         },
       ],
