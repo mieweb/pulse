@@ -37,8 +37,13 @@ destination. Pulse checks for completed movies when it opens or returns to the f
 Recordings waiting from the same day can therefore belong to different projects. If the project
 is missing, deleted, or locked for upload when the clip is imported, Pulse creates a new one.
 
-Each broadcast ID supplies a stable segment ID. The pending import stores that ID and destination
-before conversion. A retry checks for the committed segment before importing again. Once the
+Each broadcast ID supplies a stable segment ID. Before conversion, Pulse records the ID and
+destination in this phone’s `local_settings`. A library backup carries beats already saved in
+projects. A pending broadcast and its import receipt stay on the recording phone. Restoring a
+library keeps that phone’s pending import. For receipts from an earlier build, Pulse resumes
+the import or cleanup when the broadcast ID matches a movie in this phone’s inbox.
+
+A retry checks for the committed segment before importing again. Once the
 segment is saved, Pulse acknowledges just that movie and proceeds to the next recording. A failed
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
@@ -449,7 +454,9 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.
 - Each export builds its file in its own folder under `Caches/pulse-exports/`
   (`workspace.ts`), so a backup and a draft export never clear each other's files.
-- A backup from a newer schema is refused; an older one is migrated after the swap.
+- Pulse refuses backups from a newer schema. For backups that predate `local_settings`
+  (migration 0020), it stages the validated, migrated database so the receiving phone can
+  keep its pending receipts during the swap. Other older backups migrate after the swap.
 
 ## Namespaces (PulseKit)
 
@@ -520,7 +527,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | The installation id (made on first use) and the Wi-Fi-only choice.               | Kept.                           |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

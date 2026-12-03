@@ -1,8 +1,10 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { Alert } from 'react-native';
 
+import { expoDb } from '@/db/client';
+import { getScreenBeatReceipt, IOS_SCREEN_BEAT_RECEIPT_KEY } from '@/db/screen-beat-receipt';
 import { createDraft, draftTakesClips, segmentExists } from '@/db/drafts';
-import { deleteSetting, getSetting, setSetting } from '@/db/settings';
+import { getSetting, setSetting } from '@/db/settings';
 import { addExternalClip } from '@/features/recorder/add-external-clip';
 import { screenBeatInbox } from './active-project';
 import { reconcile } from './screen-capture';
@@ -27,7 +29,10 @@ jest.mock(
 );
 jest.mock('expo-file-system', () => ({
   File: class {
-    exists = true;
+    exists: boolean;
+    constructor(uri: string) {
+      this.exists = !mockMissingPaths.has(uri);
+    }
     size = 1000;
   },
 }));
@@ -42,11 +47,23 @@ jest.mock('@/db/drafts', () => ({
   draftTakesClips: jest.fn(),
   segmentExists: jest.fn(),
 }));
-jest.mock('@/db/settings', () => ({
-  getSetting: jest.fn(),
-  setSetting: jest.fn(),
-  deleteSetting: jest.fn(),
-}));
+jest.mock(
+  'expo-sqlite',
+  () =>
+    jest.requireActual<typeof import('@/test-support/expo-sqlite-node')>(
+      '@/test-support/expo-sqlite-node',
+    ).mockModule,
+);
+jest.mock('@/db/client', () => {
+  const { openDatabaseSync } = jest.requireMock<typeof import('expo-sqlite')>('expo-sqlite');
+  const { drizzle } =
+    jest.requireActual<typeof import('drizzle-orm/expo-sqlite')>('drizzle-orm/expo-sqlite');
+  const conn = openDatabaseSync(':memory:', {}, __dirname);
+  conn.execSync(
+    'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT)',
+  );
+  return { expoDb: conn, db: drizzle(conn) };
+});
 jest.mock('@/features/recorder/add-external-clip', () => ({ addExternalClip: jest.fn() }));
 jest.mock('@/features/recorder/recorder-presence', () => ({}));
 jest.mock('@/features/toast/toast-provider', () => ({}));
@@ -70,27 +87,20 @@ const beat = (id: string, project?: string): Beat => ({
   path: 'file:///shared/' + id,
   micEnabled: false,
 });
+const mockMissingPaths = new Set<string>();
 let pending: Beat[];
-const settings = new Map<string, string>();
-const inboxKey = 'screenCapture.iosInbox';
 let committed: Map<string, string>;
 
 beforeEach(() => {
   jest.resetAllMocks();
   pending = [];
-  settings.clear();
+  mockMissingPaths.clear();
+  expoDb.execSync('DELETE FROM settings; DELETE FROM local_settings');
   committed = new Map();
   inbox.waitingScreenBeats.mockImplementation(() => pending);
   inbox.acknowledgeScreenBeat.mockImplementation((id) => {
     expect(committed.has('screen-' + id)).toBe(true);
     pending = pending.filter((item) => item.id !== id);
-  });
-  jest.mocked(getSetting).mockImplementation(async (key) => settings.get(key) ?? null);
-  jest.mocked(setSetting).mockImplementation(async (key, value) => {
-    settings.set(key, value);
-  });
-  jest.mocked(deleteSetting).mockImplementation(async (key) => {
-    settings.delete(key);
   });
   jest
     .mocked(draftTakesClips)
@@ -111,7 +121,7 @@ it('imports each recording into its captured project and retries a lost acknowle
   });
   await reconcile();
   expect(pending).toHaveLength(2);
-  expect(settings.get(inboxKey)).toContain('"cleanup":true');
+  expect(getScreenBeatReceipt(expoDb)).toContain('"cleanup":true');
   await reconcile();
   expect(pending.map((item) => item.id)).toEqual(['two']);
   await reconcile();
@@ -121,7 +131,7 @@ it('imports each recording into its captured project and retries a lost acknowle
   ]);
   expect(addExternalClip).toHaveBeenCalledTimes(2);
   expect(pending).toHaveLength(0);
-  expect(settings.has(inboxKey)).toBe(false);
+  expect(getScreenBeatReceipt(expoDb)).toBeNull();
 });
 
 it.each([undefined, 'deleted-or-uploading'])(
@@ -139,7 +149,8 @@ it('keeps the source and the reserved segment identity if the app leaves during 
   pending = [beat('resume', 'project-a')];
   jest.mocked(addExternalClip).mockResolvedValueOnce({ status: 'cancelled' });
   await reconcile();
-  expect(settings.get(inboxKey)).toContain('screen-resume');
+  expect(getScreenBeatReceipt(expoDb)).toContain('screen-resume');
+  expect(await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY)).toBeNull();
   expect(inbox.acknowledgeScreenBeat).not.toHaveBeenCalled();
   await reconcile();
   expect(committed.get('screen-resume')).toBe('project-a');
@@ -153,11 +164,85 @@ it('imports a new broadcast independently of a still-missing movie owed to a pre
     createdAt: Date.now(),
     mic: false,
   });
-  settings.set('screenCapture', older);
+  await setSetting('screenCapture', older);
   pending = [beat('new', 'project-b')];
   await reconcile();
   expect(committed.get('screen-new')).toBe('project-b');
-  expect(settings.get('screenCapture')).toBe(older);
+  expect(await getSetting('screenCapture')).toBe(older);
+});
+
+it.each([false, true])(
+  'imports the local broadcast despite a restored receipt (old path exists: %s)',
+  async (exists) => {
+    const sourcePath = 'file:///another-container/old.mp4';
+    if (!exists) mockMissingPaths.add(sourcePath);
+    const old = JSON.stringify({
+      screenBeatId: 'other-phone',
+      segmentId: 'screen-other-phone',
+      createdAt: Date.now(),
+      draftId: 'project-a',
+      mic: false,
+      sourcePath,
+    });
+    await setSetting(IOS_SCREEN_BEAT_RECEIPT_KEY, old);
+    pending = [beat('local', 'project-b')];
+    await reconcile();
+    expect([...committed.entries()]).toEqual([['screen-local', 'project-b']]);
+    expect(inbox.acknowledgeScreenBeat.mock.calls).toEqual([['local']]);
+    expect(await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY)).toBe(old);
+  },
+);
+
+it('upgrades a pending receipt using the local movie path and the destination already reserved', async () => {
+  const old = JSON.stringify({
+    screenBeatId: 'resume',
+    segmentId: 'screen-resume',
+    createdAt: Date.now(),
+    draftId: 'project-b',
+    mic: false,
+    sourcePath: 'file:///previous-container/screen.mp4',
+  });
+  await setSetting(IOS_SCREEN_BEAT_RECEIPT_KEY, old);
+  inbox.waitingScreenBeats.mockImplementationOnce(() => {
+    throw new Error('app group temporarily unavailable');
+  });
+  await reconcile();
+  await reconcile(); // A successful but empty listing must also leave the receipt recoverable.
+  expect(await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY)).toBe(old);
+  pending = [beat('resume', 'project-a')];
+  jest.mocked(addExternalClip).mockResolvedValueOnce({ status: 'cancelled' });
+  await reconcile();
+  expect(await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY)).toBeNull();
+  expect(JSON.parse(getScreenBeatReceipt(expoDb)!)).toMatchObject({
+    draftId: 'project-b',
+    sourcePath: pending[0].path,
+  });
+  await reconcile();
+  expect([...committed.entries()]).toEqual([['screen-resume', 'project-b']]);
+  expect(inbox.acknowledgeScreenBeat.mock.calls).toEqual([['resume']]);
+});
+
+it('finishes a discarded receipt from an older build without importing the movie again', async () => {
+  await setSetting(
+    IOS_SCREEN_BEAT_RECEIPT_KEY,
+    JSON.stringify({
+      screenBeatId: 'discarded',
+      segmentId: 'screen-discarded',
+      createdAt: Date.now(),
+      draftId: 'project-b',
+      mic: false,
+      cleanup: true,
+    }),
+  );
+  pending = [beat('discarded', 'project-b')];
+  inbox.acknowledgeScreenBeat.mockImplementationOnce(() => {
+    pending = [];
+  });
+  await reconcile();
+  expect(addExternalClip).not.toHaveBeenCalled();
+  expect(inbox.acknowledgeScreenBeat.mock.calls).toEqual([['discarded']]);
+  expect(await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY)).toBeNull();
+  expect(getScreenBeatReceipt(expoDb)).toBeNull();
 });
 
 it('retains a failed source for Retry or Discard, and discarding leaves a concurrently delivered beat queued', async () => {
@@ -201,7 +286,7 @@ it('retries a failed recording and imports the next queued recording without ano
 });
 
 it('finishes a pre-upgrade receipt without deleting a modern broadcast or clearing their shared container', async () => {
-  settings.set(
+  await setSetting(
     'screenCapture',
     JSON.stringify({
       segmentId: 'old-done',
@@ -215,8 +300,8 @@ it('finishes a pre-upgrade receipt without deleting a modern broadcast or cleari
   pending = [beat('newest', 'project-a')];
   await reconcile();
   expect(committed.get('screen-newest')).toBe('project-a');
-  expect(settings.has('screenCapture')).toBe(true);
+  expect(await getSetting('screenCapture')).not.toBeNull();
   await reconcile();
   expect(inbox.acknowledgeLegacyScreenBeat).toHaveBeenCalledWith('file:///cache/old.mp4');
-  expect(settings.size).toBe(0);
+  expect(await getSetting('screenCapture')).toBeNull();
 });

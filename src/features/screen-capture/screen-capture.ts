@@ -15,7 +15,14 @@ import {
 } from 'react-native-nitro-screen-recorder';
 
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor, END } from '@/core/clip-anchor';
+import { expoDb } from '@/db/client';
 import { createDraft, draftTakesClips, segmentExists } from '@/db/drafts';
+import {
+  deleteScreenBeatReceipt,
+  getScreenBeatReceipt,
+  IOS_SCREEN_BEAT_RECEIPT_KEY,
+  saveScreenBeatReceipt,
+} from '@/db/screen-beat-receipt';
 import { deleteSetting, getSetting, setSetting } from '@/db/settings';
 import { addExternalClip } from '@/features/recorder/add-external-clip';
 import type {
@@ -56,7 +63,6 @@ const log = {
 // --- Saved record --------------------------------------------------------------------------------
 
 const ROW_KEY = 'screenCapture';
-const IOS_BEAT_ROW_KEY = 'screenCapture.iosInbox';
 
 type Row = {
   /** Chosen when the take starts, so an import retried after a kill can't add the clip twice. */
@@ -82,9 +88,7 @@ type Row = {
   cleanup?: boolean;
 };
 
-async function readRow(): Promise<Row | null> {
-  const currentBeat = screenBeatInbox && (await getSetting(IOS_BEAT_ROW_KEY));
-  const raw = currentBeat ?? (await getSetting(ROW_KEY));
+function parseRow(raw: string | null): Row | null {
   try {
     return raw ? (JSON.parse(raw) as Row) : null;
   } catch {
@@ -92,8 +96,15 @@ async function readRow(): Promise<Row | null> {
   }
 }
 
-function writeRow(row: Row): Promise<void> {
-  return setSetting(row.screenBeatId ? IOS_BEAT_ROW_KEY : ROW_KEY, JSON.stringify(row));
+async function readRow(): Promise<Row | null> {
+  const currentBeat = screenBeatInbox && getScreenBeatReceipt(expoDb);
+  return parseRow(currentBeat ?? (await getSetting(ROW_KEY)));
+}
+
+async function writeRow(row: Row): Promise<void> {
+  const value = JSON.stringify(row);
+  if (row.screenBeatId) saveScreenBeatReceipt(expoDb, value);
+  else await setSetting(ROW_KEY, value);
 }
 
 /** Change the row; with `segmentId`, only while it is still that take's. */
@@ -106,8 +117,9 @@ async function patchRow(patch: Partial<Row>, segmentId?: string): Promise<void> 
 
 async function dropRow(segmentId: string): Promise<void> {
   const row = await readRow();
-  if (row?.segmentId === segmentId)
-    await deleteSetting(row.screenBeatId ? IOS_BEAT_ROW_KEY : ROW_KEY);
+  if (row?.segmentId !== segmentId) return;
+  if (row.screenBeatId) deleteScreenBeatReceipt(expoDb);
+  else await deleteSetting(ROW_KEY);
 }
 
 // --- Files ---------------------------------------------------------------------------------------
@@ -357,7 +369,20 @@ async function run(): Promise<boolean> {
           micOff: !next.micEnabled,
           sourcePath: next.path,
         };
-        await writeRow(row);
+        // Earlier builds backed up this receipt without its movie. Only a matching local inbox
+        // entry can resume it (including a discarded take awaiting acknowledgement).
+        const portable = await getSetting(IOS_SCREEN_BEAT_RECEIPT_KEY);
+        const previous = parseRow(portable);
+        if (
+          portable &&
+          previous?.screenBeatId === next.id &&
+          previous.segmentId === row.segmentId
+        ) {
+          row = { ...previous, sourcePath: next.path };
+          saveScreenBeatReceipt(expoDb, JSON.stringify(row), portable);
+        } else {
+          await writeRow(row);
+        }
       } else if (row.sourcePath !== next.path) {
         // App container locations can change across updates.
         row = { ...row, sourcePath: next.path };
