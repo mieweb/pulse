@@ -8,6 +8,7 @@ import { peekRecorderPlace, takeRecorderPlace } from '@/features/recorder/link-p
 import { RecorderScreen } from '@/features/recorder/recorder-screen';
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
+import { HardwareShutter } from '@/shell/standalone/camera-controls';
 import { closeToHome, editorParams } from '@/shell/standalone/navigation';
 
 /** The stack as this route sees it: enough to tell which screen is under this one. */
@@ -75,6 +76,7 @@ export default function RecorderRoute() {
         onClose={closeToHome}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.
         screenCapture={screenCapturePort}
+        HardwareShutter={HardwareShutter}
         insertAnchor={insertAnchor}
         placeLabels={placeLabels}
       />

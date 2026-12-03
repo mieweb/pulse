@@ -7,6 +7,32 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## iOS system camera controls
+
+On iOS 18 and later, **Pulse Camera** can occupy either lower Lock Screen control or a
+user-chosen position in Control Center. The galleries, placement and authentication screens
+belong to iOS. When unlocked, the control opens the standalone recorder with its existing lower
+shutter and Close button. When locked, **Record video**, **Stop recording** and **Open Pulse** are
+full-width buttons at the bottom. The hardware shutter follows the on-screen start/stop action.
+The side button dismisses the system-hosted locked camera. During saving, the extension waits
+for the video writer before handing off to Pulse.
+
+The iPhone 17 Pro simulator on iOS 26.0 recognized Pulse as a camera control. Tapping the
+installed Control Center button with Pulse terminated went straight to the recorder’s permission
+screen. After granting access and closing the recorder, tapping the control opened the recorder
+again. At the default text size, the Pulse mark rendered in the placed Control Center button and
+in the lower-left Lock Screen slot. The same Release app launched to Welcome on an iPhone 15 Pro
+simulator running iOS 17.5.
+[Control Center search before installation](images/ios-camera/control-gallery-before.jpg) ·
+[Control Center search after installation](images/ios-camera/control-gallery-after.jpg) ·
+[Control Center after placement](images/ios-camera/control-center.jpg) ·
+[Lock Screen before](images/ios-camera/lock-screen-before.jpg) ·
+[Lock Screen after](images/ios-camera/lock-screen-after.jpg)
+
+The simulator omits the Camera Control chooser in Settings. Selecting Pulse there, recording
+with the hardware button, lock/unlock handoff with a real movie, physical reach in both hands,
+large text and spoken VoiceOver remain device acceptance checks.
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,

@@ -22,6 +22,19 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 The app logs the values it reads back as `[db] durability`.
 
+### iOS Lock Screen recordings
+
+On iOS 18 and later the camera extension writes fragmented movies in the capture session's
+system-provided folder and moves finished recordings to its root. Pulse can recover a playable
+fragment if the extension is interrupted. When standalone Pulse opens, it imports the session into
+one draft in recording order. Pulse checks each movie against the recorder's media contract, copies it into
+the draft, and commits the draft, its clip rows and a receipt in `local_settings` together.
+Only then does it ask iOS to delete the session folder. A failed import keeps the source for
+the next foreground attempt. If acknowledgment fails after commit, the receipt lets Pulse retry
+without recreating a draft the user has since edited or deleted.
+If an interrupted take is unreadable, Pulse saves its playable siblings first. A later recovery
+of that take creates a separate draft so it can be found even if the first draft has since changed.
+
 ## Editor operations and Undo
 
 The editor has **one sticky + at the right edge of the clip row**, visible in both editor views

@@ -145,6 +145,7 @@ export function RecorderScreen({
   onExport,
   onClose,
   screenCapture,
+  HardwareShutter,
   insertAnchor: initialInsertAnchor,
   placeLabels,
 }: RecorderScreenProps) {
@@ -838,6 +839,10 @@ export function RecorderScreen({
           }}
           onError={onCameraError}
         />
+      )}
+
+      {HardwareShutter && device && cameraActive && appActive && recordEnabled && (
+        <HardwareShutter onShutter={onToggle} />
       )}
 
       {/* Tap-to-focus + pinch-to-zoom surface. Camera can't take children, so this sits between

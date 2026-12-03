@@ -15,6 +15,7 @@
       "appleTeamId": "X5873NL7XM",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "NSUserActivityTypes": ["NSUserActivityTypeLockedCameraCapture"],
         "NSCameraUsageDescription": "Pulse needs camera access to record video clips for your drafts. For example, when you film a video note, the camera captures the footage that you can then trim, merge, and upload.",
         "NSMicrophoneUsageDescription": "Pulse needs microphone access to record sound with your video clips. For example, when you narrate a video note, your voice is captured alongside the footage and saved with the clip."
       }
@@ -102,6 +103,7 @@
       "./plugins/with-ios-local-notifications-only",
       "expo-notifications",
       "./plugins/with-upload-foreground-service",
+      "./plugins/with-ios-camera-controls",
       "./plugins/with-broadcast-extension-name",
       [
         "react-native-nitro-screen-recorder",
