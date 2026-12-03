@@ -77,6 +77,7 @@ jest.mock('@/utils/file-store', () => ({ deleteQuietly: jest.fn() }));
 jest.mock('@/utils/import-copy', () => ({ importFailureCopy: String }));
 jest.mock('@/utils/haptics', () => ({}));
 jest.mock('./screen-stop-pill', () => ({}));
+jest.mock('./screen-stop-bar', () => ({}));
 
 const inbox = jest.mocked(screenBeatInbox!);
 type Beat = ReturnType<typeof inbox.waitingScreenBeats>[number];

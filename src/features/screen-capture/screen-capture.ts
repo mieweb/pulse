@@ -39,6 +39,7 @@ import { haptics } from '@/utils/haptics';
 import { importFailureCopy } from '@/utils/import-copy';
 
 import { getActiveCaptureProject, screenBeatInbox } from './active-project';
+import { ScreenStopBar } from './screen-stop-bar';
 import { ScreenStopPill } from './screen-stop-pill';
 
 /**
@@ -279,6 +280,7 @@ export const screenCapturePort: ScreenCapturePort | undefined = canRecordScreen
       start: startScreenCapture,
       stop: stopScreenCapture,
       StopPill: ScreenStopPill,
+      StopBar: ScreenStopBar,
     }
   : undefined;
 

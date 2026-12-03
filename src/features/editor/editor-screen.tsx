@@ -1586,6 +1586,7 @@ export function EditorScreen({
                   position={ctl.lastMs}
                   totalMs={layout.totalMs}
                   captions={captions}
+                  screenCapture={screenCapture}
                   onClose={() => setNarrationTranscript(false)}
                   onCorrect={(takeId, at) => {
                     setNarrationTranscript(false);
@@ -1737,6 +1738,7 @@ export function EditorScreen({
             onApply={applyTranscriptCuts}
             onPreview={previewTranscriptCut}
             onStopPreview={stopTranscriptPreview}
+            screenCapture={screenCapture}
             onClose={() => {
               stopTranscriptPreview();
               setTranscriptSession(null);

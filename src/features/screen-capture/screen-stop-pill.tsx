@@ -8,8 +8,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatDuration } from '@/utils/format';
 
 /**
- * How many pills show on the screen on top (the recorder or editor of the take's draft): while
- * one does, the app-wide dock (`ScreenCaptureDock`) stays hidden, so Stop shows once.
+ * How many Stops of their own show on top: a pill on the focused screen (the recorder or editor of
+ * the take's draft), or a bar at the foot of a full-screen sheet (`ScreenStopBar`), which covers
+ * the screen's pill. While one does, the app-wide dock (`ScreenCaptureDock`) stays hidden, so Stop
+ * shows once.
  */
 let pillsOnScreen = 0;
 const pillListeners = new Set<() => void>();
@@ -24,16 +26,25 @@ function countPill(delta: 1 | -1) {
   for (const notify of pillListeners) notify();
 }
 
-/** Whether a focused screen shows its own Stop pill. */
+/** Whether a focused screen or a full-screen sheet shows its own Stop. */
 export function useStopPillOnScreen(): boolean {
   return useSyncExternalStore(subscribePills, () => pillsOnScreen > 0);
 }
 
+/** Counts the caller as a Stop on screen (`useStopPillOnScreen`) while `counted`. */
+export function useCountStop(counted: boolean) {
+  useEffect(() => {
+    if (!counted) return;
+    countPill(1);
+    return () => countPill(-1);
+  }, [counted]);
+}
+
 /**
- * The screen take's own Stop, in its draft's recorder or editor, or the app-wide dock on every
- * other screen (`ScreenCaptureDock`): how long it has run, and a
- * tap anywhere on it stops it (the shutter stays the camera's); the red Stop inside is what reads
- * as the button. While the file settles Stop shows a spinner and takes no taps. Over video it
+ * The screen take's own Stop, in its draft's recorder or editor, or in a bar (`ScreenStopBar`:
+ * the app-wide dock on every other screen, or a full-screen sheet's foot): how long it has run,
+ * and a tap anywhere on it stops it (the shutter stays the camera's); the red Stop inside is what
+ * reads as the button. While the file settles Stop shows a spinner and takes no taps. Over video it
  * dims only what's inside the glass; on a flat editor background it uses the themed surface.
  */
 export function ScreenStopPill({
@@ -52,17 +63,13 @@ export function ScreenStopPill({
   onStop: () => void;
   /** False on the editor's flat background; the recorder keeps glass over its video. */
   overVideo?: boolean;
-  /** The app-wide dock's own pill: not counted as a screen's (`useStopPillOnScreen`). */
+  /** A bar's own pill (`ScreenStopBar`), which counts itself: not counted as a screen's. */
   inDock?: boolean;
   accessibilityLabel?: string;
 }) {
   const theme = useTheme();
   const focused = useScreenFocused();
-  useEffect(() => {
-    if (inDock || !focused) return;
-    countPill(1);
-    return () => countPill(-1);
-  }, [inDock, focused]);
+  useCountStop(!inDock && focused);
   const Surface = overVideo ? GlassPill : View;
   const color = overVideo ? '#fff' : theme.text;
   const surfaceStyle = [styles.pill, !overVideo && { backgroundColor: theme.backgroundElement }];

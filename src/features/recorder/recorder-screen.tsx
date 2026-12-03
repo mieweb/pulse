@@ -230,6 +230,7 @@ export function RecorderScreen({
     target: ensureDraft,
     anchor: getInsertAnchor,
     placeLabels,
+    screenCapture,
   });
 
   // A refused microphone (embedded, PLAN-final §5.3): the recorder records without sound instead

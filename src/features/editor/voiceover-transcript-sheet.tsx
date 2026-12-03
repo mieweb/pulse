@@ -10,7 +10,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
 import { voiceoverParts } from '@/core/media/voiceover-placement';
@@ -20,6 +19,8 @@ import {
   setVoiceoverCaptionEdit,
   setVoiceoverPlaybackRate,
 } from '@/db/voiceovers';
+import type { ScreenCapturePort } from '@/features/recorder/contract';
+import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { replaceWordText } from '@/features/transcription/caption-edits';
 import { voiceoverSpan, voiceoverWords } from '@/features/transcription/compose';
 import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
@@ -38,6 +39,8 @@ type Props = {
   preferredTakeId?: string;
   totalMs: number;
   captions: DraftCaptions;
+  /** The Pulse app's screen recording: a live take's Stop shows at the sheet's foot. */
+  screenCapture?: ScreenCapturePort;
   onClose: () => void;
   onCorrect: (takeId: string, at: number) => void;
 };
@@ -48,11 +51,12 @@ export function VoiceoverTranscriptSheet({
   preferredTakeId,
   totalMs,
   captions,
+  screenCapture,
   onClose,
   onCorrect,
 }: Props) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { insets, stopBar } = useSheetStopBar(screenCapture);
   const [openingModels, setOpeningModels] = useState(false);
   const requestedModel = useRef(false);
   const { model, modelReady, download } = captions;
@@ -185,21 +189,20 @@ export function VoiceoverTranscriptSheet({
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
       {openingModels ? (
-        <View
-          style={[
-            styles.root,
-            styles.picker,
-            {
-              backgroundColor: theme.background,
-              paddingTop: insets.top,
-              paddingBottom: Math.max(insets.bottom, 12),
-            },
-          ]}
-          onAccessibilityEscape={close}>
-          <View style={styles.body}>
-            <OnDeviceAiSheet onDismiss={close} />
+        <View style={[styles.root, { backgroundColor: theme.background }]}>
+          <View
+            style={[
+              styles.root,
+              styles.picker,
+              { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) },
+            ]}
+            onAccessibilityEscape={close}>
+            <View style={styles.body}>
+              <OnDeviceAiSheet onDismiss={close} />
+            </View>
+            <PrimaryButton variant="card" label="Back to transcript" onPress={close} />
           </View>
-          <PrimaryButton variant="card" label="Back to transcript" onPress={close} />
+          {stopBar}
         </View>
       ) : (
         <KeyboardAvoidingView
@@ -422,6 +425,7 @@ export function VoiceoverTranscriptSheet({
               </View>
             )}
           </View>
+          {stopBar}
         </KeyboardAvoidingView>
       )}
     </Modal>
