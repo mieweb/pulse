@@ -505,8 +505,14 @@ export function useRecorder(
         };
         // A stop the native recorder never answers (it never started, or never finished).
         // Not cancelled: a cancelled recorder deletes its file if the finish arrives late.
-        settleStalledRef.current = () =>
+        // Given up on: a native start that lands later must stop at once, whatever this
+        // recorder's shared stop state says by then (`finally` resets it for the next take).
+        let abandoned = false;
+        settleStalledRef.current = () => {
+          abandoned = true;
+          void recorder.stopRecording().catch(() => {});
           salvage(new Error('The camera stopped responding. Try recording again.'));
+        };
         recorder
           .startRecording(
             (path) => resolve(path),
@@ -516,7 +522,9 @@ export function useRecorder(
             // Capture has actually started — honor a stop requested while we were preparing
             // (the gesture's direct stopRecording would have no-op'd against a not-yet-started
             // recorder). onRecordingFinished then resolves the path above.
-            if (stopRequestedRef.current) void recorder.stopRecording().catch(() => {});
+            if (stopRequestedRef.current || abandoned) {
+              void recorder.stopRecording().catch(() => {});
+            }
           })
           .catch(reject);
       });
