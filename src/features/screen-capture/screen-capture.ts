@@ -518,7 +518,7 @@ function importFailed(why: string, src: string, segmentId: string) {
         text: 'Try again',
         onPress: () => {
           awaitingChoice = false;
-          void reconcile();
+          pickUp(false);
         },
       },
     ],

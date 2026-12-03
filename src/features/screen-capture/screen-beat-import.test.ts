@@ -180,6 +180,26 @@ it('retains a failed source for Retry or Discard, and discarding leaves a concur
   expect(pending).toHaveLength(0);
 });
 
+it('retries a failed recording and imports the next queued recording without another foreground event', async () => {
+  pending = [beat('one', 'project-a')];
+  jest.mocked(addExternalClip).mockResolvedValueOnce({ status: 'rejected', why: 'fixture' });
+  await reconcile();
+  expect(inbox.acknowledgeScreenBeat).not.toHaveBeenCalled();
+
+  pending.push(beat('two', 'project-b'));
+  const buttons = jest.mocked(Alert.alert).mock.calls[0][2]!;
+  buttons.find((button) => button.text === 'Try again')!.onPress!();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  expect([...committed.entries()]).toEqual([
+    ['screen-one', 'project-a'],
+    ['screen-two', 'project-b'],
+  ]);
+  expect(addExternalClip).toHaveBeenCalledTimes(3);
+  expect(inbox.acknowledgeScreenBeat.mock.calls).toEqual([['one'], ['two']]);
+  expect(pending).toHaveLength(0);
+});
+
 it('finishes a pre-upgrade receipt without deleting a modern broadcast or clearing their shared container', async () => {
   settings.set(
     'screenCapture',
