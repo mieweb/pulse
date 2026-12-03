@@ -131,4 +131,16 @@ export type ScreenCapturePort = {
     /** False on a themed background; defaults to the recorder's over-video appearance. */
     overVideo?: boolean;
   }>;
+  /**
+   * The take's Stop as a bar (how long it has run, the project it goes to, and Stop) at the foot of
+   * a full-screen sheet, which covers the app's own Stop; `useSheetStopBar` places it.
+   * `bottomInset`: the safe area it keeps below its content.
+   */
+  StopBar: ComponentType<{
+    began: number | null;
+    draftId: string | null;
+    stopping: boolean;
+    onStop: () => void;
+    bottomInset: number;
+  }>;
 };

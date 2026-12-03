@@ -109,6 +109,7 @@ export function useEditorAdditions({
     anchor: () => otherAnchor.current,
     onOpen: pause,
     placeLabels,
+    screenCapture,
   });
 
   // A batch of images' clips, told apart as they're written (`onWriting`), to be one undo step.
