@@ -818,6 +818,15 @@ export function ScreenCaptureLifecycle(): null {
     // Android can say a take is live (JS reloaded under it); iOS can't.
     if (Platform.OS === 'android' && getScreenRecordingSessionState() === 'recording') {
       setState({ phase: 'live', began: Date.now() });
+      // Its saved row says which draft and since when, so its Stop names the project and the clock
+      // counts from the start.
+      void readRow()
+        .then((row) => {
+          if (row && !row.sourcePath && phase() === 'live') {
+            setState({ draftId: row.draftId, began: row.createdAt });
+          }
+        })
+        .catch((e: unknown) => log.warn(`couldn't read the take: ${describeError(e)}`));
     }
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
