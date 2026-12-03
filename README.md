@@ -73,9 +73,10 @@ flowchart TB
 ### Recording & camera
 
 - **About → iOS quick capture setup** has illustrated instructions for the shortcuts on your device. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
-- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. If your phone is locked, unlock to open the standard Pulse recorder.
-- To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget to open the recorder.
+- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, release to finish, and watch the beats collect along the bottom. Unlock and open Pulse to find the session’s beats in one new project.
+- To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget and unlock if prompted to open the standard recorder.
 - On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. The first hold opens the recorder. Release the button and wait for the live camera preview before starting a take.
+- On iPhones with a physical Camera Control, open **Settings → Camera → Camera Control** and select **Pulse**. Click the Camera Control using your configured single or double click to open the recorder. [Apple’s setup guide](https://support.apple.com/guide/iphone/iph3940f00d2/ios)
 - With the camera live, hold the circular shutter to record and release to finish. A hardware shutter press delivered to Pulse supports the same hold-and-release gesture. Quick taps or clicks start and stop a hands-free take. Delivery of a second hold on the upper-left Action button with **Controls → Pulse Camera** selected still needs a physical iPhone check. [Control setup and screenshots](docs/one-handed-navigation.md#ios-system-camera-controls)
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
@@ -198,10 +199,10 @@ For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existi
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;
 the plugin preserves the startup fix when regenerating `ios/` with a clean prebuild.
 
-Standalone iOS prebuild adds the WidgetKit control from `plugins/ios-camera/`.
-The release workflow signs it with an App Store provisioning profile for
-`com.mieweb.pulse.PulseCameraControl`. If you previously generated the experimental locked
-capture target locally, regenerate the native project with `npx expo prebuild --clean --platform ios`.
+Standalone iOS prebuild embeds the WidgetKit control and the locked capture extension from
+`plugins/ios-camera/`. The release workflow needs a separate App Store provisioning profile
+for each bundle ID, `com.mieweb.pulse.PulseCameraControl` and `com.mieweb.pulse.PulseLockedCamera`.
+Regenerate the native project with `npx expo prebuild --clean --platform ios` after updating the target wiring.
 
 The [iOS release workflow](.github/workflows/build-ios-from-expo.yml) uses GitHub's
 `xcode-27` runner and selects `/Applications/Xcode_27.2.app`. Before prebuild,

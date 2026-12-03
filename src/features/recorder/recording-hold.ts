@@ -1,5 +1,7 @@
+import style from './recorder-style.json';
+
 /** Both the touch and hardware shutters recognize a hold after this long. */
-export const RECORD_HOLD_MS = 250;
+export const RECORD_HOLD_MS = style.holdMilliseconds;
 
 export type ShutterSource = 'touch' | 'hardware';
 

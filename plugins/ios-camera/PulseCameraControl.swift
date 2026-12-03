@@ -48,7 +48,7 @@ private struct PulseRecorderAccessory: Widget {
 struct PulseCameraControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
     StaticControlConfiguration(kind: "com.mieweb.pulse.camera") {
-      ControlWidgetButton(action: PulseCameraIntent()) {
+      ControlWidgetButton(action: PulseLockScreenCaptureIntent()) {
         Label("Pulse Camera", image: "PulseMark")
       }
     }

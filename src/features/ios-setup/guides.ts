@@ -3,6 +3,7 @@ import type { IconName } from '@/components/icon';
 import type { IOSSetupCapabilities } from './capabilities';
 
 export type GuideId =
+  | 'camera-control'
   | 'action-button'
   | 'lock-screen-widget'
   | 'lock-screen-control'
@@ -80,7 +81,7 @@ const action: SetupGuide = {
     {
       title: 'Hold to open your recorder',
       instruction:
-        'Press and hold the upper-left Action button, then release it. Unlock if prompted. Once the preview appears, hold the on-screen shutter to record your beat and release to finish.',
+        'Hold the upper-left Action button to open Pulse Camera, then release it. Once you see the preview, hold the round shutter to record a beat and release to finish. Beats recorded while locked become a new project when you return to Pulse.',
       photo: recorder,
     },
   ],
@@ -104,7 +105,7 @@ const bottomControl: SetupGuide = {
     {
       title: 'Press and hold to capture',
       instruction:
-        'On your Lock Screen, press and hold the Pulse mark in that bottom corner. Unlock if asked to open your recorder.',
+        'On your Lock Screen, press and hold the Pulse mark in that corner. Hold the round shutter to capture a beat and release. Finished beats appear along the bottom. Unlock and open Pulse to find this session in a new project.',
       photo: lockScreen,
     },
   ],
@@ -140,6 +141,32 @@ export function availableSetupGuides(
           instruction:
             'Close the widget picker, tap Done, and return to your Lock Screen. Tap the circular Pulse mark once and unlock if asked.',
           photo: widgetPlaced,
+        },
+      ],
+    });
+  }
+  if (capabilities.cameraControl) {
+    guides.push({
+      id: 'camera-control',
+      title: 'Camera Control',
+      summary: 'Click the Camera Control on the right side of your iPhone to open Pulse.',
+      icon: 'camera.fill',
+      appleHelp: 'https://support.apple.com/guide/iphone/iph3940f00d2/ios',
+      steps: [
+        {
+          title: 'Choose Pulse in Camera settings',
+          instruction:
+            'Open Settings, tap Camera, then Camera Control. Select Pulse as the camera app. Use the single or double click you chose there to open it.',
+        },
+        {
+          title: 'Capture a beat',
+          instruction:
+            'Once the preview appears, hold the round on-screen shutter and release to finish a beat. Tap once to start and again to stop if you prefer.',
+        },
+        {
+          title: 'Find your locked recordings',
+          instruction:
+            'While locked, each finished beat appears in the strip at the bottom. Unlock and open Pulse to find the beats together in a new project.',
         },
       ],
     });

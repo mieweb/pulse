@@ -1,5 +1,5 @@
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
-import { usePathname, useRootNavigationState } from 'expo-router';
+import { router, usePathname, useRootNavigationState } from 'expo-router';
 import { useEffect, useEffectEvent, useLayoutEffect } from 'react';
 import { Platform, StyleSheet, type ViewProps } from 'react-native';
 
@@ -8,7 +8,7 @@ import type { HardwareShutterProps } from '@/features/recorder/contract';
 import { openRecorderFromControl } from './navigation';
 
 type CameraLauncher = {
-  takeLaunchRequest(): Promise<boolean>;
+  takeLaunchRequest(): Promise<'recorder' | 'library' | null>;
   addListener(event: 'onLaunchRequested', listener: () => void): { remove(): void };
 };
 
@@ -34,7 +34,9 @@ export function CameraLaunchListener() {
     if (!launcher || !ready) return;
     const camera = launcher;
     const open = async () => {
-      if (await camera.takeLaunchRequest()) openRecorder();
+      const destination = await camera.takeLaunchRequest();
+      if (destination === 'library') router.dismissTo('/');
+      if (destination === 'recorder') openRecorder();
     };
     const subscription = camera.addListener('onLaunchRequested', open);
     void open();

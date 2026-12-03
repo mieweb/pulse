@@ -18,7 +18,11 @@ jest.mock('expo-device', () => ({
 jest.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '27.2.1' } }));
 
 const mockDevice = { id: '', type: 1 };
-const extensions = ['PulseCameraControl.appex', 'BroadcastExtension.appex'];
+const extensions = [
+  'PulseCameraControl.appex',
+  'PulseLockedCamera.appex',
+  'BroadcastExtension.appex',
+];
 const native = jest.mocked(requireOptionalNativeModule);
 
 beforeEach(() => {
@@ -53,6 +57,7 @@ it('shows the widget and Control Center on iPhone SE, with its Home-button gestu
   mockDevice.id = 'iPhone14,6';
   expect(getIOSSetupCapabilities()).toEqual({
     actionButton: 'unsupported',
+    cameraControl: false,
     hasHomeButton: true,
     controlCenter: true,
     lockScreenControl: false,
@@ -90,6 +95,18 @@ it('checks the actual bundled extensions independently', () => {
   expect(getIOSSetupCapabilities()).toMatchObject({ controlCenter: false, screenRecording: true });
   native.mockReturnValue(null);
   expect(getIOSSetupCapabilities()).toMatchObject({ controlCenter: false, screenRecording: false });
+});
+
+it('offers the Camera Control chooser only with a capture extension and supported hardware', () => {
+  native.mockReturnValue({ setupExtensionNames: extensions, supportsCameraControl: () => true });
+  expect(getIOSSetupCapabilities().cameraControl).toBe(true);
+  native.mockReturnValue({ setupExtensionNames: extensions, supportsCameraControl: () => false });
+  expect(getIOSSetupCapabilities().cameraControl).toBe(false);
+  native.mockReturnValue({
+    setupExtensionNames: ['PulseCameraControl.appex'],
+    supportsCameraControl: () => true,
+  });
+  expect(getIOSSetupCapabilities().cameraControl).toBe(false);
 });
 
 it('offers iPad widgets and Control Center without the iPhone Action button', () => {

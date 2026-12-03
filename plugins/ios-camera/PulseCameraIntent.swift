@@ -4,6 +4,21 @@ import AppIntents
 internal import PulseCameraCapture
 #endif
 
+// iOS selects the capture extension or the containing app for this control at launch.
+@available(iOS 18.0, *)
+struct PulseLockScreenCaptureIntent: CameraCaptureIntent {
+  static let title: LocalizedStringResource = "Capture a Pulse beat"
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    #if PULSE_CAMERA_HOST
+    PulseCameraLaunch.request()
+    #endif
+    return .result()
+  }
+}
+
+// Keep the existing Shortcuts action and its saved destination parameter.
 @available(iOS 18.0, *)
 enum PulseCameraDestination: String, AppEnum {
   case recorder

@@ -43,13 +43,15 @@ segment is saved, Pulse acknowledges just that movie and proceeds to the next re
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
 
-### Recovering Lock Screen recordings from the earlier iOS beta
+### Lock Screen recording sessions on iOS
 
-New recordings started from Control Center or the Lock Screen use the standalone recorder's
-normal draft storage. An earlier iOS beta recorded movies in system-managed capture sessions.
-After an in-place upgrade, standalone Pulse checks for any sessions iOS makes available when
-the app opens or returns to the foreground, and listens for sessions delivered after launch.
-Apple locates these directories in the containing app's data container.
+While the phone is locked, the capture extension writes each beat into its system-managed
+recording session on the device. Its strip shows only beats from that session. After unlock,
+Pulse imports the session into a new local project. The regular recorder keeps using its
+selected project when launched on an unlocked phone.
+
+Pulse checks for sessions when the app opens or returns to the foreground and listens for
+delivery after launch. Sessions from earlier builds use the same import path.
 [Apple’s capture session documentation](https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager/sessioncontenturls)
 
 Pulse checks each movie against the recorder's media contract, copies the playable takes in

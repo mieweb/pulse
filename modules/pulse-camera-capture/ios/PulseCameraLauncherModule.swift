@@ -1,20 +1,39 @@
+import AVFoundation
 import AVKit
 import ExpoModulesCore
+import LockedCameraCapture
 
 /// The intent can arrive before React Native starts or while the library is migrating.
 @MainActor
 public enum PulseCameraLaunch {
-  private static var pending = false
+  private static var pending: String?
   fileprivate nonisolated static let notification = Notification.Name("PulseCameraLaunchRequested")
 
   public static func request() {
-    pending = true
+    request("recorder")
+  }
+
+  fileprivate static func request(_ destination: String) {
+    pending = destination
     NotificationCenter.default.post(name: notification, object: nil)
   }
 
-  fileprivate static func take() -> Bool {
-    defer { pending = false }
+  fileprivate static func take() -> String? {
+    defer { pending = nil }
     return pending
+  }
+}
+
+public final class PulseLockedCameraActivitySubscriber: ExpoAppDelegateSubscriber {
+  public func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    guard #available(iOS 18.0, *), userActivity.activityType == NSUserActivityTypeLockedCameraCapture
+    else { return false }
+    PulseCameraLaunch.request(userActivity.userInfo?["destination"] as? String == "recorder" ? "recorder" : "library")
+    return true
   }
 }
 
@@ -24,8 +43,17 @@ public final class PulseCameraLauncherModule: Module {
     Events("onLaunchRequested")
 
     Constant("setupExtensionNames") {
-      guard let directory = Bundle.main.builtInPlugInsURL else { return [String]() }
-      return (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+      let directories = [
+        Bundle.main.builtInPlugInsURL,
+        Bundle.main.bundleURL.appendingPathComponent("Extensions", isDirectory: true),
+      ]
+      return directories.compactMap { $0 }.flatMap {
+        (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? []
+      }
+    }
+    Function("supportsCameraControl") {
+      guard #available(iOS 18.0, *) else { return false }
+      return AVCaptureSession().supportsControls
     }
     #if targetEnvironment(simulator)
     // uname reports the host architecture here. The simulator supplies the modeled hardware ID.
@@ -42,7 +70,7 @@ public final class PulseCameraLauncherModule: Module {
     // A Lock Screen widget tap while Pulse is open follows the same route as the control intent.
     AsyncFunction("requestLaunch") { () async in await PulseCameraLaunch.request() }
 
-    AsyncFunction("takeLaunchRequest") { () async -> Bool in
+    AsyncFunction("takeLaunchRequest") { () async -> String? in
       await PulseCameraLaunch.take()
     }
 

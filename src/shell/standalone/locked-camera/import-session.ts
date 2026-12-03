@@ -16,7 +16,7 @@ import {
 import type { RecorderFormat } from '@/utils/import-normalization';
 import { generateThumbnailFile, getDurationMs } from '@/utils/video';
 
-// The earlier beta named each movie <UTC milliseconds>-<UUID>.mov.
+// The extension names each movie <UTC milliseconds>-<UUID>.mov.
 // Leave sessions with unexpected contents intact.
 const MOVIE = /^(\d{13})-([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\.mov$/i;
 

@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 
 export type IOSSetupCapabilities = {
   actionButton: 'supported' | 'unsupported' | 'unknown';
+  cameraControl: boolean;
   hasHomeButton: boolean;
   lockScreenWidget: boolean;
   lockScreenControl: boolean;
@@ -14,6 +15,7 @@ export type IOSSetupCapabilities = {
 type SetupNative = {
   setupExtensionNames: string[];
   simulatedModelId?: string;
+  supportsCameraControl?(): boolean;
 };
 
 // Model identifiers from Apple's Simulator device profiles; button locations from
@@ -62,6 +64,11 @@ export function getIOSSetupCapabilities(): IOSSetupCapabilities {
 
   return {
     actionButton: controls && phone ? phoneActionButton(modelId) : 'unsupported',
+    cameraControl:
+      controls &&
+      phone &&
+      extensions.includes('PulseLockedCamera.appex') &&
+      native?.supportsCameraControl?.() === true,
     hasHomeButton,
     controlCenter: controls,
     lockScreenWidget: controls,
