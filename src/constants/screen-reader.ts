@@ -8,7 +8,9 @@ import { formatDuration } from '@/utils/format';
 
 /** A clip in the recorder's strip or the editor's Clips view: "Clip 2, 0:05". */
 export function clipA11yLabel(name: string, durationMs: number): string {
-  // The same floor as the thumbnail's text: a nonempty clip shows at least one second.
+  // As the thumbnail shows it: no length for a clip whose duration couldn't be read (0), and at
+  // least one second for any other.
+  if (durationMs <= 0) return `Clip ${name}`;
   return `Clip ${name}, ${formatDuration(Math.max(durationMs, 1000))}`;
 }
 
