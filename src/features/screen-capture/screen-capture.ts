@@ -31,18 +31,17 @@ import { deleteQuietly } from '@/utils/file-store';
 import { haptics } from '@/utils/haptics';
 import { importFailureCopy } from '@/utils/import-copy';
 
+import { getActiveCaptureProject, screenBeatInbox } from './active-project';
 import { ScreenStopPill } from './screen-stop-pill';
 
 /**
  * Screen recording (plan: .devrun/plans/screen-recorder-spike.md §5). A take is the library's
  * global recording; the file it leaves becomes an ordinary clip through `addExternalClip`.
  *
- * One saved record and one recovery rule: the `screenCapture` settings row says a take of Pulse's
- * own is owed to a draft, and `reconcile()` is the only thing that turns a file into a clip. Files
- * reach it only through `row.sourcePath` (written by Stop or the Android ended event) or its own
- * single `retrieveLastGlobalRecording()`. A source is deleted only once the row's segment exists,
- * and the row only once its sources are gone, so any interruption (Pulse leaving, a kill, a crash)
- * is retried on the next `reconcile()`, never lost or added twice.
+ * ReplayKit snapshots the destination at broadcast start and publishes a per-movie inbox entry.
+ * The app stores one pending import for that inbox and separately recovers the earlier library's
+ * single-file handoff. Each receipt reserves a segment ID before import. Cleanup runs after the
+ * segment commits, so an interruption can retry the same take without inserting it twice.
  */
 
 /** Per platform, so one can be switched off: then the recorder's "+" is the plain import again
@@ -57,11 +56,12 @@ const log = {
 // --- Saved record --------------------------------------------------------------------------------
 
 const ROW_KEY = 'screenCapture';
+const IOS_BEAT_ROW_KEY = 'screenCapture.iosInbox';
 
 type Row = {
   /** Chosen when the take starts, so an import retried after a kill can't add the clip twice. */
   segmentId: string;
-  /** The draft the take is for; null: a new one (an outside take added from Home). */
+  /** The selected draft, or null if this capture needs a new project. */
   draftId: string | null;
   createdAt: number;
   /** The recorder's mic toggle at the start (off: the sheet offered no Microphone). */
@@ -72,6 +72,8 @@ type Row = {
    * (an older row), unreadable or stale (its clips gone, or a new draft): the end.
    */
   anchor?: string;
+  /** A published iOS broadcast. Its movie stays in the app group until this segment commits. */
+  screenBeatId?: string;
   /** The file to import, once known. */
   sourcePath?: string;
   /** iOS: the broadcast's Microphone was off. */
@@ -81,7 +83,8 @@ type Row = {
 };
 
 async function readRow(): Promise<Row | null> {
-  const raw = await getSetting(ROW_KEY);
+  const currentBeat = screenBeatInbox && (await getSetting(IOS_BEAT_ROW_KEY));
+  const raw = currentBeat ?? (await getSetting(ROW_KEY));
   try {
     return raw ? (JSON.parse(raw) as Row) : null;
   } catch {
@@ -90,7 +93,7 @@ async function readRow(): Promise<Row | null> {
 }
 
 function writeRow(row: Row): Promise<void> {
-  return setSetting(ROW_KEY, JSON.stringify(row));
+  return setSetting(row.screenBeatId ? IOS_BEAT_ROW_KEY : ROW_KEY, JSON.stringify(row));
 }
 
 /** Change the row; with `segmentId`, only while it is still that take's. */
@@ -102,7 +105,9 @@ async function patchRow(patch: Partial<Row>, segmentId?: string): Promise<void> 
 }
 
 async function dropRow(segmentId: string): Promise<void> {
-  if ((await readRow())?.segmentId === segmentId) await deleteSetting(ROW_KEY);
+  const row = await readRow();
+  if (row?.segmentId === segmentId)
+    await deleteSetting(row.screenBeatId ? IOS_BEAT_ROW_KEY : ROW_KEY);
 }
 
 // --- Files ---------------------------------------------------------------------------------------
@@ -130,7 +135,32 @@ function retrieve(): ScreenRecordingFile | null {
  * finished by the next `reconcile()` instead of offering or importing the take again.
  */
 async function cleanUp(src: string | undefined, segmentId: string): Promise<void> {
+  const row = await readRow();
+  if (row?.segmentId !== segmentId) return;
   await patchRow({ cleanup: true }, segmentId);
+  if (row.screenBeatId) {
+    if (!screenBeatInbox) return;
+    try {
+      screenBeatInbox.acknowledgeScreenBeat(row.screenBeatId);
+    } catch (cause) {
+      log.warn(`couldn't acknowledge the screen beat; will retry: ${describeError(cause)}`);
+      return;
+    }
+    await dropRow(segmentId);
+    pickUpAgain = true;
+    return;
+  }
+  if (screenBeatInbox) {
+    // A pre-upgrade file or the producer's fallback. Releasing that one source leaves any
+    // concurrently delivered recording alone, including another legacy movie in the same folder.
+    if (src) {
+      screenBeatInbox.acknowledgeLegacyScreenBeat(src);
+      deleteQuietly(src);
+    }
+    await dropRow(segmentId);
+    pickUpAgain = true;
+    return;
+  }
   if (src) deleteQuietly(src);
   // iOS: every `retrieveLastGlobalRecording()` copies the App Group file here, never deleted.
   if (Platform.OS === 'ios') {
@@ -306,7 +336,35 @@ async function run(): Promise<boolean> {
   if (state.phase !== 'idle' || awaitingChoice || AppState.currentState === 'background') {
     return false;
   }
-  const row = await readRow();
+  let row = await readRow();
+
+  // The extension publishes one movie and its destination together. Pin the segment identity
+  // before conversion so a relaunch between insertion and acknowledgement retries only cleanup.
+  if (screenBeatInbox) {
+    const waiting = screenBeatInbox.waitingScreenBeats();
+    const next = row?.screenBeatId
+      ? waiting.find((item) => item.id === row?.screenBeatId)
+      : waiting[0];
+    if (next) {
+      if (!row?.screenBeatId) {
+        row = {
+          screenBeatId: next.id,
+          segmentId: `screen-${next.id}`,
+          draftId: next.project ?? null,
+          anchor: next.anchor,
+          createdAt: next.createdAt,
+          mic: next.mic ?? false,
+          micOff: !next.micEnabled,
+          sourcePath: next.path,
+        };
+        await writeRow(row);
+      } else if (row.sourcePath !== next.path) {
+        // App container locations can change across updates.
+        row = { ...row, sourcePath: next.path };
+        await writeRow(row);
+      }
+    }
+  }
 
   // An earlier run finished with the take (or added the clip) and stopped before cleaning up.
   if (row && (row.cleanup || (await segmentExists(row.segmentId)))) {
@@ -317,7 +375,7 @@ async function run(): Promise<boolean> {
 
   let src = row?.sourcePath && fileExists(row.sourcePath) ? row.sourcePath : null;
   let micOff = row?.micOff ?? false;
-  if (!src) {
+  if (!src && !row?.screenBeatId) {
     const file = retrieve();
     if (file) {
       src = file.path;
@@ -347,13 +405,26 @@ async function run(): Promise<boolean> {
     return true;
   }
 
-  // A file with no take of Pulse's own: started from Control Center.
-  if (!row) {
+  // A broadcast from an earlier app version or the library's fallback file location.
+  // Keep its source until the normal import/acknowledgement completes.
+  if (!row && !screenBeatInbox) {
     offer(src, micOff);
     return false;
   }
+  if (!row) {
+    row = {
+      segmentId: `screen-${Date.now()}`,
+      draftId: await getActiveCaptureProject(),
+      createdAt: Date.now(),
+      sourcePath: src,
+      mic: false,
+      micOff,
+    };
+    await writeRow(row);
+  }
   if (row.sourcePath !== src) await patchRow({ sourcePath: src, micOff }, row.segmentId);
 
+  outsideEndedUntil = 0;
   if (await tooShort(src)) {
     log.warn('too short to keep');
     await cleanUp(src, row.segmentId);
@@ -380,6 +451,8 @@ async function tooShort(src: string): Promise<boolean> {
 
 /** Invariant 4: only while Pulse is active; leaving cancels it and keeps the row and the file. */
 async function importTake(row: Row, src: string, noVoice: boolean): Promise<void> {
+  // The app can leave while the earlier database/file probes are awaiting.
+  if (AppState.currentState === 'background') return;
   const started = Date.now();
   log.info(`adding to ${row.draftId ? 'its draft' : 'a new draft'}`);
   setState({ importing: true, progress: null, draftId: row.draftId });
@@ -401,6 +474,8 @@ async function importTake(row: Row, src: string, noVoice: boolean): Promise<void
       log.info(`added in ${formatSeconds(Date.now() - started)}`);
       await cleanUp(src, row.segmentId);
       if (noVoice) toast.noVoice();
+      else if (row.screenBeatId && !row.anchor)
+        showToast?.({ kind: 'success', title: 'Screen beat saved to your project' });
     }
   } catch (e) {
     const why = describeError(e);
@@ -436,7 +511,7 @@ function importFailed(why: string, src: string, segmentId: string) {
         onPress: () => {
           awaitingChoice = false;
           log.info('discarded');
-          void cleanUp(src, segmentId);
+          void cleanUp(src, segmentId).then(() => pickUp(false));
         },
       },
       {
@@ -530,6 +605,12 @@ export async function startScreenCapture(
   try {
     const draftId = await draft();
     requested = { at: Date.now(), draftId, mic: enableMic, anchor };
+    screenBeatInbox?.prepareScreenBeat(
+      draftId,
+      anchorToRouteParam(anchor),
+      enableMic,
+      requested.at + REQUEST_TTL_MS,
+    );
     showStarting(draftId, STARTING_MAX_MS);
     // Android: the recording's notification (and its Stop) needs it; a denial still records.
     if (Platform.OS === 'android') await uploadNotify.ensurePermission();
@@ -553,7 +634,7 @@ export async function stopScreenCapture(): Promise<void> {
   } catch (e) {
     log.warn(`stop failed: ${describeError(e)}`);
   }
-  if (file) {
+  if (file && !screenBeatInbox) {
     await patchRow({
       sourcePath: file.path,
       micOff: Platform.OS === 'ios' && !file.enabledMicrophone,
@@ -587,8 +668,8 @@ function onRecordingError(error: RecordingError) {
 
 /**
  * Every capture's events (the library's "initiated elsewhere" filter drops our own iOS `ended`).
- * A capture that begins with no fresh Record screen tap (AirPlay, a Control Center start) isn't a
- * take; its file, if any, goes through the pick-up's offer.
+ * A capture that begins outside Pulse has no in-app live controls. A completed Pulse broadcast
+ * gets picked up on return, including when the app missed its start and end events.
  */
 function onRecordingEvent(event: ScreenRecordingEvent) {
   if (event.type !== 'global') return;
@@ -602,6 +683,9 @@ function onRecordingEvent(event: ScreenRecordingEvent) {
     haptics.tap();
     hideStarting();
     setState({ phase: 'live', began: now, draftId: req.draftId });
+    // On new iOS builds the extension pins the destination as the broadcast starts, even if
+    // this process is suspended. Its receipt is written only for that finished movie.
+    if (screenBeatInbox) return;
     void writeRow({
       // Its own form, so it can't meet a camera clip's `{draftId}-{ms}` saved in the same ms.
       segmentId: `${req.draftId}-screen-${now}`,
@@ -635,6 +719,7 @@ async function onEnded() {
 function finishTake() {
   if (state.phase === 'idle') return;
   setState({ phase: 'idle', began: null });
+  if (screenBeatInbox) outsideEndedUntil = Date.now() + IOS_WAIT_MS;
   pickUp(true);
 }
 
@@ -712,8 +797,10 @@ export function ScreenCaptureLifecycle(): null {
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
       onReturn();
+      if (screenBeatInbox?.isScreenBeatFinishing()) outsideEndedUntil = Date.now() + IOS_WAIT_MS;
       pickUp(false);
     });
+    if (screenBeatInbox?.isScreenBeatFinishing()) outsideEndedUntil = Date.now() + IOS_WAIT_MS;
     pickUp(false);
     return () => {
       removeListener();

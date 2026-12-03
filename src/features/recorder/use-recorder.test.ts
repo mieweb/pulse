@@ -56,12 +56,14 @@ const mockAddSegment = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockAddSegmentCover = jest.fn<() => Promise<void>>();
 const mockExpectCover = jest.fn();
 const mockDeleteDraft = jest.fn<() => Promise<void>>();
+const mockCreateDraft = jest.fn<(draft: unknown) => Promise<string>>();
 jest.mock('@/db/drafts', () => ({
   addSegment: (...args: unknown[]) => mockAddSegment(...args),
   addSegmentCover: () => mockAddSegmentCover(),
   expectSegmentCover: (...args: unknown[]) => mockExpectCover(...args),
   segmentsForDraft: () => [],
   deleteDraft: () => mockDeleteDraft(),
+  createDraft: (draft: unknown) => mockCreateDraft(draft),
 }));
 jest.mock('@/db/settings', () => ({
   getRecorderPrefs: async () => ({ facing: 'back', stabilization: 'off', muted: false }),
@@ -129,11 +131,15 @@ const anchor: ClipAnchor = {
   split: { sourceMs: 1500, offsetMs: 1500, sourceKey: 'original.mp4', rightId: 'right' },
 };
 
-function renderRecorder() {
+const blank = { name: 'Project from link', context: { server: 'https://pulse.test', ref: 'room' } };
+function renderRecorder(initial: string | null = 'draft', reserveForCapture = false) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness, without a native renderer.
-  return useRecorder('draft', undefined, undefined, { insertAnchor: anchor });
+  return useRecorder(initial ?? undefined, initial ? undefined : blank, undefined, {
+    insertAnchor: anchor,
+    reserveForCapture,
+  });
 }
 
 function readyRecorder() {
@@ -167,6 +173,40 @@ beforeEach(() => {
   mockDeleteDraft.mockResolvedValue();
   mockHasRetainedUndo.mockReturnValue(false);
   mockWaitForUndoHistory.mockResolvedValue();
+});
+
+it('reserves an explicitly chosen blank project for its first external beat and uses it for later takes', async () => {
+  const creation = Promise.withResolvers<string>();
+  mockCreateDraft.mockReturnValueOnce(creation.promise);
+  const recorder = renderRecorder(null, true);
+  mockEffects.forEach((effect) => effect());
+  expect(mockCreateDraft).toHaveBeenCalledWith(blank);
+  const concurrentTake = recorder.ensureDraft();
+  creation.resolve('blank-project');
+  await expect(concurrentTake).resolves.toBe('blank-project');
+  const resumed = renderRecorder(null, true);
+  expect(resumed.draftId).toBe('blank-project');
+  await expect(resumed.ensureDraft()).resolves.toBe('blank-project');
+  expect(mockCreateDraft).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a blank recorder lazy when it was not explicitly chosen for capture', () => {
+  renderRecorder(null);
+  mockEffects.forEach((effect) => effect());
+  expect(mockCreateDraft).not.toHaveBeenCalled();
+});
+
+it('cleans up an empty reservation if the recorder closes while the project is being created', async () => {
+  const creation = Promise.withResolvers<string>();
+  mockCreateDraft.mockReturnValueOnce(creation.promise);
+  const recorder = renderRecorder(null, true);
+  const cleanup = mockEffects.map((effect) => effect());
+  const reservation = recorder.ensureDraft();
+  for (const dispose of cleanup) if (typeof dispose === 'function') dispose();
+  creation.resolve('abandoned-project');
+  await reservation;
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  expect(mockDeleteDraft).toHaveBeenCalledTimes(1);
 });
 
 it.each(['hold', 'tap'] as const)(

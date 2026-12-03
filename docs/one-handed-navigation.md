@@ -7,6 +7,18 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## iOS quick capture setup
+
+Open **About → iOS quick capture setup** from the library. The library also offers a **Set up quick capture** tip near the bottom and highlights About. **Later** postpones the tip for 30 days. Opening the guide retires the tip. About keeps a permanent link.
+
+The guide links to the Action button, the widget beneath the Lock Screen clock, either bottom Lock Screen control, Control Center, and screen recording. It checks the iOS version, device model and the extensions in the installed Pulse app. On iPhone Duo the guide leads with the widget beneath the clock and also offers Control Center. The steps show both the [Settings search result](images/ios-camera/action-settings.jpg) and the [selected Pulse Camera control](images/ios-camera/action-pulse-camera.jpg).
+
+Open the editable project you want to collect beats into. A camera shortcut opens the standard recorder for that project. To collect something you see in another app, touch and hold **Screen Recording** in Control Center, choose **Pulse** and tap **Start Broadcast**. Stop the broadcast and return to Pulse to import the recording. Change projects by opening another editable project in Pulse.
+
+The guide keeps Back, Next and Close at the bottom. Screenshots can be enlarged with a tap. The iPhone 17 Pro simulator covered the full guide at default text size and the About, overview and Action button steps at maximum Dynamic Type. The iPhone SE simulator covered the smaller screen and Home button instructions. Physical thumb reach and spoken VoiceOver still need a device check. [Guide overview](images/ios-setup/overview-after.jpg) · [Largest text](images/ios-setup/overview-large.jpg) · [Smaller phone](images/ios-setup/se-overview.jpg)
+
+Individual guides can be opened with links such as `pulsecam:///ios-setup?topic=action-button`. The other topic names are `lock-screen-widget`, `lock-screen-control`, `control-center`, and `screen-recording`.
+
 ## iOS system camera controls
 
 On iOS 18 and later, **Pulse Camera** opens the standard Pulse recorder. iOS owns the

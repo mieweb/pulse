@@ -22,6 +22,27 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 The app logs the values it reads back as `[db] durability`.
 
+### iOS screen beats
+
+Opening a Pulse project in its recorder or editor selects it for quick capture on this device.
+The standalone app and its ReplayKit extension share that selection in their app group.
+Choosing **New project → Blank project** clears the previous selection and reserves the new
+recorder’s project so its first beat can come from another app. Closing an empty recorder uses
+the usual empty-project cleanup. Opening the library leaves the last project selected. A shortcut checks that the project can still accept beats.
+
+A broadcast started from Control Center snapshots the selected project at the start of recording.
+Starting from the project's **+ → Screen** also supplies its insertion point. After the broadcast
+finishes, the extension publishes each movie to its own folder in the app group with its captured
+destination. Pulse checks for completed movies when it opens or returns to the foreground.
+Recordings waiting from the same day can therefore belong to different projects. If the project
+is missing, deleted, or locked for upload when the clip is imported, Pulse creates a new one.
+
+Each broadcast ID supplies a stable segment ID. The pending import stores that ID and destination
+before conversion. A retry checks for the committed segment before importing again. Once the
+segment is saved, Pulse acknowledges just that movie and proceeds to the next recording. A failed
+conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
+recoverable through the screen recorder's existing shared-file location.
+
 ### Recovering Lock Screen recordings from the earlier iOS beta
 
 New recordings started from Control Center or the Lock Screen use the standalone recorder's

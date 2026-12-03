@@ -1,9 +1,14 @@
 import { router } from 'expo-router';
 
 import { NewProjectScreen } from '@/features/project-summary/new-project-screen';
+import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { closeToHome } from '@/shell/standalone/navigation';
 
-const startBlank = () => router.replace('/recorder');
+const startBlank = () => {
+  // An explicit blank project supersedes the previous quick-capture destination before its first beat.
+  rememberCaptureProject(null);
+  router.replace({ pathname: '/recorder', params: { blankProject: '1' } });
+};
 const openProject = (draftId: string) =>
   router.replace({ pathname: '/recorder', params: { draftId } });
 const reviewSummary = (draftId: string) =>

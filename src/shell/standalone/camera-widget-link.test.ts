@@ -18,8 +18,8 @@ beforeEach(() => {
   jest.mocked(requireOptionalNativeModule).mockReturnValue({ requestLaunch });
 });
 
-it('opens the recorder directly on a cold widget launch, outside pairing and home onboarding', () => {
-  expect(redirectSystemPath({ path: widget, initial: true })).toBe('/recorder');
+it('resolves the active capture project on a cold widget launch, outside pairing and home onboarding', () => {
+  expect(redirectSystemPath({ path: widget, initial: true })).toBe('/capture-beat');
   expect(pairingLinkParams(widget)).toBeNull();
   expect(requestLaunch).not.toHaveBeenCalled();
 });
@@ -28,7 +28,7 @@ it('sends warm taps to the control listener and preserves the visible recorder',
   let pathname = '/editor';
   requestLaunch.mockImplementation(async () => openRecorderFromControl(pathname));
   await expect(redirectSystemPath({ path: widget, initial: false })).resolves.toBeNull();
-  expect(router.navigate).toHaveBeenCalledWith('/recorder');
+  expect(router.navigate).toHaveBeenCalledWith('/capture-beat');
   // usePathname excludes query parameters, including a visible recorder's draftId and anchor.
   pathname = '/recorder';
   await expect(redirectSystemPath({ path: widget, initial: false })).resolves.toBeNull();
@@ -47,4 +47,14 @@ it('preserves existing custom-scheme and universal pairing links, including lega
     expect(redirectSystemPath({ path, initial: false })).toBeNull();
   }
   expect(requestLaunch).not.toHaveBeenCalled();
+});
+
+it('opens setup topics without offering to pair a server', () => {
+  Object.assign(globalThis, { __DEV__: false });
+  for (const path of ['pulsecam:///ios-setup', 'pulsecam:///ios-setup?topic=screen-recording']) {
+    expect(pairingLinkParams(path)).toBeNull();
+    expect(redirectSystemPath({ path, initial: true })).toBe(path);
+    expect(redirectSystemPath({ path, initial: false })).toBe(path);
+  }
+  expect(pairingLinkParams('pulsecam:///ios-setup?v=1')).toBe('v=1');
 });

@@ -83,7 +83,10 @@ export function useRecorder(
   initialDraftId?: string,
   newDraft?: RecorderNewDraft,
   screenCapture?: ScreenCapturePort,
-  { insertAnchor: initialAnchor = END }: { insertAnchor?: ClipAnchor } = {},
+  {
+    insertAnchor: initialAnchor = END,
+    reserveForCapture = false,
+  }: { insertAnchor?: ClipAnchor; reserveForCapture?: boolean } = {},
 ) {
   const cameraRef = useRef<CameraRef>(null);
   const [draftId, setDraftId] = useState<string | null>(initialDraftId ?? null);
@@ -410,6 +413,33 @@ export function useRecorder(
       },
     ),
   );
+
+  // A new blank project can receive its first beat from outside the app. Use this session's
+  // existing draft creator so its recorder and a concurrently starting take share one project.
+  useEffect(() => {
+    if (!reserveForCapture || draftIdRef.current) return;
+    void ensureDraft().then(
+      () => {
+        // A close may have run before the newly reserved ID was known.
+        if (unmountedRef.current && !importAbortRef.current && !imagesRunningRef.current) {
+          dropEmptyDraft();
+        }
+      },
+      (error: unknown) => {
+        if (!unmountedRef.current) {
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t prepare this project',
+            message: userMessage(
+              error,
+              'Try recording a beat in Pulse.',
+              'prepare capture project',
+            ),
+          });
+        }
+      },
+    );
+  }, [ensureDraft, reserveForCapture, showToast]);
 
   // A clip an import just wrote, reflected synchronously in the unmount-cleanup refs (see the
   // effect above) so a racing close/unmount can't see an "empty" draft and delete it.

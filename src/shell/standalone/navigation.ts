@@ -18,7 +18,7 @@ export function closeToHome() {
 
 /** Preserve a visible recorder's draft and insert point. Coalesce taps queued from another screen. */
 export function openRecorderFromControl(pathname: string) {
-  if (pathname !== '/recorder') router.navigate('/recorder');
+  if (pathname !== '/recorder' && pathname !== '/capture-beat') router.navigate('/capture-beat');
 }
 
 /**

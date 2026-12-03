@@ -67,6 +67,10 @@ export type RecorderScreenProps = {
   screenCapture?: ScreenCapturePort;
   /** The standalone shell's hardware capture interaction while its shutter is available. */
   HardwareShutter?: ComponentType<HardwareShutterProps>;
+  /** An explicitly chosen blank project is also the destination for captures from outside Pulse. */
+  reserveForCapture?: boolean;
+  /** The project available for system capture when this recorder is on screen. */
+  onProjectFocus?: (id: string) => void;
   /**
    * Where the recorder's clips go in the draft at first (its insert cursor, #308): the editor's
    * add position when the editor's "Record a clip here" opened it. Default: the end.

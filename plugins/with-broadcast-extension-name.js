@@ -31,6 +31,17 @@ module.exports = function withBroadcastExtensionName(config) {
         named = named.replace(pattern, `$1${cfg.name}$2`);
       }
       fs.writeFileSync(plist, named);
+
+      // The extension and host read the same project selection and recording receipt format.
+      const handler = path.join(path.dirname(plist), 'SampleHandler.swift');
+      const source = fs.readFileSync(handler, 'utf8');
+      if (!source.includes('struct PulseScreenBeatInbox {')) {
+        const inbox = path.join(
+          cfg.modRequest.projectRoot,
+          'modules/pulse-camera-capture/ios/PulseScreenBeatInbox.swift',
+        );
+        fs.appendFileSync(handler, '\n' + fs.readFileSync(inbox, 'utf8'));
+      }
       return cfg;
     },
   ]);

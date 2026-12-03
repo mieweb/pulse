@@ -151,6 +151,8 @@ export function RecorderScreen({
   onClose,
   screenCapture,
   HardwareShutter,
+  onProjectFocus,
+  reserveForCapture,
   insertAnchor: initialInsertAnchor,
   placeLabels,
 }: RecorderScreenProps) {
@@ -216,6 +218,7 @@ export function RecorderScreen({
     deleteSegment,
   } = useRecorder(initialDraftId, newDraft, screenCapture, {
     insertAnchor: initialInsertAnchor,
+    reserveForCapture,
   });
   // Clips copied from another draft go in at the insert cursor, into this draft (made if needed).
   const anotherPulse = useFromAnotherPulse({
@@ -311,6 +314,11 @@ export function RecorderScreen({
   // While the editor or Export is presented over this one, the recorder is unfocused — drop the
   // camera session so it isn't capturing (and burning power) behind the modal. Restored on return.
   const [focused, setFocused] = useState(true);
+  useScreenFocusEffect(
+    useCallback(() => {
+      if (draftId) onProjectFocus?.(draftId);
+    }, [draftId, onProjectFocus]),
+  );
   const history = useRecorderHistory(draftId, focused);
   // One screen opened per tap: the shell adds a screen each time, and two taps before it's shown
   // would stack two editors over the same draft. Open again once back on this screen. Edits an

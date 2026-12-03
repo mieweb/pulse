@@ -12,7 +12,7 @@ import { LINK_HOST } from '@/features/upload/pairing/link-host';
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {
   try {
     if (path === CAMERA_WIDGET_URL) {
-      // Cold start opens the recorder directly. While running, use the control intent's
+      // Cold starts resolve the active project after the library has opened. While running, use the control intent's
       // listener so a tap over a recorder opened for a draft preserves its route and edits.
       if (!initial) {
         const camera = requireOptionalNativeModule<{ requestLaunch?(): Promise<void> }>(
@@ -21,10 +21,10 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
         if (camera?.requestLaunch)
           return camera.requestLaunch().then(
             () => null,
-            () => '/recorder',
+            () => '/capture-beat',
           );
       }
-      return '/recorder';
+      return '/capture-beat';
     }
     // Development only: `pulsecam://bench?...` is a route (the git-excluded bench screen,
     // .devrun/), not a pairing link, so it goes to the router as is.

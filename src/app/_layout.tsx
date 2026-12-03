@@ -88,6 +88,8 @@ function ThemedNavigation() {
       <CameraLaunchListener />
       <UploadDeepLinkProvider>
         <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="ios-setup" options={fullScreen} />
+          <Stack.Screen name="capture-beat" options={fullScreen} />
           <Stack.Screen name="recorder" options={fullScreen} />
           <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
           <Stack.Screen name="export" options={fullScreen} />

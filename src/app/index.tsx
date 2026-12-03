@@ -1,8 +1,10 @@
 import { router, useIsFocused } from 'expo-router';
+import { Platform } from 'react-native';
 
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import { DraftsScreen } from '@/features/drafts/drafts-screen';
 import { useOnboardingRedirect } from '@/features/onboarding/use-onboarding-redirect';
+import { useIOSSetupTip } from '@/shell/standalone/ios-setup-tip';
 
 const newProject = () => router.push('/new-project');
 const openDraft = (draftId: string) => router.push({ pathname: '/editor', params: { draftId } });
@@ -15,9 +17,15 @@ const openAbout = () => router.push('/about');
 export default function HomeRoute() {
   useOnboardingRedirect();
   const focused = useIsFocused();
+  const setupTip = useIOSSetupTip(focused && Platform.OS === 'ios');
   return (
     <ScreenFocusProvider focused={focused}>
-      <DraftsScreen onRecord={newProject} onOpenDraft={openDraft} onAbout={openAbout} />
+      <DraftsScreen
+        onRecord={newProject}
+        onOpenDraft={openDraft}
+        onAbout={openAbout}
+        aboutTip={setupTip}
+      />
     </ScreenFocusProvider>
   );
 }

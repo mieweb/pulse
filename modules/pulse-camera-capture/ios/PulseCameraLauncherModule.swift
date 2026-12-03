@@ -23,6 +23,15 @@ public final class PulseCameraLauncherModule: Module {
     Name("PulseCameraLauncher")
     Events("onLaunchRequested")
 
+    Constant("setupExtensionNames") {
+      guard let directory = Bundle.main.builtInPlugInsURL else { return [String]() }
+      return (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    }
+    #if targetEnvironment(simulator)
+    // uname reports the host architecture here. The simulator supplies the modeled hardware ID.
+    Constant("simulatedModelId") { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] }
+    #endif
+
     OnCreate {
       NotificationCenter.default.addObserver(
         self, selector: #selector(self.requested), name: PulseCameraLaunch.notification, object: nil
@@ -35,6 +44,24 @@ public final class PulseCameraLauncherModule: Module {
 
     AsyncFunction("takeLaunchRequest") { () async -> Bool in
       await PulseCameraLaunch.take()
+    }
+
+    Function("activeProject") { PulseScreenBeatInbox.shared()?.project }
+    Function("selectProject") { (project: String?) in
+      PulseScreenBeatInbox.shared()?.selectProject(project)
+    }
+    Function("prepareScreenBeat") { (project: String, anchor: String, mic: Bool, expires: Double) in
+      PulseScreenBeatInbox.shared()?.prepare(project: project, anchor: anchor, mic: mic, expires: expires)
+    }
+    Function("isScreenBeatFinishing") { PulseScreenBeatInbox.shared()?.isFinishing ?? false }
+    Function("waitingScreenBeats") { () throws -> [[String: Any]] in
+      try PulseScreenBeatInbox.shared()?.waiting() ?? []
+    }
+    Function("acknowledgeLegacyScreenBeat") { (path: String) throws -> Void in
+      try PulseScreenBeatInbox.shared()?.acknowledgeLegacyCopy(path)
+    }
+    Function("acknowledgeScreenBeat") { (id: String) throws -> Void in
+      try PulseScreenBeatInbox.shared()?.acknowledge(id)
     }
 
     View(PulseCameraShutterView.self) {
