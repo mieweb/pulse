@@ -264,17 +264,25 @@ function readManifest(stage: Directory): BackupManifest {
 }
 
 /**
- * Migrate a throwaway copy of a backup's database and check it holds this build's whole schema: a
- * file with a valid migration log but missing tables would otherwise replace a working library
- * and fail on the next launch.
+ * Verify the staged archive database on a migrated copy before replacing the live library.
+ * Use the verified copy for archives that need local tables to preserve this device's receipts.
  */
-async function assertCompleteOnceMigrated(db: SQLiteDatabase, stage: Directory): Promise<void> {
+async function prepareRestoreDatabase(db: SQLiteDatabase, stage: Directory): Promise<void> {
   const check = openDatabaseSync('check.db', { useNewConnection: true }, plainPath(stage.uri));
   try {
     backupDatabaseSync({ sourceDatabase: db, destDatabase: check });
     await migrate(drizzle(check), migrations);
     assertCurrentSchema(check);
     finishVoiceoverPictureMigration(check);
+    // Archives before migration 0020 have no local tables to receive this phone's receipts.
+    // Stage the validated copy for these archives so relaunch can carry those values across.
+    if (
+      !db.getFirstSync(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_settings'",
+      )
+    ) {
+      backupDatabaseSync({ sourceDatabase: check, destDatabase: db });
+    }
   } finally {
     check.closeSync();
   }
@@ -330,7 +338,7 @@ export async function restoreLibraryBackup(
       }
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
-      await assertCompleteOnceMigrated(db, stage);
+      await prepareRestoreDatabase(db, stage);
       clearNativeReturns(db);
       const tables = db.getAllSync<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'upload_destinations'",

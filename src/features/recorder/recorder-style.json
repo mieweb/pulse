@@ -1,0 +1,15 @@
+{
+  "shutterSize": 76,
+  "discSize": 60,
+  "ringWidth": 4,
+  "recordingScale": 0.5,
+  "recordingRadius": 16,
+  "holdRingScale": 1.15,
+  "holdDiscScale": 0.75,
+  "thumbWidth": 48,
+  "thumbHeight": 64,
+  "badgeSize": 18,
+  "holdMilliseconds": 250,
+  "dragDoublingPoints": 180,
+  "maxZoomFactor": 16
+}

@@ -59,7 +59,14 @@ import {
   type HostContextColumns,
 } from './host-context';
 import type { ClipTranscript, Draft, Segment } from './schema';
-import { clipTranscripts, drafts, segments, uploadJobs, voiceoverTakes } from './schema';
+import {
+  clipTranscripts,
+  drafts,
+  localSettings,
+  segments,
+  uploadJobs,
+  voiceoverTakes,
+} from './schema';
 import { noteHeldFiles } from './held-files';
 import { parsePersistedHistory } from './persisted-history';
 import { deleteSavedLink } from './secure-token';
@@ -2217,6 +2224,9 @@ export async function getDraftForExport(
 export async function insertImportedDraft(
   draft: typeof drafts.$inferInsert,
   segmentRows: (typeof segments.$inferInsert)[],
+  // OS-delivered media can be delivered again until its source is acknowledged.
+  // Commit that delivery's local receipt with the draft, even if the user later deletes it.
+  receipt?: { key: string; value: string },
 ): Promise<void> {
   assertEditable();
   db.transaction((tx) => {
@@ -2230,5 +2240,11 @@ export async function insertImportedDraft(
           })),
         )
         .run();
+    if (receipt) {
+      tx.insert(localSettings)
+        .values(receipt)
+        .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
+        .run();
+    }
   });
 }

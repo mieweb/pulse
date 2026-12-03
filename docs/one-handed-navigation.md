@@ -7,6 +7,110 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## iOS quick capture setup
+
+Open **About → iOS quick capture setup** from the library. The library also offers a **Set up quick capture** tip near the bottom and highlights About. **Later** postpones the tip for 30 days. Opening the guide retires the tip. About keeps a permanent link.
+
+The guide links to the Action button, the widget beneath the Lock Screen clock, either bottom Lock Screen control, Control Center, and screen recording. It checks the iOS version, device model and the extensions in the installed Pulse app. On iPhone Duo the guide leads with the widget beneath the clock and also offers Control Center. The steps show both the [Settings search result](images/ios-camera/action-settings.jpg) and the [selected Pulse Camera control](images/ios-camera/action-pulse-camera.jpg).
+
+Open the editable project you want to collect beats into. On an unlocked iPhone, a camera shortcut opens the standard recorder for that project. A locked camera session collects beats into its own new project after unlock. To collect something you see in another app, touch and hold **Screen Recording** in Control Center, choose **Pulse** and tap **Start Broadcast**. Stop the broadcast and return to Pulse to import the recording. Change projects by opening another editable project in Pulse.
+
+The guide keeps Back, Next and Close at the bottom. Screenshots can be enlarged with a tap. The iPhone 17 Pro simulator covered the full guide at default text size and the About, overview and Action button steps at maximum Dynamic Type. The iPhone SE simulator covered the smaller screen and Home button instructions. Physical thumb reach and spoken VoiceOver still need a device check. [Guide overview](images/ios-setup/overview-after.jpg) · [Largest text](images/ios-setup/overview-large.jpg) · [Smaller phone](images/ios-setup/se-overview.jpg)
+
+Individual guides can be opened with links such as `pulsecam:///ios-setup?topic=action-button`. The other topic names are `lock-screen-widget`, `lock-screen-control`, `control-center`, and `screen-recording`.
+
+## iOS system camera controls
+
+On iOS 18 and later, the **Pulse Camera** control opens the standard recorder when the
+iPhone is unlocked and the capture extension when it is locked. iOS owns the placement
+and authentication screens. An open recorder keeps its current draft.
+
+| Entry point | Setup and use |
+| --- | --- |
+| Widget beneath the Lock Screen clock | Touch and hold the Lock Screen and tap **Customize**. Tap **Add Widgets** or the existing widget row, choose **Pulse**, and tap the circular **Pulse Camera** widget. Close the picker and tap **Done**. Tap the placed widget and unlock if prompted to open the standard recorder. On iOS 26, if the widget row is near the bottom, drag the row beneath the clock while customizing. |
+| Bottom Lock Screen control | While customizing, choose **Pulse Camera** for either bottom control. Press and hold it to open the recorder. |
+| Control Center | Open **Add a Control**, choose **Pulse Camera**, then tap the placed control to open the recorder. |
+| Camera Control on supported iPhones | In **Settings → Camera → Camera Control**, select **Pulse**. Use the configured click to open the camera. |
+| Upper-left Action button on supported iPhones | In **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. Press and hold the physical Action button to open the recorder. |
+
+Open Pulse once while unlocked and allow camera and microphone access. The first Action
+button hold launches the camera. Release the button and wait for the live preview.
+
+With the camera live, hold the circular shutter to record and release to finish the clip.
+A fresh hardware shutter press delivered to Pulse supports the same push-to-talk gesture.
+A quick click starts a hands-free take, and a second quick click stops it. The on-screen
+shutter is near the bottom. The locked recorder keeps the numbered beats from the current
+session in a strip below it. **Open Pulse** below the strip asks iOS to unlock the app.
+After unlock, the library imports the beats into one new local project in recording order.
+[Saving locked sessions](persistence.md#lock-screen-recording-sessions-on-ios) ·
+[Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
+
+In the **unlocked recorder**, open a project with clips or record your first beat. Lightly press
+the lower-right Camera Control to show **Insert Position**. If another adjustment is selected,
+lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
+Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
+For example, to add a take between clips 1 and 2, slide to **Before beat 2**, then fully press
+and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
+below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
+
+On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
+Importing a one-second video there produced clips 1, 4, 2, 3 and left the cursor after clip 4.
+The screenshots show the on-screen alternative. The simulator has no physical Camera Control.
+[Cursor at the end](images/ios-camera/insertion-cursor-end.jpg) ·
+[Gap selected](images/ios-camera/insertion-cursor-between.jpg) ·
+[Video inserted](images/ios-camera/insertion-cursor-result.jpg)
+
+On the iPhone 17 Pro simulator running iOS 26.0 at default text size, the circular widget
+appeared in **Add Widgets** alongside the existing system controls. A tap on the widget
+cold-launched Pulse, and a second tap with the recorder open returned to that recorder.
+One tap on Close returned to the library. Both a cold and a warm Control Center launch
+reached the same accessible **Start recording** and **Close recorder** buttons. The
+simulator preview is black because it has no camera feed.
+[Widget chooser before](images/ios-camera/widget-chooser-before.jpg) ·
+[Widget chooser after](images/ios-camera/widget-chooser-after.jpg) ·
+[Pulse widget in the gallery](images/ios-camera/widget-family.jpg) ·
+[Widget beneath the clock](images/ios-camera/widget-placed.jpg) ·
+[Standard recorder after launch](images/ios-camera/standard-recorder.jpg) ·
+[Control Center search before installation](images/ios-camera/control-gallery-before.jpg) ·
+[Control Center search after installation](images/ios-camera/control-gallery-after.jpg) ·
+[Control Center after placement](images/ios-camera/control-center.jpg) ·
+[Bottom Lock Screen control before](images/ios-camera/lock-screen-before.jpg) ·
+[Bottom Lock Screen control after](images/ios-camera/lock-screen-after.jpg)
+
+The locked recorder’s native overlay was exercised in a simulator host with fixture
+beat thumbnails and a black viewfinder. Using the shutter by its accessibility label,
+a hold/release produced one fixture beat and two taps produced another. The strip
+displayed both numbers and durations. On the 402 × 874 pt iPhone 17 Pro on iOS 26.0,
+the shutter stayed in the lower half at default and maximum Dynamic Type, with Flip
+and Open Pulse below the strip. At maximum Dynamic Type on the 375 × 667 pt iPhone SE,
+the shutter began at y=340 and Open Pulse at y=542. Lock Screen launch, real media,
+spoken VoiceOver and physical reach with either hand still require an iPhone check.
+[Previous recorder after unlock](images/ios-camera/standard-recorder.jpg) ·
+[Recording with one beat](images/ios-camera/locked-recorder-recording.jpg) ·
+[Two beats](images/ios-camera/locked-recorder-beats.jpg) ·
+[Largest text on iPhone SE](images/ios-camera/locked-recorder-large-text.jpg).
+Fixture thumbnails are frames from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
+
+On the iPhone 17 Pro simulator, an upward drag of 180 pt starting on the locked
+shutter changed the zoom from 1× to 2×. Releasing outside the button finished one
+beat. During a tap-started take, another drag zoomed in and back out to 1.4×.
+Recording continued after release until the next tap. The labeled Zoom in and
+Zoom out buttons beside the shutter changed 1.4× to 2.8× and back. Both buttons
+exposed the current zoom to accessibility. At maximum Dynamic Type on the same
+simulator, both zoom buttons remained 52 × 53 pt in the lower half.
+
+The simulator host exercised the production shutter input and recorder gesture
+handling. A fixture image was scaled by the zoom supplied to a test camera.
+The same drag against the previous build left the image at 1×. Lens changes
+and zoom in the saved video still need a physical iPhone check.
+[Before the drag fix](images/ios-camera/locked-zoom-before.jpg) ·
+[After the same drag](images/ios-camera/locked-zoom-after.jpg).
+The viewfinder uses a frame from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
+
+The tester confirmed that the upper-left Action button and the lower-right Camera Control both
+supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
+needs a physical slide-and-record check, including thumb reach with each hand.
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,
