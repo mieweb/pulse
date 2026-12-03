@@ -53,6 +53,13 @@ For example, to add a take between clips 1 and 2, slide to **Before beat 2**, th
 and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
 below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
 
+On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
+Importing a one-second video there produced clips 1, 4, 2, 3 and left the cursor after clip 4.
+The screenshots show the on-screen alternative. The simulator has no physical Camera Control.
+[Cursor at the end](images/ios-camera/insertion-cursor-end.jpg) ·
+[Gap selected](images/ios-camera/insertion-cursor-between.jpg) ·
+[Video inserted](images/ios-camera/insertion-cursor-result.jpg)
+
 On the iPhone 17 Pro simulator running iOS 26.0 at default text size, the circular widget
 appeared in **Add Widgets** alongside the existing system controls. A tap on the widget
 cold-launched Pulse, and a second tap with the recorder open returned to that recorder.
