@@ -50,7 +50,7 @@ import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
 import type { ExportScreenProps } from '@/features/export/contract';
-import { exportActions } from '@/features/export/primary-action';
+import { CHOOSE_DESTINATION_LINE, exportActions } from '@/features/export/primary-action';
 import { checkSend, TRIM_LABEL, uploadRulesOf } from '@/features/export/send-checks';
 import { useExport } from '@/features/export/use-export';
 import {
@@ -435,6 +435,13 @@ export function ExportScreen({
       )}
       {targets.available && (
         <>
+          {/* Nothing is picked and there's no link to wait for (a draft without a place of its
+              own, when every destination is another ticket's place): Upload waits for a pick. */}
+          {!targets.picked && !targets.reopen && (
+            <ThemedText type="footnote" themeColor="textSecondary" accessibilityRole="text">
+              {CHOOSE_DESTINATION_LINE}
+            </ThemedText>
+          )}
           {targets.picker}
           {/* The section is already titled Upload: the icon and the destination say the rest.
               Middle truncation keeps the domain's end (e.g. "…mieweb.org") visible. */}

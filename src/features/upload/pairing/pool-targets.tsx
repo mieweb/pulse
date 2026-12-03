@@ -44,8 +44,9 @@ export function usePoolTargets(draftId: string): UploadTargets {
   );
 
   // Which pool destination the user has picked to upload to, while it's still in the pool. Until
-  // they pick: the draft's own destination if it has a place, else the most-recent non-expired one
-  // — derived (see `uploadChoice`), so the draft's place still wins when it loads after the pool.
+  // they pick: the draft's own destination if it has a place, else the newest one that isn't a
+  // place, else none — derived (see `uploadChoice`), so the draft's place still wins when it loads
+  // after the pool.
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const { destinations, selectedId, reopen } = useMemo(
     () =>
