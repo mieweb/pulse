@@ -283,9 +283,9 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
       replaces: true,
     });
     expect(nextJobState(job('queued'), send, ctx())).toMatchObject({ kind: 'ignore' });
+    // A waiting job answers with its own keys even when the Send's key is derived differently.
     expect(nextJobState(job('queued'), { ...send, clientKey: 'i:d1:bbbb' }, ctx())).toMatchObject({
-      kind: 'refuse',
-      code: 'draft.locked',
+      kind: 'ignore',
     });
     for (const state of ['preparing', 'uploading', 'delivering'] as const) {
       expect(nextJobState(job(state), send, ctx())).toMatchObject({
@@ -639,6 +639,22 @@ describe('sendDraft and cancelJob', () => {
     expect(draftRow('d1')).toMatchObject({ sent_at: sent.sentAt, host_confirmed_at: null });
     // Sending the same cut again changes nothing.
     expect(await sendDraft('d1', merge)).toEqual(sent);
+  });
+
+  it('sending a waiting draft again answers with its keys when they were derived another way', async () => {
+    addDraft('d1');
+    addDraft('d2');
+    const older = await sendDraft('d1', merge);
+    const adopted = await sendDraft('d2', merge);
+    // d1: queued by an older build, whose clientKey covered the cut only.
+    conn.runSync(`UPDATE upload_jobs SET client_key = 'older-key' WHERE draft_id = 'd1'`);
+    // d2: a caption edit adopted outside drafts.ts after the key was made (no edit took it out).
+    conn.runSync(`UPDATE segments SET caption_edit = '{"words":[]}' WHERE draft_id = 'd2'`);
+
+    expect(await sendDraft('d1', merge)).toEqual({ ...older, clientKey: 'older-key' });
+    expect(await sendDraft('d2', merge)).toEqual(adopted);
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: 'older-key' });
+    expect(getUploadJob('d2')).toMatchObject({ state: 'queued', clientKey: adopted.clientKey });
   });
 
   it('an edit on a queued draft deletes its job; the next Send has a new clientKey, same draftKey', async () => {

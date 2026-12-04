@@ -219,11 +219,11 @@ export function nextJobState(
       if (!ctx.draft) return { kind: 'refuse', code: 'not_found', message: 'No such draft.' };
       if (job && job.state !== 'failed') {
         if (job.state === 'queued' || job.state === 'needs_credentials') {
-          // Sent already: the same cut is a no-op, another one needs the job cancelled first
-          // (an edit does that).
-          return job.clientKey === event.clientKey
-            ? { kind: 'ignore', message: 'Already sent.' }
-            : locked(job.state);
+          // Sent already, so a no-op that answers with the job's own keys. Every edit takes a
+          // waiting job back to a draft first, so the job is this draft's Send as it is, even when
+          // its clientKey was derived another way (queued by an older build, or captions adopted
+          // while its files were written).
+          return { kind: 'ignore', message: 'Already sent.' };
         }
         return locked(job.state);
       }
