@@ -178,6 +178,8 @@ export function Toast({
   const opacity = useSharedValue(fade ? 0 : 1);
   // Where `y` was when the finger took it.
   const dragStart = useSharedValue(0);
+  // How far clearance changes have moved `y` during this drag, applied after the rubber band.
+  const dragShift = useSharedValue(0);
   // A drag holds the toast from its start until the pan finishes, however it finishes.
   const dragging = useSharedValue(false);
   // A swipe that throws the toast away runs its own spring; the exit mustn't start a second one.
@@ -186,7 +188,7 @@ export function Toast({
   const drop = useSharedValue(top - base);
 
   // A toast under a finger stays where the finger has it when the clearance moves: `y` and the
-  // drag's start take the difference, and the pan settles it at its new place on release.
+  // drag's shift take the difference, and the pan settles it at its new place on release.
   useEffect(() => {
     const next = top - base;
     scheduleOnUI(() => {
@@ -195,11 +197,11 @@ export function Toast({
       if (delta === 0) return;
       if (dragging.get()) {
         y.set(y.get() - delta);
-        dragStart.set(dragStart.get() - delta);
+        dragShift.set(dragShift.get() - delta);
       }
       drop.set(next);
     });
-  }, [top, base, drop, dragging, y, dragStart]);
+  }, [top, base, drop, dragging, y, dragShift]);
 
   // The first toast slides in whole; a replacement swaps in at once.
 
@@ -241,12 +243,13 @@ export function Toast({
         .onStart(() => {
           cancelAnimation(y);
           dragStart.set(y.get());
+          dragShift.set(0);
           dragging.set(true);
           scheduleOnRN(onHold, id);
         })
         .onUpdate((e) => {
           const offset = dragStart.get() + e.translationY;
-          y.set(offset <= 0 ? offset : rubberBand(offset));
+          y.set((offset <= 0 ? offset : rubberBand(offset)) + dragShift.get());
         })
         .onEnd((e) => {
           const projected =
@@ -284,6 +287,7 @@ export function Toast({
       id,
       y,
       dragStart,
+      dragShift,
       dragging,
       swiped,
       isLeaving,
