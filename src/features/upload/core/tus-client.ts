@@ -263,13 +263,25 @@ async function statusError(res: Response, fallbackMessage: string): Promise<TusU
   return new TusUploadError(message, { retryable, statusCode: res.status });
 }
 
-function statusErrorFromChunk(result: ChunkUploadResult, fallbackMessage: string): TusUploadError {
-  // A redirect is never retried: each attempt would send the bytes off the upload URL.
-  // A followed redirect's status is the other server's, so it isn't passed on.
+/**
+ * The error for a PATCH (or the background task a resumed upload waited for) that was redirected
+ * or answered 3xx, or null when it wasn't. A redirect is never retried: each attempt would send
+ * the bytes off the upload URL. A followed redirect's status is the other server's, so it isn't
+ * passed on.
+ */
+export function chunkRedirectError(
+  result: Pick<ChunkUploadResult, 'status' | 'redirected'>,
+): TusUploadError | null {
   if (result.redirected) return new TusUploadError(REDIRECT_MESSAGE, { retryable: false });
   if (result.status >= 300 && result.status < 400) {
     return new TusUploadError(REDIRECT_MESSAGE, { retryable: false, statusCode: result.status });
   }
+  return null;
+}
+
+function statusErrorFromChunk(result: ChunkUploadResult, fallbackMessage: string): TusUploadError {
+  const redirect = chunkRedirectError(result);
+  if (redirect) return redirect;
   if (result.status === 426) return upgradeRequiredError();
   // A PATCH 409 is an offset conflict — e.g. a PATCH that "failed" had actually landed. The next
   // attempt re-HEADs for the server's offset, so it's worth retrying.

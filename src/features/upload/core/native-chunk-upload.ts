@@ -78,14 +78,15 @@ export async function cancelOrphanedUploadTasks(live?: readonly string[]): Promi
 /**
  * Wait for the PulseKit task still running for `url` (one iOS kept going while Pulse wasn't), if
  * there is one: resolves its answer once it ends, or null at once when there is none (or no
- * PulseKit). Call it before HEADing the upload: PulseVault's HEAD takes the upload's lock, which
+ * PulseKit). The answer is `redirected` when that task (or an earlier one for `url` that ended
+ * while nobody waited) followed a redirect: the caller fails the upload then. Call it before HEADing the upload: PulseVault's HEAD takes the upload's lock, which
  * cuts the PATCH that task is sending. `onProgress` gets the upload's offset as it moves.
  */
 export async function attachRunningUpload(
   url: string,
   file: File,
   opts: { signal?: AbortSignal; onProgress?: (offset: number) => void } = {},
-): Promise<{ status: number; headers: Record<string, string> } | null> {
+): Promise<ChunkUploadResult | null> {
   if (!background || !(await background.available())) return null;
   return background.attach({ url, path: plainPath(file.uri), ...opts });
 }
@@ -121,7 +122,7 @@ type Waiter = {
  *
  *   JS → PulseKit  {type:'pulse.upload', op:'hello'|'patch'|'attach'|'cancel'|'sweep', id, ...}
  *   PulseKit → JS  {type:'pulse.upload.progress', id, sent}
- *                  {type:'pulse.upload.end', id, ok, status?, headers?, cancelled?, error?}
+ *                  {type:'pulse.upload.end', id, ok, status?, headers?, redirected?, cancelled?, error?}
  */
 class BackgroundUploads {
   private readonly waiting = new Map<string, Waiter>();
