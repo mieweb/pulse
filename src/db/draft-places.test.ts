@@ -59,12 +59,15 @@ import * as client from './client';
 import {
   burnUploadPairing,
   createDraft,
+  draftDescriptionQuery,
   draftListQuery,
   draftPlaceQuery,
   findOpenDraftForContext,
+  fillDraftDescription,
   getUploadingDraftIds,
   markUploaded,
   setUploadDestination,
+  setDraftDescription,
 } from './drafts';
 /* eslint-enable import/first */
 
@@ -92,6 +95,96 @@ async function recorded(context: typeof HUDDLE | null, name: string | null = nul
 
 beforeEach(() => {
   sqlite.exec('DELETE FROM segments; DELETE FROM drafts; DELETE FROM upload_destinations;');
+});
+
+describe('project descriptions', () => {
+  it('updates a generated description as the mix changes and preserves the library order', async () => {
+    const id = await createDraft({ name: 'Status', description: '  ' });
+    touch(id, 1000);
+    const read = () => draftDescriptionQuery(id).get();
+    expect(fillDraftDescription(id, '  ')).toBe(false);
+    expect(fillDraftDescription(id, null)).toBe(false);
+    expect(fillDraftDescription(id, '  From camera speech.  ')).toBe(true);
+    expect(read()).toEqual({ id, description: 'From camera speech.', descriptionGenerated: true });
+    expect(fillDraftDescription(id, 'From camera speech.')).toBe(false);
+    expect(fillDraftDescription(id, 'New narration.')).toBe(true);
+    expect(read()?.description).toBe('New narration.');
+    expect(fillDraftDescription(id, null)).toBe(true);
+    expect(read()).toEqual({ id, description: null, descriptionGenerated: false });
+    expect(fillDraftDescription(id, 'Speech after unmuting.')).toBe(true);
+    expect(
+      sqlite.prepare('SELECT last_modified FROM drafts WHERE id = ?').get(id)?.last_modified,
+    ).toBe(1000);
+
+    await setDraftDescription(id, 'Speech after unmuting.');
+    expect(read()?.descriptionGenerated).toBe(false);
+    expect(fillDraftDescription(id, 'Later narration.')).toBe(false);
+    expect(fillDraftDescription(id, null)).toBe(false);
+    expect(read()?.description).toBe('Speech after unmuting.');
+    expect(
+      sqlite.prepare('SELECT last_modified FROM drafts WHERE id = ?').get(id)?.last_modified,
+    ).toBeGreaterThan(1000);
+  });
+
+  it('keeps supplied, edited and deliberately cleared text', async () => {
+    const supplied = await createDraft({ description: 'A project update.' });
+    const empty = await createDraft({ name: 'Status', description: '  ' });
+    expect(fillDraftDescription(supplied, 'From speech')).toBe(false);
+    expect(fillDraftDescription(empty, '  From speech.  ')).toBe(true);
+    await setDraftDescription(empty, ' A more precise description. ');
+    expect(fillDraftDescription(empty, 'Stale speech.')).toBe(false);
+    expect(draftDescriptionQuery(empty).get()?.description).toBe('A more precise description.');
+    await setDraftDescription(empty, ' ');
+    expect(fillDraftDescription(empty, 'Stale speech.')).toBe(false);
+    expect(draftDescriptionQuery(empty).get()?.description).toBe('');
+    expect(fillDraftDescription(empty, null)).toBe(false);
+    expect(draftDescriptionQuery(supplied).get()?.description).toBe('A project update.');
+    expect(fillDraftDescription('missing', 'Stale speech.')).toBe(false);
+    await expect(setDraftDescription('missing', 'Gone')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('locks a standalone description during upload and resumes generation after delivery', async () => {
+    const sending = await createDraft();
+    await setUploadDestination(sending, { server: SERVER, artifactId: 'active' });
+    expect(fillDraftDescription(sending, 'From speech.')).toBe(false);
+    await expect(setDraftDescription(sending, 'Manual')).rejects.toThrow(/uploading/);
+    expect(draftDescriptionQuery(sending).get()?.description).toBeNull();
+    expect(await markUploaded(sending, 'active')).toBe(true);
+    expect(fillDraftDescription(sending, 'From speech.')).toBe(true);
+    expect(fillDraftDescription(sending, 'Later narration.')).toBe(true);
+    expect(draftDescriptionQuery(sending).get()?.description).toBe('Later narration.');
+  });
+
+  it('respects active host upload locks and preserves waiting jobs when the local description changes', async () => {
+    const queued = await createDraft({ createdVia: 'host' });
+    sqlite
+      .prepare(
+        "INSERT INTO upload_jobs (draft_id, state, client_key, draft_key, merged_signature, sent_at) VALUES (?, 'queued', 'client', 'draft', 'sig', 1)",
+      )
+      .run(queued);
+    const stateQuery = sqlite.prepare('SELECT state FROM upload_jobs WHERE draft_id = ?');
+    const setState = sqlite.prepare('UPDATE upload_jobs SET state = ? WHERE draft_id = ?');
+    for (const state of ['queued', 'needs_credentials', 'failed']) {
+      setState.run(state, queued);
+      expect(fillDraftDescription(queued, `Speech while ${state}.`)).toBe(true);
+      expect(stateQuery.get(queued)).toEqual({ state });
+    }
+    for (const state of ['preparing', 'uploading', 'delivering']) {
+      setState.run(state, queued);
+      expect(fillDraftDescription(queued, 'Locked')).toBe(false);
+      await expect(setDraftDescription(queued, 'Manual')).rejects.toMatchObject({
+        code: 'draft.locked',
+      });
+      expect(stateQuery.get(queued)).toEqual({ state });
+      expect(draftDescriptionQuery(queued).get()?.description).toBe('Speech while failed.');
+    }
+    setState.run('queued', queued);
+    await setDraftDescription(queued, 'Manual');
+    expect(stateQuery.get(queued)).toEqual({ state: 'queued' });
+    expect(draftDescriptionQuery(queued).get()?.description).toBe('Manual');
+  });
 });
 
 describe('findOpenDraftForContext', () => {

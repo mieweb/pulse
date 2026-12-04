@@ -66,6 +66,20 @@ fails, the receipt lets Pulse retry even if the user has edited or deleted the d
 An interrupted take in the session's `Recording/` folder can be recovered if it contains
 playable video. If it becomes readable on a later attempt, Pulse puts it in a separate draft.
 
+### Project descriptions
+
+Migration `0029` adds `drafts.description` and `description_generated`. An old or new draft
+with a null description can acquire one from its audible transcript. Pulse prefers voiceover
+and uses clip speech when the narration has no audible words. It selects up to two sentences
+from the transcript, with a 180-character budget. A generated description can change as audio
+is edited. An incomplete transcript keeps the previous wording available.
+
+A description supplied at creation or saved in the editor belongs to the author. This includes
+saving generated wording as written and clearing the field. The latter stores an empty string.
+Automatic writes check authorship and upload state in SQLite and preserve the draft's library
+sort position. Whole-project copies, `.pulse` files and library backups carry the text and
+its authorship. The upload's video title continues to come from the project name.
+
 ## Editor operations and Undo
 
 The editor has **one sticky + at the right edge of the clip row**, visible in both editor views

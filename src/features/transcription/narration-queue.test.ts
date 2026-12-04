@@ -4,6 +4,7 @@ import type { VoiceoverTake } from '@/db/schema';
 import { getVoiceoverTake, saveVoiceoverTranscript } from '@/db/voiceovers';
 import { clearClipQueue, requestVoiceoverTranscripts, setVoiceoverQueuePaused } from './clip-queue';
 import { MODELS } from './models';
+import { generateProjectDescription } from './project-description';
 import { transcribeWords } from './whisper';
 
 jest.mock('react-native', () => ({
@@ -17,6 +18,7 @@ jest.mock('@/db/voiceovers', () => ({
 }));
 jest.mock('@/utils/file-store', () => ({ absolutize: (path: string) => 'file:///' + path }));
 jest.mock('./model', () => ({ isModelReady: () => true }));
+jest.mock('./project-description', () => ({ generateProjectDescription: jest.fn() }));
 jest.mock('./whisper', () => ({
   transcribeWords: jest.fn(),
   releaseWhisper: jest.fn(async () => {}),
@@ -48,6 +50,23 @@ it('transcribes the immutable CAF once after recording releases the worker', asy
   expect(transcribeWords).toHaveBeenCalledTimes(1);
   expect(transcribeWords).toHaveBeenCalledWith('file:///narration.caf', model, expect.anything());
   expect(saveVoiceoverTranscript).toHaveBeenCalledWith('take', model.id, 'narration.caf', words);
+  expect(generateProjectDescription).toHaveBeenCalledWith('draft');
+});
+
+it('updates the project once after a batch, including when its last take is already transcribed', async () => {
+  const cached = {
+    ...take,
+    id: 'cached',
+    transcriptModel: model.id,
+    transcriptStatus: 'done' as const,
+    transcriptWords: JSON.stringify(words),
+  };
+  jest.mocked(getVoiceoverTake).mockResolvedValueOnce(take).mockResolvedValueOnce(cached);
+  requestVoiceoverTranscripts([take, cached], model);
+  await tick();
+  expect(transcribeWords).toHaveBeenCalledTimes(1);
+  expect(generateProjectDescription).toHaveBeenCalledTimes(1);
+  expect(generateProjectDescription).toHaveBeenCalledWith(take.draftId);
 });
 
 it('abandons partial inference on capture and discards a take removed before resume', async () => {

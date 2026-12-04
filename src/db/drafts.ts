@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
 import {
@@ -54,6 +54,7 @@ import {
   assertEditable,
   hostContextColumns,
   hostContextOf,
+  libraryNewerSchema,
   LibraryError,
   type HostContext,
   type HostContextColumns,
@@ -73,6 +74,7 @@ import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
   isLockedJobState,
+  LOCKED_JOB_STATES,
   type JobChangeReason,
   type JobState,
 } from './upload-jobs';
@@ -197,6 +199,17 @@ export async function getDraftName(draftId: string): Promise<string | undefined>
   return row?.name ?? undefined;
 }
 
+export function draftDescriptionQuery(draftId: string, reader: Pick<typeof db, 'select'> = db) {
+  return reader
+    .select({
+      id: drafts.id,
+      description: drafts.description,
+      descriptionGenerated: drafts.descriptionGenerated,
+    })
+    .from(drafts)
+    .where(eq(drafts.id, draftId));
+}
+
 /** Every segment in the library — drives the global background transcription engine. */
 // Mutations — each is a single-row write that autosaves the draft (§3).
 
@@ -212,6 +225,7 @@ export type DraftContext = { server: string; ref: string };
 export async function createDraft(
   opts: {
     name?: string | null;
+    description?: string | null;
     context?: DraftContext | null;
     hostContext?: HostContext | null;
     uploadType?: unknown;
@@ -224,6 +238,7 @@ export async function createDraft(
   const values = {
     id,
     name: opts.name ?? null,
+    description: opts.description?.trim() || null,
     contextServer: opts.context?.server ?? null,
     contextRef: opts.context?.ref ?? null,
     ...host,
@@ -273,7 +288,7 @@ export async function setDraftContext(
 ): Promise<void> {
   assertEditable();
   const columns = hostContextColumns(context, uploadType);
-  const jobState = await readUploadLock(draftId);
+  const jobState = readUploadLock(draftId);
   if (jobState) {
     // Checked before the job is taken out: a refused move leaves its Send queued.
     const row = db
@@ -921,22 +936,23 @@ export async function getDraftUploadStatus(draftId: string): Promise<Draft['uplo
  *
  * Two upload states, one per shell, read in one query (AD33): the Pulse app's `upload_status`
  * ('uploading' locks), and an embedded draft's outbox job, which locks while it prepares, uploads
- * or delivers and refuses with `draft.locked` (a queued, paused or failed job is taken out by the
- * edit instead: `takeOutForChange`, which every edit and delete runs).
+ * or delivers and refuses with `draft.locked`. Changes to what is sent take a waiting job out
+ * through `takeOutForChange`. Edits to a local project description keep that job.
  */
 export async function assertNotUploading(draftId: string): Promise<void> {
-  await readUploadLock(draftId);
+  readUploadLock(draftId);
 }
 
 /** `assertNotUploading`, returning the state of the draft's outbox job (null: none). */
-async function readUploadLock(draftId: string): Promise<JobState | null> {
-  const [row] = await db
+function readUploadLock(draftId: string, reader: Pick<typeof db, 'select'> = db): JobState | null {
+  const row = reader
     .select({
       status: drafts.uploadStatus,
       jobState: sql<JobState | null>`(select ${uploadJobs.state} from ${uploadJobs} where ${uploadJobs.draftId} = ${drafts.id})`,
     })
     .from(drafts)
-    .where(eq(drafts.id, draftId));
+    .where(eq(drafts.id, draftId))
+    .get();
   if (row?.status === 'uploading') {
     throw new Error(`Draft ${draftId} is uploading — cancel the upload to edit it`);
   }
@@ -956,7 +972,7 @@ async function readUploadLock(draftId: string): Promise<JobState | null> {
  * clientKey. A draft without a job (every standalone one) costs no more than the lock check.
  */
 async function takeOutForChange(draftId: string, reason: JobChangeReason): Promise<void> {
-  if (await readUploadLock(draftId)) cancelJobForChange(draftId, reason);
+  if (readUploadLock(draftId)) cancelJobForChange(draftId, reason);
 }
 
 /**
@@ -1717,6 +1733,52 @@ export async function renameDraft(draftId: string, name: string | null): Promise
   await db.update(drafts).set({ name, lastModified: now }).where(eq(drafts.id, draftId));
 }
 
+/** A manual save, including a deliberate clear, owns the description from then on. */
+export async function setDraftDescription(draftId: string, input: string): Promise<void> {
+  assertEditable();
+  const description = input.trim();
+  db.transaction((tx) => {
+    const current = draftDescriptionQuery(draftId, tx).get();
+    if (!current) throw new LibraryError('not_found', 'The draft no longer exists.');
+    if (current.description === description && !current.descriptionGenerated) return;
+    readUploadLock(draftId, tx);
+    tx.update(drafts)
+      .set({ description, descriptionGenerated: false, lastModified: now })
+      .where(eq(drafts.id, draftId))
+      .run();
+  });
+}
+
+/** Refresh text from a complete mix (null for no speech), respecting authored text and active uploads. */
+export function fillDraftDescription(draftId: string, text: string | null): boolean {
+  const description = text === null ? null : text.trim();
+  if (description === '' || libraryNewerSchema()) return false;
+  const result = db
+    .update(drafts)
+    .set({ description, descriptionGenerated: description !== null })
+    .where(
+      and(
+        eq(drafts.id, draftId),
+        or(isNull(drafts.description), eq(drafts.descriptionGenerated, true)),
+        sql`${drafts.description} IS NOT ${description}`,
+        sql`${drafts.uploadStatus} IS NOT 'uploading'`,
+        notExists(
+          db
+            .select({ id: uploadJobs.draftId })
+            .from(uploadJobs)
+            .where(
+              and(
+                eq(uploadJobs.draftId, draftId),
+                inArray(uploadJobs.state, [...LOCKED_JOB_STATES]),
+              ),
+            ),
+        ),
+      ),
+    )
+    .run();
+  return result.changes > 0;
+}
+
 /**
  * Turn the draft's captions off or back on (the embed's per-video switch). Locked like a rename:
  * the captions ride the Send as their own part, so a queued, paused or failed Send is taken out
@@ -1818,6 +1880,8 @@ export async function duplicateDraft(draftId: string): Promise<string> {
         .values({
           id: copyId,
           name: `${source.draft.name || 'Untitled'} copy`,
+          description: source.draft.description,
+          descriptionGenerated: source.draft.descriptionGenerated,
           captionY: source.draft.captionY,
           sourceAudioMuted: source.draft.sourceAudioMuted,
           voiceoverLayout: source.draft.voiceoverLayout,

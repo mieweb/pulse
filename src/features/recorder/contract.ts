@@ -12,6 +12,8 @@ import type { InsertionPickerConfiguration, InsertionSelection } from './inserti
 export type RecorderNewDraft = {
   /** The draft's name, e.g. a link's or a host place's label; null for the default name. */
   name: string | null;
+  /** Optional project description provided when the draft is created. */
+  description?: string;
   /** The place the draft is recorded for; null for none. */
   context: DraftContext | null;
   /**

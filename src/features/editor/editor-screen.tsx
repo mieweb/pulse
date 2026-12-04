@@ -43,6 +43,7 @@ import {
   TOOLBAR_HEIGHT,
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
+import { DescriptionSheet } from '@/features/editor/description-sheet';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
   resetTimelineZoom,
@@ -73,6 +74,7 @@ import {
   splitSegment,
   type TranscriptCutRequest,
 } from '@/db/drafts';
+import { libraryNewerSchema } from '@/db/host-context';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
 import {
@@ -242,6 +244,11 @@ export function EditorScreen({
     error: captionError,
   } = useLiveQuery(captionYQuery(draftId), [draftId]);
   const captionYValue = captionRows[0]?.captionY;
+  const [descriptionForm, setDescriptionForm] = useState<{
+    draftId: string;
+    initial: string | null;
+    generated: boolean;
+  } | null>(null);
   const history = useEditorHistory(
     draftId,
     draft.ready && draftRowUpdatedAt !== undefined && captionError === undefined,
@@ -388,6 +395,7 @@ export function EditorScreen({
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
   // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
   const captions = useDraftCaptions(draftId, draft.segments, layout);
+  const { description } = captions;
 
   // In edit mode the clip being edited is the one under the playhead: scrubbing, flinging or
   // playing onto another clip moves the selection (and its red frame) with it.
@@ -1249,6 +1257,12 @@ export function EditorScreen({
     ctl.toggle();
   };
   const voiceoverEntryDisabled = add.busy || history.busy || splitBusy || voiceover.busy;
+  const canDescribe = description !== undefined && !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const openDescription = () => {
+    if (!canDescribe) return;
+    ctl.pause();
+    setDescriptionForm({ draftId, initial: description, generated: captions.descriptionGenerated });
+  };
   /** The existing take and the + menu enter the same workflow; neither adds a recording. */
   const openVoiceover = (at?: number, takeId?: string) => {
     if (voiceoverEntryDisabled) return;
@@ -1346,7 +1360,27 @@ export function EditorScreen({
           up the room). */}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={descriptionForm === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
+        {!voiceoverMode && !typing && description !== undefined && (
+          <Pressable
+            testID="editor.description"
+            importantForAccessibility={behindCrop}
+            accessibilityRole="button"
+            accessibilityLabel={
+              description ? 'Edit project description' : 'Add project description'
+            }
+            accessibilityValue={description ? { text: description } : undefined}
+            accessibilityState={{ disabled: !canDescribe }}
+            disabled={!canDescribe}
+            onPress={openDescription}
+            style={({ pressed }) => [styles.description, pressed && styles.descriptionPressed]}>
+            <Text numberOfLines={1} style={[styles.descriptionText, { color: theme.text }]}>
+              {description || 'Add project description'}
+            </Text>
+            <Icon name="pencil" size={14} tintColor={theme.textSecondary} />
+          </Pressable>
+        )}
         <Pressable
           importantForAccessibility={behindCrop}
           style={[styles.preview, { backgroundColor: theme.background }]}
@@ -1662,6 +1696,7 @@ export function EditorScreen({
                     captionsBusy={captionsBusy}
                     onCaptions={openCaptions}
                     onTranscript={openTranscript}
+                    onDescription={canDescribe ? openDescription : undefined}
                     tip={
                       captionsTip.mounted && (
                         <TipAnchor
@@ -1745,6 +1780,19 @@ export function EditorScreen({
           />
         )}
         {add.anotherPulseSheet}
+        {descriptionForm?.draftId === draftId && (
+          <DescriptionSheet
+            screenCapture={screenCapture}
+            draftId={draftId}
+            initial={descriptionForm.initial}
+            generated={descriptionForm.generated}
+            needsSpeechModel={
+              description === null &&
+              (captionStatus === 'no-model' || captionStatus === 'needs-download')
+            }
+            onClose={() => setDescriptionForm(null)}
+          />
+        )}
         {transcriptSession && (
           <TranscriptEditorSheet
             sources={transcriptSession.sources}
@@ -1768,6 +1816,16 @@ export function EditorScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  description: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  descriptionText: { flexShrink: 1, fontSize: 15 },
+  descriptionPressed: { opacity: 0.65 },
   toolbar: {
     minHeight: TOOLBAR_HEIGHT,
     paddingHorizontal: 4,

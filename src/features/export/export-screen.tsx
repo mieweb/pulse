@@ -220,7 +220,12 @@ export function ExportScreen({
 
   // The draft's captions, composed from its clips (made and edited in the editor), where they
   // were moved to there. No wait for the merge. Turned off, none are asked for or shown.
-  const captions = useDraftCaptions(draftId, captionsOff ? NO_CLIPS : clips);
+  const captions = useDraftCaptions(
+    draftId,
+    captionsOff ? NO_CLIPS : clips,
+    undefined,
+    !captionsOff,
+  );
   const { data: captionRows } = useLiveQuery(captionYQuery(draftId), [draftId]);
   const captionY = captionRows[0]?.captionY ?? null;
 
