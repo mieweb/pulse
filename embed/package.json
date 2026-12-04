@@ -65,6 +65,11 @@
         "buildFromSource": [
           "expo-file-system"
         ]
+      },
+      "android": {
+        "buildFromSource": [
+          "expo-file-system"
+        ]
       }
     }
   }
