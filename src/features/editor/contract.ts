@@ -18,6 +18,8 @@ export type EditorScreenProps = {
   anchor?: ClipAnchor;
   /** The view to open in when none was remembered from an earlier session (default Clips). */
   view?: EditorView;
+  /** A newly applied project cut to review from the beginning, fitted to the resulting timeline. */
+  reviewCut?: { id: string; durationMs: number };
   /** Keep a persisted empty draft open so media can be added; otherwise it closes when empty. */
   allowEmpty?: boolean;
   /** Close, and the draft running out of clips when `allowEmpty` is false. */

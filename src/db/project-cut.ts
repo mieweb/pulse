@@ -3,15 +3,21 @@ import * as Crypto from 'expo-crypto';
 
 import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
-import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import {
+  captureVoiceoverAnchor,
+  placeVoiceoverTakes,
+  validVoiceoverAnchor,
+} from '@/core/media/voiceover-placement';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { compactCaptionWords, compactTranscriptWords } from '@/utils/bulk-transcript-cut';
-import { copyRelFile, deleteDraftDir } from '@/utils/file-store';
+import { copyRelFile, deleteDraftDir, relFileExists } from '@/utils/file-store';
 import { voiceoverRelPath } from '@/utils/media-paths';
 import { canonicalEdit, clipRender, effMs, type ClipWindow } from '@/utils/segment-window';
 import { parseCaptionEdit } from './captions';
 import { db } from './client';
+import { commitTimelineCuts, type TimelineCutPlan } from './drafts';
 import { assertEditable } from './host-context';
+import { setCutAnchors } from './voiceovers';
 import {
   clipTranscripts,
   drafts,
@@ -227,33 +233,108 @@ function narrationRows(
   return rows;
 }
 
-/** Copy only the effective media used by the reviewed windows. The source survives edits to the derived project. */
-export async function createProjectCut({
-  sourceDraftId,
-  expectedSourceSignature,
-  name,
-  windows,
-  mode,
-  signal,
-}: {
+type ProjectCutRequest = {
   sourceDraftId: string;
   expectedSourceSignature: string;
-  name: string;
   windows: readonly ClipWindow[];
   mode: 'narration' | 'cue';
   signal?: AbortSignal;
-}) {
+};
+
+function checkCutRequest(request: ProjectCutRequest, source: Source) {
+  if (request.signal?.aborted) throw new Error('AI edit cancelled.');
+  if (source.signature !== request.expectedSourceSignature)
+    throw new Error('The source project changed. Preview the edit again.');
+}
+
+/** Attach fixed-clock legacy recordings to the original picture before it is shortened. */
+function legacyCutAnchors(source: Source, layout: Layout) {
+  const before = Object.fromEntries(
+    source.takes
+      .filter((take) => !take.pictureAnchor || !validVoiceoverAnchor(take.pictureAnchor))
+      .map((take) => [take.id, take.pictureAnchor]),
+  );
+  if (!Object.keys(before).length) return;
+  const total = layout?.totalMs ?? source.segments.reduce((sum, row) => sum + effMs(row), 0);
+  const after = captureVoiceoverAnchor(
+    { startMs: 0, recordStartMs: 0, durationMs: total, trimStartMs: 0 },
+    source.segments,
+    layout,
+  );
+  if (!after) throw new Error('The narration could not be placed on this edit.');
+  return { before, after };
+}
+
+/** Keep the original recordings and track settings. Each replaced beat and its captions are
+ * held by one structural Undo receipt; anchored microphone takes follow the retained picture. */
+export async function applyProjectCut(request: ProjectCutRequest) {
   assertEditable();
+  const { sourceDraftId: draftId, windows, mode } = request;
+  const source = readProjectCutSource(draftId);
+  checkCutRequest(request, source);
+  const layout = projectEditLayout(source.segments, source.takes, source.draft.voiceoverLayout);
+  const { pieces, durationMs } = picturePieces(source, windows, layout);
+  const keptById = new Map<string, ClipWindow[]>();
+  const files = new Set<string>();
+  for (const piece of pieces) {
+    const id = piece.segment.id;
+    if (!keptById.has(id)) keptById.set(id, []);
+    keptById.get(id)!.push(piece.source);
+    files.add(clipRender(piece.segment).file);
+  }
+  const narration = placeVoiceoverTakes(source.takes, source.segments, layout).filter((take) =>
+    take.parts.some((part) =>
+      pieces.some(
+        ({ timeline }) =>
+          timeline.endMs > part.startMs && timeline.startMs < part.startMs + takeDuration(part),
+      ),
+    ),
+  );
+  if (mode === 'narration' && (source.draft.voiceoverMuted || !narration.length))
+    throw new Error('The edit contains no audible placed narration.');
+  if (!source.draft.voiceoverMuted) narration.forEach((take) => files.add(take.filename));
+  const plans = new Map<string, TimelineCutPlan>();
+  for (const segment of source.segments) {
+    const kept = keptById.get(segment.id) ?? [];
+    const { inMs, outMs, speed, muted } = clipRender(segment);
+    // Source-track mute is a project setting. Silence only retained beats when necessary so
+    // future recordings are unaffected and Undo naturally restores the exact original mix.
+    const muteSource = mode === 'narration' && !source.draft.sourceAudioMuted && !muted;
+    if (kept.length === 1 && kept[0].startMs === inMs && kept[0].endMs === outMs && !muteSource)
+      continue;
+    const retainedMs = kept.reduce((sum, w) => sum + (w.endMs - w.startMs) / speed, 0);
+    plans.set(segment.id, {
+      plan: { kept, removedMs: effMs(segment) - retainedMs },
+      transcripts: source.transcripts.filter((row) => row.segmentId === segment.id),
+      muteSource,
+    });
+  }
+  if (!plans.size) throw new Error('This project already matches the edit.');
+  const legacyAnchors = legacyCutAnchors(source, layout);
+  await commitTimelineCuts(
+    draftId,
+    (tx) => {
+      checkCutRequest(request, readSource(tx, draftId));
+      if ([...files].some((file) => !relFileExists(file)))
+        throw new Error('A recording used by this edit is missing. Restore it and try again.');
+      if (legacyAnchors) setCutAnchors(tx, draftId, legacyAnchors, 'apply');
+      return { plans, legacyAnchors };
+    },
+    'This edit cannot keep Undo and Redo for this project. Choose “Create edited copy” instead.',
+  );
+  return { draftId, clipCount: pieces.length, durationMs: Math.round(durationMs) };
+}
+
+/** Copy only the effective media used by the reviewed windows. The source survives edits to the derived project. */
+export async function createProjectCut(request: ProjectCutRequest & { name: string }) {
+  assertEditable();
+  const { sourceDraftId, name, windows, mode, signal } = request;
   const checkCancelled = () => {
     if (signal?.aborted) throw new Error('AI edit cancelled.');
   };
   checkCancelled();
   const source = readProjectCutSource(sourceDraftId);
-  const checkSignature = (signature: string) => {
-    if (signature !== expectedSourceSignature)
-      throw new Error('The source project changed. Preview the edit again.');
-  };
-  checkSignature(source.signature);
+  checkCutRequest(request, source);
   const draftId = Crypto.randomUUID();
   const layout = projectEditLayout(source.segments, source.takes, source.draft.voiceoverLayout);
   const { pieces, durationMs } = picturePieces(source, windows, layout);
@@ -277,8 +358,7 @@ export async function createProjectCut({
         throw new Error('A recording used by this edit is missing. Restore it and try again.');
     }
     db.transaction((tx) => {
-      checkCancelled();
-      checkSignature(readSource(tx, sourceDraftId).signature);
+      checkCutRequest(request, readSource(tx, sourceDraftId));
       tx.insert(drafts)
         .values({
           id: draftId,

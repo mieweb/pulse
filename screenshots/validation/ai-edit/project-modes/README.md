@@ -1,24 +1,15 @@
-# Project edit controls on iPhone
+# AI edit on iPhone
 
-## Spoken cue in build 3483
+The [previous developer build](https://github.com/mieweb/pulse/blob/6b56083a1f30373613e00d749497e830ee9adb72/screenshots/validation/ai-edit/project-modes/cue-10-100.png) saved each result as a new project. The current [edit screen](../../../../src/features/ai-edit/ai-edit-screen.tsx) offers **Apply to this project** as the primary action and **Create edited copy** as a secondary action. See the [AI edit guide](../../../../docs/ai-editing.md) for the selection and Undo rules.
 
-**Spoken cue** opens with the word **beep**, **10 ms before** and **100 ms after** each saved word’s midpoint. The [build 3483 screenshot](cue-10-100.png) shows the fields on an iPhone 17 Pro simulator. The [project planner](../../../../src/features/ai-edit/project-plan.ts) defines the defaults used by both the [edit form](../../../../src/features/ai-edit/ai-edit-screen.tsx) and the [cut calculation](../../../../src/features/ai-edit/project-plan.test.ts).
+## Simulator checks
 
-On the synthetic timeline, the new defaults produced two 110 ms clips. Setting the fields to 50 and 250 ms produced two 300 ms clips. A previously saved cut retained its two one-second clips. [Recorded source ranges and durations](simulator-report-3483.json)
+Native accessibility controls exercised a synthetic 16-second project on an iPhone 17 Pro simulator running iOS 26.0. The simulator ran the 2.10.0 JavaScript bundle and configuration in a previously built 2.9.2 (1) Release native shell. The [recorded results](apply-report.json) include the source ranges and the state after Undo and Redo.
 
-## Earlier project mode checks
+| Flow                                      | What to look for                                                                                                                                                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Project edit](apply.png)                 | Narration only keeps the 1.50 seconds from 3.00 to 4.50. Apply returns to Timeline. Undo immediately restores the 16-second project and Redo reapplies the cut.                                  |
+| [Spoken cue](cue-settings.png)            | The word and both timing fields are editable. The defaults create two 110 ms clips. The same [settings at Accessibility Extra Large](cue-settings-large.png) retain the mode and action buttons. |
+| [Undo retention limit](history-limit.png) | An oversized edit leaves the source intact. **Create edited copy** remains available from the error screen and opens the result as a separate project.                                           |
 
-A developer Release build ran on an iPhone 17 Pro simulator with iOS 26.0. Native accessibility selectors opened a synthetic project from Drafts, tapped **AI edit**, and exercised the [edit form](../../../../src/features/ai-edit/ai-edit-screen.tsx). The [project edit guide](../../../../docs/ai-editing.md) describes the controls and their inputs.
-
-| View                                                                      | Evidence                                                                                        |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Previous developer flow opened the speech prompt directly                 | [Before](../editable-prompt/default.png)                                                        |
-| New entry opens with **Narration only** selected                          | [Narration](narration.png)                                                                      |
-| **Spoken cue** offers a cue word and before/after padding in milliseconds | [Cue settings](cue.png)                                                                         |
-| Accessibility Extra Large text with the same bottom controls              | [Cue mode](cue-large.png) · [Cue fields after tapping Spoken cue again](cue-large-settings.png) |
-
-The [simulator report](simulator-report.json) records the error messages for a project with no narration or captions and the results of creating editable copies. The secondary **Speech highlights…** button opened the saved prompt, and **Back to project edits** restored the previously selected cue mode. The software keyboard had a reachable **Done** action.
-
-On the 16-second test timeline, a synthetic voiceover played from 3.0 to 4.5 seconds. Saved caption word centers were at 2.2 and 9.2 seconds. The checks opened each generated draft in the editor and queried its persisted beat count, source trim ranges, total edited picture duration, source mute setting and voiceover count. The 1.50-second narration copy kept one voiceover. Default cue padding made two 1-second clips. Changing the before padding from 400 to 100 ms shortened them to 0.70 seconds each. Entering the word “other” displayed a no-match message. See the [planner](../../../../src/features/ai-edit/project-plan.ts) for cut boundaries and the [draft writer](../../../../src/db/project-cut.ts) for the saved result.
-
-These checks covered iOS Dynamic Type at the default Large and Accessibility Extra Large settings. VoiceOver speech, actual left- and right-handed thumb reach, and playback or export on a physical iPhone remain unverified by this simulator session.
+The simulator checks covered Large and Accessibility Extra Large text. Physical thumb reach in each hand, spoken VoiceOver feedback and playback on a physical iPhone remain unverified for this revision.

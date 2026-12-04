@@ -1,13 +1,14 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
 
 import type { ClipTranscript } from '@/db/schema';
-import { createProjectCut, readProjectCutSource } from '@/db/project-cut';
+import { applyProjectCut, createProjectCut, readProjectCutSource } from '@/db/project-cut';
 import { getSetting } from '@/db/settings';
 import { isAiEditingEnabled } from './enabled';
 import { runProjectCut } from './run-project-cut';
 
 jest.mock('@/db/client', () => ({}));
 jest.mock('@/db/project-cut', () => ({
+  applyProjectCut: jest.fn(),
   createProjectCut: jest.fn(),
   readProjectCutSource: jest.fn(),
 }));
@@ -75,7 +76,7 @@ it('uses eligible saved words from the selected model and falls back to the newe
     ['uninstalled', 3000],
   ] as const) {
     jest.mocked(getSetting).mockResolvedValue(model);
-    await runProjectCut('src', () => {}, new AbortController().signal, cue);
+    await runProjectCut('src', () => {}, new AbortController().signal, cue, 'copy');
     expect(createProjectCut).toHaveBeenLastCalledWith(
       expect.objectContaining({
         mode: 'cue',
@@ -86,15 +87,33 @@ it('uses eligible saved words from the selected model and falls back to the newe
   }
 });
 
+it('applies the planned windows to the active draft without creating a copy', async () => {
+  snapshot([transcript('local', 100, 1)]);
+  jest.mocked(applyProjectCut).mockResolvedValue({ draftId: 'src', clipCount: 1, durationMs: 200 });
+  const result = await runProjectCut('src', () => {}, new AbortController().signal, cue, 'current');
+  expect(result).toMatchObject({ draftId: 'src', matchCount: 1 });
+  expect(applyProjectCut).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sourceDraftId: 'src',
+      expectedSourceSignature: 'original',
+      windows: [{ startMs: 1000, endMs: 1200 }],
+    }),
+  );
+  expect(createProjectCut).not.toHaveBeenCalled();
+});
+
 it('refuses disabled and cancelled requests before reading project media or creating a draft', async () => {
   const controller = new AbortController();
   jest.mocked(isAiEditingEnabled).mockReturnValue(false);
-  await expect(runProjectCut('src', () => {}, controller.signal, cue)).rejects.toThrow('developer');
+  await expect(runProjectCut('src', () => {}, controller.signal, cue, 'current')).rejects.toThrow(
+    'developer',
+  );
   jest.mocked(isAiEditingEnabled).mockReturnValue(true);
   controller.abort();
   await expect(
-    runProjectCut('src', () => {}, controller.signal, { mode: 'narration' }),
+    runProjectCut('src', () => {}, controller.signal, { mode: 'narration' }, 'current'),
   ).rejects.toThrow('cancelled');
   expect(readProjectCutSource).not.toHaveBeenCalled();
+  expect(applyProjectCut).not.toHaveBeenCalled();
   expect(createProjectCut).not.toHaveBeenCalled();
 });

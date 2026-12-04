@@ -2,7 +2,8 @@ import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
 import { editedThumbRelPath, thumbRelPath } from '@/utils/media-paths';
 
-import type { AddedStep, Snapshot, Step } from '@/core/types/editor-history';
+import { validVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import type { AddedStep, LegacyCutAnchors, Snapshot, Step } from '@/core/types/editor-history';
 
 /** Versioned data only: coalescing windows and in-flight operations never survive a checkpoint. */
 export type PersistedHistory = {
@@ -189,6 +190,20 @@ function validSplit(value: unknown, draftId: string): value is SplitReceipt {
   );
 }
 
+function validLegacyCutAnchors(value: unknown): value is LegacyCutAnchors {
+  return (
+    object(value) &&
+    keys(value, ['after', 'before']) &&
+    typeof value.after === 'string' &&
+    validVoiceoverAnchor(value.after) &&
+    object(value.before) &&
+    Object.keys(value.before).length > 0 &&
+    Object.entries(value.before).every(
+      ([id, prior]) => isId(id) && nullableString(prior) && prior !== value.after,
+    )
+  );
+}
+
 function validStep(value: unknown, draftId: string, direction: 'past' | 'future'): value is Step {
   if (!object(value)) return false;
   if (value.kind === 'narrationCaption') {
@@ -212,12 +227,17 @@ function validStep(value: unknown, draftId: string, direction: 'past' | 'future'
     return keys(value, ['kind', 'snapshot']) && validSnapshot(value.snapshot);
   if (!(
     value.kind === 'added' &&
-    keys(value, ['kind', 'ids', 'taken', 'splits', 'batchKey']) &&
+    keys(value, ['kind', 'ids', 'taken', 'splits', 'batchKey', 'legacyAnchors']) &&
     ids(value.ids) &&
     (direction === 'past' ? value.taken === null : validTaken(value.taken, draftId)) &&
     (value.splits === undefined ||
       (Array.isArray(value.splits) && value.splits.every((split) => validSplit(split, draftId)))) &&
-    (value.batchKey === undefined || typeof value.batchKey === 'string')
+    (value.batchKey === undefined || typeof value.batchKey === 'string') &&
+    (value.legacyAnchors === undefined ||
+      (value.batchKey === undefined &&
+        Array.isArray(value.splits) &&
+        value.splits.length > 0 &&
+        validLegacyCutAnchors(value.legacyAnchors)))
   ))
     return false;
   return validReplayRows(value as AddedStep);
@@ -367,6 +387,12 @@ export function assertHistoryOwnership(
     if (owner !== undefined && owner !== draftId) throw new Error(BAD_HISTORY);
   }
   for (const step of [...history.past, ...history.future]) {
+    if (step.kind === 'added' && step.legacyAnchors) {
+      for (const id of Object.keys(step.legacyAnchors.before)) {
+        const owner = owners.takes.get(id);
+        if (owner && owner.draftId !== draftId) throw new Error(BAD_HISTORY);
+      }
+    }
     if (step.kind !== 'narrationCaption') continue;
     const owner = owners.takes.get(step.takeId);
     if (
@@ -456,6 +482,15 @@ export function remapPersistedHistory(
     })),
     ...(value.replaced ? { replaced: value.replaced.map(row) } : {}),
   });
+  const cutAnchors = (anchors: LegacyCutAnchors) => {
+    const before: LegacyCutAnchors['before'] = {};
+    for (const [oldId, prior] of Object.entries(anchors.before)) {
+      const newId = remap.mapTakeId?.(oldId);
+      if (newId) before[newId] = prior;
+    }
+    // A deleted take travels without its recording. Picture Undo still transfers in full.
+    return Object.keys(before).length ? { legacyAnchors: { after: anchors.after, before } } : {};
+  };
   const step = (value: Step): Step[] => {
     if (value.kind === 'narrationCaption') {
       // Text-only history cannot resurrect a deleted take or independently retain its CAF.
@@ -486,6 +521,7 @@ export function remapPersistedHistory(
             kind: 'added',
             ids: value.ids.map(mapId),
             taken: value.taken ? taken(value.taken) : null,
+            ...(value.legacyAnchors ? cutAnchors(value.legacyAnchors) : {}),
             ...(value.splits
               ? {
                   splits: value.splits.map((split) => ({

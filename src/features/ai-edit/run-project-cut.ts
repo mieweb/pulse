@@ -1,11 +1,12 @@
 import { clipWordsOf } from '@/db/clip-transcripts';
-import { createProjectCut, readProjectCutSource } from '@/db/project-cut';
+import { applyProjectCut, createProjectCut, readProjectCutSource } from '@/db/project-cut';
 import { getSetting } from '@/db/settings';
 import { clipRender } from '@/utils/segment-window';
 
 import { isAiEditingEnabled } from './enabled';
 import { planProjectEdit, type ProjectCutOptions } from './project-plan';
 
+export type ProjectCutDestination = 'current' | 'copy';
 export type { ProjectCutOptions } from './project-plan';
 
 type Source = ReturnType<typeof readProjectCutSource>;
@@ -35,6 +36,7 @@ export async function runProjectCut(
   onProgress: (message: string) => void,
   signal: AbortSignal,
   options: ProjectCutOptions,
+  destination: ProjectCutDestination,
 ) {
   if (!isAiEditingEnabled()) throw new Error('AI editing is available in developer builds.');
   if (active) throw new Error('A project cut is already running.');
@@ -60,16 +62,21 @@ export async function runProjectCut(
       },
       options,
     );
-    const label = options.mode === 'cue' ? 'Spoken cue' : 'Narration only';
-    onProgress('Saving your editable cut…');
-    const result = await createProjectCut({
+    const savingCopy = destination === 'copy';
+    onProgress(savingCopy ? 'Saving your edited copy…' : 'Applying cuts to your timeline…');
+    const request = {
       sourceDraftId: draftId,
       expectedSourceSignature: source.signature,
       windows: plan.windows,
-      name: `${source.draft.name || 'Untitled'} · ${label}`,
       mode: options.mode,
       signal,
-    });
+    };
+    const result = savingCopy
+      ? await createProjectCut({
+          ...request,
+          name: `${source.draft.name || 'Untitled'} · ${options.mode === 'cue' ? 'Spoken cue' : 'Narration only'}`,
+        })
+      : await applyProjectCut(request);
     return { ...result, matchCount: plan.matchCount };
   } finally {
     active = false;

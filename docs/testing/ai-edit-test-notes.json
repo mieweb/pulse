@@ -1,9 +1,9 @@
 {
-  "version": "2.8.0",
-  "date": "2026-11-30",
+  "version": "2.10.0",
+  "date": "2026-12-04",
   "notes": [
-    "Spoken cue now opens with 10 ms before and 100 ms after the midpoint of each matching caption word. An isolated cue keeps 110 ms of the timeline before video frame rounding.",
-    "Open the original Example Chess Clip from Drafts. Tap AI edit, choose Spoken cue, leave the word as beep, and tap Create edited copy. Play the new timeline to see the shorter cuts.",
-    "To keep more of each placement, increase either timing value and create another copy from the original project. Compare the two timelines. Saved captions determine the timing of each cut."
+    "Open a project in the editor, tap AI edit, choose Narration only or Spoken cue, then tap Apply to this project. In Timeline, one Undo restores the entire edit. Redo reapplies the same cuts.",
+    "Try Narration only with separately recorded voiceovers. The edit keeps the matching picture and uses the narration as the soundtrack. Check that Undo restores the original picture and audio.",
+    "For Spoken cue, start with beep, 10 ms before and 100 ms after. To compare different settings side by side, choose Create edited copy. Cue accuracy depends on the saved caption timings."
   ]
 }

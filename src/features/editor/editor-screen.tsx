@@ -215,6 +215,7 @@ export function EditorScreen({
   clipId,
   anchor: openAnchor,
   view: openView,
+  reviewCut,
   onClose,
   onExport,
   onAiEdit,
@@ -510,6 +511,18 @@ export function EditorScreen({
       : draftZoom(layout.totalMs, w);
     requestZoom({ min: target, max: target, target, instant: true });
   }, [clips, clipId, layout.totalMs]);
+  // Apply pops back to this mounted editor. Its live rows and durable Undo owner already
+  // publish the cut. Reset the previous playhead and zoom just once for this particular result.
+  const lastReviewed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!focused || !reviewCut || lastReviewed.current === reviewCut.id) return;
+    lastReviewed.current = reviewCut.id;
+    setView('timeline');
+    setMode('main');
+    ctl.seekTo(0);
+    const target = draftZoom(reviewCut.durationMs, Dimensions.get('window').width);
+    requestZoom({ min: target, max: target, target, instant: true });
+  }, [focused, reviewCut, ctl]);
   const trackStyle = useAnimatedStyle(() => ({ opacity: placed.get() }));
   const coverStyle = useAnimatedStyle(() => ({ opacity: values.covered.get() }));
 

@@ -3,6 +3,18 @@ import { router } from 'expo-router';
 import { anchorToRouteParam } from '@/core/clip-anchor';
 import type { RecorderEditAt } from '@/features/recorder/contract';
 
+/** The stack as this route sees it: enough to tell which screen is under this one. */
+type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
+
+/** Whether the screen right under the one on top is an editor for `draftId`. */
+export function editorBelow(state: StackState | undefined, draftId: string): boolean {
+  const below = state?.routes[state.index - 1];
+  return (
+    below?.name === 'editor' &&
+    (below.params as { draftId?: string } | undefined)?.draftId === draftId
+  );
+}
+
 /**
  * Close a presented screen (recorder / export) reliably.
  *

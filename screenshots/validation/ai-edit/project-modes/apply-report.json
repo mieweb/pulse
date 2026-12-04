@@ -1,0 +1,123 @@
+{
+  "platform": "iPhone 17 Pro simulator, iOS 26.0",
+  "build": "Release simulator native shell with bundled Hermes JavaScript, testing with the developer flag enabled and disabled",
+  "nativeShellVersion": "2.9.2 (1)",
+  "bundledAppConfigVersion": "2.10.0",
+  "fixture": {
+    "timelineMs": 16000,
+    "voiceoverRangeMs": [3000, 4500],
+    "cueMidpointsMs": [2200, 9200]
+  },
+  "controls": {
+    "selectedOnEntry": "Narration only",
+    "cue": "beep",
+    "beforeMs": 10,
+    "afterMs": 100,
+    "customBeforeMs": 100,
+    "customAfterMs": 100,
+    "dynamicType": ["Large", "Accessibility Extra Large"],
+    "unknownCueRejected": true,
+    "softwareKeyboardDismissed": true,
+    "noSpeechPromptOnScreen": true,
+    "ordinaryReleaseHidesAiEdit": true
+  },
+  "copyFromSource": {
+    "sourceRangesMs": [
+      [2190, 2300],
+      [9190, 9300]
+    ],
+    "clipSourceMuted": [false, false],
+    "projectSourceMuted": false,
+    "voiceovers": 0,
+    "undoSteps": 0,
+    "redoSteps": 0
+  },
+  "narration": {
+    "apply": {
+      "sourceRangesMs": [[3000, 4500]],
+      "clipSourceMuted": [true],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 1,
+      "redoSteps": 0
+    },
+    "undo": {
+      "sourceRangesMs": [[0, 16000]],
+      "clipSourceMuted": [false],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 0,
+      "redoSteps": 1
+    },
+    "redo": {
+      "sourceRangesMs": [[3000, 4500]],
+      "clipSourceMuted": [true],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 1,
+      "redoSteps": 0
+    }
+  },
+  "cueWithCustomPadding": {
+    "apply": {
+      "sourceRangesMs": [
+        [2100, 2300],
+        [9100, 9300]
+      ],
+      "clipSourceMuted": [false, false],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 1,
+      "redoSteps": 0
+    },
+    "undo": {
+      "sourceRangesMs": [[0, 16000]],
+      "clipSourceMuted": [false],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 0,
+      "redoSteps": 1
+    },
+    "redo": {
+      "sourceRangesMs": [
+        [2100, 2300],
+        [9100, 9300]
+      ],
+      "clipSourceMuted": [false, false],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 1,
+      "redoSteps": 0
+    },
+    "undoAfterReopen": {
+      "sourceRangesMs": [[0, 16000]],
+      "clipSourceMuted": [false],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 0,
+      "redoSteps": 1
+    }
+  },
+  "historyLimit": {
+    "fixture": "Original beat has over 2 MiB of saved transcript metadata",
+    "message": "This edit cannot keep Undo and Redo for this project. Choose “Create edited copy” instead.",
+    "sourceAfterRejection": {
+      "sourceRangesMs": [[0, 16000]],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 0,
+      "redoSteps": 0
+    },
+    "createdCopy": {
+      "sourceRangesMs": [[3000, 4500]],
+      "projectSourceMuted": true,
+      "voiceovers": 1,
+      "undoSteps": 0,
+      "redoSteps": 0
+    }
+  },
+  "selectedTimelineOnReturn": true,
+  "closeAfterApplyReturnsToLibrary": true,
+  "testReleaseNotesVisibleInAbout": 3,
+  "remainingPhysicalChecks": ["left/right thumb reach", "VoiceOver audio", "playback and export"]
+}

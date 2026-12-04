@@ -18,7 +18,7 @@ import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip
 import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { acceptUndoAddition } from '@/core/undo-additions';
-import type { Step } from '@/core/types/editor-history';
+import type { LegacyCutAnchors, Step } from '@/core/types/editor-history';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
   canonicalEdit,
@@ -492,21 +492,7 @@ export async function cutTranscriptRanges(
   ) {
     throw new Error('Choose a valid set of transcript cuts.');
   }
-  await beginClipMutation(draftId);
-  await waitForClipWrites();
-  await waitForUndoHistory();
-  let additionHistory: AdditionHistory | undefined;
-  const result = db.transaction((tx) => {
-    const beforeHistory = additionHistoryBefore(expoDb, draftId);
-    const draft = tx.select().from(drafts).where(eq(drafts.id, draftId)).get();
-    if (!draft) throw new Error('This project no longer exists.');
-    const all = tx
-      .select()
-      .from(segments)
-      .where(eq(segments.draftId, draftId))
-      .orderBy(asc(segments.order))
-      .all();
-    const order = all.map((row) => row.id);
+  return commitTimelineCuts(draftId, (tx, all) => {
     const plans = new Map(
       requests.map((request) => {
         const original = all.find((row) => row.id === request.clipId);
@@ -539,9 +525,46 @@ export async function cutTranscriptRanges(
         }
         const plan = planTranscriptCut(original, request.ranges, request.fps);
         if (!plan) throw new Error('Choose a cut at least one source frame long.');
-        return [original.id, { original, transcripts, plan }] as const;
+        return [original.id, { transcripts, plan }] as const;
       }),
     );
+    return { plans };
+  });
+}
+
+/** A kept source window plays with the original clip's transforms and timeline speed. */
+export type TimelineCutPlan = {
+  plan: { kept: readonly ClipWindow[]; removedMs: number };
+  transcripts: ClipTranscript[];
+  muteSource?: boolean;
+};
+
+/** Replace all reviewed beats and checkpoint their inverse in the same synchronous transaction. */
+export async function commitTimelineCuts(
+  draftId: string,
+  prepare: (
+    tx: Tx,
+    all: Segment[],
+  ) => { plans: Map<string, TimelineCutPlan>; legacyAnchors?: LegacyCutAnchors },
+  retentionError?: string,
+): Promise<{ ids: string[]; splits: SplitReceipt[]; removedMs: number }> {
+  await beginClipMutation(draftId);
+  await waitForClipWrites();
+  await waitForUndoHistory();
+  let additionHistory: AdditionHistory | undefined;
+  const result = db.transaction((tx) => {
+    const beforeHistory = additionHistoryBefore(expoDb, draftId);
+    const draft = tx.select().from(drafts).where(eq(drafts.id, draftId)).get();
+    if (!draft) throw new Error('This project no longer exists.');
+    if (retentionError && draft.undoHistory && !beforeHistory) throw new Error(retentionError);
+    const all = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const order = all.map((row) => row.id);
+    const { plans, legacyAnchors } = prepare(tx, all);
     const ids: string[] = [];
     const splits: SplitReceipt[] = [];
     const nextRows: Segment[] = [];
@@ -549,12 +572,7 @@ export async function cutTranscriptRanges(
     let removedMs = 0;
     // All originals are validated before any row changes; an insert/checkpoint failure rolls back.
     tx.delete(segments)
-      .where(
-        inArray(
-          segments.id,
-          requests.map((request) => request.clipId),
-        ),
-      )
+      .where(and(eq(segments.draftId, draftId), inArray(segments.id, [...plans.keys()])))
       .run();
     for (const original of all) {
       const entry = plans.get(original.id);
@@ -581,6 +599,7 @@ export async function cutTranscriptRanges(
         const editState = canonicalEdit(
           JSON.stringify({
             ...settings,
+            muted: entry.muteSource || settings.muted,
             startMs: window.startMs,
             endMs: window.endMs,
             baseWindow: window,
@@ -628,8 +647,22 @@ export async function cutTranscriptRanges(
       .set({ lastClipNumber: clipNumber, lastModified: now })
       .where(eq(drafts.id, draftId))
       .run();
-    additionHistory = checkpointInsertedClips(expoDb, tx, draftId, beforeHistory, ids, splits);
-    assertCutHistoryRetained(tx, draftId, splits);
+    additionHistory = checkpointInsertedClips(
+      expoDb,
+      tx,
+      draftId,
+      beforeHistory,
+      ids,
+      splits,
+      legacyAnchors,
+    );
+    assertCutHistoryRetained(
+      tx,
+      draftId,
+      splits,
+      retentionError,
+      retentionError ? beforeHistory?.past.length : undefined,
+    );
     return { ids, splits, removedMs };
   });
   for (const split of result.splits) {
@@ -811,9 +844,14 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * then run the same Undo row mutation in a rolled-back savepoint: restoring original captions
  * also enlarges the checkpoint and replay receipt, which can exceed the budget only on Undo.
  */
-function assertCutHistoryRetained(tx: Tx, draftId: string, splits: readonly SplitReceipt[]): void {
-  const tooLarge = () =>
-    new Error('This cleanup is too large to keep Undo and Redo. Select fewer words or beats.');
+function assertCutHistoryRetained(
+  tx: Tx,
+  draftId: string,
+  splits: readonly SplitReceipt[],
+  message = 'This cleanup is too large to keep Undo and Redo. Select fewer words or beats.',
+  priorSteps = 0,
+): void {
+  const tooLarge = () => new Error(message);
   const saved = tx
     .select({ value: drafts.undoHistory })
     .from(drafts)
@@ -825,7 +863,8 @@ function assertCutHistoryRetained(tx: Tx, draftId: string, splits: readonly Spli
     splits.every((split) => step.splits?.some((candidate) => candidate.rightId === split.rightId));
   const at = retained?.past.findIndex(includesCuts) ?? -1;
   const step = retained?.past[at];
-  if (!retained || !step || step.kind !== 'added') throw tooLarge();
+  if (!retained || retained.past.length <= priorSteps || !step || step.kind !== 'added')
+    throw tooLarge();
   tx.run(sql`savepoint transcript_cut_undo`);
   try {
     const taken = takeOutSegmentsInTransaction(tx, draftId, step.ids, step.splits ?? []);
@@ -834,7 +873,7 @@ function assertCutHistoryRetained(tx: Tx, draftId: string, splits: readonly Spli
       past: retained.past.filter((_, index) => index !== at),
       future: [...retained.future, { ...step, taken }],
     });
-    if (!undone.future.some(includesCuts)) throw tooLarge();
+    if (undone.past.length < priorSteps || !undone.future.some(includesCuts)) throw tooLarge();
   } finally {
     // Keep the actual cut and its applied checkpoint; only the preflight rows are discarded.
     tx.run(sql`rollback to savepoint transcript_cut_undo`);

@@ -332,24 +332,9 @@ Imported summary checkpoints participate in the restored library’s next collec
 The first-pass request is tracked in [#331](https://github.com/mieweb/pulse/issues/331);
 native UI checks and screenshots are in the [Summary verification record](../screenshots/validation/summary/README.md).
 
-## AI cut projects
+## AI timeline edits
 
-Narration only and Spoken cue create editable drafts with independent media. The writer projects
-the kept windows back onto each source beat, then maps retained voiceover audio to the new
-picture timeline. A source change during staging invalidates the save.
-[Project-based cuts](ai-editing.md#project-based-cuts) · [Writer and transaction](../src/db/project-cut.ts) ·
-[Media and rollback tests](../src/db/project-cut.test.ts)
-
-Speech highlights creates an ordinary draft from selected windows in the source media. It stages independent
-copies and commits the draft, excerpt segments and matching transcripts together using the existing
-tables. The operation preserves the source edits and Summary cutoff. Speech analysis can add a
-missing transcript to the source clip's cache. [AI editing pipeline](ai-editing.md#processing-and-persistence) ·
-[Transcript cache write](../src/features/ai-edit/run-ai-edit.ts#L85-L99) ·
-[Destination rows and transaction](../src/db/ai-edits.ts#L138-L217)
-
-The save checks source timing and cancellation during staging and again before inserting the
-destination rows. A rejected save cleans up its staged files. [Source and audio checks](../src/db/ai-edits.ts#L114-L140) ·
-[Transaction and cleanup](../src/db/ai-edits.ts#L186-L234) · [Rollback and cancellation tests](../src/db/ai-edits.test.ts)
+**Apply to this project** stores all the kept ranges in the active draft and records one persistent editor Undo step. A stale source or an edit too large to undo fails before committing. **Create edited copy** saves a separate draft with its own media and timeline. [AI edit workflow](ai-editing.md) · [Project cut writer](../src/db/project-cut.ts) · [Undo and Redo tests](../src/features/ai-edit/apply-project-cut.test.ts) · [Undo retention](#undo-retention)
 
 ## Voiceover takes
 

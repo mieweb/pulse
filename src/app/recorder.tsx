@@ -11,19 +11,7 @@ import { rememberCaptureProject, screenBeatInbox } from '@/features/screen-captu
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { HardwareShutter } from '@/shell/standalone/camera-controls';
-import { closeToHome, editorParams } from '@/shell/standalone/navigation';
-
-/** The stack as this route sees it: enough to tell which screen is under this one. */
-type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
-
-/** Whether the screen right under the one on top is an editor for `draftId`. */
-function editorBelow(state: StackState | undefined, draftId: string): boolean {
-  const below = state?.routes[state.index - 1];
-  return (
-    below?.name === 'editor' &&
-    (below.params as { draftId?: string } | undefined)?.draftId === draftId
-  );
-}
+import { closeToHome, editorBelow, editorParams } from '@/shell/standalone/navigation';
 
 /**
  * The recorder route: params in, the editor and Export pushed over it, ✕ back to the screen

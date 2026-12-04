@@ -42,8 +42,7 @@ type Job = {
 const pending: Job[] = [];
 let running: { job: Job; abort: AbortController; done: Promise<void> } | null = null;
 /** Why the queue is paused: the recorder is recording, the app is in the background. */
-type PauseReason = 'recording' | 'voiceover' | 'background' | 'ai-edit';
-const pausedFor = new Set<PauseReason>();
+const pausedFor = new Set<'recording' | 'voiceover' | 'background'>();
 
 if (AppState.currentState === 'background') pausedFor.add('background');
 AppState.addEventListener('change', (state) => setPaused('background', state === 'background'));
@@ -95,14 +94,7 @@ export function setClipQueuePaused(on: boolean): void {
   setPaused('recording', on);
 }
 
-/** The foreground AI editor shares one speech context with captions; wait before using it. */
-export async function pauseClipQueueForAiEdit(): Promise<() => void> {
-  setPaused('ai-edit', true);
-  await running?.done;
-  return () => setPaused('ai-edit', false);
-}
-
-function setPaused(reason: PauseReason, on: boolean): void {
+function setPaused(reason: 'recording' | 'voiceover' | 'background', on: boolean): void {
   const was = pausedFor.size > 0;
   if (on) pausedFor.add(reason);
   else pausedFor.delete(reason);
