@@ -217,16 +217,22 @@ export function Toast({
         if (finished) scheduleOnRN(onExited, id);
       };
       if (fade) opacity.set(withTiming(0, FADE, done));
-      else y.set(withTiming(hidden, EXIT, done));
+      else {
+        // Above the screen from where the toast is now: its drop is frozen while it leaves, so
+        // the target is read on the UI thread and a later clearance change doesn't restart it.
+        scheduleOnUI(() => {
+          'worklet';
+          y.set(withTiming(-(base + drop.get() + OFFSCREEN), EXIT, done));
+        });
+      }
     } else {
       // Arriving, or replaced while leaving (from wherever it got to), or replaced while up
-      // (already at rest, so nothing moves). This also reruns when `hidden` moves (a notice above
-      // it grew or went); a toast under a finger is left to the pan (see `drop`).
+      // (already at rest, so nothing moves). Clearance changes move it through `drop`.
       swiped.set(false);
       if (!dragging.get()) y.set(withTiming(0, ENTER));
       if (fade) opacity.set(withTiming(1, FADE));
     }
-  }, [leaving, id, fade, hidden, onExited, y, opacity, swiped, isLeaving, dragging]);
+  }, [leaving, id, fade, base, drop, onExited, y, opacity, swiped, isLeaving, dragging]);
 
   // Screen readers hear each toast once, as it appears (or replaces the one that was up). The
   // announcement on both platforms rather than an Android live region, which reads a change to
@@ -263,7 +269,7 @@ export function Toast({
             swiped.set(true);
             y.set(
               withSpring(
-                hidden,
+                -(base + drop.get() + OFFSCREEN),
                 { velocity: e.velocityY, dampingRatio: 1, duration: 300, overshootClamping: true },
                 (finished) => {
                   if (finished) scheduleOnRN(onExited, id);
@@ -286,7 +292,8 @@ export function Toast({
         }),
     [
       leaving,
-      hidden,
+      base,
+      drop,
       id,
       y,
       dragStart,
