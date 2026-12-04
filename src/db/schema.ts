@@ -289,7 +289,8 @@ export const uploadJobs = sqliteTable(
     state: text('state', {
       enum: ['preparing', 'queued', 'uploading', 'delivering', 'needs_credentials', 'failed'],
     }).notNull(),
-    // `${installationId}:${draftId}:${sig16}`: changes with any edit (the merged signature).
+    // `${installationId}:${draftId}:${sig16}`: changes with any edit to the video or its captions
+    // (client-key.ts `sendIdentity`).
     clientKey: text('client_key').notNull(),
     // `${installationId}:${draftId}`: the same for every Send of this draft.
     draftKey: text('draft_key').notNull(),

@@ -46,7 +46,7 @@ jest.mock('expo-crypto', () => {
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
 import { expoDb } from '@/db/client';
-import { clientKeyOf, draftKeyOf, jobKeys, sig16 } from './client-key';
+import { clientKeyOf, draftKeyOf, jobKeys, sendIdentity, sig16 } from './client-key';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as { execSync: (sql: string) => void };
@@ -73,5 +73,22 @@ describe('client keys', () => {
     const edited = await jobKeys('d1', '3|b.mp4|a.mp4');
     expect(edited.draftKey).toBe(first.draftKey);
     expect(edited.clientKey).not.toBe(first.clientKey);
+  });
+
+  it('keys a Send by its captions too; untouched captions leave the cut’s key', async () => {
+    const cut = '3|a.mp4|b.mp4';
+    const untouched = { edits: [null, null], y: null, off: false };
+    expect(sendIdentity(cut, untouched)).toBe(cut);
+    const keys = new Set(
+      await Promise.all(
+        [
+          untouched,
+          { ...untouched, edits: ['{"file":"a.mp4","words":[]}', null] },
+          { ...untouched, y: 0.3 },
+          { ...untouched, off: true },
+        ].map(async (captions) => (await jobKeys('d1', sendIdentity(cut, captions))).clientKey),
+      ),
+    );
+    expect(keys.size).toBe(4);
   });
 });

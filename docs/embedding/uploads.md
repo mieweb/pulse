@@ -81,8 +81,8 @@ pulse.setHostServices(services);
 - **Idempotency is yours too.** A relaunch can ask `getUploadTarget` again for a `clientKey` your
   server already reserved. Return that upload (with its `state`), not a new one. When the server
   already has the outcome, Pulse skips straight to retiring the draft.
-- `draftKey` stays the same for every Send of one draft; `clientKey` changes when the video is
-  edited. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
+- `draftKey` stays the same for every Send of one draft; `clientKey` changes when the video or
+  its captions are edited. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
 
 ## Upload types
 

@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
 import { mergedSignature } from '@/core/media/merge-signature';
+import { getCaptionY, isCaptionsOff } from '@/db/captions';
 import { db } from '@/db/client';
 import { segmentsForDraft } from '@/db/drafts';
 import { LibraryError } from '@/db/host-context';
@@ -19,7 +20,7 @@ import {
   type UploadPart,
 } from '@/db/upload-jobs';
 
-import { jobKeys } from './client-key';
+import { jobKeys, sendIdentity } from './client-key';
 import {
   confirmSend,
   HostRequestError,
@@ -515,7 +516,12 @@ export async function sendDraft(
   const segments = await segmentsForDraft(draftId);
   if (segments.length === 0) throw new LibraryError('not_found', `Draft ${draftId} has no clips.`);
   const signature = mergedSignature(segments);
-  const keys = await jobKeys(draftId, signature);
+  const captions = {
+    edits: segments.map((s) => s.captionEdit),
+    y: await getCaptionY(draftId),
+    off: await isCaptionsOff(draftId),
+  };
+  const keys = await jobKeys(draftId, sendIdentity(signature, captions));
   const sent = applyTransition(draftId, { type: 'send', ...keys, mergedSignature: signature });
   if (sent.kind === 'refuse') throw refused(sent, draftId);
   if (sent.kind !== 'insert') {
