@@ -166,6 +166,8 @@ export function useRecorder(
   // its next start throws an AssertionError on CameraX's own thread and crashes the app (#314).
   // Only a new Recorder starts clean, so the next take gets a new output.
   const [outputGeneration, setOutputGeneration] = useState(0);
+  // The generation the last failed take asked for, ahead of the render that builds its output.
+  const wantedGenerationRef = useRef(0);
   const videoOutput = useMemo(
     () =>
       VisionCamera.createVideoOutput({
@@ -469,6 +471,14 @@ export function useRecorder(
 
   async function startRecording() {
     if (!cameraRef.current || isRecordingRef.current || !cameraReady) return;
+    // A control from a render before a failed take's new output (#314), such as a tap that waited
+    // for audio focus while that take saved: queue the start, so it runs in a render that has it.
+    if (outputGeneration !== wantedGenerationRef.current) {
+      const kind = holdInitiatedRef.current ? 'hold' : 'tap';
+      holdInitiatedRef.current = false;
+      queueStart(kind);
+      return;
+    }
     // A deferred stop aimed at the previous recording must not hit this one.
     if (stopTimerRef.current) {
       clearTimeout(stopTimerRef.current);
@@ -590,7 +600,9 @@ export function useRecorder(
       settleStalledRef.current = null;
       recorderRef.current = null;
       // CameraX can't be trusted to start again after a failed take (#314): build a new output.
-      if (recorderFailed && Platform.OS === 'android') setOutputGeneration((n) => n + 1);
+      if (recorderFailed && Platform.OS === 'android') {
+        setOutputGeneration(++wantedGenerationRef.current);
+      }
       stopRequestedRef.current = false;
       isRecordingRef.current = false;
       holdInitiatedRef.current = false;
