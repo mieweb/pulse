@@ -51,6 +51,27 @@ describe('0023_voiceover_takes', () => {
   });
 });
 
+describe('0030_captions_off', () => {
+  it('moves captions off from the legacy setting onto the draft row', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      applyMigrations(db, (f) => f < '0030');
+      db.exec("INSERT INTO drafts (id) VALUES ('off'), ('on'), ('unset')");
+      db.exec(
+        "INSERT INTO settings (key, value) VALUES ('captions.off:off', 'true'), ('captions.off:on', 'false')",
+      );
+      applyMigrations(db, (f) => f.startsWith('0030'));
+      expect(db.prepare('SELECT id, captions_off FROM drafts ORDER BY id').all()).toEqual([
+        { id: 'off', captions_off: 1 },
+        { id: 'on', captions_off: 0 },
+        { id: 'unset', captions_off: 0 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('0014_drop_upload_unit', () => {
   let db: DatabaseSync;
 

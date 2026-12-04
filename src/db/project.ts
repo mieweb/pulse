@@ -20,6 +20,7 @@ import {
 import { exportRelPath } from '@/utils/media-paths';
 import { liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
 import * as schema from './schema';
+import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
 
@@ -711,6 +712,13 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
 export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
   drizzle(conn).transaction((tx) => {
     insertAll(tx, plan.rows);
+    for (const row of plan.rows.drafts ?? []) {
+      if (!row.captionsOff) continue;
+      tx.insert(schema.settings)
+        .values(legacyCaptionsOffRow(row.id as string))
+        .onConflictDoNothing()
+        .run();
+    }
     if (plan.legacyPicture) for (const id of plan.draftIds) bindLegacyPicture(tx, id);
     // Copying changes IDs and paths, so the source checkpoint cannot describe the new rows.
     // Stamp it in the same transaction as the rows, after all children have been inserted.

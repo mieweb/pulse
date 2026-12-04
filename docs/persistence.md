@@ -444,7 +444,7 @@ if a schema column is missing from the export.
 - A draft's captions-off choice (the embed's Captions switch) is on its row, `drafts.captions_off`
   (migration 0030 moved it there from the `captions.off:<id>` setting, which is still written for
   an older PulseKit but no longer read). Duplicate, a `.pulse` copy and the embed's file-mode
-  project carry it. A document names `captionsOff` only for a draft whose captions are off, so a
+  project carry it, and write the setting beside it. A document names `captionsOff` only for a draft whose captions are off, so a
   Pulse from before 0030 still imports drafts with captions on, and refuses one with them off as
   newer instead of turning its captions back on. A draft row without it imports with captions on.
 - Only one restore waits at a time.

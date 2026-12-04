@@ -2,6 +2,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 
 import type { TranscriptWord } from '@/core/types/transcription';
 import { db } from './client';
+import { LEGACY_CAPTIONS_OFF_KEY_PREFIX } from './legacy-captions-off';
 import { drafts, segments, settings } from './schema';
 
 const now = sql`(unixepoch('subsec') * 1000)`;
@@ -56,14 +57,6 @@ export async function getCaptionY(draftId: string): Promise<number | null> {
 export async function setCaptionY(draftId: string, y: number | null): Promise<void> {
   await db.update(drafts).set({ captionY: y, lastModified: now }).where(eq(drafts.id, draftId));
 }
-
-/**
- * The setting that held a draft's captions-off choice before migration 0030 moved it onto the
- * draft row (`drafts.captions_off`): `captions.off:<id>`. Still written beside the row, never
- * read, so an older PulseKit that meets this library (a host downgraded its plugin, which then
- * still sends) keeps the person's choice.
- */
-export const LEGACY_CAPTIONS_OFF_KEY_PREFIX = 'captions.off:';
 
 /** Live-queryable: whether the draft's captions are turned off (`drafts.captions_off`). */
 export function captionsOffQuery(draftId: string) {

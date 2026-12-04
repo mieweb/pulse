@@ -719,6 +719,10 @@ describe('schema-driven project document', () => {
     expect(await pulseFileKind(uri)).toBe('project');
     const [newDraft] = await importProjectFile(dst, uri, fresh);
     expect(newDraft).toBe('new-D');
+    // An older PulseKit reads captions off from the legacy setting, so the copy gets one too.
+    expect(
+      dst.getFirstSync('SELECT value FROM settings WHERE key = ?', 'captions.off:new-D'),
+    ).toEqual({ value: 'true' });
 
     const swap = (v: unknown) =>
       JSON.parse(

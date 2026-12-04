@@ -65,10 +65,12 @@ import {
   drafts,
   localSettings,
   segments,
+  settings as settingsTable,
   uploadJobs,
   voiceoverTakes,
 } from './schema';
 import { noteHeldFiles } from './held-files';
+import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { parsePersistedHistory } from './persisted-history';
 import { deleteSavedLink } from './secure-token';
 import {
@@ -1892,6 +1894,9 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           createdVia: source.draft.createdVia,
         })
         .run();
+      if (source.draft.captionsOff) {
+        tx.insert(settingsTable).values(legacyCaptionsOffRow(copyId)).onConflictDoNothing().run();
+      }
       if (segmentRows.length > 0) tx.insert(segments).values(segmentRows).run();
       for (let i = 0; i < narrationRows.length; i += 100) {
         tx.insert(voiceoverTakes)
