@@ -33,7 +33,7 @@ import {
   takeOutSegments,
   type TakenOutClips,
 } from '@/db/drafts';
-import { replayVoiceoverCaptionEdit } from '@/db/voiceovers';
+import { replayVoiceoverCaptionEdit, setCutAnchors } from '@/db/voiceovers';
 import { drafts } from '@/db/schema';
 import { liveDraftMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint, historyOwners } from '@/db/undo-history';
@@ -146,6 +146,8 @@ function createSession(draftId: string) {
     step: AddedStep,
     direction: 'past' | 'future',
   ) => {
+    if (step.legacyAnchors)
+      setCutAnchors(tx, draftId, step.legacyAnchors, direction === 'future' ? 'undo' : 'redo');
     const splits = step.splits ?? [];
     const includesStep = (stack: readonly Step[]) =>
       stack.some(

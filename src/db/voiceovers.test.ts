@@ -85,6 +85,7 @@ import {
   getVoiceoverTake,
   saveVoiceoverTranscript,
   clearVoiceoverTranscriptFailures,
+  setCutAnchors,
   setVoiceoverCaptionEdit,
   setVoiceoverPlaybackRate,
   renameVoiceoverTake,
@@ -143,6 +144,34 @@ async function draftWithVideo(existingDraftId?: string) {
 }
 
 describe('voiceover take storage', () => {
+  it('rolls back picture anchor changes on conflicts and skips deleted takes only during replay', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 100);
+    const second = await take(draft, 1300);
+    const foreign = await take(await draftWithVideo(), 100);
+    const after = first.pictureAnchor!;
+    const before = { [first.id]: null, [second.id]: 'legacy value' };
+    const anchors = { after, before };
+    const replay = (direction: 'apply' | 'undo' | 'redo', prior = before) =>
+      db.transaction((tx) => setCutAnchors(tx, draft, { ...anchors, before: prior }, direction));
+    // A later change to the second take makes Undo fail after it tries the first.
+    conn.runSync('UPDATE voiceover_takes SET picture_anchor=? WHERE id=?', 'later', second.id);
+    expect(() => replay('undo')).toThrow('Narration placement changed');
+    expect((await getVoiceoverTake(first.id))?.pictureAnchor).toBe(after);
+    expect((await getVoiceoverTake(second.id))?.pictureAnchor).toBe('later');
+    expect(() => replay('undo', { [foreign.id]: null })).toThrow('Narration placement changed');
+    expect((await getVoiceoverTake(foreign.id))?.pictureAnchor).toBe(foreign.pictureAnchor);
+
+    conn.runSync('DELETE FROM voiceover_takes WHERE id=?', second.id);
+    replay('undo');
+    expect((await getVoiceoverTake(first.id))?.pictureAnchor).toBe(null);
+    expect(() => replay('apply')).toThrow('Narration placement changed');
+    expect((await getVoiceoverTake(first.id))?.pictureAnchor).toBe(null);
+    replay('redo');
+    expect((await getVoiceoverTake(first.id))?.pictureAnchor).toBe(after);
+    expect(await getVoiceoverTake(second.id)).toBeNull();
+  });
+
   it('reopens five independent, trimmed sources and the saved mix without changing video', async () => {
     const draft = await draftWithVideo();
     const before = videoRows(draft);

@@ -18,12 +18,16 @@ export type EditorScreenProps = {
   anchor?: ClipAnchor;
   /** The view to open in when none was remembered from an earlier session (default Clips). */
   view?: EditorView;
+  /** A newly applied project cut to review from the beginning, fitted to the resulting timeline. */
+  reviewCut?: { id: string; durationMs: number };
   /** Keep a persisted empty draft open so media can be added; otherwise it closes when empty. */
   allowEmpty?: boolean;
   /** Close, and the draft running out of clips when `allowEmpty` is false. */
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */
   onExport: (draftId: string) => void;
+  /** Optional developer experiment. Only the standalone developer shell supplies it. */
+  onAiEdit?: (draftId: string) => void;
   /**
    * "Record a clip here" in the editor's "+": the recorder for this draft, its insert cursor at
    * `anchor` (the exact playhead, including a pending metadata split). Without it the "+" offers only what the editor does

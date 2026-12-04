@@ -5,7 +5,7 @@ jest.mock('expo-router', () => ({ router: {} }));
 /* eslint-disable import/first -- the mock above must be registered before this loads */
 import { anchorFromRouteParam, END } from '@/core/clip-anchor';
 
-import { editorParams } from './navigation';
+import { editorBelow, editorParams } from './navigation';
 /* eslint-enable import/first */
 
 describe('editorParams', () => {
@@ -20,4 +20,12 @@ describe('editorParams', () => {
     expect(anchorFromRouteParam(params.anchor)).toEqual(cursor);
     expect(editorParams('d1', { anchor: END })).toEqual({ draftId: 'd1', anchor: 'end' });
   });
+});
+
+it('returns to a mounted editor only when that same project is directly beneath the overlay', () => {
+  const routes = [{ name: 'editor', params: { draftId: 'original' } }, { name: 'ai-edit' }];
+  expect(editorBelow({ routes, index: 1 }, 'original')).toBe(true);
+  expect(editorBelow({ routes, index: 1 }, 'copy')).toBe(false);
+  expect(editorBelow({ routes, index: 0 }, 'original')).toBe(false);
+  expect(editorBelow(undefined, 'original')).toBe(false);
 });

@@ -8,7 +8,7 @@ import {
   placeVoiceoverTakes,
 } from '@/core/media/voiceover-placement';
 import { MAX_VOICEOVER_RATE } from '@/core/media/voiceover-timing';
-import type { NarrationCaptionStep } from '@/core/types/editor-history';
+import type { LegacyCutAnchors, NarrationCaptionStep } from '@/core/types/editor-history';
 import { acceptUndoAddition } from '@/core/undo-additions';
 import type { TranscriptWord } from '@/core/types/transcription';
 import {
@@ -543,6 +543,42 @@ export async function setVoiceoverCaptionEdit(
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Change only the original takes that still match this picture edit's receipt. */
+export function setCutAnchors(
+  tx: Tx,
+  draftId: string,
+  anchors: LegacyCutAnchors,
+  direction: 'apply' | 'undo' | 'redo',
+): void {
+  for (const [takeId, before] of Object.entries(anchors.before)) {
+    const expected = direction === 'undo' ? anchors.after : before;
+    const result = tx
+      .update(voiceoverTakes)
+      .set({ pictureAnchor: direction === 'undo' ? before : anchors.after })
+      .where(
+        and(
+          eq(voiceoverTakes.draftId, draftId),
+          eq(voiceoverTakes.id, takeId),
+          expected === null
+            ? isNull(voiceoverTakes.pictureAnchor)
+            : eq(voiceoverTakes.pictureAnchor, expected),
+        ),
+      )
+      .run();
+    if (result.changes) continue;
+    // A deleted recording cannot be brought back by a picture Undo. A live recording that
+    // changed must keep its new placement, and the caller rolls back the whole picture edit.
+    const exists = tx
+      .select({ id: voiceoverTakes.id })
+      .from(voiceoverTakes)
+      .where(eq(voiceoverTakes.id, takeId))
+      .get();
+    if (direction === 'apply' || exists)
+      throw new Error('Narration placement changed. The picture edit could not be applied.');
+  }
+}
+
 const changedCaption = () =>
   new LibraryError(
     'invalid_options',

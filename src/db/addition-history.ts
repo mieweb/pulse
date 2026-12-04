@@ -4,7 +4,11 @@ import { File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { undoAdditionBatch, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
-import type { AddedStep, NarrationCaptionStep } from '@/core/types/editor-history';
+import type {
+  AddedStep,
+  LegacyCutAnchors,
+  NarrationCaptionStep,
+} from '@/core/types/editor-history';
 import { absolutize } from '@/utils/file-store';
 import type { db } from './client';
 import type { SplitReceipt } from './drafts';
@@ -71,6 +75,7 @@ export function checkpointInsertedClips(
   before: PersistedHistory | null,
   ids: string[],
   splits: readonly SplitReceipt[],
+  legacyAnchors?: LegacyCutAnchors,
 ): AdditionHistory {
   const batchKey = undoAdditionBatch(draftId, ids);
   const past = [...(before?.past ?? [])];
@@ -86,6 +91,7 @@ export function checkpointInsertedClips(
       ? { splits: [...(prior?.splits ?? []), ...splits] }
       : {}),
     ...(batchKey ? { batchKey } : {}),
+    ...(legacyAnchors ? { legacyAnchors } : {}),
   };
   if (at >= 0) past[at] = step;
   else past.push(step);

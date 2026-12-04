@@ -346,6 +346,10 @@ Imported summary checkpoints participate in the restored library’s next collec
 The first-pass request is tracked in [#331](https://github.com/mieweb/pulse/issues/331);
 native UI checks and screenshots are in the [Summary verification record](../screenshots/validation/summary/README.md).
 
+## AI timeline edits
+
+**Apply to this project** stores all the kept ranges in the active draft and records one persistent editor Undo step. A stale source or an edit too large to undo fails before committing. **Create edited copy** saves a separate draft with its own media and timeline. [AI edit workflow](ai-editing.md) · [Project cut writer](../src/db/project-cut.ts) · [Undo and Redo tests](../src/features/ai-edit/apply-project-cut.test.ts) · [Undo retention](#undo-retention)
+
 ## Voiceover takes
 
 iOS editor **+ → Voiceover** stores narration as independent draft-level audio takes with source

@@ -7,12 +7,20 @@ export type Snapshot = {
   captionY: number | null;
 };
 
+/** Legacy microphone takes use absolute time until a picture edit binds them to source beats. */
+export type LegacyCutAnchors = {
+  before: Record<string, string | null>;
+  after: string;
+};
+
 export type AddedStep = {
   kind: 'added';
   ids: string[];
   taken: TakenOutClips | null;
   /** Original clips changed by this addition, restored together with taking its clips out. */
   splits?: readonly SplitReceipt[];
+  /** Restore each affected take's exact prior anchor when the picture cut is undone. */
+  legacyAnchors?: LegacyCutAnchors;
   /** An image batch extends this same chronological step while its remaining media prepares. */
   batchKey?: string;
 };

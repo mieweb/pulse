@@ -24,7 +24,9 @@ export function historyOwners(conn: SQLiteDatabase): HistoryOwners {
     try {
       const history = parsePersistedHistory(row.history, row.id);
       if (!history) continue;
-      narration ||= [...history.past, ...history.future].some((s) => s.kind === 'narrationCaption');
+      narration ||= [...history.past, ...history.future].some(
+        (s) => s.kind === 'narrationCaption' || (s.kind === 'added' && s.legacyAnchors),
+      );
       for (const id of historyOwnedClipIds(history)) {
         const owner = owners.get(id);
         owners.set(id, owner !== undefined && owner !== row.id ? '' : row.id);
