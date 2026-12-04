@@ -47,10 +47,12 @@ jest.mock('@mieweb/pulse-editor', () => ({}), { virtual: true });
 const mockCreateRecorder = jest.fn<() => Promise<unknown>>();
 jest.mock('react-native-vision-camera', () => ({
   CommonResolutions: { FHD_16_9: {} },
-  useVideoOutput: () => ({
-    createRecorder: mockCreateRecorder,
-    setOutputSettings: async () => {},
-  }),
+  VisionCamera: {
+    createVideoOutput: () => ({
+      createRecorder: mockCreateRecorder,
+      setOutputSettings: async () => {},
+    }),
+  },
 }));
 const mockAddSegment = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockAddSegmentCover = jest.fn<() => Promise<void>>();
