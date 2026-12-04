@@ -85,6 +85,12 @@
     },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.12"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    },
+    "eslint-plugin-react-hooks": {
+      "zod": "^4.6.6"
     }
   },
   "expo": {
