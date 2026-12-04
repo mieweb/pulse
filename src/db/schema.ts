@@ -65,6 +65,10 @@ export const drafts = sqliteTable(
     // Draft-level audio channels. Capture monitoring never writes these saved mix choices.
     sourceAudioMuted: integer('source_audio_muted', { mode: 'boolean' }).notNull().default(false),
     voiceoverMuted: integer('voiceover_muted', { mode: 'boolean' }).notNull().default(false),
+    // The person turned this draft's captions off (the embed's per-video switch, O6): none are
+    // made or sent for it. On the row, so a duplicate, a `.pulse` copy and a file-mode project
+    // carry it (migration 0030 moved it here from the `captions.off:<id>` setting).
+    captionsOff: integer('captions_off', { mode: 'boolean' }).notNull().default(false),
     // The last measured native picture layout, used for narration placement without a preview.
     voiceoverLayout: text('voiceover_layout'),
     // Versioned editor undo/redo checkpoint, including dormant addition rows. Null on old drafts.

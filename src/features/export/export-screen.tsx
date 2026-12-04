@@ -207,7 +207,7 @@ export function ExportScreen({
   // never shows the switch, so its drafts keep their captions as before.
   const captionsSwitch = captionsModelPolicy.embedded();
   const { data: captionsOffRows } = useLiveQuery(captionsOffQuery(draftId), [draftId]);
-  const captionsOff = captionsOffRows[0]?.value === 'true';
+  const captionsOff = captionsOffRows[0]?.captionsOff === true;
   const toggleCaptions = () => {
     setDraftCaptionsOff(draftId, !captionsOff).catch((e) =>
       showToast({

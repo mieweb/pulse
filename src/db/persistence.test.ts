@@ -192,6 +192,7 @@ function seedFixture(conn: SQLiteDatabase) {
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
+        captionsOff: true,
         voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
         createdAt: 1790000000123.5, // unixepoch('subsec') * 1000 stores fractions

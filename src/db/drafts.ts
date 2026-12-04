@@ -1795,7 +1795,7 @@ export async function setDraftCaptionsOff(draftId: string, off: boolean): Promis
 
 /**
  * Copy a draft under a fresh id: its clips' files, and its rows with edits, clip names, captions
- * and clip transcripts carried over, their paths pointing at the copies. Not carried: the upload
+ * (or their being turned off) and clip transcripts carried over, their paths pointing at the copies. Not carried: the upload
  * pairing (a copy is a new, unsent draft), the place (a link's or a host's: a copy isn't for the
  * original's place) and the merged export (derived, merged again on export). The files are
  * copied first and the rows committed in one transaction; a failure removes the copy's files.
@@ -1886,6 +1886,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           sourceAudioMuted: source.draft.sourceAudioMuted,
           voiceoverLayout: source.draft.voiceoverLayout,
           voiceoverMuted: source.draft.voiceoverMuted,
+          captionsOff: source.draft.captionsOff,
           isSummary: source.draft.isSummary,
           lastClipNumber: source.draft.lastClipNumber,
           createdVia: source.draft.createdVia,

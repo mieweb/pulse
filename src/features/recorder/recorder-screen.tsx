@@ -414,7 +414,7 @@ export function RecorderScreen({
   // the person can for one video (Export's Captions switch, stored on the draft).
   const { data: captionsOffRows } = useLiveQuery(captionsOffQuery(draftId ?? ''), [draftId]);
   const takesGetCaptions = captionsModelPolicy.takeGetsCaptions(
-    captionsOffRows[0]?.value === 'true',
+    captionsOffRows[0]?.captionsOff === true,
   );
   useClipTranscription(segments, focused && !takeBusy && takesGetCaptions);
   useEffect(() => {

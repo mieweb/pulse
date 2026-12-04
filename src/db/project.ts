@@ -199,10 +199,18 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
 }
 
 // Launch permissions and pending screen-recording receipts belong to the originating phone.
+// `captionsOff` is written only when set: a draft with its captions on stays a row that a Pulse
+// from before migration 0030 imports, and one turned off is refused there as newer (`checkProject`)
+// rather than imported with its captions back on. A row without it imports with them on.
 function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
   if (table === schema.drafts)
-    return rows.map((r) => ({ ...r, nativeReturnUrl: null, uploadRef: null }));
+    return rows.map(({ captionsOff, ...r }) => ({
+      ...r,
+      ...(captionsOff ? { captionsOff } : {}),
+      nativeReturnUrl: null,
+      uploadRef: null,
+    }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
