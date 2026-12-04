@@ -1,7 +1,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # iOS Expo Build & Upload
 #
-# Composes mieweb/actions building blocks (pinned to v2.5.0):
+# Composes mieweb/actions building blocks (pinned to v2.5.0; sign-archive-upload-ios to the fix
+# for mieweb/actions#26, fastlane 2.242.0, so a successful upload on Xcode 27.2 stays green):
 #   prepare-expo-env → verify SDK 27 → stamp build number → expo prebuild
 #   → sign-archive-upload-ios (match) → upload to TestFlight
 #
@@ -95,7 +96,7 @@ jobs:
       # ── pod install + sign + archive + upload ─────────────────────────────
       - name: Build & upload iOS to TestFlight
         # Each embedded extension gets the App Store profile for its own bundle ID.
-        uses: mieweb/actions/sign-archive-upload-ios@df2ee7b96f5631bfedf22b0b6ecc43ab02fe6757 # v2.5.0
+        uses: mieweb/actions/sign-archive-upload-ios@1f9383d7609c86733686130d0b968f77f6fb7890 # fix for mieweb/actions#26
         with:
           signing_mode: match
           app_identifier: com.mieweb.pulse
