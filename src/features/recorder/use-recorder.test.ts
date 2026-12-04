@@ -30,9 +30,18 @@ function mockUseRef<T>(initial: T) {
   if (!(index in mockSlots)) mockSlots[index] = { current: initial };
   return mockSlots[index] as { current: T };
 }
+function mockUseMemo<T>(factory: () => T, deps: unknown[]) {
+  const index = mockSlot++;
+  const slot = mockSlots[index] as { deps: unknown[]; value: T } | undefined;
+  if (slot && slot.deps.every((dep, i) => Object.is(dep, deps[i]))) return slot.value;
+  const value = factory();
+  mockSlots[index] = { deps, value };
+  return value;
+}
 jest.mock('react', () => ({
   useState: mockUseState,
   useRef: mockUseRef,
+  useMemo: mockUseMemo,
   useEffect: (effect: () => void | (() => void)) => mockEffects.push(effect),
 }));
 jest.mock('react-native', () => ({
