@@ -77,7 +77,8 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
   /// Where a resumed PATCH's bytes are staged, under the namespace's caches root.
   static let stagingFolder = "upload-staging"
   /// The uploads whose task was redirected, one empty file each (named by the SHA-256 of the
-  /// upload URL), under the namespace's caches root.
+  /// upload URL), under the namespace's library root: iOS may purge caches while the upload's job
+  /// lives on, and a lost marker would let a resumed upload PATCH the redirect target again.
   static let redirectsFolder = "upload-redirects"
 
   /// A PATCH Pulse JS waits for: its message id, and the offset it asked to send from.
@@ -422,7 +423,7 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
 
   private func redirectMarker(_ ns: String, _ url: String) throws -> URL {
     let name = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
-    return try PulseKitRoots(namespace: ns).caches
+    return try PulseKitRoots(namespace: ns).documents
       .appendingPathComponent(Self.redirectsFolder, isDirectory: true)
       .appendingPathComponent(name)
   }
