@@ -133,6 +133,7 @@ export function Toast({
   onHold,
   onRelease,
   onExited,
+  clearance = 0,
 }: {
   /** Passed back with every callback, so the provider can ignore a toast that's been replaced. */
   id: number;
@@ -148,12 +149,18 @@ export function Toast({
   onRelease: (id: number) => void;
   /** The exit (slide, fade or swipe) has finished: the toast is off screen. */
   onExited: (id: number) => void;
+  /**
+   * The bottom of a screen's top band the toast mustn't cover (the recorder's timer and notices),
+   * from the window's top; 0 for none. The toast sits below whichever is lower, it or the safe area.
+   */
+  clearance?: number;
 }) {
   const theme = useTheme();
   const mode = useThemeMode();
   const insets = useSafeAreaInsets();
   const { kind, title, message, action } = content;
-  const hidden = -(insets.top + OFFSCREEN);
+  const top = Math.max(insets.top, clearance) + Spacing.two;
+  const hidden = -(top + OFFSCREEN);
 
   // Reduce Motion, read once at launch. Reanimated already makes the slide instant then, which
   // is all the glass can do: iOS stops drawing it under a partly transparent parent, so it can't
@@ -327,7 +334,7 @@ export function Toast({
   );
 
   return (
-    <Root pointerEvents="box-none" style={[styles.container, { top: insets.top + Spacing.two }]}>
+    <Root pointerEvents="box-none" style={[styles.container, { top }]}>
       <GestureDetector gesture={swipe}>
         <Animated.View style={[styles.slide, slide]}>
           <Pressable
