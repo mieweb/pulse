@@ -1098,6 +1098,39 @@ describe('the job loop', () => {
     expect(progress).toContain(VIDEO_BYTES);
     expectOneUpload(vault, 'd-attach', sent.clientKey);
   });
+
+  it.each([
+    ['followed a redirect', 'd-attach-followed', { status: 204, headers: {}, redirected: true }],
+    ['answered a redirect', 'd-attach-307', { status: 307, headers: { location: 'https://x/y' } }],
+  ])(
+    'fails a resumed upload whose background task %s, before any HEAD or PATCH',
+    async (_how, draftId, ended) => {
+      const vault = new Vault();
+      await queued(draftId);
+      const first = makeProcess(vault, { killAt: 13, mode: 'mid' }); // half the video stored
+      void first.runner.drain();
+      await untilDead(first);
+      const patchesBefore = vault.patches.length;
+
+      let second: ReturnType<typeof makeProcess>;
+      second = makeProcess(vault, {
+        attachRunning: async () => {
+          second.labels.push('attach');
+          return ended;
+        },
+      });
+      await second.runner.boot();
+      await second.runner.idle();
+
+      expect(second.labels).toContain('attach');
+      expect(second.labels.filter((l) => /^(HEAD|PATCH) /.test(l))).toEqual([]);
+      expect(vault.patches.length).toBe(patchesBefore);
+      expect(getUploadJob(draftId)).toMatchObject({
+        state: 'failed',
+        lastErrorCode: 'upload.refused',
+      });
+    },
+  );
 });
 
 describe("PulseKit's background uploader (native-chunk-upload.ts)", () => {
