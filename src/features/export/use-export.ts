@@ -14,6 +14,9 @@ import { resolveMergedExport } from './merged-export';
 
 export type ExportState =
   | { status: 'merging'; progress: number }
+  // The draft has loaded and none of its clips can be merged (none left, or every one zero-length
+  // or unreadable): nothing to retry, the way out is Close.
+  | { status: 'empty' }
   | { status: 'done'; outputPath: string; durationMs: number }
   | { status: 'error'; message: string };
 
@@ -46,9 +49,11 @@ export function exportFailureCopy(why: string, segments: Segment[]): string {
  * The merge is persisted per draft (`drafts/{id}/export.mp4`, see `merged-export.ts`): when the
  * stored export still matches the clips, the hook goes straight to `done` with no re-encode, and
  * a fresh merge is moved into place for the next visit (and for an upload resumed after a kill).
- * The merge starts on mount; `run` retries it after an error.
+ * The merge starts on mount; `run` retries it after an error. `loaded` says the draft's clips have
+ * been read: until then an empty `segments` is still loading (the loader shows); once loaded, it
+ * means there's nothing to merge (`empty`).
  */
-export function useExport(draftId: string, segments: Segment[]) {
+export function useExport(draftId: string, segments: Segment[], loaded: boolean) {
   const [state, setState] = useState<ExportState>({ status: 'merging', progress: 0 });
   const [attempt, setAttempt] = useState(0);
   const run = () => setAttempt((n) => n + 1);
@@ -116,5 +121,8 @@ export function useExport(draftId: string, segments: Segment[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftId, signature, attempt]);
 
-  return { state, run };
+  // Derived, not stored: clips that become mergeable again (or a late load) leave `empty` with
+  // no reset, and a draft emptied after a merge doesn't keep showing that merge.
+  const empty = loaded && segments.length === 0;
+  return { state: empty ? ({ status: 'empty' } as const) : state, run };
 }
