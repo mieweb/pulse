@@ -41,7 +41,7 @@ function transcript(model: string, time: number, createdAt: number): ClipTranscr
     createdAt,
   };
 }
-function snapshot(transcripts: ClipTranscript[]) {
+function snapshot(transcripts: ClipTranscript[], segments: Snapshot['segments'] = [beat]) {
   jest.mocked(readProjectCutSource).mockReturnValue({
     draft: {
       name: 'Screen',
@@ -49,12 +49,21 @@ function snapshot(transcripts: ClipTranscript[]) {
       sourceAudioMuted: false,
       voiceoverMuted: false,
     } as Snapshot['draft'],
-    segments: [beat],
+    segments,
     takes: [],
     transcripts,
     signature: 'original',
   });
 }
+const secondBeat = { ...beat, id: 'clip-2', order: 1, originalFilename: 'second.mp4' };
+function snapshotTwoBeats(words: string | null, captionEdit: string | null = null) {
+  const first = transcript('local', 100, 1);
+  snapshot(
+    [first, { ...first, segmentId: secondBeat.id, file: secondBeat.originalFilename, words }],
+    [beat, { ...secondBeat, captionEdit }],
+  );
+}
+
 const cue = { mode: 'cue', cue: 'marker', beforeMs: 100, afterMs: 100 } as const;
 beforeEach(() => {
   jest.resetAllMocks();
@@ -85,6 +94,48 @@ it('uses eligible saved words from the selected model and falls back to the newe
       }),
     );
   }
+});
+
+it.each([null, 'null', '{', '{}'])(
+  'requests regeneration before either save when another audible beat has unreadable captions (%p)',
+  async (words) => {
+    snapshotTwoBeats(words);
+    for (const destination of ['current', 'copy'] as const) {
+      await expect(
+        runProjectCut('src', () => {}, new AbortController().signal, cue, destination),
+      ).rejects.toThrow(/generate.*captions/i);
+    }
+    expect(applyProjectCut).not.toHaveBeenCalled();
+    expect(createProjectCut).not.toHaveBeenCalled();
+  },
+);
+
+it('accepts a genuine empty word list as silence next to an audible cue', async () => {
+  snapshotTwoBeats('[]');
+  await runProjectCut('src', () => {}, new AbortController().signal, cue, 'copy');
+  expect(createProjectCut).toHaveBeenCalledWith(
+    expect.objectContaining({ windows: [{ startMs: 1000, endMs: 1200 }] }),
+  );
+});
+
+it('uses a caption correction for an unreadable transcript only when it matches the playing file', async () => {
+  const words = [{ text: 'marker', t0: 200, t1: 220 }];
+  snapshotTwoBeats('{', JSON.stringify({ file: beat.originalFilename, words }));
+  await expect(
+    runProjectCut('src', () => {}, new AbortController().signal, cue, 'copy'),
+  ).rejects.toThrow(/generate.*captions/i);
+  expect(createProjectCut).not.toHaveBeenCalled();
+
+  snapshotTwoBeats('{', JSON.stringify({ file: secondBeat.originalFilename, words }));
+  await runProjectCut('src', () => {}, new AbortController().signal, cue, 'copy');
+  expect(createProjectCut).toHaveBeenCalledWith(
+    expect.objectContaining({
+      windows: [
+        { startMs: 1000, endMs: 1200 },
+        { startMs: 12000, endMs: 12200 },
+      ],
+    }),
+  );
 });
 
 it('applies the planned windows to the active draft without creating a copy', async () => {
