@@ -3,7 +3,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -69,7 +68,7 @@ export function DescriptionSheet({
       onShow={() => input.current?.focus()}
       onRequestClose={cancel}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={[styles.overlay, { paddingTop: insets.top }]}
         accessibilityViewIsModal
         onAccessibilityEscape={cancel}>

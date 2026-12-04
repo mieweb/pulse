@@ -7,7 +7,6 @@ import {
   AccessibilityInfo,
   Dimensions,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -1373,7 +1372,7 @@ export function EditorScreen({
       {/* Typing a caption lifts the strip and the text bar above the keyboard (the preview gives
           up the room). */}
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         enabled={descriptionForm === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         {!voiceoverMode && !typing && description !== undefined && (

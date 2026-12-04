@@ -18,7 +18,6 @@ import {
   ActivityIndicator,
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -481,7 +480,7 @@ export function ExportScreen({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       style={[
         styles.fill,
         { backgroundColor: theme.groupedBackground, paddingTop: insets.top + Spacing.two },
