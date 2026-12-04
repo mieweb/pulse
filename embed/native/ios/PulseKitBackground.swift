@@ -33,7 +33,7 @@ import UIKit
 ///
 ///     JS → PulseKit  {type:"pulse.upload", op:"hello"|"patch"|"attach"|"cancel"|"sweep", id, ...}
 ///     PulseKit → JS  {type:"pulse.upload.progress", id, sent}
-///                    {type:"pulse.upload.end", id, ok, status?, headers?, cancelled?, error?}
+///                    {type:"pulse.upload.end", id, ok, status?, headers?, redirected?, cancelled?, error?}
 extension PulseKit {
   /// Background sessions Pulse owns are named `com.mieweb.pulsekit.upload.<namespace>` (§4).
   static let backgroundSessionPrefix = PulseKitUploads.prefix
@@ -363,9 +363,15 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
     for (name, value) in http?.allHeaderFields ?? [:] {
       if let name = name as? String { headers[name] = "\(value)" }
     }
-    log("task \(task.taskIdentifier) ended: HTTP \(http?.statusCode ?? 0)")
+    // A background session follows redirects on its own (the redirect delegate method isn't called
+    // for its tasks), so say when the task ended somewhere other than its upload URL: Pulse JS then
+    // fails the upload instead of trusting the other server's answer.
+    let redirected = task.currentRequest?.url != task.originalRequest?.url
+    log("task \(task.taskIdentifier) ended: HTTP \(http?.statusCode ?? 0)\(redirected ? ", redirected" : "")")
     for waiter in list {
-      end(waiter.id, ["ok": true, "status": http?.statusCode ?? 0, "headers": headers])
+      end(
+        waiter.id,
+        ["ok": true, "status": http?.statusCode ?? 0, "headers": headers, "redirected": redirected])
     }
   }
 

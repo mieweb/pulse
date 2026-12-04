@@ -2,7 +2,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, FileMode, UploadType } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import type { UploadChunk } from './tus-client';
+import type { ChunkUploadResult, UploadChunk } from './tus-client';
 import { describeError, formatBytes, formatRate, formatSeconds, uploadLog } from './upload-log';
 import { cacheDir, customDocumentsPath } from '@/utils/storage-root';
 
@@ -217,7 +217,7 @@ class BackgroundUploads {
     headers: Record<string, string>;
     signal?: AbortSignal;
     onProgress?: (sent: number) => void;
-  }): Promise<{ status: number; headers: Record<string, string> }> {
+  }): Promise<ChunkUploadResult> {
     const reply = await this.cancellable('patch', params);
     return answerOf(reply);
   }
@@ -228,7 +228,7 @@ class BackgroundUploads {
     path: string;
     signal?: AbortSignal;
     onProgress?: (offset: number) => void;
-  }): Promise<{ status: number; headers: Record<string, string> } | null> {
+  }): Promise<ChunkUploadResult | null> {
     const reply = await this.cancellable('attach', params);
     return reply.attached === false ? null : answerOf(reply);
   }
@@ -251,15 +251,13 @@ class BackgroundUploads {
   }
 }
 
-function answerOf(reply: Record<string, unknown>): {
-  status: number;
-  headers: Record<string, string>;
-} {
+function answerOf(reply: Record<string, unknown>): ChunkUploadResult {
   const headers =
     typeof reply.headers === 'object' && reply.headers !== null
       ? (reply.headers as Record<string, string>)
       : {};
-  return { status: typeof reply.status === 'number' ? reply.status : 0, headers };
+  const status = typeof reply.status === 'number' ? reply.status : 0;
+  return reply.redirected === true ? { status, headers, redirected: true } : { status, headers };
 }
 
 let background: BackgroundUploads | null = null;
@@ -347,22 +345,22 @@ function prepareChunkSource(
  * internally, so even the "use a Blob from slice()" approach doesn't avoid
  * this on React Native).
  *
- * KNOWN LIMITATION: unlike the `fetch`-based POST/HEAD/DELETE in
- * `tus-client.ts`, this PATCH has no `redirect: 'manual'` equivalent —
- * `expo-file-system`'s `UploadOptions` doesn't expose one, and neither
- * `FileSystemUploadTask.swift` nor its Android counterpart intercepts
- * redirects, so a 3xx here falls through to the platform default
- * (`URLSession`/`OkHttp` both follow automatically; Android's OkHttp also
- * resends `Authorization` unchanged to the redirect target). Closing this
- * would require patching `expo-file-system`'s native upload task, not just
- * this module. Accepted as a residual risk: it requires a compromised or
- * MITM'd paired server to trigger, matching the fetch layer before this fix.
+ * Redirects: the PATCH carries the upload's token and bytes, so `tus-client.ts` fails it, without
+ * retrying, when it was redirected. On Android the task doesn't follow redirects (this app's
+ * `patches/expo-file-system` sets OkHttp's `followRedirects(false)`), so a 3xx comes back as the
+ * status and nothing leaves for the other URL. On iOS the task runs in a background `URLSession`,
+ * which follows redirects on its own and never asks its delegate (Apple's
+ * `urlSession(_:task:willPerformHTTPRedirection:newRequest:completionHandler:)`: "Tasks in
+ * background sessions automatically follow redirects"). The patched task reports `redirected`
+ * instead, so the upload fails once rather than trusting the other server's answer; that one
+ * request has already gone to the redirect target. Only a server that can answer this PATCH can
+ * redirect it: the paired server over https, or anyone on the path of an http one (#65).
  *
  * In the embed, once `setBackgroundUploads` is wired and PulseKit answers, the PATCH runs in
  * PulseKit instead (on iOS its background session, which stages a resumed slice itself; on Android
  * its upload service, which streams the slice from the file), so it finishes with no JS running.
- * The redirect limitation above applies on iOS too; Android's PulseKit PATCH doesn't follow
- * redirects (a 3xx comes back as the PATCH's status).
+ * The redirect rules above are the same there: PulseKit's Android PATCH doesn't follow redirects,
+ * and its iOS session reports `redirected`.
  *
  * Logs one line per PATCH: its range, result, time and speed.
  */
@@ -429,7 +427,10 @@ export const uploadChunkNative: UploadChunk = async ({
       onProgress: ({ bytesSent }) => track(bytesSent),
     });
     done(result.status);
-    return { status: result.status, headers: result.headers };
+    const answer = { status: result.status, headers: result.headers };
+    // `redirected` is this app's patch to the iOS task (see above); Android never follows one.
+    const { redirected } = result as { redirected?: unknown };
+    return redirected === true ? { ...answer, redirected: true } : answer;
   } catch (err) {
     throw failed(err);
   } finally {
