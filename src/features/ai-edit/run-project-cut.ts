@@ -38,7 +38,7 @@ export async function runProjectCut(
   options: ProjectCutOptions,
   destination: ProjectCutDestination,
 ) {
-  if (!isAiEditingEnabled()) throw new Error('AI editing is available in developer builds.');
+  if (!isAiEditingEnabled()) throw new Error('AI edit is unavailable in this build.');
   if (active) throw new Error('A project cut is already running.');
   active = true;
   try {
