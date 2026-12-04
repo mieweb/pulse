@@ -190,6 +190,9 @@ export function Toast({
   // A toast under a finger stays where the finger has it when the clearance moves: `y` and the
   // drag's shift take the difference, and the pan settles it at its new place on release.
   useEffect(() => {
+    // A toast on its way out (swiped or timed out) keeps its drop, so it leaves the screen whole
+    // toward the target it set out for; the next toast takes the new clearance.
+    if (leaving) return;
     const next = top - base;
     scheduleOnUI(() => {
       'worklet';
@@ -201,7 +204,7 @@ export function Toast({
       }
       drop.set(next);
     });
-  }, [top, base, drop, dragging, y, dragShift]);
+  }, [top, base, leaving, drop, dragging, y, dragShift]);
 
   // The first toast slides in whole; a replacement swaps in at once.
 
