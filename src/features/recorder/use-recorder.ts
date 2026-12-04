@@ -72,6 +72,11 @@ export type { CameraFacing, StabilizationMode } from '@/core/types/recorder-pref
  * earlier stop requests are deferred to this boundary. */
 const MIN_RECORD_MS = 350;
 
+/** How long a stopped take may wait for the native recorder to report back. Past this the
+ * capture is treated as stalled: whatever reached the file is kept, and the recorder resets
+ * instead of waiting forever with every later take queued behind it. */
+const STOP_STALL_MS = 5000;
+
 /**
  * `newDraft`: what a draft this recorder creates starts with — a link's `name` as its name (if
  * it has one) and the link's place as its context; embedded, the host place and `createdVia`.
@@ -83,7 +88,10 @@ export function useRecorder(
   initialDraftId?: string,
   newDraft?: RecorderNewDraft,
   screenCapture?: ScreenCapturePort,
-  { insertAnchor: initialAnchor = END }: { insertAnchor?: ClipAnchor } = {},
+  {
+    insertAnchor: initialAnchor = END,
+    reserveForCapture = false,
+  }: { insertAnchor?: ClipAnchor; reserveForCapture?: boolean } = {},
 ) {
   const cameraRef = useRef<CameraRef>(null);
   const [draftId, setDraftId] = useState<string | null>(initialDraftId ?? null);
@@ -235,6 +243,9 @@ export function useRecorder(
   // async createRecorder/startRecording handshake.
   const recorderRef = useRef<Recorder | null>(null);
   const stopRequestedRef = useRef(false);
+  // Ends the in-flight take from outside its callbacks when a stop gets no answer.
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleStalledRef = useRef<(() => void) | null>(null);
   // Set only when a hold STARTED the recording — releasing a hold begun on top of a
   // tap-started recording must not stop it (that hold is just drag-zooming).
   const holdInitiatedRef = useRef(false);
@@ -411,6 +422,33 @@ export function useRecorder(
     ),
   );
 
+  // A new blank project can receive its first beat from outside the app. Use this session's
+  // existing draft creator so its recorder and a concurrently starting take share one project.
+  useEffect(() => {
+    if (!reserveForCapture || draftIdRef.current) return;
+    void ensureDraft().then(
+      () => {
+        // A close may have run before the newly reserved ID was known.
+        if (unmountedRef.current && !importAbortRef.current && !imagesRunningRef.current) {
+          dropEmptyDraft();
+        }
+      },
+      (error: unknown) => {
+        if (!unmountedRef.current) {
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t prepare this project',
+            message: userMessage(
+              error,
+              'Try recording a beat in Pulse.',
+              'prepare capture project',
+            ),
+          });
+        }
+      },
+    );
+  }, [ensureDraft, reserveForCapture, showToast]);
+
   // A clip an import just wrote, reflected synchronously in the unmount-cleanup refs (see the
   // effect above) so a racing close/unmount can't see an "empty" draft and delete it.
   function noteSegmentAdded() {
@@ -450,34 +488,50 @@ export function useRecorder(
       // The temp file the recorder writes to, captured up front for the salvage path below.
       const recordingPath = recorder.filePath;
       const filePath = await new Promise<string>((resolve, reject) => {
+        // An audio-session interruption mid-write (alarm / timer / a call seizing the mic)
+        // ends the recording with an error — but AVFoundation finalizes the movie on disk
+        // first, so the file is usually complete up to the cut. VisionCamera surfaces every
+        // such stop as an error; probe the file and treat a playable clip as a successful
+        // stop instead of dropping it. A dead file, or one whose video track is missing or
+        // empty (the container can have a duration from its audio alone), still rejects.
+        const salvage = (err: unknown) => {
+          const recordingUri = recordingPath.startsWith('file://')
+            ? recordingPath
+            : `file://${recordingPath}`;
+          void probe(recordingUri).then(
+            (info) => ((info.video?.durationMs ?? 0) > 0 ? resolve(recordingPath) : reject(err)),
+            () => reject(err),
+          );
+        };
+        // A stop the native recorder never answers (it never started, or never finished).
+        // Not cancelled: a cancelled recorder deletes its file if the finish arrives late.
+        // Given up on: a native start that lands later must stop at once, whatever this
+        // recorder's shared stop state says by then (`finally` resets it for the next take).
+        let abandoned = false;
+        settleStalledRef.current = () => {
+          abandoned = true;
+          void recorder.stopRecording().catch(() => {});
+          salvage(new Error('The camera stopped responding. Try recording again.'));
+        };
         recorder
           .startRecording(
             (path) => resolve(path),
-            (err) => {
-              // An audio-session interruption mid-write (alarm / timer / a call seizing the mic)
-              // ends the recording with an error — but AVFoundation finalizes the movie on disk
-              // first, so the file is usually complete up to the cut. VisionCamera surfaces every
-              // such stop as an error; probe the file and treat a playable clip as a successful
-              // stop instead of dropping it. A dead file, or one whose video track is missing or
-              // empty (the container can have a duration from its audio alone), still rejects.
-              const recordingUri = recordingPath.startsWith('file://')
-                ? recordingPath
-                : `file://${recordingPath}`;
-              void probe(recordingUri).then(
-                (info) =>
-                  (info.video?.durationMs ?? 0) > 0 ? resolve(recordingPath) : reject(err),
-                () => reject(err),
-              );
-            },
+            (err) => salvage(err),
           )
           .then(() => {
             // Capture has actually started — honor a stop requested while we were preparing
             // (the gesture's direct stopRecording would have no-op'd against a not-yet-started
             // recorder). onRecordingFinished then resolves the path above.
-            if (stopRequestedRef.current) void recorder.stopRecording().catch(() => {});
+            if (stopRequestedRef.current || abandoned) {
+              void recorder.stopRecording().catch(() => {});
+            }
           })
           .catch(reject);
       });
+      // The recorder answered (or was given up on): the stall check is done.
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+      settleStalledRef.current = null;
       // VisionCamera returns a bare filesystem path; file-store's File API wants a file:// URL.
       const uri = filePath.startsWith('file://') ? filePath : `file://${filePath}`;
 
@@ -514,6 +568,9 @@ export function useRecorder(
         message: userMessage(e, 'Try recording again.', 'save recording'),
       });
     } finally {
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+      settleStalledRef.current = null;
       recorderRef.current = null;
       stopRequestedRef.current = false;
       isRecordingRef.current = false;
@@ -681,6 +738,13 @@ export function useRecorder(
     stopRequestedRef.current = true;
     setRecordStoppedAt((at) => at ?? Date.now());
     const elapsed = Date.now() - recordCallAtRef.current;
+    stallTimerRef.current ??= setTimeout(
+      () => {
+        stallTimerRef.current = null;
+        settleStalledRef.current?.();
+      },
+      Math.max(0, MIN_RECORD_MS - elapsed) + STOP_STALL_MS,
+    );
     if (elapsed < MIN_RECORD_MS) {
       stopTimerRef.current = setTimeout(() => {
         stopTimerRef.current = null;

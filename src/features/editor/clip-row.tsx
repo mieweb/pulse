@@ -13,6 +13,7 @@ import Sortable, { type SortableGridDragEndParams } from 'react-native-sortables
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { Icon } from '@/components/icon';
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Accent } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDuration } from '@/utils/format';
@@ -73,7 +74,11 @@ const Thumb = memo(function Thumb({ clip, index, cover, selected, onTap }: Thumb
       <Sortable.Touchable
         onTap={onTap}
         style={styles.inner}
-        accessibilityLabel="Clip (hold to move)">
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={clipA11yLabel(clip.label || String(index + 1), clip.lengthMs)}
+        accessibilityHint="Edits this clip. Hold to move it."
+        accessibilityState={{ selected }}>
         {cover ? (
           <Image source={cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} />
         ) : (

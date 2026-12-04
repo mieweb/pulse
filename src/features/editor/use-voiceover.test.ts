@@ -129,6 +129,7 @@ function controller(position: number) {
     inflight: false,
     pending: null,
     afterBuild: null,
+    seeking: () => false,
     pause: jest.fn(),
     endTrim: jest.fn<(ms: number) => void>((ms) => {
       ctl.lastMs = ms;

@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
 import type { TranscriptCutRequest } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
+import type { ScreenCapturePort } from '@/features/recorder/contract';
+import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { createQuietPauseAnalyzer } from '@/features/transcription/audio-pause-analysis';
 import type { CaptionWord } from '@/features/transcription/caption-edits';
 import {
@@ -58,6 +59,7 @@ export function TranscriptEditorSheet({
   onApply,
   onPreview,
   onStopPreview,
+  screenCapture,
   onClose,
 }: {
   sources: readonly TranscriptSource[];
@@ -65,10 +67,12 @@ export function TranscriptEditorSheet({
   onApply: (requests: TranscriptCutRequest[]) => Promise<void>;
   onPreview: (clipId: string, startMs: number, endMs: number) => void;
   onStopPreview: () => void;
+  /** The Pulse app's screen recording: a live take's Stop shows at the sheet's foot. */
+  screenCapture?: ScreenCapturePort;
   onClose: () => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { insets, stopBar } = useSheetStopBar(screenCapture);
   const [frozen] = useState(() =>
     sources.map((source) => ({
       ...source,
@@ -715,6 +719,8 @@ export function TranscriptEditorSheet({
               </View>
             )}
             <View style={styles.row}>
+              {/* Balances Listen on the other side, so the label is centred. */}
+              <View style={styles.spacer} />
               <CommandButton
                 icon="chevron.left"
                 label="Previous transcript item"
@@ -781,6 +787,7 @@ export function TranscriptEditorSheet({
               />
             </View>
           </View>
+          {stopBar}
         </View>
       </GestureHandlerRootView>
     </Modal>
@@ -830,7 +837,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   footer: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingTop: 8,
     gap: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -847,6 +854,8 @@ const styles = StyleSheet.create({
   },
   summary: { textAlign: 'center' },
   cursor: { flex: 1, minHeight: 44, justifyContent: 'center' },
+  // A command button's width (editor-controls).
+  spacer: { width: 44 },
   candidate: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 8 },
   candidateChoice: {
     flex: 1,

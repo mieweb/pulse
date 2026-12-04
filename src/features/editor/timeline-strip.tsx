@@ -64,6 +64,10 @@ const LANE_HEIGHT = 22;
 const LANE_TOP = TILE_HEIGHT + LANE_GAP;
 const VOICEOVER_TOP = LANE_TOP + LANE_HEIGHT + 4;
 const VOICEOVER_HEIGHT = 24;
+/** The take's name grows with the text size only this far: the 24 pt bar doesn't grow, so a larger
+ * name was cut at its foot (#375). Its full name is its accessibility label (as the recorder's thumb
+ * labels stay their size). */
+const VOICEOVER_LABEL_SCALE = 1.3;
 export const STRIP_HEIGHT = RULER_HEIGHT + LANE_TOP + LANE_HEIGHT + STRIP_PAD;
 /** How far a pinch moves the scale before the strip re-renders for it (asks for the frames and
  * the scroll width of the new scale): a factor of √2, so the frame step (a power of two) is never
@@ -933,7 +937,10 @@ function VoiceoverBlock({
       onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}
       testID={`voiceover.take.${bar.take.id}${bar.index ? `.part.${bar.index + 1}` : ''}`}
       style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
-      <Text numberOfLines={1} style={styles.voiceoverLabel}>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
+        style={styles.voiceoverLabel}>
         {name}
         {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
       </Text>

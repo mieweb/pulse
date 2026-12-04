@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,21 +14,26 @@ import {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { ThemedView } from '@/components/themed-view';
-import { END } from '@/core/clip-anchor';
+import { END, type ClipAnchor } from '@/core/clip-anchor';
+import { orderShown } from '@/features/recorder/insert-point';
+import { insertionPicker, type InsertionSelection } from '@/features/recorder/insertion-picker';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
 import { getSetting, setSetting } from '@/db/settings';
+import type { Segment } from '@/db/schema';
 import { GlassPill } from '@/components/glass-pill';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { CameraControls } from '@/features/recorder/camera-controls';
+import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { CloseAction, CloseButton } from '@/features/recorder/close-button';
+import { commandRowLayout, EXPORT_SLOT } from '@/features/recorder/command-row-fit';
 import { ContextBanner, RecorderNotice } from '@/features/recorder/context-banner';
 import { HistoryButtons } from '@/features/recorder/history-buttons';
 import { RecorderCommandButton } from '@/features/recorder/recorder-command-button';
@@ -51,6 +56,11 @@ import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
 import { useRecorderGestures } from '@/features/recorder/use-recorder-gestures';
 import { useRecorderPermissions } from '@/features/recorder/use-recorder-permissions';
+import {
+  RECORD_HOLD_MS,
+  RecordingHold,
+  type ShutterSource,
+} from '@/features/recorder/recording-hold';
 import { RecordingTimer } from '@/features/recorder/recording-timer';
 import type { RecorderScreenProps } from '@/features/recorder/contract';
 import { setClipQueuePaused } from '@/features/transcription/clip-queue';
@@ -123,7 +133,7 @@ function pickCamera(devices: CameraDevice[], position: 'front' | 'back'): Camera
 
 // Upper zoom cap (factor). Devices expose 100x+ of mostly-unusable digital zoom; cap so the
 // drag/pinch range stays useful. Tunable on-device.
-const MAX_ZOOM_FACTOR = 16;
+const MAX_ZOOM_FACTOR = recorderStyle.maxZoomFactor;
 // A second -11800 landing this soon after a recovery bounce means the rebuilt session hit the
 // same wall (an undetected call still owns the mic) — stop bouncing and drop the mic instead.
 const SESSION_ERROR_ESCALATION_MS = 3000;
@@ -144,12 +154,22 @@ export function RecorderScreen({
   onExport,
   onClose,
   screenCapture,
+  HardwareShutter,
+  onProjectFocus,
+  reserveForCapture,
   insertAnchor: initialInsertAnchor,
   placeLabels,
 }: RecorderScreenProps) {
   const insets = useSafeAreaInsets();
   // Re-measures the timer text when the system text size changes (see `useTextSizeKey`).
   const textSizeKey = useTextSizeKey();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  // The bottom row's width, from its own layout (it spans the screen, so the window's width until
+  // then). It doesn't depend on which layout the row takes, so switching can't loop.
+  const [commandRowWidth, setCommandRowWidth] = useState<number | null>(null);
+  const commandLayout = commandRowLayout(commandRowWidth ?? windowWidth, fontScale);
+  const commandZones = commandLayout === 'zones';
+  const narrowCommands = commandLayout === 'narrow';
   // What a draft made here starts with (a place's name and context), read once like the draft id.
   const [newDraft] = useState(() => newDraftProp);
   // The host place this recording is for (embedded only): the banner, the low-disk preflight and
@@ -202,6 +222,7 @@ export function RecorderScreen({
     deleteSegment,
   } = useRecorder(initialDraftId, newDraft, screenCapture, {
     insertAnchor: initialInsertAnchor,
+    reserveForCapture,
   });
   // Clips copied from another draft go in at the insert cursor, into this draft (made if needed).
   const anotherPulse = useFromAnotherPulse({
@@ -209,6 +230,7 @@ export function RecorderScreen({
     target: ensureDraft,
     anchor: getInsertAnchor,
     placeLabels,
+    screenCapture,
   });
 
   // A refused microphone (embedded, PLAN-final §5.3): the recorder records without sound instead
@@ -297,6 +319,11 @@ export function RecorderScreen({
   // While the editor or Export is presented over this one, the recorder is unfocused — drop the
   // camera session so it isn't capturing (and burning power) behind the modal. Restored on return.
   const [focused, setFocused] = useState(true);
+  useScreenFocusEffect(
+    useCallback(() => {
+      if (draftId) onProjectFocus?.(draftId);
+    }, [draftId, onProjectFocus]),
+  );
   const history = useRecorderHistory(draftId, focused);
   // One screen opened per tap: the shell adds a screen each time, and two taps before it's shown
   // would stack two editors over the same draft. Open again once back on this screen. Edits an
@@ -361,6 +388,26 @@ export function RecorderScreen({
     } else if (!bar.stale) setBar({ ...bar, stale: true });
   }
 
+  const [dropped, setDropped] = useState<{ base: Segment[]; ids: string[] } | null>(null);
+  const segmentIds = useMemo(() => bar.segments.map((s) => s.id), [bar.segments]);
+  const shownIds = orderShown(bar.segments, segmentIds, dropped);
+  const [wheelMove, setWheelMove] = useState<{
+    anchor: ClipAnchor;
+    event: InsertionSelection;
+  } | null>(null);
+  const picker = useMemo(
+    () =>
+      HardwareShutter
+        ? insertionPicker(shownIds, bar.segments, insertAnchor, initialInsertAnchor)
+        : null,
+    [HardwareShutter, shownIds, bar.segments, insertAnchor, initialInsertAnchor],
+  );
+
+  const wheelEvent =
+    wheelMove?.anchor === insertAnchor && wheelMove.event.revision === picker?.config.revision
+      ? wheelMove.event
+      : undefined;
+
   // Captions: each clip is transcribed in the background between takes (never while recording:
   // the model would compete with the capture, so the queue pauses and resumes after the take).
   // In the embed the host can turn that off (`configure({captions: {autoGenerate: false}})`), and
@@ -416,6 +463,7 @@ export function RecorderScreen({
   // would open nothing (see camera-holder.ts). Same commit as the focus, like the handoff.
   const [cameraHolder] = useState(() => ({}));
   const [cameraKey, setCameraKey] = useState(0);
+  const [cameraViewTag, setCameraViewTag] = useState<number>();
   useEffect(() => takeCamera(cameraHolder), [cameraHolder, cameraKey]);
   useEffect(() => () => releaseCamera(cameraHolder), [cameraHolder]);
   const [wasFocused, setWasFocused] = useState(focused);
@@ -584,6 +632,15 @@ export function RecorderScreen({
   // writes back what it actually did (a start it refused, a hold dropped below), and the button
   // follows the take's own state too (see RecordButton).
   const recordingShown = useSharedValue(false);
+  const shutterStarting = useRef(0);
+  const acquireForShutter = useCallback(async () => {
+    shutterStarting.current++;
+    try {
+      await acquireFocus();
+    } finally {
+      shutterStarting.current--;
+    }
+  }, [acquireFocus]);
 
   const onToggle = useCallback(async () => {
     const starting = !recordingShownNow();
@@ -594,7 +651,7 @@ export function RecorderScreen({
     // Only a tap that starts (or queues) a take waits: one that stops a take or takes back a
     // queued one must act at once, or the queued take could start during the wait and this tap
     // then stop it, leaving a short clip.
-    if (starting && !micOff && !callActive) await acquireFocus();
+    if (starting && !micOff && !callActive) await acquireForShutter();
     toggleRecording();
     recordingShown.set(recordingShownNow());
   }, [
@@ -603,40 +660,43 @@ export function RecorderScreen({
     recordingShown,
     micOff,
     callActive,
-    acquireFocus,
+    acquireForShutter,
     diskAllowsTake,
   ]);
 
-  // Hold-to-record needs more than onToggle: acquire() is awaited, and the gesture's
-  // release reaches JS straight away via scheduleOnRN — a quick press-release could run onHoldEnd
-  // BEFORE the delayed startHoldRecording() (holdInitiatedRef still false, so nothing to
-  // stop), and the start would then fire AFTER the gesture ended, leaving an unheld
-  // in-progress recording. Every hold edge bumps a sequence number; the delayed start is
-  // dropped when its hold is no longer the live one.
-  const holdSeqRef = useRef(0);
-  const onHoldStart = useCallback(async () => {
-    const seq = ++holdSeqRef.current;
-    if (!recordingShownNow() && !diskAllowsTake()) {
+  // The first shutter held owns the take, including while waiting for audio focus.
+  const [hold] = useState(() => new RecordingHold());
+  const onHoldStart = useCallback(
+    async (source: ShutterSource = 'touch') => {
+      if (!recordingShownNow() && !diskAllowsTake()) {
+        recordingShown.set(recordingShownNow());
+        return;
+      }
+      await hold.begin(
+        source,
+        !micOff && !callActive ? acquireForShutter : null,
+        startHoldRecording,
+      );
       recordingShown.set(recordingShownNow());
-      return;
-    }
-    if (!micOff && !callActive) await acquireFocus();
-    if (seq === holdSeqRef.current) startHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [
-    micOff,
-    callActive,
-    acquireFocus,
-    startHoldRecording,
-    recordingShownNow,
-    recordingShown,
-    diskAllowsTake,
-  ]);
-  const onHoldEnd = useCallback(() => {
-    holdSeqRef.current++;
-    endHoldRecording();
-    recordingShown.set(recordingShownNow());
-  }, [endHoldRecording, recordingShownNow, recordingShown]);
+    },
+    [
+      hold,
+      micOff,
+      callActive,
+      acquireForShutter,
+      startHoldRecording,
+      recordingShownNow,
+      recordingShown,
+      diskAllowsTake,
+    ],
+  );
+  const onHoldEnd = useCallback(
+    (source: ShutterSource = 'touch') => {
+      hold.end(source, endHoldRecording);
+      recordingShown.set(recordingShownNow());
+    },
+    [hold, endHoldRecording, recordingShownNow, recordingShown],
+  );
 
   // The record button's gestures, and a screen reader's activation of it: not while "Record
   // without sound?" waits for an answer.
@@ -769,11 +829,12 @@ export function RecorderScreen({
     isImporting ||
     dragging;
   const canOpenEdit = draftId !== null && (segments.length > 0 || history.keepEmptyOpen);
-  const applyHistory = (apply: () => void) => {
-    // The gesture can start a take or queue one before the next render disables these buttons.
-    if (!historyDisabled && !opening.current && !recordingShownNow() && !recordingShown.get())
-      apply();
-  };
+  const canChangePositionNow = () =>
+    !historyDisabled &&
+    !opening.current &&
+    shutterStarting.current === 0 &&
+    !recordingShownNow() &&
+    !recordingShown.get();
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -781,6 +842,15 @@ export function RecorderScreen({
         <Camera
           key={cameraKey}
           ref={cameraRef}
+          onLayout={
+            HardwareShutter
+              ? ({ nativeEvent }) => {
+                  // Fabric adds the emitting view's tag to every event, including layout.
+                  if ('target' in nativeEvent && typeof nativeEvent.target === 'number')
+                    setCameraViewTag(nativeEvent.target);
+                }
+              : undefined
+          }
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={cameraActive}
@@ -829,6 +899,36 @@ export function RecorderScreen({
             if (!micOff && !callActive) void acquireFocus();
           }}
           onError={onCameraError}
+        />
+      )}
+
+      {HardwareShutter && device && cameraActive && appActive && recordEnabled && (
+        <HardwareShutter
+          holdDurationMs={RECORD_HOLD_MS}
+          cameraViewTag={cameraViewTag}
+          // Stays attached through takes: adding or removing the control reconfigures the
+          // capture session, and doing that as a take starts can stall the recording for good.
+          insertionPicker={
+            cameraViewTag && picker
+              ? { ...picker.config, selectionId: wheelEvent?.selectionId }
+              : undefined
+          }
+          onInsertionSelected={({ nativeEvent }) => {
+            if (!cameraViewTag) return;
+            if (!canChangePositionNow()) {
+              // Busy: keep the position, and step the Camera Control back to it.
+              setWheelMove({ anchor: getInsertAnchor(), event: nativeEvent });
+              return;
+            }
+            const next = picker?.selection(nativeEvent, getInsertAnchor());
+            if (next) {
+              setInsertAnchor(next);
+              setWheelMove({ anchor: next, event: nativeEvent });
+            }
+          }}
+          onShutter={onToggle}
+          onHoldStart={() => void onHoldStart('hardware')}
+          onHoldEnd={() => onHoldEnd('hardware')}
         />
       )}
 
@@ -932,8 +1032,8 @@ export function RecorderScreen({
                   canUndo={history.canUndo}
                   canRedo={history.canRedo}
                   disabled={historyDisabled}
-                  onUndo={() => applyHistory(history.undo)}
-                  onRedo={() => applyHistory(history.redo)}
+                  onUndo={() => canChangePositionNow() && history.undo()}
+                  onRedo={() => canChangePositionNow() && history.redo()}
                 />
               </Animated.View>
             </View>
@@ -979,6 +1079,10 @@ export function RecorderScreen({
           <SegmentBar
             key={bar.key}
             segments={bar.segments}
+            ids={segmentIds}
+            shownIds={shownIds}
+            onDropOrderChange={setDropped}
+            revealCursorRequest={wheelEvent?.selectionId}
             // Redo may be committed a render before the restored clip reaches the live query.
             keepEmptySpace={history.keepEmptyOpen || history.canUndo}
             firstClipOverlay={
@@ -990,7 +1094,10 @@ export function RecorderScreen({
             onReorder={history.reorder}
             insertAnchor={insertAnchor}
             onInsertAnchorChange={(anchor, expected) => {
-              if (!expected || getInsertAnchor() === expected) setInsertAnchor(anchor);
+              if (!expected || getInsertAnchor() === expected) {
+                setWheelMove(null);
+                setInsertAnchor(anchor);
+              }
             }}
             // Held still while a take records: it's where the take goes.
             cursorEnabled={!isRecording && !history.replaying}
@@ -1036,50 +1143,66 @@ export function RecorderScreen({
               onStop={() => void screenCapture?.stop()}
             />
           )}
-          <View style={styles.commands}>
-            <CloseButton
-              onClose={handleClose}
-              overVideo
-              label="Close recorder"
-              testID="recorder.close"
-            />
+          {/* Three zones: the side zones share the space equally, so Tools sits under Record whichever
+              commands are shown. When the sides can't hold their commands (narrow screen, large
+              text), one centred group instead, with narrower buttons where it would otherwise wrap;
+              it still wraps past that, so no target leaves the screen (`commandRowLayout`). */}
+          <View
+            style={[styles.commands, !commandZones && styles.commandsGrouped]}
+            onLayout={(e) => {
+              const width = Math.floor(e.nativeEvent.layout.width);
+              setCommandRowWidth((previous) => (previous === width ? previous : width));
+            }}>
             <View
-              // Reserve the Edit target so the other commands stay put before the first take.
-              style={!canOpenEdit && styles.hiddenCommand}
-              pointerEvents={canOpenEdit ? 'auto' : 'none'}
-              accessibilityElementsHidden={!canOpenEdit}
-              importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
-              <RecorderCommandButton
-                title="Edit"
-                label="Edit clips"
-                icon="scissors"
-                onPress={() => {
-                  if (!canOpenEdit) return;
-                  editTip.retire();
-                  open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
-                }}
-                disabled={!canOpenEdit || isRecording || dragging || history.replaying}
-                testID="recorder.edit"
+              style={
+                commandZones ? [styles.commandZone, styles.commandZoneStart] : styles.commandGroup
+              }>
+              <CloseButton
+                onClose={handleClose}
+                overVideo
+                label="Close recorder"
+                testID="recorder.close"
               />
-              {canOpenEdit && editTip.mounted && (
-                <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                  <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
-                </View>
-              )}
+              <View
+                // Reserve the Edit target so the other commands stay put before the first take.
+                style={!canOpenEdit && styles.hiddenCommand}
+                pointerEvents={canOpenEdit ? 'auto' : 'none'}
+                accessibilityElementsHidden={!canOpenEdit}
+                importantForAccessibility={canOpenEdit ? 'auto' : 'no-hide-descendants'}>
+                <RecorderCommandButton
+                  title="Edit"
+                  label="Edit clips"
+                  icon="scissors"
+                  narrow={narrowCommands}
+                  onPress={() => {
+                    if (!canOpenEdit) return;
+                    editTip.retire();
+                    open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
+                  }}
+                  disabled={!canOpenEdit || isRecording || dragging || history.replaying}
+                  testID="recorder.edit"
+                />
+                {canOpenEdit && editTip.mounted && (
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
+                  </View>
+                )}
+              </View>
             </View>
             <RecorderCommandButton
               title="Tools"
               label="Camera tools"
               icon="slider.horizontal.3"
+              narrow={narrowCommands}
               onPress={() => setShowCameraTools((shown) => !shown)}
               disabled={dragging}
               expanded={showCameraTools}
               testID="recorder.tools"
             />
-            {/* Reserve the slot before the first clip, keeping the other commands still. */}
-            <View style={styles.exportSlot}>
+            <View style={commandZones ? styles.commandZone : styles.exportSlot}>
               {draftId && segments.length > 0 && (
                 <ExportButton
+                  narrow={narrowCommands}
                   onPress={() => open(() => onExport(draftId))}
                   disabled={isRecording || dragging || history.replaying}
                   testID="recorder.export"
@@ -1142,12 +1265,16 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: Spacing.two,
     gap: Spacing.one,
-    flexWrap: 'wrap',
   },
-  exportSlot: { minWidth: 80, minHeight: 44, alignItems: 'flex-end' },
+  // Each side packs against Tools with the row's gap, so the gaps match on both sides.
+  commandZone: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  commandZoneStart: { justifyContent: 'flex-end' },
+  // The fallback: the commands as one centred group that wraps, Export's slot reserved.
+  commandsGrouped: { justifyContent: 'center', flexWrap: 'wrap' },
+  commandGroup: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  exportSlot: { minWidth: EXPORT_SLOT, minHeight: 44, alignItems: 'flex-start' },
   hiddenCommand: { transform: [{ scale: 0 }] },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.

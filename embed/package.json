@@ -59,7 +59,7 @@
     "autolinking": {
       "nativeModulesDir": "../modules",
       "exclude": [
-        "expo-ai-editor"
+        "pulse-camera-capture"
       ],
       "ios": {
         "buildFromSource": [

@@ -11,7 +11,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
@@ -36,7 +35,8 @@ import { effMs } from '@/utils/segment-window';
 import { userMessage } from '@/utils/user-message';
 
 import { fromAnotherPulseAction } from './add-menu-actions';
-import type { PlaceLabels } from './contract';
+import type { PlaceLabels, ScreenCapturePort } from './contract';
+import { useSheetStopBar } from './sheet-stop-bar';
 
 type DraftRow = Awaited<ReturnType<typeof otherDraftsQuery>>[number];
 
@@ -66,6 +66,7 @@ export function useFromAnotherPulse({
   anchor,
   onOpen,
   placeLabels,
+  screenCapture,
 }: {
   draftId: string | null;
   target: () => Promise<string>;
@@ -73,6 +74,8 @@ export function useFromAnotherPulse({
   /** Before the sheet shows (the editor pauses its preview). */
   onOpen?: () => void;
   placeLabels?: PlaceLabels;
+  /** The Pulse app's screen recording: a live take's Stop shows at the sheet's foot. */
+  screenCapture?: ScreenCapturePort;
 }): {
   action: ReturnType<typeof fromAnotherPulseAction> | null;
   /** The sheet is showing (the recorder holds its camera meanwhile). */
@@ -99,6 +102,7 @@ export function useFromAnotherPulse({
         target={target}
         anchor={open.anchor}
         placeLabels={placeLabels}
+        screenCapture={screenCapture}
         onClose={() => setOpen(null)}
       />
     ) : null,
@@ -110,16 +114,18 @@ function FromAnotherPulseSheet({
   target,
   anchor,
   placeLabels,
+  screenCapture,
   onClose,
 }: {
   draftId: string | null;
   target: () => Promise<string>;
   anchor: ClipAnchor;
   placeLabels?: PlaceLabels;
+  screenCapture?: ScreenCapturePort;
   onClose: () => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { insets, stopBar } = useSheetStopBar(screenCapture);
   const { showToast } = useToast();
   const { data: drafts, updatedAt } = useLiveQuery(otherDraftsQuery(draftId), [draftId]);
   const nameOf = (d: DraftRow) =>
@@ -287,6 +293,7 @@ function FromAnotherPulseSheet({
             }}
           />
         )}
+        {stopBar}
       </View>
     </Modal>
   );

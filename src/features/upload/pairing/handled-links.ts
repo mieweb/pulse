@@ -12,6 +12,8 @@ export type LinkOutcome = 'paired' | 'refused';
 const REFUSED = 'refused:';
 const entryFor = (artifactId: string, outcome: LinkOutcome) =>
   outcome === 'refused' ? REFUSED + artifactId : artifactId;
+/** How a link whose native return the person declined is stored, beside its outcome. */
+const RETURN_DECLINED = 'return-declined:';
 
 /** The stored list, oldest first; anything unreadable is an empty one. */
 export function parseHandled(value: string | null | undefined): string[] {
@@ -43,19 +45,41 @@ export async function handledLinkOutcome(artifactId: string): Promise<LinkOutcom
   return list.includes(REFUSED + artifactId) ? 'refused' : null;
 }
 
+/**
+ * Whether the person chose "Connect without return" for the link with this upload id. Kept with
+ * the outcomes, for the same reason: a link the place holds asks about a native return it never
+ * registered (`screenLink`), and Android hands the launch link back on every relaunch from
+ * Recents, so without this the same question came back each time after it was answered.
+ */
+export async function returnDeclined(artifactId: string): Promise<boolean> {
+  return parseHandled(await getSetting(KEY)).includes(RETURN_DECLINED + artifactId);
+}
+
 // Each write reads the list and writes it back, so they go one at a time.
 let writeQueue: Promise<unknown> = Promise.resolve();
 
-/** Remember what the link for this upload id came to. */
-export function rememberHandledLink(artifactId: string, outcome: LinkOutcome): Promise<void> {
+/** Add `entry` to the stored list, dropping `replaces` if it is there. */
+function remember(entry: string, replaces?: string): Promise<void> {
   const result = writeQueue.then(async () => {
-    const entry = entryFor(artifactId, outcome);
-    const other = entryFor(artifactId, outcome === 'paired' ? 'refused' : 'paired');
     const list = parseHandled(await getSetting(KEY));
     if (list[list.length - 1] === entry) return;
-    const rest = list.filter((id) => id !== other);
+    const rest = replaces === undefined ? list : list.filter((id) => id !== replaces);
     await setSetting(KEY, JSON.stringify(withHandled(rest, entry)));
   });
   writeQueue = result.catch(() => {});
   return result;
+}
+
+/** Remember what the link for this upload id came to. */
+export function rememberHandledLink(artifactId: string, outcome: LinkOutcome): Promise<void> {
+  const other = outcome === 'paired' ? 'refused' : 'paired';
+  return remember(entryFor(artifactId, outcome), entryFor(artifactId, other));
+}
+
+/**
+ * Remember that the person declined the native return of the link with this upload id. It sits
+ * beside the link's outcome and changes neither.
+ */
+export function rememberReturnDeclined(artifactId: string): Promise<void> {
+  return remember(RETURN_DECLINED + artifactId);
 }

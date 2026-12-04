@@ -27,6 +27,7 @@ import { parseUploadDeepLink, type UploadDeepLink } from '@/features/upload/pair
 
 import { checkCapabilities } from './capabilities';
 import { setClientIdentity } from './client-identity';
+import { checkToken } from './token-check';
 import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
 import { requestViewLink } from './view-link';
 
@@ -104,11 +105,11 @@ function bufferChunkUploader(bytes: Buffer): UploadChunk {
  * pairing token (20 min), so it differs from it even within the same second. Minted in a child
  * process, because the server's core is an ES module.
  */
-function remintToken(artifactId: string): string {
+function remintToken(artifactId: string, ref?: string): string {
   const script = `
     const { issueCapabilityToken } = await import(${JSON.stringify(pathToFileURL(DIST).href)});
     process.stdout.write(issueCapabilityToken(${JSON.stringify(artifactId)}, 'pv-integration-secret', {
-      keyId: 'pv-integration', issuer: 'pv-integration', expirySeconds: 1200,
+      keyId: 'pv-integration', issuer: 'pv-integration', expirySeconds: 1200, ref: ${JSON.stringify(ref)},
     }));`;
   return execFileSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8',
@@ -205,6 +206,24 @@ describeIf('pulsevault integration (real server, real wire)', () => {
 
     const caps = await checkCapabilities(link.server);
     expect(caps.ok).toBe(true);
+  });
+
+  itSince(2, 7)('accepts the signed place token of a native handoff before upload', async () => {
+    const { artifactId, server } = await pair();
+    const ref = 'ticket-42';
+    const token = remintToken(artifactId, ref);
+    const nativeReturn = 'timehuddle-dev-feature-a-0123456789://open/app/tickets/42?team=t1';
+    // TimeHuddle appends its build-specific fragment field to the standard pairing parameters.
+    const params = new URLSearchParams({ v: '1', artifactId, server, token, nativeReturn });
+    const link = parseUploadDeepLink(
+      `https://mieweb.github.io/pulse/open#${params}`,
+      'mieweb.github.io',
+    );
+    expect(link).toMatchObject({
+      ok: true,
+      link: { place: { ref, nativeReturnUrl: nativeReturn } },
+    });
+    expect(await checkToken({ server, artifactId, token })).toBe('accepted');
   });
 
   it('uploads a pulse — the video plus its captions, beat manifest and thumbnail — under one token, byte for byte', async () => {

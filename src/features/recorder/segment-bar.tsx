@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { Icon } from '@/components/icon';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   interpolateColor,
@@ -21,6 +21,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { GlassPill } from '@/components/glass-pill';
 import { EaseOut } from '@/constants/motion';
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Accent, Spacing } from '@/constants/theme';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { Segment } from '@/db/schema';
@@ -38,7 +39,6 @@ import {
   cursorPosition,
   cursorAfterReorder,
   insertChipForAnchor,
-  orderShown,
   scrollToShow,
 } from './insert-point';
 import {
@@ -90,6 +90,10 @@ const CHIP_TEXT_SCALE = 1.2;
 
 type Props = {
   segments: Segment[];
+  ids: readonly string[];
+  shownIds: readonly string[];
+  onDropOrderChange: (order: { base: Segment[]; ids: string[] } | null) => void;
+  revealCursorRequest?: number;
   keepEmptySpace: boolean;
   onReorder: (ids: string[]) => Promise<boolean>;
   onDelete: (id: string) => void;
@@ -128,6 +132,10 @@ export function SegmentBar(props: Props) {
 
 function Bar({
   segments,
+  ids,
+  shownIds,
+  onDropOrderChange,
+  revealCursorRequest,
   onReorder,
   onDelete,
   onSelect,
@@ -144,7 +152,6 @@ function Bar({
   const viewportW = useSharedValue(0);
   // The content's width, for the cursor's edge scrolling.
   const contentW = useSharedValue(0);
-  const ids = useMemo(() => segments.map((s) => s.id), [segments]);
 
   // Length-change reactions, mutually exclusive by direction (reorder never changes length):
   // — DECREASE (delete): preserve the user's place. Capture the current offset (the effect
@@ -159,29 +166,7 @@ function Bar({
   // Opened with the cursor inside the draft (from the editor's "Record a clip here"): it's shown
   // once the thumbs have laid out, however far along it is.
   const revealCursor = useRef(boundaryOf(insertAnchor, ids) < ids.length);
-  // Whichever of the viewport's layout and the content's size comes second does it: with either
-  // width unknown (0) the scroll can't be worked out.
-  const showCursorOnce = (content: number) => {
-    const viewport = viewportW.get();
-    if (!revealCursor.current || viewport <= 0 || content <= 0) return;
-    revealCursor.current = false;
-    const x = boundaryX(
-      cursorPosition(
-        insertAnchor,
-        ids,
-        segments.map((s) => ({ label: s.label, durationMs: effMs(s) })),
-      ),
-      STRIP,
-    );
-    const target = scrollToShow(
-      scrollOffset.get(),
-      viewport,
-      content,
-      x - REVEAL_MARGIN,
-      x + REVEAL_MARGIN,
-    );
-    if (target != null) scrollRef.current?.scrollTo({ x: target, animated: false });
-  };
+
   useEffect(() => {
     if (ids.length < prevIds.current.length) restoreOffset.current = scrollOffset.get();
     else if (ids.length > prevIds.current.length) {
@@ -194,9 +179,7 @@ function Bar({
   // The insert cursor (insert-cursor.tsx): dragged by its own pan, moved by a tap off the clips
   // (CursorTapArea) or VoiceOver's adjust. Moving it plays nothing. It goes by the order on screen:
   // after a drop, the grid shows the new order a beat before the draft's clips catch up.
-  const [dropped, setDropped] = useState<{ base: Segment[]; ids: string[] } | null>(null);
   const [gridVersion, setGridVersion] = useState(0);
-  const shownIds = orderShown(segments, ids, dropped);
   const byId = new Map(segments.map((s) => [s.id, s]));
   const clipInfo = shownIds.flatMap((id) => {
     const s = byId.get(id);
@@ -204,6 +187,29 @@ function Bar({
   });
   const cursorAt = cursorPosition(insertAnchor, shownIds, clipInfo);
   const chip = insertChipForAnchor(insertAnchor, shownIds, clipInfo);
+  const showCursorOnce = (content: number) => {
+    const viewport = viewportW.get();
+    if (!revealCursor.current || viewport <= 0 || content <= 0) return;
+    revealCursor.current = false;
+    const x = boundaryX(cursorAt, STRIP);
+    const target = scrollToShow(
+      scrollOffset.get(),
+      viewport,
+      content,
+      x - REVEAL_MARGIN,
+      x + REVEAL_MARGIN,
+    );
+    if (target != null) scrollRef.current?.scrollTo({ x: target, animated: false });
+  };
+  // A wheel adjustment can jump to a boundary far outside the visible part of the strip.
+  const lastRevealRequest = useRef(revealCursorRequest);
+  useEffect(() => {
+    if (lastRevealRequest.current === revealCursorRequest) return;
+    lastRevealRequest.current = revealCursorRequest;
+    if (revealCursorRequest == null) return;
+    revealCursor.current = true;
+    showCursorOnce(contentW.get());
+  });
   // A reorder hides the cursor and the chip (the clips move under them); a cursor drag holds the
   // strip's own scrolling still (the cursor scrolls it at the edges).
   const [reordering, setReordering] = useState(false);
@@ -339,19 +345,19 @@ function Bar({
       const { segments: base, shownIds: before, insertAnchor: cursor } = latest.current;
       if (deleting && key) {
         haptics.drop();
-        setDropped({ base, ids: before.filter((id) => id !== key) });
+        onDropOrderChange({ base, ids: before.filter((id) => id !== key) });
         latest.current.onDelete(key);
       } else {
         const order = data.map((s) => s.id);
         const nextCursor = cursorAfterReorder(cursor, before, order);
-        setDropped({ base, ids: order });
+        onDropOrderChange({ base, ids: order });
         // A take started before the write completes uses the boundary the person sees.
         latest.current.onInsertAnchorChange(nextCursor, cursor);
         void latest.current.onReorder(order).then((saved) => {
           if (saved || !mounted.current) return;
           // Restore the committed grid and cursor, leaving a newer cursor choice alone.
           latest.current.onInsertAnchorChange(cursor, nextCursor);
-          setDropped(null);
+          onDropOrderChange(null);
           setGridVersion((version) => version + 1);
         });
       }
@@ -359,7 +365,7 @@ function Bar({
       draggedKey.current = null;
       latest.current.onDragActiveChange?.(false);
     },
-    [vis, over, overTrash],
+    [vis, over, overTrash, onDropOrderChange],
   );
 
   return (
@@ -470,9 +476,10 @@ function Bar({
                 onDragStart={onDragStart}
                 onDragMove={onDragMove}
                 onDragEnd={onDragEnd}
-                renderItem={({ item }) => (
+                renderItem={({ item, index }) => (
                   <SegmentThumb
                     segment={item}
+                    index={index}
                     onSelect={() => onSelect(item.id)}
                     overlay={item.id === segments[0]?.id ? firstClipOverlay : undefined}
                   />
@@ -503,10 +510,13 @@ function Bar({
 
 function SegmentThumb({
   segment,
+  index,
   onSelect,
   overlay,
 }: {
   segment: Segment;
+  /** Its place in the strip, its name when it has no label. */
+  index: number;
   onSelect: () => void;
   overlay?: ReactNode;
 }) {
@@ -529,7 +539,10 @@ function SegmentThumb({
           drag. */}
       <Sortable.Touchable
         onTap={onSelect}
-        accessibilityLabel="Edit clip (hold to reorder)"
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={clipA11yLabel(segment.label || String(index + 1), durationMs)}
+        accessibilityHint="Opens the clip in the editor. Hold to reorder."
         style={styles.thumbTouch}>
         {thumbnail ? (
           <Image source={thumbnail} style={styles.thumbImage} contentFit="cover" />

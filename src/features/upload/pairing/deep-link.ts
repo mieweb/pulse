@@ -1,6 +1,10 @@
+import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
 import { decodeCapabilityClaims } from '@/features/upload/core/capability-token';
 import { cleanDisplayText, codePointLength, cutToFit } from '@/utils/display-text';
 import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
+
+import { parseAllowedUrl } from './allowed-url';
+import { readNativeReturnUrl } from './native-return';
 
 // Bump when the pairing link shape changes incompatibly — a client that
 // doesn't recognize `v` refuses the link outright instead of misparsing it.
@@ -43,6 +47,8 @@ export type LinkPlace = {
   app: string | null;
   /** The host page to go back to after the upload, as `readReturnUrl` accepts it. */
   returnUrl: string | null;
+  /** Candidate for explicit registration, never authority to open the app on its own. */
+  nativeReturnUrl?: string;
 };
 
 /** Caps on a link's hints (PROTOCOL.md §3.1), in characters: Unicode code points. */
@@ -54,65 +60,6 @@ const MAX_RETURN_URL_LENGTH = 512;
 export type DeepLinkResult =
   | { ok: true; link: UploadDeepLink }
   | { ok: false; reason: 'unsupported-version' | 'invalid-link' };
-
-/** One part of a dotted address as the URL parser writes it: 0 to 255, no leading zero. */
-const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
-const address = (start: string, rest: number) =>
-  new RegExp(`^${start}${`\\.${OCTET}`.repeat(rest)}$`);
-
-const PRIVATE_ADDRESSES = [
-  address('10', 3),
-  address('192\\.168', 2),
-  address('172\\.(?:1[6-9]|2\\d|3[01])', 2),
-  address('100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])', 2), // RFC 6598, 100.64.0.0/10
-  address('169\\.254', 2), // link-local
-];
-
-/**
- * Private/dev origins allowed over plain http — never extended beyond
- * non-globally-routable address space (RFC 1918 private ranges, RFC 6598
- * carrier-grade-NAT shared space used by some mesh routers/ISP setups, and
- * link-local) plus loopback/localhost. Never extended to a public IP or
- * domain just because it "looks internal": the host has to be an address as the parser writes
- * one, so a name that only resembles one (`10.0.0.08`) isn't.
- */
-function isPrivateDevOrigin(url: URL): boolean {
-  if (url.protocol !== 'http:') return false;
-  const host = url.hostname;
-  return (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    PRIVATE_ADDRESSES.some((range) => range.test(host))
-  );
-}
-
-/**
- * Characters a URL from a link may not have: whitespace, control characters and a backslash.
- * The URL parser strips tabs, line breaks and spaces at the ends, and reads a backslash as `/`,
- * before it reads the host; but the string Pulse keeps, and builds every request from, is the one
- * the link carried. Refusing these keeps the host that is checked and shown the host of that
- * very string, whichever parser reads it next (the system's, for a request or a browser). The
- * rest of whitespace and the control characters go with them: none can be seen in a host.
- */
-const NOT_IN_A_LINK_URL = /[\s\\\p{Cc}]/u;
-
-/**
- * An https URL, or an http one on a private/dev origin, as the platform's `URL` reads it; `null`
- * for anything else. The rule is checked against the parsed host, and so is what is shown — which
- * is why a host with an escaped space or control character (`%7f`), decoded where it can't be
- * seen, is refused as well.
- */
-function parseAllowedUrl(raw: string | null | undefined): URL | null {
-  if (!raw || NOT_IN_A_LINK_URL.test(raw)) return null;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (NOT_IN_A_LINK_URL.test(url.host)) return null;
-  return url.protocol === 'https:' || isPrivateDevOrigin(url) ? url : null;
-}
 
 /** A place's `label` as shown: one clean line of at most 60 characters, or `null`. */
 export function cleanLabel(raw: string | null | undefined): string | null {
@@ -163,6 +110,10 @@ export const PAIRING_LINK_PATH = '/pulse/open';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
+  // The guide's public links share the original pairing scheme. Reserve only its
+  // documented route and topic parameter so historical pairing links still work.
+  if (url === CAMERA_WIDGET_URL || /^pulsecam:\/\/\/ios-setup(?:\?topic=[a-z-]+)?$/.test(url))
+    return null;
   if (url.startsWith('pulsecam://')) {
     const queryIndex = url.indexOf('?');
     return queryIndex >= 0 ? url.slice(queryIndex + 1) : '';
@@ -226,6 +177,9 @@ export function parseUploadDeepLink(url: string, linkHost?: string | null): Deep
   const ref = token ? decodeCapabilityClaims(token)?.ref : undefined;
   if (!ref) return { ok: true, link: { artifactId, server, token } };
 
+  const nativeParams = params.getAll('nativeReturn');
+  const nativeReturnUrl =
+    nativeParams.length === 1 ? readNativeReturnUrl(nativeParams[0], server) : null;
   return {
     ok: true,
     link: {
@@ -239,6 +193,7 @@ export function parseUploadDeepLink(url: string, linkHost?: string | null): Deep
         app: cleanApp(param('app')),
         // An unusable return URL is ignored, not a reason to refuse the link.
         returnUrl: readReturnUrl(param('return'))?.url ?? null,
+        ...(nativeReturnUrl ? { nativeReturnUrl } : {}),
       },
     },
   };

@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PrimaryButton } from '@/components/primary-button';
 import { Icon } from '@/components/icon';
 import { SectionHeader } from '@/components/section-header';
 import { SheetBody } from '@/components/sheet-body';
@@ -34,6 +35,11 @@ import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
+import {
+  canSaveToDevice,
+  saveToDevice,
+  savedToast,
+} from '@/features/draft-transfer/save-to-device';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
 import { useToast } from '@/features/toast/toast-provider';
 import {
@@ -43,6 +49,7 @@ import {
 } from '@/features/upload/pairing/trusted-servers';
 import { APP_PROTOCOL, protocolRangeLabel } from '@/features/upload/core/client-identity';
 import { useTheme } from '@/hooks/use-theme';
+import { closeToHome } from '@/shell/standalone/navigation';
 import { formatCount } from '@/utils/format';
 import { formatDateTime } from '@/utils/relative-date';
 import { userMessage } from '@/utils/user-message';
@@ -92,7 +99,7 @@ export default function AboutScreen() {
       }),
     );
   };
-  const [sharing, setSharing] = useState<'logs' | 'library' | null>(null);
+  const [sharing, setSharing] = useState<'logs' | 'library' | 'save-library' | null>(null);
   const logCount = useMemo(() => logEntries().length, []);
 
   const details = () =>
@@ -159,6 +166,27 @@ export default function AboutScreen() {
     }
   };
 
+  // Android: the same backup, saved in a folder the person picks (its share sheet has no Files
+  // target for a .pulse).
+  const saveLibrary = async () => {
+    if (sharing || backingUp.current) return;
+    backingUp.current = true;
+    setSharing('save-library');
+    try {
+      const saved = await saveToDevice(() => createLibraryBackup(expoDb, Date.now()));
+      if (saved) showToast(savedToast(saved));
+    } catch (e) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t save the library backup',
+        message: userMessage(e, 'Try again.', 'library backup'),
+      });
+    } finally {
+      backingUp.current = false;
+      setSharing(null);
+    }
+  };
+
   // The sheet's own glass is the background, as on the app's other sheets; the cards use their
   // row fill.
   const surface = { backgroundColor: theme.card };
@@ -166,7 +194,12 @@ export default function AboutScreen() {
   return (
     <View collapsable={false} style={styles.fill}>
       {/* Release notes vary in length, so About always opens full height and scrolls. */}
-      <SheetBody scrolls style={[styles.content, { paddingBottom: insets.bottom + Spacing.four }]}>
+      <SheetBody
+        scrolls
+        style={[
+          styles.content,
+          { paddingBottom: Platform.OS === 'ios' ? Spacing.three : insets.bottom + Spacing.four },
+        ]}>
         <View style={styles.hero}>
           {/* expo-image, not RN's Image: RN re-fetched and re-decoded the 1024px icon on every
               open (in dev, over Wi-Fi from Metro), so it popped in late or never showed. The
@@ -305,6 +338,31 @@ export default function AboutScreen() {
             )}
             <ThemedText themeColor="accent">Share library backup</ThemedText>
           </Pressable>
+          {canSaveToDevice(Platform.OS) && (
+            <Pressable
+              onPress={() => void saveLibrary()}
+              disabled={sharing !== null}
+              accessibilityRole="button"
+              accessibilityLabel="Save library backup to device"
+              accessibilityHint="Saves every draft, its videos, captions and settings as one .pulse file in a folder you choose. Upload tokens are left out."
+              accessibilityState={{ busy: sharing === 'save-library', disabled: sharing !== null }}
+              style={({ pressed }) => [
+                styles.inlineButton,
+                pressed && { backgroundColor: theme.backgroundSelected },
+              ]}>
+              {sharing === 'save-library' ? (
+                <ActivityIndicator size="small" color={theme.accent} />
+              ) : (
+                <Icon
+                  name="square.and.arrow.down"
+                  size={18}
+                  tintColor={theme.accent}
+                  scalesWithText
+                />
+              )}
+              <ThemedText themeColor="accent">Save library backup to device</ThemedText>
+            </Pressable>
+          )}
           <ThemedText type="footnote" themeColor="textSecondary" style={styles.note}>
             Recent app activity, kept on this device ({formatCount(logCount, 'entry', 'entries')}).
             Upload tokens are removed before anything is saved.
@@ -342,9 +400,37 @@ export default function AboutScreen() {
         </Section>
       </SheetBody>
 
+      {Platform.OS === 'ios' && (
+        <View
+          style={[
+            styles.setupFooter,
+            {
+              backgroundColor: theme.groupedBackground,
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, Spacing.two),
+            },
+          ]}>
+          <PrimaryButton
+            icon="bolt.fill"
+            label="iOS quick capture setup"
+            onPress={() => router.push('/ios-setup')}
+            testID="about.iosSetup"
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close About"
+            onPress={closeToHome}
+            style={styles.footerClose}>
+            <ThemedText type="subheadlineEmphasized" themeColor="accent">
+              Close
+            </ThemedText>
+          </Pressable>
+        </View>
+      )}
+
       {/* The app's sheet close control, top right, level with the app icon. */}
       <Pressable
-        onPress={() => router.back()}
+        onPress={closeToHome}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel="Close"
@@ -499,6 +585,12 @@ function TrustedServerRow({ server }: { server: string }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  setupFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.three,
+  },
+  footerClose: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   close: { position: 'absolute', top: Spacing.five, right: Spacing.four },
   content: { paddingTop: Spacing.five, paddingHorizontal: Spacing.four, gap: Spacing.four },
   // Leading-aligned like the app's other sheets: the icon, then the name and version beside it.

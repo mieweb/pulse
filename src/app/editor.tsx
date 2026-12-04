@@ -1,11 +1,12 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import type { EditorView } from '@/db/settings';
 import { EditorScreen } from '@/features/editor/editor-screen';
 import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
+import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 
@@ -39,6 +40,9 @@ export default function EditorRoute() {
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
+  useEffect(() => {
+    if (focused && draftId) rememberCaptureProject(draftId);
+  }, [focused, draftId]);
   const placeLabels = usePlaceLabels();
   return (
     <ScreenFocusProvider focused={focused}>

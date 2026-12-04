@@ -55,6 +55,7 @@ function closeImageBatch(batch: ActiveImageBatch) {
 export function useEditorAdditions({
   draftId,
   clips,
+  frameMs,
   layout,
   timeMs,
   focused,
@@ -73,6 +74,8 @@ export function useEditorAdditions({
 }: {
   draftId: string;
   clips: readonly Pick<EditorClip, 'id' | 'edit' | 'sourceKey'>[];
+  /** Each clip's source frame length, ms, for an exact insertion inside a clip. */
+  frameMs: readonly number[];
   layout: { starts: readonly number[]; totalMs: number };
   timeMs: SharedValue<number>;
   focused: boolean;
@@ -94,7 +97,7 @@ export function useEditorAdditions({
   'use no memo';
   // Capture this view's insertion position when an action is chosen, before media preparation.
   const clipIds = clips.map((c) => c.id);
-  const anchorNow = () => editorAddAnchor(view, clips, layout, timeMs.get(), randomUUID);
+  const anchorNow = () => editorAddAnchor(view, clips, layout, timeMs.get(), randomUUID, frameMs);
   const importer = useImportVideo();
   const images = useImportImages();
   const screen = useScreenTake(screenCapture);
@@ -106,6 +109,7 @@ export function useEditorAdditions({
     anchor: () => otherAnchor.current,
     onOpen: pause,
     placeLabels,
+    screenCapture,
   });
 
   // A batch of images' clips, told apart as they're written (`onWriting`), to be one undo step.

@@ -110,6 +110,18 @@ const REPLACED = () => [...carriedNames(), '__drizzle_migrations'];
 /** What a restore keeps of this phone's LOCAL rows (its jobs go with the drafts it replaces). */
 const KEPT = ['upload_receipts', 'local_settings'];
 
+// The key an older Pulse used in settings before screen recordings became device-local.
+const inboxKey = 'screenCapture.iosInbox';
+const inboxValue = (id: string) => JSON.stringify({ screenBeatId: id, segmentId: `screen-${id}` });
+type SettingsTable = 'settings' | 'local_settings';
+function writeInbox(conn: SQLiteDatabase, table: SettingsTable, id: string) {
+  conn.runSync(`INSERT INTO ${table} (key, value) VALUES (?, ?)`, inboxKey, inboxValue(id));
+}
+function readInbox(conn: SQLiteDatabase, table: SettingsTable) {
+  return conn.getFirstSync<{ value: string }>(`SELECT value FROM ${table} WHERE key = ?`, inboxKey)
+    ?.value;
+}
+
 /** Open the device's pulse.db and run drizzle's expo-sqlite migrator (optionally only up to `idx`). */
 async function openMigrated(idx?: number): Promise<SQLiteDatabase> {
   const conn = sqlite.openDatabaseSync('pulse.db') as unknown as SQLiteDatabase;
@@ -478,7 +490,7 @@ describe('durability pragmas', () => {
 });
 
 describe('schema-driven project document', () => {
-  it('carries every table and every column (all non-null in the fixture)', async () => {
+  it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
@@ -488,16 +500,21 @@ describe('schema-driven project document', () => {
       D,
       VOICEOVER,
     );
+    conn.runSync("UPDATE drafts SET native_return_url = 'approved', upload_ref = 'place'");
+    conn.runSync("UPDATE upload_destinations SET native_return_url = 'pending'");
     assertSchemaCoverage(conn);
     const doc = buildProject(conn, { now: 1, byteLength });
     expect(Object.keys(doc.tables).sort()).toEqual(carriedNames().sort());
     for (const t of TABLES.filter((t) => !LOCAL.includes(getTableConfig(t).name))) {
       const rows = doc.tables[getTableConfig(t).name];
       for (const key of Object.keys(getTableColumns(t))) {
+        const deviceOnly =
+          (t === schema.drafts && (key === 'nativeReturnUrl' || key === 'uploadRef')) ||
+          (t === schema.uploadDestinations && key === 'nativeReturnUrl');
         expect([getTableConfig(t).name, key, rows.some((r) => r[key] != null)]).toEqual([
           getTableConfig(t).name,
           key,
-          true,
+          !deviceOnly,
         ]);
       }
     }
@@ -541,6 +558,42 @@ describe('schema-driven project document', () => {
     restoreProject(dst, doc);
     expect(dump(dst, REPLACED())).toEqual(before);
     expect(dump(dst, LOCAL)).toEqual({ upload_jobs: [], upload_receipts: [], local_settings: [] });
+  });
+
+  it('excludes legacy screen recording receipts on both sides of a library document transfer', async () => {
+    const src = await openMigrated();
+    writeInbox(src, 'settings', 'foreign');
+    const doc = buildProject(src, { now: 1, byteLength });
+    expect(doc.tables.settings).toEqual([]);
+    expect(readInbox(src, 'settings')).toBe(inboxValue('foreign'));
+
+    // An archive from an older build still includes this key.
+    doc.tables.settings.push({ key: inboxKey, value: inboxValue('foreign') });
+    use(newDevice());
+    const dst = await openMigrated();
+    writeInbox(dst, 'settings', 'pending-upgrade');
+    writeInbox(dst, 'local_settings', 'pending-local');
+    restoreProject(dst, doc);
+    expect(readInbox(dst, 'settings')).toBe(inboxValue('pending-upgrade'));
+    expect(readInbox(dst, 'local_settings')).toBe(inboxValue('pending-local'));
+  });
+
+  it('discards launch permissions inserted into a project document before import', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const doc = buildProject(conn, { now: 1, byteLength });
+    doc.tables.drafts[0].nativeReturnUrl = 'timehuddle://open/app/tickets/42';
+    doc.tables.drafts[0].uploadRef = '42';
+    doc.tables.upload_destinations[0].nativeReturnUrl = 'timehuddle://open/app/tickets/new/pending';
+    restoreProject(conn, doc);
+    expect(
+      conn.getAllSync(
+        'SELECT id FROM drafts WHERE native_return_url IS NOT NULL OR upload_ref IS NOT NULL',
+      ),
+    ).toEqual([]);
+    expect(
+      conn.getAllSync('SELECT id FROM upload_destinations WHERE native_return_url IS NOT NULL'),
+    ).toEqual([]);
   });
 
   it('a restore keeps this phone’s receipts and local settings; jobs go with the drafts', async () => {
@@ -2077,7 +2130,7 @@ describe('library backup', () => {
     expect(existsSync(join(env.docDir, 'drafts/gone-draft'))).toBe(false); // never carried
   });
 
-  it('restores a backup from an older schema, then migrates it', async () => {
+  it('restores an archive predating local tables and keeps this phone’s capture receipts', async () => {
     const source = newDevice();
     use(source);
     const src = await openMigrated(17); // before caption edits (0018) and link places (0019)
@@ -2086,15 +2139,19 @@ describe('library backup', () => {
       `INSERT INTO segments (id, draft_id, sort_order, label, original_filename, duration_ms) VALUES ('old-1', 'old', 0, '1', 'drafts/old/segments/old-1.mp4', 1000)`,
     );
     media('drafts/old/segments/old-1.mp4');
+    writeInbox(src, 'settings', 'foreign');
     const uri = oldBackup(src, ['drafts/old/segments/old-1.mp4']);
 
     const target = newDevice();
     use(target);
     const dst = await openMigrated();
+    writeInbox(dst, 'settings', 'pending-upgrade');
+    writeInbox(dst, 'local_settings', 'pending-local');
     await restoreLibraryBackup(dst, uri, 100);
     dst.closeSync();
     const relaunched = openLibrary(200);
-    expect(schemaVersion(relaunched.conn)).toBe(migrations.journal.entries[17].when);
+    expect(readInbox(relaunched.conn, 'settings')).toBe(inboxValue('pending-upgrade'));
+    expect(readInbox(relaunched.conn, 'local_settings')).toBe(inboxValue('pending-local'));
     await migrate(drizzle(relaunched.conn), migrations);
     expect(schemaVersion(relaunched.conn)).toBe(APP_SCHEMA_VERSION);
     const rows = drizzle(relaunched.conn, { schema }).select().from(schema.segments).all();
@@ -2333,11 +2390,14 @@ describe('library backup', () => {
     use(source);
     const src = await openMigrated();
     seedFixture(src); // with src's own job, receipt and installation id
+    writeInbox(src, 'settings', 'pending-upgrade');
     const uri = await createLibraryBackup(src, 42);
     const archive = unzipSync(readFileSync(new File(uri).path));
     const copy = join(source.cacheDir, 'backed-up.db');
     writeFileSync(copy, archive['pulse.db']);
     const backedUp = sqlite.openDatabaseSync('backed-up.db', {}, source.cacheDir);
+    expect(backedUp.getFirstSync('SELECT value FROM settings WHERE key = ?', inboxKey)).toBeNull();
+    expect(readInbox(src, 'settings')).toBe(inboxValue('pending-upgrade'));
     for (const t of LOCAL) {
       expect([t, backedUp.getAllSync(`SELECT * FROM ${t}`)]).toEqual([t, []]);
     }
@@ -2367,6 +2427,20 @@ describe('library backup', () => {
     ]);
   });
 
+  it('drops a foreign screen recording receipt when restoring an older build’s backup to a fresh install', async () => {
+    const src = await openMigrated();
+    writeInbox(src, 'settings', 'foreign');
+    const uri = oldBackup(src, []);
+    use(newDevice());
+    const dst = await openMigrated();
+    await restoreLibraryBackup(dst, uri, 100);
+    dst.closeSync();
+    const relaunched = openLibrary(200);
+    expect(relaunched.restored).toBe(true);
+    expect(readInbox(relaunched.conn, 'settings')).toBeUndefined();
+    expect(readInbox(relaunched.conn, 'local_settings')).toBeUndefined();
+  });
+
   it('never restores upload destinations (their tokens stay on this phone)', async () => {
     const source = newDevice();
     use(source);
@@ -2385,6 +2459,27 @@ describe('library backup', () => {
     expect(
       drizzle(relaunched.conn, { schema }).select().from(schema.uploadDestinations).all(),
     ).toEqual([]);
+  });
+
+  it('drops native return registration and delivery proof even when the incoming backup contains them', async () => {
+    const source = newDevice();
+    use(source);
+    const src = await openMigrated();
+    src.runSync(
+      "INSERT INTO drafts (id, native_return_url, upload_ref) VALUES ('project', 'timehuddle://open/app/tickets/42', '42')",
+    );
+    const uri = oldBackup(src, []);
+    const target = newDevice();
+    use(target);
+    const dst = await openMigrated();
+    await restoreLibraryBackup(dst, uri, 100);
+    dst.closeSync();
+    const relaunched = openLibrary(200);
+    expect(
+      relaunched.conn.getFirstSync(
+        "SELECT native_return_url, upload_ref FROM drafts WHERE id = 'project'",
+      ),
+    ).toEqual({ native_return_url: null, upload_ref: null });
   });
 
   it('backs up two files that share a name (a duplicated draft keeps a shared original’s)', async () => {

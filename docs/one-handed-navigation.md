@@ -7,11 +7,127 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## iOS quick capture setup
+
+Open **About → iOS quick capture setup** from the library. The library also offers a **Set up quick capture** tip near the bottom and highlights About. **Later** postpones the tip for 30 days. Opening the guide retires the tip. About keeps a permanent link.
+
+The guide links to the Action button, the widget beneath the Lock Screen clock, either bottom Lock Screen control, Control Center, and screen recording. It checks the iOS version, device model and the extensions in the installed Pulse app. On iPhone Duo the guide leads with the widget beneath the clock and also offers Control Center. The steps show both the [Settings search result](images/ios-camera/action-settings.jpg) and the [selected Pulse Camera control](images/ios-camera/action-pulse-camera.jpg).
+
+Open the editable project you want to collect beats into. On an unlocked iPhone, a camera shortcut opens the standard recorder for that project. A locked camera session collects beats into its own new project after unlock. To collect something you see in another app, touch and hold **Screen Recording** in Control Center, choose **Pulse** and tap **Start Broadcast**. Stop the broadcast and return to Pulse to import the recording. Change projects by opening another editable project in Pulse.
+
+The guide keeps Back, Next and Close at the bottom. Screenshots can be enlarged with a tap. The iPhone 17 Pro simulator covered the full guide at default text size and the About, overview and Action button steps at maximum Dynamic Type. The iPhone SE simulator covered the smaller screen and Home button instructions. Physical thumb reach and spoken VoiceOver still need a device check. [Guide overview](images/ios-setup/overview-after.jpg) · [Largest text](images/ios-setup/overview-large.jpg) · [Smaller phone](images/ios-setup/se-overview.jpg)
+
+Individual guides can be opened with links such as `pulsecam:///ios-setup?topic=action-button`. The other topic names are `lock-screen-widget`, `lock-screen-control`, `control-center`, and `screen-recording`.
+
+## iOS system camera controls
+
+On iOS 18 and later, the **Pulse Camera** control opens the standard recorder when the
+iPhone is unlocked and the capture extension when it is locked. iOS owns the placement
+and authentication screens. An open recorder keeps its current draft.
+
+| Entry point | Setup and use |
+| --- | --- |
+| Widget beneath the Lock Screen clock | Touch and hold the Lock Screen and tap **Customize**. Tap **Add Widgets** or the existing widget row, choose **Pulse**, and tap the circular **Pulse Camera** widget. Close the picker and tap **Done**. Tap the placed widget and unlock if prompted to open the standard recorder. On iOS 26, if the widget row is near the bottom, drag the row beneath the clock while customizing. |
+| Bottom Lock Screen control | While customizing, choose **Pulse Camera** for either bottom control. Press and hold it to open the recorder. |
+| Control Center | Open **Add a Control**, choose **Pulse Camera**, then tap the placed control to open the recorder. |
+| Camera Control on supported iPhones | In **Settings → Camera → Camera Control**, select **Pulse**. Use the configured click to open the camera. |
+| Upper-left Action button on supported iPhones | In **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. Press and hold the physical Action button to open the recorder. |
+
+Open Pulse once while unlocked and allow camera and microphone access. The first Action
+button hold launches the camera. Release the button and wait for the live preview.
+
+With the camera live, hold the circular shutter to record and release to finish the clip.
+A fresh hardware shutter press delivered to Pulse supports the same push-to-talk gesture.
+A quick click starts a hands-free take, and a second quick click stops it. The on-screen
+shutter is near the bottom. The locked recorder keeps the numbered beats from the current
+session in a strip below it. **Open Pulse** below the strip asks iOS to unlock the app.
+After unlock, the library imports the beats into one new local project in recording order.
+[Saving locked sessions](persistence.md#lock-screen-recording-sessions-on-ios) ·
+[Apple’s Camera Control guidance](https://developer.apple.com/design/human-interface-guidelines/camera-control)
+
+In the **unlocked recorder**, open a project with clips or record your first beat. Lightly press
+the lower-right Camera Control to show **Insert Position**. If another adjustment is selected,
+lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
+Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
+For example, to add a take between clips 1 and 2, slide to **Before beat 2**, then fully press
+and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
+below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
+
+On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
+Importing a one-second video there produced clips 1, 4, 2, 3 and left the cursor after clip 4.
+The screenshots show the on-screen alternative. The simulator has no physical Camera Control.
+[Cursor at the end](images/ios-camera/insertion-cursor-end.jpg) ·
+[Gap selected](images/ios-camera/insertion-cursor-between.jpg) ·
+[Video inserted](images/ios-camera/insertion-cursor-result.jpg)
+
+On the iPhone 17 Pro simulator running iOS 26.0 at default text size, the circular widget
+appeared in **Add Widgets** alongside the existing system controls. A tap on the widget
+cold-launched Pulse, and a second tap with the recorder open returned to that recorder.
+One tap on Close returned to the library. Both a cold and a warm Control Center launch
+reached the same accessible **Start recording** and **Close recorder** buttons. The
+simulator preview is black because it has no camera feed.
+[Widget chooser before](images/ios-camera/widget-chooser-before.jpg) ·
+[Widget chooser after](images/ios-camera/widget-chooser-after.jpg) ·
+[Pulse widget in the gallery](images/ios-camera/widget-family.jpg) ·
+[Widget beneath the clock](images/ios-camera/widget-placed.jpg) ·
+[Standard recorder after launch](images/ios-camera/standard-recorder.jpg) ·
+[Control Center search before installation](images/ios-camera/control-gallery-before.jpg) ·
+[Control Center search after installation](images/ios-camera/control-gallery-after.jpg) ·
+[Control Center after placement](images/ios-camera/control-center.jpg) ·
+[Bottom Lock Screen control before](images/ios-camera/lock-screen-before.jpg) ·
+[Bottom Lock Screen control after](images/ios-camera/lock-screen-after.jpg)
+
+The locked recorder’s native overlay was exercised in a simulator host with fixture
+beat thumbnails and a black viewfinder. Using the shutter by its accessibility label,
+a hold/release produced one fixture beat and two taps produced another. The strip
+displayed both numbers and durations. On the 402 × 874 pt iPhone 17 Pro on iOS 26.0,
+the shutter stayed in the lower half at default and maximum Dynamic Type, with Flip
+and Open Pulse below the strip. At maximum Dynamic Type on the 375 × 667 pt iPhone SE,
+the shutter began at y=340 and Open Pulse at y=542. Lock Screen launch, real media,
+spoken VoiceOver and physical reach with either hand still require an iPhone check.
+[Previous recorder after unlock](images/ios-camera/standard-recorder.jpg) ·
+[Recording with one beat](images/ios-camera/locked-recorder-recording.jpg) ·
+[Two beats](images/ios-camera/locked-recorder-beats.jpg) ·
+[Largest text on iPhone SE](images/ios-camera/locked-recorder-large-text.jpg).
+Fixture thumbnails are frames from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
+
+On the iPhone 17 Pro simulator, an upward drag of 180 pt starting on the locked
+shutter changed the zoom from 1× to 2×. Releasing outside the button finished one
+beat. During a tap-started take, another drag zoomed in and back out to 1.4×.
+Recording continued after release until the next tap. The labeled Zoom in and
+Zoom out buttons beside the shutter changed 1.4× to 2.8× and back. Both buttons
+exposed the current zoom to accessibility. At maximum Dynamic Type on the same
+simulator, both zoom buttons remained 52 × 53 pt in the lower half.
+
+The simulator host exercised the production shutter input and recorder gesture
+handling. A fixture image was scaled by the zoom supplied to a test camera.
+The same drag against the previous build left the image at 1×. Lens changes
+and zoom in the saved video still need a physical iPhone check.
+[Before the drag fix](images/ios-camera/locked-zoom-before.jpg) ·
+[After the same drag](images/ios-camera/locked-zoom-after.jpg).
+The viewfinder uses a frame from [Big Buck Bunny, Blender Foundation, CC BY 3.0](../assets/dev/README.md).
+
+The tester confirmed that the upper-left Action button and the lower-right Camera Control both
+supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
+needs a physical slide-and-record check, including thumb reach with each hand.
+
+## TimeHuddle native return (#347)
+
+The native pairing sheet has full-width buttons to connect with return, connect without return,
+or cancel. Export keeps **Back to TimeHuddle** directly above its lower Back control after
+delivery to the project's place. A missing app leaves those controls available. The web return
+has its own browser button. On the 402 × 874 pt iPhone 17 Pro simulator at maximum accessibility
+text size, the registration buttons began at y=649, 712 and 776. The return action began at y=724
+and Back at y=787. Physical thumb reach remains unverified. [Pairing and recovery screenshots](native-return.md#simulator-verification)
+
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
-has a 44-point target, and the recorder reserves space for both so neither Undo nor Record moves.
-The bottom row reads Close, Edit, Tools, Export. Edit opens the editor at the insert cursor and
+has a 44 pt target on iOS and a 48 dp target on Android (#368), and the recorder reserves space
+for both so neither Undo nor Record moves. The bottom row reads Close, Edit, Tools, Export, with
+Tools under Record where the row has room. Where it doesn't (narrow screens, large text), the
+commands form one centred group, with narrower buttons on a 320 dp screen at the largest text
+size so Export stays on the same line (#368). Edit opens the editor at the insert cursor and
 stays available when Undo removes the last clip. Redo can restore that clip on either screen.
 
 The [approved design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
@@ -27,7 +143,9 @@ remains a physical check.
 ## Voiceover correction and captions (#224, #345)
 
 The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
-are lower-panel buttons. At large text sizes, Previous/Next tool pages through Fit, Transcript,
+are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
+Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
+words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
 Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
@@ -48,12 +166,18 @@ returns to the editor, where Snap spans y 315–379 and its center is in the low
 half. The simulator verified this path. Thumb reach from either hand remains a
 physical check. [Simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
 
+On the Crop screen, Cancel and Done are still at the top (the deferred P1 item in the audit
+below). At large text sizes the title moves under them and the aspect presets wrap onto a
+second line, so every preset and Reset stays on screen (#375).
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and
 Export. Clip tools start with Delete, Split, Speed and Reset. Done scrolls with the tools;
 More/First provide a button alternative to horizontal swipes, including long speed menus.
-Enlarged labels can grow vertically, and scrolling or tapping gaps does not leave Edit.
+Only whole tools show: a tool the row's edge would cut is hidden until it scrolls fully into
+view, and More pages to the first tool not shown whole (#368; it read "Rese" or "1.2" beside
+More). Enlarged labels can grow vertically, and scrolling or tapping gaps does not leave Edit.
 
 This supersedes the compact single-row geometry described in the historical #327 checkpoints
 below. The global commands remain lower; actual reach with either hand is still a physical
@@ -115,8 +239,8 @@ original revisions are historical evidence, not validation of the current durabl
 | Editor commands                     | [EditorScreen](../src/features/editor/editor-screen.tsx) places Close, Undo, Redo and Export in its header. Main/clip/caption tools, transport and Add are lower. The editor can remain empty for Redo.                                                                                                                                                                     | First PR: lower normal commands; keep history disabled states, empty-draft Redo and Export availability intact.                                                                                                                                     |
 | Export, merge, send and errors      | [ExportScreen](../src/features/export/export-screen.tsx) keeps Close above a non-scrolling content column. Destination chips and send/upload/share/Photos actions sit below preview; Retry can be centered. A required-name field opens the keyboard.                                                                                                                       | First PR: lower return/dismiss command and preserve the primary flow. P1: audit every compact/large-text/keyboard/progress/error combination against [#104](https://github.com/mieweb/pulse/issues/104); scrolling and stable footer may be needed. |
 | Export preview/captions             | Export's `MergedPreview` uses native playback controls; `CaptionsNote` places a retry at the preview's top. Embedded captions switch and size-warning Trim are separate actions.                                                                                                                                                                                            | P1: reachable playback, retry and Trim alternatives. Native player chrome is an exception to verify, not evidence that app-owned actions are fixed.                                                                                                 |
-| Library global commands             | [DraftsScreen](../src/features/drafts/drafts-screen.tsx) has top Import, Export drafts, Appearance and About, plus embedded Close. New/share FAB and [DestinationsFloat](../src/features/upload/pairing/destinations-float.tsx) are lower.                                                                                                                                  | P1: lower library Actions surface; retain New as a clear primary action. Do not compress all header actions into one narrow row.                                                                                                                    |
-| Library selection/rename/uploading  | Multi-select keeps Cancel and Select all at top, Share below. [DraftCard](../src/features/drafts/draft-card.tsx) renames inline after long press or menu choice. [Draft actions](../src/features/drafts/draft-menu-actions.ts) include Duplicate/Delete/Watch; uploading locks editing and offers Cancel upload.                                                            | P1: lower selection and project actions, keyboard-aware rename completion. Preserve upload locks and cancellation. Long press remains optional.                                                                                                     |
+| Library global commands             | [DraftsScreen](../src/features/drafts/drafts-screen.tsx) has top Import, Export drafts, Appearance and About, plus embedded Close. New/share FAB (on Android, Save to device beside Share) and [DestinationsFloat](../src/features/upload/pairing/destinations-float.tsx) are lower.                                                                                        | P1: lower library Actions surface; retain New as a clear primary action. Do not compress all header actions into one narrow row.                                                                                                                    |
+| Library selection/rename/uploading  | Multi-select keeps Cancel and Select all at top (the title drops under them when it can't fit, #368), Share below. [DraftCard](../src/features/drafts/draft-card.tsx) renames inline after long press or menu choice. [Draft actions](../src/features/drafts/draft-menu-actions.ts) include Duplicate/Delete/Watch; uploading locks editing and offers Cancel upload.       | P1: lower selection and project actions, keyboard-aware rename completion. Preserve upload locks and cancellation. Long press remains optional.                                                                                                     |
 | Camera tool rail                    | [CameraControls](../src/features/recorder/camera-controls.tsx) centers Flip/Flash/Stabilization/Mic on the right, nudged upward. Flash stays live during capture; other controls have deliberate capture/call locks.                                                                                                                                                        | First PR: expandable inline lower tools with visible state/reason for locks. Preserve Record and live Flash access without a modal over the shutter.                                                                                                |
 | Camera zoom/focus                   | [Recorder gestures](../src/features/recorder/use-recorder-gestures.ts) already offer shutter hold-drag zoom, tap recording, pinch and tap-to-focus. [LensSelector](../src/features/recorder/lens-selector.tsx) stays live while recording.                                                                                                                                  | P1: evaluate travel/discoverability before replacing existing thumb zoom. Add lower alternatives for required precision operations; arbitrary preview focus remains a reach gap.                                                                    |
 | Recorder clip strip/insertion       | [SegmentBar](../src/features/recorder/segment-bar.tsx) requires hold/drag to reorder and drag-to-trash to delete. [InsertCursor](../src/features/recorder/insert-cursor.tsx) supports dragging, gap taps and screen-reader increment/decrement.                                                                                                                             | P1: selected-clip Move earlier/later/Delete and insertion-point step buttons. Keep drag shortcuts. Screen-reader actions alone do not replace a visible touch alternative.                                                                          |
@@ -124,7 +248,7 @@ original revisions are historical evidence, not validation of the current durabl
 | Permissions                         | [PermissionGate](../src/features/recorder/permission-gate.tsx) has top Close and centered Allow/Open Settings. Recorder-only permission requests are separate from library/editor entry.                                                                                                                                                                                    | First PR: lower app-owned Close/request actions; preserve permission denial and optional-mic behavior. System prompts/Settings remain OS-owned.                                                                                                     |
 | Crop and clip/caption tools         | [CropEditor](../src/features/editor/crop-editor.tsx) uses preview pan/pinch. [ClipToolbar](../src/features/editor/clip-toolbar.tsx) and [CaptionTools](../src/features/editor/caption-tools.tsx) are lower horizontal tool rows; caption placement drags on preview.                                                                                                        | P1: lower crop return/confirm controls and button alternatives to geometry changes; test horizontal access to all tools, caption typing and expanded text. Deferred from first PR.                                                                  |
 | Add from another Pulse              | [FromAnotherPulse](../src/features/recorder/from-another-pulse.tsx) has top Back/Close/Select all, a scrollable list/grid and a lower Add footer. Copying temporarily blocks dismissal.                                                                                                                                                                                     | P1: reuse the footer for lower Back/Cancel/selection actions; retain copying and partial-import rules.                                                                                                                                              |
-| Pairing/destinations                | [PairingSheet](../src/features/upload/pairing/pairing-sheet.tsx) has lower Cancel/Connect or Paste/Cancel. [DestinationsSheet](../src/features/upload/pairing/destinations-sheet.tsx) has top-right Close and row trash; Remove all is below the list.                                                                                                                      | P1: stable lower dismissal/action footer when sheets expand; preserve server identity, selection and trust decisions.                                                                                                                               |
+| Pairing/destinations                | [PairingSheet](../src/features/upload/pairing/pairing-sheet.tsx) has lower Cancel/Connect (stacked when a label can't fit, #368) or Paste/Cancel. [DestinationsSheet](../src/features/upload/pairing/destinations-sheet.tsx) has top-right Close and row trash; Remove all is below the list.                                                                               | P1: stable lower dismissal/action footer when sheets expand; preserve server identity, selection and trust decisions.                                                                                                                               |
 | About/appearance/model settings     | [About](../src/app/about.tsx) and [OnDeviceAiSheet](../src/features/transcription/on-device-ai-sheet.tsx) have top-right Close; copy/logs/backup/trust/model/license actions occupy varying content heights.                                                                                                                                                                | P1: lower Done and reachable actions, preserving model confirmation/removal and server-trust behavior.                                                                                                                                              |
 | Onboarding                          | [OnboardingScreen](../src/features/onboarding/onboarding-screen.tsx) already separates scrollable content from a safe-area-aware Continue footer. Android Back completes onboarding without opening recorder.                                                                                                                                                               | Preserve this useful footer pattern. P2: decide whether iOS needs a visible lower View projects/skip equivalent.                                                                                                                                    |
 | Storage recovery                    | [RecoveryScreen](../src/core/recovery/screen.tsx) centers messages and actions. Standalone Restore and embedded Close use that layout.                                                                                                                                                                                                                                      | P1: lower action footer with readable recovery guidance; retain backup/failed-flow semantics.                                                                                                                                                       |

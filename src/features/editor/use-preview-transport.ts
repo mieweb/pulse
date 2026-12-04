@@ -1,7 +1,7 @@
 import type { PreviewStatus, PulsePreviewRef } from '@mieweb/pulse-editor';
 import { setAudioModeAsync } from 'expo-audio';
 import { useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -32,12 +32,39 @@ const FRAME_SLACK_MS = 50;
 /** A native timeline swap can finish its own old-position seek after announcing readiness. */
 const MAX_SEEK_RETRIES = 2;
 
+/** iOS answers a seek at once, from the old position, until a swapped-in timeline is ready to
+ * seek, which can be after its frame shows: tries after the immediate ones, this far apart. */
+const LATE_SEEK_RETRIES = 5;
+const LATE_SEEK_RETRY_MS = 100;
+
+/**
+ * Whether a paused seek to `ms` landed somewhere else: an older seek won, such as a timeline
+ * swap's own seek to the old position (the iOS preview answers a seek that waited for the swap at
+ * once, with that position, while the new timeline isn't ready to seek yet). The iOS preview
+ * otherwise lands on the exact time asked for (to the µs), at most 1 ms short of the timeline's
+ * end, so any other time is a miss, however close: after an end trim the old position is the
+ * frame the grip showed, a frame or two from the new last frame. Android's lands on the start of
+ * the frame the time is in, up to a frame earlier.
+ */
+function missedSeek(landed: number, ms: number, totalMs: number): boolean {
+  if (Platform.OS !== 'ios') return Math.abs(landed - ms) > FRAME_SLACK_MS;
+  const reachable = totalMs > 0 ? Math.max(0, Math.min(ms, totalMs - 1)) : ms;
+  return Math.abs(landed - reachable) > 0.001;
+}
+
 /** A seek unanswered this long is given up on (one lands in tens of ms, a rebuild's in a few
  * hundred): Play and the next seeks stop waiting for it, so the transport can't get stuck. */
 const SEEK_GIVE_UP_MS = 1500;
 
 /** Tries at the playback session, 250 ms apart (5 s). */
 const AUDIO_MODE_ATTEMPTS = 20;
+
+/** The preview couldn't build its timeline, so it has nothing to play (#365): the engine reports
+ * that error with `ready: false`. A voiceover interruption reports its error on a ready preview,
+ * which still plays. */
+export function previewBuildFailed(status: PreviewStatus | null): boolean {
+  return !!status?.error && !status.ready;
+}
 
 /**
  * Owns the preview's handle and keeps the playhead on the UI thread:
@@ -90,7 +117,16 @@ export function usePreviewTransport(recordingSession = false, active = true) {
        * to one earlier, and the playhead stays here rather than following it there (on a word's
        * or a clip's exact start, the frame before is the end of the one before it). */
       target: null as number | null,
+      /** An iOS seek to retry shortly (`missedSeek`): outstanding like one in flight. */
+      retry: null as ReturnType<typeof setTimeout> | null,
 
+      /** A seek is still on its way: in flight, queued, or a retry scheduled. */
+      seeking: () => c.inflight || c.pending != null || c.retry != null,
+      /** A newer intent owns the preview: drop a scheduled retry. */
+      cancelRetry: () => {
+        if (c.retry != null) clearTimeout(c.retry);
+        c.retry = null;
+      },
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
         c.playing = p;
@@ -98,6 +134,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         setPlaying(p);
       },
       seek: (ms: number, retries = 0) => {
+        c.cancelRetry();
         c.lastMs = ms;
         const ref = c.ref;
         if (!ref) return;
@@ -138,13 +175,20 @@ export function usePreviewTransport(recordingSession = false, active = true) {
               // A rebuild's automatic seek can win after native reports ready. Its promise
               // then answers with the old frame: retry only this still-current paused intent,
               // through the same queue, with a finite budget if the target can't be reached.
-              if (
-                c.target === ms &&
-                Math.abs(landed - ms) > FRAME_SLACK_MS &&
-                retries < MAX_SEEK_RETRIES
-              ) {
-                c.seek(ms, retries + 1);
-                return;
+              if (c.target === ms && missedSeek(landed, ms, c.totalMs)) {
+                if (retries < MAX_SEEK_RETRIES) {
+                  c.seek(ms, retries + 1);
+                  return;
+                }
+                // iOS: still answered at once from the old position (its new timeline can't seek
+                // yet, even once its frame shows): again a little later, while still the target.
+                if (Platform.OS === 'ios' && retries < MAX_SEEK_RETRIES + LATE_SEEK_RETRIES) {
+                  c.retry = setTimeout(() => {
+                    c.retry = null;
+                    c.seek(ms, retries + 1);
+                  }, LATE_SEEK_RETRY_MS);
+                  return;
+                }
               }
               c.settle(landed);
             }
@@ -188,7 +232,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         if (c.placeMs != null) return;
         // Paused with a seek still on its way (or one waiting for a rebuild): an earlier seek's
         // frame, not where the playhead is going (the last seek's landing settles it).
-        const superseded = !isPlaying && (c.inflight || c.pending != null || c.afterBuild != null);
+        const superseded = !isPlaying && (c.seeking() || c.afterBuild != null);
         if (isPlaying && !c.dragging) {
           c.lastMs = ms;
           anchorMs.set(ms);
@@ -226,6 +270,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** The preview view went away: Nitro never hands back a null ref, so drop it here (calls
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
+        c.cancelRetry();
         c.giveUp();
         c.cancelPlace();
         c.ref = null;
@@ -238,13 +283,14 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** A saved narration option swap must land before another hold can anchor to the player. */
       waitUntilSettled: async () => {
         const deadline = Date.now() + SEEK_GIVE_UP_MS;
-        while (c.afterBuild != null || c.inflight || c.pending != null) {
+        while (c.afterBuild != null || c.seeking()) {
           if (Date.now() >= deadline) return false;
           await new Promise<void>((resolve) => setTimeout(resolve, 16));
         }
         return true;
       },
       play: () => {
+        c.cancelRetry();
         const ref = c.ref;
         if (!ref) return;
         c.cancelPlace();
@@ -290,6 +336,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** Open at `ms` (before the preview is up): the playhead starts there, and so does the
        * preview, without showing its first frame. */
       place: (ms: number) => {
+        c.cancelRetry();
         c.cancelPlace();
         c.lastMs = ms;
         c.target = ms;
@@ -310,6 +357,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         c.seek(t);
       },
       beginDrag: () => {
+        c.cancelRetry();
         c.cancelPlace();
         c.dragging = true;
         c.target = null;
@@ -337,6 +385,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       /** A trim ended: the playhead goes to the new edge once the trimmed timeline is up. */
       endTrim: (ms: number) => {
+        c.cancelRetry();
         c.cancelPlace();
         c.ref?.setScrubbing(false);
         c.dragging = false;

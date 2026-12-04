@@ -4,6 +4,7 @@ import { setAudioModeAsync } from 'expo-audio';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Dimensions,
   KeyboardAvoidingView,
   Platform,
@@ -23,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
+import { Announce } from '@/constants/screen-reader';
 import { END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
@@ -86,8 +88,16 @@ import { useEditorHistory } from '@/features/editor/use-editor-history';
 import { useEditorBack } from '@/features/editor/use-editor-back';
 import { keepEmptyEditorOpen, shouldLeaveEmptyEditor } from '@/features/editor/editor-history';
 import { useCanSplitAtPlayhead, usePlayheadClip } from '@/features/editor/use-playhead-clip';
-import { clipSplitAnchor } from '@/features/editor/clip-split';
-import { usePreviewTransport } from '@/features/editor/use-preview-transport';
+import {
+  clipSplitAnchor,
+  keptAtSplit,
+  type KeptPlayhead,
+  lastFrameAt,
+  placeKept,
+  settleKept,
+  sourceFrameMs,
+} from '@/features/editor/clip-split';
+import { previewBuildFailed, usePreviewTransport } from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
@@ -117,12 +127,13 @@ import {
   voiceoverWords,
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
+import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { useTheme } from '@/hooks/use-theme';
 import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
 import { userMessage } from '@/utils/user-message';
 import { TILE_HEIGHT } from '@/features/editor/clip-tile';
-import { clipRender, type ClipCrop, type ParsedEdit } from '@/utils/segment-window';
+import { clipRender, sourceAtTime, type ClipCrop, type ParsedEdit } from '@/utils/segment-window';
 import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
@@ -247,6 +258,13 @@ export function EditorScreen({
   const captionStyle = useMemo(() => captionStyleFor(captionYValue), [captionYValue]);
   const { showToast } = useToast();
   const fpsOf = useFrameRates(clips.map((c) => c.uri));
+  // Each clip's source frame, ms (NaN until probed: no cut then). The preview cuts on whole source
+  // frames, so Split and an exact + treat a cut within a frame of a clip edge as that edge.
+  const frameRates = clips.map((c) => fpsOf(c.uri) ?? 0).join(',');
+  const frameMs = useMemo(
+    () => (frameRates ? frameRates.split(',').map((fps) => sourceFrameMs(Number(fps))) : []),
+    [frameRates],
+  );
   const peaks = useWaveforms(
     clips.map((c) => c.uri),
     !!status?.ready,
@@ -258,6 +276,7 @@ export function EditorScreen({
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
   const { width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
+  const textSizeKey = useTextSizeKey();
   const toggleSnap = () => {
     const enabled = !snapEnabled;
     haptics.tap();
@@ -360,6 +379,8 @@ export function EditorScreen({
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
     [layout, snapEnabled, voiceover.takes],
   );
+  // The canvas's frame, ms: the preview and the export play a clip sped past it on its grid.
+  const canvasFrameMs = options ? 1000 / options.fps : 0;
   const previewOptions = useMemo(
     () => (options ? { ...options, ...voiceover.mix } : null),
     [options, voiceover.mix],
@@ -377,9 +398,11 @@ export function EditorScreen({
   const [editOn, setEditOn] = useState(-1);
   const current =
     mode !== 'edit' ? -1 : tracked >= 0 ? tracked : editOn < clips.length ? editOn : -1;
-  const enterEdit = (i: number) => {
+  /** `label`: clip `i`'s, when `clips` is still in the order before a reorder. */
+  const enterEdit = (i: number, label = clips[i]?.label) => {
     setEditOn(i);
     setMode('edit');
+    AccessibilityInfo.announceForAccessibility(Announce.editingClip(label || String(i + 1)));
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
@@ -504,7 +527,7 @@ export function EditorScreen({
     haptics.drop();
     history.record(null);
     draft.reorder(ids);
-    enterEdit(ids.indexOf(held));
+    enterEdit(ids.indexOf(held), clips.find((c) => c.id === held)?.label);
     let at = 0;
     for (const id of ids) {
       if (id === held) break;
@@ -548,37 +571,52 @@ export function EditorScreen({
     current >= 0 ? { clip: clips[current], index: current } : null;
 
   // A change to a clip's length (speed, Reset, undo/redo) moves every later clip, so the playhead
-  // would land in another one (and edit mode with it). It stays in the clip it was in, on the same
-  // moment of its source, placed once the new layout is known (as a trim's end is).
-  const keepOn = useRef<{ id: string; sourceMs: number; until: number } | null>(null);
+  // would land in another one (and edit mode with it). It stays on the same moment of its source
+  // (`playheadAtSource`), placed once the new layout is known (as a trim's end is), and again
+  // once the rebuilt preview reports its clip starts, which sit on whole source frames: the first
+  // layout's are the clips' exact lengths. A Split places it on its cut the same way, on both.
+  const keepOn = useRef<KeptPlayhead | null>(null);
   const keepPlayhead = () => {
     const t = target();
     if (!t) return;
     const { start } = slotOf(t.index);
-    const e = t.clip.edit;
     keepOn.current = {
       id: t.clip.id,
-      sourceMs: e.startMs + Math.max(0, ctl.lastMs - start) * e.speed,
+      uri: t.clip.uri,
+      index: t.index,
+      sourceMs: sourceAtTime(t.clip.edit, start, Math.max(start, ctl.lastMs), frameMs[t.index]),
       // The change shows on the next render; one that changed no clip (a caption undo) lapses.
       until: Date.now() + 1000,
+      placedMs: null,
     };
   };
   useEffect(() => {
     const k = keepOn.current;
-    keepOn.current = null;
-    if (!k || Date.now() > k.until) return;
-    const i = clips.findIndex((c) => c.id === k.id);
-    if (i < 0) return;
-    const c = clips[i];
-    const start = layout.starts[i] ?? 0;
-    const end = i + 1 < layout.starts.length ? layout.starts[i + 1] : layout.totalMs;
-    const frameMs = 1000 / (fpsOf(c.uri) ?? 30);
-    const at =
-      start + (clamp(k.sourceMs, c.edit.startMs, c.edit.endMs) - c.edit.startMs) / c.edit.speed;
-    ctl.endTrim(clamp(at, start, Math.max(start, end - frameMs)));
+    if (!k) return;
+    const { keep, at } = placeKept(k, clips, layout, frameMs, Date.now(), canvasFrameMs);
+    keepOn.current = keep;
+    if (at !== null) ctl.endTrim(at);
     // Only a change of the clips places it (the layout follows them).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips]);
+  useEffect(() => {
+    const k = keepOn.current;
+    // Wait for the preview's positions of these clips (`builtStatus` describes them).
+    if (!k || !builtStatus) return;
+    const step = settleKept(
+      k,
+      clips,
+      layout,
+      frameMs,
+      Date.now(),
+      values.timeMs.get(),
+      canvasFrameMs,
+    );
+    keepOn.current = step.keep;
+    if (step.at !== null) ctl.seekTo(step.at);
+    // Only a new layout places it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
 
   const edit = (opKey: string | null, change: (e: ParsedEdit) => ParsedEdit) => {
     const t = target();
@@ -599,7 +637,7 @@ export function EditorScreen({
   };
 
   const sel = current >= 0 ? clips[current] : null;
-  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs);
+  const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs, frameMs);
   const selFps = sel ? fpsOf(sel.uri) : null;
   const trim: TrimInfo | null =
     sel?.editable && selFps
@@ -645,8 +683,8 @@ export function EditorScreen({
     }
     const lengthMs = (next.endMs - next.startMs) / next.speed;
     const start = trim.slotStartMs;
-    // The playhead goes to the new start, or to the last frame before the new end.
-    ctl.endTrim(side === 1 ? start : Math.max(start, start + lengthMs - trim.frameMs / next.speed));
+    // The playhead goes to the new start, or to the last frame played before the new end.
+    ctl.endTrim(side === 1 ? start : lastFrameAt(next, start, trim.frameMs, canvasFrameMs));
     return { leftMs: start, lengthMs };
   };
 
@@ -691,6 +729,7 @@ export function EditorScreen({
     void draft.remove(t.clip.id).then((deleted) => {
       // Deleted: the guard goes once the clip is gone from the clips (above).
       if (!deleted) deleting.current = null;
+      else AccessibilityInfo.announceForAccessibility(Announce.clipDeleted);
     });
   };
 
@@ -718,6 +757,7 @@ export function EditorScreen({
   const add = useEditorAdditions({
     draftId,
     clips,
+    frameMs,
     layout,
     timeMs: values.timeMs,
     focused,
@@ -744,7 +784,7 @@ export function EditorScreen({
     if (splitting.current || history.busy || add.busy) return;
     ctl.pause();
     const timeMs = values.timeMs.get();
-    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID);
+    const anchor = clipSplitAnchor(clips, layout, timeMs, randomUUID, frameMs);
     if (!anchor) return;
     splitting.current = true;
     setSplitBusy(true);
@@ -754,11 +794,17 @@ export function EditorScreen({
       // Finish an Undo already in flight and keep further history taps out until the receipt
       // owns the committed halves. The database also waits for pending clip edits.
       await history.beginBatch(key);
+      // Onto the cut, the right half's first frame: on the halves' lengths as soon as their rows
+      // show (before or after the receipt), then on the boundary the rebuilt preview reports.
+      const kept = keptAtSplit(anchor.split!);
+      keepOn.current = kept;
       try {
         const receipt = await splitSegment(draftId, anchor);
         history.recordAdded([], [receipt]);
-        ctl.seekTo(timeMs);
+        if (keepOn.current === kept) keepOn.current = { ...kept, until: Date.now() + 3000 };
+        AccessibilityInfo.announceForAccessibility(Announce.clipSplit);
       } catch (error) {
+        if (keepOn.current === kept) keepOn.current = null;
         showToast({
           kind: 'error',
           title: 'Couldn’t split the clip',
@@ -1193,7 +1239,10 @@ export function EditorScreen({
     voiceover.selectAt(ms);
     ctl.seekTo(ms, { allowEnd: true });
   }
+  // Nothing to play until an edit (or Undo) builds a timeline again (#365). Pause still works.
+  const playBlocked = previewBuildFailed(status) && !playing;
   const togglePreview = () => {
+    if (playBlocked) return;
     if (voiceoverMode) {
       if (voiceover.busy) return;
       voiceover.selectAt(ctl.getPlayheadMs());
@@ -1219,6 +1268,9 @@ export function EditorScreen({
   });
 
   const cropClip = cropping ? clips.find((c) => c.id === cropping.id) : null;
+  // Crop draws over the editor. VoiceOver stays inside it (`accessibilityViewIsModal`); TalkBack
+  // has no equivalent, so the editor underneath leaves the accessibility tree while cropping.
+  const behindCrop = cropping ? 'no-hide-descendants' : 'auto';
   const aspect = options ? options.width / options.height : 9 / 16;
   const fitW = Math.min(stage.w, stage.h * aspect);
   const picture = { width: fitW, height: fitW / aspect };
@@ -1235,6 +1287,59 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
+  const playDisabled = (voiceoverMode && voiceover.busy) || playBlocked;
+  const play = (
+    <Pressable
+      onPress={togglePreview}
+      disabled={playDisabled}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={playing ? 'Pause' : 'Play'}
+      accessibilityState={{ disabled: playDisabled }}
+      testID="editor.play"
+      style={[styles.play, playBlocked && styles.playBlocked]}>
+      <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
+    </Pressable>
+  );
+  const snap = (
+    <Pressable
+      testID="editor.snap"
+      accessibilityRole="switch"
+      accessibilityLabel="Snap to transitions"
+      accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
+      accessibilityState={{ checked: snapEnabled }}
+      onPress={toggleSnap}
+      style={styles.snapTarget}>
+      <View
+        style={[
+          styles.snapPill,
+          { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
+        ]}>
+        <Icon
+          name={snapEnabled ? 'checkmark' : 'circle'}
+          size={13}
+          weight="semibold"
+          tintColor={snapEnabled ? theme.background : theme.text}
+        />
+        <Text
+          style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}>
+          Snap
+        </Text>
+      </View>
+    </Pressable>
+  );
+  const switcher = !voiceoverMode && (
+    <ViewSwitcher
+      view={view}
+      onChange={(v) => {
+        setView(v);
+        void setEditorView(v).catch(() => {});
+      }}
+    />
+  );
+
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
     <Sortable.PortalProvider>
@@ -1244,14 +1349,19 @@ export function EditorScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         <Pressable
+          importantForAccessibility={behindCrop}
           style={[styles.preview, { backgroundColor: theme.background }]}
           onLayout={(e) =>
             setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
           onPress={togglePreview}
+          // Inert while the preview failed to build (#365), so screen readers don't offer a Play
+          // that does nothing. Captions inside keep their own touches.
+          disabled={playBlocked}
           accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}>
+          accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityState={{ disabled: playBlocked }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
             <PulsePreview
@@ -1291,13 +1401,26 @@ export function EditorScreen({
               onOpenModelSheet={onOpenModelSheet}
             />
           )}
-          {status?.error && (
-            <Text style={[styles.error, { color: theme.textSecondary }]}>{status.error}</Text>
+          {/* Over the foot of the preview, not under it: the picture fills the area, so text
+              stacked below it ran over the time and Play row (#375). In Voiceover the panel
+              already shows the message that stopped the take. */}
+          {status?.error && !(voiceoverMode && voiceover.error) && (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.error,
+                { color: theme.textSecondary, backgroundColor: theme.background },
+              ]}>
+              {status.error}
+            </Text>
           )}
         </Pressable>
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
         <Pressable
+          importantForAccessibility={behindCrop}
+          // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
+          key={textSizeKey}
           style={[styles.transport, wrapTransport && styles.wrappedTransport]}
           onPress={deselect}
           accessible={false}>
@@ -1314,57 +1437,28 @@ export function EditorScreen({
               / {formatTime(layout.totalMs)}
             </Text>
           </View>
-          <Pressable
-            onPress={togglePreview}
-            disabled={voiceoverMode && voiceover.busy}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={playing ? 'Pause' : 'Play'}
-            testID="editor.play"
-            style={styles.play}>
-            <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
-          </Pressable>
-          <Pressable
-            testID="editor.snap"
-            accessibilityRole="switch"
-            accessibilityLabel="Snap to transitions"
-            accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
-            accessibilityState={{ checked: snapEnabled }}
-            onPress={toggleSnap}
-            style={styles.snapTarget}>
-            <View
-              style={[
-                styles.snapPill,
-                { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
-              ]}>
-              <Icon
-                name={snapEnabled ? 'checkmark' : 'circle'}
-                size={13}
-                weight="semibold"
-                tintColor={snapEnabled ? theme.background : theme.text}
-              />
-              <Text
-                style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}>
-                Snap
-              </Text>
+          {wrapTransport ? (
+            // Its own row of three equal cells under the timecode, so Play sits under it at any
+            // text size. A row of its own, not `flexWrap`: flex cells measure zero width when
+            // Yoga decides where to wrap, so they'd stay beside the timecode and run off screen.
+            <View style={styles.wrappedRow}>
+              <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
+              <View style={styles.wrappedCell}>{play}</View>
+              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>{switcher}</View>
             </View>
-          </Pressable>
-          <View style={[styles.switchSlot, wrapTransport && styles.wrappedSwitchSlot]}>
-            {!voiceoverMode && (
-              <ViewSwitcher
-                view={view}
-                onChange={(v) => {
-                  setView(v);
-                  void setEditorView(v).catch(() => {});
-                }}
-              />
-            )}
-          </View>
+          ) : (
+            <>
+              {play}
+              {snap}
+              <View style={styles.switchSlot}>{switcher}</View>
+            </>
+          )}
         </Pressable>
 
         {/* One container for both views: hidden until the playhead is placed (its style stays on one
             view, never moved between two). */}
         <Animated.View
+          importantForAccessibility={behindCrop}
           style={[
             styles.track,
             trackStyle,
@@ -1385,7 +1479,7 @@ export function EditorScreen({
               voiceovers={voiceover.takes}
               selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
-              onVoiceoverTap={Platform.OS === 'ios' ? openVoiceover : undefined}
+              onVoiceoverTap={openVoiceover}
               voiceoversDisabled={voiceoverEntryDisabled}
               captionSelected={selLine}
               captionWord={selWord}
@@ -1431,19 +1525,15 @@ export function EditorScreen({
           {!voiceoverMode && (
             <View style={styles.add} pointerEvents="box-none">
               <EditorAddMenu
-                actions={
-                  Platform.OS === 'ios'
-                    ? [
-                        ...add.actions,
-                        {
-                          key: 'voiceover',
-                          label: 'Voiceover',
-                          icon: 'mic.fill',
-                          onPress: () => openVoiceover(),
-                        },
-                      ]
-                    : add.actions
-                }
+                actions={[
+                  ...add.actions,
+                  {
+                    key: 'voiceover',
+                    label: 'Voiceover',
+                    icon: 'mic.fill',
+                    onPress: () => openVoiceover(),
+                  },
+                ]}
                 view={view}
                 busy={add.busy || history.busy || splitBusy}
                 progress={add.progress}
@@ -1490,6 +1580,7 @@ export function EditorScreen({
         )}
 
         <View
+          importantForAccessibility={behindCrop}
           // Full-width tools above the lower commands; caption entry replaces both rows.
           // Keep the home inset once and allow enlarged labels to grow without clipping.
           style={[
@@ -1510,6 +1601,7 @@ export function EditorScreen({
                   position={ctl.lastMs}
                   totalMs={layout.totalMs}
                   captions={captions}
+                  screenCapture={screenCapture}
                   onClose={() => setNarrationTranscript(false)}
                   onCorrect={(takeId, at) => {
                     setNarrationTranscript(false);
@@ -1670,6 +1762,7 @@ export function EditorScreen({
             onApply={applyTranscriptCuts}
             onPreview={previewTranscriptCut}
             onStopPreview={stopTranscriptPreview}
+            screenCapture={screenCapture}
             onClose={() => {
               stopTranscriptPreview();
               setTranscriptSession(null);
@@ -1701,7 +1794,7 @@ const styles = StyleSheet.create({
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
-  error: { textAlign: 'center', padding: 16 },
+  error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
     height: 48,
     flexDirection: 'row',
@@ -1709,9 +1802,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  wrappedTransport: { height: 'auto', flexWrap: 'wrap', justifyContent: 'space-evenly' },
-  wrappedTimes: { flex: 0, flexBasis: '100%', justifyContent: 'center' },
-  wrappedSwitchSlot: { flex: 0 },
+  wrappedTransport: { height: 'auto', flexDirection: 'column', alignItems: 'stretch' },
+  wrappedTimes: { flex: 0, justifyContent: 'center' },
+  wrappedCell: { flex: 1, alignItems: 'center' },
+  wrappedCellStart: { alignItems: 'flex-start' },
+  wrappedCellEnd: { alignItems: 'flex-end' },
+  wrappedRow: { flexDirection: 'row', alignItems: 'center' },
   snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   snapPill: {
     flexDirection: 'row',
@@ -1735,5 +1831,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  playBlocked: { opacity: 0.4 },
   tools: { justifyContent: 'center' },
 });

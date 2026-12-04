@@ -23,6 +23,8 @@ export function editorAddAnchor(
   layout: { starts: readonly number[]; totalMs: number },
   timeMs: number,
   freshId: () => string,
+  /** Each clip's source frame length, ms: a cut within a frame of an edge is that edge. */
+  frameMs: readonly number[] = [],
 ): ClipAnchor {
   return view === 'clips'
     ? anchorForPlayhead(
@@ -31,7 +33,7 @@ export function editorAddAnchor(
         layout.totalMs,
         timeMs,
       )
-    : anchorForExactPlayhead(clips, layout.starts, layout.totalMs, timeMs, freshId);
+    : anchorForExactPlayhead(clips, layout.starts, layout.totalMs, timeMs, freshId, frameMs);
 }
 
 /**

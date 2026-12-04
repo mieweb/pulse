@@ -12,6 +12,7 @@ export function ExportButton({
   disabled,
   testID,
   compact = false,
+  narrow = false,
 }: {
   onPress: () => void;
   disabled?: boolean;
@@ -19,6 +20,8 @@ export function ExportButton({
   testID?: string;
   /** An icon-only, full-size target when the action shares an editing toolbar. */
   compact?: boolean;
+  /** Less side padding, for the recorder's row when it's short of room (`commandRowLayout`). */
+  narrow?: boolean;
 }) {
   return (
     <Pressable
@@ -31,6 +34,7 @@ export function ExportButton({
       style={({ pressed }) => [
         styles.button,
         compact && styles.compact,
+        narrow && styles.narrow,
         disabled ? styles.disabled : pressed && styles.pressed,
       ]}>
       {compact ? (
@@ -56,6 +60,7 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: Opacity.pressed },
   compact: { width: HEIGHT, paddingHorizontal: 0 },
+  narrow: { paddingHorizontal: 8 },
   disabled: { opacity: Opacity.disabled },
   text: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

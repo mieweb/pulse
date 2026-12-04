@@ -11,3 +11,73 @@ index f15b5a3..9707524 100644
      RecorderUtils.clearDirectory(globalDir)
      lastGlobalRecording = null
    }
+diff --git a/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift b/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
+--- a/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
++++ b/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
+@@ -36,6 +36,7 @@
+   private let fileManager: FileManager = .default
+   private let nodeURL: URL
+   private var sawMicBuffers = false
++  private var pulseDestination: [String: Any] = [:]
+
+   // MARK: – Init
+   override init() {
+@@ -84,7 +85,7 @@
+   override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+     startListeningForStopSignal()
+
+-    guard let groupID = hostAppGroupIdentifier else {
++    guard hostAppGroupIdentifier != nil else {
+       finishBroadcastWithError(
+         NSError(
+           domain: "SampleHandler",
+@@ -95,8 +96,7 @@
+       return
+     }
+
+-    // Clean up old recordings
+-    cleanupOldRecordings(in: groupID)
++    pulseDestination = PulseScreenBeatInbox.shared()?.destination(at: Date()) ?? [:]
+
+     // Start recording
+     let screen: UIScreen = .main
+@@ -112,22 +112,6 @@
+     }
+   }
+
+-  private func cleanupOldRecordings(in groupID: String) {
+-    guard let docs = fileManager.containerURL(
+-      forSecurityApplicationGroupIdentifier: groupID)?
+-      .appendingPathComponent("Library/Documents/", isDirectory: true)
+-    else { return }
+-
+-    do {
+-      let items = try fileManager.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)
+-      for url in items where url.pathExtension.lowercased() == "mp4" {
+-        try? fileManager.removeItem(at: url)
+-      }
+-    } catch {
+-      // Non-critical error, continue with broadcast
+-    }
+-  }
+-
+   override func processSampleBuffer(
+     _ sampleBuffer: CMSampleBuffer,
+     with sampleBufferType: RPSampleBufferType
+@@ -172,6 +156,16 @@
+
+     guard let groupID = hostAppGroupIdentifier else { return }
+
++    // A movie gets acknowledged individually after its beat is saved in the app.
++    if let inbox = PulseScreenBeatInbox.shared() {
++      do {
++        try inbox.publish(outputURL, destination: pulseDestination, micEnabled: sawMicBuffers)
++        return
++      } catch {
++        // If staging fails, retain the finished movie through the original recovery path.
++      }
++    }
++
+     // Get container directory
+     guard let containerURL = fileManager
+       .containerURL(forSecurityApplicationGroupIdentifier: groupID)?

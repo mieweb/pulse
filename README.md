@@ -72,6 +72,14 @@ flowchart TB
 
 ### Recording & camera
 
+- **About → iOS quick capture setup** has illustrated instructions for the shortcuts on your device. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
+- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, slide up or down to zoom, and release to add a beat to the bottom strip. Unlock and open Pulse to find the session’s beats in one new project.
+- To switch from Apple Camera to Pulse, add **Pulse Camera** to Control Center. With Apple Camera open, open Control Center and tap **Pulse Camera**. [iPhone Control Center guide](https://support.apple.com/guide/iphone/use-and-customize-control-center-iph59095ec58/27/ios/27)
+- To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget and unlock if prompted to open the standard recorder.
+- On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. The first hold opens the recorder. Release the button and wait for the live camera preview before starting a take.
+- On iPhones with a physical Camera Control, open **Settings → Camera → Camera Control** and select **Pulse**. Click the Camera Control using your configured single or double click to open the recorder. [Apple’s setup guide](https://support.apple.com/guide/iphone/iph3940f00d2/ios)
+- In the unlocked recorder, record at least one clip, then lightly press the lower-right Camera Control and slide to choose where the next take goes. The cursor in the clip strip follows your finger. You can also tap a gap in the strip. [Camera Control setup and gestures](docs/one-handed-navigation.md#ios-system-camera-controls)
+- With the camera live, hold the circular shutter or hardware shutter to record and release to finish. Quick taps or clicks start and stop a hands-free take.
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
@@ -121,8 +129,9 @@ flowchart TB
 
 - Pair with a server by scanning a QR / opening a `pulsecam://` deep link — trust-on-first-use confirmation, capability negotiation against the server's `/capabilities` endpoint
 - TUS v1 uploads that retry with exponential backoff, resuming from the server's true byte offset; they carry on in the background, and a link is used once — if an upload can't finish (or the app is killed), it's cleaned up and a new link is the retry
-- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft
-- Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. The way back opens only on a tap, and its button names the host it leads to
+- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft. A project without a place of its own (a Blank project, a Duplicate, an imported `.pulse`) never has a place preselected: Export preselects the newest server paired without a place, or nothing until you choose
+- Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. A web return opens only from the explicit browser action
+- A TimeHuddle project can register its originating app and workflow. After delivery, **Back to TimeHuddle** reopens the release or branch build that started the recording. [Native pairing contract and supported routes](docs/native-return.md)
 - A Pulse uploads as one video, plus its captions (WebVTT), beat manifest and thumbnail — each declaring `relatedTo` the video
 - A finished upload's Watch and Copy link live in the draft's ⋯ menu on Home. Copy link shares a read-only view link (servers on protocol 2.2+), never the upload token
 - Bearer tokens stored in the secure keychain, never in the database
@@ -192,6 +201,14 @@ Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev b
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;
 the plugin preserves the startup fix when regenerating `ios/` with a clean prebuild.
+
+Standalone iOS prebuild embeds the WidgetKit control and the locked capture extension from
+`plugins/ios-camera/`. The release workflow needs a separate App Store provisioning profile
+for each bundle ID, `com.mieweb.pulse.PulseCameraControl` and `com.mieweb.pulse.PulseLockedCamera`.
+Regenerate the native project with `npx expo prebuild --clean --platform ios` after updating the target wiring.
+The standard recorder and the locked shutter take their drag-to-zoom curve from
+[`scripts/gen-recorder-zoom.js`](scripts/gen-recorder-zoom.js). Run `node scripts/gen-recorder-zoom.js`
+after changing the curve to update the React Native worklet. Prebuild generates its Swift counterpart.
 
 The [iOS release workflow](.github/workflows/build-ios-from-expo.yml) uses GitHub's
 `xcode-27` runner and selects `/Applications/Xcode_27.2.app`. Before prebuild,

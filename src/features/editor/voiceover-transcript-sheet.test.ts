@@ -45,8 +45,8 @@ jest.mock('react-native', () => ({
   TextInput: 'TextInput',
   View: 'View',
 }));
-jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+jest.mock('@/features/recorder/sheet-stop-bar', () => ({
+  useSheetStopBar: () => ({ insets: { top: 0, bottom: 0 }, stopBar: null }),
 }));
 jest.mock('@/components/primary-button', () => ({ PrimaryButton: 'PrimaryButton' }));
 jest.mock('./editor-controls', () => ({ CommandButton: 'CommandButton' }));

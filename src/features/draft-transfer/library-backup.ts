@@ -131,6 +131,16 @@ function checkUndoMedia(
   }
 }
 
+// Both a backup we write and a database we import must drop this install's launch permissions.
+// A staged database can predate migration 0028.
+function clearNativeReturns(conn: SQLiteDatabase): void {
+  const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(drafts)');
+  if (columns.some((column) => column.name === 'native_return_url')) {
+    conn.execSync('UPDATE drafts SET native_return_url = NULL, upload_ref = NULL');
+    conn.execSync('UPDATE upload_destinations SET native_return_url = NULL');
+  }
+}
+
 /** Write the whole library to a `.pulse` backup in the cache and return its URI for sharing. */
 export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Promise<string> {
   await waitForUndoHistory();
@@ -150,6 +160,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       copy.execSync('PRAGMA journal_mode = DELETE;'); // one self-contained file, no -wal beside it
       // Exports aren't carried: a restored draft merges again instead of trusting a stale one.
       copy.execSync('UPDATE drafts SET merged_signature = NULL, merged_duration_ms = NULL');
+      clearNativeReturns(copy);
       clearLocalTables(copy); // this phone's outbox, receipts and installation id stay here
       version = schemaVersion(copy);
       // The files the COPY's rows reference, so the manifest matches the database in it.
@@ -253,17 +264,25 @@ function readManifest(stage: Directory): BackupManifest {
 }
 
 /**
- * Migrate a throwaway copy of a backup's database and check it holds this build's whole schema: a
- * file with a valid migration log but missing tables would otherwise replace a working library
- * and fail on the next launch.
+ * Verify the staged archive database on a migrated copy before replacing the live library.
+ * Use the verified copy for archives that need local tables to preserve this device's receipts.
  */
-async function assertCompleteOnceMigrated(db: SQLiteDatabase, stage: Directory): Promise<void> {
+async function prepareRestoreDatabase(db: SQLiteDatabase, stage: Directory): Promise<void> {
   const check = openDatabaseSync('check.db', { useNewConnection: true }, plainPath(stage.uri));
   try {
     backupDatabaseSync({ sourceDatabase: db, destDatabase: check });
     await migrate(drizzle(check), migrations);
     assertCurrentSchema(check);
     finishVoiceoverPictureMigration(check);
+    // Archives before migration 0020 have no local tables to receive this phone's receipts.
+    // Stage the validated copy for these archives so relaunch can carry those values across.
+    if (
+      !db.getFirstSync(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_settings'",
+      )
+    ) {
+      backupDatabaseSync({ sourceDatabase: check, destDatabase: db });
+    }
   } finally {
     check.closeSync();
   }
@@ -319,7 +338,8 @@ export async function restoreLibraryBackup(
       }
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
-      await assertCompleteOnceMigrated(db, stage);
+      await prepareRestoreDatabase(db, stage);
+      clearNativeReturns(db);
       const tables = db.getAllSync<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'upload_destinations'",
       );

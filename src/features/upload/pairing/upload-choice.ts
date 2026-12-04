@@ -4,6 +4,7 @@ import { hostOf, shortHost } from '@/utils/format';
 import { cleanApp, readReturnUrl } from './deep-link';
 import type { DestinationOption } from './destination-options';
 import { openNewLink } from './link-messages';
+import { readNativeReturnUrl } from './native-return';
 
 /** What the export screen knows of the draft (`draftPlaceQuery`): its place, if it has one. */
 export type DraftPlace = {
@@ -37,7 +38,10 @@ export type UploadChoice = {
  * draft's own name, else by the place's label while its expired row is still in the pool
  * (`placeLabel`), else by the server's host. The person can still pick another destination.
  *
- * Any other draft defaults to the newest destination, as it always has.
+ * Any other draft (a Blank project, a Duplicate, an imported `.pulse`) is never given a place:
+ * a place's link is another ticket's single upload, so one tap must not spend it on this draft.
+ * It defaults to the newest destination that isn't a place (a server paired without a `ref`),
+ * else to nothing, and the person picks. Places stay in the list to pick.
  *
  * Nothing is decided before it is known: no default until the draft has loaded (`draft`
  * undefined), and no "open a new link" until the pool has (`poolReady`) — an empty pool that
@@ -58,7 +62,11 @@ export function uploadChoice(args: {
   const destinations = ownDestination
     ? [ownDestination, ...pool.filter((d) => d !== ownDestination)]
     : [...pool];
-  const defaultId = !draft ? null : place ? (ownDestination?.id ?? null) : (pool[0]?.id ?? null);
+  const defaultId = !draft
+    ? null
+    : place
+      ? (ownDestination?.id ?? null)
+      : (pool.find((d) => d.ref === null)?.id ?? null);
   const selectedId = pickedId && pool.some((d) => d.id === pickedId) ? pickedId : defaultId;
   // Only an unsent draft: uploading, its link was just claimed; uploaded, it needs none.
   const reopen =
@@ -85,4 +93,34 @@ export function returnToFor(
   if (destination.server !== draft.server || destination.ref !== draft.ref) return null;
   const url = readReturnUrl(destination.returnUrl)?.url;
   return url ? { url, app: cleanApp(destination.app) } : null;
+}
+
+type NativeReturnProject = Pick<DraftPlace, 'uploadStatus' | 'server'> & {
+  nativeReturnUrl: string | null;
+  uploadedToOwnPlace: boolean;
+};
+
+/** Only a delivery to this project's registered place unlocks the originating app. */
+function deliveredCallback(draft: NativeReturnProject | undefined): string | null {
+  return draft?.uploadStatus === 'uploaded' && draft.uploadedToOwnPlace && draft.server
+    ? readNativeReturnUrl(draft.nativeReturnUrl, draft.server)
+    : null;
+}
+
+export function nativeReturnFor(
+  draft: NativeReturnProject | undefined,
+  readProject: () => NativeReturnProject | undefined,
+  openUrl: (url: string) => Promise<unknown>,
+): { app: string; open(): Promise<void> } | null {
+  const url = deliveredCallback(draft);
+  if (!url) return null;
+  return {
+    app: 'TimeHuddle',
+    async open() {
+      // Recheck the project and its last delivery at the tap. A newer upload, deletion or
+      // invalid stored route can invalidate the action between rendering and pressing it.
+      if (deliveredCallback(readProject()) !== url) throw new Error('Return is unavailable.');
+      await openUrl(url);
+    },
+  };
 }
