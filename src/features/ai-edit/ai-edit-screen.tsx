@@ -5,6 +5,7 @@ import {
   AppState,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -23,6 +24,7 @@ import { useToast } from '@/features/toast/toast-provider';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
 
+import { AiEditGuide } from './ai-edit-guide';
 import { isAiEditingEnabled } from './enabled';
 import {
   runProjectCut,
@@ -71,6 +73,8 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
   const [before, setBefore] = useState(String(DEFAULT_CUE_BEFORE_MS));
   const [after, setAfter] = useState(String(DEFAULT_CUE_AFTER_MS));
   const [typing, setTyping] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideButton = useRef<View>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -328,6 +332,16 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
               {busy ? 'Cancel' : 'Back to editor'}
             </Text>
           </Pressable>
+          {enabled && !busy && !typing && (
+            <Pressable
+              ref={guideButton}
+              accessibilityRole="button"
+              testID="ai-edit.guide"
+              style={styles.close}
+              onPress={() => setGuideOpen(true)}>
+              <Text style={[styles.buttonText, { color: theme.text }]}>AI edit guide</Text>
+            </Pressable>
+          )}
           {typing && (
             <Pressable
               accessibilityRole="button"
@@ -340,6 +354,16 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
           )}
         </View>
       </View>
+      <Modal
+        visible={enabled && guideOpen}
+        animationType="slide"
+        onRequestClose={() => setGuideOpen(false)}
+        onDismiss={() => {
+          if (guideButton.current)
+            AccessibilityInfo.sendAccessibilityEvent(guideButton.current, 'focus');
+        }}>
+        <AiEditGuide onClose={() => setGuideOpen(false)} />
+      </Modal>
     </KeyboardAvoidingView>
   );
 }

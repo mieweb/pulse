@@ -1,0 +1,53 @@
+{
+  "platform": "iPhone 17 Pro simulator, iOS 26.0",
+  "nativeShell": "2.9.2 (1), Release",
+  "bundleAndConfig": "2.10.0, local Hermes bundle",
+  "syntheticProject": {
+    "content": "A landscape drawing gains a sun and a boat during one beat.",
+    "sourceDurationMs": 16000,
+    "voiceoverRangeMs": [3000, 4500],
+    "afterNarrationOnly": {
+      "ranges": [[3000, 4500]],
+      "clipSourceMuted": [true],
+      "projectSourceMuted": false,
+      "voiceovers": 1,
+      "undoSteps": 1,
+      "redoSteps": 0
+    }
+  },
+  "screenshots": {
+    "editorBefore": "editor-before.png",
+    "editorAfter": "editor-after.png",
+    "cueFormAndGuideEntry": "form-with-guide.png",
+    "guide": "guide.png",
+    "guideAtAccessibilityExtraLarge": "guide-large.png"
+  },
+  "guide": {
+    "entry": "Editor → AI edit → AI edit guide",
+    "pages": ["Narration only", "Spoken cue", "Review the edit"],
+    "offlineImages": ["apply.png", "cue-settings.png", "editor-after.png"],
+    "bundledImagesMatchSourceFiles": true,
+    "textSizes": ["Large", "Accessibility Extra Large"],
+    "pagesReadByFooterAtAccessibilityExtraLarge": [
+      "Narration only",
+      "Spoken cue",
+      "Review the edit"
+    ],
+    "lowerInstructionsAndCloseVisibleOnAllPages": true,
+    "reviewPageScrollUpAndReadMoreVerified": true,
+    "retainedCueSettingsOnReturn": {
+      "mode": "Spoken cue",
+      "word": "mark",
+      "beforeMs": 75,
+      "afterMs": 350
+    },
+    "projectAndUndoHistoryUnchangedByGuide": true,
+    "ordinaryReleaseHidesAiEdit": true,
+    "guideMentionInAboutTestNotes": true
+  },
+  "remainingPhysicalChecks": [
+    "Left- and right-handed thumb reach",
+    "Spoken VoiceOver feedback",
+    "Physical-device playback and export"
+  ]
+}

@@ -88,7 +88,7 @@ flowchart TB
 
 ### Editing & export
 
-- The iPhone developer build includes **AI edit**. Keep the picture under narration or around a spoken cue, then undo the whole edit in one step. [Modes, timing, and testing](docs/ai-editing.md)
+- On a developer iPhone build, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
   project**: **Blank project** opens the camera, while creating a new **Summary** opens its
   collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
