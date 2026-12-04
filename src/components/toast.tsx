@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { EaseOut } from '@/constants/motion';
 import { FloatShadow, Opacity, Spacing, SystemColors } from '@/constants/theme';
@@ -159,6 +159,10 @@ export function Toast({
   const mode = useThemeMode();
   const insets = useSafeAreaInsets();
   const { kind, title, message, action } = content;
+  // The container sits below the safe area; the clearance (`drop`) moves the toast further down
+  // in its transform instead, so a notice that grows or goes under a finger is matched on the UI
+  // thread in the same frame (a change to the container's `top` would land a frame apart).
+  const base = insets.top + Spacing.two;
   const top = Math.max(insets.top, clearance) + Spacing.two;
   const hidden = -(top + OFFSCREEN);
 
@@ -179,6 +183,23 @@ export function Toast({
   // A swipe that throws the toast away runs its own spring; the exit mustn't start a second one.
   const swiped = useSharedValue(false);
   const isLeaving = useSharedValue(leaving);
+  const drop = useSharedValue(top - base);
+
+  // A toast under a finger stays where the finger has it when the clearance moves: `y` and the
+  // drag's start take the difference, and the pan settles it at its new place on release.
+  useEffect(() => {
+    const next = top - base;
+    scheduleOnUI(() => {
+      'worklet';
+      const delta = next - drop.get();
+      if (delta === 0) return;
+      if (dragging.get()) {
+        y.set(y.get() - delta);
+        dragStart.set(dragStart.get() - delta);
+      }
+      drop.set(next);
+    });
+  }, [top, base, drop, dragging, y, dragStart]);
 
   // The first toast slides in whole; a replacement swaps in at once.
 
@@ -194,9 +215,8 @@ export function Toast({
       else y.set(withTiming(hidden, EXIT, done));
     } else {
       // Arriving, or replaced while leaving (from wherever it got to), or replaced while up
-      // (already at rest, so nothing moves). A toast under a finger stays where the finger has
-      // it: this also reruns when `hidden` moves (a notice above it grew or went), and the pan
-      // settles it when the finger lets go.
+      // (already at rest, so nothing moves). This also reruns when `hidden` moves (a notice above
+      // it grew or went); a toast under a finger is left to the pan (see `drop`).
       swiped.set(false);
       if (!dragging.get()) y.set(withTiming(0, ENTER));
       if (fade) opacity.set(withTiming(1, FADE));
@@ -278,8 +298,8 @@ export function Toast({
     // Translate only on the glass: iOS stops drawing it when a parent view is partly
     // transparent, so a fade left the text with no background. Opacity only on the card.
     fade
-      ? { opacity: opacity.get(), transform: [{ translateY: y.get() }] }
-      : { transform: [{ translateY: y.get() }] },
+      ? { opacity: opacity.get(), transform: [{ translateY: y.get() + drop.get() }] }
+      : { transform: [{ translateY: y.get() + drop.get() }] },
   );
 
   const body = (
@@ -336,7 +356,7 @@ export function Toast({
   );
 
   return (
-    <Root pointerEvents="box-none" style={[styles.container, { top }]}>
+    <Root pointerEvents="box-none" style={[styles.container, { top: base }]}>
       <GestureDetector gesture={swipe}>
         <Animated.View style={[styles.slide, slide]}>
           <Pressable
