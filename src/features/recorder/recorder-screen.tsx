@@ -1165,6 +1165,10 @@ export function RecorderScreen({
               />
               <View
                 // Reserve the Edit target so the other commands stay put before the first take.
+                // Not collapsable: otherwise Android's renderer keeps Edit inside this view only
+                // while it's hidden (scale 0, no touches), and Edit moves to the row each time the
+                // first clip lands or goes (as Undo did in its pill, `history-buttons.tsx`).
+                collapsable={false}
                 style={!canOpenEdit && styles.hiddenCommand}
                 pointerEvents={canOpenEdit ? 'auto' : 'none'}
                 accessibilityElementsHidden={!canOpenEdit}
