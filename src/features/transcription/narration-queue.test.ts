@@ -72,6 +72,19 @@ it('abandons partial inference on capture and discards a take removed before res
   expect(saveVoiceoverTranscript).not.toHaveBeenCalled();
 });
 
+it("keeps a take's words from another model instead of transcribing it again", async () => {
+  jest.mocked(getVoiceoverTake).mockResolvedValue({
+    ...take,
+    transcriptModel: MODELS[1].id,
+    transcriptStatus: 'done',
+    transcriptWords: JSON.stringify(words),
+  });
+  requestVoiceoverTranscripts([take], model);
+  await tick();
+  expect(transcribeWords).not.toHaveBeenCalled();
+  expect(saveVoiceoverTranscript).not.toHaveBeenCalled();
+});
+
 it('distinguishes successful silence from failed recognition', async () => {
   jest.mocked(transcribeWords).mockResolvedValueOnce([]);
   requestVoiceoverTranscripts([take], model);
