@@ -11,6 +11,39 @@ index f15b5a3..9707524 100644
      RecorderUtils.clearDirectory(globalDir)
      lastGlobalRecording = null
    }
+diff --git a/node_modules/react-native-nitro-screen-recorder/android/src/main/java/com/margelo/nitro/nitroscreenrecorder/ScreenRecordingService.kt b/node_modules/react-native-nitro-screen-recorder/android/src/main/java/com/margelo/nitro/nitroscreenrecorder/ScreenRecordingService.kt
+--- a/node_modules/react-native-nitro-screen-recorder/android/src/main/java/com/margelo/nitro/nitroscreenrecorder/ScreenRecordingService.kt
++++ b/node_modules/react-native-nitro-screen-recorder/android/src/main/java/com/margelo/nitro/nitroscreenrecorder/ScreenRecordingService.kt
+@@ -196,12 +196,28 @@
+       releaseIntent,
+       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+     )
++
++    // A tap brings the app's task to the front, as its launcher icon does: the launcher intent
++    // with FLAG_ACTIVITY_NEW_TASK reuses the running task and activity (no new one), so the
++    // person lands where they were, where the app shows its Stop.
++    val openIntent = packageManager.getLaunchIntentForPackage(packageName)
++    val openPendingIntent = openIntent?.let {
++      PendingIntent.getActivity(
++        this,
++        2,
++        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++      )
++    }
++    val appName = applicationInfo.loadLabel(packageManager)
+ 
+     return NotificationCompat.Builder(this, CHANNEL_ID)
+       .setContentTitle(if (forRecording) "Recording screen..." else "Screen recording ready")
+       .setContentText(
+-        if (forRecording) "Tap to stop recording" else "Ready to start recording"
++        if (openPendingIntent != null) "Tap to open $appName"
++        else if (forRecording) "Use Stop to end the recording" else "Ready to start recording"
+       )
++      .setContentIntent(openPendingIntent)
+       .setSmallIcon(android.R.drawable.ic_media_play)
+       .setOngoing(true)
+       .setPriority(NotificationCompat.PRIORITY_LOW)
 diff --git a/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift b/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
 --- a/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
 +++ b/node_modules/react-native-nitro-screen-recorder/lib/commonjs/expo-plugin/support/broadcastExtensionFiles/SampleHandler.swift
