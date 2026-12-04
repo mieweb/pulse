@@ -111,7 +111,7 @@ function rubberBand(offset: number): number {
 /**
  * On iOS the toast lives in `FullWindowOverlay`, a UIWindow of its own above every modal, so it
  * gets its own gesture-handler root rather than relying on the app's. That root is sized to the
- * toast (the positioned container below), never the full window: the overlay passes a touch
+ * toast (inside the positioned container below), never the full window: the overlay passes a touch
  * through only when nothing inside it claims it, so a full-window root would swallow every touch
  * on the screen beneath. On Android the toast is a plain sibling inside the app's root.
  */
@@ -159,9 +159,10 @@ export function Toast({
   const mode = useThemeMode();
   const insets = useSafeAreaInsets();
   const { kind, title, message, action } = content;
-  // The container sits below the safe area; the clearance (`drop`) moves the toast further down
-  // in its transform instead, so a notice that grows or goes under a finger is matched on the UI
-  // thread in the same frame (a change to the container's `top` would land a frame apart).
+  // The container sits at `base + drop`: the clearance (`drop`) is a shared value, so a notice
+  // that grows or goes under a finger moves the container and the drag together on the UI thread.
+  // It moves the container, not the card, so the card stays inside it: on iOS the overlay hands a
+  // touch only to a view whose bounds hold it.
   const base = insets.top + Spacing.two;
   const top = Math.max(insets.top, clearance) + Spacing.two;
   const hidden = -(top + OFFSCREEN);
@@ -308,12 +309,13 @@ export function Toast({
     ],
   );
 
+  const position = useAnimatedStyle(() => ({ top: base + drop.get() }));
   const slide = useAnimatedStyle(() =>
     // Translate only on the glass: iOS stops drawing it when a parent view is partly
     // transparent, so a fade left the text with no background. Opacity only on the card.
     fade
-      ? { opacity: opacity.get(), transform: [{ translateY: y.get() + drop.get() }] }
-      : { transform: [{ translateY: y.get() + drop.get() }] },
+      ? { opacity: opacity.get(), transform: [{ translateY: y.get() }] }
+      : { transform: [{ translateY: y.get() }] },
   );
 
   const body = (
@@ -370,41 +372,43 @@ export function Toast({
   );
 
   return (
-    <Root pointerEvents="box-none" style={[styles.container, { top: base }]}>
-      <GestureDetector gesture={swipe}>
-        <Animated.View style={[styles.slide, slide]}>
-          <Pressable
-            onPress={() => onDismiss(id)}
-            onPressIn={() => onHold(id)}
-            onPressOut={() => onRelease(id)}
-            // VoiceOver's escape (two-finger scrub) closes it like a tap does.
-            onAccessibilityEscape={() => onDismiss(id)}
-            // With an action, not one element: VoiceOver would read it as a whole and never
-            // reach the button. The text and the button are then separate elements (the toast
-            // is announced as it appears either way).
-            accessible={!action}
-            accessibilityRole="alert"
-            accessibilityHint="Dismisses this message. You can also swipe it up."
-            style={styles.press}>
-            {LIQUID_GLASS ? (
-              <GlassView
-                glassEffectStyle="regular"
-                colorScheme={mode}
-                tintColor={FROST[mode]}
-                style={styles.banner}>
-                {body}
-              </GlassView>
-            ) : (
-              // `cardRaised`, not `card`: white in light, and in dark a step lighter than the
-              // cards beneath, where the shadow doesn't show.
-              <View style={[styles.banner, FloatShadow, { backgroundColor: theme.cardRaised }]}>
-                {body}
-              </View>
-            )}
-          </Pressable>
-        </Animated.View>
-      </GestureDetector>
-    </Root>
+    <Animated.View pointerEvents="box-none" style={[styles.container, position]}>
+      <Root pointerEvents="box-none" style={styles.root}>
+        <GestureDetector gesture={swipe}>
+          <Animated.View style={[styles.slide, slide]}>
+            <Pressable
+              onPress={() => onDismiss(id)}
+              onPressIn={() => onHold(id)}
+              onPressOut={() => onRelease(id)}
+              // VoiceOver's escape (two-finger scrub) closes it like a tap does.
+              onAccessibilityEscape={() => onDismiss(id)}
+              // With an action, not one element: VoiceOver would read it as a whole and never
+              // reach the button. The text and the button are then separate elements (the toast
+              // is announced as it appears either way).
+              accessible={!action}
+              accessibilityRole="alert"
+              accessibilityHint="Dismisses this message. You can also swipe it up."
+              style={styles.press}>
+              {LIQUID_GLASS ? (
+                <GlassView
+                  glassEffectStyle="regular"
+                  colorScheme={mode}
+                  tintColor={FROST[mode]}
+                  style={styles.banner}>
+                  {body}
+                </GlassView>
+              ) : (
+                // `cardRaised`, not `card`: white in light, and in dark a step lighter than the
+                // cards beneath, where the shadow doesn't show.
+                <View style={[styles.banner, FloatShadow, { backgroundColor: theme.cardRaised }]}>
+                  {body}
+                </View>
+              )}
+            </Pressable>
+          </Animated.View>
+        </GestureDetector>
+      </Root>
+    </Animated.View>
   );
 }
 
@@ -413,9 +417,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: Spacing.three,
     right: Spacing.three,
-    alignItems: 'center',
     zIndex: 1000,
   },
+  root: { alignItems: 'center' },
   // Both hug the card (the container centres them): stretched across the lane, they made the
   // empty space beside a short toast catch taps and swipes meant for the screen underneath.
   slide: { maxWidth: '100%' },
