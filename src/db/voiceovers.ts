@@ -51,6 +51,10 @@ export function voiceoverTakesQuery(draftId: string) {
 export function voiceoverSettingsQuery(draftId: string) {
   return db
     .select({
+      id: drafts.id,
+      description: drafts.description,
+      descriptionGenerated: drafts.descriptionGenerated,
+      uploadStatus: drafts.uploadStatus,
       sourceAudioMuted: drafts.sourceAudioMuted,
       voiceoverMuted: drafts.voiceoverMuted,
       voiceoverLayout: drafts.voiceoverLayout,

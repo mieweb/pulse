@@ -204,6 +204,13 @@
       "when": 1796027874552,
       "tag": "0028_project_native_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796192626532,
+      "tag": "0029_project_descriptions",
+      "breakpoints": true
     }
   ]
 }

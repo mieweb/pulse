@@ -31,6 +31,8 @@ import m0026 from './0026_voiceover_take_names.sql';
 // Adds picture lineage, take anchors, and the draft's measured native layout.
 import m0027 from './0027_voiceover_picture.sql';
 import m0028 from './0028_project_native_returns.sql';
+// Descriptions carry whether speech may update them after a timeline edit.
+import m0029 from './0029_project_descriptions.sql';
 
   export default {
     journal,
@@ -63,6 +65,7 @@ m0024,
 m0025,
 m0026,
 m0027,
-m0028
+m0028,
+m0029
     }
   }

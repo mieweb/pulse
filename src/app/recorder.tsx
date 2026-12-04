@@ -55,6 +55,7 @@ export default function RecorderRoute() {
   }, [linkPlace]);
   const [newDraft] = useState(() => ({
     name: linkPlace?.name ?? null,
+    description: linkPlace?.description,
     context: linkPlace?.context ?? null,
   }));
   return (

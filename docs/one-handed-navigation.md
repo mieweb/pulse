@@ -111,6 +111,24 @@ The tester confirmed that the upper-left Action button and the lower-right Camer
 supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
 needs a physical slide-and-record check, including thumb reach with each hand.
 
+## Editing a project description
+
+Tap the one-line description above the preview or tap **Description** in the lower editor
+toolbar. **More** brings additional toolbar buttons into view on narrow layouts. Both entries
+open the same multiline field, with **Cancel** and **Save** above the keyboard. Cancel discards
+typing. Save keeps the displayed wording through subsequent audio edits. During a screen
+recording, the sheet also shows the recording's Stop button beneath Save and Cancel.
+
+On the iPhone SE (3rd generation) simulator running iOS 26.0, a recorded test sentence
+produced a description with no transcript supplied. Both editor buttons opened the field.
+Cancelling, saving the generated wording, editing it, and clearing it were verified, including
+reopening the app after a save. On the 375 × 667 pt screen, Save and Cancel ended at y=422 and
+the keyboard began at y=451 at both default and maximum accessibility text sizes. Physical
+thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
+[Editor before](images/project-description/editor-before.png) ·
+[Editor after](images/project-description/editor-after.png) ·
+[Editing above the keyboard](images/project-description/description-keyboard.png)
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,

@@ -92,6 +92,10 @@ flowchart TB
   project**: **Blank project** opens the camera, while creating a new **Summary** opens its
   collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
+- Tap the description above the preview, or **Description** in the lower toolbar, to edit it.
+  With a speech model selected in **Captions**, Pulse can fill an empty description from a
+  short passage of narration, falling back to speech in the video clips. The generated wording
+  follows audio edits until you save your own version. Clearing the text and saving keeps it blank.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
@@ -131,6 +135,9 @@ flowchart TB
 - A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft. A project without a place of its own (a Blank project, a Duplicate, an imported `.pulse`) never has a place preselected: Export preselects the newest server paired without a place, or nothing until you choose
 - Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. A web return opens only from the explicit browser action
 - A TimeHuddle project can register its originating app and workflow. After delivery, **Back to TimeHuddle** reopens the release or branch build that started the recording. [Native pairing contract and supported routes](docs/native-return.md)
+- A place link can supply an optional URL-encoded `description` for a new project, for example
+  `&description=Inspect%20the%20bridge%20deck`. Pulse accepts up to 500 Unicode code points
+  of plain text. Reopening a project from a link preserves its existing description.
 - A Pulse uploads as one video, plus its captions (WebVTT), beat manifest and thumbnail — each declaring `relatedTo` the video
 - A finished upload's Watch and Copy link live in the draft's ⋯ menu on Home. Copy link shares a read-only view link (servers on protocol 2.2+), never the upload token
 - Bearer tokens stored in the secure keychain, never in the database

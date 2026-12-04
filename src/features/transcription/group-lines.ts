@@ -9,6 +9,8 @@ const MAX_DUR_CS = 700;
 
 const SENTENCE_END = /[.!?…。！？]["')\]」』]?$/;
 
+export const endsSentence = (text: string): boolean => SENTENCE_END.test(text);
+
 // Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer, Burmese) and
 // their punctuation. Their tokens are kept apart (each keeps its timing) and joined with no space.
 const NO_SPACE =
@@ -91,7 +93,7 @@ export function linesFromWords(words: TranscriptWord[]): TranscriptLine[] {
     }
     current.push(word);
 
-    if (SENTENCE_END.test(text)) {
+    if (endsSentence(text)) {
       lines.push(flush(current));
       current = [];
       chars = 0;

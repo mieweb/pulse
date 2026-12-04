@@ -24,6 +24,12 @@ export const drafts = sqliteTable(
   {
     id: text('id').primaryKey(),
     name: text('name'),
+    // NULL is eligible for a description from speech. A generated description can follow later
+    // audio edits until the person saves it. An empty string is a deliberate clear.
+    description: text('description'),
+    descriptionGenerated: integer('description_generated', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     // Summary copies never become source work. Only an actual collection records a cutoff;
     // duplicating a summary keeps its marker without advancing the next collection window.
     isSummary: integer('is_summary', { mode: 'boolean' }).notNull().default(false),

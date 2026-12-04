@@ -344,6 +344,7 @@ export function MainToolbar({
   captionsBusy,
   onCaptions,
   onTranscript,
+  onDescription,
   tip,
 }: {
   /** Some clip can be edited (the draft has clips). */
@@ -357,10 +358,18 @@ export function MainToolbar({
   captionsBusy: boolean;
   onCaptions: () => void;
   onTranscript: () => void;
+  onDescription?: () => void;
   tip?: ReactNode;
 }) {
   const tools: Tool[] = [
     { key: 'edit', label: 'Edit', icon: 'pencil', onPress: onEdit, disabled: !canEdit },
+    {
+      key: 'description',
+      label: 'Description',
+      icon: 'doc.text',
+      onPress: () => onDescription?.(),
+      disabled: !onDescription,
+    },
     {
       key: 'transcript',
       label: 'Transcript',
@@ -380,15 +389,11 @@ export function MainToolbar({
   ];
   return (
     <View style={styles.row}>
-      <ScrollView
-        horizontal
-        style={styles.scroll}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.mainTools}>
+      <ScrollableTools contentContainerStyle={styles.mainTools}>
         {tools.map((t) => (
           <ToolButton key={t.key} tool={t} />
         ))}
-      </ScrollView>
+      </ScrollableTools>
     </View>
   );
 }

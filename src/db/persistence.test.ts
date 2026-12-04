@@ -180,6 +180,8 @@ function seedFixture(conn: SQLiteDatabase) {
       {
         id: D,
         name: 'Trip',
+        description: 'A walk along the river.',
+        descriptionGenerated: true,
         uploadServer: 'https://vault.example.org',
         uploadArtifactId: 'art-1',
         uploadStatus: 'uploaded',

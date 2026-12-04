@@ -2,6 +2,7 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { useScreenFocused } from '@/core/navigation/focus';
 import {
   clearClipTranscriptFailures,
   clipWordsOf,
@@ -24,6 +25,7 @@ import { composeCaptions, type CaptionLine, type ClipLayout } from './compose';
 import { useModelReady } from './model';
 import { downloadModel } from './model-manager';
 import { resolveSelectedModel, type WhisperModel } from './models';
+import { generateProjectDescription } from './project-description';
 import { useTranscriptionStatus } from './transcription-status';
 
 export type CaptionsState =
@@ -34,6 +36,9 @@ export type CaptionsState =
   | { status: 'ready' }; // every clip that speaks has its words (some may have failed)
 
 export type DraftCaptions = {
+  /** Project description; undefined until the current draft's metadata arrives. */
+  description: string | null | undefined;
+  descriptionGenerated: boolean;
   model: WhisperModel | null;
   modelReady: boolean;
   /** Speech-model download progress, including when all audible captions are already ready. */
@@ -65,6 +70,8 @@ export function useDraftCaptions(
   segments: readonly Segment[],
   /** Where the clips sit (the editor's preview positions); summed lengths without it. */
   layout?: ClipLayout,
+  /** An export with captions turned off does not supply the project's speech inputs. */
+  describeProject = true,
 ): DraftCaptions {
   const { data: modelRows } = useLiveQuery(selectedModelQuery, []);
   const model = resolveSelectedModel(modelRows[0]?.value ?? null, Platform.OS);
@@ -74,6 +81,7 @@ export function useDraftCaptions(
   ]);
   const { data: takes } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
+  const currentDraft = settings[0]?.id === draftId ? settings[0] : undefined;
   const voiceoverLayout = settings[0]?.voiceoverLayout;
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
@@ -106,6 +114,32 @@ export function useDraftCaptions(
     [segments, clipRows, layout, takes, voiceoverLayout, sourceMuted, voiceoverMuted, model],
   );
   const ready = useModelReady(model);
+  const focused = useScreenFocused();
+  const canDescribe =
+    (currentDraft?.description === null || currentDraft?.descriptionGenerated === true) &&
+    currentDraft?.uploadStatus !== 'uploading';
+  // Saved inputs wake the description up even when a mute or deletion removes the final
+  // line. Animated preview layout updates only affect what captions are drawn on screen.
+  useEffect(() => {
+    if (!focused || !describeProject || !canDescribe) return;
+    try {
+      generateProjectDescription(draftId);
+    } catch (error) {
+      console.warn('[description] could not save a description from speech', error);
+    }
+  }, [
+    focused,
+    describeProject,
+    canDescribe,
+    sourceMuted,
+    voiceoverMuted,
+    voiceoverLayout,
+    segments,
+    model,
+    rows,
+    takes,
+    draftId,
+  ]);
 
   // The clips still missing words, asked for whenever that set changes (or the model arrives).
   const missingKey = composed.missing.join('|');
@@ -187,6 +221,8 @@ export function useDraftCaptions(
   };
 
   return {
+    description: currentDraft?.description,
+    descriptionGenerated: currentDraft?.descriptionGenerated ?? false,
     model,
     modelReady: ready,
     downloadProgress,
