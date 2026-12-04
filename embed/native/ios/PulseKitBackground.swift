@@ -370,12 +370,14 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
     let redirected = task.currentRequest?.url != task.originalRequest?.url
     let nsError = error as NSError?
     let canceled = nsError?.domain == NSURLErrorDomain && nsError?.code == NSURLErrorCancelled
+    // The marker is left even for a cancelled task (an account switched away, say): its job can
+    // resume later, and the next PATCH would go to the same URL that redirected.
+    if redirected, let ns = session.configuration.identifier.flatMap(namespace(ofSession:)),
+      let url = TaskInfo(task.taskDescription)?.url
+    {
+      markRedirected(ns, url)
+    }
     if redirected && !canceled {
-      if let ns = session.configuration.identifier.flatMap(namespace(ofSession:)),
-        let url = TaskInfo(task.taskDescription)?.url
-      {
-        markRedirected(ns, url)
-      }
       let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
       let how = nsError.map { "\($0.domain) \($0.code)" } ?? "HTTP \(status)"
       log("task \(task.taskIdentifier) ended redirected: \(how)")
