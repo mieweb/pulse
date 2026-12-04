@@ -194,12 +194,14 @@ export function Toast({
       else y.set(withTiming(hidden, EXIT, done));
     } else {
       // Arriving, or replaced while leaving (from wherever it got to), or replaced while up
-      // (already at rest, so nothing moves).
+      // (already at rest, so nothing moves). A toast under a finger stays where the finger has
+      // it: this also reruns when `hidden` moves (a notice above it grew or went), and the pan
+      // settles it when the finger lets go.
       swiped.set(false);
-      y.set(withTiming(0, ENTER));
+      if (!dragging.get()) y.set(withTiming(0, ENTER));
       if (fade) opacity.set(withTiming(1, FADE));
     }
-  }, [leaving, id, fade, hidden, onExited, y, opacity, swiped, isLeaving]);
+  }, [leaving, id, fade, hidden, onExited, y, opacity, swiped, isLeaving, dragging]);
 
   // Screen readers hear each toast once, as it appears (or replaces the one that was up). The
   // announcement on both platforms rather than an Android live region, which reads a change to
