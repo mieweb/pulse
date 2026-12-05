@@ -194,6 +194,17 @@ export function PairingSheet() {
             </ThemedText>
           )}
 
+        {/* Plain http, which a link may use only for a local address (allowed-url.ts): say that
+            its videos travel unencrypted, to anyone on the same network. */}
+        {request.kind === 'confirm' && /^http:/i.test(request.link.server) && (
+          <ThemedText
+            type="footnote"
+            themeColor="warning"
+            accessibilityLabel="Local network, not encrypted. Others on this network could see your videos.">
+            Local network · not encrypted. Others on this network could see your videos.
+          </ThemedText>
+        )}
+
         <ThemedText type="body" themeColor="textSecondary">
           {isPaste
             ? 'Paste the link you copied before installing to connect.'
