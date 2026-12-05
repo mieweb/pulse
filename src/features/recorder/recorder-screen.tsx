@@ -17,7 +17,7 @@ import { ThemedView } from '@/components/themed-view';
 import { END, type ClipAnchor } from '@/core/clip-anchor';
 import { orderShown } from '@/features/recorder/insert-point';
 import { insertionPicker, type InsertionSelection } from '@/features/recorder/insertion-picker';
-import { useScreenFocusEffect } from '@/core/navigation/focus';
+import { useScreenFocusEffect, useScreenFocused } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
 import { getSetting, setSetting } from '@/db/settings';
@@ -70,7 +70,7 @@ import {
   useCaptionsModelState,
 } from '@/features/transcription/model-policy';
 import { useClipTranscription } from '@/features/transcription/use-clip-transcription';
-import { useToast } from '@/features/toast/toast-provider';
+import { useToast, useToastClearance } from '@/features/toast/toast-provider';
 import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
 import { useTip } from '@/features/tips/use-tip';
@@ -178,6 +178,9 @@ export function RecorderScreen({
   const embedded = hostContext !== null;
   const permissions = useRecorderPermissions({ micOptional: embedded });
   const { showToast } = useToast();
+  // Toasts land below the timer and the notices (the top band) while the recorder is on show.
+  const [topBand, setTopBand] = useState(0);
+  useToastClearance(useScreenFocused() ? topBand : 0);
   const modelState = useCaptionsModelState();
   const {
     cameraRef,
@@ -943,7 +946,10 @@ export function RecorderScreen({
       <Animated.View pointerEvents="none" style={[styles.reticle, reticleStyle]} />
 
       <View style={[StyleSheet.absoluteFill, styles.overlay]} pointerEvents="box-none">
-        <View pointerEvents="box-none">
+        {/* The top band, from the window's top: measured so toasts keep clear of it. */}
+        <View
+          pointerEvents="box-none"
+          onLayout={({ nativeEvent: { layout } }) => setTopBand(layout.y + layout.height)}>
           <View
             style={[
               styles.topBar,

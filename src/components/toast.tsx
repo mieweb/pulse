@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { EaseOut } from '@/constants/motion';
 import { FloatShadow, Opacity, Spacing, SystemColors } from '@/constants/theme';
@@ -111,7 +111,7 @@ function rubberBand(offset: number): number {
 /**
  * On iOS the toast lives in `FullWindowOverlay`, a UIWindow of its own above every modal, so it
  * gets its own gesture-handler root rather than relying on the app's. That root is sized to the
- * toast (the positioned container below), never the full window: the overlay passes a touch
+ * toast (inside the positioned container below), never the full window: the overlay passes a touch
  * through only when nothing inside it claims it, so a full-window root would swallow every touch
  * on the screen beneath. On Android the toast is a plain sibling inside the app's root.
  */
@@ -133,6 +133,7 @@ export function Toast({
   onHold,
   onRelease,
   onExited,
+  clearance = 0,
 }: {
   /** Passed back with every callback, so the provider can ignore a toast that's been replaced. */
   id: number;
@@ -148,12 +149,23 @@ export function Toast({
   onRelease: (id: number) => void;
   /** The exit (slide, fade or swipe) has finished: the toast is off screen. */
   onExited: (id: number) => void;
+  /**
+   * The bottom of a screen's top band the toast mustn't cover (the recorder's timer and notices),
+   * from the window's top; 0 for none. The toast sits below whichever is lower, it or the safe area.
+   */
+  clearance?: number;
 }) {
   const theme = useTheme();
   const mode = useThemeMode();
   const insets = useSafeAreaInsets();
   const { kind, title, message, action } = content;
-  const hidden = -(insets.top + OFFSCREEN);
+  // The container sits at `base + drop`: the clearance (`drop`) is a shared value, so a notice
+  // that grows or goes under a finger moves the container and the drag together on the UI thread.
+  // It moves the container, not the card, so the card stays inside it: on iOS the overlay hands a
+  // touch only to a view whose bounds hold it.
+  const base = insets.top + Spacing.two;
+  const top = Math.max(insets.top, clearance) + Spacing.two;
+  const hidden = -(top + OFFSCREEN);
 
   // Reduce Motion, read once at launch. Reanimated already makes the slide instant then, which
   // is all the glass can do: iOS stops drawing it under a partly transparent parent, so it can't
@@ -167,11 +179,33 @@ export function Toast({
   const opacity = useSharedValue(fade ? 0 : 1);
   // Where `y` was when the finger took it.
   const dragStart = useSharedValue(0);
+  // How far clearance changes have moved `y` during this drag, applied after the rubber band.
+  const dragShift = useSharedValue(0);
   // A drag holds the toast from its start until the pan finishes, however it finishes.
   const dragging = useSharedValue(false);
   // A swipe that throws the toast away runs its own spring; the exit mustn't start a second one.
   const swiped = useSharedValue(false);
   const isLeaving = useSharedValue(leaving);
+  const drop = useSharedValue(top - base);
+
+  // A toast under a finger stays where the finger has it when the clearance moves: `y` and the
+  // drag's shift take the difference, and the pan settles it at its new place on release.
+  useEffect(() => {
+    // A toast on its way out (swiped or timed out) keeps its drop, so it leaves the screen whole
+    // toward the target it set out for; the next toast takes the new clearance.
+    if (leaving) return;
+    const next = top - base;
+    scheduleOnUI(() => {
+      'worklet';
+      const delta = next - drop.get();
+      if (delta === 0) return;
+      if (dragging.get()) {
+        y.set(y.get() - delta);
+        dragShift.set(dragShift.get() - delta);
+      }
+      drop.set(next);
+    });
+  }, [top, base, leaving, drop, dragging, y, dragShift]);
 
   // The first toast slides in whole; a replacement swaps in at once.
 
@@ -184,15 +218,22 @@ export function Toast({
         if (finished) scheduleOnRN(onExited, id);
       };
       if (fade) opacity.set(withTiming(0, FADE, done));
-      else y.set(withTiming(hidden, EXIT, done));
+      else {
+        // Above the screen from where the toast is now: its drop is frozen while it leaves, so
+        // the target is read on the UI thread and a later clearance change doesn't restart it.
+        scheduleOnUI(() => {
+          'worklet';
+          y.set(withTiming(-(base + drop.get() + OFFSCREEN), EXIT, done));
+        });
+      }
     } else {
       // Arriving, or replaced while leaving (from wherever it got to), or replaced while up
-      // (already at rest, so nothing moves).
+      // (already at rest, so nothing moves). Clearance changes move it through `drop`.
       swiped.set(false);
-      y.set(withTiming(0, ENTER));
+      if (!dragging.get()) y.set(withTiming(0, ENTER));
       if (fade) opacity.set(withTiming(1, FADE));
     }
-  }, [leaving, id, fade, hidden, onExited, y, opacity, swiped, isLeaving]);
+  }, [leaving, id, fade, base, drop, onExited, y, opacity, swiped, isLeaving, dragging]);
 
   // Screen readers hear each toast once, as it appears (or replaces the one that was up). The
   // announcement on both platforms rather than an Android live region, which reads a change to
@@ -212,12 +253,13 @@ export function Toast({
         .onStart(() => {
           cancelAnimation(y);
           dragStart.set(y.get());
+          dragShift.set(0);
           dragging.set(true);
           scheduleOnRN(onHold, id);
         })
         .onUpdate((e) => {
           const offset = dragStart.get() + e.translationY;
-          y.set(offset <= 0 ? offset : rubberBand(offset));
+          y.set((offset <= 0 ? offset : rubberBand(offset)) + dragShift.get());
         })
         .onEnd((e) => {
           const projected =
@@ -228,7 +270,7 @@ export function Toast({
             swiped.set(true);
             y.set(
               withSpring(
-                hidden,
+                -(base + drop.get() + OFFSCREEN),
                 { velocity: e.velocityY, dampingRatio: 1, duration: 300, overshootClamping: true },
                 (finished) => {
                   if (finished) scheduleOnRN(onExited, id);
@@ -251,10 +293,12 @@ export function Toast({
         }),
     [
       leaving,
-      hidden,
+      base,
+      drop,
       id,
       y,
       dragStart,
+      dragShift,
       dragging,
       swiped,
       isLeaving,
@@ -265,6 +309,7 @@ export function Toast({
     ],
   );
 
+  const position = useAnimatedStyle(() => ({ top: base + drop.get() }));
   const slide = useAnimatedStyle(() =>
     // Translate only on the glass: iOS stops drawing it when a parent view is partly
     // transparent, so a fade left the text with no background. Opacity only on the card.
@@ -327,41 +372,43 @@ export function Toast({
   );
 
   return (
-    <Root pointerEvents="box-none" style={[styles.container, { top: insets.top + Spacing.two }]}>
-      <GestureDetector gesture={swipe}>
-        <Animated.View style={[styles.slide, slide]}>
-          <Pressable
-            onPress={() => onDismiss(id)}
-            onPressIn={() => onHold(id)}
-            onPressOut={() => onRelease(id)}
-            // VoiceOver's escape (two-finger scrub) closes it like a tap does.
-            onAccessibilityEscape={() => onDismiss(id)}
-            // With an action, not one element: VoiceOver would read it as a whole and never
-            // reach the button. The text and the button are then separate elements (the toast
-            // is announced as it appears either way).
-            accessible={!action}
-            accessibilityRole="alert"
-            accessibilityHint="Dismisses this message. You can also swipe it up."
-            style={styles.press}>
-            {LIQUID_GLASS ? (
-              <GlassView
-                glassEffectStyle="regular"
-                colorScheme={mode}
-                tintColor={FROST[mode]}
-                style={styles.banner}>
-                {body}
-              </GlassView>
-            ) : (
-              // `cardRaised`, not `card`: white in light, and in dark a step lighter than the
-              // cards beneath, where the shadow doesn't show.
-              <View style={[styles.banner, FloatShadow, { backgroundColor: theme.cardRaised }]}>
-                {body}
-              </View>
-            )}
-          </Pressable>
-        </Animated.View>
-      </GestureDetector>
-    </Root>
+    <Animated.View pointerEvents="box-none" style={[styles.container, position]}>
+      <Root pointerEvents="box-none" style={styles.root}>
+        <GestureDetector gesture={swipe}>
+          <Animated.View style={[styles.slide, slide]}>
+            <Pressable
+              onPress={() => onDismiss(id)}
+              onPressIn={() => onHold(id)}
+              onPressOut={() => onRelease(id)}
+              // VoiceOver's escape (two-finger scrub) closes it like a tap does.
+              onAccessibilityEscape={() => onDismiss(id)}
+              // With an action, not one element: VoiceOver would read it as a whole and never
+              // reach the button. The text and the button are then separate elements (the toast
+              // is announced as it appears either way).
+              accessible={!action}
+              accessibilityRole="alert"
+              accessibilityHint="Dismisses this message. You can also swipe it up."
+              style={styles.press}>
+              {LIQUID_GLASS ? (
+                <GlassView
+                  glassEffectStyle="regular"
+                  colorScheme={mode}
+                  tintColor={FROST[mode]}
+                  style={styles.banner}>
+                  {body}
+                </GlassView>
+              ) : (
+                // `cardRaised`, not `card`: white in light, and in dark a step lighter than the
+                // cards beneath, where the shadow doesn't show.
+                <View style={[styles.banner, FloatShadow, { backgroundColor: theme.cardRaised }]}>
+                  {body}
+                </View>
+              )}
+            </Pressable>
+          </Animated.View>
+        </GestureDetector>
+      </Root>
+    </Animated.View>
   );
 }
 
@@ -370,9 +417,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: Spacing.three,
     right: Spacing.three,
-    alignItems: 'center',
     zIndex: 1000,
   },
+  root: { alignItems: 'center' },
   // Both hug the card (the container centres them): stretched across the lane, they made the
   // empty space beside a short toast catch taps and swipes meant for the screen underneath.
   slide: { maxWidth: '100%' },
