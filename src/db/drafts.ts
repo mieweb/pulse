@@ -40,7 +40,14 @@ import {
   compactTranscriptWords,
   planTranscriptCut,
 } from '@/utils/bulk-transcript-cut';
-import { isCaptionsOff, parseCaptionEdit, setCaptionsOff } from './captions';
+import {
+  getCaptionY,
+  isCaptionsOff,
+  parseCaptionEdit,
+  setCaptionEdits,
+  setCaptionsOff,
+  setCaptionY,
+} from './captions';
 import { db, expoDb } from './client';
 import {
   additionHistoryBefore,
@@ -1830,6 +1837,32 @@ export async function setDraftCaptionsOff(draftId: string, off: boolean): Promis
   if ((await isCaptionsOff(draftId)) === off) return;
   await takeOutForChange(draftId, 'edited');
   await setCaptionsOff(draftId, off);
+}
+
+/**
+ * Store clips' edited captions (`setCaptionEdits`), locked like the captions switch: the words
+ * ride the Send in its captions part, so a queued, paused or failed Send is taken out first.
+ */
+export async function setDraftCaptionEdits(
+  draftId: string,
+  values: ReadonlyMap<string, string | null>,
+): Promise<void> {
+  if (values.size === 0) return;
+  assertEditable();
+  await takeOutForChange(draftId, 'edited');
+  await setCaptionEdits(values);
+}
+
+/**
+ * Move the draft's captions (`setCaptionY`), locked like the captions switch: their place rides
+ * the Send, so a queued, paused or failed Send is taken out first. Setting where they already sit
+ * changes nothing, a queued Send included.
+ */
+export async function setDraftCaptionY(draftId: string, y: number | null): Promise<void> {
+  assertEditable();
+  if ((await getCaptionY(draftId)) === y) return;
+  await takeOutForChange(draftId, 'edited');
+  await setCaptionY(draftId, y);
 }
 
 /**

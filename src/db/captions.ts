@@ -22,7 +22,8 @@ export function parseCaptionEdit(json: string | null | undefined): CaptionEdit |
 
 /**
  * Store clips' edited captions (a value per clip id: the JSON, or null for the model's words
- * again), in one transaction, and touch their draft.
+ * again), in one transaction, and touch their draft. Edits go through `setDraftCaptionEdits`
+ * (drafts.ts), which takes a queued Send out first.
  */
 export async function setCaptionEdits(values: ReadonlyMap<string, string | null>): Promise<void> {
   if (values.size === 0) return;
@@ -52,7 +53,10 @@ export async function getCaptionY(draftId: string): Promise<number | null> {
   return row?.captionY ?? null;
 }
 
-/** Move the draft's captions (`y`: the caption's centre, 0 top … 1 bottom of the picture). */
+/**
+ * Move the draft's captions (`y`: the caption's centre, 0 top … 1 bottom of the picture). Edits go
+ * through `setDraftCaptionY` (drafts.ts), which takes a queued Send out first.
+ */
 export async function setCaptionY(draftId: string, y: number | null): Promise<void> {
   await db.update(drafts).set({ captionY: y, lastModified: now }).where(eq(drafts.id, draftId));
 }

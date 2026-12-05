@@ -82,7 +82,9 @@ import {
   deleteDraft,
   renameDraft,
   reorderSegments,
+  setDraftCaptionEdits,
   setDraftCaptionsOff,
+  setDraftCaptionY,
   setDraftContext,
 } from '@/db/drafts';
 import { isCaptionsOff } from '@/db/captions';
@@ -281,9 +283,9 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
       replaces: true,
     });
     expect(nextJobState(job('queued'), send, ctx())).toMatchObject({ kind: 'ignore' });
+    // A waiting job answers with its own keys even when the Send's key is derived differently.
     expect(nextJobState(job('queued'), { ...send, clientKey: 'i:d1:bbbb' }, ctx())).toMatchObject({
-      kind: 'refuse',
-      code: 'draft.locked',
+      kind: 'ignore',
     });
     for (const state of ['preparing', 'uploading', 'delivering'] as const) {
       expect(nextJobState(job(state), send, ctx())).toMatchObject({
@@ -639,6 +641,22 @@ describe('sendDraft and cancelJob', () => {
     expect(await sendDraft('d1', merge)).toEqual(sent);
   });
 
+  it('sending a waiting draft again answers with its keys when they were derived another way', async () => {
+    addDraft('d1');
+    addDraft('d2');
+    const older = await sendDraft('d1', merge);
+    const adopted = await sendDraft('d2', merge);
+    // d1: queued by an older build, whose clientKey covered the cut only.
+    conn.runSync(`UPDATE upload_jobs SET client_key = 'older-key' WHERE draft_id = 'd1'`);
+    // d2: a caption edit adopted outside drafts.ts after the key was made (no edit took it out).
+    conn.runSync(`UPDATE segments SET caption_edit = '{"words":[]}' WHERE draft_id = 'd2'`);
+
+    expect(await sendDraft('d1', merge)).toEqual({ ...older, clientKey: 'older-key' });
+    expect(await sendDraft('d2', merge)).toEqual(adopted);
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: 'older-key' });
+    expect(getUploadJob('d2')).toMatchObject({ state: 'queued', clientKey: adopted.clientKey });
+  });
+
   it('an edit on a queued draft deletes its job; the next Send has a new clientKey, same draftKey', async () => {
     addDraft('d1');
     const first = await sendDraft('d1', merge);
@@ -693,7 +711,32 @@ describe('sendDraft and cancelJob', () => {
     const second = await sendDraft('d1', merge);
     expect(writeSendFiles).toHaveBeenCalledWith('d1', 4000);
     expect(second.draftKey).toBe(first.draftKey);
+    expect(second.clientKey).not.toBe(first.clientKey);
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued' });
+  });
+
+  it('a caption move or word edit takes a queued Send out; the next Send has a new clientKey', async () => {
+    const moved = await queuedWithTarget('d1');
+    const edited = await queuedWithTarget('d2');
+    answer = () => ({ result: null });
+    asked.length = 0;
+
+    // Moving the captions to where they already sit leaves the Send queued.
+    await setDraftCaptionY('d1', null);
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: moved.clientKey });
+
+    await setDraftCaptionY('d1', 0.3);
+    await setDraftCaptionEdits('d2', new Map([['d2-s1', '{"file":"d2-s1.mp4","words":[]}']]));
+    for (const id of ['d1', 'd2']) expect(getUploadJob(id)).toBeNull();
+    await settle();
+    expect(releases()).toEqual([
+      { uploadId: 'u1', clientKey: moved.clientKey, reason: 'edited' },
+      { uploadId: 'u1', clientKey: edited.clientKey, reason: 'edited' },
+    ]);
+
+    // The cut is the same, the captions aren't: the host can't answer with the released upload.
+    expect((await sendDraft('d1', merge)).clientKey).not.toBe(moved.clientKey);
+    expect((await sendDraft('d2', merge)).clientKey).not.toBe(edited.clientKey);
   });
 
   it('the captions switch is refused while the Send uploads, and changes nothing', async () => {

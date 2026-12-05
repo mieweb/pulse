@@ -2,8 +2,7 @@ import type { MergeClip, MergeOptions } from '@mieweb/pulse-editor';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { setCaptionEdits } from '@/db/captions';
-import { deleteSegment, segmentsForDraft } from '@/db/drafts';
+import { deleteSegment, segmentsForDraft, setDraftCaptionEdits } from '@/db/drafts';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import type { Segment } from '@/db/schema';
 import { mergeOptions, toMergeClip } from '@/features/export/editor-merge';
@@ -285,7 +284,7 @@ export function useEditorDraft(draftId: string) {
   const setCaptions = (values: ReadonlyMap<string, string | null>) => {
     setPendingCaptions((p) => new Map([...p, ...values]));
     countCaptionWrites(values.keys(), 1);
-    trackDraftWrite(draftId, setCaptionEdits(values))
+    trackDraftWrite(draftId, setDraftCaptionEdits(draftId, values))
       .catch((e: unknown) => {
         // The rows are the truth: what this write would have set drops (unless newer replaced it).
         setPendingCaptions((p) => {

@@ -586,10 +586,11 @@ stateDiagram-v2
 ```
 
 - **Keys.** `draftKey` is `<installationId>:<draftId>`, the same for every Send of the draft.
-  `clientKey` adds the first 16 hex of SHA-256 over the merged signature, so an edit makes a new
-  one. The server cancels an older `clientKey` with the same `draftKey`.
-- **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit, Move to
-  and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
+  `clientKey` adds the first 16 hex of SHA-256 over the merged signature and the captions (clip
+  caption edits, position, the switch), so an edit to the video or its captions makes a new one.
+  The server cancels an older `clientKey` with the same `draftKey`.
+- **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit (caption
+  words and position included), Move to and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
   `queued`, `needs_credentials` or `failed` job they first take the job out (`cancelJob`): the
   host's target is released and the job's TUS uploads are deleted.
 - **What a Send freezes.** The merged signature, and the send files under `drafts/<id>/send/`
