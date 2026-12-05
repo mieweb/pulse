@@ -27,8 +27,14 @@ jest.mock('./import-log', () => ({ importLog: { info: () => {}, warn: () => {} }
 const mockAlert = jest.fn();
 let mockAppStateChange: (state: string) => void;
 const mockRemove = jest.fn();
+let mockAppState = 'active';
+const mockSetProgress = jest.fn();
 jest.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
   AppState: {
+    get currentState() {
+      return mockAppState;
+    },
     addEventListener: (_event: string, listener: typeof mockAppStateChange) => {
       mockAppStateChange = listener;
       return { remove: mockRemove };
@@ -42,7 +48,7 @@ jest.mock('react', () => ({
   useEffect: (effect: () => () => void) => {
     mockUnmount = effect();
   },
-  useState: () => [null, () => {}],
+  useState: () => [null, mockSetProgress],
 }));
 
 function picker() {
@@ -57,6 +63,7 @@ const mixed: ImagePickerAsset[] = [
 ];
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAppState = 'active';
   mockPermission.mockResolvedValue(true);
   mockPick.mockResolvedValue({ canceled: false, assets: mixed });
   mockAdd.mockResolvedValue({
@@ -160,4 +167,17 @@ it('releases large picker copies as they finish and cleans the remainder on inte
   });
   await picker()('d', anchor);
   expect(mockDelete.mock.calls).toEqual([['a.heic'], ['z.mov'], ['b.mp4']]);
+});
+
+it('stays busy while the picker prepares its files and stops if they arrive in the background', async () => {
+  mockPick.mockImplementationOnce(async () => {
+    expect(mockSetProgress).toHaveBeenLastCalledWith('picking');
+    mockAppState = 'background';
+    return { canceled: false, assets: mixed };
+  });
+  await picker()('d', anchor);
+  expect(mockAdd).not.toHaveBeenCalled();
+  expect(mockAlert).toHaveBeenCalledWith('Import stopped', expect.stringContaining('0 of 3 added'));
+  expect(mockSetProgress).toHaveBeenLastCalledWith(null);
+  expect(mockDelete).toHaveBeenCalledTimes(3);
 });

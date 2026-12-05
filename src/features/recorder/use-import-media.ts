@@ -4,7 +4,7 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
 } from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 
 import type { ClipAnchor } from '@/core/clip-anchor';
 import { useToast } from '@/features/toast/toast-provider';
@@ -39,7 +39,8 @@ function pickedMedia(asset: ImagePickerAsset): PickedMedia {
 export function useImportMedia() {
   const { showToast } = useToast();
   const ensurePhotosAccess = usePhotosAccess();
-  const [step, setStep] = useState<MediaBatchStep | null>(null);
+  const [progress, setProgress] = useState<MediaBatchStep | 'picking' | null>(null);
+  const step = progress === 'picking' ? null : progress;
   const active = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -63,6 +64,7 @@ export function useImportMedia() {
     if (active.current) return;
     const abort = new AbortController();
     active.current = abort;
+    setProgress('picking');
     let picked: PickedMedia[] = [];
     // Keep each picker copy only until its last use, including if two items share a URI.
     const lastUse = new Map<string, number>();
@@ -83,16 +85,21 @@ export function useImportMedia() {
       picked.forEach(({ uri }, index) => lastUse.set(uri, index));
       if (abort.signal.aborted) return;
 
-      setStep({ index: 0, total: picked.length, fraction: 0 });
+      setProgress({ index: 0, total: picked.length, fraction: 0 });
       importLog.info(`picked ${picked.length} for the timeline`);
       // The system picker can background the app on Android. Start observing after it returns.
       appStateSub = AppState.addEventListener('change', (state) => {
         if (state === 'background') abort.abort();
       });
+      // iOS can finish copying a large selection after Pulse has already left the foreground.
+      if (Platform.OS === 'ios' && AppState.currentState === 'background') {
+        Alert.alert('Import stopped', mediaStoppedMessage(picked.length, 0, 0));
+        return;
+      }
       const outcome = await addMediaClips(picked, draftId, {
         signal: abort.signal,
         anchor,
-        onProgress: setStep,
+        onProgress: setProgress,
         onWriting,
         onItemFinished: (index) => {
           const uri = picked[index].uri;
@@ -134,14 +141,14 @@ export function useImportMedia() {
       for (const uri of lastUse.keys()) deleteQuietly(uri);
       if (active.current === abort) {
         active.current = null;
-        setStep(null);
+        setProgress(null);
       }
     }
   }
 
   return {
     importMedia,
-    importing: step !== null,
+    importing: progress !== null,
     progress: step ? (step.index + step.fraction) / step.total : null,
     stepText: step ? `Adding ${step.index + 1} of ${step.total}` : undefined,
     stepCount: step && step.total > 1 ? `${step.index + 1}/${step.total}` : undefined,
