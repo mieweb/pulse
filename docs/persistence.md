@@ -220,7 +220,10 @@ the limit applies again when the batch closes. Addition Undo checks every record
 storage, so a delayed live-query update cannot discard or partly undo the operation.
 
 Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
-picture. Start and end times use the clip’s source clock. Splitting a beat or saving an AI-edited
+picture. Start and end times use the clip’s source clock. Placement saves the source frame duration
+so trims use the same frame as the native picture. For older callouts on trimmed clips, preview,
+export, Send and the host catalog recover that frame duration from the source file. The catalog
+checks the resolved times before offering a saved movie. Splitting a beat or saving an AI-edited
 copy clips each overlay to its surviving source window. Copied beats receive independent
 callout IDs. Duplicate, project transfer and library recovery carry the overlays and the
 draft’s `burn_captions` export choice. Caption burn-in defaults to off.
@@ -231,6 +234,21 @@ migration, timestamped `1796441323813`. It was missing main’s `captions_off` c
 upgrading that schema, 0031 runs main’s original caption-choice SQL and preserves the beta’s
 overlays, timing, edited captions, preferences and Undo history. Live databases and staged
 library-backup verification use the same [migration plan](../src/db/migrate-schema.ts).
+
+New callouts also store the picture lineage used at placement. A legacy baked clip and its
+restored original use different source clocks. Reset keeps callouts and their history in the
+project and hides baked-clock overlays on the original in preview and export. The legacy
+baked-file Reset itself has no Undo step. Undoing a structural edit that restores that
+picture also restores its matching callouts. Project duplication and `.pulse` transfer
+preserve picture lineages when files move. A copied beat or AI-edited copy binds the active
+callouts to its independent picture lineage.
+
+Earlier callouts without a lineage display on the initial picture. An already-reset legacy
+clip has no reliable timing conversion or record of which picture was visible at placement,
+so an unbound callout stays dormant on its restored original. The legacy cleanup retains every
+baked clip in a draft with a saved Undo checkpoint. Changing a sibling clip’s source would
+invalidate the whole stack, including callouts held in removed or split clip snapshots. In
+drafts without a checkpoint, cleanup still preserves clips with callouts or anchored narration.
 
 Placement and its automatically detected end share one Undo step. A manual timing, position,
 shape, text or removal edit records its own before/after value. The overlay and its history

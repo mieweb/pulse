@@ -9,6 +9,7 @@ Use a screen recording with a transition. The [six-second Bookmarks fixture](../
 3. Choose **Shape** and tap each icon. The chosen shape appears on the paused video. Choose **Text bubble** and type. Try another shape and return to the bubble to check the words. The X restores the original appearance. The checkmark keeps the final choice as one Undo step. Use **Undo**, **Redo**, and then reopen the project to check its state.
 4. Open **Captions**, check **Burn captions into video**, and open **Export**. The switch reflects the same choice. Save one movie with it checked and another with it off. With captions disabled in the movie player, both should show the callouts and only the first should show the caption words during their cues. New projects start with burn-in off. A project’s model picker also lets you set the preference before transcription.
 5. Duplicate a project or transfer a `.pulse` copy and verify the callouts, caption setting and history. Reopening the original should show its saved edits. [Project persistence](../persistence.md)
+6. On Android, turn on TalkBack and focus **Edit callout** in the timeline. Double-tap. The playhead should move to that callout’s start and its editing controls should open. Select a second callout and verify that its start time and selected state change accordingly.
 
 ## Test-build evidence
 
@@ -34,3 +35,11 @@ bash modules/pulse-overlay-export/tests/check.sh
 ```
 
 The detector checks local target departure, scrolling, brief interruptions, indistinct targets and variable-frame-rate holds. The export fixtures check the native encoder independently of the app UI. The shared Skia compositor draws callouts and optional captions into transparent images. The native encoder applies them on the video timeline, including when a held frame outlasts an overlay boundary.
+
+With the Android Gradle project generated and an API 28 or newer emulator running, run this from `android/`:
+
+```sh
+./gradlew :pulse-overlay-export:connectedDebugAndroidTest
+```
+
+The Android fixtures decode a half-transparent white overlay on black. They check timestamps and pixel brightness when a source picture arrives one microsecond before a boundary, and when a held picture spans the fractional 30 fps boundaries at one-thirtieth and one-third of a second.

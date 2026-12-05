@@ -175,6 +175,7 @@ describe('copyClipsInto', () => {
     const dst = await target();
     const arrow = {
       id: 'button',
+      sourceLineage: src.b,
       type: 'circle' as const,
       x: 0.1,
       y: 0.2,
@@ -188,7 +189,8 @@ describe('copyClipsInto', () => {
     const copies = await loadCallouts(dst.draftId);
     expect(new Set(copies.map((c) => c.id)).size).toBe(2);
     expect(copies.map((c) => c.id)).not.toContain(arrow.id);
-    for (const copy of copies) expect(copy).toMatchObject({ ...arrow, id: expect.any(String) });
+    for (const copy of copies)
+      expect(copy).toMatchObject({ ...arrow, id: expect.any(String), sourceLineage: copy.clipId });
     const duplicate = await duplicateDraft(src.draftId);
     expect(getBurnCaptions(duplicate)).toBe(true);
     expect(await loadCallouts(duplicate)).toEqual([{ ...arrow, clipId: expect.any(String) }]);

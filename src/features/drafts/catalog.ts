@@ -130,6 +130,8 @@ export type CatalogInput = {
   root: string;
   /** The size of each draft's `export.mp4` that is on disk, by draft id. */
   exportBytes: ReadonlyMap<string, number>;
+  /** Source grids needed by older callouts on trimmed clips with an export on disk. */
+  calloutFrames?: ReadonlyMap<string, number>;
   /** The captions model in use (`rows.transcripts` are its), or null for none. */
   captionModel: string | null;
 };
@@ -282,8 +284,15 @@ export function projectCatalog(
           modelId: captionModel,
         });
     const burn = d.burnCaptions && !d.captionsOff;
-    const overlays = makeExportOverlays(clips, d.voiceoverLayout, burn ? lines : [], d.captionY);
+    const overlays = makeExportOverlays(
+      clips,
+      d.voiceoverLayout,
+      burn ? lines : [],
+      d.captionY,
+      input.calloutFrames,
+    );
     const current =
+      overlays.ready &&
       (!burn || lines.length > 0) &&
       currentExportDuration(
         {

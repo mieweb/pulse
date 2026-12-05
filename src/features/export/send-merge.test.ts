@@ -10,6 +10,10 @@ const mockRow: { signature: string | null; durationMs: number | null; failClear:
   failClear: false,
 };
 const mockFile: { exists: boolean; from: string | null } = { exists: false, from: null };
+const mockProbe = jest.fn(async (_uri: string) => ({ video: { fps: 30 } }));
+jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
+  virtual: true,
+});
 const mockSegments: { list: Segment[] } = { list: [] };
 
 const mockVoiceover = {
@@ -123,6 +127,28 @@ describe('mergeForSend', () => {
       callouts: [expect.objectContaining(item)],
       lines: [],
     });
+  });
+
+  it('probes a migrated trimmed callout once on a cold Send and renders the native source frame', async () => {
+    mockSegments.list = [
+      seg('legacy-rate', {
+        durationMs: 5000,
+        editState: JSON.stringify({ startMs: 1015, endMs: 4000, speed: 1, rotation: 0 }),
+        callouts: JSON.stringify([
+          { id: 'old', type: 'arrow', x: 0.5, y: 0.5, startMs: 1035, endMs: 1635 },
+        ]),
+      }),
+    ];
+    await mergeForSend('d1');
+    expect(jest.mocked(mergeWithEditor).mock.calls[0]?.[5]?.callouts[0]).toMatchObject({
+      startMs: 35,
+      endMs: 635,
+    });
+    await mergeForSend('d1');
+    expect(mockProbe.mock.calls.filter(([uri]) => uri.endsWith('/legacy-rate.mp4'))).toHaveLength(
+      1,
+    );
+    expect(mergeWithEditor).toHaveBeenCalledTimes(1);
   });
 
   it('burns the complete caption snapshot and rebuilds when the published text changes', async () => {

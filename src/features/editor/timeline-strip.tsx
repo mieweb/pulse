@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   scrollTo,
@@ -957,6 +957,7 @@ function CalloutBlock({
     left: startMs * zoom.get(),
     width: Math.max(2, (endMs - startMs) * zoom.get()),
   }));
+  const select = () => onSelect(arrow.id, startMs);
   return (
     <Animated.View
       pointerEvents="none"
@@ -964,7 +965,11 @@ function CalloutBlock({
       accessibilityRole="button"
       accessibilityLabel="Edit callout"
       accessibilityState={{ selected }}
-      onAccessibilityTap={() => onSelect(arrow.id, startMs)}
+      onAccessibilityTap={select}
+      accessibilityActions={Platform.OS === 'android' ? [{ name: 'activate' }] : undefined}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === 'activate') select();
+      }}
       style={[styles.callout, selected && styles.selectedVoiceover, position]}>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
         ↗ Callout

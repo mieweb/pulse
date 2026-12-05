@@ -7,6 +7,7 @@ import { getDraftCaptions } from '@/features/transcription/draft-captions';
 import { effMs } from '@/utils/segment-window';
 
 import { exportAudio, mergeWithEditor } from './editor-merge';
+import { loadCalloutFrameMs } from './callout-frame-rates';
 import { makeExportOverlays } from './export-overlays';
 import { loadMergedExport, resolveMergedExport } from './merged-export';
 
@@ -27,7 +28,11 @@ export async function mergeForSend(draftId: string): Promise<{ durationMs: numbe
     const layout = clips.some((clip) => clip.callouts)
       ? (await voiceoverSettingsQuery(draftId))[0]?.voiceoverLayout
       : null;
-    return { clips, overlays: makeExportOverlays(clips, layout, captions?.lines, captions?.y) };
+    const frames = await loadCalloutFrameMs(clips);
+    return {
+      clips,
+      overlays: makeExportOverlays(clips, layout, captions?.lines, captions?.y, frames),
+    };
   }
   const { clips: segments, overlays } = await snapshot();
   const recorder = await getRecorderFormat();

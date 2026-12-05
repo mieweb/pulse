@@ -643,7 +643,7 @@ export async function commitTimelineCuts(
           editedFilename: null,
           editedDurationMs: editTimelineMs(editState),
           editState,
-          callouts: copyCallouts(original.callouts, Crypto.randomUUID, window),
+          callouts: copyCallouts(original, Crypto.randomUUID, window),
           captionEdit: compactCaptionWords(original.captionEdit, file, window),
           label: i === 0 ? original.label : String(++clipNumber),
           order: 0,
@@ -762,7 +762,7 @@ async function commitSegments(
         for (const half of [halves.left, halves.right]) {
           const { inMs, outMs } = clipRender(half);
           half.callouts = copyCallouts(
-            original.callouts,
+            original,
             half.id === original.id ? null : Crypto.randomUUID,
             { startMs: inMs, endMs: outMs },
           );
@@ -2191,15 +2191,16 @@ export async function prepareClipsCopy(
         const thumbnail =
           seg.thumbnail && (await copy(seg.thumbnail)) ? remap(seg.thumbnail) : null;
         const caption = parseCaptionEdit(seg.captionEdit);
+        const id = newIds.get(seg.id)!;
         copies.push({
-          id: newIds.get(seg.id)!,
+          id,
           originalFilename: remap(seg.originalFilename),
           durationMs: seg.durationMs,
           thumbnail,
           editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
           editedDurationMs: seg.editedDurationMs,
           editState: seg.editState,
-          callouts: copyCallouts(seg.callouts, Crypto.randomUUID),
+          callouts: copyCallouts(seg, Crypto.randomUUID, undefined, id),
           captionEdit: caption ? JSON.stringify({ ...caption, file: remap(caption.file) }) : null,
         });
         copiedFrom.add(seg.id);
