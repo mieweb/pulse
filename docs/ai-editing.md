@@ -1,6 +1,6 @@
 # AI timeline edits on iPhone
 
-In an iPhone developer build, open a project in the editor and tap the **AI edit** sparkles in the bottom toolbar, beside Export. Choose **Narration only** for a narrated demo or **Spoken cue** for moments you marked by saying a word. Both edits run offline using timings saved in the project. The editing step reads those timings directly, without a text prompt, frame analysis or a video API. [Editor toolbar](../src/features/editor/editor-screen.tsx) · [Edit runner](../src/features/ai-edit/run-project-cut.ts)
+On iPhone, open a project in the editor and tap the **AI edit** sparkles in the bottom toolbar, beside Export. Choose **Narration only** for a narrated demo or **Spoken cue** for moments you marked by saying a word. Both edits run offline using timings saved in the project. The editing step reads those timings directly, without a text prompt, frame analysis or a video API. [Editor toolbar](../src/features/editor/editor-screen.tsx) · [Edit runner](../src/features/ai-edit/run-project-cut.ts)
 
 ## Choose what to keep
 
@@ -28,8 +28,8 @@ To keep two versions in the library, choose **Create edited copy** from the orig
 - **No narration or cue matches.** Check that the narration take is audible. For a cue edit, check the word in the saved captions for the audible clips and takes. If an audible beat’s saved captions are missing or unreadable and it has no usable correction for the current file, open **Captions** to regenerate them, then try the cut again. A completed transcript with zero words counts as silence. [Reading saved captions](../src/db/clip-transcripts.ts) · [Spoken cue regression tests](../src/features/ai-edit/run-project-cut.test.ts) · [Planner messages](../src/features/ai-edit/project-plan.ts) · [Transcript selection](../src/features/ai-edit/run-project-cut.ts)
 - **Fewer cuts or a different duration.** A cue can keep the end of one beat and the start of the next. Overlapping windows join, and the timeline ends limit how much can be kept around an edge cue. Picture trims and playback speed affect the cue’s timeline position. Native playback and export align trims to video frames. [Timing examples](../src/features/ai-edit/project-plan.test.ts) · [Mapping ranges to clips](../src/db/project-cut.ts) · [Native trim calculation](https://github.com/morepriyam/pulse-editor/blob/9629f16488d1f144f944ce8c8164eaeade44f3ce/ios/Merge/Join.swift#L96-L129)
 
-## Developer access
+## Build configuration
 
-AI edit is enabled in iOS development sessions. For a local Release build, set `PULSE_DEVELOPER_BUILD=1`. Set `PULSE_AI_EDIT=0` to disable it. [Build configuration](../app.config.ts) · [Runtime gate](../src/features/ai-edit/enabled.ts) · [Flag tests](../src/features/ai-edit/feature-flag.test.ts)
+AI edit is enabled by default in the standalone iOS app, including Release builds. Set `PULSE_AI_EDIT=0` when building to disable it. [Release toolbar](../screenshots/validation/ai-edit/project-modes/release-toolbar.png) · [Build configuration](../app.config.ts) · [Runtime gate](../src/features/ai-edit/enabled.ts) · [Flag tests](../src/features/ai-edit/feature-flag.test.ts)
 
 [Simulator screenshots and checks](../screenshots/validation/ai-edit/project-modes/README.md) · [Local test-build notes](testing/ai-edit-test-notes.json) · [Project README](../README.md#editing--export)

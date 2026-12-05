@@ -157,7 +157,7 @@ it('refuses disabled and cancelled requests before reading project media or crea
   const controller = new AbortController();
   jest.mocked(isAiEditingEnabled).mockReturnValue(false);
   await expect(runProjectCut('src', () => {}, controller.signal, cue, 'current')).rejects.toThrow(
-    'developer',
+    'unavailable',
   );
   jest.mocked(isAiEditingEnabled).mockReturnValue(true);
   controller.abort();

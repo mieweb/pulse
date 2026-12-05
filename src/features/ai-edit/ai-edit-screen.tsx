@@ -178,7 +178,7 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
         <View style={styles.options}>
           {!enabled ? (
             <Text testID="ai-edit.status" style={[styles.status, { color: theme.text }]}>
-              AI editing is available in developer builds.
+              AI edit is unavailable in this build.
             </Text>
           ) : busy ? (
             <View style={styles.working}>
