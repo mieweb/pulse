@@ -54,6 +54,7 @@ export function useVoiceover(
   layout: BeatLayout,
   segments: readonly Segment[],
   measuredPicture = false,
+  hasTimedOverlays = false,
 ) {
   const { data: rows } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const takes = useMemo(
@@ -72,7 +73,7 @@ export function useVoiceover(
   const savedLayout = settings[0]?.voiceoverLayout;
   const hasRecordings = rows.length > 0;
   useEffect(() => {
-    if (!measuredPicture || !hasRecordings) return;
+    if (!measuredPicture || (!hasRecordings && !hasTimedOverlays)) return;
     const measured = savePictureLayout(segments, layout);
     if (measured === savedLayout) return;
     try {
@@ -80,7 +81,7 @@ export function useVoiceover(
     } catch (e) {
       console.warn('[voiceover] could not remember measured beat times', e);
     }
-  }, [draftId, hasRecordings, layout, measuredPicture, savedLayout, segments]);
+  }, [draftId, hasRecordings, hasTimedOverlays, layout, measuredPicture, savedLayout, segments]);
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
   // A new transcription row does not change audio. Keep the native composition alive during

@@ -1,3 +1,4 @@
+import type { CalloutData } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 
 export type Snapshot = {
@@ -33,7 +34,17 @@ export type NarrationCaptionStep = {
   after: string | null;
 };
 
-export type Step = { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep;
+export type CalloutStep = {
+  kind: 'callout';
+  clipId: string;
+  before: CalloutData | null;
+  after: CalloutData | null;
+  index: number;
+  /** The matching creation can absorb its detector result until it is edited or replayed. */
+  refinable?: true;
+};
+export type Step =
+  { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep | CalloutStep;
 
 /** What the clips are now, as far as a step can change them. */
 export type Present = {

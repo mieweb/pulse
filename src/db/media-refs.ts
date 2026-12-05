@@ -2,6 +2,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { assertProjectCallouts } from '@/core/media/callout';
 import { historyMediaPaths, parsePersistedHistory } from '@/db/persisted-history';
 import { editedThumbRelPath, exportRelPath, thumbRelPath } from '@/utils/media-paths';
 import { clipTranscripts, drafts, segments, voiceoverTakes } from './schema';
@@ -38,10 +39,20 @@ export function liveSegmentMediaPaths(
   return paths;
 }
 
+// Read only path-bearing columns: backup validation can run before its schema is migrated.
+const clipMedia = {
+  id: segments.id,
+  draftId: segments.draftId,
+  originalFilename: segments.originalFilename,
+  editedFilename: segments.editedFilename,
+  thumbnail: segments.thumbnail,
+  captionEdit: segments.captionEdit,
+};
+
 /** Current clips and transcript files for one draft, excluding history-only retained media. */
 export function liveDraftMediaPaths(conn: SQLiteDatabase, draftId: string): Set<string> {
   const d = drizzle(conn);
-  const rows = d.select().from(segments).where(eq(segments.draftId, draftId)).all();
+  const rows = d.select(clipMedia).from(segments).where(eq(segments.draftId, draftId)).all();
   const files = d
     .select({ file: clipTranscripts.file })
     .from(clipTranscripts)
@@ -64,7 +75,7 @@ export function liveDraftMediaPaths(conn: SQLiteDatabase, draftId: string): Set<
 export function referencedMediaPaths(conn: SQLiteDatabase, draftIds?: string[]): Set<string> {
   const d = drizzle(conn);
   const inDrafts = draftIds ? inArray(segments.draftId, draftIds) : undefined;
-  const rows = d.select().from(segments).where(inDrafts).all();
+  const rows = d.select(clipMedia).from(segments).where(inDrafts).all();
   const files = d
     .select({ file: clipTranscripts.file })
     .from(clipTranscripts)
@@ -148,6 +159,12 @@ export function assertSafeLibrary(conn: SQLiteDatabase): void {
   for (const path of paths) {
     if (path != null && !isSafeMediaPath(path)) throw new Error('Unsafe media path.');
   }
+  if (has('segments').has('callouts'))
+    assertProjectCallouts(
+      conn.getAllSync(
+        'SELECT draft_id AS draftId, callouts FROM segments WHERE callouts IS NOT NULL',
+      ),
+    );
   if (has('drafts').has('undo_history')) {
     // Dormant rows claim IDs too. All nested references must belong to their owning draft before
     // a backup can replace the library; safe paths alone cannot establish that ownership.

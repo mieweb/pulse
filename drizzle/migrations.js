@@ -34,6 +34,7 @@ import m0028 from './0028_project_native_returns.sql';
 // Descriptions carry whether speech may update them after a timeline edit.
 import m0029 from './0029_project_descriptions.sql';
 import m0030 from './0030_captions_off.sql';
+import m0031 from './0031_callout_overlays.sql';
 
   export default {
     journal,
@@ -68,6 +69,7 @@ m0026,
 m0027,
 m0028,
 m0029,
-m0030
+m0030,
+m0031
     }
   }

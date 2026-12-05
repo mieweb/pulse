@@ -457,3 +457,43 @@ describe('0021_summary_projects', () => {
     db.close();
   });
 });
+
+describe('0031_callout_overlays', () => {
+  it('adopts only valid draft-owned prototype arrows and keeps the recovery input', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      applyMigrations(db, (f) => f < '0031');
+      db.exec("INSERT INTO drafts(id) VALUES ('one'),('two')");
+      db.exec(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES ('a','one',0,'a.mp4',1000),('b','two',0,'b.mp4',1000)",
+      );
+      const arrow = { id: 'star', type: 'arrow', x: 0.2, y: 0.5, startMs: 100, endMs: 850 };
+      const old = { ...arrow, clipId: 'a' };
+      const raw = JSON.stringify([
+        true,
+        'bad',
+        old,
+        old,
+        { ...old, id: 'bad ID' },
+        { ...old, id: 'foreign', clipId: 'b' },
+        { ...old, id: 'backwards', endMs: 50 },
+      ]);
+      const save = db.prepare('INSERT INTO local_settings(key,value) VALUES (?,?)');
+      save.run('prototype.callouts.v1.one', raw);
+      save.run('prototype.callouts.v1.two', 'broken json');
+      applyMigrations(db, (f) => f.startsWith('0031'));
+      const rows = db.prepare('SELECT callouts FROM segments ORDER BY id').all();
+      expect(JSON.parse(rows[0].callouts as string)).toEqual([arrow]);
+      expect(rows[1].callouts).toBe(null);
+      expect(
+        db.prepare("SELECT value FROM local_settings WHERE key='prototype.callouts.v1.one'").get()
+          ?.value,
+      ).toBe(raw);
+      expect(
+        db.prepare("SELECT burn_captions FROM drafts WHERE id='one'").get()?.burn_captions,
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+});

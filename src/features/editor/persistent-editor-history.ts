@@ -33,6 +33,7 @@ import {
   takeOutSegments,
   type TakenOutClips,
 } from '@/db/drafts';
+import { replayCallout } from '@/db/callouts';
 import { replayVoiceoverCaptionEdit, setCutAnchors } from '@/db/voiceovers';
 import { drafts } from '@/db/schema';
 import { liveDraftMediaPaths } from '@/db/media-refs';
@@ -180,6 +181,8 @@ function createSession(draftId: string) {
       : emptyHistory(),
     retainOnClose: true,
     additionsCommittedByStorage: true,
+    replayCallout: (step, direction) =>
+      replayCallout(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     replayNarrationCaption: (step, direction) =>
       replayVoiceoverCaptionEdit(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     flush: async () => {

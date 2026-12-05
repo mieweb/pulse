@@ -1,6 +1,7 @@
 import { asc, eq, getTableColumns } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
+import { copyCallouts } from '@/core/media/callout';
 import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
 import {
@@ -16,12 +17,14 @@ import { canonicalEdit, clipRender, effMs, type ClipWindow } from '@/utils/segme
 import { parseCaptionEdit } from './captions';
 import { db } from './client';
 import { commitTimelineCuts, type TimelineCutPlan } from './drafts';
+import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { assertEditable } from './host-context';
 import { setCutAnchors } from './voiceovers';
 import {
   clipTranscripts,
   drafts,
   segments,
+  settings,
   voiceoverTakes,
   type ClipTranscript,
   type Segment,
@@ -55,6 +58,8 @@ function readSource(tx: Tx, draftId: string) {
   const signature = JSON.stringify([
     draft.name,
     draft.captionY,
+    draft.burnCaptions,
+    draft.captionsOff,
     draft.sourceAudioMuted,
     draft.voiceoverMuted,
     draft.voiceoverLayout,
@@ -156,6 +161,7 @@ function pictureRows(
       editedDurationMs: Math.round((source.endMs - source.startMs) / settings.speed),
       editState,
       thumbnail: null,
+      callouts: copyCallouts(segment.callouts, Crypto.randomUUID, source),
       captionEdit: mapCaption(
         compactCaptionWords(segment.captionEdit, file, source),
         file,
@@ -365,11 +371,14 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
           name,
           createdVia: source.draft.createdVia,
           captionY: source.draft.captionY,
+          burnCaptions: source.draft.burnCaptions,
+          captionsOff: source.draft.captionsOff,
           sourceAudioMuted: mode === 'narration' || source.draft.sourceAudioMuted,
           voiceoverMuted: source.draft.voiceoverMuted,
           lastClipNumber: rows.length,
         })
         .run();
+      if (source.draft.captionsOff) tx.insert(settings).values(legacyCaptionsOffRow(draftId)).run();
       for (const row of rows) tx.insert(segments).values(row).run();
       for (const row of words) tx.insert(clipTranscripts).values(row).run();
       for (const row of narration) tx.insert(voiceoverTakes).values(row).run();

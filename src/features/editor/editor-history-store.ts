@@ -1,4 +1,4 @@
-import type { NarrationCaptionStep } from '@/core/types/editor-history';
+import type { CalloutStep, NarrationCaptionStep } from '@/core/types/editor-history';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import {
   closeCoalescing,
@@ -38,6 +38,7 @@ export type HistoryDeps = {
     step: AddedStep,
   ) => Promise<void>;
   /** Commits the caption and moves its step together, then publishes the resulting stacks. */
+  replayCallout?: (step: CalloutStep, direction: 'undo' | 'redo') => Promise<void>;
   replayNarrationCaption?: (
     step: NarrationCaptionStep,
     direction: 'undo' | 'redo',
@@ -76,7 +77,7 @@ export function createEditorHistory(deps: HistoryDeps) {
   let changes = 0;
   let running: Promise<void> | null = null;
   let pendingAddition = false;
-  let pendingNarration = false;
+  let pendingEdit = false;
   const openBatches = new Set<string>();
   let snapshot = {
     ...history,
@@ -94,7 +95,7 @@ export function createEditorHistory(deps: HistoryDeps) {
       ...history,
       keepEmptyOpen: pendingAddition || openBatches.size > 0 || hasRestorableClips(history),
       batchOpen: openBatches.size > 0,
-      busy: pendingAddition || pendingNarration,
+      busy: pendingAddition || pendingEdit,
     };
     for (const l of listeners) l();
   };
@@ -247,13 +248,18 @@ export function createEditorHistory(deps: HistoryDeps) {
         apply(plan.diff);
         set(plan.history);
         return null;
+      case 'callout':
       case 'narrationCaption':
-        pendingNarration = true;
+        pendingEdit = true;
         // Skipped empty state steps must be gone before the transaction checks its stack top.
         set(plan.history);
         return deps
           .flush()
           .then(() => {
+            if (plan.kind === 'callout') {
+              if (!deps.replayCallout) throw new Error('Callout history is unavailable.');
+              return deps.replayCallout(plan.step, direction);
+            }
             if (!deps.replayNarrationCaption)
               throw new Error('Narration caption history is unavailable.');
             return deps.replayNarrationCaption(plan.step, direction);
@@ -271,13 +277,13 @@ export function createEditorHistory(deps: HistoryDeps) {
   };
 
   const step = (direction: 'undo' | 'redo', now: Present, apply: (diff: SnapshotDiff) => void) => {
-    if (running || pendingAddition || pendingNarration || disposed || openBatches.size > 0) return;
+    if (running || pendingAddition || pendingEdit || disposed || openBatches.size > 0) return;
     const run = runStep(direction, now, apply);
     if (run) {
       running = run.finally(() => {
         running = null;
         pendingAddition = false;
-        pendingNarration = false;
+        pendingEdit = false;
         set(history);
       });
     }

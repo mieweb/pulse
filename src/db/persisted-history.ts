@@ -1,3 +1,4 @@
+import { readCalloutData, validCallout } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
 import { editedThumbRelPath, thumbRelPath } from '@/utils/media-paths';
@@ -101,6 +102,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'editState',
       'thumbnail',
       'captionEdit',
+      'callouts',
     ])
   )
     return false;
@@ -122,6 +124,8 @@ function validRow(value: unknown, draftId: string): value is Segment {
       (finite(value.editedDurationMs) && value.editedDurationMs >= 0)) &&
     nullableString(value.editState) &&
     (value.thumbnail === null || safePath(value.thumbnail)) &&
+    (value.callouts == null ||
+      (typeof value.callouts === 'string' && !!readCalloutData(value.callouts))) &&
     validCaption(value.captionEdit)
   );
 }
@@ -206,6 +210,19 @@ function validLegacyCutAnchors(value: unknown): value is LegacyCutAnchors {
 
 function validStep(value: unknown, draftId: string, direction: 'past' | 'future'): value is Step {
   if (!object(value)) return false;
+  if (value.kind === 'callout') {
+    return (
+      keys(value, ['kind', 'clipId', 'before', 'after', 'index', 'refinable']) &&
+      isId(value.clipId) &&
+      integer(value.index) &&
+      value.index >= 0 &&
+      (value.before === null || validCallout(value.before)) &&
+      (value.after === null || validCallout(value.after)) &&
+      (value.before !== null || value.after !== null) &&
+      (value.before === null || value.after === null || value.before.id === value.after.id) &&
+      (value.refinable === undefined || (value.refinable === true && value.before === null))
+    );
+  }
   if (value.kind === 'narrationCaption') {
     if (
       !keys(value, ['kind', 'takeId', 'before', 'after']) ||
@@ -339,7 +356,8 @@ export function historyPictureLineages(history: PersistedHistory | null): Map<st
 export function historyClipIds(history: PersistedHistory): Set<string> {
   const out = new Set<string>();
   for (const step of [...history.past, ...history.future]) {
-    if (step.kind === 'state') {
+    if (step.kind === 'callout') out.add(step.clipId);
+    else if (step.kind === 'state') {
       step.snapshot.order.forEach((id) => out.add(id));
       Object.keys(step.snapshot.edits).forEach((id) => out.add(id));
       Object.keys(step.snapshot.captions).forEach((id) => out.add(id));
@@ -492,6 +510,7 @@ export function remapPersistedHistory(
     return Object.keys(before).length ? { legacyAnchors: { after: anchors.after, before } } : {};
   };
   const step = (value: Step): Step[] => {
+    if (value.kind === 'callout') return [{ ...value, clipId: mapId(value.clipId) }];
     if (value.kind === 'narrationCaption') {
       // Text-only history cannot resurrect a deleted take or independently retain its CAF.
       const takeId = remap.mapTakeId?.(value.takeId);

@@ -428,6 +428,58 @@ describe('hasCaptions', () => {
     expect(has('model-b')).toBe(false); // another model's transcripts don't count
   });
 
+  it('exposes the saved MP4 only while its callouts and burned captions match the draft', async () => {
+    const id = await lib.drafts.createDraft();
+    const file = `drafts/${id}/segments/overlay.mp4`;
+    await lib.drafts.addSegment(id, {
+      id: 'overlay',
+      originalFilename: file,
+      durationMs: 2000,
+      thumbnail: null,
+    });
+    lib.client.db
+      .update(lib.schema.segments)
+      .set({
+        callouts: JSON.stringify([
+          { id: 'target', type: 'circle', x: 0.4, y: 0.6, startMs: 100, endMs: 900 },
+        ]),
+        captionEdit: JSON.stringify({ file, words: [{ text: 'Look', t0: 10, t1: 50 }] }),
+      })
+      .where(eq(lib.schema.segments.id, 'overlay'))
+      .run();
+    const clips = await lib.drafts.segmentsForDraft(id);
+    const { makeExportOverlays } = jest.requireActual<
+      typeof import('@/features/export/export-overlays')
+    >('@/features/export/export-overlays');
+    const { getDraftCaptions } = jest.requireActual<
+      typeof import('@/features/transcription/draft-captions')
+    >('@/features/transcription/draft-captions');
+    const { setBurnCaptions } = jest.requireActual<typeof import('@/db/callouts')>('@/db/callouts');
+    const overlayKey = makeExportOverlays(clips).key;
+    const { lines, y } = await getDraftCaptions(id);
+    const withCaptions = makeExportOverlays(clips, null, lines, y).key;
+    const save = (key: string) =>
+      lib.drafts.setMergedExport(id, {
+        signature: exportSignature(clips, AUDIO, undefined, key),
+        durationMs: 2000,
+      });
+    const exported = () => draftIn(project(), id)?.export;
+    mkdirSync(dirname(exportFile(id)), { recursive: true });
+    writeFileSync(exportFile(id), 'movie');
+    await save('');
+    expect(exported()).toBeUndefined();
+    await save(overlayKey);
+    expect(exported()).toBeDefined();
+    await setBurnCaptions(id, true);
+    expect(exported()).toBeUndefined();
+    await save(withCaptions);
+    expect(exported()).toBeDefined();
+    await lib.drafts.setDraftCaptionsOff(id, true);
+    expect(exported()).toBeUndefined();
+    await save(overlayKey);
+    expect(exported()).toBeDefined();
+  });
+
   it('is false while the draft’s captions are turned off, and back once they’re on', async () => {
     const id = await lib.drafts.createDraft({ name: 'Switch' });
     await lib.drafts.addSegment(id, {

@@ -219,6 +219,24 @@ active step stays retained even if intervening edits exceed the normal 100-step 
 the limit applies again when the batch closes. Addition Undo checks every recorded clip ID against
 storage, so a delayed live-query update cannot discard or partly undo the operation.
 
+Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
+picture. Start and end times use the clip’s source clock. Splitting a beat or saving an AI-edited
+copy clips each overlay to its surviving source window. Copied beats receive independent
+callout IDs. Duplicate, project transfer and library recovery carry the overlays and the
+draft’s `burn_captions` export choice. Caption burn-in defaults to off.
+
+On an upgrade from main, 0031 also adopts the original prototype’s installation-local arrows.
+Build 5 of the side-by-side iPhone preview already had the overlay columns and a different 0030
+migration, timestamped `1796441323813`. It was missing main’s `captions_off` column. When
+upgrading that schema, 0031 runs main’s original caption-choice SQL and preserves the beta’s
+overlays, timing, edited captions, preferences and Undo history. Live databases and staged
+library-backup verification use the same [migration plan](../src/db/migrate-schema.ts).
+
+Placement and its automatically detected end share one Undo step. A manual timing, position,
+shape, text or removal edit records its own before/after value. The overlay and its history
+commit in the same SQLite transaction. Undo or a later manual edit prevents a pending detector
+result from replacing the stored timing.
+
 Migration 0022 adds `drafts.undo_history`: version 1 JSON containing both stacks and a checkpoint
 of the current clip order, sources, edits, edited captions and draft caption position. A draft
 without the column's value starts with empty stacks. The checkpoint excludes regenerable covers

@@ -117,11 +117,12 @@ function ThemedNavigation() {
             />
             <Stack.Screen
               name="on-device-ai"
-              options={() => ({
+              options={({ route }) => ({
                 presentation: 'formSheet',
                 sheetGrabberVisible: true,
-                // Sized to its content, or full height and scrolling at large text sizes.
-                ...tallSheetOptions(),
+                ...((route.params as { draftId?: string } | undefined)?.draftId
+                  ? { sheetAllowedDetents: [1] }
+                  : tallSheetOptions()),
               })}
             />
             <Stack.Screen

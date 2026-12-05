@@ -30,6 +30,14 @@ import Sortable from 'react-native-sortables';
 
 import { CaptionStatus, CaptionTools, CaptionWordPicker } from '@/features/editor/caption-tools';
 import { ADD_SIZE, EditorAddMenu } from '@/features/editor/editor-add-menu';
+import {
+  CalloutControls,
+  PlacementControls,
+  type Aim,
+  type CalloutAppearance,
+} from './callout-controls';
+import { calloutAnchor, layoutCallouts } from './callout-timing';
+import { useCallouts, type CalloutAnchor } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
 import { useFrameRates } from '@/features/editor/use-frame-rates';
@@ -43,9 +51,11 @@ import {
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
 import { DescriptionSheet } from '@/features/editor/description-sheet';
+import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
   resetTimelineZoom,
+  CALLOUT_LANE_HEIGHT,
   RULER_HEIGHT,
   STRIP_HEIGHT,
   TimelineStrip,
@@ -233,7 +243,17 @@ export function EditorScreen({
   const theme = useTheme();
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
-  const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover'>('main');
+  const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
+  const callouts = useCallouts(draftId, draft.segments, draft.ready);
+  const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
+  const [selectedArrow, setSelectedArrow] = useState<string | null>(null);
+  const [shapeEdit, setShapeEdit] = useState<{
+    draftId: string;
+    id: string;
+    appearance: CalloutAppearance;
+  } | null>(null);
+  const [aim, setAim] = useState<Aim | null>(null);
+  const placing = mode === 'callout' && placement !== null;
   const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
@@ -374,6 +394,32 @@ export function EditorScreen({
     builtStatus.durationMs === layout.totalMs &&
     builtStatus.clipStartsMs.length === layout.starts.length &&
     layout.starts.every((start, i) => start === builtStatus.clipStartsMs[i]);
+  const arrows = useMemo(
+    () => layoutCallouts(callouts.values, clips, layout, frameMs),
+    [callouts.values, clips, layout, frameMs],
+  );
+  const arrow =
+    mode === 'callout' && !placing ? arrows.find((item) => item.id === selectedArrow) : undefined;
+  const appearance =
+    shapeEdit?.draftId === draftId && shapeEdit.id === arrow?.id ? shapeEdit.appearance : null;
+  if (shapeEdit && !appearance) setShapeEdit(null);
+  const choosingShape = appearance !== null;
+  const cancelShape = useCallback(() => setShapeEdit(null), []);
+  const startOfShape = arrow?.startMs;
+  const endOfShape = arrow?.endMs;
+  // A detector can shorten the interval while the picker is open. Keep a frame of this
+  // callout visible while its shape changes, including if the user had scrubbed past its end.
+  useLayoutEffect(() => {
+    if (!choosingShape || startOfShape === undefined || endOfShape === undefined) return;
+    ctl.pause();
+    const ms = ctl.getPlayheadMs();
+    if (ms < startOfShape || ms >= endOfShape) ctl.seekTo(startOfShape);
+  }, [choosingShape, startOfShape, endOfShape, ctl]);
+  const laneHeight = view === 'timeline' && arrows.length ? CALLOUT_LANE_HEIGHT : 0;
+  // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
+  const captions = useDraftCaptions(draftId, draft.segments, layout);
+  const { description } = captions;
+
   const voiceover = useVoiceover(
     draftId,
     ctl,
@@ -382,6 +428,7 @@ export function EditorScreen({
     layout,
     draft.segments,
     measuredPicture,
+    !!(arrows.length || captions.lines.length),
   );
   const snapTargets = useMemo(
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
@@ -395,10 +442,6 @@ export function EditorScreen({
   );
   // The playhead's range is the layout's, known as soon as the clips are (before the preview is up).
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
-  // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
-  const captions = useDraftCaptions(draftId, draft.segments, layout);
-  const { description } = captions;
-
   // In edit mode the clip being edited is the one under the playhead: scrubbing, flinging or
   // playing onto another clip moves the selection (and its red frame) with it.
   const tracked = usePlayheadClip(layout.starts, values.timeMs, mode === 'edit');
@@ -421,6 +464,7 @@ export function EditorScreen({
     busy: splitBusy || voiceover.busy,
     cropping: cropping !== null,
     typing: typing !== null,
+    cancelShape: choosingShape ? cancelShape : undefined,
     tools,
     mode,
     setCropping,
@@ -763,15 +807,15 @@ export function EditorScreen({
       opening.current = false;
     }, []),
   );
-  const openOver = (go: () => void) => {
+  const openOver = (go: () => void, beforeRead?: () => Promise<void>) => {
     if (opening.current) return;
     opening.current = true;
     ctl.pause();
-    void flushDraftWrites().then(go);
+    void (beforeRead?.() ?? Promise.resolve()).then(flushDraftWrites).then(go);
   };
   const openExport = () => {
     if (voiceoverMode || voiceover.busy || splitting.current) return;
-    if (clips.length > 0) openOver(() => onExport(draftId));
+    if (clips.length > 0) openOver(() => onExport(draftId), callouts.waitForDetection);
   };
 
   // --- Adding clips (the "+") ---------------------------------------------------------------
@@ -1304,6 +1348,88 @@ export function EditorScreen({
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && fitW > 0;
+  const beginCallout = () => {
+    keepTyped();
+    ctl.pause();
+    const at = ctl.getPlayheadMs();
+    const where = calloutAnchor(at, clips, layout, frameMs);
+    if (!where) {
+      showToast({ kind: 'info', title: 'Move the playhead inside a beat' });
+      return;
+    }
+    ctl.seekTo(at);
+    setPlacement(where);
+    setSelectedArrow(null);
+    setAim(null);
+    setMode('callout');
+    setView('timeline');
+  };
+  const selectCallout = (id: string, ms?: number) => {
+    if (voiceoverMode && !voiceover.leaveForPicture()) return;
+    keepTyped();
+    ctl.pause();
+    if (ms !== undefined) ctl.seekTo(ms);
+    setPlacement(null);
+    setSelectedArrow(id);
+    setMode('callout');
+    setView('timeline');
+  };
+  const placeCallout = ({ x, y }: Aim) => {
+    if (!placing || !placement || !showPreview) return;
+    if (
+      !clips.some((c) => c.id === placement.clip.id && c.sourceKey === placement.clip.sourceKey)
+    ) {
+      setMode('main');
+      showToast({ kind: 'info', title: 'The beat changed. Add the callout again.' });
+      return;
+    }
+    const id = selectedArrow ?? callouts.place(placement, clamp(x, 0, 1), clamp(y, 0, 1), aspect);
+    if (selectedArrow) callouts.update(selectedArrow, { x: clamp(x, 0, 1), y: clamp(y, 0, 1) });
+    if (!id) return;
+    setPlacement(null);
+    setAim(null);
+    setSelectedArrow(id);
+  };
+  const visibleArrows = useMemo(() => {
+    if (appearance)
+      return arrows.map((item) =>
+        item.id === selectedArrow
+          ? { ...item, type: appearance.type, text: appearance.text }
+          : item,
+      );
+    return placing && aim
+      ? [
+          ...arrows.filter((a) => a.id !== selectedArrow),
+          {
+            type: 'arrow' as const,
+            ...arrows.find((a) => a.id === selectedArrow),
+            ...aim,
+            id: 'aim',
+            startMs: 0,
+            endMs: layout.totalMs,
+          },
+        ]
+      : arrows;
+  }, [appearance, placing, aim, arrows, selectedArrow, layout.totalMs]);
+  const trimArrow = (side: 'startMs' | 'endMs') => {
+    if (!arrow) return;
+    ctl.pause();
+    const saved = callouts.values.find((v) => v.id === arrow.id);
+    const i = clips.findIndex((c) => c.id === saved?.clipId);
+    if (i < 0) return;
+    const ms = ctl.getPlayheadMs();
+    const origin = layout.starts[i];
+    const beatEnd = layout.starts[i + 1] ?? layout.totalMs;
+    if (ms < origin || ms > beatEnd) {
+      showToast({ kind: 'info', title: 'Move the playhead inside the callout’s beat' });
+      return;
+    }
+    callouts.trim(
+      arrow.id,
+      side,
+      clamp(sourceAtTime(clips[i].edit, origin, ms, frameMs[i]), 0, clips[i].sourceMs),
+    );
+  };
   useEffect(() => {
     if (!showPreview) {
       ctl.detach();
@@ -1376,7 +1502,7 @@ export function EditorScreen({
         behavior="padding"
         enabled={descriptionForm === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
-        {!voiceoverMode && !typing && description !== undefined && (
+        {!voiceoverMode && !typing && !choosingShape && description !== undefined && (
           <Pressable
             testID="editor.description"
             importantForAccessibility={behindCrop}
@@ -1402,13 +1528,14 @@ export function EditorScreen({
             setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
           }
           // Plays or pauses, in any mode (watch an edit without leaving edit mode).
-          onPress={togglePreview}
+          onPress={placing ? undefined : togglePreview}
           // Inert while the preview failed to build (#365), so screen readers don't offer a Play
           // that does nothing. Captions inside keep their own touches.
-          disabled={playBlocked}
+          disabled={playBlocked || choosingShape}
+          accessible={!choosingShape}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
-          accessibilityState={{ disabled: playBlocked }}>
+          accessibilityState={{ disabled: playBlocked || choosingShape }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
             <PulsePreview
@@ -1425,12 +1552,31 @@ export function EditorScreen({
             style={[styles.cover, picture, { backgroundColor: theme.background }, coverStyle]}
             pointerEvents="none"
           />
-          {fitW > 0 && captions.lines.length > 0 && (
+          {fitW > 0 && (captions.lines.length > 0 || visibleArrows.length > 0) && (
             <View
               style={[styles.cover, picture]}
-              pointerEvents={voiceoverMode ? 'none' : 'box-none'}>
+              pointerEvents={voiceoverMode || placing || choosingShape ? 'none' : 'box-none'}
+              accessibilityElementsHidden={choosingShape}
+              importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
               <SkiaCaption
                 lines={captions.lines}
+                callouts={visibleArrows}
+                calloutInteraction={
+                  callouts.ready &&
+                  !voiceoverMode &&
+                  !placing &&
+                  !choosingShape &&
+                  !history.busy &&
+                  !playBlocked
+                    ? {
+                        selectedId: arrow?.id,
+                        pickUp: ctl.pause,
+                        move: (id, x, y) => callouts.update(id, { x, y }),
+                        select: selectCallout,
+                        tapPicture: togglePreview,
+                      }
+                    : undefined
+                }
                 timeMs={values.timeMs}
                 style={captionStyle}
                 width={picture.width}
@@ -1441,7 +1587,18 @@ export function EditorScreen({
               />
             </View>
           )}
-          {!voiceoverMode && (
+          {placing && showPreview && (
+            <Pressable
+              testID="callout.placement"
+              style={[styles.cover, picture]}
+              accessible={false}
+              onPress={(event) => {
+                const { locationX, locationY } = event.nativeEvent;
+                placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
+              }}
+            />
+          )}
+          {!voiceoverMode && !placing && !choosingShape && (
             <CaptionStatus
               captions={captions}
               open={captionTools}
@@ -1468,7 +1625,12 @@ export function EditorScreen({
           importantForAccessibility={behindCrop}
           // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
           key={textSizeKey}
-          style={[styles.transport, wrapTransport && styles.wrappedTransport]}
+          style={[
+            styles.transport,
+            wrapTransport && styles.wrappedTransport,
+            choosingShape && styles.hidden,
+          ]}
+          pointerEvents={placing ? 'none' : 'auto'}
           onPress={deselect}
           accessible={false}>
           <View style={[styles.times, wrapTransport && styles.wrappedTimes]} pointerEvents="none">
@@ -1509,9 +1671,13 @@ export function EditorScreen({
           style={[
             styles.track,
             trackStyle,
-            (voiceoverMode || voiceover.takes.length > 0) && { height: STRIP_HEIGHT + 30 },
+            {
+              height:
+                STRIP_HEIGHT + laneHeight + (voiceoverMode || voiceover.takes.length > 0 ? 30 : 0),
+            },
+            choosingShape && styles.hidden,
           ]}
-          pointerEvents={voiceoverMode && voiceover.busy ? 'none' : 'auto'}>
+          pointerEvents={placing || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'}>
           {view === 'timeline' ? (
             <TimelineStrip
               clips={clips}
@@ -1523,6 +1689,9 @@ export function EditorScreen({
               trim={trim}
               values={values}
               captions={captions.lines}
+              callouts={arrows}
+              selectedCalloutId={arrow?.id ?? null}
+              onCalloutTap={selectCallout}
               voiceovers={voiceover.takes}
               selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
               showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
@@ -1569,10 +1738,25 @@ export function EditorScreen({
           {/* Add at the playhead: over the clips at the right edge, outside their scroll and gestures, so it
               stays put while they scroll under it (each view pads half its width at the end, so
               the last clip scrolls clear of it) and while a clip is selected. */}
-          {!voiceoverMode && (
-            <View style={styles.add} pointerEvents="box-none">
+          {!voiceoverMode && !placing && (
+            <View
+              style={[
+                styles.add,
+                { top: RULER_HEIGHT + laneHeight + (TILE_HEIGHT - ADD_SIZE) / 2 },
+              ]}
+              pointerEvents="box-none">
               <EditorAddMenu
                 actions={[
+                  ...(callouts.ready && showPreview && status?.ready
+                    ? [
+                        {
+                          key: 'callout',
+                          label: 'Add Callout',
+                          icon: 'arrow.up.right' as const,
+                          onPress: beginCallout,
+                        },
+                      ]
+                    : []),
                   ...add.actions,
                   {
                     key: 'voiceover',
@@ -1606,24 +1790,27 @@ export function EditorScreen({
         )}
 
         {captionTools && !typing && (
-          <CaptionWordPicker
-            lines={lines}
-            picked={picked}
-            timeMs={values.timeMs}
-            busy={splitBusy || history.busy || add.busy}
-            canCutSpeech={!!speechCut}
-            onOpenTranscript={openTranscript}
-            onPick={(lineIndex, wordIndex) => {
-              const line = lines[lineIndex];
-              const word = line?.words?.[wordIndex];
-              if (!word) return;
-              ctl.pause();
-              setPicked({ clipId: line.clipId, i: line.from + wordIndex });
-              zoomToCaption(lineIndex, wordIndex);
-              ctl.seekTo(word.t0 * 10);
-            }}
-            onCutSpeech={cutSpeech}
-          />
+          <>
+            <CaptionBurnCheckbox draftId={draftId} />
+            <CaptionWordPicker
+              lines={lines}
+              picked={picked}
+              timeMs={values.timeMs}
+              busy={splitBusy || history.busy || add.busy}
+              canCutSpeech={!!speechCut}
+              onOpenTranscript={openTranscript}
+              onPick={(lineIndex, wordIndex) => {
+                const line = lines[lineIndex];
+                const word = line?.words?.[wordIndex];
+                if (!word) return;
+                ctl.pause();
+                setPicked({ clipId: line.clipId, i: line.from + wordIndex });
+                zoomToCaption(lineIndex, wordIndex);
+                ctl.seekTo(word.t0 * 10);
+              }}
+              onCutSpeech={cutSpeech}
+            />
+          </>
         )}
 
         <View
@@ -1639,7 +1826,56 @@ export function EditorScreen({
               paddingBottom: typing ? 0 : insets.bottom,
             },
           ]}>
-          {voiceoverMode ? (
+          {placing ? (
+            <PlacementControls
+              aim={aim}
+              setAim={setAim}
+              onPlace={placeCallout}
+              onCancel={() => {
+                setPlacement(null);
+                setMode('main');
+              }}
+            />
+          ) : arrow ? (
+            <CalloutControls
+              key={arrow.id}
+              arrow={arrow}
+              appearance={appearance}
+              onPreviewAppearance={(next) =>
+                setShapeEdit({ draftId, id: arrow.id, appearance: next })
+              }
+              onFinishAppearance={(save) => {
+                if (save && appearance) {
+                  const text =
+                    appearance.type === 'text' ? appearance.text?.trim() || undefined : undefined;
+                  if (appearance.type !== arrow.type || text !== arrow.text) {
+                    if (!callouts.update(arrow.id, { type: appearance.type, text })) return;
+                  }
+                }
+                setShapeEdit(null);
+              }}
+              onMove={() => {
+                ctl.pause();
+                ctl.seekTo(arrow.startMs);
+                const where = calloutAnchor(arrow.startMs, clips, layout, frameMs);
+                if (where) {
+                  setPlacement(where);
+                  setAim({ x: arrow.x, y: arrow.y });
+                }
+              }}
+              analyzing={callouts.analyzing === arrow.id}
+              onTrim={trimArrow}
+              onStep={(direction) => {
+                ctl.pause();
+                ctl.seekTo(ctl.getPlayheadMs() + direction * 100, { allowEnd: true });
+              }}
+              onRemove={() => {
+                callouts.remove(arrow.id);
+                setMode('main');
+              }}
+              onDone={() => setMode('main')}
+            />
+          ) : voiceoverMode ? (
             <>
               {narrationTranscript && (
                 <VoiceoverTranscriptSheet
@@ -1839,6 +2075,7 @@ export function EditorScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  hidden: { display: 'none' },
   description: {
     minHeight: 44,
     flexDirection: 'row',

@@ -5,6 +5,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { undoAdditionBatch, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
 import type {
+  CalloutStep,
   AddedStep,
   LegacyCutAnchors,
   NarrationCaptionStep,
@@ -105,12 +106,12 @@ export function checkpointHistoryStacks(
   draftId: string,
   before: PersistedHistory | null,
   stacks: UndoStacks,
-  required?: NarrationCaptionStep,
+  required?: NarrationCaptionStep | CalloutStep,
   otherWritesPending = false,
 ): AdditionHistory {
   const next = trimAdditionHistory(conn, draftId, stacks);
   if (required && !next.past.includes(required) && !next.future.includes(required))
-    throw new Error('This caption edit is too large to keep in Undo history.');
+    throw new Error('This edit is too large to keep in Undo history.');
   // Another optimistic write still owns its eventual rows. Keep the retained media named, but
   // a crash must never attach these stacks to a partially committed draft. The editor's normal
   // write barrier replaces this provisional checkpoint when all outstanding writes have settled.

@@ -738,3 +738,9 @@ Pulse’s editor controls and the picker’s confirmation button responded to ac
 XCTest could read the system thumbnail labels but direct activation failed, so the simulator check
 tapped their reported frames. Retest spoken selection order with VoiceOver and thumb reach with
 either hand on an iPhone. Android picker behavior also needs a runtime check.
+
+## Callouts and caption burn-in
+
+**+ → Add Callout** pauses the picture. Tap a target or use **Aim with buttons**, the four directional controls and the checkmark to place it. The same lower controls can move an existing callout. Selecting its timeline entry opens timing controls and the shape picker. Shape icons sit below the paused video. The X and checkmark stay together above the keyboard while editing a bubble. The caption burn-in checkbox is in the lower Captions tools and the project’s caption model sheet. Export also offers the setting.
+
+On an iPhone 17 Pro simulator the picker supported the default and XXL text sizes, including bubble entry, and the button-based Move flow worked at XXL. Physical reach with either hand and spoken VoiceOver remain unverified. [Editor and export evidence](testing/callout-prototype.md)

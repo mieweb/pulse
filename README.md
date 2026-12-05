@@ -112,6 +112,10 @@ flowchart TB
 - Smart merge on export: clips with matching formats are concatenated losslessly (passthrough); mixed resolution/fps/codec/orientation drafts conform only the outlier clips, with a full re-encode fallback
 - Save to Photos or Files, share anywhere, or upload — with a live progress ring
 
+### Callouts
+
+In the editor, tap **+ → Add Callout**, then tap the detail you want to highlight. The arrow starts at the playhead. On iOS, Pulse shortens it when the detail moves away. On Android, or if detection is uncertain, it lasts to the end of the beat. Select the callout above the video track to adjust its timing, drag it on the picture, or preview the arrow, circle, rectangle and text bubble shapes. The finished MP4 includes the callouts. [Callout editor and movie checks](docs/testing/callout-prototype.md)
+
 ### Captions & transcription
 
 - Fully on-device speech-to-text with [whisper.rn](https://github.com/mybigday/whisper.rn) — Parakeet for English, or a multilingual Whisper (Large Turbo on iOS, Small on Android), downloaded from the editor's Captions tool
@@ -119,6 +123,7 @@ flowchart TB
 - Silero VAD pre-gate skips silent clips and suppresses Whisper's hallucinated filler on empty audio
 - Word-level timestamps reflowed into broadcast-style cues (line-length, duration, and sentence-boundary aware; Chinese, Japanese and Thai keep their per-character timing), never across a cut
 - Captions live in the editor: shown over the preview and on a lane under the clips; tap a word to edit or delete it, split or merge sentences at the playhead, drag the caption to move them all — edits are kept per clip and undoable
+- **Burn captions into video** in Captions or Export includes them permanently in the finished movie. New projects start with this off.
 - Captions upload as WebVTT with word-level cue timestamps (karaoke-ready) and their position, alongside the video
 
 ### Drafts & library

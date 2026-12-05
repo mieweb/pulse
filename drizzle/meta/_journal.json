@@ -218,6 +218,13 @@
       "when": 1796401488455,
       "tag": "0030_captions_off",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796493477861,
+      "tag": "0031_callout_overlays",
+      "breakpoints": true
     }
   ]
 }
