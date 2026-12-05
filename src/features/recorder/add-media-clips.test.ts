@@ -1,9 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-// A batch of images into a draft (#308), on the real migrations (node:sqlite behind the drizzle
+// An ordered media selection into a draft, on the real migrations (node:sqlite behind the drizzle
 // expo driver) and real files (expo-file-system over node:fs), with pulse-editor's `imageClip`
 // standing in: it writes its "clip" into the caches folder as the native one does.
 jest.mock(
@@ -48,6 +56,10 @@ jest.mock(
   () => ({ imageClip: (...args: Parameters<ImageClip>) => mockImageClip(...args) }),
   { virtual: true },
 );
+const mockConform = jest.fn<typeof import('@/utils/contract-gate').conformToContract>();
+jest.mock('@/utils/contract-gate', () => ({
+  conformToContract: (...args: Parameters<typeof mockConform>) => mockConform(...args),
+}));
 const mockThumbnail = jest.fn(async (_video: string, _out: string) => false);
 jest.mock('@/utils/video', () => ({
   getDurationMs: async () => 3000,
@@ -65,11 +77,12 @@ jest.mock('expo-crypto', () => {
 import { anchorAtSlot, type ClipAnchor, onClipsAdded } from '@/core/clip-anchor';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 import { expoDb } from '@/db/client';
-import { addSegment, createDraft, deleteDraft } from '@/db/drafts';
+import { addSegment, createDraft, deleteDraft, segmentsForDraft } from '@/db/drafts';
 import { env } from '@/test-support/expo-fs-node';
-import { imageBatchNotice } from '@/utils/import-copy';
+import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
+import { renderKey } from '@/utils/segment-window';
 import { storeClip } from './add-external-clip';
-import { addImageClips } from './add-image-clips';
+import { addMediaClips, type PickedMedia } from './add-media-clips';
 /* eslint-enable import/first */
 
 const ROOT = mkdtempSync(join(tmpdir(), 'pulse-image-clips-'));
@@ -92,6 +105,8 @@ function makeClip(uri: string): ReturnType<ImageClip> {
 }
 beforeEach(() => {
   outputs = [];
+  mockConform.mockReset();
+  mockConform.mockResolvedValue(null);
   mockThumbnail.mockReset();
   mockThumbnail.mockImplementation(async () => false);
   mockImageClip.mockReset();
@@ -122,20 +137,123 @@ async function abc(): Promise<string> {
   return draftId;
 }
 const s = (draftId: string, id: string) => `${draftId}${id}`;
-const images = (...names: string[]) => names.map((n) => `file:///picked/${n}.heic`);
+const image = (name: string): PickedMedia => ({
+  uri: `file:///picked/${name}.heic`,
+  type: 'image',
+});
+const images = (...names: string[]) => names.map(image);
+function video(name: string): PickedMedia {
+  const path = join(env.cacheDir, `${name}.mp4`);
+  writeFileSync(path, name);
+  return { uri: `file://${path}`, type: 'video' };
+}
 const signal = () => new AbortController().signal;
 
-describe('addImageClips', () => {
+describe('addMediaClips', () => {
+  it('stores mixed media in tap order at one split and checkpoints a single Undo step', async () => {
+    const d = await abc();
+    const [first] = await segmentsForDraft(d);
+    const source = join(env.docDir, first.originalFilename);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, 'clip to split');
+    const rightId = `${d}-right`;
+    const anchor = {
+      before: first.id,
+      split: { rightId, sourceMs: 500, sourceKey: renderKey(first), offsetMs: 500 },
+    };
+    const picks = [video('zulu'), image('middle'), video('alpha')];
+    const output = join(env.cacheDir, 'converted-zulu.mp4');
+    writeFileSync(output, 'converted zulu');
+    mockConform.mockResolvedValueOnce({
+      path: `file://${output}`,
+      engine: 'AVFoundation',
+      mergeMatch: true,
+      notes: [],
+    });
+    const key = 'mixed-picker';
+    try {
+      const result = await addMediaClips(picks, d, {
+        signal: signal(),
+        anchor: () => anchor,
+        onWriting: (id) => markUndoAdditionBatch(d, id, key),
+      });
+      expect(ids(d)).toEqual([first.id, ...result.added, rightId, s(d, 'b'), s(d, 'c')]);
+      const contents = result.added.map((id) =>
+        readFileSync(join(env.docDir, 'drafts', d, 'segments', id + '.mp4'), 'utf8'),
+      );
+      expect(contents).toEqual(['converted zulu', 'clip of ' + picks[1].uri, 'alpha']);
+      expect(mockConform.mock.calls.map(([uri]) => uri)).toEqual([picks[0].uri, picks[2].uri]);
+      expect(existsSync(output)).toBe(false);
+      expect(existsSync(picks[2].uri.replace('file://', ''))).toBe(true);
+      const [row] = conn.getAllSync<{ undo_history: string }>(
+        'SELECT undo_history FROM drafts WHERE id = ?',
+        d,
+      );
+      const { past } = JSON.parse(row.undo_history);
+      expect(past.filter((step: { batchKey?: string }) => step.batchKey === key)).toEqual([
+        expect.objectContaining({
+          ids: result.added,
+          splits: [expect.objectContaining({ rightId, firstInsertedId: result.added[0] })],
+        }),
+      ]);
+    } finally {
+      clearUndoAdditionBatch(d, key);
+    }
+  });
+
+  it('skips unreadable videos and unknown assets and stores the following selections', async () => {
+    const d = await abc();
+    mockConform.mockRejectedValueOnce(new Error('Clip has no video stream.'));
+    const finished: number[] = [];
+    const result = await addMediaClips(
+      [video('damaged'), { type: 'unknown', uri: 'unknown.asset' }, video('good'), image('last')],
+      d,
+      {
+        signal: signal(),
+        onItemFinished: (index) => finished.push(index),
+        onProgress: ({ index }) => expect(finished).toHaveLength(index),
+      },
+    );
+    expect(finished).toEqual([0, 1, 2, 3]);
+    expect(result.skipped).toEqual([
+      { index: 0, why: 'Clip has no video stream' },
+      { index: 1, why: 'Unsupported media type' },
+    ]);
+    expect(result.added).toHaveLength(2);
+    expect(ids(d)).toEqual([s(d, 'a'), s(d, 'b'), s(d, 'c'), ...result.added]);
+  });
+
+  it('stops when conversion runs out of storage and keeps the clips already saved', async () => {
+    const d = await abc();
+    const before = ids(d);
+    const stored: string[] = [];
+    const finished: number[] = [];
+    mockConform.mockRejectedValueOnce(new Error('Conversion failed: ENOSPC'));
+    await expect(
+      addMediaClips([image('first'), video('large'), video('later')], d, {
+        signal: signal(),
+        onAdded: (id) => stored.push(id),
+        onItemFinished: (index) => finished.push(index),
+      }),
+    ).rejects.toThrow('ENOSPC');
+    expect(finished).toEqual([0]);
+    expect(stored).toHaveLength(1);
+    expect(ids(d)).toEqual([...before, ...stored]);
+    expect(mockConform).toHaveBeenCalledTimes(1);
+  });
+
   it('makes each image in the recorder’s format and lands them in order at the anchor', async () => {
     const d = await abc();
-    const result = await addImageClips(images('one', 'two', 'three'), d, {
+    const result = await addMediaClips(images('one', 'two', 'three'), d, {
       signal: signal(),
       anchor: () => ({ before: s(d, 'b') }),
     });
     expect(result.cancelled).toBe(false);
     expect(result.skipped).toEqual([]);
     expect(ids(d)).toEqual([s(d, 'a'), ...result.added, s(d, 'b'), s(d, 'c')]);
-    expect(mockImageClip.mock.calls.map(([uri]) => uri)).toEqual(images('one', 'two', 'three'));
+    expect(mockImageClip.mock.calls.map(([uri]) => uri)).toEqual(
+      images('one', 'two', 'three').map((item) => item.uri),
+    );
     // The recorder's format before the first recording (iOS): the portrait canvas coded sideways
     // under a 90° tag, 30 fps, 5 Mbps, mono 48 kHz; 3 s on black.
     expect(mockImageClip.mock.calls[0][1]).toEqual({
@@ -165,7 +283,7 @@ describe('addImageClips', () => {
       if (uri.includes('three')) conn.runSync('DELETE FROM segments WHERE id = ?', s(d, 'b'));
       return makeClip(uri);
     });
-    const result = await addImageClips(images('one', 'two', 'three'), d, {
+    const result = await addMediaClips(images('one', 'two', 'three'), d, {
       signal: signal(),
       anchor: () => anchorAtSlot(1, ids(d)),
       onAdded: (id) => added.push(id),
@@ -183,7 +301,7 @@ describe('addImageClips', () => {
       if (uri.includes('two')) cursor = anchorAtSlot(3, ids(d));
       return makeClip(uri);
     });
-    const result = await addImageClips(images('one', 'two'), d, { signal: signal(), anchor: read });
+    const result = await addMediaClips(images('one', 'two'), d, { signal: signal(), anchor: read });
     expect(read).toHaveBeenCalledTimes(1);
     expect(ids(d)).toEqual([s(d, 'a'), ...result.added, s(d, 'b'), s(d, 'c')]);
   });
@@ -193,7 +311,7 @@ describe('addImageClips', () => {
     const events: string[] = [];
     const stop = onClipsAdded((added) => events.push(`inserted ${added.segmentIds.join()}`));
     try {
-      await addImageClips(images('one'), d, {
+      await addMediaClips(images('one'), d, {
         signal: signal(),
         onWriting: (id) => events.push(`writing ${id}`),
         onAdded: (id) => events.push(`added ${id}`),
@@ -212,7 +330,7 @@ describe('addImageClips', () => {
       return makeClip(uri);
     });
     const steps: { index: number; fraction: number }[] = [];
-    await addImageClips(images('one', 'two'), d, {
+    await addMediaClips(images('one', 'two'), d, {
       signal: signal(),
       onProgress: ({ index, fraction }) => steps.push({ index, fraction }),
     });
@@ -225,7 +343,7 @@ describe('addImageClips', () => {
   it('skips an image it can’t read and adds the rest', async () => {
     const d = await abc();
     const added: string[] = [];
-    const result = await addImageClips(images('one', 'unreadable', 'three'), d, {
+    const result = await addMediaClips(images('one', 'unreadable', 'three'), d, {
       signal: signal(),
       onAdded: (id) => added.push(id),
     });
@@ -234,29 +352,21 @@ describe('addImageClips', () => {
     expect(result.added).toEqual(added);
     expect(ids(d)).toEqual([s(d, 'a'), s(d, 'b'), s(d, 'c'), ...added]);
     expect(added).toHaveLength(2);
-    expect(imageBatchNotice({ total: 3, skipped: result.skipped })).toEqual({
-      kind: 'warning',
-      title: '1 of 3 images wasn’t added',
-      message: 'This image can’t be read on this device.',
-    });
   });
 
   it('makes no draft when no image can be read', async () => {
     const make = jest.fn(async () => createDraft());
-    const result = await addImageClips(images('unreadable-1', 'unreadable-2'), make, {
+    const result = await addMediaClips(images('unreadable-1', 'unreadable-2'), make, {
       signal: signal(),
     });
     expect(make).not.toHaveBeenCalled();
     expect(result).toMatchObject({ draftId: null, added: [], cancelled: false });
-    expect(imageBatchNotice({ total: 2, skipped: result.skipped })).toMatchObject({
-      kind: 'error',
-      title: 'Couldn’t add the images',
-    });
+    expect(result.skipped.map((skip) => skip.index)).toEqual([0, 1]);
   });
 
   it('makes the draft once, with the first clip', async () => {
     const make = jest.fn(async () => createDraft());
-    const result = await addImageClips(images('unreadable', 'two', 'three'), make, {
+    const result = await addMediaClips(images('unreadable', 'two', 'three'), make, {
       signal: signal(),
     });
     expect(make).toHaveBeenCalledTimes(1);
@@ -276,7 +386,7 @@ describe('addImageClips', () => {
       return made; // finished just as the abort landed
     });
     const steps: number[] = [];
-    const result = await addImageClips(images('one', 'two', 'three'), d, {
+    const result = await addMediaClips(images('one', 'two', 'three'), d, {
       signal: abort.signal,
       onProgress: ({ index }) => steps.push(index),
     });
@@ -292,7 +402,7 @@ describe('addImageClips', () => {
   it('is not cancelled when the abort comes after the last image', async () => {
     const d = await abc();
     const abort = new AbortController();
-    const result = await addImageClips(images('one'), d, {
+    const result = await addMediaClips(images('one'), d, {
       signal: abort.signal,
       onAdded: () => abort.abort(),
     });
@@ -381,14 +491,14 @@ describe('a draft deleted before the row is written', () => {
     }
   });
 
-  it('addImageClips leaves no clip behind and throws', async () => {
+  it('addMediaClips leaves no clip behind and throws', async () => {
     const d = await abc();
     mockImageClip.mockImplementation(async (uri) => {
       const made = await makeClip(uri);
       await deleteDraft(d);
       return made;
     });
-    await expect(addImageClips(images('one'), d, { signal: signal() })).rejects.toThrow(
+    await expect(addMediaClips(images('one'), d, { signal: signal() })).rejects.toThrow(
       /not found/,
     );
     expect(leftIn(d)).toEqual([]);

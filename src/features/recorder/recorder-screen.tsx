@@ -210,8 +210,7 @@ export function RecorderScreen({
     insertAnchor,
     setInsertAnchor,
     getInsertAnchor,
-    importClip,
-    importImages,
+    importMedia,
     isImporting,
     importProgress,
     importProgressText,
@@ -1066,8 +1065,7 @@ export function RecorderScreen({
             <Animated.View
               style={[styles.importWrap, CONTROLS_FADE, { opacity: dragging ? 0 : 1 }]}>
               <AddMenu
-                onImport={importClip}
-                onImportImages={importImages}
+                onImport={importMedia}
                 onRecordScreen={recordScreen}
                 onFromAnotherPulse={anotherPulse.action?.onPress}
                 // Importing works during a screen take; only a second screen take can't start.

@@ -713,3 +713,28 @@ toolbar above.
 separately. Android, physical grip/Record/Stop, live screen-recording combinations, caption
 keyboard states, real destination sending and the deferred audit surfaces remain acceptance
 work. OS-owned share controls retain system placement and dismissal behavior.
+
+## Adding videos and photos in order
+
+The recorder’s **Add a clip** and the editor’s **Insert at playhead** both offer **Videos and photos**.
+Tap items in playback order, then confirm the selection once. The system picker owns the thumbnails,
+selection badges, Add and Cancel. Pulse shows the import count on the existing **+** button. Undo
+removes the clips from that selection together.
+
+On an iPhone 17 Pro simulator running iOS 26.0 at standard text size, deselecting an item updated
+the selection numbers. Adding the remaining red video, yellow photo and blue video inserted them
+in that order before the existing clip. One Undo removed all three and Redo restored them in order.
+At Accessibility Medium text size the editor’s menu opened, the media action was readable and
+canceling the picker preserved the timeline. At the same text size, one recorder import created
+a draft with the selected green and red videos in tap order. One Undo removed them together and
+Redo restored both. The original screenshots came from a development build that also showed an
+unrelated Add Callout command.
+[Previous video picker](../screenshots/validation/ordered-media/before-picker.jpg) ·
+[Numbered selection](../screenshots/validation/ordered-media/after-picker.jpg) ·
+[Timeline after Add](../screenshots/validation/ordered-media/after-editor.jpg) ·
+[Menu at Accessibility Medium](../screenshots/validation/ordered-media/menu-large.jpg)
+
+Pulse’s editor controls and the picker’s confirmation button responded to accessibility activation.
+XCTest could read the system thumbnail labels but direct activation failed, so the simulator check
+tapped their reported frames. Retest spoken selection order with VoiceOver and thumb reach with
+either hand on an iPhone. Android picker behavior also needs a runtime check.

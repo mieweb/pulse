@@ -58,7 +58,6 @@ jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
 jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
-jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'picker-action' }));
 const mockProbe = jest.fn<(uri: string) => Promise<{ video?: { durationMs: number } }>>();
 jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
@@ -127,11 +126,9 @@ jest.mock('@/utils/video', () => ({
   coverFailed: (...args: unknown[]) => mockCoverFailed(...args),
 }));
 jest.mock('../../../modules/expo-call-detector/src/CallDetectorModule', () => ({}));
-jest.mock('./add-external-clip', () => ({}));
-jest.mock('./photos-access', () => ({ usePhotosAccess: () => () => true }));
 jest.mock('./recorder-format', () => ({ learnRecorderFormat: async () => {} }));
 jest.mock('./screen-take', () => ({ useScreenTake: () => ({ phase: 'idle' }) }));
-const mockImportImages =
+const mockImportMedia =
   jest.fn<
     (
       target: () => Promise<string>,
@@ -139,8 +136,8 @@ const mockImportImages =
       callbacks: { onWriting(id: string): void },
     ) => Promise<void>
   >();
-jest.mock('./use-import-images', () => ({
-  useImportImages: () => ({ importing: false, importImages: mockImportImages }),
+jest.mock('./use-import-media', () => ({
+  useImportMedia: () => ({ importing: false, importMedia: mockImportMedia }),
 }));
 jest.mock('./use-call-state', () => ({
   useCallState: () => ({ callActive: false, appActive: true }),
@@ -326,25 +323,39 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('recorder image selection history', () => {
+describe('recorder media selection history', () => {
   it('opens no Undo batch for a picker canceled before it produces media', async () => {
-    mockImportImages.mockResolvedValueOnce();
-    renderRecorder().importImages();
-    await mockImportImages.mock.results[0].value;
+    mockImportMedia.mockResolvedValueOnce();
+    renderRecorder().importMedia();
+    await mockImportMedia.mock.results[0].value;
     expect(mockSession).not.toHaveBeenCalled();
   });
 
-  it('gives committed images one step and closes its batch after a partial import', async () => {
+  it('ignores a second add while the first picker or import is still running', async () => {
+    const first = Promise.withResolvers<void>();
+    mockImportMedia.mockReturnValueOnce(first.promise);
+    const recorder = renderRecorder();
+    recorder.importMedia();
+    recorder.importMedia();
+    expect(mockImportMedia).toHaveBeenCalledTimes(1);
+    first.resolve();
+    await first.promise;
+    mockImportMedia.mockResolvedValueOnce();
+    recorder.importMedia();
+    expect(mockImportMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives committed clips one step and closes its batch after a partial import', async () => {
     mockBeginBatch.mockResolvedValueOnce();
-    mockImportImages.mockImplementationOnce(async (target, _anchor, { onWriting }) => {
+    mockImportMedia.mockImplementationOnce(async (target, _anchor, { onWriting }) => {
       expect(await target()).toBe('draft');
       onWriting('first');
       onWriting('second');
       expect(undoAdditionBatch('draft', ['first', 'second'])).toBe('picker-action');
-      // The real converter can stop here with the first image committed.
+      // The real converter can stop here with the first clip committed.
     });
-    renderRecorder().importImages();
-    await mockImportImages.mock.results[0].value;
+    renderRecorder().importMedia();
+    await mockImportMedia.mock.results[0].value;
     expect(mockBeginBatch).toHaveBeenCalledWith('picker-action');
     expect(mockEndBatch).toHaveBeenCalledWith('picker-action');
     expect(mockRelease).toHaveBeenCalledTimes(1);

@@ -95,7 +95,7 @@ export function ActionMenu({ visible, anchor, actions, onClose }: ActionMenuProp
                     },
                     pressed && { backgroundColor: theme.cardRaisedPressed },
                   ]}>
-                  <ThemedText type="body" style={{ color: tint }}>
+                  <ThemedText type="body" style={{ color: tint, flexShrink: 1 }}>
                     {action.label}
                   </ThemedText>
                   <Icon
