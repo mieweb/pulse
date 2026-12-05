@@ -70,3 +70,17 @@ it('commits an uninterrupted cold tap without asking for confirmation again', as
   await placed;
   expect(save.mock.calls).toEqual([[expect.objectContaining({ startMs: 1035 }), first]]);
 });
+
+it('uses the frame displayed at Follow target confirmation when the playhead has moved', async () => {
+  const save = jest.fn();
+  const session = new CalloutPlacement(jest.fn());
+  const clip = {
+    uri: 'file:///scrubbed.mp4',
+    sourceMs: 3000,
+    edit: { startMs: 0, speed: 1 },
+  } as EditorClip;
+  const anchor = { clip, offsetMs: 0, beatMs: 3000 };
+  session.setAnchor(anchor);
+  await session.confirm(first, 1000 / 30, save, { ...anchor, offsetMs: 1530 });
+  expect(save.mock.calls).toEqual([[expect.objectContaining({ startMs: 1530 }), first]]);
+});

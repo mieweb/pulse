@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { useAnimatedReaction, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   Keyboard,
   Pressable,
@@ -12,6 +15,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { MaxTextScale } from '@/constants/theme';
 import { DEFAULT_CALLOUT_TEXT } from '@/core/media/callout';
 import { useTheme } from '@/hooks/use-theme';
+import { sampleAt } from '@/features/transcription/overlay-timing';
 import type { TimelineCallout } from './callout-timing';
 import { formatTime } from './timeline-geometry';
 
@@ -107,11 +111,13 @@ function Command({
 }
 
 export function PlacementControls({
+  follow,
   aim,
   setAim,
   onPlace,
   onCancel,
 }: {
+  follow: boolean;
   aim: Aim | null;
   setAim: (aim: Aim) => void;
   onPlace: (aim: Aim) => void;
@@ -124,7 +130,9 @@ export function PlacementControls({
         accessibilityLiveRegion="polite"
         maxFontSizeMultiplier={MaxTextScale}
         style={[styles.status, { color: theme.text }]}>
-        Tap the part of the video you want to highlight.
+        {follow
+          ? 'Tap the target to follow from this frame.'
+          : 'Tap the part of the video you want to highlight.'}
       </Text>
       {aim && (
         <View style={styles.row}>
@@ -149,7 +157,7 @@ export function PlacementControls({
         {aim ? (
           <Command
             done
-            label="Place callout"
+            label={follow ? 'Follow this target' : 'Place callout'}
             onPress={() => onPlace(aim)}
             id="callout.placement.done"
           />
@@ -161,8 +169,46 @@ export function PlacementControls({
   );
 }
 
+/** Only publish a React update when the frame's displayed confidence or lock state changes. */
+function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: SharedValue<number> }) {
+  const theme = useTheme();
+  const [value, setValue] = useState(-1);
+  const { samples, startMs, endMs } = arrow;
+  useAnimatedReaction(
+    () => {
+      const ms = timeMs.get();
+      const sample = samples && ms >= startMs && ms < endMs ? sampleAt(samples, ms) : null;
+      return sample ? Math.round(sample.confidence * 100) + (sample.locked ? 0 : 101) : -1;
+    },
+    (next, prev) => {
+      if (next !== prev) scheduleOnRN(setValue, next);
+    },
+    [samples, startMs, endMs, timeMs],
+  );
+  const label =
+    value < 0
+      ? 'Scrub inside the spotlight to inspect tracking'
+      : value > 100
+        ? `Lost target · ${value - 101}% confidence · holding position`
+        : `Following target · ${value}% confidence`;
+  return (
+    <Text
+      testID="callout.follow.confidence"
+      maxFontSizeMultiplier={MaxTextScale}
+      style={[styles.status, { color: theme.text }]}>
+      {label}
+    </Text>
+  );
+}
+
 export function CalloutControls({
   arrow,
+  timeMs,
+  tracking,
+  onFollow,
+  onFreeze,
+  onReview,
+  onCancelTracking,
   analyzing,
   appearance,
   onPreviewAppearance,
@@ -173,6 +219,12 @@ export function CalloutControls({
   onDone,
 }: {
   arrow: TimelineCallout;
+  timeMs: SharedValue<number>;
+  tracking: boolean;
+  onFollow: () => void;
+  onFreeze: () => void;
+  onReview: () => void;
+  onCancelTracking: () => void;
   analyzing: boolean;
   appearance: CalloutAppearance | null;
   onPreviewAppearance: (next: CalloutAppearance) => void;
@@ -245,6 +297,15 @@ export function CalloutControls({
     );
   }
 
+  if (tracking)
+    return (
+      <View style={styles.panel} onAccessibilityEscape={onCancelTracking}>
+        <Text accessibilityLiveRegion="polite" style={[styles.status, { color: theme.text }]}>
+          Following target across frames…
+        </Text>
+        <Command label="Cancel tracking" id="callout.follow.cancel" onPress={onCancelTracking} />
+      </View>
+    );
   return (
     <View style={styles.panel} testID="callout.controls">
       <Text
@@ -254,6 +315,7 @@ export function CalloutControls({
         {analyzing ? 'Finding the callout end…' : 'Callout'} · {formatTime(arrow.startMs)} –{' '}
         {formatTime(arrow.endMs)}
       </Text>
+      {arrow.samples && <FollowStatus arrow={arrow} timeMs={timeMs} />}
       <View style={styles.row}>
         <Tool
           label="Start here"
@@ -267,6 +329,21 @@ export function CalloutControls({
           accessibilityLabel="End callout at playhead"
           onPress={() => onTrim('endMs')}
         />
+        <Tool
+          label={arrow.samples ? 'Retarget' : 'Follow target'}
+          icon="scope"
+          id="callout.follow"
+          onPress={onFollow}
+        />
+        {!!arrow.review?.length && (
+          <Tool
+            label="Review loss"
+            accessibilityLabel={`Review next lost target interval, ${arrow.review.length} to review`}
+            icon="exclamationmark.triangle.fill"
+            id="callout.follow.review"
+            onPress={onReview}
+          />
+        )}
       </View>
       <View style={styles.row}>
         <Tool
@@ -275,7 +352,16 @@ export function CalloutControls({
           id="callout.shape"
           onPress={() => onPreviewAppearance({ type: arrow.type, text: arrow.text })}
         />
-        <Tool label="Move" icon="arrow.up.and.down.and.arrow.left.and.right" onPress={onMove} />
+        {arrow.samples ? (
+          <Tool
+            label="Stop follow"
+            accessibilityLabel="Stop following and keep this position"
+            icon="pause.fill"
+            onPress={onFreeze}
+          />
+        ) : (
+          <Tool label="Move" icon="arrow.up.and.down.and.arrow.left.and.right" onPress={onMove} />
+        )}
         <Command done label="Done editing callout" onPress={onDone} id="callout.done" />
         <Tool label="Remove" icon="trash" destructive onPress={onRemove} />
       </View>

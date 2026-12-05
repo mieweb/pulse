@@ -1,3 +1,5 @@
+import { sliceFollowTrack, validFollowTrack, type FollowTrack } from './callout-follow';
+
 /** Picture coordinates are fractions of the composed canvas. Times use the owning clip's
  * source clock so trimming, reordering and speed changes carry its overlays with the picture. */
 export type CalloutData = {
@@ -9,6 +11,7 @@ export type CalloutData = {
   x: number;
   y: number;
   frameMs?: number;
+  follow?: FollowTrack;
   startMs: number;
   endMs: number;
 };
@@ -27,6 +30,7 @@ export function validCallout(value: unknown): value is CalloutData {
     (c.sourceLineage === undefined ||
       (typeof c.sourceLineage === 'string' && c.sourceLineage.length > 0)) &&
     (c.frameMs === undefined || (Number.isFinite(c.frameMs) && c.frameMs > 0)) &&
+    (c.follow === undefined || validFollowTrack(c.follow)) &&
     unit(c.x) &&
     unit(c.y) &&
     typeof c.startMs === 'number' &&
@@ -84,6 +88,7 @@ export function copyCallouts(
     const endMs = Math.min(c.endMs, window?.endMs ?? c.endMs);
     if (endMs <= startMs) return [];
     const copy = { ...c, id: makeId?.() ?? c.id, startMs, endMs };
+    if (copy.follow && window) copy.follow = sliceFollowTrack(copy.follow, startMs, endMs);
     if (destinationLineage !== undefined) copy.sourceLineage = destinationLineage;
     return [copy];
   });

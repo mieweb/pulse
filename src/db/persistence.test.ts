@@ -20,6 +20,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
+import { makeFollowTrack } from '@/core/media/callout-follow';
 import { calloutsFromSegment } from '@/core/media/callout';
 import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
@@ -723,6 +724,22 @@ describe('schema-driven project document', () => {
       conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id = ?', S1)!
         .callouts,
     );
+    arrow.follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs: 600,
+        referenceMs: 0,
+        referenceX: 0.2,
+        referenceY: 0.4,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.2, 0.4, 1, true],
+        [200, 0.3, 0.4, 0.98, true],
+        [500, 0.3, 0.4, 0.05, false],
+      ],
+    );
+    conn.runSync('UPDATE segments SET callouts = ? WHERE id = ?', JSON.stringify([arrow]), S1);
     const step = { kind: 'callout', clipId: S1, before: null, after: arrow, index: 0 };
     conn.runSync(
       'UPDATE drafts SET undo_history = ? WHERE id = ?',

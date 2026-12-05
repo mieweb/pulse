@@ -9,6 +9,7 @@ import {
   type Callout,
   type CalloutData,
 } from '@/core/media/callout';
+import { sameFollowTrack } from '@/core/media/callout-follow';
 import type { CalloutStep } from '@/core/types/editor-history';
 import { acceptUndoAddition } from '@/core/undo-additions';
 import {
@@ -72,7 +73,8 @@ const same = (a: CalloutData | null, b: CalloutData | null) =>
     a.x === b.x &&
     a.y === b.y &&
     a.startMs === b.startMs &&
-    a.endMs === b.endMs);
+    a.endMs === b.endMs &&
+    sameFollowTrack(a.follow, b.follow));
 
 function write(
   tx: Tx,

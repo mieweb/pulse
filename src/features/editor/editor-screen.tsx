@@ -7,6 +7,7 @@ import {
   AccessibilityInfo,
   Dimensions,
   KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -37,7 +38,12 @@ import {
   type CalloutAppearance,
 } from './callout-controls';
 import { CalloutPlacement } from './callout-placement';
-import { calloutAnchor, layoutCallouts, type CalloutAnchor } from './callout-timing';
+import {
+  calloutAnchor,
+  layoutCallouts,
+  timelineFollowSample,
+  type CalloutAnchor,
+} from './callout-timing';
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
@@ -247,6 +253,7 @@ export function EditorScreen({
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
   const callouts = useCallouts(draftId, draft.segments, draft.ready);
   const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
+  const [followPlacement, setFollowPlacement] = useState(false);
   const [selectedArrow, setSelectedArrow] = useState<string | null>(null);
   const [shapeEdit, setShapeEdit] = useState<{
     draftId: string;
@@ -364,6 +371,7 @@ export function EditorScreen({
   // The preview area, and the picture fitted in it at the canvas's aspect: the player is sized to
   // the picture, so what's around it is the theme's background (not the player's black bars).
   const [stage, setStage] = useState({ w: 0, h: 0 });
+  const [surfaceViewport] = useState(() => Dimensions.get('screen'));
   useEffect(() => {
     void loadCustomSpeeds().then(setCustomSpeeds);
   }, []);
@@ -986,12 +994,14 @@ export function EditorScreen({
     if (!history.canUndo) return;
     letGo();
     keepPlayhead();
+    callouts.cancelTracking();
     history.undo();
   };
   const redo = () => {
     if (!history.canRedo) return;
     letGo();
     keepPlayhead();
+    callouts.cancelTracking();
     history.redo();
   };
 
@@ -1357,6 +1367,17 @@ export function EditorScreen({
   const aspect = options ? options.width / options.height : 9 / 16;
   const fitW = Math.min(stage.w, stage.h * aspect);
   const picture = { width: fitW, height: fitW / aspect };
+  // Media3 can clip a paused frame after a surface resize. Keep the producer size for the
+  // lifetime of this editor and scale the video into the rectangle used by Skia and taps.
+  const surfaceWidth = Math.min(surfaceViewport.width, surfaceViewport.height * aspect);
+  const playerStyle =
+    Platform.OS === 'android' && surfaceWidth > 0
+      ? {
+          width: surfaceWidth,
+          height: surfaceWidth / aspect,
+          transform: [{ scale: fitW / surfaceWidth }],
+        }
+      : picture;
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && fitW > 0;
@@ -1370,6 +1391,7 @@ export function EditorScreen({
       return;
     }
     ctl.seekTo(at);
+    setFollowPlacement(false);
     setPlacement(where);
     setSelectedArrow(null);
     setAim(null);
@@ -1400,16 +1422,54 @@ export function EditorScreen({
       return;
     }
     const point = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
-    if (selectedArrow) {
+    if (selectedArrow && !followPlacement) {
       callouts.update(selectedArrow, point);
       finishPlacement(selectedArrow);
       return;
     }
-    const frame = frameMs[clips.findIndex((c) => c.id === placement.clip.id)];
-    void confirmation.confirm(point, frame, (window, target) => {
-      const id = callouts.place(window, target.x, target.y, aspect);
-      if (id) finishPlacement(id);
-    });
+    let reference = placement;
+    if (selectedArrow && followPlacement) {
+      if (
+        !builtStatus?.ready ||
+        builtStatus.error ||
+        ctl.seeking() ||
+        ctl.afterBuild != null ||
+        ctl.placeMs != null
+      ) {
+        showToast({ kind: 'info', title: 'Wait for the preview frame, then choose the target' });
+        return;
+      }
+      ctl.pause();
+      const now = ctl.getPlayheadMs();
+      const selected = arrows.find((item) => item.id === selectedArrow);
+      const current = calloutAnchor(now, clips, layout);
+      if (
+        !selected ||
+        !current ||
+        current.clip.id !== placement.clip.id ||
+        now < selected.startMs ||
+        now >= selected.endMs
+      ) {
+        showToast({ kind: 'info', title: 'Choose a frame inside the callout' });
+        return;
+      }
+      reference = current;
+    }
+    const frame = frameMs[clips.findIndex((c) => c.id === reference.clip.id)];
+    void confirmation.confirm(
+      point,
+      frame,
+      (window, target) => {
+        if (selectedArrow && followPlacement) {
+          if (callouts.follow(selectedArrow, window, target.x, target.y, aspect))
+            finishPlacement(selectedArrow);
+          return;
+        }
+        const id = callouts.place(window, target.x, target.y, aspect);
+        if (id) finishPlacement(id);
+      },
+      reference,
+    );
   };
   const visibleArrows = useMemo(() => {
     if (appearance)
@@ -1425,6 +1485,9 @@ export function EditorScreen({
             type: 'arrow' as const,
             ...arrows.find((a) => a.id === selectedArrow),
             ...aim,
+            motion: undefined,
+            samples: undefined,
+            review: undefined,
             id: 'aim',
             startMs: 0,
             endMs: layout.totalMs,
@@ -1564,7 +1627,7 @@ export function EditorScreen({
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
             <PulsePreview
-              style={picture}
+              style={playerStyle}
               clips={previewClips}
               options={previewOptions!}
               onTime={voiceover.onTime}
@@ -1853,19 +1916,54 @@ export function EditorScreen({
           ]}>
           {placing ? (
             <PlacementControls
+              follow={followPlacement}
               aim={aim}
               setAim={(point) => confirmation.changeAim(point)}
               onPlace={placeCallout}
               onCancel={() => {
                 confirmation.setAnchor(null);
                 setPlacement(null);
-                setMode('main');
+                setAim(null);
+                setMode(selectedArrow ? 'callout' : 'main');
               }}
             />
           ) : arrow ? (
             <CalloutControls
               key={arrow.id}
               arrow={arrow}
+              timeMs={values.timeMs}
+              tracking={callouts.tracking === arrow.id}
+              onCancelTracking={callouts.cancelTracking}
+              onFollow={() => {
+                ctl.pause();
+                const now = ctl.getPlayheadMs();
+                const at = now >= arrow.startMs && now < arrow.endMs ? now : arrow.startMs;
+                const where = calloutAnchor(at, clips, layout);
+                if (!where) return;
+                ctl.seekTo(at);
+                setFollowPlacement(true);
+                setPlacement(where);
+                setAim(null);
+              }}
+              onFreeze={() => {
+                ctl.pause();
+                const now = ctl.getPlayheadMs();
+                const at = now >= arrow.startMs && now < arrow.endMs ? now : arrow.startMs;
+                const point = timelineFollowSample(arrow, at);
+                if (point?.visible) callouts.freeze(arrow.id, point.x, point.y);
+                else
+                  showToast({
+                    kind: 'info',
+                    title: 'Choose a frame where the spotlight is visible',
+                  });
+              }}
+              onReview={() => {
+                const intervals = arrow.review;
+                if (!intervals?.length) return;
+                ctl.pause();
+                const at = ctl.getPlayheadMs();
+                ctl.seekTo((intervals.find((r) => r.startMs > at + 0.001) ?? intervals[0]).startMs);
+              }}
               appearance={appearance}
               onPreviewAppearance={(next) =>
                 setShapeEdit({ draftId, id: arrow.id, appearance: next })
@@ -1881,6 +1979,7 @@ export function EditorScreen({
                 setShapeEdit(null);
               }}
               onMove={() => {
+                setFollowPlacement(false);
                 ctl.pause();
                 ctl.seekTo(arrow.startMs);
                 const where = calloutAnchor(arrow.startMs, clips, layout);

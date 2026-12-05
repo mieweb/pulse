@@ -1,5 +1,5 @@
 import { expect, it } from '@jest/globals';
-import { overlayBoundaries, overlayTimeAt } from './overlay-timing';
+import { containsOutputFrame, overlayBoundaries, overlayTimeAt } from './overlay-timing';
 
 it('holds one shared overlay frame between word, cue and callout changes', () => {
   const times = overlayBoundaries(
@@ -30,4 +30,15 @@ it('renders line-level captions and callouts spanning the beginning of a clipped
   expect(
     overlayBoundaries([{ x: 0, y: 0, startMs: -60, endMs: 120 }], [{ t0: 0, t1: 20, text: 'Hi' }]),
   ).toEqual([0, 120, 200]);
+});
+
+it('skips only half-open intervals a constant-rate export never draws', () => {
+  // Exact reference enumeration in the Apple encoder's clock for a VFR source with fast changes.
+  const edges = [0, 0.001, 2, 14, 19, 1000 / 30, 52, 100, 320, 1000 / 3, 333.334, 350, 990];
+  const frames = Array.from({ length: 30 }, (_, i) => (i / 30) * 1000);
+  edges.slice(1).forEach((end, i) => {
+    expect(containsOutputFrame(edges[i], end, 30)).toBe(
+      frames.some((ms) => ms >= edges[i] && ms < end),
+    );
+  });
 });

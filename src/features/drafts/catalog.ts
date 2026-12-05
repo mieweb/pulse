@@ -284,27 +284,30 @@ export function projectCatalog(
           modelId: captionModel,
         });
     const burn = d.burnCaptions && !d.captionsOff;
-    const overlays = makeExportOverlays(
-      clips,
-      d.voiceoverLayout,
-      burn ? lines : [],
-      d.captionY,
-      input.calloutFrames,
-    );
-    const current =
-      overlays.ready &&
-      (!burn || lines.length > 0) &&
-      currentExportDuration(
-        {
-          fileExists: bytes !== undefined,
-          signature: d.mergedSignature,
-          durationMs: d.mergedDurationMs,
-        },
+    let current = false;
+    if (
+      bytes !== undefined &&
+      d.mergedSignature != null &&
+      d.mergedDurationMs != null &&
+      (!burn || lines.length > 0)
+    ) {
+      const overlays = makeExportOverlays(
         clips,
-        audio,
-        mix,
-        overlays.key,
-      ) != null;
+        d.voiceoverLayout,
+        burn ? lines : [],
+        d.captionY,
+        input.calloutFrames,
+      );
+      current =
+        overlays.ready &&
+        currentExportDuration(
+          { fileExists: true, signature: d.mergedSignature, durationMs: d.mergedDurationMs },
+          clips,
+          audio,
+          mix,
+          overlays.key,
+        ) != null;
+    }
     return {
       id: d.id,
       draftKey: job?.draftKey ?? `${installationId}:${d.id}`,
