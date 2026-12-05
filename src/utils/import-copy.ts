@@ -106,12 +106,13 @@ export function mediaBatchNotice(
         ? importFailureCopy(why)
         : 'Pulse couldn’t identify this file as a video or photo.';
   if (items.length === 1) return { kind: 'error', title: 'Couldn’t add the clip', message };
+  const others = skipped.slice(1).map((item) => item.index + 1);
+  const firstFailure = `Skipped item ${index + 1}. ${message}`;
   return {
     kind: skipped.length === items.length ? 'error' : 'warning',
     title: `Added ${items.length - skipped.length} of ${items.length} clips`,
-    message:
-      skipped.length === 1
-        ? `Skipped item ${index + 1}. ${message}`
-        : `Skipped items ${skipped.map((item) => item.index + 1).join(', ')}.`,
+    message: others.length
+      ? `${firstFailure} Also skipped ${others.length === 1 ? 'item' : 'items'} ${others.join(', ')}.`
+      : firstFailure,
   };
 }

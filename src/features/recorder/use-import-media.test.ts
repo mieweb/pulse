@@ -125,6 +125,43 @@ it('identifies a skipped video by its selection number', async () => {
   });
 });
 
+it('explains the first skipped item and identifies the next one in a partial import', async () => {
+  mockAdd.mockResolvedValueOnce({
+    draftId: 'd',
+    added: ['z'],
+    skipped: [
+      { index: 1, why: 'file is missing' },
+      { index: 2, why: 'no video stream' },
+    ],
+    cancelled: false,
+  });
+  await picker()('d', anchor);
+  expect(mockToast).toHaveBeenCalledWith({
+    kind: 'warning',
+    title: 'Added 1 of 3 clips',
+    message: 'Skipped item 2. The image’s file is missing. Also skipped item 3.',
+  });
+});
+
+it('explains the first failure when the entire selection is skipped', async () => {
+  mockAdd.mockResolvedValueOnce({
+    draftId: null,
+    added: [],
+    skipped: [
+      { index: 0, why: 'no video stream' },
+      { index: 1, why: 'file is missing' },
+      { index: 2, why: 'conversion failed' },
+    ],
+    cancelled: false,
+  });
+  await picker()('d', anchor);
+  expect(mockToast).toHaveBeenCalledWith({
+    kind: 'error',
+    title: 'Added 0 of 3 clips',
+    message: 'Skipped item 1. That file isn’t a video Pulse can read. Also skipped items 2, 3.',
+  });
+});
+
 it('stops on background and reports which part of the selection to retry', async () => {
   mockAdd.mockImplementationOnce(async (_items, _draft, { signal, onAdded }) => {
     onAdded?.('z');
