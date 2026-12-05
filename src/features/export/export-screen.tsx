@@ -138,6 +138,12 @@ type SendState =
   | { phase: 'merging' | 'confirming' }
   | { phase: 'failed'; text: string; retry: boolean };
 
+/** What Export says for a draft with no clip it can merge. */
+const NOTHING_TO_EXPORT = {
+  title: 'Nothing to export',
+  message: 'This project has no clips that can be played. Go back to record or add clips.',
+};
+
 /** The merged file's size, or null when it can't be read. */
 function fileBytes(path: string): number | null {
   try {
@@ -167,7 +173,9 @@ export function ExportScreen({
   const [actionsHeight, setActionsHeight] = useState(0);
   const bottomPadding = Spacing.two;
 
-  const { data: segments } = useLiveQuery(segmentsForDraft(draftId), [draftId]);
+  const { data: segments, updatedAt: segmentsRead } = useLiveQuery(segmentsForDraft(draftId), [
+    draftId,
+  ]);
   // Zero-length clips (failed native reads) can't be concatenated — drop them before merging.
   const clips = useMemo(() => segments.filter((s) => effMs(s) > 0), [segments]);
 
@@ -179,7 +187,7 @@ export function ExportScreen({
   const targets = useUploadTargets();
 
   // The merge runs on mount: Share/Save/Preview and the upload all need the one video.
-  const { state, run } = useExport(draftId, clips);
+  const { state, run } = useExport(draftId, clips, segmentsRead !== undefined);
   // The upload reads `mergedRef.current` at enqueue time, not via a reactive prop — update it
   // whenever the merge's own state changes instead of threading `merged` through as a value.
   useEffect(() => {
@@ -197,7 +205,11 @@ export function ExportScreen({
   const exportFailure = state.status === 'error' ? state.message : null;
   useEffect(() => {
     if (state.status === 'done') AccessibilityInfo.announceForAccessibility(Announce.videoReady);
-    else if (exportFailure) {
+    else if (state.status === 'empty') {
+      AccessibilityInfo.announceForAccessibility(
+        `${NOTHING_TO_EXPORT.title}. ${NOTHING_TO_EXPORT.message}`,
+      );
+    } else if (exportFailure) {
       AccessibilityInfo.announceForAccessibility(Announce.exportFailed(exportFailure));
     }
   }, [state.status, exportFailure]);
@@ -779,6 +791,18 @@ export function ExportScreen({
                 messageLines={4}>
                 <PrimaryButton label="Try again" icon="arrow.clockwise" onPress={run} />
               </StateMessage>
+            </View>
+          )}
+
+          {/* No clip can be merged (none, or each zero-length or unreadable): nothing to retry,
+              so no button here. Close in the footer is the way back. */}
+          {state.status === 'empty' && (
+            <View style={styles.stateWrap}>
+              <StateMessage
+                icon="film"
+                title={NOTHING_TO_EXPORT.title}
+                message={NOTHING_TO_EXPORT.message}
+              />
             </View>
           )}
 
