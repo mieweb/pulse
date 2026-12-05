@@ -168,7 +168,6 @@ export function CalloutControls({
   onPreviewAppearance,
   onFinishAppearance,
   onTrim,
-  onStep,
   onRemove,
   onMove,
   onDone,
@@ -179,7 +178,6 @@ export function CalloutControls({
   onPreviewAppearance: (next: CalloutAppearance) => void;
   onFinishAppearance: (save: boolean) => void;
   onTrim: (side: 'startMs' | 'endMs') => void;
-  onStep: (direction: -1 | 1) => void;
   onRemove: () => void;
   onMove: () => void;
   onDone: () => void;
@@ -258,12 +256,6 @@ export function CalloutControls({
       </Text>
       <View style={styles.row}>
         <Tool
-          label="−0.1 s"
-          icon="chevron.left"
-          accessibilityLabel="Move playhead back one tenth of a second"
-          onPress={() => onStep(-1)}
-        />
-        <Tool
           label="Start here"
           icon="arrow.left.to.line"
           accessibilityLabel="Start callout at playhead"
@@ -274,12 +266,6 @@ export function CalloutControls({
           icon="arrow.right.to.line"
           accessibilityLabel="End callout at playhead"
           onPress={() => onTrim('endMs')}
-        />
-        <Tool
-          label="+0.1 s"
-          icon="chevron.right"
-          accessibilityLabel="Move playhead forward one tenth of a second"
-          onPress={() => onStep(1)}
         />
       </View>
       <View style={styles.row}>

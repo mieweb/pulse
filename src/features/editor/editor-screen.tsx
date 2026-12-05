@@ -1865,10 +1865,6 @@ export function EditorScreen({
               }}
               analyzing={callouts.analyzing === arrow.id}
               onTrim={trimArrow}
-              onStep={(direction) => {
-                ctl.pause();
-                ctl.seekTo(ctl.getPlayheadMs() + direction * 100, { allowEnd: true });
-              }}
               onRemove={() => {
                 callouts.remove(arrow.id);
                 setMode('main');
