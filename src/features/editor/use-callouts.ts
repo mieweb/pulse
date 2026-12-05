@@ -1,22 +1,30 @@
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { calloutSourcePoint } from '@/core/media/callout-point';
-import { calloutsFromSegment, type Callout, type CalloutData } from '@/core/media/callout';
+import {
+  calloutsFromSegment,
+  calloutLineage,
+  matchesCalloutSource,
+  type Callout,
+  type CalloutData,
+  type CalloutRow,
+} from '@/core/media/callout';
 import { calloutRowsQuery, editCallout } from '@/db/callouts';
 import type { Segment } from '@/db/schema';
+import { renderKey } from '@/utils/segment-window';
 import { useToast } from '@/features/toast/toast-provider';
 import {
   cancelDepartureDetection,
   detectDeparture,
   isDepartureDetectionAvailable,
 } from '../../../modules/pulse-callout-detector';
-import { calloutAnchor } from './callout-timing';
+import type { calloutSourceWindow } from './callout-timing';
 import { trackAtomicDraftWrite } from './draft-writes';
 import { editorUndoSession } from './persistent-editor-history';
 import { loadVideoFormat, videoFormatFor } from './use-frame-rates';
 
-export type CalloutAnchor = NonNullable<ReturnType<typeof calloutAnchor>>;
+type CalloutWindow = NonNullable<ReturnType<typeof calloutSourceWindow>>;
 const EMPTY: Callout[] = [];
 
 function primitive(c: Callout | null): CalloutData | null {
@@ -36,7 +44,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
   const savedValues = useRef(new Map<string, Callout>());
   const pending = useRef(new Map<string, { next: Callout | null }>());
   const refresh = useCallback(
-    (saved?: readonly Pick<Segment, 'id' | 'callouts'>[]) => {
+    (saved?: readonly CalloutRow[]) => {
       if (owner.current !== draftId) return;
       if (saved)
         savedValues.current = new Map(saved.flatMap(calloutsFromSegment).map((c) => [c.id, c]));
@@ -128,8 +136,13 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     setAnalyzing(null);
   }
 
-  function place(anchor: CalloutAnchor, x: number, y: number, canvasAspect: number) {
+  function place(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
     const { clip, startMs, endMs } = anchor;
+    const row = rows.find((s) => s.id === clip.id);
+    if (!row || renderKey(row) !== clip.sourceKey) {
+      showToast({ kind: 'info', title: 'The beat changed. Choose the callout position again.' });
+      return null;
+    }
     const format = videoFormatFor(clip.uri);
     const point = format && calloutSourcePoint(x, y, canvasAspect, format, clip.merge);
     if (format && !point) {
@@ -142,11 +155,12 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       id,
       type: 'arrow',
       clipId: clip.id,
+      sourceLineage: calloutLineage(row),
       x,
       y,
       startMs,
       endMs,
-      ...(Number.isFinite(anchor.frameMs) && anchor.frameMs > 0 ? { frameMs: anchor.frameMs } : {}),
+      frameMs: anchor.frameMs,
     };
     if (!commit(null, arrow, 'place')) return null;
     if (!isDepartureDetectionAvailable) return id;
@@ -203,8 +217,18 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     stop(id);
     commit(arrow, null, 'edit');
   }
+  // The optimistic Reset row can switch clocks before the next SQLite notification or an
+  // in-flight arrow save. Suppress its old coordinates on this very render.
+  const values = useMemo(() => {
+    if (snapshot?.draftId !== draftId) return EMPTY;
+    const lineages = new Map(rows.map((row) => [row.id, calloutLineage(row)]));
+    return snapshot.values.filter((c) => {
+      const lineage = lineages.get(c.clipId);
+      return lineage !== undefined && matchesCalloutSource(c, lineage);
+    });
+  }, [draftId, rows, snapshot]);
   return {
-    values: snapshot?.draftId === draftId ? snapshot.values : EMPTY,
+    values,
     ready: ready && snapshot?.draftId === draftId,
     analyzing,
     waitForDetection: () => scan.current,

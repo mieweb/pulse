@@ -20,6 +20,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
+import { calloutsFromSegment } from '@/core/media/callout';
 import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
@@ -234,7 +235,15 @@ function seedFixture(conn: SQLiteDatabase) {
         editState: LEGACY_EDIT,
         thumbnail: P(S1, '.edited.111.thumb.jpg'),
         callouts: JSON.stringify([
-          { id: 'point', type: 'arrow', x: 0.2, y: 0.4, startMs: 0, endMs: 600 },
+          {
+            id: 'point',
+            sourceLineage: 'first-picture',
+            type: 'arrow',
+            x: 0.2,
+            y: 0.4,
+            startMs: 0,
+            endMs: 600,
+          },
         ]),
         captionEdit: 'not json — older text', // unreadable, still carried
       },
@@ -733,6 +742,13 @@ describe('schema-driven project document', () => {
       copy,
     )!.id;
     expect(owner).not.toBe(S1);
+    const copied = drizzle(conn)
+      .select()
+      .from(schema.segments)
+      .where(eq(schema.segments.id, owner))
+      .get()!;
+    expect(copied.editedFilename).toContain(`drafts/${copy}/`);
+    expect(calloutsFromSegment(copied)).toEqual([{ ...arrow, clipId: owner }]);
     expect(savedUndo(conn, copy).past).toEqual([{ ...step, clipId: owner }]);
     expect(savedUndo(conn, D).past).toEqual([step]);
   });

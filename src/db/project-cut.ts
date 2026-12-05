@@ -161,7 +161,7 @@ function pictureRows(
       editedDurationMs: Math.round((source.endMs - source.startMs) / settings.speed),
       editState,
       thumbnail: null,
-      callouts: copyCallouts(segment.callouts, Crypto.randomUUID, source),
+      callouts: copyCallouts(segment, Crypto.randomUUID, source, id),
       captionEdit: mapCaption(
         compactCaptionWords(segment.captionEdit, file, source),
         file,

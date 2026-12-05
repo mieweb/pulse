@@ -2,6 +2,8 @@ import { and, eq } from 'drizzle-orm';
 
 import {
   calloutsFromSegment,
+  calloutLineage,
+  matchesCalloutSource,
   readCalloutData,
   validCallout,
   type Callout,
@@ -20,12 +22,14 @@ import { drafts, segments } from './schema';
 
 export { calloutsFromSegment, type Callout };
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const overlayColumns = {
+  id: segments.id,
+  callouts: segments.callouts,
+  voiceoverLineage: segments.voiceoverLineage,
+};
 
 export function calloutRowsQuery(draftId: string) {
-  return db
-    .select({ id: segments.id, callouts: segments.callouts })
-    .from(segments)
-    .where(eq(segments.draftId, draftId));
+  return db.select(overlayColumns).from(segments).where(eq(segments.draftId, draftId));
 }
 export async function loadCallouts(draftId: string): Promise<Callout[]> {
   return calloutRowsQuery(draftId).all().flatMap(calloutsFromSegment);
@@ -64,6 +68,7 @@ const same = (a: CalloutData | null, b: CalloutData | null) =>
     a.type === b.type &&
     a.text === b.text &&
     a.frameMs === b.frameMs &&
+    a.sourceLineage === b.sourceLineage &&
     a.x === b.x &&
     a.y === b.y &&
     a.startMs === b.startMs &&
@@ -76,10 +81,13 @@ function write(
   before: CalloutData | null,
   after: CalloutData | null,
   index?: number,
+  requireActiveSource = false,
 ): number | null {
   const filter = and(eq(segments.id, clipId), eq(segments.draftId, draftId));
-  const row = tx.select({ callouts: segments.callouts }).from(segments).where(filter).get();
+  const row = tx.select(overlayColumns).from(segments).where(filter).get();
   if (!row) return null;
+  if (requireActiveSource && !matchesCalloutSource((after ?? before)!, calloutLineage(row)))
+    return null;
   const items = readCalloutData(row.callouts);
   const i = items.findIndex((v) => v.id === (before ?? after)?.id);
   if (!same(items[i] ?? null, before)) return null;
@@ -146,7 +154,7 @@ export async function editCallout(
       )
         return null;
     }
-    const index = write(tx, draftId, clipId, before, after);
+    const index = write(tx, draftId, clipId, before, after, undefined, true);
     if (index == null) {
       if (mode === 'refine') return null;
       throw new Error('The callout changed. Try again.');

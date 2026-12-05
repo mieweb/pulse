@@ -4,6 +4,8 @@ export type CalloutData = {
   id: string;
   type: 'arrow' | 'circle' | 'rectangle' | 'text';
   text?: string;
+  /** Identity of the source clock used at placement, shared by copies playing that picture. */
+  sourceLineage?: string;
   x: number;
   y: number;
   frameMs?: number;
@@ -22,6 +24,8 @@ export function validCallout(value: unknown): value is CalloutData {
     /^[\w-]{1,128}$/.test(c.id) &&
     ['arrow', 'circle', 'rectangle', 'text'].includes(c.type ?? '') &&
     (c.text === undefined || typeof c.text === 'string') &&
+    (c.sourceLineage === undefined ||
+      (typeof c.sourceLineage === 'string' && c.sourceLineage.length > 0)) &&
     (c.frameMs === undefined || (Number.isFinite(c.frameMs) && c.frameMs > 0)) &&
     unit(c.x) &&
     unit(c.y) &&
@@ -43,19 +47,45 @@ export function readCalloutData(raw: string | null | undefined): CalloutData[] {
     throw new Error('Could not read the saved callouts.');
   return values;
 }
-export function calloutsFromSegment(row: { id: string; callouts?: string | null }): Callout[] {
-  return readCalloutData(row.callouts).map((c) => ({ ...c, clipId: row.id }));
+export type CalloutRow = { id: string; voiceoverLineage?: string | null; callouts?: string | null };
+
+/** Resetting a legacy baked clip changes its established picture lineage to original:<lineage>.
+ * Ordinary trims, including clips split from the baked file, retain the source clock. */
+export const calloutLineage = (row: Pick<CalloutRow, 'id' | 'voiceoverLineage'>) =>
+  row.voiceoverLineage ?? row.id;
+
+export function matchesCalloutSource(callout: CalloutData, lineage: string): boolean {
+  // v1 records have no binding. They are safe on the initial picture. On a previously reset
+  // legacy clip there is no reliable way to map that time to a frame of the restored original.
+  return callout.sourceLineage === undefined
+    ? !lineage.startsWith('original:')
+    : callout.sourceLineage === lineage;
 }
 
+export function calloutsFromSegment(row: CalloutRow): Callout[] {
+  const lineage = calloutLineage(row);
+  return readCalloutData(row.callouts)
+    .filter((c) => matchesCalloutSource(c, lineage))
+    .map((c) => ({ ...c, clipId: row.id }));
+}
+
+/** A cut copies only what played in the retained source window. Independently created clips
+ * (an AI copy or an imported beat) own a fresh lineage even when their source bytes match. */
 export function copyCallouts(
-  raw: string | null | undefined,
+  row: CalloutRow,
   makeId: (() => string) | null,
   window?: { startMs: number; endMs: number },
+  destinationLineage?: string,
 ): string | null {
-  const copies = readCalloutData(raw).flatMap((c) => {
+  const lineage = calloutLineage(row);
+  const copies = readCalloutData(row.callouts).flatMap((c) => {
+    if (!matchesCalloutSource(c, lineage)) return [];
     const startMs = Math.max(c.startMs, window?.startMs ?? c.startMs);
     const endMs = Math.min(c.endMs, window?.endMs ?? c.endMs);
-    return endMs > startMs ? [{ ...c, id: makeId?.() ?? c.id, startMs, endMs }] : [];
+    if (endMs <= startMs) return [];
+    const copy = { ...c, id: makeId?.() ?? c.id, startMs, endMs };
+    if (destinationLineage !== undefined) copy.sourceLineage = destinationLineage;
+    return [copy];
   });
   return copies.length ? JSON.stringify(copies) : null;
 }

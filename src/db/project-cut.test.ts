@@ -83,7 +83,15 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
   }
 });
 it('carries independent source-timed callouts and the draft caption choices into a review copy', async () => {
-  const callout = { id: 'point', type: 'rectangle', x: 0.5, y: 0.6, startMs: 100, endMs: 1300 };
+  const callout = {
+    id: 'point',
+    sourceLineage: 'b',
+    type: 'rectangle',
+    x: 0.5,
+    y: 0.6,
+    startMs: 100,
+    endMs: 1300,
+  };
   db.update(segments)
     .set({ callouts: JSON.stringify([callout]) })
     .where(eq(segments.id, 'b'))
@@ -102,6 +110,7 @@ it('carries independent source-timed callouts and the draft caption choices into
       .get()?.value,
   ).toBe('true');
   const overlays = copy.segments.flatMap(calloutsFromSegment);
+  expect(overlays.every((c) => c.sourceLineage === c.clipId)).toBe(true);
   expect(overlays.map((c) => [c.startMs, c.endMs])).toEqual([
     [100, 500],
     [1200, 1300],

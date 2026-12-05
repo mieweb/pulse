@@ -1,5 +1,5 @@
 import { probe } from '@mieweb/pulse-editor';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 /** Each file's frame rate (for frame-snapped trims), probed once per file (30 if the probe fails). */
 const frameRates = new Map<string, number>();
@@ -13,9 +13,9 @@ export function videoFormatFor(uri: string) {
 }
 
 /** A fast tap shares an in-flight timeline probe or starts its clip's probe immediately. */
-export function loadVideoFormat(uri: string): Promise<VideoFormat | undefined> {
+export async function loadVideoFormat(uri: string): Promise<VideoFormat | undefined> {
   const known = videoFormatFor(uri);
-  if (known) return Promise.resolve(known);
+  if (known) return known;
   const pending = loadingFormats.get(uri);
   if (pending) return pending;
   const read = probe(uri)
@@ -30,6 +30,17 @@ export function loadVideoFormat(uri: string): Promise<VideoFormat | undefined> {
   return read;
 }
 
+/** One clock per immutable source for editing, export and the catalog. */
+export async function loadFrameRate(uri: string): Promise<number> {
+  const cached = frameRates.get(uri);
+  if (cached !== undefined) return cached;
+  const format = await loadVideoFormat(uri).catch(() => undefined);
+  const fps = format?.fps;
+  const rate = fps && Number.isFinite(fps) && fps > 0 ? fps : 30;
+  frameRates.set(uri, rate);
+  return rate;
+}
+
 export function useFrameRates(uris: readonly string[]) {
   // The rates known to this editor, a new map as each probe answers.
   const [rates, setRates] = useState(() => new Map(frameRates));
@@ -39,13 +50,7 @@ export function useFrameRates(uris: readonly string[]) {
     void (async () => {
       for (const uri of key.split('\n')) {
         if (!uri || frameRates.has(uri)) continue;
-        try {
-          const format = await loadVideoFormat(uri);
-          const fps = format?.fps ?? 0;
-          frameRates.set(uri, fps > 0 ? fps : 30);
-        } catch {
-          frameRates.set(uri, 30);
-        }
+        await loadFrameRate(uri);
         if (live) setRates(new Map(frameRates));
       }
       // Rates another editor probed meanwhile.
@@ -56,5 +61,5 @@ export function useFrameRates(uris: readonly string[]) {
     };
   }, [key]);
   // Unknown until the probe answers (no trim before then: it would snap to a guessed rate).
-  return (uri: string) => rates.get(uri) ?? null;
+  return useCallback((uri: string) => rates.get(uri) ?? null, [rates]);
 }

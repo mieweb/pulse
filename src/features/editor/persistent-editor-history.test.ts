@@ -54,6 +54,7 @@ import {
   parsePersistedHistory,
 } from '@/db/persisted-history';
 import { env } from '@/test-support/expo-fs-node';
+import { dropBakedEdits } from '@/db/baked-edits-migration';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { expoDb } from '@/db/client';
@@ -67,6 +68,7 @@ import {
 import * as draftFunctions from '@/db/drafts';
 import * as fileStore from '@/utils/file-store';
 import * as video from '@/utils/video';
+import { makeExportOverlays } from '@/features/export/export-overlays';
 import { renderKey } from '@/utils/segment-window';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
@@ -211,10 +213,101 @@ describe('persistent editor Undo on a migrated library', () => {
     expect(second.failed).not.toHaveBeenCalled();
   });
 
+  it('keeps old and bound baked-clock callouts dormant after Reset, including during Undo and Redo', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'legacy');
+    const baked = file(draft, clip.id + '.edited');
+    const unbound = { id: 'old', type: 'arrow' as const, x: 0.2, y: 0.7, startMs: 100, endMs: 800 };
+    const arrow = { ...unbound, id: 'new', sourceLineage: clip.id };
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=900, callouts=? WHERE id=?',
+      baked.relative,
+      JSON.stringify([unbound]),
+      clip.id,
+    );
+    const session = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    const visible = async () => {
+      const clips = await segmentsForDraft(draft);
+      return {
+        preview: (await loadCallouts(draft)).map((c) => c.id),
+        movie: makeExportOverlays(clips).callouts.map((c) => c.id),
+      };
+    };
+    expect(await visible()).toEqual({ preview: ['old', 'new'], movie: ['old', 'new'] });
+    await draftFunctions.resetEdit(clip.id);
+    session.session.changed();
+    await waitForUndoHistory();
+    expect(await visible()).toEqual({ preview: [], movie: [] });
+    expect(JSON.parse((await segmentsForDraft(draft))[0].callouts!)).toEqual([unbound, arrow]);
+    session.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(JSON.parse((await segmentsForDraft(draft))[0].callouts!)).toEqual([unbound]);
+    session.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await visible()).toEqual({ preview: [], movie: [] });
+    expect(await editCallout(draft, clip.id, arrow, { ...arrow, endMs: 500 }, 'refine')).toBe(
+      false,
+    );
+    await expect(
+      editCallout(draft, clip.id, null, { ...arrow, id: 'stale' }, 'place'),
+    ).rejects.toThrow('callout changed');
+    const onOriginal = { ...arrow, id: 'original', sourceLineage: `original:${clip.id}` };
+    await editCallout(draft, clip.id, null, onOriginal, 'place');
+    expect(await visible()).toEqual({ preview: ['original'], movie: ['original'] });
+    expect(session.failed).not.toHaveBeenCalled();
+  });
+
+  it('retains a baked source while an undone callout can still be redone after relaunch', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'baked');
+    const baked = file(draft, clip.id + '.edited');
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=850, edit_state=? WHERE id=?',
+      baked.relative,
+      speedEdit,
+      clip.id,
+    );
+    const arrow = {
+      id: 'star',
+      sourceLineage: clip.id,
+      type: 'circle' as const,
+      x: 0.1,
+      y: 0.6,
+      startMs: 0,
+      endMs: 500,
+    };
+    const first = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    first.store.undo(present(draft), (diff) => apply(draft, diff));
+    await first.close();
+    await dropBakedEdits.run();
+    expect((await segmentsForDraft(draft))[0].editedFilename).toBe(baked.relative);
+    expect(existsSync(baked.absolute)).toBe(true);
+    const second = open(draft);
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+  });
+
   it('clips a crossing overlay on a beat split and reunites its original ID and duration on Undo', async () => {
     const draft = await createDraft();
     const clip = await add(draft, 'screen');
-    const arrow = { id: 'star', type: 'arrow' as const, x: 0.25, y: 0.4, startMs: 100, endMs: 800 };
+    const baked = file(draft, clip.id + '.edited');
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=1000 WHERE id=?',
+      baked.relative,
+      clip.id,
+    );
+    const arrow = {
+      id: 'star',
+      sourceLineage: clip.id,
+      type: 'arrow' as const,
+      x: 0.25,
+      y: 0.4,
+      startMs: 100,
+      endMs: 800,
+    };
     const { store } = open(draft);
     await editCallout(draft, clip.id, null, arrow, 'place');
     const row = (await segmentsForDraft(draft))[0];
@@ -237,6 +330,7 @@ describe('persistent editor Undo on a migrated library', () => {
     expect(new Set(split.map((c) => c.id)).size).toBe(2);
     store.undo(present(draft), (diff) => apply(draft, diff));
     await waitForUndoHistory();
+    expect((await segmentsForDraft(draft))[0].editedFilename).toBe(baked.relative);
     expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
     store.redo(present(draft), (diff) => apply(draft, diff));
     await waitForUndoHistory();

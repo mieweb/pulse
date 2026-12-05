@@ -159,7 +159,9 @@ export const effFile = (s: Segment) => clipRender(s).file;
 /** The clock used after restoring the original file. Existing 0027 anchors keep the old lineage
  * for the baked movie and all split descendants that still play that movie. A reserved prefix
  * distinguishes the original even after copying its files and rows under new names. */
-export function originalVoiceoverLineage(s: Segment): string | null | undefined {
+export function originalVoiceoverLineage(
+  s: Pick<Segment, 'id' | 'editedFilename' | 'originalFilename' | 'voiceoverLineage'>,
+): string | null | undefined {
   return s.editedFilename && s.editedFilename !== s.originalFilename
     ? `original:${s.voiceoverLineage ?? s.id}`
     : s.voiceoverLineage;

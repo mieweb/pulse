@@ -11,8 +11,6 @@ import androidx.media3.effect.GlShaderProgram
 import androidx.media3.effect.PassthroughShaderProgram
 import java.io.File
 import java.util.concurrent.CancellationException
-import kotlin.math.ceil
-import kotlin.math.roundToLong
 
 /** A screen recorder can hold a single picture across multiple caption or callout changes.
  * Index sample timestamps without decoding video. For each change falling between samples,
@@ -66,6 +64,17 @@ internal class OverlayFrameTimes private constructor(
     }
 
   companion object {
+    private const val SECOND_US = 1_000_000L
+    private const val FPS = 30L
+
+    // Count the output frames strictly before the eligible µs. Keep the nominal 30 fps
+    // timestamp when possible, but never replay before the interval itself takes effect.
+    private fun firstOutputFrameUs(boundaryUs: Long): Long {
+      val framesBefore = (boundaryUs - 1) * FPS / SECOND_US
+      val nearestUs = ((framesBefore + 1) * SECOND_US + FPS / 2) / FPS
+      return maxOf(nearestUs, boundaryUs)
+    }
+
     /** Memory grows with overlay boundaries, independently of the length or frame rate of the
      * recording. Samples may arrive in decode order (B-frames), so take a maximum per bucket. */
     fun read(input: File, frames: List<RasterInterval>, cancelled: () -> Boolean): OverlayFrameTimes {
@@ -77,9 +86,9 @@ internal class OverlayFrameTimes private constructor(
         }
         val format = extractor.getTrackFormat(track)
         val durationUs = format.getLong(MediaFormat.KEY_DURATION)
-        val endpoints = frames.flatMap { listOf(it.startMs, it.endMs) }
-          .map { (ceil(it * 30 / 1000) * 1_000_000 / 30).roundToLong() }
-          .filter { it > 0 && it < durationUs }.distinct().sorted()
+        val endpoints = frames.flatMap { listOf(it.startUs, it.endUs) }
+          .filter { it > 0 && it < durationUs }.map(::firstOutputFrameUs)
+          .filter { it < durationUs }.distinct().sorted()
         if (endpoints.isEmpty()) return OverlayFrameTimes(durationUs, emptyMap())
 
         val predecessors = LongArray(endpoints.size) { Long.MIN_VALUE }
@@ -96,8 +105,7 @@ internal class OverlayFrameTimes private constructor(
         var previous = Long.MIN_VALUE
         endpoints.forEachIndexed { index, time ->
           previous = maxOf(previous, predecessors[index])
-          // Integer rounding of a nominal 30 fps source timestamp can differ by 1 microsecond.
-          if (previous != Long.MIN_VALUE && time - previous > 1) {
+          if (previous != Long.MIN_VALUE && previous < time) {
             repeats.getOrPut(previous) { mutableListOf() }.add(time)
           }
         }

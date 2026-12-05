@@ -9,12 +9,15 @@ version = '1.0.0'
 android {
   namespace 'expo.modules.pulseoverlay'
   defaultConfig {
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     versionCode 1
     versionName '1.0.0'
   }
 }
 
 dependencies {
+  androidTestImplementation 'androidx.test:runner:1.7.0'
+
   // Keep the encoder on the same Media3 version as the pinned pulse-editor engine.
   def media3 = rootProject.ext.has('media3Version') ? rootProject.ext.media3Version : '1.11.1'
   implementation "androidx.media3:media3-transformer:${media3}"

@@ -31,6 +31,7 @@ import expo.modules.kotlin.records.Record
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
 
 class RasterInterval : Record {
   @Field var startMs = 0.0
@@ -40,6 +41,10 @@ class RasterInterval : Record {
   @Field var y = 0
   @Field var width = 0
   @Field var height = 0
+
+  // A source PTS is integral. A fractional boundary takes effect at the first eligible µs.
+  internal val startUs: Long get() = ceil(startMs * 1000).toLong()
+  internal val endUs: Long get() = ceil(endMs * 1000).toLong()
 }
 
 private fun localFile(value: String): File {
@@ -50,11 +55,13 @@ private fun localFile(value: String): File {
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private class TimedPictures(
+internal class TimedPictures(
   private val frames: List<RasterInterval>,
   private val canvasWidth: Int,
   private val canvasHeight: Int,
 ) : BitmapOverlay() {
+  // Media3's overlay shader multiplies straight RGB by alpha during composition.
+  private val decodeOptions = BitmapFactory.Options().apply { inPremultiplied = false }
   private val transparent = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
   private val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
   private var active: RasterInterval? = null
@@ -70,16 +77,15 @@ private class TimedPictures(
   }
 
   private fun update(us: Long) {
-    val ms = us / 1000.0
     val previous = active
-    if (previous != null && ms >= previous.startMs && ms < previous.endMs) return
+    if (previous != null && us >= previous.startUs && us < previous.endUs) return
     var lo = 0
     var hi = frames.size
     while (lo < hi) {
       val mid = lo + (hi - lo) / 2
-      if (frames[mid].endMs <= ms) lo = mid + 1 else hi = mid
+      if (frames[mid].endUs <= us) lo = mid + 1 else hi = mid
     }
-    val next = frames.getOrNull(lo)?.takeIf { it.startMs <= ms }
+    val next = frames.getOrNull(lo)?.takeIf { it.startUs <= us }
     if (next == null) {
       active = null
       bitmap = transparent
@@ -87,7 +93,7 @@ private class TimedPictures(
       return
     }
     val path = localFile(next.uri)
-    val image = BitmapFactory.decodeFile(path.path)
+    val image = BitmapFactory.decodeFile(path.path, decodeOptions)
       ?: throw VideoFrameProcessingException("Could not read the video overlay.", us)
     if (image.width != next.width || image.height != next.height) {
       throw VideoFrameProcessingException("Incorrect video overlay dimensions.", us)

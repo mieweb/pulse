@@ -36,11 +36,16 @@ import {
   type Aim,
   type CalloutAppearance,
 } from './callout-controls';
-import { calloutAnchor, layoutCallouts } from './callout-timing';
-import { useCallouts, type CalloutAnchor } from './use-callouts';
+import {
+  calloutAnchor,
+  calloutSourceWindow,
+  layoutCallouts,
+  type CalloutAnchor,
+} from './callout-timing';
+import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
-import { useFrameRates } from '@/features/editor/use-frame-rates';
+import { loadFrameRate, useFrameRates } from '@/features/editor/use-frame-rates';
 import { flushDraftWrites, trackDraftWrite } from '@/features/editor/draft-writes';
 import {
   CaptionTextBar,
@@ -254,10 +259,22 @@ export function EditorScreen({
   } | null>(null);
   const [aim, setAim] = useState<Aim | null>(null);
   const placing = mode === 'callout' && placement !== null;
+  const focused = useScreenFocused();
+  const placementTarget = useRef<CalloutAnchor | null>(null);
+  useLayoutEffect(() => {
+    placementTarget.current =
+      placing &&
+      focused &&
+      clips.some((c) => c.id === placement.clip.id && c.sourceKey === placement.clip.sourceKey)
+        ? placement
+        : null;
+    return () => {
+      placementTarget.current = null;
+    };
+  }, [placement, placing, focused, clips]);
   const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
-  const focused = useScreenFocused();
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
@@ -1352,7 +1369,7 @@ export function EditorScreen({
     keepTyped();
     ctl.pause();
     const at = ctl.getPlayheadMs();
-    const where = calloutAnchor(at, clips, layout, frameMs);
+    const where = calloutAnchor(at, clips, layout);
     if (!where) {
       showToast({ kind: 'info', title: 'Move the playhead inside a beat' });
       return;
@@ -1374,18 +1391,32 @@ export function EditorScreen({
     setMode('callout');
     setView('timeline');
   };
-  const placeCallout = ({ x, y }: Aim) => {
+  const placeCallout = async ({ x, y }: Aim) => {
     if (!placing || !placement || !showPreview) return;
-    if (
-      !clips.some((c) => c.id === placement.clip.id && c.sourceKey === placement.clip.sourceKey)
-    ) {
+    if (placementTarget.current !== placement) {
       setMode('main');
       showToast({ kind: 'info', title: 'The beat changed. Add the callout again.' });
       return;
     }
-    const id = selectedArrow ?? callouts.place(placement, clamp(x, 0, 1), clamp(y, 0, 1), aspect);
-    if (selectedArrow) callouts.update(selectedArrow, { x: clamp(x, 0, 1), y: clamp(y, 0, 1) });
-    if (!id) return;
+    const point = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+    let id = selectedArrow;
+    if (id) {
+      callouts.update(id, point);
+    } else {
+      let frame = frameMs[clips.findIndex((c) => c.id === placement.clip.id)];
+      if (!(frame > 0)) {
+        // Show the chosen point while a fast tap awaits the source probe. Cancel, changing
+        // clips or leaving this placement invalidates the pending result.
+        setAim(point);
+        frame = 1000 / (await loadFrameRate(placement.clip.uri));
+        if (placementTarget.current !== placement) return;
+      }
+      const window = calloutSourceWindow(placement, frame);
+      if (!window) return;
+      id = callouts.place(window, point.x, point.y, aspect);
+      if (!id) return;
+    }
+    placementTarget.current = null;
     setPlacement(null);
     setAim(null);
     setSelectedArrow(id);
@@ -1427,7 +1458,11 @@ export function EditorScreen({
     callouts.trim(
       arrow.id,
       side,
-      clamp(sourceAtTime(clips[i].edit, origin, ms, frameMs[i]), 0, clips[i].sourceMs),
+      clamp(
+        sourceAtTime(clips[i].edit, origin, ms, saved?.frameMs ?? frameMs[i]),
+        0,
+        clips[i].sourceMs,
+      ),
     );
   };
   useEffect(() => {
@@ -1857,7 +1892,7 @@ export function EditorScreen({
               onMove={() => {
                 ctl.pause();
                 ctl.seekTo(arrow.startMs);
-                const where = calloutAnchor(arrow.startMs, clips, layout, frameMs);
+                const where = calloutAnchor(arrow.startMs, clips, layout);
                 if (where) {
                   setPlacement(where);
                   setAim({ x: arrow.x, y: arrow.y });

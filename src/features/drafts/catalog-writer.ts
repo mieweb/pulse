@@ -9,6 +9,7 @@ import { libraryNewerSchema } from '@/db/host-context';
 import { installationId } from '@/db/local-settings';
 import { schemaVersion } from '@/db/project';
 import { selectedModelQuery } from '@/db/settings';
+import { loadCalloutFrameMs } from '@/features/export/callout-frame-rates';
 import { exportAudio } from '@/features/export/editor-merge';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
 import { resolveSelectedModel } from '@/features/transcription/models';
@@ -81,8 +82,11 @@ export async function buildCatalog(opts: {
     const file = new File(documentDir(), ...exportRelPath(d.id).split('/'));
     if (file.exists) exportBytes.set(d.id, file.size);
   }
+  const calloutFrames = await loadCalloutFrameMs(
+    rows.segments.filter((s) => exportBytes.has(s.draftId)),
+  );
   const projected = projectCatalog(
-    { rows, installationId: install, audio, root, exportBytes, captionModel },
+    { rows, installationId: install, audio, root, exportBytes, captionModel, calloutFrames },
     opts.now,
   );
   return {

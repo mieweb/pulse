@@ -71,6 +71,7 @@ import {
   CAPTION_BURN_LABEL,
   useCaptionBurnPreference,
 } from '@/features/transcription/use-caption-burn-preference';
+import { useCalloutFrameMs } from './callout-frame-rates';
 import { makeExportOverlays } from './export-overlays';
 import { captionsModelPolicy } from '@/features/transcription/model-policy';
 import { type DraftCaptions, useDraftCaptions } from '@/features/transcription/use-draft-captions';
@@ -229,6 +230,7 @@ export function ExportScreen({
   const captionY = sendRows[0]?.captionY ?? null;
   const haveCaptions = uploadCarries(captions) && captions.lines.length > 0;
   const waitingForCaptions = clips.length > 0 && burnCaptions && !haveCaptions;
+  const calloutFrames = useCalloutFrameMs(clips);
   const overlays = useMemo(
     () =>
       makeExportOverlays(
@@ -236,15 +238,16 @@ export function ExportScreen({
         sendRows[0]?.voiceoverLayout,
         burnCaptions && haveCaptions ? captions.lines : [],
         captionY,
+        calloutFrames,
       ),
-    [clips, sendRows, burnCaptions, haveCaptions, captions.lines, captionY],
+    [clips, sendRows, burnCaptions, haveCaptions, captions.lines, captionY, calloutFrames],
   );
   const { state, run, exportKey } = useExport(
     draftId,
     clips,
     segmentsRead !== undefined,
     overlays,
-    sendRows.length > 0 && !waitingForCaptions && !burn.saving,
+    sendRows.length > 0 && overlays.ready && !waitingForCaptions && !burn.saving,
   );
   const photos = useSaveToPhotos(exportKey);
   // The upload reads `mergedRef.current` at enqueue time, not via a reactive prop — update it

@@ -1,6 +1,6 @@
 import { expect, it } from '@jest/globals';
 import type { Callout } from '@/db/callouts';
-import { calloutAnchor, layoutCallouts } from './callout-timing';
+import { calloutAnchor, calloutSourceWindow, layoutCallouts } from './callout-timing';
 import type { EditorClip } from './use-editor-draft';
 
 const trimmed = {
@@ -27,14 +27,15 @@ const arrow: Callout = {
 };
 
 it('captures the source frame and beat end under the playhead of a trimmed, sped-up clip', () => {
-  expect(calloutAnchor(3500, clipOrder, layout, frames)).toEqual({
+  const anchor = calloutAnchor(3500, clipOrder, layout)!;
+  expect(calloutSourceWindow(anchor, frames[1])).toEqual({
     clip: trimmed,
     frameMs: 40,
     startMs: 2000,
     endMs: 5000,
   });
-  expect(calloutAnchor(3000, clipOrder, layout, frames)?.clip.id).toBe(trimmed.id);
-  expect(calloutAnchor(5000, clipOrder, layout, frames)).toBeNull();
+  expect(calloutAnchor(3000, clipOrder, layout)?.clip.id).toBe(trimmed.id);
+  expect(calloutAnchor(5000, clipOrder, layout)).toBeNull();
 });
 
 it('maps a detected source end back to timeline time, including after a reorder and trim', () => {
@@ -47,4 +48,19 @@ it('maps a detected source end back to timeline time, including after a reorder 
     layoutCallouts([arrow], [shortened, other], { starts: [0, 800], totalMs: 3800 }, frames)[0],
   ).toMatchObject({ startMs: 0, endMs: 800 });
   expect(layoutCallouts([arrow], [other], { starts: [0], totalMs: 3000 }, frames)).toEqual([]);
+});
+
+it('retains a fast tap across a slow source probe and persists its frame-snapped window', () => {
+  const clip = { ...trimmed, edit: { ...trimmed.edit, startMs: 1015, speed: 1 } };
+  const layout = { starts: [0], totalMs: 4000 };
+  const at = calloutAnchor(35, [clip], layout)!;
+  expect(calloutSourceWindow(at, NaN)).toBeNull();
+  const placed = calloutSourceWindow(at, 1000 / 30)!;
+  expect(placed).toMatchObject({ startMs: 1035, endMs: 5000, frameMs: 1000 / 30 });
+  // A reopened editor can draw the saved position even before its own probe answers.
+  const saved = { ...arrow, startMs: placed.startMs, endMs: placed.endMs, frameMs: placed.frameMs };
+  expect(layoutCallouts([saved], [clip], layout, [NaN])[0]?.startMs).toBe(35);
+  const legacy = { ...saved, frameMs: undefined };
+  expect(layoutCallouts([legacy], [clip], layout, [NaN])).toEqual([]);
+  expect(layoutCallouts([legacy], [clip], layout, [1000 / 30])[0]?.startMs).toBe(35);
 });
