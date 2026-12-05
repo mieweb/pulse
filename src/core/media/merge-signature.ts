@@ -44,8 +44,9 @@ export const exportSignature = (
   segments: Segment[],
   audio: ExportAudio,
   voiceover?: VoiceoverMix,
+  overlayKey = '',
 ): string =>
-  `${mergedSignature(segments)}|audio ${audio.sampleRate}x${audio.channels}${voiceoverSignature(voiceover)}`;
+  `${mergedSignature(segments)}|audio ${audio.sampleRate}x${audio.channels}${voiceoverSignature(voiceover)}${overlayKey}`;
 
 /** Leave pre-narration exports reusable when the draft's audio is unchanged. Source paths are
  * immutable, like video files; placement, source trims and both track mute settings affect sound. */
@@ -84,9 +85,10 @@ export function currentExportDuration(
   segments: Segment[],
   audio: ExportAudio,
   voiceover?: VoiceoverMix,
+  overlayKey = '',
 ): number | null {
   if (!persisted.fileExists || persisted.durationMs == null) return null;
-  return persisted.signature === exportSignature(segments, audio, voiceover)
+  return persisted.signature === exportSignature(segments, audio, voiceover, overlayKey)
     ? persisted.durationMs
     : null;
 }

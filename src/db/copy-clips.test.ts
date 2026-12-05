@@ -60,8 +60,10 @@ import {
   anotherDraftClipQuery,
   copyClipsInto,
   createDraft,
+  duplicateDraft,
   otherDraftsQuery,
 } from './drafts';
+import { editCallout, loadCallouts, setBurnCaptions, getBurnCaptions } from './callouts';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as {
@@ -168,6 +170,30 @@ async function target(): Promise<{ draftId: string; x: string; y: string }> {
 }
 
 describe('copyClipsInto', () => {
+  it('gives each copied callout its own editable identity, and duplicates the project burn-in setting', async () => {
+    const src = await source();
+    const dst = await target();
+    const arrow = {
+      id: 'button',
+      type: 'circle' as const,
+      x: 0.1,
+      y: 0.2,
+      startMs: 600,
+      endMs: 2200,
+    };
+    await editCallout(src.draftId, src.b, null, arrow, 'place');
+    await setBurnCaptions(src.draftId, true);
+    for (let i = 0; i < 2; i++)
+      await copyClipsInto(dst.draftId, src.draftId, [src.b], { at: 'end' });
+    const copies = await loadCallouts(dst.draftId);
+    expect(new Set(copies.map((c) => c.id)).size).toBe(2);
+    expect(copies.map((c) => c.id)).not.toContain(arrow.id);
+    for (const copy of copies) expect(copy).toMatchObject({ ...arrow, id: expect.any(String) });
+    const duplicate = await duplicateDraft(src.draftId);
+    expect(getBurnCaptions(duplicate)).toBe(true);
+    expect(await loadCallouts(duplicate)).toEqual([{ ...arrow, clipId: expect.any(String) }]);
+  });
+
   it('copies the clips at the anchor, in the source’s order, with the target’s next labels', async () => {
     const src = await source();
     const dst = await target();

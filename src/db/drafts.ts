@@ -15,6 +15,7 @@ import {
   voiceoverRelPath,
 } from '@/utils/file-store';
 import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip-anchor';
+import { copyCallouts } from '@/core/media/callout';
 import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { acceptUndoAddition } from '@/core/undo-additions';
@@ -102,6 +103,7 @@ export type NewSegment = {
   editedDurationMs?: number | null;
   editState?: string | null;
   captionEdit?: string | null;
+  callouts?: string | null;
 };
 
 /** A draft list row's columns: its segment count, trim-aware duration, and cover clip. */
@@ -641,6 +643,7 @@ export async function commitTimelineCuts(
           editedFilename: null,
           editedDurationMs: editTimelineMs(editState),
           editState,
+          callouts: copyCallouts(original.callouts, Crypto.randomUUID, window),
           captionEdit: compactCaptionWords(original.captionEdit, file, window),
           label: i === 0 ? original.label : String(++clipNumber),
           order: 0,
@@ -756,6 +759,14 @@ async function commitSegments(
         halves = cut
           ? cutSegmentAt(original, point.sourceMs, cut.endMs, point.rightId, cut.fps)
           : splitSegmentAt(original, point.sourceMs, point.rightId);
+        for (const half of [halves.left, halves.right]) {
+          const { inMs, outMs } = clipRender(half);
+          half.callouts = copyCallouts(
+            original.callouts,
+            half.id === original.id ? null : Crypto.randomUUID,
+            { startMs: inMs, endMs: outMs },
+          );
+        }
         const order = tx
           .select({ id: segments.id })
           .from(segments)
@@ -823,6 +834,7 @@ async function commitSegments(
             editedFilename: segment.editedFilename ?? null,
             editedDurationMs: segment.editedDurationMs ?? null,
             editState: segment.editState ?? null,
+            callouts: segment.callouts ?? null,
             captionEdit: segment.captionEdit ?? null,
           })),
         )
@@ -1435,7 +1447,8 @@ export async function restoreSegments(
         if (
           !current ||
           renderKey(current) !== renderKey(original) ||
-          current.captionEdit !== original.captionEdit
+          current.captionEdit !== original.captionEdit ||
+          (current.callouts ?? null) !== (original.callouts ?? null)
         ) {
           throw new Error('The clip changed since Undo. The insertion could not be redone.');
         }
@@ -1956,6 +1969,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           name: `${source.draft.name || 'Untitled'} copy`,
           description: source.draft.description,
           descriptionGenerated: source.draft.descriptionGenerated,
+          burnCaptions: source.draft.burnCaptions,
           captionY: source.draft.captionY,
           sourceAudioMuted: source.draft.sourceAudioMuted,
           voiceoverLayout: source.draft.voiceoverLayout,
@@ -2185,6 +2199,7 @@ export async function prepareClipsCopy(
           editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
           editedDurationMs: seg.editedDurationMs,
           editState: seg.editState,
+          callouts: copyCallouts(seg.callouts, Crypto.randomUUID),
           captionEdit: caption ? JSON.stringify({ ...caption, file: remap(caption.file) }) : null,
         });
         copiedFrom.add(seg.id);

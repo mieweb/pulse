@@ -10,6 +10,7 @@ import { getRecorderFormat } from '@/features/recorder/recorder-format';
 import { describeError } from '@/features/upload/core/upload-log';
 
 import { exportAudio, mergeWithEditor } from './editor-merge';
+import type { ExportOverlays } from './export-overlays';
 import { resolveMergedExport } from './merged-export';
 
 export type ExportState =
@@ -53,8 +54,14 @@ export function exportFailureCopy(why: string, segments: Segment[]): string {
  * been read: until then an empty `segments` is still loading (the loader shows); once loaded, it
  * means there's nothing to merge (`empty`).
  */
-export function useExport(draftId: string, segments: Segment[], loaded: boolean) {
-  const [state, setState] = useState<ExportState>({ status: 'merging', progress: 0 });
+export function useExport(
+  draftId: string,
+  segments: Segment[],
+  loaded: boolean,
+  overlays?: ExportOverlays,
+  enabled = true,
+) {
+  const [result, setResult] = useState<{ key: string; state: ExportState } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const run = () => setAttempt((n) => n + 1);
 
@@ -74,8 +81,12 @@ export function useExport(draftId: string, segments: Segment[], loaded: boolean)
       voiceoverMuted: audioRows[0]?.voiceoverMuted ?? false,
     });
 
+  const key = JSON.stringify([draftId, signature, overlays?.key ?? '', enabled, attempt]);
+  const state: ExportState =
+    result?.key === key ? result.state : { status: 'merging', progress: 0 };
   useEffect(() => {
-    if (segments.length === 0) return;
+    if (segments.length === 0 || !enabled) return;
+    const setState = (next: ExportState) => setResult({ key, state: next });
 
     // A late merge resolving after this effect re-ran (or the screen unmounted) must not clobber
     // newer state — only the most recent run is allowed to commit.
@@ -103,7 +114,10 @@ export function useExport(draftId: string, segments: Segment[], loaded: boolean)
                 if (current) setState({ status: 'merging', progress });
               },
               voiceover,
+              overlays,
             ),
+          overlays?.key,
+          abort.signal,
         );
         if (current) setState({ status: 'done', outputPath: path, durationMs });
       } catch (e) {
@@ -119,10 +133,8 @@ export function useExport(draftId: string, segments: Segment[], loaded: boolean)
       abort.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftId, signature, attempt]);
+  }, [key]);
 
-  // Derived, not stored: clips that become mergeable again (or a late load) leave `empty` with
-  // no reset, and a draft emptied after a merge doesn't keep showing that merge.
   const empty = loaded && segments.length === 0;
-  return { state: empty ? ({ status: 'empty' } as const) : state, run };
+  return { state: empty ? ({ status: 'empty' } as const) : state, run, exportKey: key };
 }

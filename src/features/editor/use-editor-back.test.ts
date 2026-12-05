@@ -116,4 +116,15 @@ describe('editor Android Back', () => {
     expect(mockRemove).toHaveBeenCalledTimes(1);
     expect(mockListener).toBeUndefined();
   });
+
+  it('discards a shape preview before leaving the selected callout', () => {
+    const cancelShape = jest.fn();
+    render({ mode: 'callout', cancelShape });
+    expect(mockListener?.()).toBe(true);
+    expect(cancelShape).toHaveBeenCalledTimes(1);
+    expect(setMode).not.toHaveBeenCalled();
+    render({ mode: 'callout' });
+    expect(mockListener?.()).toBe(true);
+    expect(setMode).toHaveBeenCalledWith('main');
+  });
 });

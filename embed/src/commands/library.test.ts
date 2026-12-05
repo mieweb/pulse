@@ -25,12 +25,7 @@ jest.mock('@/db/drafts', () => ({
 jest.mock('@/db/host-context', () => ({ libraryNewerSchema: () => false }));
 jest.mock('@/db/receipts', () => ({ dismissReceipt: jest.fn(), getReceipt: jest.fn() }));
 jest.mock('@/db/upload-jobs', () => ({ getUploadJob: jest.fn() }));
-jest.mock('@/features/export/editor-merge', () => ({
-  exportAudio: jest.fn(),
-  mergeWithEditor: jest.fn(),
-}));
-jest.mock('@/features/export/merged-export', () => ({ resolveMergedExport: jest.fn() }));
-jest.mock('@/features/recorder/recorder-format', () => ({ getRecorderFormat: jest.fn() }));
+jest.mock('@/features/export/send-merge', () => ({ mergeForSend: jest.fn() }));
 jest.mock('@/features/upload/core/outbox', () => ({ cancelJob: jest.fn(), sendDraft: jest.fn() }));
 jest.mock('@/features/upload/core/retire', () => ({ retireSentFile: jest.fn() }));
 

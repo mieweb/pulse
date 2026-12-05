@@ -1,3 +1,4 @@
+import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { bindLegacyPicture } from './voiceover-picture-migration';
 import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
@@ -95,7 +96,12 @@ const KEPT_BY_RESTORE = TABLES.filter((t) => isLocal(t) && t !== schema.uploadJo
 /** The newest schema migration this build ships. */
 export const APP_SCHEMA_VERSION = journal.entries[journal.entries.length - 1].when;
 const pictureAnchorVersion = journal.entries[27].when;
-export const KNOWN_SCHEMA_VERSIONS = new Set(journal.entries.map((e) => e.when));
+// The side-by-side iPhone preview shipped the callout columns before it included captions_off.
+export const CALLOUT_PREVIEW_SCHEMA_VERSION = 1796441323813;
+export const KNOWN_SCHEMA_VERSIONS = new Set([
+  ...journal.entries.map((e) => e.when),
+  CALLOUT_PREVIEW_SCHEMA_VERSION,
+]);
 
 /** The newest migration applied to `conn` (drizzle records each in `__drizzle_migrations`). */
 export function schemaVersion(conn: SQLiteDatabase): number | null {
@@ -203,15 +209,19 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
 // `captionsOff` is written only when set: a draft with its captions on stays a row that a Pulse
 // from before migration 0030 imports, and one turned off is refused there as newer (`checkProject`)
 // rather than imported with its captions back on. A row without it imports with them on.
+// Older readers can also open projects with no overlays or caption burn-in.
 function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
   if (table === schema.drafts)
-    return rows.map(({ captionsOff, ...r }) => ({
+    return rows.map(({ captionsOff, burnCaptions, ...r }) => ({
       ...r,
       ...(captionsOff ? { captionsOff } : {}),
+      ...(burnCaptions ? { burnCaptions } : {}),
       nativeReturnUrl: null,
       uploadRef: null,
     }));
+  if (table === schema.segments)
+    return rows.map(({ callouts, ...r }) => (callouts == null ? r : { ...r, callouts }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -373,8 +383,11 @@ export function checkProject(value: unknown): ProjectDocument {
     throw new Error(DAMAGED_PROJECT);
   }
   try {
+    assertProjectCallouts(t.segments ?? []);
     const owners = projectHistoryOwners(t);
     for (const row of t.drafts ?? []) {
+      if (row.burnCaptions !== undefined && typeof row.burnCaptions !== 'boolean')
+        throw new Error(DAMAGED_PROJECT);
       const history = parsePersistedHistory(
         row.undoHistory as string | null | undefined,
         row.id as string,

@@ -1,0 +1,22 @@
+import Foundation
+
+@main
+struct OverlayFixture {
+  static func main() async throws {
+    func url(_ name: String) -> URL { URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(name) }
+    let pictures = [
+      MovieOverlay(startMs: 500, endMs: 1000, image: url("red.png"), x: 14, y: 12, width: 16, height: 24),
+      MovieOverlay(startMs: 1000, endMs: 1500, image: url("green.png"), x: 60, y: 60, width: 12, height: 12),
+    ]
+    for (input, name, width, height) in [("base", "upright", 160, 96), ("rotated", "portrait", 96, 160), ("held", "still", 160, 96)] {
+      try await OverlayMovieJob().run(input: url(input + ".mp4"), output: url(name + ".mp4"),
+                                      width: width, height: height, intervals: pictures)
+    }
+    let cancelled = OverlayMovieJob()
+    cancelled.cancel()
+    do {
+      try await cancelled.run(input: url("base.mp4"), output: url("cancelled.mp4"), width: 160, height: 96, intervals: pictures)
+      fatalError("Cancelled encode succeeded")
+    } catch is CancellationError {}
+  }
+}

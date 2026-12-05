@@ -1,7 +1,5 @@
 import { Directory, File } from 'expo-file-system';
 import { backupDatabaseSync, openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
-import { drizzle } from 'drizzle-orm/expo-sqlite';
-import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import { listContents, unzip } from 'react-native-zip-archive';
 
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
@@ -28,7 +26,7 @@ import {
 } from '@/db/snapshots';
 import { ensureFreeSpace, nativeMd5 } from '@/utils/disk-space';
 import { absolutize, toFileUri } from '@/utils/file-store';
-import migrations from '../../../drizzle/migrations';
+import { migrateSchema } from '@/db/migrate-schema';
 import { plainPath, yieldToUi, zipFlat } from './native-zip';
 import { exportWorkspace } from './workspace';
 import { documentDir } from '@/utils/storage-root';
@@ -271,7 +269,7 @@ async function prepareRestoreDatabase(db: SQLiteDatabase, stage: Directory): Pro
   const check = openDatabaseSync('check.db', { useNewConnection: true }, plainPath(stage.uri));
   try {
     backupDatabaseSync({ sourceDatabase: db, destDatabase: check });
-    await migrate(drizzle(check), migrations);
+    await migrateSchema(check);
     assertCurrentSchema(check);
     finishVoiceoverPictureMigration(check);
     // Archives before migration 0020 have no local tables to receive this phone's receipts.

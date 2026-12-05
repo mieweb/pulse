@@ -29,6 +29,7 @@ const beat: Snapshot['segments'][number] = {
   editedDurationMs: null,
   editState: null,
   captionEdit: null,
+  callouts: null,
   editedFilename: null,
 };
 function transcript(model: string, time: number, createdAt: number): ClipTranscript {

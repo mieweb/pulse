@@ -53,9 +53,11 @@ import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 import { voiceoverTakeName } from './voiceover-take-name';
+import type { TimelineCallout } from './callout-timing';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
+export const CALLOUT_LANE_HEIGHT = 28;
 /** Space below the captions lane. */
 const STRIP_PAD = 8;
 /** The captions lane, under the clips. */
@@ -148,6 +150,9 @@ type Props = {
   values: PlayheadValues;
   /** The draft's captions, drawn on a lane under the clips. */
   captions: readonly CanvasCaption[];
+  callouts: readonly TimelineCallout[];
+  selectedCalloutId: string | null;
+  onCalloutTap: (id: string, ms: number) => void;
   voiceovers?: readonly VoiceoverTake[];
   showVoiceovers?: boolean;
   selectedVoiceoverId?: string;
@@ -190,6 +195,11 @@ type Props = {
 export function TimelineStrip(props: Props) {
   const { clips, covers, peaks, layout, selected, trim, values, captions, captionSelected } = props;
   const { captionWord, captionDrag, snapTargets } = props;
+  const laneHeight = props.callouts.length ? CALLOUT_LANE_HEIGHT : 0;
+  const calloutLane = useSharedValue(laneHeight);
+  useEffect(() => {
+    calloutLane.set(laneHeight);
+  }, [laneHeight, calloutLane]);
   const { timeMs, totalMs, mode, trimTarget } = values;
 
   // The strip spans the screen: start centred before the first layout (no frame off-centre).
@@ -279,6 +289,14 @@ export function TimelineStrip(props: Props) {
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
     tap: (ms: number) => latest.current.onTap(ms),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
+    calloutTap: (ms: number) => {
+      const props = latest.current;
+      const hits = props.callouts.filter((a) => a.startMs <= ms && ms < a.endMs);
+      if (hits.length) {
+        const i = hits.findIndex((a) => a.id === props.selectedCalloutId);
+        props.onCalloutTap(hits[(i + 1) % hits.length].id, ms);
+      }
+    },
     voiceoverTap: (ms: number, z: number) => {
       const current = latest.current;
       if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
@@ -367,6 +385,7 @@ export function TimelineStrip(props: Props) {
     scrubEnd,
     tap: tapAt,
     captionTap,
+    calloutTap,
     voiceoverTap,
     trimStart,
     trimEnd,
@@ -503,7 +522,11 @@ export function TimelineStrip(props: Props) {
       .onEnd((e, success) => {
         if (!success || stopped.get() || mode.get() !== Mode.idle) return;
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
-        const y = e.y - RULER_HEIGHT;
+        const y = e.y - RULER_HEIGHT - calloutLane.get();
+        if (y < 0 && y >= -calloutLane.get()) {
+          scheduleOnRN(calloutTap, ms);
+          return;
+        }
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
         // pinch still zooms. Only a stationary tap on a rendered take opens its controls.
         if (y >= VOICEOVER_TOP && y < VOICEOVER_TOP + VOICEOVER_HEIGHT) {
@@ -793,7 +816,13 @@ export function TimelineStrip(props: Props) {
   return (
     <GestureDetector gesture={gestures.strip}>
       <View
-        style={[styles.strip, props.showVoiceovers && { height: STRIP_HEIGHT + 30 }]}
+        style={[
+          styles.strip,
+          {
+            height: STRIP_HEIGHT + laneHeight + (props.showVoiceovers ? 30 : 0),
+            paddingTop: RULER_HEIGHT + laneHeight,
+          },
+        ]}
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           setWidth(w);
@@ -804,8 +833,8 @@ export function TimelineStrip(props: Props) {
             width={width}
             rulerTop={0}
             rulerHeight={RULER_HEIGHT}
-            tilesTop={RULER_HEIGHT}
-            laneTop={RULER_HEIGHT + LANE_TOP}
+            tilesTop={RULER_HEIGHT + laneHeight}
+            laneTop={RULER_HEIGHT + laneHeight + LANE_TOP}
             laneHeight={LANE_HEIGHT}
             clips={canvasClips}
             captions={captions}
@@ -832,7 +861,7 @@ export function TimelineStrip(props: Props) {
             <View
               style={{
                 width: layout.totalMs * zoom + width,
-                height: STRIP_HEIGHT + (props.showVoiceovers ? 30 : 0),
+                height: STRIP_HEIGHT + laneHeight + (props.showVoiceovers ? 30 : 0),
               }}
             />
           </Animated.ScrollView>
@@ -841,6 +870,15 @@ export function TimelineStrip(props: Props) {
           style={[styles.content, { width: layout.totalMs * zoom }, content]}
           // Over the scroll view: only the trim grips take touches; the rest falls through to it.
           pointerEvents="box-none">
+          {props.callouts.map((arrow) => (
+            <CalloutBlock
+              key={arrow.id}
+              arrow={arrow}
+              zoom={zoomNow}
+              selected={props.selectedCalloutId === arrow.id}
+              onSelect={props.onCalloutTap}
+            />
+          ))}
           {clips.map((c, i) => (
             <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
           ))}
@@ -903,6 +941,38 @@ export function TimelineStrip(props: Props) {
   );
 }
 
+function CalloutBlock({
+  arrow,
+  zoom,
+  selected,
+  onSelect,
+}: {
+  arrow: TimelineCallout;
+  zoom: SharedValue<number>;
+  selected: boolean;
+  onSelect: (id: string, ms: number) => void;
+}) {
+  const { startMs, endMs } = arrow;
+  const position = useAnimatedStyle(() => ({
+    left: startMs * zoom.get(),
+    width: Math.max(2, (endMs - startMs) * zoom.get()),
+  }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Edit callout"
+      accessibilityState={{ selected }}
+      onAccessibilityTap={() => onSelect(arrow.id, startMs)}
+      style={[styles.callout, selected && styles.selectedVoiceover, position]}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
+        ↗ Callout
+      </Text>
+    </Animated.View>
+  );
+}
+
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
   bar,
@@ -952,6 +1022,16 @@ const styles = StyleSheet.create({
   strip: { height: STRIP_HEIGHT, paddingTop: RULER_HEIGHT, overflow: 'hidden' },
   // Tall enough to hold the captions lane's touch areas (touches outside a view never reach it).
   content: { height: LANE_TOP + LANE_HEIGHT + 34 },
+  callout: {
+    position: 'absolute',
+    top: -CALLOUT_LANE_HEIGHT + 2,
+    height: CALLOUT_LANE_HEIGHT - 4,
+    borderRadius: 4,
+    backgroundColor: '#ffd440',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  calloutLabel: { fontSize: 12, fontWeight: '600', color: '#28200e', paddingHorizontal: 4 },
   voiceover: {
     position: 'absolute',
     top: VOICEOVER_TOP,

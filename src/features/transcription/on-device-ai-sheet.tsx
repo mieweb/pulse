@@ -12,6 +12,7 @@ import { ThemedText } from '@/components/themed-text';
 import { CardShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import { selectedModelQuery, setSelectedModel } from '@/db/settings';
 import { useToast } from '@/features/toast/toast-provider';
+import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
 import { haptics } from '@/utils/haptics';
@@ -64,7 +65,13 @@ function statusLine(status: ReturnType<typeof useTranscriptionStatus>): string |
  *
  * No router: `onDismiss` takes the sheet down (the standalone route goes back).
  */
-export function OnDeviceAiSheet({ onDismiss }: { onDismiss: () => void }) {
+export function OnDeviceAiSheet({
+  draftId,
+  onDismiss,
+}: {
+  draftId?: string;
+  onDismiss: () => void;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data } = useLiveQuery(selectedModelQuery, []);
@@ -75,7 +82,8 @@ export function OnDeviceAiSheet({ onDismiss }: { onDismiss: () => void }) {
   const { showToast } = useToast();
   const close = onDismiss;
   // Decided when the sheet opens, as its route options are (`tallSheetOptions`).
-  const [scrolls] = useState(() => !tallSheetFits());
+  const [listOverflows] = useState(() => !tallSheetFits());
+  const scrolls = !!draftId || listOverflows;
   // A large model not on disk yet: the sheet asks first, in place of the list. Choosing it doesn't
   // download it here; the editor's Captions tool does (`downloadModel`).
   const [confirming, setConfirming] = useState<WhisperModel | null>(null);
@@ -201,7 +209,9 @@ export function OnDeviceAiSheet({ onDismiss }: { onDismiss: () => void }) {
     return (
       // Scrolls like the list when it wouldn't fit (large text), so the buttons stay reachable.
       <View collapsable={false} style={scrolls ? styles.fill : undefined}>
-        <SheetBody scrolls={scrolls} style={containerStyle}>
+        <SheetBody
+          scrolls={scrolls}
+          style={[containerStyle, draftId && styles.projectConfirmation]}>
           <View style={styles.headerText}>
             <ThemedText type="title2">Use {confirming.label}?</ThemedText>
             <ThemedText type="body" themeColor="textSecondary">
@@ -230,10 +240,12 @@ export function OnDeviceAiSheet({ onDismiss }: { onDismiss: () => void }) {
   }
 
   return (
-    // Sized to its content, or full height and scrolling where that would be clipped (large text,
-    // short screens: `tallSheetFits`). The close button floats at the top right either way.
+    // Project sheets keep their export setting reachable while the model list scrolls.
+    // Model-only sheets size to the list when its content fits.
     <View collapsable={false} style={scrolls ? styles.fill : undefined}>
-      <SheetBody scrolls={scrolls} style={containerStyle}>
+      <SheetBody
+        scrolls={scrolls}
+        style={draftId ? [styles.container, styles.projectList] : containerStyle}>
         <View style={styles.headerText}>
           <ThemedText type="title2">On-device AI</ThemedText>
           <ThemedText type="body" themeColor="textSecondary">
@@ -329,6 +341,16 @@ export function OnDeviceAiSheet({ onDismiss }: { onDismiss: () => void }) {
           />
         )}
       </SheetBody>
+      {draftId && (
+        <View
+          style={[
+            styles.projectFooter,
+            { paddingBottom: insets.bottom + Spacing.two, borderTopColor: theme.border },
+          ]}>
+          <CaptionBurnCheckbox draftId={draftId} />
+          <PrimaryButton variant="card" label="Done" onPress={close} />
+        </View>
+      )}
       {closeButton}
     </View>
   );
@@ -341,6 +363,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   fill: { flex: 1 },
+  projectList: { paddingBottom: Spacing.three },
+  projectFooter: {
+    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    gap: Spacing.one,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  projectConfirmation: { flexGrow: 1, justifyContent: 'flex-end' },
   // Room on the right for the floating close button.
   headerText: { gap: Spacing.one, paddingRight: Spacing.five },
   close: { position: 'absolute', top: Spacing.five, right: Spacing.four },

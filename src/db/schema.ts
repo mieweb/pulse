@@ -62,6 +62,8 @@ export const drafts = sqliteTable(
     // Where the captions sit on the video: the caption's vertical centre, as a fraction of the
     // picture's height (0 top, 1 bottom), dragged on the editor's preview. Null = the default place.
     captionY: real('caption_y'),
+    // Include the draft's visible captions in completed movies when enabled.
+    burnCaptions: integer('burn_captions', { mode: 'boolean' }).notNull().default(false),
     // Draft-level audio channels. Capture monitoring never writes these saved mix choices.
     sourceAudioMuted: integer('source_audio_muted', { mode: 'boolean' }).notNull().default(false),
     voiceoverMuted: integer('voiceover_muted', { mode: 'boolean' }).notNull().default(false),
@@ -149,6 +151,8 @@ export const segments = sqliteTable(
     // reorders carry them along. Used instead of the model's words while `file` is the clip's
     // file. Null = the model's words.
     captionEdit: text('caption_edit'),
+    // Static overlays use the clip's source clock and normalized picture coordinates.
+    callouts: text('callouts'),
   },
   // One slot per position: catches any regression of the order-assignment race at write time
   // (insertSegments computes order and shifts later clips inside a transaction; it and reorder
@@ -374,11 +378,13 @@ export const localSettings = sqliteTable('local_settings', {
   value: text('value'),
 });
 
-export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout'> & {
+export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCaptions'> & {
+  burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };
 // Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
-export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage'> & {
+export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage' | 'callouts'> & {
+  callouts?: string | null;
   voiceoverLineage?: string | null;
 };
 export type VoiceoverTake = typeof voiceoverTakes.$inferSelect;

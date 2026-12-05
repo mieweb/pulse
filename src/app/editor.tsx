@@ -1,5 +1,5 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
@@ -19,7 +19,6 @@ const addClips = (draftId: string, anchor: ClipAnchor) =>
     pathname: '/recorder',
     params: { draftId, returnTo: 'editor', anchor: anchorToRouteParam(anchor) },
   });
-const openModelSheet = () => router.push('/on-device-ai');
 const openAiEdit = (draftId: string) => router.push({ pathname: '/ai-edit', params: { draftId } });
 
 const asView = (v: string | undefined): EditorView | undefined =>
@@ -45,6 +44,10 @@ export default function EditorRoute() {
   useEffect(() => {
     if (focused && draftId) rememberCaptureProject(draftId);
   }, [focused, draftId]);
+  const openModelSheet = useCallback(
+    () => router.push({ pathname: '/on-device-ai', params: { draftId } }),
+    [draftId],
+  );
   const placeLabels = usePlaceLabels();
   const aiEditing = isAiEditingEnabled();
   const reviewDurationMs = Number(reviewMs);

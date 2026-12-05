@@ -55,6 +55,7 @@ import {
 } from '@/db/persisted-history';
 import { env } from '@/test-support/expo-fs-node';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
+import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { expoDb } from '@/db/client';
 import {
   addSegment,
@@ -171,6 +172,100 @@ afterEach(async () => {
 });
 
 describe('persistent editor Undo on a migrated library', () => {
+  it('records detected timing with placement, preserves each manual edit and replays it after reopening', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const first = open(draft);
+    const placed = {
+      id: 'star',
+      type: 'arrow' as const,
+      x: 0.32,
+      y: 0.65,
+      startMs: 123,
+      endMs: 1000,
+      frameMs: 1000 / 30,
+    };
+    const detected = { ...placed, endMs: 750 };
+    const trimmed = { ...detected, endMs: 620 };
+    const labeled = { ...trimmed, type: 'text' as const, text: 'Look here', x: 0.75 };
+    expect(getBurnCaptions(draft)).toBe(false);
+    await setBurnCaptions(draft, true);
+    await editCallout(draft, clip.id, null, placed, 'place');
+    await editCallout(draft, clip.id, placed, detected, 'refine');
+    expect(saved(draft)?.past.map((s) => s.kind)).toEqual(['added', 'callout']);
+    await editCallout(draft, clip.id, detected, trimmed, 'edit');
+    await editCallout(draft, clip.id, trimmed, labeled, 'edit');
+    await editCallout(draft, clip.id, labeled, null, 'edit');
+    expect(await loadCallouts(draft)).toEqual([]);
+    await first.close();
+    const second = open(draft);
+    for (const expected of [labeled, trimmed, detected, null]) {
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect(await loadCallouts(draft)).toEqual(expected ? [{ ...expected, clipId: clip.id }] : []);
+    }
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...detected, clipId: clip.id }]);
+    expect(getBurnCaptions(draft)).toBe(true);
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
+  it('clips a crossing overlay on a beat split and reunites its original ID and duration on Undo', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const arrow = { id: 'star', type: 'arrow' as const, x: 0.25, y: 0.4, startMs: 100, endMs: 800 };
+    const { store } = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    const row = (await segmentsForDraft(draft))[0];
+    await draftFunctions.splitSegment(draft, {
+      before: clip.id,
+      split: {
+        rightId: 'split-screen',
+        sourceMs: 500,
+        sourceKey: renderKey(row),
+        offsetMs: 500,
+      },
+    });
+    const split = await loadCallouts(draft);
+    expect(split).toEqual(
+      expect.arrayContaining([
+        { ...arrow, clipId: clip.id, endMs: 500 },
+        { ...arrow, id: expect.any(String), clipId: 'split-screen', startMs: 500 },
+      ]),
+    );
+    expect(new Set(split.map((c) => c.id)).size).toBe(2);
+    store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+    store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual(split);
+  });
+
+  it('ignores a delayed detection after undo and redo or a manual trim', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const { store } = open(draft);
+    const placed = { id: 'star', type: 'arrow' as const, x: 0.2, y: 0.7, startMs: 0, endMs: 1000 };
+    await editCallout(draft, clip.id, null, placed, 'place');
+    store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await editCallout(draft, clip.id, placed, { ...placed, endMs: 400 }, 'refine')).toBe(
+      false,
+    );
+    store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await editCallout(draft, clip.id, placed, { ...placed, endMs: 400 }, 'refine')).toBe(
+      false,
+    );
+    const next = { ...placed, id: 'other' };
+    await editCallout(draft, clip.id, null, next, 'place');
+    await editCallout(draft, clip.id, next, { ...next, endMs: 700 }, 'edit');
+    expect(await editCallout(draft, clip.id, next, { ...next, endMs: 400 }, 'refine')).toBe(false);
+    expect((await loadCallouts(draft)).map((c) => c.endMs)).toEqual([1000, 700]);
+  });
+
   it('keeps earlier edits and invalidates Redo when a recorder adds clips after the editor retires', async () => {
     const draftId = await createDraft();
     const a = await add(draftId, 'a');

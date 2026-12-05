@@ -22,7 +22,6 @@ import type {
 } from '@/features/recorder/contract';
 import { RecorderScreen } from '@/features/recorder/recorder-screen';
 import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
-import { tallSheetFits } from '@/utils/sheet-fit';
 
 import { exitSheetCopy } from '../flow/reducer';
 import type { FlowController } from './flow-controller';
@@ -66,7 +65,7 @@ export function FlowStack({
   // Before the first read of the store: the opened draft's clips count from the first frame.
   const [found] = useState(() => controller.attach(openedDraftId));
   const { state, items } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const [modelSheet, setModelSheet] = useState(false);
+  const [modelSheet, setModelSheet] = useState<string | null>(null);
 
   useEffect(() => {
     if (!found) onMissingDraft();
@@ -113,7 +112,7 @@ export function FlowStack({
   // the host is under Pulse, and leaving goes through the flow's result.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (modelSheet) setModelSheet(false);
+      if (modelSheet) setModelSheet(null);
       else void controller.back();
       return true;
     });
@@ -122,13 +121,13 @@ export function FlowStack({
 
   // The VoiceOver escape (two-finger Z) means X; over a sheet it closes the sheet.
   const onEscape = useCallback(() => {
-    if (modelSheet) setModelSheet(false);
+    if (modelSheet) setModelSheet(null);
     else if (store.state().sheet) store.dispatch({ type: 'dismissSheet' });
     else void controller.close();
   }, [modelSheet, store, controller]);
 
-  const openModelSheet = useCallback(() => setModelSheet(true), []);
-  const closeModelSheet = useCallback(() => setModelSheet(false), []);
+  const openModelSheet = useCallback(() => setModelSheet(state.draftId), [state.draftId]);
+  const closeModelSheet = useCallback(() => setModelSheet(null), []);
 
   if (!found) return null;
   const top = items.length - 1;
@@ -170,12 +169,11 @@ export function FlowStack({
               activityState={2}
               style={StyleSheet.absoluteFill}
               stackPresentation="formSheet"
-              // Sized to its content, or full height and scrolling at large text sizes.
-              sheetAllowedDetents={tallSheetFits() ? 'fitToContents' : [1]}
+              sheetAllowedDetents={[1]}
               sheetGrabberVisible
               headerConfig={{ hidden: true }}
               onDismissed={closeModelSheet}>
-              <OnDeviceAiSheet onDismiss={closeModelSheet} />
+              <OnDeviceAiSheet draftId={modelSheet} onDismiss={closeModelSheet} />
             </ScreenStackItem>
           ) : null}
         </ScreenStack>

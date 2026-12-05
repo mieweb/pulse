@@ -960,7 +960,9 @@ describe('existing voiceover library upgrade', () => {
           replaced_trim_end_ms: null,
         })),
       );
-      expect(videoRows(draft)).toEqual(beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })));
+      expect(videoRows(draft)).toEqual(
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+      );
       const takes = (await getVoiceover(draft)).takes;
       expect(takes.every((take) => exists(take.filename))).toBe(true);
       expect(await undoVoiceoverTake(draft)).toEqual({ removed: takes[1], playheadMs: 2000.25 });
@@ -1310,7 +1312,7 @@ describe('phone persistent-Undo library upgrade', () => {
           ?.undo;
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })),
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
       );
       expect(await getVoiceover('phone-draft')).toEqual({
         takes: [],
@@ -1337,7 +1339,7 @@ describe('phone persistent-Undo library upgrade', () => {
       });
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null })),
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
       );
       expect(exists(live)).toBe(true);
       expect(exists(retained)).toBe(true);

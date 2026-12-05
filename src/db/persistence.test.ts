@@ -39,6 +39,7 @@ import {
   type PersistedHistory,
 } from '@/db/persisted-history';
 import { assertSafeLibrary, referencedMediaPaths } from './media-refs';
+import { migrateSchema } from './migrate-schema';
 import { checkpointForRows, historyCheckpoint } from './undo-history';
 import {
   APP_SCHEMA_VERSION,
@@ -189,6 +190,7 @@ function seedFixture(conn: SQLiteDatabase) {
         contextRef: 'ref-9',
         mergedSignature: `${SIG}|audio 48000x2`,
         mergedDurationMs: 4321,
+        burnCaptions: true,
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
@@ -231,6 +233,9 @@ function seedFixture(conn: SQLiteDatabase) {
         editedDurationMs: 900,
         editState: LEGACY_EDIT,
         thumbnail: P(S1, '.edited.111.thumb.jpg'),
+        callouts: JSON.stringify([
+          { id: 'point', type: 'arrow', x: 0.2, y: 0.4, startMs: 0, endMs: 600 },
+        ]),
         captionEdit: 'not json — older text', // unreadable, still carried
       },
       {
@@ -700,6 +705,36 @@ describe('schema-driven project document', () => {
         createdVia: 'host', // where it was made stays
       }),
     ]);
+  });
+
+  it('remaps the owner of a callout Undo receipt when importing a .pulse project as a copy', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const [arrow] = JSON.parse(
+      conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id = ?', S1)!
+        .callouts,
+    );
+    const step = { kind: 'callout', clipId: S1, before: null, after: arrow, index: 0 };
+    conn.runSync(
+      'UPDATE drafts SET undo_history = ? WHERE id = ?',
+      JSON.stringify({
+        version: 1,
+        checkpoint: historyCheckpoint(conn, D),
+        past: [step],
+        future: [],
+      }),
+      D,
+    );
+    const file = await exportDrafts(conn, [D], 1234);
+    let idx = 0;
+    const [copy] = await importProjectFile(conn, file, () => `callout-copy-${++idx}`);
+    const owner = conn.getFirstSync<{ id: string }>(
+      'SELECT id FROM segments WHERE draft_id=? AND callouts IS NOT NULL',
+      copy,
+    )!.id;
+    expect(owner).not.toBe(S1);
+    expect(savedUndo(conn, copy).past).toEqual([{ ...step, clipId: owner }]);
+    expect(savedUndo(conn, D).past).toEqual([step]);
   });
 
   it('copy import (.pulse v2 file) gives identical rows except remapped ids and paths', async () => {
@@ -2111,6 +2146,80 @@ describe('snapshots and launch recovery', () => {
 });
 
 describe('library backup', () => {
+  it('upgrades the installed callout beta and its backup while preserving moved targets, manual ends, captions and Undo', async () => {
+    const src = await openMigrated(29);
+    // Build 5 shipped these columns but has never run main's captions_off migration.
+    const betaVersion = 1796441323813;
+    src.execSync(
+      'ALTER TABLE drafts ADD burn_captions integer DEFAULT false NOT NULL; ALTER TABLE segments ADD callouts text',
+    );
+    src.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',?)", betaVersion);
+    src.runSync("INSERT INTO drafts(id,burn_captions) VALUES('beta',1)");
+    const file = 'drafts/beta/segments/one.mp4';
+    const move = {
+      id: 'star',
+      type: 'text',
+      text: 'Save here',
+      startMs: 400,
+      endMs: 810,
+      x: 0.78,
+      y: 0.33,
+    };
+    const overlays = JSON.stringify([move]);
+    const caption = JSON.stringify({ file, words: [{ text: 'hello', t0: 1, t1: 80 }] });
+    src.runSync(
+      'INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,callouts,caption_edit) VALUES(?,?,?,?,?,?,?)',
+      'one',
+      'beta',
+      0,
+      file,
+      1000,
+      overlays,
+      caption,
+    );
+    const history = JSON.stringify({
+      version: 1,
+      checkpoint: historyCheckpoint(src, 'beta'),
+      past: [
+        {
+          kind: 'callout',
+          clipId: 'one',
+          before: { ...move, x: 0.5, y: 0.5 },
+          after: move,
+          index: 0,
+        },
+      ],
+      future: [],
+    });
+    src.runSync('UPDATE drafts SET undo_history=? WHERE id=?', history, 'beta');
+    src.runSync("INSERT INTO settings(key,value) VALUES('captions.off:beta','true')");
+    media(file);
+    const backup = oldBackup(src, [file]);
+    const verify = async (conn: SQLiteDatabase) => {
+      expect(schemaVersion(conn)).toBe(betaVersion);
+      await migrateSchema(conn);
+      await migrateSchema(conn); // a second launch is idempotent
+      expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
+      expect(
+        conn.getFirstSync(
+          "SELECT burn_captions,captions_off,undo_history FROM drafts WHERE id='beta'",
+        ),
+      ).toEqual({ burn_captions: 1, captions_off: 1, undo_history: history });
+      expect(
+        conn.getFirstSync("SELECT callouts,caption_edit FROM segments WHERE id='one'"),
+      ).toEqual({ callouts: overlays, caption_edit: caption });
+    };
+    await verify(src);
+    use(newDevice());
+    const dest = await openMigrated();
+    await restoreLibraryBackup(dest, backup, 100);
+    dest.closeSync();
+    const restored = openLibrary(200);
+    expect(restored.restored).toBe(true);
+    await verify(restored.conn);
+    expect(readMedia(file)).toBe(`bytes of ${file}`);
+  });
+
   it('round-trips the whole library, media included (exports merged again)', async () => {
     const source = newDevice();
     use(source);

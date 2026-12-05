@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["PulseOverlayExportModule"] },
+  "android": { "modules": ["expo.modules.pulseoverlay.PulseOverlayExportModule"] }
+}

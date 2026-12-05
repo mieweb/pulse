@@ -39,6 +39,8 @@ export type CatalogDraftRow = {
   coverThumbnail: string | null;
   /** The person turned the draft's captions off (`drafts.captions_off`, isCaptionsOff). */
   captionsOff: boolean;
+  burnCaptions?: boolean;
+  captionY?: number | null;
   voiceoverLayout?: string | null;
   sourceAudioMuted: boolean;
   voiceoverMuted: boolean;
@@ -86,6 +88,8 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
         mergedSignature: drafts.mergedSignature,
         mergedDurationMs: drafts.mergedDurationMs,
         hostConfirmedAt: drafts.hostConfirmedAt,
+        burnCaptions: drafts.burnCaptions,
+        captionY: drafts.captionY,
         sourceAudioMuted: drafts.sourceAudioMuted,
         voiceoverLayout: drafts.voiceoverLayout,
         voiceoverMuted: drafts.voiceoverMuted,

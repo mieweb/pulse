@@ -14,9 +14,10 @@ const FORCE_ONBOARDING_IN_DEV = false;
  * Standalone only, like the welcome screen: it pushes a route, so only src/app (Home's route)
  * calls it, never a feature screen a host shell could mount.
  */
-export function useOnboardingRedirect(): void {
+export function useOnboardingRedirect(enabled = true): void {
   const navigation = useNavigation();
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     (async () => {
       const complete = await isOnboardingComplete();
@@ -29,5 +30,5 @@ export function useOnboardingRedirect(): void {
     return () => {
       cancelled = true;
     };
-  }, [navigation]);
+  }, [navigation, enabled]);
 }

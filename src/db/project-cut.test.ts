@@ -6,9 +6,10 @@ import { eq } from 'drizzle-orm';
 import { fileA, fileB, mic, words, edit } from '@/test-support/project-cut-fixture';
 import { env, File } from '@/test-support/expo-fs-node';
 import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { calloutsFromSegment } from '@/core/media/callout';
 import { clipRender } from '@/utils/segment-window';
 import { db } from './client';
-import { drafts, clipTranscripts, voiceoverTakes } from './schema';
+import { drafts, segments, settings, clipTranscripts, voiceoverTakes } from './schema';
 import { createProjectCut, readProjectCutSource } from './project-cut';
 import { undoVoiceoverTake } from './voiceovers';
 
@@ -81,6 +82,36 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
 });
+it('carries independent source-timed callouts and the draft caption choices into a review copy', async () => {
+  const callout = { id: 'point', type: 'rectangle', x: 0.5, y: 0.6, startMs: 100, endMs: 1300 };
+  db.update(segments)
+    .set({ callouts: JSON.stringify([callout]) })
+    .where(eq(segments.id, 'b'))
+    .run();
+  db.update(drafts)
+    .set({ burnCaptions: true, captionsOff: true })
+    .where(eq(drafts.id, 'test'))
+    .run();
+  const copy = readProjectCutSource((await save('cue')).draftId);
+  expect(copy.draft).toMatchObject({ burnCaptions: true, captionsOff: true });
+  expect(
+    db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, `captions.off:${copy.draft.id}`))
+      .get()?.value,
+  ).toBe('true');
+  const overlays = copy.segments.flatMap(calloutsFromSegment);
+  expect(overlays.map((c) => [c.startMs, c.endMs])).toEqual([
+    [100, 500],
+    [1200, 1300],
+  ]);
+  expect(new Set([callout.id, ...overlays.map((c) => c.id)]).size).toBe(3);
+  expect(readProjectCutSource('test').segments.flatMap(calloutsFromSegment)).toEqual([
+    { ...callout, clipId: 'b' },
+  ]);
+});
+
 it('preserves the original channel mutes for cue edits', async () => {
   db.update(drafts).set({ voiceoverMuted: true }).where(eq(drafts.id, 'test')).run();
   const copy = readProjectCutSource((await save('cue')).draftId);

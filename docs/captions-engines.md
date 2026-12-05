@@ -39,7 +39,7 @@ resumes. Empty results mean no speech was found.
 Failed recognition can be retried in the editor. Each take keeps its words in source time, so a
 trim or a change to narration speed immediately moves its caption words on the draft timeline.
 
-The editor and Export preview compose one caption lane. Muting **Video audio** or **Narration**
+The editor composes one caption lane. Muting **Video audio** or **Narration**
 omits that track's spoken words from the lane. Where audible cues overlap, the most recently
 recorded narration takes priority, followed by earlier narration and then the video. Video
 captions resume in the gaps. The Narration transcript keeps each take's own words available for
@@ -47,8 +47,12 @@ correction, including when muted. Caption text edits take precedence over automa
 
 **Send** uses the same composition for timed WebVTT captions. While an audible source still
 needs transcription for the selected model, the Export screen indicates that sending now omits
-captions. The local Save and Share actions produce the existing MP4 with mixed audio.
+captions. In **Captions** or **Export**, enable **Burn captions into video** to include those words and their highlights permanently in the MP4. The setting is saved per project and defaults to off. Both controls edit the same preference. Callouts always appear during their saved intervals. The Export preview plays the file used by Save, Share and Send. [Preview and export checks](testing/callout-prototype.md)
 See [Voiceover](voiceover.md) for recording, correction, and fit-to-beat controls.
+
+## Overlay rendering
+
+Both preview and export use the [Skia compositor](../src/features/transcription/overlay-compositor.ts). It lays out text and callouts in the same picture coordinates and evaluates their visibility on the project timeline. The editor draws its output over the player. For export, Pulse draws a transparent image at each change of shape visibility, cue or active word, then gives the cropped images and their intervals to the [native movie encoder](../modules/pulse-overlay-export). This preserves changes even while the underlying screen recording holds a frame. Clips without visible overlays can use the existing media merge path.
 
 ## Measurements
 
