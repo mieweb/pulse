@@ -62,6 +62,7 @@
       "expo-image",
       "expo-sharing",
       "./plugins/with-strip-legacy-storage",
+      "./plugins/with-android-config-changes",
       [
         "expo-media-library",
         {
