@@ -25,9 +25,14 @@ export class CalloutPlacement {
     this.showAim(point);
   }
 
-  async confirm(point: Aim, frameMs: number, save: Save) {
-    const anchor = this.anchor;
-    if (!anchor) return;
+  async confirm(point: Aim, frameMs: number, save: Save, anchor = this.anchor) {
+    if (
+      !anchor ||
+      !this.anchor ||
+      anchor.clip.id !== this.anchor.clip.id ||
+      anchor.clip.sourceKey !== this.anchor.clip.sourceKey
+    )
+      return;
     const confirmation = ++this.confirmation;
     if (!(frameMs > 0)) {
       this.showAim(point);

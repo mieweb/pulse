@@ -1,6 +1,12 @@
 import { expect, it } from '@jest/globals';
+import { makeFollowTrack } from '@/core/media/callout-follow';
 import type { Callout } from '@/db/callouts';
-import { calloutAnchor, calloutSourceWindow, layoutCallouts } from './callout-timing';
+import {
+  calloutAnchor,
+  calloutSourceWindow,
+  layoutCallouts,
+  timelineFollowSample,
+} from './callout-timing';
 import type { EditorClip } from './use-editor-draft';
 
 const trimmed = {
@@ -63,4 +69,51 @@ it('retains a fast tap across a slow source probe and persists its frame-snapped
   const legacy = { ...saved, frameMs: undefined };
   expect(layoutCallouts([legacy], [clip], layout, [NaN])).toEqual([]);
   expect(layoutCallouts([legacy], [clip], layout, [1000 / 30])[0]?.startMs).toBe(35);
+});
+
+it('maps VFR positions and per-frame confidence through speed and trim and flags unanalysed extensions', () => {
+  const clip = { ...trimmed, edit: { ...trimmed.edit, startMs: 1000 } };
+  const tracked: Callout = {
+    ...arrow,
+    startMs: 1000,
+    endMs: 3400,
+    follow: makeFollowTrack(
+      {
+        referenceMs: 1600,
+        referenceX: 0.6,
+        referenceY: 0.5,
+        startMs: 1100,
+        endMs: 3000,
+        video: { width: 1080, height: 1920, rotation: 0 },
+      },
+      [
+        [990, 0.2, 0.4, 1, true], // the picture shown at 1100
+        [1600, 0.6, 0.5, 0.99, true],
+        [2140, 0.6, 0.5, 0.22, false],
+        [2340, 0.6, 0.5, 0.15, false],
+        [2700, 0.8, 0.7, 0.95, true],
+      ],
+    ),
+  };
+  const laid = layoutCallouts([tracked], [other, clip], layout, frames)[0];
+  expect(laid.review).toEqual([
+    { startMs: 3000, endMs: 3050 },
+    { startMs: 3570, endMs: 3850 },
+    { startMs: 4000, endMs: 4200 },
+  ]);
+  expect(laid.motion?.map(({ ms }) => ms)).toEqual([3000, 3300, 3850]);
+  expect(timelineFollowSample(laid, 3049)).toMatchObject({ x: 0.2, confidence: 0, locked: false });
+  expect(timelineFollowSample(laid, 3299)).toMatchObject({ x: 0.2, confidence: 1, locked: true });
+  expect(timelineFollowSample(laid, 3670)).toMatchObject({
+    x: 0.6,
+    confidence: 0.15,
+    locked: false,
+  });
+  expect(timelineFollowSample(laid, 4199)).toMatchObject({ x: 0.8, confidence: 0, locked: false });
+  expect(timelineFollowSample(laid, 4200)).toBeUndefined();
+
+  const shortened = { ...clip, edit: { ...clip.edit, startMs: 2200 } };
+  const later = layoutCallouts([tracked], [shortened], { starts: [0], totalMs: 600 }, frames)[0];
+  expect(later.motion?.[0]).toMatchObject({ ms: 0, x: 0.6, y: 0.5 });
+  expect(later.review?.[0]).toEqual({ startMs: 0, endMs: 250 });
 });

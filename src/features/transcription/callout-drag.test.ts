@@ -26,3 +26,21 @@ it('moves the original target by the finger displacement in picture units, bound
   expect(movedTarget(bottom, -300, 400, 120, 200)).toEqual({ x: 0, y: 1 });
   expect(movedTarget(bottom, 300, -400, 120, 200)).toEqual({ x: 1, y: 0 });
 });
+
+it('selects the moving circle and its held position, and skips a target outside the crop', () => {
+  const item = {
+    ...bottom,
+    motion: [
+      { ms: 10, x: 0.5, y: 0.5, visible: true },
+      { ms: 85, x: 0.2, y: 0.2, visible: true },
+      { ms: 215, x: 0.2, y: -0.1, visible: false },
+    ],
+  };
+  const at = (ms: number, x: number, y: number) =>
+    calloutAt([item], ms, x, y, 0, undefined, 100, 200);
+  expect(at(84, 50, 100)).toBe(item);
+  expect(at(85, 50, 100)).toBeUndefined();
+  expect(at(85, 20, 40)).toBe(item);
+  expect(at(214, 20, 40)).toBe(item);
+  expect(at(215, 20, -20)).toBeUndefined();
+});

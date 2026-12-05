@@ -963,7 +963,11 @@ function CalloutBlock({
       pointerEvents="none"
       accessible
       accessibilityRole="button"
-      accessibilityLabel="Edit callout"
+      accessibilityLabel={
+        arrow.samples
+          ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
+          : 'Edit callout'
+      }
       accessibilityState={{ selected }}
       onAccessibilityTap={select}
       accessibilityActions={Platform.OS === 'android' ? [{ name: 'activate' }] : undefined}
@@ -972,8 +976,20 @@ function CalloutBlock({
       }}
       style={[styles.callout, selected && styles.selectedVoiceover, position]}>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
-        ↗ Callout
+        {arrow.samples ? (arrow.review?.length ? '⚠ Spotlight' : '◎ Spotlight') : '↗ Callout'}
       </Text>
+      {arrow.review?.map((r) => (
+        <View
+          key={r.startMs}
+          style={[
+            styles.calloutReview,
+            {
+              left: `${(100 * (r.startMs - startMs)) / (endMs - startMs)}%`,
+              width: `${(100 * (r.endMs - r.startMs)) / (endMs - startMs)}%`,
+            },
+          ]}
+        />
+      ))}
     </Animated.View>
   );
 }
@@ -1036,6 +1052,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
+  calloutReview: { position: 'absolute', bottom: 0, height: 4, backgroundColor: '#932d12' },
   calloutLabel: { fontSize: 12, fontWeight: '600', color: '#28200e', paddingHorizontal: 4 },
   voiceover: {
     position: 'absolute',

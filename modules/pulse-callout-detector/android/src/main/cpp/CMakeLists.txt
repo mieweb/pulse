@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(pulse_spotlight LANGUAGES CXX)
+set(module "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+add_library(pulse_spotlight SHARED SpotlightJni.cpp "${module}/cpp/SpotlightTracker.cpp")
+target_include_directories(pulse_spotlight PRIVATE "${module}/ios")
+target_compile_features(pulse_spotlight PRIVATE cxx_std_17)
+target_link_options(pulse_spotlight PRIVATE "-Wl,-z,max-page-size=16384")

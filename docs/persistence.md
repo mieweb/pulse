@@ -255,6 +255,19 @@ shape, text or removal edit records its own before/after value. The overlay and 
 commit in the same SQLite transaction. Undo or a later manual edit prevents a pending detector
 result from replacing the stored timing.
 
+A callout with **Follow target** also stores its analyzed source window, reference time and
+upright source point, video dimensions and rotation, and a timestamped path. Each sample
+holds until the next source presentation timestamp. A lost sample retains the last reliable
+position and records its confidence. Identical consecutive states share a record. Split
+clips keep the state on screen at the cut, including a frame held across it. Preview and
+export project these coordinates through the current crop, rotation, mirror, trim and speed.
+
+The optional `follow` field fits the existing segment JSON. Each changed frame takes 14
+bytes before base64 encoding. A 36,000-frame request has at most 672,000 characters of
+sample data. The saved-history size limit still applies across the project. A shape change
+can therefore keep both sides of a maximum-length path in one Undo step. Tracking completes
+as one edit. Cancelling leaves the previous callout available. [Spotlight verification](testing/spotlights.md)
+
 Migration 0022 adds `drafts.undo_history`: version 1 JSON containing both stacks and a checkpoint
 of the current clip order, sources, edits, edited captions and draft caption position. A draft
 without the column's value starts with empty stacks. The checkpoint excludes regenerable covers

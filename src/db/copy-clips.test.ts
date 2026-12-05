@@ -1,3 +1,4 @@
+import { makeFollowTrack } from '@/core/media/callout-follow';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   existsSync,
@@ -175,6 +176,20 @@ describe('copyClipsInto', () => {
     const dst = await target();
     const arrow = {
       id: 'button',
+      follow: makeFollowTrack(
+        {
+          startMs: 600,
+          endMs: 2200,
+          referenceMs: 600,
+          referenceX: 0.1,
+          referenceY: 0.2,
+          video: { width: 320, height: 240, rotation: 0 },
+        },
+        [
+          [600, 0.1, 0.2, 1, true],
+          [1500, 0.25, 0.5, 0.9, true],
+        ],
+      ),
       sourceLineage: src.b,
       type: 'circle' as const,
       x: 0.1,

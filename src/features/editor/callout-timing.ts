@@ -1,5 +1,9 @@
 import type { Callout } from '@/core/media/callout';
-import { sourceAtTime, timeAtSource } from '@/utils/segment-window';
+import { followSamples, type FollowSample, type FollowTrack } from '@/core/media/callout-follow';
+import { calloutCanvasProjection } from '@/core/media/callout-point';
+import { REELS_TARGET } from '@/core/media/merge-signature';
+import { sampleAt, type OverlayPosition } from '@/features/transcription/overlay-timing';
+import { sourceAtTime, timeAtSource, type ParsedEdit } from '@/utils/segment-window';
 import { clipIndexAt, type TimelineLayout } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
 
@@ -7,11 +11,87 @@ import type { EditorClip } from './use-editor-draft';
 export type TimelineCallout = Pick<
   Callout,
   'id' | 'type' | 'text' | 'x' | 'y' | 'startMs' | 'endMs'
->;
+> & {
+  samples?: readonly TimelineSample[];
+  motion?: readonly OverlayPosition[];
+  review?: { startMs: number; endMs: number }[];
+};
+type TimelineSample = OverlayPosition & { confidence: number; locked: boolean };
+type LayoutEdit = Pick<ParsedEdit, 'startMs' | 'speed'> &
+  Partial<Pick<ParsedEdit, 'rotation' | 'flipped' | 'crop'>>;
+
+export function timelineFollowSample(arrow: TimelineCallout, ms: number) {
+  if (!arrow.samples || ms < arrow.startMs || ms >= arrow.endMs) return undefined;
+  return sampleAt(arrow.samples, ms);
+}
+
+/** Project the source PTS onto this copy's visible trim. Preserve which picture was already
+ * displayed at the in-point. An extension beyond either analyzed edge holds and needs review. */
+function layoutFollow(
+  follow: FollowTrack,
+  edit: LayoutEdit,
+  startMs: number,
+  endMs: number,
+  time: (sourceMs: number) => number,
+) {
+  const project = calloutCanvasProjection(
+    REELS_TARGET.targetWidth / REELS_TARGET.targetHeight,
+    follow.video,
+    {
+      rotation: ((4 - (edit.rotation ?? 0)) % 4) * 90,
+      flipped: edit.flipped ?? false,
+      crop: edit.crop,
+    },
+  );
+  if (!project) return undefined;
+  const source = followSamples(follow);
+  const samples: TimelineSample[] = [];
+  const append = (ms: number, sample: FollowSample, covered: boolean) => {
+    if (ms >= endMs) return;
+    const [, x, y, confidence, locked] = sample;
+    const state = {
+      ms: Math.max(startMs, ms),
+      ...project(x, y),
+      confidence: covered ? confidence : 0,
+      locked: covered && locked,
+    };
+    if (samples.length && samples[samples.length - 1].ms === state.ms) samples.pop();
+    samples.push(state);
+  };
+  const first = source[0];
+  append(startMs, first, false);
+  let last = first;
+  for (const sample of source) {
+    if (sample[0] >= follow.endMs) break;
+    last = sample;
+    append(time(Math.max(follow.startMs, sample[0])), sample, true);
+  }
+  append(time(follow.endMs), last, false);
+
+  const motion: OverlayPosition[] = [];
+  const review: { startMs: number; endMs: number }[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const { ms, x, y, visible, locked } = samples[i];
+    const previous = motion[motion.length - 1];
+    if (
+      !previous ||
+      visible !== previous.visible ||
+      (visible && (x !== previous.x || y !== previous.y))
+    )
+      motion.push({ ms, x, y, visible });
+    if (!locked) {
+      const end = samples[i + 1]?.ms ?? endMs;
+      const prior = review[review.length - 1];
+      if (prior?.endMs === ms) prior.endMs = end;
+      else review.push({ startMs: ms, endMs: end });
+    }
+  }
+  return { samples, motion, review };
+}
 
 export function layoutCallouts(
   saved: readonly Callout[],
-  clips: readonly { id: string; edit: { startMs: number; speed: number } }[],
+  clips: readonly { id: string; edit: LayoutEdit }[],
   layout: { starts: readonly number[]; totalMs: number },
   frameMs: readonly number[] = [],
 ): TimelineCallout[] {
@@ -27,7 +107,10 @@ export function layoutCallouts(
     const time = (ms: number) => timeAtSource(clips[i].edit, origin, ms, frame);
     const startMs = Math.max(origin, time(callout.startMs));
     const endMs = Math.min(end, time(callout.endMs));
-    return endMs > startMs ? [{ ...callout, startMs, endMs }] : [];
+    if (endMs <= startMs) return [];
+    const { id, x, y, type, text, follow } = callout;
+    const tracking = follow ? layoutFollow(follow, clips[i].edit, startMs, endMs, time) : undefined;
+    return [{ id, type, text, x, y, startMs, endMs, ...tracking }];
   });
 }
 
