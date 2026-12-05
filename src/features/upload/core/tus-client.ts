@@ -13,8 +13,16 @@ export type ArtifactKind = NonNullable<UploadMetadata['kind']>;
 
 export type TusUploadProgress = { bytesSent: number; totalBytes: number };
 
-/** Result of one chunk's byte-carrying PATCH — status + response headers (any casing). */
-export type ChunkUploadResult = { status: number; headers: Record<string, string> };
+/**
+ * Result of one chunk's byte-carrying PATCH — status + response headers (any casing). `redirected`
+ * is true when the native task followed a redirect on its own (iOS background sessions always
+ * do), so `status` and `headers` came from another URL; the PATCH has then failed.
+ */
+export type ChunkUploadResult = {
+  status: number;
+  headers: Record<string, string>;
+  redirected?: boolean;
+};
 
 /**
  * Performs the byte-carrying PATCH for one bounded chunk of `file`: exactly
@@ -255,7 +263,25 @@ async function statusError(res: Response, fallbackMessage: string): Promise<TusU
   return new TusUploadError(message, { retryable, statusCode: res.status });
 }
 
+/**
+ * The error for a PATCH (or the background task a resumed upload waited for) that was redirected
+ * or answered 3xx, or null when it wasn't. A redirect is never retried: each attempt would send
+ * the bytes off the upload URL. A followed redirect's status is the other server's, so it isn't
+ * passed on.
+ */
+export function chunkRedirectError(
+  result: Pick<ChunkUploadResult, 'status' | 'redirected'>,
+): TusUploadError | null {
+  if (result.redirected) return new TusUploadError(REDIRECT_MESSAGE, { retryable: false });
+  if (result.status >= 300 && result.status < 400) {
+    return new TusUploadError(REDIRECT_MESSAGE, { retryable: false, statusCode: result.status });
+  }
+  return null;
+}
+
 function statusErrorFromChunk(result: ChunkUploadResult, fallbackMessage: string): TusUploadError {
+  const redirect = chunkRedirectError(result);
+  if (redirect) return redirect;
   if (result.status === 426) return upgradeRequiredError();
   // A PATCH 409 is an offset conflict — e.g. a PATCH that "failed" had actually landed. The next
   // attempt re-HEADs for the server's offset, so it's worth retrying.
@@ -283,6 +309,8 @@ function headerValue(headers: Record<string, string>, name: string): string | un
   return undefined;
 }
 
+const REDIRECT_MESSAGE = 'Server returned a redirect instead of a direct response';
+
 /**
  * Every headers-only request (`POST`/`HEAD`/`DELETE`) passes `redirect:
  * 'manual'` and then calls this immediately on the result. Without it, a
@@ -297,9 +325,7 @@ function headerValue(headers: Record<string, string>, name: string): string | un
  */
 function rejectRedirect(res: Response): void {
   if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
-    throw new TusUploadError('Server returned a redirect instead of a direct response', {
-      retryable: false,
-    });
+    throw new TusUploadError(REDIRECT_MESSAGE, { retryable: false });
   }
 }
 
@@ -472,7 +498,7 @@ export async function uploadViaTus(opts: TusUploadOptions): Promise<TusUploadRes
                 totalBytes,
               }),
           });
-          if (result.status !== 204) {
+          if (result.redirected || result.status !== 204) {
             throw statusErrorFromChunk(result, `Upload failed (${result.status})`);
           }
           // Advance strictly on the server's word. A 204 without a usable

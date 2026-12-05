@@ -115,6 +115,11 @@
           "expo-file-system"
         ]
       },
+      "android": {
+        "buildFromSource": [
+          "expo-file-system"
+        ]
+      },
       "exclude": [
         "expo-brownfield"
       ]

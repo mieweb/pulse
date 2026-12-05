@@ -1,3 +1,22 @@
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemUploadTask.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemUploadTask.kt
+index 90e9a68..9208eea 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemUploadTask.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemUploadTask.kt
+@@ -69,10 +69,14 @@ class UploadTaskResult : Record {
+  */
+ class FileSystemUploadTask : SharedObject() {
+   companion object {
++    // Pulse patch: an upload never follows a redirect, so its headers (the upload's
++    // Authorization) and bytes go only to the URL it was given. A 3xx comes back as the status.
+     private val client = OkHttpClientProvider.createClientBuilder()
+       .connectTimeout(60, TimeUnit.SECONDS)
+       .readTimeout(60, TimeUnit.SECONDS)
+       .writeTimeout(60, TimeUnit.SECONDS)
++      .followRedirects(false)
++      .followSslRedirects(false)
+       .build()
+   }
+ 
 diff --git a/node_modules/expo-file-system/ios/FileSystemModule.swift b/node_modules/expo-file-system/ios/FileSystemModule.swift
 index 7af943c..a16a93e 100644
 --- a/node_modules/expo-file-system/ios/FileSystemModule.swift
@@ -24,3 +43,40 @@ index 7af943c..a16a93e 100644
      AsyncFunction("pickDirectoryAsync") { (initialUri: URL?, promise: Promise) in
        #if os(iOS)
        filePickingHandler.presentDocumentPicker(
+diff --git a/node_modules/expo-file-system/ios/FileSystemUploadTask.swift b/node_modules/expo-file-system/ios/FileSystemUploadTask.swift
+index 455a66e..d14868e 100644
+--- a/node_modules/expo-file-system/ios/FileSystemUploadTask.swift
++++ b/node_modules/expo-file-system/ios/FileSystemUploadTask.swift
+@@ -278,10 +278,22 @@ class UploadTaskDelegate: NSObject, NetworkTaskDelegate {
+       finishTask()
+     }
+ 
++    // Pulse patch: a background session follows redirects on its own (the redirect delegate method
++    // isn't called for its tasks), so say when the task ended somewhere other than its URL. The
++    // caller then treats the upload as failed instead of trusting the other server's answer.
++    let redirected = task.currentRequest?.url != task.originalRequest?.url
++
+     if let error = error {
+       let nsError = error as NSError
+       if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+         promise.reject(UploadCancelledException())
++      } else if redirected {
++        // Pulse patch: a redirected task that then failed (a disconnect, a timeout) is still a
++        // redirect, which the caller fails without retrying, rather than a retryable error.
++        let result: [String: Any] = [
++          "body": "", "status": 0, "headers": [String: String](), "redirected": true
++        ]
++        promise.resolve(result)
+       } else {
+         promise.reject(UnableToUploadException(error.localizedDescription))
+       }
+@@ -303,7 +315,8 @@ class UploadTaskDelegate: NSObject, NetworkTaskDelegate {
+     let result: [String: Any] = [
+       "body": bodyString,
+       "status": httpResponse.statusCode,
+-      "headers": headers
++      "headers": headers,
++      "redirected": redirected
+     ]
+ 
+     promise.resolve(result)

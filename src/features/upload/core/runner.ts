@@ -44,7 +44,14 @@ import {
   type JobEvent,
 } from './outbox';
 import { finishRetirements, retireDelivered, type DeliveryOutcome } from './retire';
-import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
+import {
+  chunkRedirectError,
+  TusUploadError,
+  uploadViaTus,
+  type ArtifactKind,
+  type ChunkUploadResult,
+  type UploadChunk,
+} from './tus-client';
 import { describeError, shortId, uploadLog, type UploadLog } from './upload-log';
 
 // The embedded upload outbox's job loop (PLAN §6.1–6.3, E3–E5, AD6, AD9). It drives each job the
@@ -112,7 +119,7 @@ export type RunnerDeps = {
     url: string,
     file: File,
     opts: { signal?: AbortSignal; onProgress?: (offset: number) => void },
-  ) => Promise<{ status: number } | null>;
+  ) => Promise<Pick<ChunkUploadResult, 'status' | 'redirected'> | null>;
   /** A part's file, from its path relative to the documents root. */
   openFile: (rel: string) => File;
   /** The video's `md5:<hex>`, sent when its upload is created. */
@@ -607,8 +614,9 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
 
   /**
    * §6.3 step 1: a background task iOS kept sending this part's bytes is waited for before the
-   * HEAD (PulseVault's HEAD takes the upload's lock and would cut it). Its outcome doesn't matter
-   * here: the HEAD that follows says where the upload is.
+   * HEAD (PulseVault's HEAD takes the upload's lock and would cut it). Otherwise its outcome
+   * doesn't matter here: the HEAD that follows says where the upload is. A redirected task (or a
+   * 3xx) throws, as its PATCH would: the upload fails rather than being HEADed and sent again.
    */
   async function attachRunning(
     job: UploadJob,
@@ -617,23 +625,27 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
     signal: AbortSignal,
   ): Promise<void> {
     if (!part.tusUrl) return;
+    let ended: Pick<ChunkUploadResult, 'status' | 'redirected'> | null;
     try {
-      const ended = await deps.attachRunning(part.tusUrl, file, {
+      ended = await deps.attachRunning(part.tusUrl, file, {
         signal,
         onProgress:
           part.role === 'video'
             ? (offset) => emitProgress(job.draftId, Math.min(offset, part.bytes), part.bytes)
             : undefined,
       });
-      if (ended) {
-        log.info(
-          `job ${shortId(job.draftId)}: the ${part.role}'s background task ended (${ended.status})`,
-        );
-      }
     } catch (e) {
       if (isAbort(e)) return;
       log.info(`job ${shortId(job.draftId)}: no background task to wait for: ${describeError(e)}`);
+      return;
     }
+    if (!ended) return;
+    log.info(
+      `job ${shortId(job.draftId)}: the ${part.role}'s background task ended ` +
+        `(${ended.redirected ? 'redirected' : ended.status})`,
+    );
+    const redirect = chunkRedirectError(ended);
+    if (redirect) throw redirect;
   }
 
   function sortedParts(job: UploadJob): UploadPart[] {
