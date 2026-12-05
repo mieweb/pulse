@@ -2,6 +2,8 @@
 
 The [three-second recording](../../assets/callouts/spotlight.mp4) shows a star button scrolling up in a list. A bookmark with a similar outline appears at 0.80 s. At 1.12 s the screen changes while the star remains visible. At 2.16 s the star disappears and the bookmark stays. The [labels](../../modules/pulse-callout-detector/tests/spotlight-labels.json) specify the expected upright source position and visibility at each of the 21 H.264 presentation timestamps. On lost frames the labelled coordinates are the last visible star position.
 
+[View the four-frame storyboard](../../screenshots/validation/spotlights/spotlight-storyboard.png) or [play the three-second iOS export with captions](../../screenshots/validation/spotlights/spotlight-example.mp4). The first lost source frame is at 2.16 s. The 30 fps export first shows the held circle at 2.17 s.
+
 ## Reproduce
 
 1. Import the recording, add a callout on the star, and extend its end to the end of the beat. Choose **Follow target** and select the star in a reference frame. For the timestamp regression, use 1.53 s. The picture at 1.28 s is still displayed then and the next source picture arrives at 1.92 s.
