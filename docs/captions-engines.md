@@ -29,9 +29,13 @@ weights' licence, so the app credits NVIDIA and the licence in the On-device AI 
 
 ## Voiceover narration
 
-A saved voiceover take uses the same selected on-device model as a video clip. Recording and
-Undo can proceed while transcription is pending. The worker pauses inference during capture
-and reads the original narration CAF when it resumes. Empty results mean no speech was found.
+A saved voiceover take is transcribed with the selected on-device model, like a video clip, but
+only once: its words stay when another model is picked later, and a take imported in a `.pulse`
+keeps the words it came with, so a phone that runs another model doesn't transcribe it again (or
+replace its words with a failure). A take without words, or whose transcription failed, is
+transcribed with the selected model. Recording and Undo can proceed while transcription is
+pending. The worker pauses inference during capture and reads the original narration CAF when it
+resumes. Empty results mean no speech was found.
 Failed recognition can be retried in the editor. Each take keeps its words in source time, so a
 trim or a change to narration speed immediately moves its caption words on the draft timeline.
 
