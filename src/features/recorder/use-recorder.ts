@@ -4,14 +4,14 @@ import {
   launchImageLibraryAsync,
   UIImagePickerPreferredAssetRepresentationMode,
 } from 'expo-image-picker';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
 import { probe } from '@mieweb/pulse-editor';
 import {
   type CameraRef,
   CommonResolutions,
   type Recorder,
-  useVideoOutput,
+  VisionCamera,
 } from 'react-native-vision-camera';
 
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
@@ -161,12 +161,25 @@ export function useRecorder(
   // can silently fail to land — real 1080p clips have probed at ~8 Mbps (the encoder default
   // scaled to the pixel count). The pin stays as intent, but nothing downstream may ASSUME it:
   // the contract gate (#142), the merge pin and the pulsevault web-ready backstop own the guarantee.
-  const videoOutput = useVideoOutput({
-    targetResolution: CommonResolutions.FHD_16_9,
-    targetBitRate: 5_000_000,
-    enableAudio: micEnabled,
-    fileType: Platform.OS === 'ios' ? 'mov' : 'mp4',
-  });
+  // `outputGeneration` replaces the output after a take the native recorder failed (Android, see
+  // startRecording): a failed take can leave CameraX's Recorder in an audio error state from which
+  // its next start throws an AssertionError on CameraX's own thread and crashes the app (#314).
+  // Only a new Recorder starts clean, so the next take gets a new output.
+  const [outputGeneration, setOutputGeneration] = useState(0);
+  // The generation the last failed take asked for, ahead of the render that builds its output.
+  const wantedGenerationRef = useRef(0);
+  const videoOutput = useMemo(
+    () =>
+      VisionCamera.createVideoOutput({
+        targetResolution: CommonResolutions.FHD_16_9,
+        targetBitRate: 5_000_000,
+        enableAudio: micEnabled,
+        fileType: Platform.OS === 'ios' ? 'mov' : 'mp4',
+      }),
+    // outputGeneration is the reason to build a new output; the options don't read it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [micEnabled, outputGeneration],
+  );
 
   // Force H.264 (iOS only — Android's CameraX camcorder profiles are already AVC, and its
   // setOutputSettings is a native no-op). Natively the codec is applied PER-CONNECTION
@@ -458,6 +471,14 @@ export function useRecorder(
 
   async function startRecording() {
     if (!cameraRef.current || isRecordingRef.current || !cameraReady) return;
+    // A control from a render before a failed take's new output (#314), such as a tap that waited
+    // for audio focus while that take saved: queue the start, so it runs in a render that has it.
+    if (outputGeneration !== wantedGenerationRef.current) {
+      const kind = holdInitiatedRef.current ? 'hold' : 'tap';
+      holdInitiatedRef.current = false;
+      queueStart(kind);
+      return;
+    }
     // A deferred stop aimed at the previous recording must not hit this one.
     if (stopTimerRef.current) {
       clearTimeout(stopTimerRef.current);
@@ -472,6 +493,8 @@ export function useRecorder(
     // Only the new file successfully moved out of the camera cache belongs to this save.
     // Once its row commits, the draft owns it and this cleanup must leave it alone.
     let uncommittedFile: string | null = null;
+    // The native recorder reported an error, failed to start or stopped answering (#314).
+    let recorderFailed = false;
     try {
       // Codec: VisionCamera defaults to the most efficient codec available (HEVC/h265 on modern
       // iPhones), which is what keeps every clip format-uniform for the merge engine's fast
@@ -495,6 +518,7 @@ export function useRecorder(
         // stop instead of dropping it. A dead file, or one whose video track is missing or
         // empty (the container can have a duration from its audio alone), still rejects.
         const salvage = (err: unknown) => {
+          recorderFailed = true;
           const recordingUri = recordingPath.startsWith('file://')
             ? recordingPath
             : `file://${recordingPath}`;
@@ -526,7 +550,10 @@ export function useRecorder(
               void recorder.stopRecording().catch(() => {});
             }
           })
-          .catch(reject);
+          .catch((e: unknown) => {
+            recorderFailed = true;
+            reject(e);
+          });
       });
       // The recorder answered (or was given up on): the stall check is done.
       if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
@@ -572,6 +599,10 @@ export function useRecorder(
       stallTimerRef.current = null;
       settleStalledRef.current = null;
       recorderRef.current = null;
+      // CameraX can't be trusted to start again after a failed take (#314): build a new output.
+      if (recorderFailed && Platform.OS === 'android') {
+        setOutputGeneration(++wantedGenerationRef.current);
+      }
       stopRequestedRef.current = false;
       isRecordingRef.current = false;
       holdInitiatedRef.current = false;

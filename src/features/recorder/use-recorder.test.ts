@@ -12,6 +12,7 @@ import { useRecorder } from './use-recorder';
 let mockSlots: unknown[] = [];
 let mockSlot = 0;
 let mockEffects: (() => void | (() => void))[] = [];
+let mockEffectDeps: (unknown[] | undefined)[] = [];
 function mockUseState<T>(initial: T | (() => T)) {
   const index = mockSlot++;
   if (!(index in mockSlots)) {
@@ -30,27 +31,49 @@ function mockUseRef<T>(initial: T) {
   if (!(index in mockSlots)) mockSlots[index] = { current: initial };
   return mockSlots[index] as { current: T };
 }
+function mockUseMemo<T>(factory: () => T, deps: unknown[]) {
+  const index = mockSlot++;
+  const slot = mockSlots[index] as { deps: unknown[]; value: T } | undefined;
+  if (slot && slot.deps.every((dep, i) => Object.is(dep, deps[i]))) return slot.value;
+  const value = factory();
+  mockSlots[index] = { deps, value };
+  return value;
+}
 jest.mock('react', () => ({
   useState: mockUseState,
   useRef: mockUseRef,
-  useEffect: (effect: () => void | (() => void)) => mockEffects.push(effect),
+  useMemo: mockUseMemo,
+  useEffect: (effect: () => void | (() => void), deps?: unknown[]) => {
+    mockEffects.push(effect);
+    mockEffectDeps.push(deps);
+  },
 }));
+let mockOS = 'ios';
 jest.mock('react-native', () => ({
-  Platform: { OS: 'ios' },
+  Platform: {
+    get OS() {
+      return mockOS;
+    },
+  },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
 jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'picker-action' }));
-jest.mock('@mieweb/pulse-editor', () => ({}), { virtual: true });
+const mockProbe = jest.fn<(uri: string) => Promise<{ video?: { durationMs: number } }>>();
+jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
+  virtual: true,
+});
 
 const mockCreateRecorder = jest.fn<() => Promise<unknown>>();
 jest.mock('react-native-vision-camera', () => ({
   CommonResolutions: { FHD_16_9: {} },
-  useVideoOutput: () => ({
-    createRecorder: mockCreateRecorder,
-    setOutputSettings: async () => {},
-  }),
+  VisionCamera: {
+    createVideoOutput: () => ({
+      createRecorder: mockCreateRecorder,
+      setOutputSettings: async () => {},
+    }),
+  },
 }));
 const mockAddSegment = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockAddSegmentCover = jest.fn<() => Promise<void>>();
@@ -135,11 +158,24 @@ const blank = { name: 'Project from link', context: { server: 'https://pulse.tes
 function renderRecorder(initial: string | null = 'draft', reserveForCapture = false) {
   mockSlot = 0;
   mockEffects = [];
+  mockEffectDeps = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness, without a native renderer.
   return useRecorder(initial ?? undefined, initial ? undefined : blank, undefined, {
     insertAnchor: anchor,
     reserveForCapture,
   });
+}
+
+/** Renders again and runs the effects whose dependencies changed, as a commit would. */
+function rerender() {
+  const before = mockEffectDeps;
+  const recorder = renderRecorder();
+  mockEffects.forEach((effect, i) => {
+    const deps = mockEffectDeps[i];
+    const was = before[i];
+    if (!deps || !was || deps.some((dep, j) => !Object.is(dep, was[j]))) effect();
+  });
+  return recorder;
 }
 
 function readyRecorder() {
@@ -161,6 +197,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockSlots = [];
+  mockOS = 'ios';
   mockCreateRecorder.mockResolvedValue({
     filePath: '/camera/new.mov',
     startRecording: async (finished: (path: string) => void) => finished('/camera/new.mov'),
@@ -357,4 +394,107 @@ describe('saving a camera take at the insertion point', () => {
     expect(mockCoverFailed).not.toHaveBeenCalled();
     expect(mockShowToast).not.toHaveBeenCalled();
   });
+});
+
+describe('the camera output after a failed take (#314)', () => {
+  const failure = new Error('The audio encoder failed');
+  type Start = (finished: (path: string) => void, failed: (e: unknown) => void) => Promise<void>;
+  const recorderWith = (startRecording: Start) => ({
+    filePath: '/camera/new.mov',
+    startRecording,
+    stopRecording: async () => {},
+  });
+  const reportsError = () => recorderWith(async (_finished, failed) => failed(failure));
+  const rejectsStart = () =>
+    recorderWith(async () => {
+      throw failure;
+    });
+  // Starts, then never answers the stop.
+  const stopsAnswering = () => recorderWith(async () => {});
+
+  // Stops the take and waits for its save, past the stop's stall check.
+  async function finish(recorder: ReturnType<typeof renderRecorder>) {
+    const saved = recorder.finalizeRecording();
+    await jest.advanceTimersByTimeAsync(10_000);
+    await saved;
+  }
+
+  async function take(native?: ReturnType<typeof recorderWith>) {
+    const recorder = readyRecorder();
+    if (native) mockCreateRecorder.mockResolvedValueOnce(native);
+    recorder.toggleRecording();
+    await finish(recorder);
+    return { before: recorder, after: rerender() };
+  }
+
+  async function expectNextTakeOn(recorder: ReturnType<typeof renderRecorder>) {
+    const calls = mockCreateRecorder.mock.calls.length;
+    recorder.toggleRecording();
+    await finish(recorder);
+    expect(mockCreateRecorder).toHaveBeenCalledTimes(calls + 1);
+    expect(mockCreateRecorder.mock.contexts[calls]).toBe(recorder.videoOutput);
+  }
+
+  beforeEach(() => {
+    mockOS = 'android';
+    mockProbe.mockResolvedValue({});
+  });
+
+  it.each([
+    ['reported an error', reportsError],
+    ['rejected the start', rejectsStart],
+    ['stopped answering', stopsAnswering],
+  ])('replaces it on Android when the recorder %s', async (_case, native) => {
+    const { before, after } = await take(native());
+
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Couldn’t save the recording' }),
+    );
+    expect(after.videoOutput).not.toBe(before.videoOutput);
+    await expectNextTakeOn(after);
+  });
+
+  it('replaces it on Android when the failed take is kept', async () => {
+    mockProbe.mockResolvedValue({ video: { durationMs: 900 } });
+
+    const { before, after } = await take(reportsError());
+
+    expect(mockAddSegment).toHaveBeenCalledTimes(1);
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(after.videoOutput).not.toBe(before.videoOutput);
+    await expectNextTakeOn(after);
+  });
+
+  it.each(['a take saves', 'only saving the take fails', 'the recorder fails on iOS'])(
+    'keeps it when %s',
+    async (when) => {
+      if (when === 'only saving the take fails') {
+        mockPersistRecording.mockRejectedValueOnce(new Error('No space'));
+      }
+      if (when === 'the recorder fails on iOS') mockOS = 'ios';
+
+      const { before, after } = await take(mockOS === 'ios' ? reportsError() : undefined);
+
+      expect(after.videoOutput).toBe(before.videoOutput);
+      await expectNextTakeOn(after);
+    },
+  );
+
+  it.each(['tap', 'hold'] as const)(
+    'starts a %s from a render before the replacement on the new output',
+    async (control) => {
+      const { before } = await take(reportsError());
+      // The screen's control from before the save ended, as after waiting for audio focus.
+      if (control === 'tap') before.toggleRecording();
+      else before.startHoldRecording();
+
+      expect(mockCreateRecorder).toHaveBeenCalledTimes(1);
+      expect(before.recordingShownNow()).toBe(true);
+      const after = rerender();
+      await finish(after);
+      expect(after.videoOutput).not.toBe(before.videoOutput);
+      expect(mockCreateRecorder).toHaveBeenCalledTimes(2);
+      expect(mockCreateRecorder.mock.contexts[1]).toBe(after.videoOutput);
+    },
+  );
 });
