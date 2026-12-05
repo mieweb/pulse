@@ -3,13 +3,12 @@ import { ImportButton } from './import-button';
 import { PlusMenu } from './plus-menu';
 
 /**
- * The recorder's "+": Record screen where it's offered, Import video, Import image or screenshot,
+ * The recorder's "+": Record screen where it's offered, Videos and photos,
  * and From another Pulse while another draft has clips (the shared `PlusMenu`: the iOS system
  * menu, an Android popover).
  */
 export function AddMenu({
   onImport,
-  onImportImages,
   onRecordScreen,
   screenAvailable,
   onFromAnotherPulse,
@@ -23,7 +22,6 @@ export function AddMenu({
     <PlusMenu
       actions={addMenuActions({
         onImport,
-        onImportImages,
         onRecordScreen,
         screenAvailable,
         onFromAnotherPulse,

@@ -7,7 +7,7 @@ import {
   editorAddAnchor,
   editorAddActions,
   groupAdditions,
-  type ImageBatch,
+  type MediaBatch,
   playheadGoal,
   playheadGoalMs,
 } from './editor-additions';
@@ -46,7 +46,7 @@ describe('editorAddAnchor', () => {
 });
 
 describe('groupAdditions', () => {
-  const start = (): ImageBatch => ({ key: 'photos', writing: [], landed: [] });
+  const start = (): MediaBatch => ({ key: 'photos', writing: [], landed: [] });
   it('makes each addition one step, the playhead after its last clip', () => {
     expect(groupAdditions(null, ['x', 'y'], false)).toEqual({
       steps: [{ ids: ['x', 'y'] }],
@@ -143,22 +143,21 @@ describe('editorAddActions', () => {
       () => 'right',
     );
 
-  it('Photo freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
+  it('Videos and photos freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
     let readLater: (() => ClipAnchor) | null = null;
     const pause = jest.fn();
     const actions = editorAddActions({
       anchorNow,
       pause,
-      importVideo: () => {},
-      // As the editor passes it on: read as each image's row is written.
-      importImages: (anchor) => {
+      // As the editor passes it on: read as each clip's row is written.
+      importMedia: (anchor) => {
         readLater = () => anchor;
       },
     });
     playhead = 1200; // 200 source ms inside b
-    actions.find((a) => a.key === 'images')!.onPress();
+    actions.find((a) => a.key === 'import')!.onPress();
     expect(pause).toHaveBeenCalled();
-    // Scrubbed (or played) to c while the first image converts.
+    // Scrubbed (or played) to c while the first clip converts.
     playhead = 3200;
     expect(readLater!()).toEqual({
       before: 'b',
@@ -168,8 +167,8 @@ describe('editorAddActions', () => {
   });
 
   it('offers Record, Screen and Other Pulse only when they can run', () => {
-    const base = { anchorNow, pause: () => {}, importVideo: () => {}, importImages: () => {} };
-    expect(editorAddActions(base).map((a) => a.key)).toEqual(['import', 'images']);
+    const base = { anchorNow, pause: () => {}, importMedia: () => {} };
+    expect(editorAddActions(base)).toMatchObject([{ key: 'import', label: 'Videos and photos' }]);
     const record = jest.fn();
     const all = editorAddActions({
       ...base,
@@ -177,7 +176,7 @@ describe('editorAddActions', () => {
       recordScreen: () => {},
       fromAnotherPulse: () => {},
     });
-    expect(all.map((a) => a.key)).toEqual(['record', 'screen', 'import', 'images', 'another']);
+    expect(all.map((a) => a.key)).toEqual(['record', 'screen', 'import', 'another']);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });
@@ -190,13 +189,12 @@ describe('editorAddActions', () => {
       pause: () => {},
       record: add,
       recordScreen: add,
-      importVideo: add,
-      importImages: add,
+      importMedia: add,
       fromAnotherPulse: add,
     });
     playhead = 4000;
     for (const action of actions) action.onPress();
-    expect(add).toHaveBeenCalledTimes(5);
+    expect(add).toHaveBeenCalledTimes(4);
     expect(add.mock.calls.every(([anchor]) => anchor === END)).toBe(true);
   });
 });

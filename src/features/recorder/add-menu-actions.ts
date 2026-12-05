@@ -4,10 +4,7 @@ import type { MenuAction } from '@/components/action-menu';
 
 /**
  * The shared "+" menu (`PlusMenu`, plus-menu.tsx / plus-menu.ios.tsx): a list of ways to add clips
- * behind one round button. The recorder's "+" (`AddMenu`) offers Import video, Import image or
- * screenshot and Record screen; the editor's adds at the playhead's clip boundary
- * (editor-add-menu.tsx). A new way to add (clips from another Pulse) is one more `MenuAction` in a
- * list.
+ * behind one round button. Both screens offer the ordered videos and photos picker.
  */
 export type PlusMenuProps = {
   /** The items, in order. */
@@ -27,7 +24,6 @@ export type PlusMenuProps = {
 
 export type AddMenuProps = {
   onImport: () => void;
-  onImportImages: () => void;
   onRecordScreen: () => void;
   /** False without screen recording (the embed) or while a screen take runs: no Record screen. */
   screenAvailable: boolean;
@@ -38,23 +34,13 @@ export type AddMenuProps = {
   progress: number | null;
   /** What the busy "+" is doing, for screen readers ("Adding 2 of 5"). */
   progressText?: string;
-  /** Shown beside the busy "+" during a batch of images ("2/5"). */
+  /** Shown beside the busy "+" during a media import ("2/5"). */
   progressCount?: string;
 };
 
-/**
- * The "+ menu" items both screens share: Record screen where it's offered, Import video, Import
- * image or screenshot, and From another Pulse while another draft has clips.
- */
-export const importVideoAction = (onPress: () => void): MenuAction => ({
+export const importMediaAction = (onPress: () => void): MenuAction => ({
   key: 'import',
-  label: 'Video',
-  icon: 'video.fill',
-  onPress,
-});
-export const importImagesAction = (onPress: () => void): MenuAction => ({
-  key: 'images',
-  label: 'Photo',
+  label: 'Videos and photos',
   icon: 'photo.on.rectangle',
   onPress,
 });
@@ -76,18 +62,16 @@ export const fromAnotherPulseAction = (onPress: () => void): MenuAction => ({
 /** The recorder "+" menu's items. */
 export function addMenuActions({
   onImport,
-  onImportImages,
   onRecordScreen,
   screenAvailable,
   onFromAnotherPulse,
 }: Pick<
   AddMenuProps,
-  'onImport' | 'onImportImages' | 'onRecordScreen' | 'screenAvailable' | 'onFromAnotherPulse'
+  'onImport' | 'onRecordScreen' | 'screenAvailable' | 'onFromAnotherPulse'
 >): MenuAction[] {
   return [
     ...(screenAvailable ? [recordScreenAction(onRecordScreen)] : []),
-    importVideoAction(onImport),
-    importImagesAction(onImportImages),
+    importMediaAction(onImport),
     ...(onFromAnotherPulse ? [fromAnotherPulseAction(onFromAnotherPulse)] : []),
   ];
 }

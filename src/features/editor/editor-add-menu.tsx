@@ -15,7 +15,7 @@ export const ADD_SIZE = 44;
 /**
  * The editor's sticky right-edge "+" adds at this view's playhead position, appending at the end.
  * Drawn like the recorder's "+" (a round 44 pt button with a plus), in the theme's inverted colours so it reads
- * over the clips and the background alike. While a video it started is converting it shows a
+ * over the clips and the background alike. While selected media is being added it shows a
  * spinner, or a ring once the conversion reports progress, and takes no taps.
  */
 export function EditorAddMenu({
@@ -34,7 +34,7 @@ export function EditorAddMenu({
   progress: number | null;
   /** What it's busy with, read with the progress ("Adding 2 of 5"). */
   progressText?: string;
-  /** Shown beside the ring during a batch of images ("2/5"). */
+  /** Shown beside the ring during a media import ("2/5"). */
   progressCount?: string;
   view: EditorView;
 }) {

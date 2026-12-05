@@ -7,8 +7,7 @@ import {
 } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import {
-  importImagesAction,
-  importVideoAction,
+  importMediaAction,
   fromAnotherPulseAction,
   recordScreenAction,
 } from '@/features/recorder/add-menu-actions';
@@ -48,8 +47,7 @@ export function editorAddActions({
   pause,
   record,
   recordScreen,
-  importVideo,
-  importImages,
+  importMedia,
   fromAnotherPulse,
 }: {
   anchorNow: () => ClipAnchor;
@@ -58,9 +56,8 @@ export function editorAddActions({
   record?: (anchor: ClipAnchor) => void;
   /** Pulse app only, one take at a time: the clip lands here once the take is stopped. */
   recordScreen?: (anchor: ClipAnchor) => void;
-  importVideo: (anchor: ClipAnchor) => void;
-  /** One clip per image, in the order picked. */
-  importImages: (anchor: ClipAnchor) => void;
+  /** One clip per selected item, in the order picked. */
+  importMedia: (anchor: ClipAnchor) => void;
   /** Copies of another draft's clips, with their edits and captions. */
   fromAnotherPulse?: (anchor: ClipAnchor) => void;
 }): MenuAction[] {
@@ -73,20 +70,19 @@ export function editorAddActions({
       ? [{ key: 'record', label: 'Record', icon: 'video.badge.plus' as const, onPress: at(record) }]
       : []),
     ...(recordScreen ? [recordScreenAction(at(recordScreen))] : []),
-    importVideoAction(at(importVideo)),
-    importImagesAction(at(importImages)),
+    importMediaAction(at(importMedia)),
     ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
   ];
 }
 
 /**
- * A batch of images being added: its clips' ids as each is about to be written (`onWriting`), and
+ * A selection of videos and photos: its clips' ids as each is about to be written (`onWriting`), and
  * those that have landed, in order.
  */
-export type ImageBatch = { key: string; writing: readonly string[]; landed: readonly string[] };
+export type MediaBatch = { key: string; writing: readonly string[]; landed: readonly string[] };
 
 /** A clip of the batch is about to be written: from then on it's told apart from other adds. */
-export function batchWriting(batch: ImageBatch, id: string): ImageBatch {
+export function batchWriting(batch: MediaBatch, id: string): MediaBatch {
   return { ...batch, writing: [...batch.writing, id] };
 }
 
@@ -95,16 +91,16 @@ export type AddedGroup = { ids: string[]; batchKey?: string };
 /**
  * Clips added to the draft while the editor is open (`added`, in the order they landed), from its
  * "+" or a recorder over it, as undo steps: each addition is one step, in the order they're taken,
- * with the playhead to go right after the last clip of the last one. A batch lands one image at
+ * with the playhead to go right after the last clip of the last one. A batch lands one clip at
  * a time. Its first committed clip registers the batch's history step immediately;
  * later clips extend that same step, beneath any intervening edit. Other additions remain their
- * own steps. A batch that landed nothing (its only image failed) makes none.
+ * own steps. A batch that landed nothing (every item failed) makes none.
  */
 export function groupAdditions(
-  batch: ImageBatch | null,
+  batch: MediaBatch | null,
   added: readonly string[],
   batchRunning: boolean,
-): { steps: AddedGroup[]; batch: ImageBatch | null; placeAfter: string | null } {
+): { steps: AddedGroup[]; batch: MediaBatch | null; placeAfter: string | null } {
   const ours = new Set(batch?.writing ?? []);
   const landed = [...(batch?.landed ?? [])];
   const seen = new Set(landed);
@@ -125,7 +121,7 @@ export function groupAdditions(
   return {
     steps,
     batch: batch && batchRunning ? { ...batch, landed } : null,
-    // Register history as each image commits, but move the playhead only when its batch ends.
+    // Register history as each clip commits, but move the playhead only when its batch ends.
     placeAfter: !batchRunning && landed.length ? landed[landed.length - 1] : otherLast,
   };
 }

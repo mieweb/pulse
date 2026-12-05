@@ -8,7 +8,7 @@ import type { PlusMenuProps } from './add-menu-actions';
 /**
  * A "+" that opens a list of ways to add clips, in a popover anchored to it (Android; iOS uses the
  * system menu, plus-menu.ios.tsx). The recorder's and the editor's "+" are both this, each with its
- * own items (always several: Video and Photo at least) and button.
+ * own items and button.
  */
 export function PlusMenu({ actions, enabled, onOpen, renderButton }: PlusMenuProps) {
   const ref = useRef<View>(null);

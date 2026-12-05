@@ -72,15 +72,12 @@ jest.mock('@/features/recorder/from-another-pulse', () => ({
 jest.mock('@/features/recorder/screen-take', () => ({
   useScreenTake: () => ({ phase: 'idle', importing: false }),
 }));
-jest.mock('@/features/recorder/use-import-video', () => ({
-  useImportVideo: () => ({ importing: false, importVideo: () => {} }),
-}));
 type ImportOptions = { onWriting: (id: string) => void };
 const mockImport =
   jest.fn<(id: string, anchor: () => ClipAnchor, options: ImportOptions) => Promise<void>>();
-jest.mock('@/features/recorder/use-import-images', () => ({
+jest.mock('@/features/recorder/use-import-media', () => ({
   // Deliberately never changes importing: classification must use the owned promise/ref.
-  useImportImages: () => ({ importing: false, importImages: mockImport }),
+  useImportMedia: () => ({ importing: false, importMedia: mockImport }),
 }));
 
 function gate() {
@@ -137,7 +134,7 @@ async function tick() {
 }
 async function start() {
   render()
-    .actions.find((action) => action.key === 'images')!
+    .actions.find((action) => action.key === 'import')!
     .onPress();
   await tick();
   return mockImport.mock.calls[0][2];
@@ -185,7 +182,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('editor image batch ownership', () => {
+describe('editor media batch ownership', () => {
   it('registers the first split before an intervening edit and extends the same batch', async () => {
     const options = await start();
     const key = mockBegin.mock.calls[0][0];
@@ -238,7 +235,7 @@ describe('editor image batch ownership', () => {
     expect(mockSeek).not.toHaveBeenCalled();
   });
 
-  it('seals only committed images after a partial conversion failure', async () => {
+  it('seals only committed clips after a partial conversion failure', async () => {
     const options = await start();
     commit(options, 'p1', split());
     options.onWriting('failed');
@@ -253,7 +250,7 @@ describe('editor image batch ownership', () => {
   it('waits for running history before starting the picker and ignores a duplicate press', async () => {
     const waiting = gate();
     mockBegin.mockReturnValue(waiting.promise);
-    const action = render().actions.find((a) => a.key === 'images')!;
+    const action = render().actions.find((a) => a.key === 'import')!;
     action.onPress();
     action.onPress();
     await tick();
@@ -306,7 +303,7 @@ describe('editor image batch ownership', () => {
     const waiting = gate();
     mockBegin.mockReturnValue(waiting.promise);
     render()
-      .actions.find((a) => a.key === 'images')!
+      .actions.find((a) => a.key === 'import')!
       .onPress();
     unmount();
     waiting.resolve();
@@ -319,7 +316,7 @@ describe('editor image batch ownership', () => {
     const waiting = gate();
     mockBegin.mockReturnValue(waiting.promise);
     render()
-      .actions.find((a) => a.key === 'images')!
+      .actions.find((a) => a.key === 'import')!
       .onPress();
     expect(render().busy).toBe(true);
     props = { ...props, draftId: 'different' };

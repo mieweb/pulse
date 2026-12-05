@@ -15,8 +15,7 @@ import { dropTakenOut, type SplitReceipt } from '@/db/drafts';
 import type { EditorView } from '@/db/settings';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { useScreenTake } from '@/features/recorder/screen-take';
-import { useImportImages } from '@/features/recorder/use-import-images';
-import { useImportVideo } from '@/features/recorder/use-import-video';
+import { useImportMedia } from '@/features/recorder/use-import-media';
 
 import type { EditorScreenProps } from './contract';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
@@ -26,19 +25,19 @@ import {
   editorAddAnchor,
   editorAddActions,
   groupAdditions,
-  type ImageBatch,
+  type MediaBatch,
   playheadGoal,
   type PlayheadGoal,
   playheadGoalMs,
 } from './editor-additions';
 
-type ActiveImageBatch = {
-  group: ImageBatch;
+type ActiveMediaBatch = {
+  group: MediaBatch;
   closed: boolean;
   end: () => void;
 };
 
-function closeImageBatch(batch: ActiveImageBatch) {
+function closeMediaBatch(batch: ActiveMediaBatch) {
   if (batch.closed) return;
   batch.closed = true;
   batch.end();
@@ -98,8 +97,7 @@ export function useEditorAdditions({
   // Capture this view's insertion position when an action is chosen, before media preparation.
   const clipIds = clips.map((c) => c.id);
   const anchorNow = () => editorAddAnchor(view, clips, layout, timeMs.get(), randomUUID, frameMs);
-  const importer = useImportVideo();
-  const images = useImportImages();
+  const media = useImportMedia();
   const screen = useScreenTake(screenCapture);
   const screenLive = screen.phase !== 'idle';
   const otherAnchor = useRef<ClipAnchor>(END);
@@ -112,8 +110,8 @@ export function useEditorAdditions({
     screenCapture,
   });
 
-  // A batch of images' clips, told apart as they're written (`onWriting`), to be one undo step.
-  const imageBatch = useRef<ActiveImageBatch | null>(null);
+  // The selected clips, told apart as they're written (`onWriting`), to be one undo step.
+  const mediaBatch = useRef<ActiveMediaBatch | null>(null);
   const mounted = useRef(false);
   const [batchActive, setBatchActive] = useState({ draftId, active: false });
   if (batchActive.draftId !== draftId) setBatchActive({ draftId, active: false });
@@ -129,10 +127,9 @@ export function useEditorAdditions({
       screenCapture && !screenLive && !screen.importing
         ? (anchor) => void screenCapture.start(async () => draftId, true, anchor)
         : undefined,
-    importVideo: (anchor) => importer.importVideo(draftId, anchor),
-    importImages: (anchor) =>
-      void importImagesAt(anchor).catch((error) =>
-        console.warn('[editor] image batch failed', error),
+    importMedia: (anchor) =>
+      void importMediaAt(anchor).catch((error) =>
+        console.warn('[editor] media batch failed', error),
       ),
     fromAnotherPulse: anotherPulse.action
       ? (anchor) => {
@@ -147,10 +144,10 @@ export function useEditorAdditions({
     const stop = expectClipsAdded(draftId, (split) => void dropTakenOut(split.before));
     return () => {
       mounted.current = false;
-      const batch = imageBatch.current;
-      imageBatch.current = null;
-      if (batch) closeImageBatch(batch);
-      // Receipts not yet grouped into history (e.g. an image batch still preparing) have no
+      const batch = mediaBatch.current;
+      mediaBatch.current = null;
+      if (batch) closeMediaBatch(batch);
+      // Receipts not yet grouped into history (e.g. a media batch still preparing) have no
       // owner once this editor closes. The live half rows keep their own media referenced.
       const remaining = pendingSplits.current;
       pendingSplits.current = [];
@@ -173,7 +170,7 @@ export function useEditorAdditions({
   const drainNow = (finishBatch = false) => {
     const added = takeClipsAdded(draftId);
     pendingSplits.current.push(...takeClipSplits(draftId));
-    const batch = imageBatch.current;
+    const batch = mediaBatch.current;
     const grouped = groupAdditions(batch?.group ?? null, added, batch !== null && !finishBatch);
     if (batch && grouped.batch) batch.group = grouped.batch;
     for (const { ids, batchKey } of grouped.steps) {
@@ -206,11 +203,11 @@ export function useEditorAdditions({
   });
   const takeAdded = useEffectEvent(() => drainAdded.current());
 
-  async function importImagesAt(anchor: ClipAnchor) {
+  async function importMediaAt(anchor: ClipAnchor) {
     // Own the whole promise, including permission/picker waits: importing state changes later.
-    if (!mounted.current || imageBatch.current) return;
+    if (!mounted.current || mediaBatch.current) return;
     const key = randomUUID();
-    const batch: ActiveImageBatch = {
+    const batch: ActiveMediaBatch = {
       group: { key, writing: [], landed: [] },
       closed: false,
       end: () => {
@@ -218,27 +215,27 @@ export function useEditorAdditions({
         endBatch(key);
       },
     };
-    imageBatch.current = batch;
+    mediaBatch.current = batch;
     setBatchActive({ draftId, active: true });
     try {
       await beginBatch(key);
-      if (!mounted.current || imageBatch.current !== batch) return;
-      await images.importImages(draftId, () => anchor, {
+      if (!mounted.current || mediaBatch.current !== batch) return;
+      await media.importMedia(draftId, () => anchor, {
         onWriting: (id) => {
           markUndoAdditionBatch(draftId, id, key);
-          if (imageBatch.current === batch) batch.group = batchWriting(batch.group, id);
+          if (mediaBatch.current === batch) batch.group = batchWriting(batch.group, id);
         },
       });
     } finally {
       try {
         // Closing/unmounting owns no global journal: another armed editor may be taking it.
-        if (mounted.current && imageBatch.current === batch) drainAdded.current(true);
+        if (mounted.current && mediaBatch.current === batch) drainAdded.current(true);
       } finally {
-        if (imageBatch.current === batch) {
-          imageBatch.current = null;
+        if (mediaBatch.current === batch) {
+          mediaBatch.current = null;
           if (mounted.current) setBatchActive({ draftId, active: false });
         }
-        closeImageBatch(batch);
+        closeMediaBatch(batch);
       }
     }
   }
@@ -257,8 +254,8 @@ export function useEditorAdditions({
     // Those added while a recorder covered the editor, just after it's back on top.
     const back = focused ? setTimeout(takeAdded, 0) : null;
     const stop = onClipsAdded((added) => {
-      // Own an image batch's history from its first commit, even while another screen covers us.
-      if (added.draftId === draftId && (focused || imageBatch.current)) takeAdded();
+      // Own a media batch's history from its first commit, even while another screen covers us.
+      if (added.draftId === draftId && (focused || mediaBatch.current)) takeAdded();
     });
     return () => {
       if (back !== null) clearTimeout(back);
@@ -270,17 +267,12 @@ export function useEditorAdditions({
     actions,
     /** An import, a batch or this draft's screen take is adding clips: the "+" is busy. */
     busy:
-      importer.importing ||
       (batchActive.draftId === draftId && batchActive.active) ||
-      images.importing ||
+      media.importing ||
       (screen.importing && screen.draftId === draftId),
-    progress: importer.importing
-      ? importer.progress
-      : images.importing
-        ? images.progress
-        : screen.progress,
-    progressText: images.importing ? images.stepText : undefined,
-    progressCount: images.importing ? images.stepCount : undefined,
+    progress: media.importing ? media.progress : screen.progress,
+    progressText: media.importing ? media.stepText : undefined,
+    progressCount: media.importing ? media.stepCount : undefined,
     screen,
     /** A screen take for this draft is starting or live: its Stop shows in the lower controls. */
     screenHere: screen.draftId === draftId && (screenLive || screen.starting),

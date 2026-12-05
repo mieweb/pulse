@@ -1,7 +1,7 @@
 import { type ClipAnchor, END } from '@/core/clip-anchor';
 import { addSegment } from '@/db/drafts';
 import { describeError, formatSeconds } from '@/features/upload/core/upload-log';
-import { conformToContract, type ConformOutcome } from '@/utils/contract-gate';
+import { conformToContract } from '@/utils/contract-gate';
 import {
   absolutize,
   copyIntoSegments,
@@ -9,6 +9,7 @@ import {
   deleteSegmentFile,
   thumbRelPath,
 } from '@/utils/file-store';
+import type { RecorderFormat } from '@/utils/import-normalization';
 import { generateThumbnailFile, getDurationMs } from '@/utils/video';
 
 import { importLog } from './import-log';
@@ -20,6 +21,29 @@ export type ExternalClipResult =
   | { status: 'cancelled' }
   /** The conversion refused the file; `why` is the reason `importFailureCopy` reads. */
   | { status: 'rejected'; why: string };
+
+/** Prepare a video for the timeline. A returned file belongs to the caller; null uses the original. */
+export async function prepareVideoClip(
+  uri: string,
+  target: RecorderFormat,
+  signal: AbortSignal,
+  onProgress: (fraction: number) => void,
+): Promise<string | null> {
+  const started = Date.now();
+  const conformed = await conformToContract(uri, target, signal, onProgress);
+  if (!signal.aborted) {
+    if (conformed) {
+      importLog.info(
+        `converted with ${conformed.engine} in ${formatSeconds(Date.now() - started)}` +
+          (conformed.mergeMatch ? ', matches the recorder' : '') +
+          ` — ${conformed.notes.join('; ')}`,
+      );
+    } else {
+      importLog.info('already in the recorder format — kept as is');
+    }
+  }
+  return conformed?.path ?? null;
+}
 
 /**
  * Add a video file from outside the recorder (a picked video, a screen recording) to a draft as a
@@ -69,9 +93,9 @@ export async function addExternalClip(
     shown = fraction;
     onProgress?.(fraction);
   };
-  let conformed: ConformOutcome | null;
+  let prepared: string | null;
   try {
-    conformed = await conformToContract(uri, target, signal, progress);
+    prepared = await prepareVideoClip(uri, target, signal, progress);
   } catch (e) {
     if (signal.aborted) return { status: 'cancelled' };
     const why = describeError(e);
@@ -80,29 +104,25 @@ export async function addExternalClip(
   }
   // Finished just as Pulse left: still cancelled, as promised.
   if (signal.aborted) {
-    if (conformed) deleteQuietly(conformed.path);
+    if (prepared) deleteQuietly(prepared);
     return { status: 'cancelled' };
   }
-  if (conformed) {
-    importLog.info(
-      `converted with ${conformed.engine} in ${formatSeconds(Date.now() - started)}` +
-        (conformed.mergeMatch ? ', matches the recorder' : '') +
-        ` — ${conformed.notes.join('; ')}`,
-    );
-  } else {
-    importLog.info('already in the recorder format — kept as is');
+  let id: string;
+  try {
+    id = typeof draftId === 'string' ? draftId : await draftId();
+  } catch (error) {
+    if (prepared) deleteQuietly(prepared);
+    throw error;
   }
-
-  const id = typeof draftId === 'string' ? draftId : await draftId();
   if (signal.aborted) {
-    if (conformed) deleteQuietly(conformed.path);
+    if (prepared) deleteQuietly(prepared);
     return { status: 'cancelled' };
   }
   const segId = segmentId ?? `${id}-${Date.now()}`;
-  const added = await storeClip(conformed?.path ?? uri, {
+  const added = await storeClip(prepared ?? uri, {
     draftId: id,
     segmentId: segId,
-    owned: conformed != null,
+    owned: prepared !== null,
     signal,
     anchor: anchor ?? END,
   });

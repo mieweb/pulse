@@ -7,16 +7,13 @@ import { Opacity } from '@/constants/theme';
 import { BatchCount } from './batch-count';
 import { CONTROLS_FADE } from './record-button';
 
-/** The "+" import control next to the record button — opens the system video picker to add
- *  an existing device clip as a segment (or, with screen recording, the menu that offers it). While
- *  a clip is being normalized/copied into the draft it shows a spinner, or a ring once the
- *  conversion reports progress (0–1). */
+/** The recorder's add-menu button shows progress as selected clips enter the draft. */
 export function ImportButton({
   onPress,
   disabled,
   busy = false,
   progress = null,
-  label = 'Import video',
+  label = 'Add a clip',
   progressText,
   progressCount,
 }: {

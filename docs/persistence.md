@@ -212,9 +212,9 @@ end can show a frame either side of the export's.) The time is rounded up to a w
 the iOS preview seeks to the nearest µs and shows the frame at or before that time, so a frame start
 rounded down would show the frame before.
 
-An image batch creates its history step with the first committed clip and extends that same step
-beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is
-canceled. A canceled partial batch keeps one history step for the clips already committed. The
+A selection of videos and photos creates one history step when the first clip commits. Later clips
+extend that step beneath any intervening edits. Undo and Redo remain unavailable until the batch
+finishes or is canceled. A canceled partial batch keeps one history step for the clips already committed. The
 active step stays retained even if intervening edits exceed the normal 100-step history limit;
 the limit applies again when the batch closes. Addition Undo checks every recorded clip ID against
 storage, so a delayed live-query update cannot discard or partly undo the operation.
@@ -228,8 +228,8 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
 [`src/features/editor/persistent-editor-history.ts`](../src/features/editor/persistent-editor-history.ts).
 
 - **Close and reopen:** completed stacks survive editor close and app restart. An editor reopened
-  while its writes, an image batch or an addition Undo/Redo are still running reuses the same
-  per-draft store. Closing the screen does not abandon a partly committed image batch's Undo step.
+  while its writes, a media import or an addition Undo/Redo are still running reuses the same
+  per-draft store. Closing the screen does not abandon a partly committed media import’s Undo step.
   PulseKit waits for pending Undo/Redo checkpoints before returning a file-mode project or closing
   its namespace's database. A failed shutdown checkpoint leaves the library open for a retry.
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
@@ -288,7 +288,7 @@ Each draft retains at most **100 steps across both stacks**, **256 MiB of unique
 only by history**, and **2 MiB of UTF-8 JSON including its checkpoint**. Shared media is counted
 once, and a file still used by live rows does not consume the history-only media budget. Eviction
 removes the oldest Undo step first, then the farthest Redo step, until all limits hold. An open
-image batch can temporarily exceed the step limit in memory; saved checkpoints still enforce all
+media import can temporarily exceed the step limit in memory; saved checkpoints still enforce all
 limits, and the in-memory limit applies again when the batch closes. A single addition that
 exceeds the media budget can therefore lose its Redo.
 
