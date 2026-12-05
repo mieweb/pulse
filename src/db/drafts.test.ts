@@ -381,6 +381,18 @@ describe('host context', () => {
       createdVia: 'host',
     });
   });
+
+  it.each([true, false])(
+    'duplicateDraft copies captions off (%s) and writes the legacy setting only when off',
+    async (off) => {
+      mockSelects.push([{ id: 'd1', name: 'Trip', lastClipNumber: 0, captionsOff: off }], []);
+      await duplicateDraft('d1');
+      const inserts = mockWrites.filter((w) => w.op === 'insert').map((w) => w.values);
+      expect(inserts[0]).toMatchObject({ id: 'uuid', captionsOff: off });
+      // An older PulseKit reads captions off only from `captions.off:<id>`.
+      expect(inserts.slice(1)).toEqual(off ? [{ key: 'captions.off:uuid', value: 'true' }] : []);
+    },
+  );
 });
 
 describe('a library a newer Pulse migrated (AD34)', () => {

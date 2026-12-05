@@ -192,6 +192,7 @@ function seedFixture(conn: SQLiteDatabase) {
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
+        captionsOff: true,
         voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
         createdAt: 1790000000123.5, // unixepoch('subsec') * 1000 stores fractions
@@ -718,6 +719,10 @@ describe('schema-driven project document', () => {
     expect(await pulseFileKind(uri)).toBe('project');
     const [newDraft] = await importProjectFile(dst, uri, fresh);
     expect(newDraft).toBe('new-D');
+    // An older PulseKit reads captions off from the legacy setting, so the copy gets one too.
+    expect(
+      dst.getFirstSync('SELECT value FROM settings WHERE key = ?', 'captions.off:new-D'),
+    ).toEqual({ value: 'true' });
 
     const swap = (v: unknown) =>
       JSON.parse(

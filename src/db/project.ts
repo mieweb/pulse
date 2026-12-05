@@ -20,6 +20,7 @@ import {
 import { exportRelPath } from '@/utils/media-paths';
 import { liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
 import * as schema from './schema';
+import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
 
@@ -199,10 +200,18 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
 }
 
 // Launch permissions and pending screen-recording receipts belong to the originating phone.
+// `captionsOff` is written only when set: a draft with its captions on stays a row that a Pulse
+// from before migration 0030 imports, and one turned off is refused there as newer (`checkProject`)
+// rather than imported with its captions back on. A row without it imports with them on.
 function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
   if (table === schema.drafts)
-    return rows.map((r) => ({ ...r, nativeReturnUrl: null, uploadRef: null }));
+    return rows.map(({ captionsOff, ...r }) => ({
+      ...r,
+      ...(captionsOff ? { captionsOff } : {}),
+      nativeReturnUrl: null,
+      uploadRef: null,
+    }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -703,6 +712,13 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
 export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
   drizzle(conn).transaction((tx) => {
     insertAll(tx, plan.rows);
+    for (const row of plan.rows.drafts ?? []) {
+      if (!row.captionsOff) continue;
+      tx.insert(schema.settings)
+        .values(legacyCaptionsOffRow(row.id as string))
+        .onConflictDoNothing()
+        .run();
+    }
     if (plan.legacyPicture) for (const id of plan.draftIds) bindLegacyPicture(tx, id);
     // Copying changes IDs and paths, so the source checkpoint cannot describe the new rows.
     // Stamp it in the same transaction as the rows, after all children have been inserted.

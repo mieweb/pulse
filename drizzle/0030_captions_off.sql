@@ -1,0 +1,2 @@
+ALTER TABLE `drafts` ADD `captions_off` integer DEFAULT false NOT NULL;--> statement-breakpoint
+UPDATE `drafts` SET `captions_off` = 1 WHERE EXISTS (SELECT 1 FROM `settings` WHERE `settings`.`key` = 'captions.off:' || `drafts`.`id` AND `settings`.`value` = 'true');

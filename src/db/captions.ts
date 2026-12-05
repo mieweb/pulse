@@ -2,6 +2,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 
 import type { TranscriptWord } from '@/core/types/transcription';
 import { db } from './client';
+import { LEGACY_CAPTIONS_OFF_KEY_PREFIX } from './legacy-captions-off';
 import { drafts, segments, settings } from './schema';
 
 const now = sql`(unixepoch('subsec') * 1000)`;
@@ -61,33 +62,30 @@ export async function setCaptionY(draftId: string, y: number | null): Promise<vo
   await db.update(drafts).set({ captionY: y, lastModified: now }).where(eq(drafts.id, draftId));
 }
 
-/** Captions turned off for one draft (the embed's per-video switch, O6): `captions.off:<id>`. */
-export const CAPTIONS_OFF_KEY_PREFIX = 'captions.off:';
-
-/** Live-queryable: the draft's captions-off row (none while its captions are on). */
+/** Live-queryable: whether the draft's captions are turned off (`drafts.captions_off`). */
 export function captionsOffQuery(draftId: string) {
-  return db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(eq(settings.key, CAPTIONS_OFF_KEY_PREFIX + draftId));
+  return db.select({ captionsOff: drafts.captionsOff }).from(drafts).where(eq(drafts.id, draftId));
 }
 
 /** Whether the draft's captions are turned off (they're on unless turned off). */
 export async function isCaptionsOff(draftId: string): Promise<boolean> {
   const [row] = await captionsOffQuery(draftId);
-  return row?.value === 'true';
+  return row?.captionsOff === true;
 }
 
 /**
- * Turn the draft's captions off, or back on (which removes the row). The switch goes through
- * `setDraftCaptionsOff` (drafts.ts), which takes a queued Send out first.
+ * Turn the draft's captions off, or back on. The switch goes through `setDraftCaptionsOff`
+ * (drafts.ts), which takes a queued Send out first.
  */
 export async function setCaptionsOff(draftId: string, off: boolean): Promise<void> {
-  const key = CAPTIONS_OFF_KEY_PREFIX + draftId;
-  if (off) {
-    await db
-      .insert(settings)
-      .values({ key, value: 'true' })
-      .onConflictDoUpdate({ target: settings.key, set: { value: 'true' } });
-  } else await db.delete(settings).where(eq(settings.key, key));
+  const key = LEGACY_CAPTIONS_OFF_KEY_PREFIX + draftId;
+  db.transaction((tx) => {
+    tx.update(drafts).set({ captionsOff: off }).where(eq(drafts.id, draftId)).run();
+    if (off) {
+      tx.insert(settings)
+        .values({ key, value: 'true' })
+        .onConflictDoUpdate({ target: settings.key, set: { value: 'true' } })
+        .run();
+    } else tx.delete(settings).where(eq(settings.key, key)).run();
+  });
 }
