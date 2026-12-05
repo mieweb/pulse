@@ -245,8 +245,10 @@ callouts to its independent picture lineage.
 
 Earlier callouts without a lineage display on the initial picture. An already-reset legacy
 clip has no reliable timing conversion or record of which picture was visible at placement,
-so an unbound callout stays dormant on its restored original. An outstanding legacy cleanup
-keeps baked media that a visible or undoable callout still needs.
+so an unbound callout stays dormant on its restored original. The legacy cleanup retains every
+baked clip in a draft with a saved Undo checkpoint. Changing a sibling clip’s source would
+invalidate the whole stack, including callouts held in removed or split clip snapshots. In
+drafts without a checkpoint, cleanup still preserves clips with callouts or anchored narration.
 
 Placement and its automatically detected end share one Undo step. A manual timing, position,
 shape, text or removal edit records its own before/after value. The overlay and its history

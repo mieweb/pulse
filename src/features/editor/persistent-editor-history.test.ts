@@ -258,36 +258,89 @@ describe('persistent editor Undo on a migrated library', () => {
     expect(session.failed).not.toHaveBeenCalled();
   });
 
-  it('retains a baked source while an undone callout can still be redone after relaunch', async () => {
+  async function addBaked(draft: string, suffix: string, callouts?: string) {
+    const id = `${draft}-${suffix}`;
+    const baked = file(draft, id + '.edited');
+    await addSegment(draft, {
+      id,
+      originalFilename: file(draft, id).relative,
+      durationMs: 1000,
+      editedFilename: baked.relative,
+      editedDurationMs: 850,
+      editState: speedEdit,
+      callouts,
+    });
+    return { id, ...baked };
+  }
+
+  it.each(['undo', 'redo'] as const)(
+    'keeps the whole draft checkpoint so a callout can %s after baked cleanup and relaunch',
+    async (direction) => {
+      const draft = await createDraft();
+      const owner = await addBaked(draft, 'owner');
+      const sibling = await addBaked(draft, 'sibling');
+      const otherDraft = await createDraft();
+      const eligible = await addBaked(otherDraft, 'eligible');
+      // A library with legacy baked edits can predate persistent Undo.
+      conn.runSync('UPDATE drafts SET undo_history = NULL WHERE id = ?', otherDraft);
+      const arrow = {
+        id: 'star',
+        sourceLineage: owner.id,
+        type: 'circle' as const,
+        x: 0.1,
+        y: 0.6,
+        startMs: 0,
+        endMs: 500,
+      };
+      const first = open(draft);
+      await editCallout(draft, owner.id, null, arrow, 'place');
+      if (direction === 'redo') first.store.undo(present(draft), (diff) => apply(draft, diff));
+      await first.close();
+      const checkpoint = saved(draft)!.checkpoint;
+      await dropBakedEdits.run();
+      expect(historyCheckpoint(expoDb, draft)).toBe(checkpoint);
+      expect((await segmentsForDraft(draft)).map((row) => row.editedFilename)).toEqual([
+        owner.relative,
+        sibling.relative,
+      ]);
+      expect(existsSync(owner.absolute)).toBe(true);
+      expect(existsSync(sibling.absolute)).toBe(true);
+      expect((await segmentsForDraft(otherDraft))[0].editedFilename).toBeNull();
+      expect(existsSync(eligible.absolute)).toBe(false);
+      const second = open(draft);
+      second.store[direction](present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect(await loadCallouts(draft)).toEqual(
+        direction === 'redo' ? [{ ...arrow, clipId: owner.id }] : [],
+      );
+      expect(second.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it('restores a callout held only in the Redo snapshot of a removed clip after baked cleanup', async () => {
     const draft = await createDraft();
-    const clip = await add(draft, 'baked');
-    const baked = file(draft, clip.id + '.edited');
-    conn.runSync(
-      'UPDATE segments SET edited_filename=?, edited_duration_ms=850, edit_state=? WHERE id=?',
-      baked.relative,
-      speedEdit,
-      clip.id,
-    );
-    const arrow = {
-      id: 'star',
-      sourceLineage: clip.id,
-      type: 'circle' as const,
-      x: 0.1,
-      y: 0.6,
-      startMs: 0,
-      endMs: 500,
-    };
+    await addBaked(draft, 'sibling');
+    const arrow = { id: 'star', type: 'arrow', x: 0.3, y: 0.6, startMs: 0, endMs: 500 };
+    const owner = await addBaked(draft, 'owner', JSON.stringify([arrow]));
     const first = open(draft);
-    await editCallout(draft, clip.id, null, arrow, 'place');
     first.store.undo(present(draft), (diff) => apply(draft, diff));
     await first.close();
+    const history = saved(draft)!;
+    expect(history.past.every((step) => step.kind === 'added')).toBe(true);
+    expect(history.future).toEqual([
+      expect.objectContaining({
+        kind: 'added',
+        taken: expect.objectContaining({
+          rows: [expect.objectContaining({ id: owner.id, callouts: JSON.stringify([arrow]) })],
+        }),
+      }),
+    ]);
     await dropBakedEdits.run();
-    expect((await segmentsForDraft(draft))[0].editedFilename).toBe(baked.relative);
-    expect(existsSync(baked.absolute)).toBe(true);
     const second = open(draft);
     second.store.redo(present(draft), (diff) => apply(draft, diff));
     await waitForUndoHistory();
-    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: owner.id }]);
+    expect(second.failed).not.toHaveBeenCalled();
   });
 
   it('clips a crossing overlay on a beat split and reunites its original ID and duration on Undo', async () => {

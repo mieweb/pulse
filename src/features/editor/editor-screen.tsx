@@ -36,16 +36,12 @@ import {
   type Aim,
   type CalloutAppearance,
 } from './callout-controls';
-import {
-  calloutAnchor,
-  calloutSourceWindow,
-  layoutCallouts,
-  type CalloutAnchor,
-} from './callout-timing';
+import { CalloutPlacement } from './callout-placement';
+import { calloutAnchor, layoutCallouts, type CalloutAnchor } from './callout-timing';
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
-import { loadFrameRate, useFrameRates } from '@/features/editor/use-frame-rates';
+import { useFrameRates } from '@/features/editor/use-frame-rates';
 import { flushDraftWrites, trackDraftWrite } from '@/features/editor/draft-writes';
 import {
   CaptionTextBar,
@@ -260,18 +256,17 @@ export function EditorScreen({
   const [aim, setAim] = useState<Aim | null>(null);
   const placing = mode === 'callout' && placement !== null;
   const focused = useScreenFocused();
-  const placementTarget = useRef<CalloutAnchor | null>(null);
+  const [confirmation] = useState(() => new CalloutPlacement(setAim));
+  const activePlacement =
+    placing &&
+    focused &&
+    clips.some((c) => c.id === placement.clip.id && c.sourceKey === placement.clip.sourceKey)
+      ? placement
+      : null;
   useLayoutEffect(() => {
-    placementTarget.current =
-      placing &&
-      focused &&
-      clips.some((c) => c.id === placement.clip.id && c.sourceKey === placement.clip.sourceKey)
-        ? placement
-        : null;
-    return () => {
-      placementTarget.current = null;
-    };
-  }, [placement, placing, focused, clips]);
+    confirmation.setAnchor(activePlacement);
+    return () => confirmation.setAnchor(null);
+  }, [activePlacement, confirmation]);
   const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
   const voiceoverMode = mode === 'voiceover';
@@ -1391,35 +1386,30 @@ export function EditorScreen({
     setMode('callout');
     setView('timeline');
   };
-  const placeCallout = async ({ x, y }: Aim) => {
+  const finishPlacement = (id: string) => {
+    confirmation.setAnchor(null);
+    setPlacement(null);
+    setAim(null);
+    setSelectedArrow(id);
+  };
+  const placeCallout = ({ x, y }: Aim) => {
     if (!placing || !placement || !showPreview) return;
-    if (placementTarget.current !== placement) {
+    if (!confirmation.isActive(placement)) {
       setMode('main');
       showToast({ kind: 'info', title: 'The beat changed. Add the callout again.' });
       return;
     }
     const point = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
-    let id = selectedArrow;
-    if (id) {
-      callouts.update(id, point);
-    } else {
-      let frame = frameMs[clips.findIndex((c) => c.id === placement.clip.id)];
-      if (!(frame > 0)) {
-        // Show the chosen point while a fast tap awaits the source probe. Cancel, changing
-        // clips or leaving this placement invalidates the pending result.
-        setAim(point);
-        frame = 1000 / (await loadFrameRate(placement.clip.uri));
-        if (placementTarget.current !== placement) return;
-      }
-      const window = calloutSourceWindow(placement, frame);
-      if (!window) return;
-      id = callouts.place(window, point.x, point.y, aspect);
-      if (!id) return;
+    if (selectedArrow) {
+      callouts.update(selectedArrow, point);
+      finishPlacement(selectedArrow);
+      return;
     }
-    placementTarget.current = null;
-    setPlacement(null);
-    setAim(null);
-    setSelectedArrow(id);
+    const frame = frameMs[clips.findIndex((c) => c.id === placement.clip.id)];
+    void confirmation.confirm(point, frame, (window, target) => {
+      const id = callouts.place(window, target.x, target.y, aspect);
+      if (id) finishPlacement(id);
+    });
   };
   const visibleArrows = useMemo(() => {
     if (appearance)
@@ -1864,9 +1854,10 @@ export function EditorScreen({
           {placing ? (
             <PlacementControls
               aim={aim}
-              setAim={setAim}
+              setAim={(point) => confirmation.changeAim(point)}
               onPlace={placeCallout}
               onCancel={() => {
+                confirmation.setAnchor(null);
                 setPlacement(null);
                 setMode('main');
               }}

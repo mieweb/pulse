@@ -1,9 +1,8 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 
 import { dropHistoryFiles } from './drafts';
 import { editTimelineMs, originalVoiceoverLineage } from '@/utils/segment-window';
 import { anchoredPictureLineages } from '@/core/media/voiceover-placement';
-import { parsePersistedHistory } from './persisted-history';
 import { db } from './client';
 import type { DataMigration } from './data-migrations';
 import { drafts, segments, voiceoverTakes } from './schema';
@@ -62,7 +61,15 @@ export const dropBakedEdits: DataMigration = {
       })
       .from(segments)
       .innerJoin(drafts, eq(drafts.id, segments.draftId))
-      .where(and(isNotNull(segments.editedFilename), isNotNull(segments.editState)));
+      // Undo checkpoints cover every clip's source. Dropping even a sibling's baked file
+      // would invalidate the entire stack on reopen, including overlays inside clip snapshots.
+      .where(
+        and(
+          isNull(drafts.undoHistory),
+          isNotNull(segments.editedFilename),
+          isNotNull(segments.editState),
+        ),
+      );
     if (!rows.length) return;
     // This cleanup can retry after upgrade or restore. A source-clock anchor made against
     // the baked movie still needs that movie; silently swapping in a different clock would
@@ -89,30 +96,9 @@ export const dropBakedEdits: DataMigration = {
       for (const lineage of anchoredPictureLineages(take.anchor)) clocks.add(lineage);
       anchored.set(take.draftId, clocks);
     }
-    // A visible or undoable callout needs the same source clock as an anchored take.
-    const calloutOwners = new Map<string, Set<string> | null>();
-    const eligible = rows.filter((row) => {
-      if (row.callouts || anchored.get(row.draftId)?.has(row.voiceoverLineage ?? row.id))
-        return false;
-      if (!calloutOwners.has(row.draftId)) {
-        const stored = db
-          .select({ value: drafts.undoHistory })
-          .from(drafts)
-          .where(eq(drafts.id, row.draftId))
-          .get();
-        try {
-          const history = parsePersistedHistory(stored?.value, row.draftId);
-          const steps = history ? [...history.past, ...history.future] : [];
-          calloutOwners.set(
-            row.draftId,
-            new Set(steps.flatMap((s) => (s.kind === 'callout' ? [s.clipId] : []))),
-          );
-        } catch {
-          calloutOwners.set(row.draftId, null); // Preserve the recovery input.
-        }
-      }
-      return calloutOwners.get(row.draftId)?.has(row.id) === false;
-    });
+    const eligible = rows.filter(
+      (row) => !row.callouts && !anchored.get(row.draftId)?.has(row.voiceoverLineage ?? row.id),
+    );
     const { drops, deferred } = planBakedEditDrops(eligible as BakedRow[]);
     const clocks = new Map(eligible.map((row) => [row.id, originalVoiceoverLineage(row)]));
     for (const drop of drops) {
