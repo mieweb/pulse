@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -155,9 +154,7 @@ export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSum
 
   return (
     <ThemedView type="groupedBackground" style={styles.fill}>
-      <KeyboardAvoidingView
-        style={styles.fill}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.fill} behavior="padding">
         <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
           <ThemedText type="headline">New project</ThemedText>
           <Pressable

@@ -6,7 +6,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -162,7 +161,7 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
     <KeyboardAvoidingView
       key={fontScale}
       style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      behavior="padding">
       <ScrollView
         ref={details}
         style={styles.root}
