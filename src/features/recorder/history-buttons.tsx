@@ -23,8 +23,12 @@ export function HistoryButtons({
     // Reserve the two targets so Undo stays under the thumb when Redo appears.
     <View style={styles.slot} pointerEvents="box-none">
       {/* Disabled as a whole (while a take records or saves), the pill dims like the + opposite;
-          a single unavailable action dims only its glyph. */}
-      <View style={[styles.pill, disabled && styles.disabled]}>
+          a single unavailable action dims only its glyph. Not collapsable: otherwise Android's
+          renderer keeps Undo inside the pill only while the pill is dimmed (opacity below 1) and
+          draws it from the pill's parent otherwise, so each change moved Undo. A take's save and
+          a fast Undo, Redo or Close change it within a frame or two, and the move crashed
+          (`addViewAt ... already has a parent`). */}
+      <View collapsable={false} style={[styles.pill, disabled && styles.disabled]}>
         <Pressable
           onPress={onUndo}
           disabled={disabled || !canUndo}
