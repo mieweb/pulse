@@ -20,7 +20,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PrimaryButton } from '@/components/primary-button';
 import { Icon } from '@/components/icon';
 import { SectionHeader } from '@/components/section-header';
-import { SheetBody } from '@/components/sheet-body';
 import { ThemedText } from '@/components/themed-text';
 import { CardShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import {
@@ -83,6 +82,7 @@ const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
  */
 export default function AboutScreen() {
   const insets = useSafeAreaInsets();
+  const [closeBarHeight, setCloseBarHeight] = useState(0);
   const theme = useTheme();
   const { showToast } = useToast();
   // Still checked here: Copy details and the log export carry each server's result.
@@ -193,10 +193,12 @@ export default function AboutScreen() {
 
   return (
     <View collapsable={false} style={styles.fill}>
-      {/* Release notes vary in length, so About always opens full height and scrolls. */}
-      <SheetBody
-        scrolls
-        style={[
+      {/* The native iOS form sheet sizes its scroll view to the whole sheet. Reserve the
+          measured Close bar (including its safe area) so the last action scrolls clear. */}
+      <ScrollView
+        contentInset={{ bottom: closeBarHeight }}
+        scrollIndicatorInsets={{ bottom: closeBarHeight }}
+        contentContainerStyle={[
           styles.content,
           { paddingBottom: Platform.OS === 'ios' ? Spacing.three : insets.bottom + Spacing.four },
         ]}>
@@ -398,24 +400,28 @@ export default function AboutScreen() {
             <ThemedText themeColor="accent">Report an issue</ThemedText>
           </Pressable>
         </Section>
-      </SheetBody>
+        {Platform.OS === 'ios' && (
+          <PrimaryButton
+            icon="bolt.fill"
+            label="iOS quick capture setup"
+            truncate="never"
+            onPress={() => router.push('/ios-setup')}
+            testID="about.iosSetup"
+          />
+        )}
+      </ScrollView>
 
       {Platform.OS === 'ios' && (
         <View
+          onLayout={(event) => setCloseBarHeight(event.nativeEvent.layout.height)}
           style={[
-            styles.setupFooter,
+            styles.closeBar,
             {
               backgroundColor: theme.groupedBackground,
               borderColor: theme.border,
               paddingBottom: Math.max(insets.bottom, Spacing.two),
             },
           ]}>
-          <PrimaryButton
-            icon="bolt.fill"
-            label="iOS quick capture setup"
-            onPress={() => router.push('/ios-setup')}
-            testID="about.iosSetup"
-          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close About"
@@ -585,10 +591,12 @@ function TrustedServerRow({ server }: { server: string }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  setupFooter: {
+  closeBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: Spacing.two,
-    paddingHorizontal: Spacing.three,
   },
   footerClose: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   close: { position: 'absolute', top: Spacing.five, right: Spacing.four },

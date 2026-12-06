@@ -9,7 +9,9 @@ requires applicability, flow evidence and reviewed exceptions.
 
 ## iOS quick capture setup
 
-Open **About → iOS quick capture setup** from the library. The library also offers a **Set up quick capture** tip near the bottom and highlights About. **Later** postpones the tip for 30 days. Opening the guide retires the tip. About keeps a permanent link.
+From the library, open **About** and scroll past **Backups & logs** to **iOS quick capture setup**. **Close** stays at the bottom while you scroll. The library also offers a **Set up quick capture** tip near the bottom and highlights About. **Later** postpones the tip for 30 days. Opening the guide retires the tip. You can reopen the guide from About at any time.
+
+On the iPhone 16e simulator (iOS 26.0), the previous footer covered **Share logs** and **Report an issue** even at the end of the scroll. Both rows and the setup button now scroll fully above **Close** at default, Accessibility Medium and maximum text sizes. The setup button opened the guide, the guide’s Close returned to About, and Close About returned to the library at all three sizes. Physical thumb reach and spoken VoiceOver remain unverified. [Before](../screenshots/validation/about/before.png) · [After](../screenshots/validation/about/after.png) · [Maximum text size](../screenshots/validation/about/after-accessibility.png)
 
 The guide links to the Action button, the widget beneath the Lock Screen clock, either bottom Lock Screen control, Control Center, and screen recording. It checks the iOS version, device model and the extensions in the installed Pulse app. On iPhone Duo the guide leads with the widget beneath the clock and also offers Control Center. The steps show both the [Settings search result](images/ios-camera/action-settings.jpg) and the [selected Pulse Camera control](images/ios-camera/action-pulse-camera.jpg).
 
