@@ -1,3 +1,4 @@
+import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
@@ -17,7 +18,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PrimaryButton } from '@/components/primary-button';
 import { Icon } from '@/components/icon';
 import { SectionHeader } from '@/components/section-header';
 import { ThemedText } from '@/components/themed-text';
@@ -33,13 +33,17 @@ import { ReleaseNoteList } from '@/features/about/release-note-list';
 import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
+import { iosSetupReminderQuery } from '@/db/settings';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
 import {
   canSaveToDevice,
   saveToDevice,
   savedToast,
 } from '@/features/draft-transfer/save-to-device';
+import { availableSetupGuides } from '@/features/ios-setup/guides';
+import { shouldShowIOSSetupTip } from '@/features/ios-setup/reminder';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
+import { TipAnchor } from '@/features/tips/tip-anchor';
 import { useToast } from '@/features/toast/toast-provider';
 import {
   clearTrustedServers,
@@ -47,6 +51,7 @@ import {
   useTrustedServers,
 } from '@/features/upload/pairing/trusted-servers';
 import { APP_PROTOCOL, protocolRangeLabel } from '@/features/upload/core/client-identity';
+import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
 import { closeToHome } from '@/shell/standalone/navigation';
 import { formatCount } from '@/utils/format';
@@ -83,6 +88,10 @@ const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
 export default function AboutScreen() {
   const insets = useSafeAreaInsets();
   const [closeBarHeight, setCloseBarHeight] = useState(0);
+  const hasCaptureGuide = useMemo(
+    () => Platform.OS === 'ios' && availableSetupGuides().length > 0,
+    [],
+  );
   const theme = useTheme();
   const { showToast } = useToast();
   // Still checked here: Copy details and the log export carry each server's result.
@@ -214,7 +223,10 @@ export default function AboutScreen() {
             cachePolicy="memory-disk"
           />
           <View style={styles.heroText}>
-            <ThemedText type="title2">Pulse</ThemedText>
+            <View style={styles.appTitle}>
+              <ThemedText type="title2">Pulse</ThemedText>
+              {hasCaptureGuide && <QuickCaptureTip />}
+            </View>
             <ThemedText themeColor="textSecondary">Version {versionLabel(build)}</ThemedText>
           </View>
         </View>
@@ -278,7 +290,24 @@ export default function AboutScreen() {
           />
         </Section>
 
-        <Section title="Compatibility" surface={surface}>
+        <Section
+          title="Compatibility"
+          surface={surface}
+          action={
+            hasCaptureGuide && (
+              <Pressable
+                testID="about.iosSetup"
+                accessibilityRole="link"
+                accessibilityLabel="Quick capture guide"
+                onPress={() => router.push('/ios-setup')}
+                hitSlop={COPY_SLOP}
+                style={({ pressed }) => pressed && styles.pressedIcon}>
+                <ThemedText type="footnote" themeColor="textSecondary" style={styles.guideLink}>
+                  Capture guide
+                </ThemedText>
+              </Pressable>
+            )
+          }>
           {/* Each paired server's own result is on its row in the destinations sheet (home). */}
           <Row label="Upload protocol" value={`v${protocolRangeLabel(APP_PROTOCOL)}`} />
           <Pressable
@@ -400,15 +429,6 @@ export default function AboutScreen() {
             <ThemedText themeColor="accent">Report an issue</ThemedText>
           </Pressable>
         </Section>
-        {Platform.OS === 'ios' && (
-          <PrimaryButton
-            icon="bolt.fill"
-            label="iOS quick capture setup"
-            truncate="never"
-            onPress={() => router.push('/ios-setup')}
-            testID="about.iosSetup"
-          />
-        )}
       </ScrollView>
 
       {Platform.OS === 'ios' && (
@@ -443,6 +463,43 @@ export default function AboutScreen() {
         style={({ pressed }) => [styles.close, pressed && styles.pressedIcon]}>
         <Icon name="xmark.circle.fill" size={CLOSE_ICON_SIZE} tintColor={theme.textSecondary} />
       </Pressable>
+    </View>
+  );
+}
+
+function QuickCaptureTip() {
+  const theme = useTheme();
+  const { data, updatedAt } = useLiveQuery(iosSetupReminderQuery);
+  const now = useNow(60 * 60 * 1000);
+  const [shown, setShown] = useState(false);
+  if (!updatedAt || !shouldShowIOSSetupTip(data[0]?.value, now)) return null;
+
+  return (
+    <View>
+      <Pressable
+        testID="about.quickCaptureTip"
+        accessibilityRole="button"
+        accessibilityLabel="Quick capture tip"
+        accessibilityState={{ expanded: shown }}
+        onPress={() => setShown(true)}
+        style={({ pressed }) => [styles.tipButton, pressed && styles.pressedIcon]}>
+        <Icon name="info.circle" size={14} tintColor={theme.textSecondary} scalesWithText />
+        <ThemedText type="footnote" themeColor="textSecondary">
+          Quick capture
+        </ThemedText>
+      </Pressable>
+      <TipAnchor
+        id="quickCapture"
+        shown={shown}
+        onDismiss={() => setShown(false)}
+        action={{
+          label: 'Open guide',
+          onPress: () => {
+            setShown(false);
+            router.push('/ios-setup');
+          },
+        }}
+      />
     </View>
   );
 }
@@ -610,6 +667,14 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.five,
   },
   heroText: { flex: 1, gap: Spacing.half },
+  appTitle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    columnGap: Spacing.two,
+  },
+  tipButton: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, minHeight: 44 },
+  guideLink: { textDecorationLine: 'underline' },
   appIcon: {
     width: 64,
     height: 64,

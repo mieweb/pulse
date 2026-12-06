@@ -15,12 +15,15 @@ export type Tip = {
 };
 
 /**
- * Every tip in the app. Each shows once, at the moment it's useful. Once shown, it's gone for good
- * when it's closed or its moment passes; before it shows, its moment passing only puts it off, and
- * only the action it teaches retires it (`useTip`). They replace the old three-page tour: the
- * welcome screen says what Pulse is, the tips teach the controls where they are.
+ * Recorder and editor tips show once through `useTip`. The About tip opens on demand.
  */
 export const TIPS = {
+  quickCapture: {
+    title: 'Quick capture',
+    message: 'Start a recording from a shortcut outside Pulse.',
+    symbol: 'bolt.fill',
+    kind: 'popover',
+  },
   record: {
     title: 'Record a clip',
     message: 'Tap to start and stop, or hold and let go. Every take adds a clip.',
