@@ -225,6 +225,12 @@ VoiceOver, RTL layout and Android interaction remain unverified.
 [Compact toolbar](../screenshots/validation/transcript-editing/compact-initial.png) ·
 [Word editor with keyboard](../screenshots/validation/transcript-editing/compact-input.png)
 
+On the iPhone 16e simulator, hiding the last four of six words left **Tools** on the
+second word. One press of **Previous** reached the first word and disabled **Previous**.
+For narration, a simulated storage failure kept the original words and the confirmation
+open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
+[Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and
