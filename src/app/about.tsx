@@ -1,9 +1,8 @@
-import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import {
@@ -29,11 +28,11 @@ import {
   type BuildConfig,
 } from '@/features/about/build-info';
 import { formatDetails, type DeviceInfo } from '@/features/about/details';
+import { AboutTips } from '@/features/about/about-tips';
 import { ReleaseNoteList } from '@/features/about/release-note-list';
 import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
-import { iosSetupReminderQuery } from '@/db/settings';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
 import {
   canSaveToDevice,
@@ -41,9 +40,7 @@ import {
   savedToast,
 } from '@/features/draft-transfer/save-to-device';
 import { availableSetupGuides } from '@/features/ios-setup/guides';
-import { shouldShowIOSSetupTip } from '@/features/ios-setup/reminder';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
-import { TipAnchor } from '@/features/tips/tip-anchor';
 import { useToast } from '@/features/toast/toast-provider';
 import {
   clearTrustedServers,
@@ -51,7 +48,6 @@ import {
   useTrustedServers,
 } from '@/features/upload/pairing/trusted-servers';
 import { APP_PROTOCOL, protocolRangeLabel } from '@/features/upload/core/client-identity';
-import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
 import { closeToHome } from '@/shell/standalone/navigation';
 import { formatCount } from '@/utils/format';
@@ -86,12 +82,14 @@ const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
  * and the debug log. Copy details and Share logs put all of it into one bug report.
  */
 export default function AboutScreen() {
+  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const [closeBarHeight, setCloseBarHeight] = useState(0);
   const hasCaptureGuide = useMemo(
     () => Platform.OS === 'ios' && availableSetupGuides().length > 0,
     [],
   );
+  const openCaptureGuide = () => router.push('/ios-setup');
   const theme = useTheme();
   const { showToast } = useToast();
   // Still checked here: Copy details and the log export carry each server's result.
@@ -223,13 +221,12 @@ export default function AboutScreen() {
             cachePolicy="memory-disk"
           />
           <View style={styles.heroText}>
-            <View style={styles.appTitle}>
-              <ThemedText type="title2">Pulse</ThemedText>
-              {hasCaptureGuide && <QuickCaptureTip />}
-            </View>
+            <ThemedText type="title2">Pulse</ThemedText>
             <ThemedText themeColor="textSecondary">Version {versionLabel(build)}</ThemedText>
           </View>
         </View>
+
+        {hasCaptureGuide && <AboutTips focused={focused} openCaptureGuide={openCaptureGuide} />}
 
         <Section
           title="Release notes"
@@ -299,7 +296,7 @@ export default function AboutScreen() {
                 testID="about.iosSetup"
                 accessibilityRole="link"
                 accessibilityLabel="Quick capture guide"
-                onPress={() => router.push('/ios-setup')}
+                onPress={openCaptureGuide}
                 hitSlop={COPY_SLOP}
                 style={({ pressed }) => pressed && styles.pressedIcon}>
                 <ThemedText type="footnote" themeColor="textSecondary" style={styles.guideLink}>
@@ -467,43 +464,6 @@ export default function AboutScreen() {
   );
 }
 
-function QuickCaptureTip() {
-  const theme = useTheme();
-  const { data, updatedAt } = useLiveQuery(iosSetupReminderQuery);
-  const now = useNow(60 * 60 * 1000);
-  const [shown, setShown] = useState(false);
-  if (!updatedAt || !shouldShowIOSSetupTip(data[0]?.value, now)) return null;
-
-  return (
-    <View>
-      <Pressable
-        testID="about.quickCaptureTip"
-        accessibilityRole="button"
-        accessibilityLabel="Quick capture tip"
-        accessibilityState={{ expanded: shown }}
-        onPress={() => setShown(true)}
-        style={({ pressed }) => [styles.tipButton, pressed && styles.pressedIcon]}>
-        <Icon name="info.circle" size={14} tintColor={theme.textSecondary} scalesWithText />
-        <ThemedText type="footnote" themeColor="textSecondary">
-          Quick capture
-        </ThemedText>
-      </Pressable>
-      <TipAnchor
-        id="quickCapture"
-        shown={shown}
-        onDismiss={() => setShown(false)}
-        action={{
-          label: 'Open guide',
-          onPress: () => {
-            setShown(false);
-            router.push('/ios-setup');
-          },
-        }}
-      />
-    </View>
-  );
-}
-
 function Section({
   title,
   surface,
@@ -667,13 +627,6 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.five,
   },
   heroText: { flex: 1, gap: Spacing.half },
-  appTitle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    columnGap: Spacing.two,
-  },
-  tipButton: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, minHeight: 44 },
   guideLink: { textDecorationLine: 'underline' },
   appIcon: {
     width: 64,

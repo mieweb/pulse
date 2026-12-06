@@ -1,21 +1,25 @@
 import { expect, it } from '@jest/globals';
 
-import { shouldShowIOSSetupTip } from './reminder';
+import { quickCaptureTipProgress } from './reminder';
 
 const now = Date.UTC(2026, 11, 6);
+const pending = { completed: false, expandByDefault: true };
+const quiet = { completed: false, expandByDefault: false };
+const done = { completed: true, expandByDefault: false };
 
-it('offers setup when no decision is saved', () => {
-  expect(shouldShowIOSSetupTip(undefined, now)).toBe(true);
-  expect(shouldShowIOSSetupTip(null, now)).toBe(true);
+it('shows an unfinished tip when no setup has been confirmed', () => {
+  expect(quickCaptureTipProgress(undefined, false, now)).toEqual(pending);
+  expect(quickCaptureTipProgress(undefined, null, now)).toEqual(pending);
 });
 
-it.each(['complete', 'viewed'])('keeps the tip retired for a saved %s', (saved) => {
-  expect(shouldShowIOSSetupTip(saved, now)).toBe(false);
+it('checks off a finished guide or a configured shortcut', () => {
+  expect(quickCaptureTipProgress('complete', null, now)).toEqual(done);
+  expect(quickCaptureTipProgress(undefined, true, now)).toEqual(done);
+  expect(quickCaptureTipProgress('viewed', true, now)).toEqual(done);
 });
 
-it('honors a legacy snooze until its original deadline', () => {
-  const saved = String(now);
-  expect(shouldShowIOSSetupTip(saved, now - 1)).toBe(false);
-  expect(shouldShowIOSSetupTip(saved, now)).toBe(true);
-  expect(shouldShowIOSSetupTip(saved, now + 1)).toBe(true);
+it('keeps an old visit or active snooze collapsed without checking off the tip', () => {
+  expect(quickCaptureTipProgress('viewed', false, now)).toEqual(quiet);
+  expect(quickCaptureTipProgress(String(now), false, now - 1)).toEqual(quiet);
+  expect(quickCaptureTipProgress(String(now), false, now)).toEqual(pending);
 });

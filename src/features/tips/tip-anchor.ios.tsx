@@ -43,7 +43,7 @@ const CLOSE = 44;
  * Drop it inside the control's wrapper; it fills that wrapper and lets every touch through to the
  * control, so it's only an anchor for the popover's arrow. A tap anywhere else closes the popover.
  */
-export function TipAnchor({ id, shown, onDismiss, action, arrowEdge }: TipAnchorProps) {
+export function TipAnchor({ id, shown, onDismiss, arrowEdge }: TipAnchorProps) {
   const theme = useTheme();
   const mode = useThemeMode();
   // SwiftUI's text styles follow every system text size; the app's text stops at `MaxTextScale`,
@@ -88,18 +88,6 @@ export function TipAnchor({ id, shown, onDismiss, action, arrowEdge }: TipAnchor
                   ]}>
                   {tip.message}
                 </Text>
-                {action && (
-                  <Button onPress={action.onPress} modifiers={[buttonStyle('plain')]}>
-                    <Text
-                      modifiers={[
-                        font({ size: 15 * scale, weight: 'semibold' }),
-                        foregroundStyle(theme.accent),
-                        frame({ minHeight: 44 }),
-                      ]}>
-                      {action.label}
-                    </Text>
-                  </Button>
-                )}
               </VStack>
               <Spacer minLength={0} />
               {/* A button, so it highlights on touch-down, with a 44 pt target: the negative
