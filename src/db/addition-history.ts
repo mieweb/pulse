@@ -4,12 +4,7 @@ import { File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { undoAdditionBatch, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
-import type {
-  CalloutStep,
-  AddedStep,
-  LegacyCutAnchors,
-  NarrationCaptionStep,
-} from '@/core/types/editor-history';
+import type { AddedStep, LegacyCutAnchors, Step } from '@/core/types/editor-history';
 import { absolutize } from '@/utils/file-store';
 import type { db } from './client';
 import type { SplitReceipt } from './drafts';
@@ -106,7 +101,7 @@ export function checkpointHistoryStacks(
   draftId: string,
   before: PersistedHistory | null,
   stacks: UndoStacks,
-  required?: NarrationCaptionStep | CalloutStep,
+  required?: Step,
   otherWritesPending = false,
 ): AdditionHistory {
   const next = trimAdditionHistory(conn, draftId, stacks);

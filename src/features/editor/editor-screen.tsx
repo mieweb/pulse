@@ -42,7 +42,11 @@ import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
 import { useFrameRates } from '@/features/editor/use-frame-rates';
-import { flushDraftWrites, trackDraftWrite } from '@/features/editor/draft-writes';
+import {
+  flushDraftWrites,
+  trackAtomicDraftWrite,
+  trackDraftWrite,
+} from '@/features/editor/draft-writes';
 import {
   CaptionTextBar,
   ClipToolbar,
@@ -81,8 +85,10 @@ import {
   allSegments,
   cutSegmentRange,
   cutTranscriptRanges,
+  editBeatTranscripts,
   setDraftCaptionY,
   splitSegment,
+  type BeatTranscriptEdit,
   type TranscriptCutRequest,
 } from '@/db/drafts';
 import { libraryNewerSchema } from '@/db/host-context';
@@ -1116,6 +1122,8 @@ export function EditorScreen({
       if (!segment) return [];
       const own = clipWords(segment, captions.clipRows);
       const row = captions.clipRows.get(clip.id);
+      const recording =
+        row && !row.failed && row.file === clipRender(segment).file ? row : undefined;
       return [
         {
           segment: { ...segment },
@@ -1123,11 +1131,17 @@ export function EditorScreen({
           uri: clip.uri,
           sourceMuted: voiceover.sourceMuted,
           label: `Beat ${clip.label ?? clips.indexOf(clip) + 1}`,
-          words: (own?.words ?? []).map((word) => ({ ...word })),
+          hasTranscript: !!own && !own.failed,
+          words: wordsOf(clip.id),
+          recordedWords: recording?.words,
           fps: fpsOf(clip.uri),
           transcript:
-            !own?.edited && row && !row.failed && captions.model
-              ? { model: captions.model.id, file: row.file, words: JSON.stringify(row.words) }
+            recording && captions.model
+              ? {
+                  model: captions.model.id,
+                  file: recording.file,
+                  words: JSON.stringify(recording.words),
+                }
               : undefined,
         },
       ];
@@ -1189,6 +1203,14 @@ export function EditorScreen({
       splitting.current = false;
       setSplitBusy(false);
     }
+  };
+  const saveTranscriptCaptions = async (edits: BeatTranscriptEdit[]) => {
+    if (splitting.current || history.busy || add.busy)
+      throw new Error('Wait for the current edit to finish.');
+    await trackAtomicDraftWrite(draftId, (otherWritesPending) =>
+      editBeatTranscripts(draftId, edits, otherWritesPending),
+    );
+    letGo();
   };
   /** Store a clip's caption words, in the file it plays (one undo step). */
   const saveCaptionWords = (clipId: string, words: CaptionWord[]) => {
@@ -1906,6 +1928,7 @@ export function EditorScreen({
                   position={ctl.lastMs}
                   totalMs={layout.totalMs}
                   captions={captions}
+                  onEditCaption={history.editNarrationCaption}
                   screenCapture={screenCapture}
                   onClose={() => setNarrationTranscript(false)}
                   onCorrect={(takeId, at) => {
@@ -2079,6 +2102,7 @@ export function EditorScreen({
             sources={transcriptSession.sources}
             initialClipId={transcriptSession.initialClipId}
             onApply={applyTranscriptCuts}
+            onEdit={saveTranscriptCaptions}
             onPreview={previewTranscriptCut}
             onStopPreview={stopTranscriptPreview}
             screenCapture={screenCapture}

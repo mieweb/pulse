@@ -10,14 +10,15 @@ native audio extractor, timeline composer and export engine. No dependency or sc
 
 ## Try it
 
-Open a project in **Edit → Transcript**. Choose **This beat** or **Whole Pulse**:
+Open a project in **Edit → Transcript → Cut video**. In a multi-beat project, **Tools**
+offers **This beat** and **Whole Pulse**.
 
-- **Words:** select individual words, or enable **Range** and choose the first and last word
+- Select individual words, or enable **Tools → Range** and choose the first and last word
   of a passage. A passage includes pauses and can cross beat boundaries. Changing selection
   mode clears the previous selection.
-- **Clean up → Analyze:** review transcribed fillers and measured quiet pauses. Change
-  **Pause length**, uncheck proposals to keep, and use **Listen** before applying.
-- **Apply cuts:** removes the selected source picture and sound together. One **Undo** restores
+- In **Clean up**, tap the pause duration to change the threshold, then **Analyze**. Uncheck
+  proposals to keep and use the play button to listen.
+- **Review cuts → Cut video** removes the selected source picture and sound together. One **Undo** restores
   the complete batch; **Redo** reapplies it. The history survives closing/restarting Pulse.
 
 Quiet-pause analysis works without a transcript or downloaded speech model. It measures audio
