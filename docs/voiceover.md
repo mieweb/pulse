@@ -13,7 +13,7 @@ right away, open the recorder’s **+** menu and choose **Capture still and narr
 are also available under **Tools**.
 
 To narrate later, tap a captured still’s thumbnail in the editor and choose **Narrate**.
-You can also choose **+ → Voiceover** on the still. Tap **Start**, speak, then tap **Stop**. Pulse holds that image while you speak. A seven-second
+You can also choose **+ → Voiceover** on the still. Tap **Start**. Begin speaking when it reads **Recording · Stop**, then tap it again to finish. Pulse holds that image while you speak. A seven-second
 take makes a seven-second beat. Return to **Narrate** and record a two-second replacement
 to shorten the beat to two seconds. The picture ends on a video frame so the last audio sample plays. Later beats and their picture-anchored narration move
 with the cut. You can add timed callouts to the still in the editor and see them in the export.

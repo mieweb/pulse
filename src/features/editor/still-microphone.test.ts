@@ -5,6 +5,9 @@ import { stillMicrophone } from './still-microphone';
 const mockPermission = jest.fn(async () => ({ granted: true }));
 const mockDrop = jest.fn();
 const mockPrepare = jest.fn(async () => {});
+const mockActive = jest.fn(async (_active: boolean) => {});
+const mockCreate = jest.fn();
+let mockClock = 0.025;
 const mockStop = jest.fn(async () => {});
 const mockUnsubscribe = jest.fn();
 let mockCallChanged: ((state: { isActive: boolean }) => void) | undefined;
@@ -12,6 +15,9 @@ let mockMic: MockRecorder;
 
 class MockRecorder {
   isRecording = false;
+  get currentTime() {
+    return mockClock;
+  }
   uri = 'file:///still.m4a';
   prepareToRecordAsync = mockPrepare;
   stop = mockStop;
@@ -25,6 +31,7 @@ class MockRecorder {
   };
   constructor() {
     mockMic = this;
+    mockCreate();
   }
 }
 jest.mock('expo-audio', () => ({
@@ -36,7 +43,7 @@ jest.mock('expo-audio', () => ({
   requestRecordingPermissionsAsync: () => mockPermission(),
   RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
   setAudioModeAsync: async () => {},
-  setIsAudioActiveAsync: async () => {},
+  setIsAudioActiveAsync: (active: boolean) => mockActive(active),
 }));
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -53,9 +60,10 @@ jest.mock('@/utils/file-store', () => ({ deleteQuietly: (uri: string) => mockDro
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockClock = 0.025;
 });
 
-it('releases the recorder without deleting a completed take during Stop or the next prepare', async () => {
+it('releases each recorder and keeps the audio route warm between takes until cancel', async () => {
   const interrupt = jest.fn();
   const mic = stillMicrophone(interrupt);
   await mic.prepare();
@@ -67,12 +75,13 @@ it('releases the recorder without deleting a completed take during Stop or the n
     first.report?.({ isFinished: true });
   });
   await expect(mic.stop()).resolves.toEqual({ still: true, uri });
-  await mic.prepare();
   expect(first.release).toHaveBeenCalledTimes(1);
   expect(mockDrop).not.toHaveBeenCalled();
   expect(interrupt).not.toHaveBeenCalled();
   await mic.start();
+  expect(mockActive.mock.calls).toEqual([[true]]);
   mic.cancel();
+  expect(mockActive).toHaveBeenLastCalledWith(false);
   expect(mockMic.release).toHaveBeenCalledTimes(1);
 });
 
@@ -115,4 +124,44 @@ it('drops the active file on a call interruption and ignores late native events'
   expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
   expect(mockDrop).toHaveBeenCalledTimes(1);
   expect(mockMic.release).toHaveBeenCalledTimes(1);
+});
+
+it('warms the audio route before declaring readiness, without creating a native recorder', async () => {
+  const mic = stillMicrophone(jest.fn());
+  let activated!: () => void;
+  mockActive.mockImplementationOnce(
+    () =>
+      new Promise<void>((done) => {
+        activated = done;
+      }),
+  );
+  let ready = false;
+  const preparing = mic.prepare().then(() => {
+    ready = true;
+  });
+  await new Promise<void>((done) => setImmediate(done));
+  expect(mockActive).toHaveBeenCalledWith(true);
+  expect(ready).toBe(false);
+  activated();
+  await preparing;
+  expect(mockCreate).not.toHaveBeenCalled();
+  mic.cancel();
+  expect(mockActive).toHaveBeenLastCalledWith(false);
+});
+
+it('waits for the first advancing iOS recorder timestamp before reporting live recording', async () => {
+  const mic = stillMicrophone(jest.fn());
+  mockClock = 0;
+  await mic.prepare();
+  let live = false;
+  const start = mic.start().then(() => {
+    live = true;
+  });
+  await new Promise<void>((done) => setImmediate(done));
+  expect(mockMic.isRecording).toBe(true);
+  expect(live).toBe(false);
+  mockClock = 0.01;
+  await start;
+  expect(live).toBe(true);
+  mic.cancel();
 });

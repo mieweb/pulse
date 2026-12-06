@@ -43,38 +43,51 @@ export function stillMicrophone(interrupt: (error: Error) => void) {
     if (mic) discard(mic);
     void releaseSession();
   };
+  const check = (owner: symbol | null) => {
+    if (
+      !owner ||
+      claim !== owner ||
+      !ownsAudioSession(owner) ||
+      AppState.currentState === 'background'
+    )
+      throw new Error('Recording interrupted. Tap Retry to record again.');
+  };
   return {
     cancel,
     prepare: async () => {
-      if (!(await requestRecordingPermissionsAsync()).granted)
-        throw new Error('Allow microphone access to narrate this still.');
-    },
-    start: async () => {
-      // iOS can resume a prepared Expo recorder after a system interruption. Only create one
-      // for an explicit Start and release it as soon as its file is finalized.
+      // Activate the audio route before showing Start. An idle Expo recorder can be resumed
+      // by iOS after an interruption, so wait for explicit user input to create the recorder.
       const owner = claimAudioSession();
       claim = owner;
-      const check = () => {
-        if (claim !== owner || !ownsAudioSession(owner) || AppState.currentState === 'background')
-          throw new Error('Recording interrupted. Tap Retry to record again.');
-      };
-      let mic: AudioRecorder | undefined;
       try {
-        check();
+        if (!(await requestRecordingPermissionsAsync()).granted)
+          throw new Error('Allow microphone access to narrate this still.');
+        check(owner);
         if (CallDetector.isCallActive())
           throw new Error('Finish the call before recording narration.');
+        callEvents?.remove();
         callEvents = CallDetector.addListener('onCallStateChange', ({ isActive }) => {
           if (isActive && claim === owner)
-            interrupt(new Error('A call interrupted this recording. Tap Retry after the call.'));
+            interrupt(new Error('A call interrupted the microphone. Tap Retry after the call.'));
         });
         await setAudioModeAsync({
           playsInSilentMode: true,
           allowsRecording: true,
           interruptionMode: 'doNotMix',
         });
-        check();
+        check(owner);
         await setIsAudioActiveAsync(true);
-        check();
+        check(owner);
+      } catch (error) {
+        void releaseSession(owner);
+        throw error;
+      }
+    },
+    start: async () => {
+      const owner = claim;
+      let mic: AudioRecorder | undefined;
+      try {
+        check(owner);
         const options = RecordingPresets.HIGH_QUALITY;
         // eslint-disable-next-line import/namespace -- Expo exposes this typed constructor on its native module at runtime.
         mic = new AudioModule.AudioRecorder({
@@ -83,7 +96,7 @@ export function stillMicrophone(interrupt: (error: Error) => void) {
           numberOfChannels: 1,
         });
         await mic.prepareToRecordAsync();
-        check();
+        check(owner);
         mic.addListener('recordingStatusUpdate', (state) => {
           if (
             mic === recorder &&
@@ -94,6 +107,16 @@ export function stillMicrophone(interrupt: (error: Error) => void) {
             );
         });
         mic.record();
+        // AVAudioRecorder can accept record() before input begins. Its currentTime is the
+        // native recording clock; a nonzero reading confirms the file has started advancing.
+        if (Platform.OS === 'ios') {
+          const deadline = Date.now() + 8000;
+          while (mic.isRecording && !(mic.currentTime > 0)) {
+            if (Date.now() >= deadline) throw new Error('The microphone did not start. Tap Retry.');
+            await new Promise<void>((resolve) => setTimeout(resolve, 25));
+            check(owner);
+          }
+        }
         if (!mic.isRecording) throw new Error('The microphone could not start.');
         recorder = mic;
       } catch (error) {
@@ -115,10 +138,11 @@ export function stillMicrophone(interrupt: (error: Error) => void) {
         return { still: true as const, uri };
       } catch (error) {
         if (uri) deleteQuietly(uri);
+        void releaseSession(owner);
         throw error;
       } finally {
+        // Keep the audio route warm for another take until Done, interruption or blur.
         mic.release();
-        void releaseSession(owner);
       }
     },
   };

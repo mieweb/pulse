@@ -82,6 +82,71 @@ export function voiceoverRecordingActions() {
   };
 }
 
+type RecordingPhase = ReturnType<typeof useVoiceover>['phase'];
+
+/** Start and Stop on a still share a full-width tap target. Canceling startup closes the panel
+ * and discards the pending microphone, so it cannot save a nearly empty take. */
+export function stillRecordingAction(phase: RecordingPhase) {
+  switch (phase) {
+    case 'ready':
+      return { text: 'Start', label: 'Start recording voiceover', action: 'start' } as const;
+    case 'starting':
+      return {
+        text: 'Starting… Cancel',
+        label: 'Cancel microphone startup',
+        action: 'cancel',
+      } as const;
+    case 'recording':
+      return {
+        text: 'Recording · Stop',
+        label: 'Stop recording voiceover',
+        action: 'stop',
+      } as const;
+    case 'saving':
+      return { text: 'Saving take…', label: 'Saving take', action: null } as const;
+    default:
+      return {
+        text: 'Preparing microphone…',
+        label: 'Preparing microphone',
+        action: null,
+      } as const;
+  }
+}
+
+function StillRecordButton({
+  voiceover,
+  onCancel,
+}: {
+  voiceover: ReturnType<typeof useVoiceover>;
+  onCancel: () => void;
+}) {
+  const theme = useTheme();
+  const { text, label, action } = stillRecordingAction(voiceover.phase);
+  const live = action === 'stop';
+  const disabled = !action || voiceover.undoBusy;
+  return (
+    <Pressable
+      testID="voiceover.toggle"
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={
+        action === 'start'
+          ? 'Wait for Recording, then speak. Tap Stop to save the take.'
+          : undefined
+      }
+      accessibilityState={{ disabled, busy: !action || action === 'cancel' }}
+      disabled={disabled}
+      onPress={action === 'cancel' ? onCancel : live ? voiceover.release : voiceover.press}
+      style={[
+        styles.record,
+        styles.stillRecord,
+        { backgroundColor: live ? Accent : theme.backgroundElement },
+      ]}>
+      <Text style={[styles.recordText, { color: live ? '#fff' : theme.text }]}>{text}</Text>
+    </Pressable>
+  );
+}
+
 export function VoiceoverControls({
   voiceover,
   onDone,
@@ -102,10 +167,7 @@ export function VoiceoverControls({
   }, [phase, recordingActions]);
   const actions = recordingActions.forVoiceover(voiceover);
   const still = !!voiceover.stillId;
-  if (still)
-    actions.toggle.accessibilityHint = recording
-      ? 'Saves the take and adjusts the still to its length.'
-      : 'Records narration for the picture on screen. Activate Stop when finished.';
+  const stillControl = still && <StillRecordButton voiceover={voiceover} onCancel={onDone} />;
   const { fontScale, width } = useWindowDimensions();
   const large = width / fontScale < 290;
   const [toolIndex, setToolIndex] = useState(0);
@@ -244,6 +306,8 @@ export function VoiceoverControls({
               style={styles.action}>
               <Text style={[styles.largeLabel, { color: theme.text }]}>Retry</Text>
             </Pressable>
+          ) : still ? (
+            <View style={styles.stillSlot}>{stillControl}</View>
           ) : (
             <>
               <Pressable {...actions.hold} style={styles.action}>
@@ -340,6 +404,8 @@ export function VoiceoverControls({
           style={[styles.record, { backgroundColor: theme.backgroundElement }]}>
           <Text style={[styles.small, styles.retryText, { color: theme.text }]}>{error} Retry</Text>
         </Pressable>
+      ) : still ? (
+        stillControl
       ) : (
         <View style={styles.recordingRow}>
           <Pressable
@@ -476,6 +542,8 @@ const styles = StyleSheet.create({
   retryText: { flex: 1, textAlign: 'center' },
   recordingRow: { flexDirection: 'row', gap: 8 },
   shortcut: { flex: 1 },
+  stillSlot: { flex: 1 },
+  stillRecord: { minHeight: TARGET },
   toggle: { minWidth: 80 },
   record: {
     minHeight: 44,

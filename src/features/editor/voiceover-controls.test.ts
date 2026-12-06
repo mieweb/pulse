@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { voiceoverRecordingActions } from './voiceover-controls';
+import { stillRecordingAction, voiceoverRecordingActions } from './voiceover-controls';
 import type { VoiceoverPhase } from './voiceover-session';
 
 jest.mock('react-native', () => ({
@@ -155,4 +155,17 @@ describe('voiceover recording controls', () => {
     hold.onTouchEnd();
     expect(release).toHaveBeenCalledTimes(1);
   });
+});
+
+it('only offers Stop for a still once the microphone is recording, at either text size', () => {
+  expect(stillRecordingAction('ready').action).toBe('start');
+  expect(stillRecordingAction('starting')).toMatchObject({
+    label: 'Cancel microphone startup',
+    action: 'cancel',
+  });
+  expect(stillRecordingAction('recording')).toMatchObject({
+    label: 'Stop recording voiceover',
+    action: 'stop',
+  });
+  expect(stillRecordingAction('saving').action).toBeNull();
 });

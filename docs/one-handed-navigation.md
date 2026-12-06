@@ -12,8 +12,8 @@ requires applicability, flow evidence and reviewed exceptions.
 The recorder groups still capture with Record and + in its lower controls. Repeated taps
 capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
 The + menu offers immediate narration, and the clip toolbar offers
-**Narrate** when a whole camera still is selected. **Start** and **Stop** are the tap
-alternative to holding the recording control. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+**Narrate** when a whole camera still is selected. The still’s recording button stays in the lower controls. It shows **Start**,
+**Starting… Cancel**, then **Recording · Stop** once the microphone is live. See the [still narration flow](voiceover.md#narrating-a-camera-still).
 
 ## iOS quick capture setup
 
