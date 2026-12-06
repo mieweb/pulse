@@ -1,4 +1,5 @@
 import type { Segment } from '@/db/schema';
+import { NORMALIZE_TARGET_FPS } from './import-normalization';
 import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 
 // Draft-global timeline math for the editor, export and upload. A clip's edit is stored as
@@ -122,6 +123,28 @@ export function parseEdit(editState: string | null | undefined): ParsedEdit | nu
   if (parseCache.size >= PARSE_CACHE_LIMIT) parseCache.clear();
   parseCache.set(editState, parsed);
   return parsed;
+}
+
+/** Native picture windows end on a frame. Keep the final microphone sample inside the beat. */
+export function narratedStillMs(audioMs: number): number {
+  const frames = Math.ceil((audioMs * NORMALIZE_TARGET_FPS) / 1000);
+  return Math.round((frames * 1000) / NORMALIZE_TARGET_FPS);
+}
+
+export const STILL_FALLBACK_MS = 3000;
+
+/** A whole captured picture owns its narration length. Split/trimmed windows keep their edits. */
+export function canNarrateStill(s: Segment): s is Segment & { stillImage: string } {
+  if (!s.stillImage || s.editedFilename) return false;
+  const edit = parseEdit(s.editState);
+  return (
+    !s.editState ||
+    (!!edit &&
+      !edit.baseWindow &&
+      edit.speed === 1 &&
+      edit.startMs === 0 &&
+      edit.endMs === s.durationMs)
+  );
 }
 
 /** How to play / render this clip (see the header for the three kinds). */
@@ -352,7 +375,8 @@ export function splitSegmentAt(
 export function renderKey(s: Segment): string {
   const file = effFile(s);
   const edit = s.editedFilename ? null : canonicalEdit(s.editState);
-  return edit ? `${file}#${edit}` : file;
+  if (edit) return `${file}#${edit}`;
+  return s.stillImage && !s.editedFilename ? `${file}#still=${s.durationMs}` : file;
 }
 
 /**

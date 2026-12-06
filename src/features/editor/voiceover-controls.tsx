@@ -101,6 +101,11 @@ export function VoiceoverControls({
       recordingActions.resetHold();
   }, [phase, recordingActions]);
   const actions = recordingActions.forVoiceover(voiceover);
+  const still = !!voiceover.stillId;
+  if (still)
+    actions.toggle.accessibilityHint = recording
+      ? 'Saves the take and adjusts the still to its length.'
+      : 'Records narration for the picture on screen. Activate Stop when finished.';
   const { fontScale, width } = useWindowDimensions();
   const large = width / fontScale < 290;
   const [toolIndex, setToolIndex] = useState(0);
@@ -157,12 +162,16 @@ export function VoiceoverControls({
     // Give one tool the full center slot at accessibility sizes. Paging remains possible
     // with a single tap while Start/Stop and Done are always in the same lower row.
     const tools = [
-      {
-        label: 'Fit to beat',
-        value: voiceover.fitEnabled,
-        id: 'voiceover.fit',
-        run: () => voiceover.setFitEnabled(!voiceover.fitEnabled),
-      },
+      ...(!still
+        ? [
+            {
+              label: 'Fit to beat',
+              value: voiceover.fitEnabled,
+              id: 'voiceover.fit',
+              run: () => voiceover.setFitEnabled(!voiceover.fitEnabled),
+            },
+          ]
+        : []),
       { label: 'Transcript', id: 'voiceover.transcript', run: onTranscript },
       {
         label: 'Undo take',
@@ -183,9 +192,9 @@ export function VoiceoverControls({
         run: () => voiceover.toggleMute('voiceover'),
       },
     ];
-    const tool = tools[toolIndex];
+    const tool = tools[toolIndex % tools.length];
     const enabled = tool.disabled === undefined ? !busy : !tool.disabled;
-    const message = error || voiceover.notice;
+    const message = error || voiceover.notice || (still ? 'Narrate this still' : null);
     return (
       <View style={styles.root}>
         {!!message && (
@@ -272,7 +281,9 @@ export function VoiceoverControls({
   return (
     <View style={styles.root}>
       <View style={styles.row}>
-        <Text style={[styles.title, { color: theme.text }]}>Voiceover</Text>
+        <Text style={[styles.title, { color: theme.text }]}>
+          {still ? 'Narrate this still' : 'Voiceover'}
+        </Text>
         <Pressable
           onPress={onDone}
           disabled={busy}
@@ -303,15 +314,17 @@ export function VoiceoverControls({
         })}
       </View>
       <View style={styles.cells}>
-        <PanelCell
-          label={`Fit to beat · ${voiceover.fitEnabled ? 'On' : 'Off'}`}
-          onPress={() => voiceover.setFitEnabled(!voiceover.fitEnabled)}
-          disabled={busy}
-          accessibilityRole="switch"
-          accessibilityLabel="Fit narration to end of starting beat"
-          checked={voiceover.fitEnabled}
-          testID="voiceover.fit"
-        />
+        {!still && (
+          <PanelCell
+            label={`Fit to beat · ${voiceover.fitEnabled ? 'On' : 'Off'}`}
+            onPress={() => voiceover.setFitEnabled(!voiceover.fitEnabled)}
+            disabled={busy}
+            accessibilityRole="switch"
+            accessibilityLabel="Fit narration to end of starting beat"
+            checked={voiceover.fitEnabled}
+            testID="voiceover.fit"
+          />
+        )}
         <PanelCell
           label="Transcript"
           onPress={onTranscript}
@@ -346,9 +359,11 @@ export function VoiceoverControls({
                 ? 'Preparing microphone…'
                 : phase === 'saving'
                   ? 'Saving take…'
-                  : recording
-                    ? 'Recording…'
-                    : 'Hold to record'}
+                  : phase === 'starting'
+                    ? 'Starting…'
+                    : recording
+                      ? 'Recording…'
+                      : 'Hold to record'}
             </Text>
           </Pressable>
           <Pressable
@@ -369,7 +384,9 @@ export function VoiceoverControls({
         {error && phase !== 'failed'
           ? error
           : (voiceover.notice ??
-            `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`)}
+            (still
+              ? 'The still lasts as long as your take. Record again to replace it.'
+              : `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`))}
       </Text>
     </View>
   );

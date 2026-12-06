@@ -284,6 +284,7 @@ function seedFixture(conn: SQLiteDatabase) {
         order: 0,
         label: '1',
         originalFilename: P(S4, '.mp4', D2),
+        stillImage: P(S4, '.still.jpg', D2),
         durationMs: 1000,
         thumbnail: P(S4, '.thumb.jpg', D2),
       },
@@ -463,6 +464,7 @@ const FIXTURE_MEDIA = [
   VOICEOVER,
   P(S4, '.mp4', D2),
   P(S4, '.thumb.jpg', D2),
+  P(S4, '.still.jpg', D2),
   `drafts/${D2}/export.mp4`,
 ].sort();
 
@@ -1113,7 +1115,12 @@ describe('undo history in .pulse files', () => {
     const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
     expect(doc.tables.segments).toEqual([]);
     const archived = parsePersistedHistory(doc.tables.drafts[0].undoHistory as string, D)!;
-    expect(archived).toEqual(original);
+    // A regular clip is also portable to readers predating still capture.
+    expect(archived).toEqual(
+      JSON.parse(sourceSaved, (key, value) =>
+        key === 'stillImage' && value === null ? undefined : value,
+      ),
+    );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(
       new Set([VOICEOVER, ...historyMediaPaths(original)].filter((p) => byteLength(p) !== null)),
     );
@@ -1975,6 +1982,34 @@ describe('referencedMediaPaths and library safety', () => {
     const conn = await openMigrated();
     seedFixture(conn);
     expect([...referencedMediaPaths(conn)].sort()).toEqual(FIXTURE_MEDIA);
+  });
+
+  it('retains and remaps the full photo, and refuses a transfer that omits it', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const original = P(S4, '.still.jpg', D2);
+    const doc = buildProject(conn, { draftIds: [D2], now: 0, byteLength });
+    let id = 0;
+    const plan = planCopy(checkProject(doc), () => `still-copy-${++id}`);
+    const copied = plan.rows.segments[0].stillImage as string;
+    expect(copied).toMatch(`drafts/${plan.draftIds[0]}/segments/`);
+    expect(plan.files.get(copied)).toBe(original);
+    const ordinary = buildProject(conn, { draftIds: [D], now: 0, byteLength });
+    expect(ordinary.tables.segments.every((row) => !('stillImage' in row))).toBe(true);
+    const badPhoto = 'drafts/unknown/segments/not-a-photo.mp4';
+    expect(() =>
+      checkProject({
+        ...doc,
+        tables: {
+          ...doc.tables,
+          segments: doc.tables.segments.map((row) => ({ ...row, stillImage: badPhoto })),
+        },
+        media: [...doc.media, { path: badPhoto, byteLength: 10 }],
+      }),
+    ).toThrow();
+    expect(() =>
+      checkProject({ ...doc, media: doc.media.filter((m) => m.path !== original) }),
+    ).toThrow();
   });
 
   it('refuses ids and paths that could reach outside drafts/', async () => {

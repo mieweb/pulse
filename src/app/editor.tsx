@@ -30,14 +30,16 @@ const asView = (v: string | undefined): EditorView | undefined =>
  * re-render never hands the screen new callbacks) and tells it whether it is the one on top.
  */
 export default function EditorRoute() {
-  const { draftId, clipId, view, anchor, reviewCut, reviewMs } = useLocalSearchParams<{
-    draftId: string;
-    clipId?: string;
-    view?: string;
-    anchor?: string;
-    reviewCut?: string;
-    reviewMs?: string;
-  }>();
+  const { draftId, clipId, narrateStillId, view, anchor, reviewCut, reviewMs } =
+    useLocalSearchParams<{
+      draftId: string;
+      clipId?: string;
+      narrateStillId?: string;
+      view?: string;
+      anchor?: string;
+      reviewCut?: string;
+      reviewMs?: string;
+    }>();
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
@@ -57,6 +59,7 @@ export default function EditorRoute() {
         draftId={draftId}
         allowEmpty
         clipId={clipId}
+        narrateStillId={narrateStillId}
         anchor={openAnchor}
         view={asView(view)}
         reviewCut={

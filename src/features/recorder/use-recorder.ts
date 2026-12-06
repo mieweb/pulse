@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { probe } from '@mieweb/pulse-editor';
 import {
+  type CameraPhotoOutput,
   type CameraRef,
   CommonResolutions,
   type Recorder,
@@ -48,6 +49,7 @@ import { draftOnDemand } from './draft-on-demand';
 import { cursorAfterRemoval, cursorBeforeDelete } from './insert-point';
 import { learnRecorderFormat } from './recorder-format';
 import { useScreenTake } from './screen-take';
+import { addMediaClips } from './add-media-clips';
 import { useImportMedia } from './use-import-media';
 import { useCallState } from './use-call-state';
 
@@ -67,6 +69,19 @@ const MIN_RECORD_MS = 350;
  * capture is treated as stalled: whatever reached the file is kept, and the recorder resets
  * instead of waiting forever with every later take queued behind it. */
 const STOP_STALL_MS = 5000;
+
+async function captureStillUri(camera: CameraRef, photoOutput: CameraPhotoOutput | null) {
+  if (photoOutput) {
+    const photo = await photoOutput.capturePhotoToFile({}, {});
+    return `file://${photo.filePath}`;
+  }
+  const image = await camera.takeSnapshot();
+  try {
+    return `file://${await image.saveToTemporaryFileAsync('jpg', 90)}`;
+  } finally {
+    image.dispose();
+  }
+}
 
 /**
  * `newDraft`: what a draft this recorder creates starts with — a link's `name` as its name (if
@@ -168,6 +183,21 @@ export function useRecorder(
     [micEnabled, outputGeneration],
   );
 
+  // CameraX does not guarantee that Preview + Video + Photo can be bound together.
+  // Its preview supports snapshots. iOS uses a photo output as the preview cannot snapshot.
+  const photoOutput = useMemo(
+    () =>
+      Platform.OS === 'ios'
+        ? VisionCamera.createPhotoOutput({
+            targetResolution: CommonResolutions.FHD_16_9,
+            containerFormat: 'jpeg',
+            quality: 0.9,
+            qualityPrioritization: 'speed',
+          })
+        : null,
+    [],
+  );
+
   // Force H.264 (iOS only — Android's CameraX camcorder profiles are already AVC, and its
   // setOutputSettings is a native no-op). Natively the codec is applied PER-CONNECTION
   // (output.setOutputSettings(settings, for: connection)), and a connection is torn down and
@@ -260,6 +290,8 @@ export function useRecorder(
   const media = useImportMedia();
   // Own the picker and conversion through completion so unmount cleanup waits for any clip write.
   const importRunningRef = useRef(false);
+  const stillWrites = useRef<Promise<void> | null>(null);
+  const [savingStills, setSavingStills] = useState(false);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
   // session and never kept a clip in, or a resumed draft whose every clip was deleted.
@@ -281,6 +313,7 @@ export function useRecorder(
   /** The draft, if it's empty and ours to drop (see above). After unmount `draftIdRef` can lag a
    * draft an import created, so that one is read from `sessionDraftId`. */
   const dropEmptyDraft = () => {
+    if (importRunningRef.current || stillWrites.current) return;
     const id = draftIdRef.current ?? sessionDraftId.current;
     const safeToDelete = sessionDraftId.current != null || everHadSegments.current;
     // A screen take (or its import) for this draft still brings it a clip.
@@ -376,7 +409,12 @@ export function useRecorder(
   // Control Center, app switcher) stops and saves the current clip; we never auto-resume.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' || !isRecordingRef.current || backgroundFinalizingRef.current) return;
+      if (
+        state === 'active' ||
+        (!isRecordingRef.current && !stillWrites.current) ||
+        backgroundFinalizingRef.current
+      )
+        return;
       backgroundFinalizingRef.current = true;
       let taskId = -1;
       void (async () => {
@@ -446,7 +484,7 @@ export function useRecorder(
   }
 
   async function startRecording() {
-    if (!cameraRef.current || isRecordingRef.current || !cameraReady) return;
+    if (!cameraRef.current || isRecordingRef.current || stillWrites.current || !cameraReady) return;
     // A control from a render before a failed take's new output (#314), such as a tap that waited
     // for audio focus while that take saved: queue the start, so it runs in a render that has it.
     if (outputGeneration !== wantedGenerationRef.current) {
@@ -607,8 +645,51 @@ export function useRecorder(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRecording, startQueued]);
 
+  async function captureStill() {
+    const camera = cameraRef.current;
+    if (!camera || !cameraReady || isRecordingRef.current || importRunningRef.current) return null;
+    const anchor = anchorRef.current;
+    // Expose at the tap. Only the slow image-to-movie conversion and insert wait for earlier
+    // taps. Observe native rejection immediately, even when the preceding encode is still busy.
+    const saving = Promise.allSettled([stillWrites.current, captureStillUri(camera, photoOutput)])
+      .then(async ([, frame]) => {
+        if (frame.status === 'rejected') throw frame.reason;
+        const uri = frame.value;
+        try {
+          const result = await addMediaClips([{ type: 'captured-still', uri }], ensureDraft, {
+            anchor: () => anchor,
+            signal: new AbortController().signal,
+            onAdded: noteSegmentAdded,
+          });
+          if (!result.draftId || !result.added.length) {
+            throw new Error(result.skipped[0]?.why ?? 'The still could not be added.');
+          }
+          return { draftId: result.draftId, clipId: result.added[0] };
+        } finally {
+          deleteQuietly(uri);
+        }
+      })
+      .catch((error: unknown) => {
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t save the still',
+          message: userMessage(error, 'Try capturing the image again.', 'capture still'),
+        });
+        return null;
+      });
+    const tail = saving.then(() => {
+      if (stillWrites.current !== tail) return;
+      stillWrites.current = null;
+      if (unmountedRef.current) dropEmptyDraft();
+      else setSavingStills(false);
+    });
+    stillWrites.current = tail;
+    setSavingStills(true);
+    return saving;
+  }
+
   async function importMedia() {
-    if (isRecordingRef.current || importRunningRef.current) return;
+    if (isRecordingRef.current || importRunningRef.current || stillWrites.current) return;
     importRunningRef.current = true;
     const key = randomUUID();
     let finishBatch: (() => void) | undefined;
@@ -704,13 +785,8 @@ export function useRecorder(
   // camera tears down. No-op when idle.
   async function finalizeRecording() {
     queueStart(null);
-    if (!isRecordingRef.current) return;
-    stopRecording();
-    try {
-      await recordingPromiseRef.current;
-    } catch {
-      // persist failed — nothing more we can do; the caller leaves regardless
-    }
+    if (isRecordingRef.current) stopRecording();
+    await Promise.all([recordingPromiseRef.current, stillWrites.current]);
   }
 
   function endHoldRecording() {
@@ -774,6 +850,10 @@ export function useRecorder(
   return {
     cameraRef,
     videoOutput,
+    photoOutput,
+    captureStill,
+    savingStills,
+    getDraftId: () => draftIdRef.current,
     draftId,
     segments,
     isRecording,

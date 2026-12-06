@@ -46,12 +46,32 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));
+jest.mock('@/utils/video', () => ({
+  generateThumbnailFile: async () => false,
+  ...jest.requireActual<typeof import('@/utils/extend-still-video')>('@/utils/extend-still-video'),
+}));
 jest.mock('./secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
   let n = 0;
   return { randomUUID: () => `id${++n}` };
 });
+
+const mockRenderStill =
+  jest.fn<
+    (uri: string, options: { durationMs: number }) => Promise<{ uri: string; durationMs: number }>
+  >();
+const mockProbeStill = jest.fn<(uri: string) => Promise<{ video: { durationMs: number } }>>();
+const mockJoinStill =
+  jest.fn<(clips: { endMs: number }[]) => Promise<{ uri: string; durationMs: number }>>();
+jest.mock(
+  '@mieweb/pulse-editor',
+  () => ({
+    probe: (uri: string) => mockProbeStill(uri),
+    imageClip: (uri: string, options: { durationMs: number }) => mockRenderStill(uri, options),
+    merge: (clips: { endMs: number }[]) => mockJoinStill(clips),
+  }),
+  { virtual: true },
+);
 
 /* eslint-disable import/first -- register native stand-ins before the library loads */
 import { env } from '@/test-support/expo-fs-node';
@@ -105,6 +125,8 @@ afterAll(() => {
 let devices = 0;
 beforeEach(() => {
   conn.execSync('DELETE FROM drafts');
+  // Each test below starts on its own device, including its pending file-cleanup journal.
+  dropHeldFiles(null);
   env.docDir = join(ROOT, `device-${++devices}`);
   env.cacheDir = join(env.docDir, 'Caches');
   mkdirSync(env.cacheDir, { recursive: true });
@@ -142,6 +164,177 @@ async function draftWithVideo(existingDraftId?: string) {
   );
   return id;
 }
+
+describe('captured still narration', () => {
+  async function stillDraft() {
+    const draft = await createDraft();
+    const ids = ['first', 'middle', 'last'];
+    const folder = join(env.docDir, 'drafts', draft, 'segments');
+    mkdirSync(folder, { recursive: true });
+    const arrow = JSON.stringify([
+      { id: 'arrow', type: 'arrow', x: 0.5, y: 0.6, startMs: 500, endMs: 1500 },
+    ]);
+    for (const id of ids) {
+      const originalFilename = `drafts/${draft}/segments/${id}.mp4`;
+      const stillImage = `drafts/${draft}/segments/${id}.jpg`;
+      writeFileSync(join(folder, `${id}.mp4`), '3000');
+      writeFileSync(join(folder, `${id}.jpg`), id);
+      await addSegment(draft, {
+        id,
+        originalFilename,
+        durationMs: 3000,
+        stillImage,
+        callouts: id === 'middle' ? arrow : null,
+      });
+    }
+    mockProbeStill.mockReset().mockImplementation(async (uri) => ({
+      video: { durationMs: Number(readFileSync(new URL(uri), 'utf8')) },
+    }));
+    mockRenderStill.mockReset().mockImplementation(async (photo, { durationMs }) => {
+      expect(readFileSync(new URL(photo), 'utf8')).toBe('middle');
+      const uri = join(env.cacheDir, 'section.mp4');
+      writeFileSync(uri, String(durationMs));
+      return { uri, durationMs };
+    });
+    mockJoinStill.mockReset().mockImplementation(async (clips) => {
+      const durationMs = clips.reduce((sum, clip) => sum + clip.endMs, 0);
+      const uri = join(env.cacheDir, 'render.mp4');
+      writeFileSync(uri, String(durationMs));
+      return { uri, durationMs };
+    });
+
+    const following = await take(draft, 6000);
+    const narrate = async (ms: number) =>
+      addVoiceoverTake({
+        draftId: draft,
+        cacheUri: cache(),
+        stillSegmentId: 'middle',
+        durationMs: ms,
+        startMs: 3000,
+        recordStartMs: 3000,
+        pictureSignature: voiceoverPictureSignature(await segmentsForDraft(draft)),
+      });
+    const check = async (ms: number) => {
+      const picture = await segmentsForDraft(draft);
+      expect(picture.map((s) => s.durationMs)).toEqual([3000, ms, 3000]);
+      expect(picture[1].callouts).toBe(arrow);
+      const placed = placeVoiceoverTakes((await getVoiceover(draft)).takes, picture);
+      expect(placed.find((t) => t.id === following.id)?.parts[0].startMs).toBe(3000 + ms);
+      return picture[1];
+    };
+    return { draft, narrate, check, following };
+  }
+
+  it('resizes one beat with its take, retaining annotations, following audio and picture Undo', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const history = () =>
+      parsePersistedHistory(
+        String(
+          conn.getFirstSync('SELECT undo_history AS value FROM drafts WHERE id=?', draft)!.value,
+        ),
+        draft,
+      );
+    const past = history()!.past;
+    expect(past).toHaveLength(3);
+    const long = await narrate(7000);
+    const longMovie = await check(7000);
+    expect(Number(read(longMovie.originalFilename))).toBeGreaterThanOrEqual(7000);
+    expect(longMovie.stillImage && read(longMovie.stillImage)).toBe('middle');
+    expect(history()).toMatchObject({ past, checkpoint: historyCheckpoint(expoDb, draft) });
+    const short = await narrate(2000);
+    expect(short.replacedSequence).toBe(long.sequence);
+    const shortMovie = await check(2000);
+    expect(renderKey(shortMovie)).not.toEqual(renderKey(longMovie));
+    expect(mockRenderStill).toHaveBeenCalledTimes(1);
+    expect(mockJoinStill).not.toHaveBeenCalled();
+    await setVoiceoverPlaybackRate(draft, short.id, 1.25);
+    await check(1600);
+    await setVoiceoverPlaybackRate(draft, short.id, 1);
+    await check(2000);
+    const redo = await undoVoiceoverTake(draft, true, short.id);
+    await check(7000);
+    expect((await redo!.redo())?.id).toBe(short.id);
+    await check(2000);
+    await undoVoiceoverTake(draft, true, short.id).then((r) => r?.discard());
+    await undoVoiceoverTake(draft, true, long.id).then((r) => r?.discard());
+    await check(3000);
+  });
+
+  it('keeps the source and take independent across duplicate, split, Undo and retake', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const long = await narrate(7000);
+    const copyId = await duplicateDraft(draft);
+    const copy = await segmentsForDraft(copyId);
+    const copiedTake = (await getVoiceover(copyId)).takes.find(
+      (t) => t.sequence === long.sequence,
+    )!;
+    expect(copy[1].stillImage).toContain(`drafts/${copyId}/segments/`);
+    expect(placeVoiceoverTakes([copiedTake], copy)[0].parts).toEqual([
+      { startMs: 3000, trimStartMs: 0, trimEndMs: 7000, playbackRate: 1 },
+    ]);
+    const split = await splitSegment(copyId, {
+      before: copy[1].id,
+      split: {
+        rightId: 'still-right',
+        sourceKey: renderKey(copy[1]),
+        sourceMs: 2000,
+        offsetMs: 2000,
+      },
+    });
+    const halves = await segmentsForDraft(copyId);
+    expect(halves[1].stillImage).toBe(halves[2].stillImage);
+    expect(placeVoiceoverTakes([copiedTake], halves)[0].parts).toEqual(
+      placeVoiceoverTakes([copiedTake], copy)[0].parts,
+    );
+    await takeOutSegments([], [split]);
+    const copiedRetake = await addVoiceoverTake({
+      draftId: copyId,
+      stillSegmentId: copy[1].id,
+      cacheUri: cache(),
+      startMs: 3000,
+      recordStartMs: 3000,
+      durationMs: 1000,
+    });
+    expect(copiedRetake.replacedSequence).toBe(copiedTake.sequence);
+    expect((await segmentsForDraft(copyId))[1].durationMs).toBe(1000);
+    await check(7000);
+  });
+
+  it('covers off-frame and multi-minute recordings and preserves a failed take for Retry', async () => {
+    const { draft, narrate, check, following } = await stillDraft();
+    const offFrame = await narrate(2001);
+    await check(2033);
+    await undoVoiceoverTake(draft, true, offFrame.id).then((r) => r?.discard());
+    await check(3000);
+    const extended = await narrate(125000);
+    const longStill = await check(125000);
+    expect(Number(read(longStill.originalFilename))).toBeGreaterThanOrEqual(125000);
+    expect(mockRenderStill.mock.calls.at(-1)?.[1].durationMs).toBe(60000);
+    expect(mockJoinStill.mock.calls.at(-1)?.[0].map((c) => Math.round(c.endMs))).toEqual([
+      60000, 60000, 5000,
+    ]);
+    await undoVoiceoverTake(draft, true, extended.id).then((r) => r?.discard());
+    await check(3000);
+
+    const source = await segmentsForDraft(draft);
+    const cacheUri = cache();
+    mockProbeStill.mockRejectedValueOnce(new Error('Cannot read the movie'));
+    await expect(
+      addVoiceoverTake({
+        draftId: draft,
+        cacheUri,
+        stillSegmentId: 'middle',
+        durationMs: 20000,
+        startMs: 3000,
+        recordStartMs: 3000,
+        pictureSignature: voiceoverPictureSignature(source),
+      }),
+    ).rejects.toThrow('Cannot read the movie');
+    expect(existsSync(cacheUri)).toBe(true);
+    expect(await segmentsForDraft(draft)).toEqual(source);
+    expect((await getVoiceover(draft)).takes.map((t) => t.id)).toEqual([following.id]);
+  });
+});
 
 describe('voiceover take storage', () => {
   it('rolls back picture anchor changes on conflicts and skips deleted takes only during replay', async () => {
@@ -961,7 +1154,12 @@ describe('existing voiceover library upgrade', () => {
         })),
       );
       expect(videoRows(draft)).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          still_image: null,
+        })),
       );
       const takes = (await getVoiceover(draft)).takes;
       expect(takes.every((take) => exists(take.filename))).toBe(true);
@@ -1312,7 +1510,12 @@ describe('phone persistent-Undo library upgrade', () => {
           ?.undo;
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          still_image: null,
+        })),
       );
       expect(await getVoiceover('phone-draft')).toEqual({
         takes: [],
@@ -1339,7 +1542,12 @@ describe('phone persistent-Undo library upgrade', () => {
       });
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          still_image: null,
+        })),
       );
       expect(exists(live)).toBe(true);
       expect(exists(retained)).toBe(true);

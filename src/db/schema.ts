@@ -133,6 +133,8 @@ export const segments = sqliteTable(
     label: text('label'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
+    // Full camera still. Its silent video can be extended when a voiceover outlasts the beat.
+    stillImage: text('still_image'),
     durationMs: integer('duration_ms').notNull(),
     // A baked edit from an older version (relative path; null for edits stored as settings), and
     // the clip's edited timeline length (null when unedited).
@@ -383,7 +385,11 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
   voiceoverLayout?: string | null;
 };
 // Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
-export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage' | 'callouts'> & {
+export type Segment = Omit<
+  typeof segments.$inferSelect,
+  'voiceoverLineage' | 'callouts' | 'stillImage'
+> & {
+  stillImage?: string | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;
 };

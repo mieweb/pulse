@@ -1,0 +1,1 @@
+ALTER TABLE `segments` ADD `still_image` text;

@@ -1,7 +1,7 @@
 import { readCalloutData, validCallout } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
-import { editedThumbRelPath, thumbRelPath } from '@/utils/media-paths';
+import { editedThumbRelPath, isStillImagePath, thumbRelPath } from '@/utils/media-paths';
 
 import { validVoiceoverAnchor } from '@/core/media/voiceover-placement';
 import type { AddedStep, LegacyCutAnchors, Snapshot, Step } from '@/core/types/editor-history';
@@ -96,6 +96,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'voiceoverLineage',
       'label',
       'originalFilename',
+      'stillImage',
       'durationMs',
       'editedFilename',
       'editedDurationMs',
@@ -117,6 +118,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
         isId(value.voiceoverLineage.replace(/^original:/, '')))) &&
     nullableString(value.label) &&
     safePath(value.originalFilename) &&
+    (value.stillImage == null || isStillImagePath(value.stillImage)) &&
     finite(value.durationMs) &&
     value.durationMs >= 0 &&
     (value.editedFilename === null || safePath(value.editedFilename)) &&
@@ -432,6 +434,7 @@ function requiredPaths(step: Step): Set<string> {
   for (const taken of takenFrom(step)) {
     for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
       out.add(row.originalFilename);
+      if (row.stillImage) out.add(row.stillImage);
       if (row.editedFilename) out.add(row.editedFilename);
       caption(row.captionEdit);
     }
@@ -443,6 +446,16 @@ function requiredPaths(step: Step): Set<string> {
 /** Sources needed for replay, excluding optional thumbnails that can be regenerated. */
 export function requiredHistoryMediaPaths(history: PersistedHistory): Set<string> {
   return new Set([...history.past, ...history.future].flatMap((step) => [...requiredPaths(step)]));
+}
+
+/** Both project documents and SQLite backups must carry usable sources for dormant clips. */
+export function missingHistoryMedia(
+  history: PersistedHistory,
+  available: ReadonlyMap<string, number>,
+): boolean {
+  return [...requiredHistoryMediaPaths(history)].some(
+    (path) => !available.has(path) || (isStillImagePath(path) && available.get(path)! <= 0),
+  );
 }
 
 /** Every reference, also covering pristine/baked thumbnails of dormant clips. */
@@ -484,6 +497,7 @@ export function remapPersistedHistory(
     id: mapId(value.id),
     draftId: remap.draftId,
     originalFilename: mapPath(value.originalFilename),
+    stillImage: value.stillImage ? mapPath(value.stillImage) : null,
     editedFilename: value.editedFilename === null ? null : mapPath(value.editedFilename),
     thumbnail: value.thumbnail === null ? null : mapPath(value.thumbnail),
     captionEdit: caption(value.captionEdit),

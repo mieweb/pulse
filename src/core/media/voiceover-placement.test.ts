@@ -4,6 +4,7 @@ import { segmentDefaults, splitSegmentAt } from '@/utils/segment-window';
 
 import {
   captureVoiceoverAnchor,
+  stillVoiceoverAnchor,
   correctionSourceCut,
   EMPTY_VOICEOVER_ANCHOR,
   placeVoiceoverTakes,
@@ -49,6 +50,23 @@ const part = (startMs: number, trimStartMs: number, trimEndMs: number, playbackR
   trimEndMs,
   playbackRate,
 });
+it('retains measured neighboring picture lengths after a still grows', () => {
+  const shots = [beat('opening', 1300), beat('still', 3000), beat('closing', 1510)];
+  const picture = [shots[0], { ...shots[1], durationMs: 7000 }, shots[2]];
+  const narrated = {
+    ...take(1333, 7000),
+    pictureAnchor: stillVoiceoverAnchor(picture[1], 1333, shots, {
+      starts: [0, 1333, 4333],
+      totalMs: 5833,
+    }),
+  };
+  expect(recordedPictureLayout([narrated], picture)).toEqual({
+    starts: [0, 1333, 8333],
+    totalMs: 9833,
+  });
+  expect(placeVoiceoverTakes([narrated], picture)[0].parts[0].startMs).toBe(1333);
+});
+
 describe('narration tied to picture', () => {
   it('follows its beat when an earlier beat is removed, trimmed, sped up, or reordered', () => {
     const row = take(5000, 2000);

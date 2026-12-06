@@ -7,6 +7,10 @@ export function segmentRelPath(draftId: string, segmentId: string): string {
   return `drafts/${draftId}/segments/${segmentId}.mp4`;
 }
 
+/** Camera, copy and transfer create JPEGs with plain names under a draft's segments folder. */
+export const isStillImagePath = (path: unknown): path is string =>
+  typeof path === 'string' && /^drafts\/[a-z0-9_-]+\/segments\/[a-z0-9_.-]+\.jpe?g$/i.test(path);
+
 /** An immutable narration source, separate from the draft's video clips. */
 export function voiceoverRelPath(draftId: string, takeId: string, extension = 'caf'): string {
   return `drafts/${draftId}/voiceovers/${takeId}.${extension}`;

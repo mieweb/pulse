@@ -1,4 +1,4 @@
-import { Icon } from '@/components/icon';
+import { Icon, type IconName } from '@/components/icon';
 import { ProgressRing } from '@/components/progress-ring';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -7,13 +7,15 @@ import { Opacity } from '@/constants/theme';
 import { BatchCount } from './batch-count';
 import { CONTROLS_FADE } from './record-button';
 
-/** The recorder's add-menu button shows progress as selected clips enter the draft. */
-export function ImportButton({
+/** A recorder action alongside the shutter. Imports can show their progress in the button. */
+export function RecorderRoundButton({
   onPress,
   disabled,
   busy = false,
   progress = null,
-  label = 'Add a clip',
+  label,
+  icon,
+  testID,
   progressText,
   progressCount,
 }: {
@@ -22,7 +24,9 @@ export function ImportButton({
   busy?: boolean;
   progress?: number | null;
   /** Screen-reader label. */
-  label?: string;
+  label: string;
+  icon: IconName;
+  testID?: string;
   /** What it's busy with, read with the progress ("Adding 2 of 5"). */
   progressText?: string;
   /** Shown beside the ring during a batch ("2/5"). */
@@ -36,8 +40,9 @@ export function ImportButton({
     <Animated.View style={[CONTROLS_FADE, { opacity: disabled ? Opacity.disabled : 1 }]}>
       <Pressable
         onPress={onPress}
+        testID={testID}
         disabled={disabled || busy}
-        hitSlop={6}
+        hitSlop={2}
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityState={{ busy, disabled: disabled || busy }}
@@ -52,7 +57,7 @@ export function ImportButton({
         ) : busy ? (
           <ActivityIndicator size="small" color="#000" />
         ) : (
-          <Icon name="plus" size={24} weight="medium" tintColor="#000" />
+          <Icon name={icon} size={24} weight="medium" tintColor="#000" />
         )}
         {busy && progressCount ? (
           <BatchCount text={progressCount} color="#fff" background="#000" />

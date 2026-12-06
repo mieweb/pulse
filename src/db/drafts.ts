@@ -100,6 +100,7 @@ const now = sql`(unixepoch('subsec') * 1000)`;
 export type NewSegment = {
   id: string;
   originalFilename: string;
+  stillImage?: string | null;
   durationMs: number;
   thumbnail?: string | null;
   editedFilename?: string | null;
@@ -912,6 +913,7 @@ async function commitSegments(
             order: at.order + i,
             label: String(firstLabel + i),
             originalFilename: segment.originalFilename,
+            stillImage: segment.stillImage ?? null,
             durationMs: segment.durationMs,
             thumbnail: segment.thumbnail ?? null,
             editedFilename: segment.editedFilename ?? null,
@@ -1256,6 +1258,7 @@ async function deleteRowFiles(seg: Segment, current?: Segment): Promise<void> {
 function rowFiles(seg: Segment): string[] {
   const files = [seg.originalFilename, thumbRelPath(seg.draftId, seg.id)];
   if (seg.editedFilename) files.push(seg.editedFilename, editedThumbRelPath(seg.editedFilename));
+  if (seg.stillImage) files.push(seg.stillImage);
   if (seg.thumbnail) files.push(seg.thumbnail);
   const caption = parseCaptionEdit(seg.captionEdit);
   if (caption) files.push(caption.file);
@@ -2018,7 +2021,9 @@ export async function duplicateDraft(draftId: string): Promise<string> {
     // Clips can share an original: each file is copied once.
     const copied = new Set<string>();
     for (const seg of source.segments) {
-      const files = [seg.originalFilename, seg.editedFilename].filter((f): f is string => !!f);
+      const files = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
+        (f): f is string => !!f,
+      );
       for (const rel of files) {
         if (copied.has(rel)) continue;
         copied.add(rel);
@@ -2040,6 +2045,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
         id: newIds.get(seg.id)!,
         draftId: copyId,
         originalFilename: remap(seg.originalFilename),
+        stillImage: seg.stillImage ? remap(seg.stillImage) : null,
         editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
         thumbnail,
         captionEdit: caption ? JSON.stringify({ ...caption, file: remap(caption.file) }) : null,
@@ -2265,10 +2271,11 @@ export async function prepareClipsCopy(
   const copiedFrom = new Set<string>();
   try {
     for (const [i, seg] of rows.entries()) {
-      // The files the editor plays: the original, and a legacy baked edit's file.
-      const videos = [seg.originalFilename, seg.editedFilename].filter((f): f is string => !!f);
+      const sources = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
+        (f): f is string => !!f,
+      );
       let ok = true;
-      for (const rel of videos) ok = ok && (await copy(rel));
+      for (const rel of sources) ok = ok && (await copy(rel));
       if (ok) {
         // A missing cover leaves none (the clip shows its own first frame).
         const thumbnail =
@@ -2278,6 +2285,7 @@ export async function prepareClipsCopy(
         copies.push({
           id,
           originalFilename: remap(seg.originalFilename),
+          stillImage: seg.stillImage ? remap(seg.stillImage) : null,
           durationMs: seg.durationMs,
           thumbnail,
           editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
@@ -2299,7 +2307,9 @@ export async function prepareClipsCopy(
   // The files of clips skipped part-way (their cover, a first file) go now.
   const used = new Set(
     copies.flatMap((c) =>
-      [c.originalFilename, c.editedFilename, c.thumbnail].filter((f): f is string => !!f),
+      [c.originalFilename, c.editedFilename, c.stillImage, c.thumbnail].filter(
+        (f): f is string => !!f,
+      ),
     ),
   );
   deleteWritten(used);

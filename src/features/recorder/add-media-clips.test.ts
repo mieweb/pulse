@@ -150,6 +150,25 @@ function video(name: string): PickedMedia {
 const signal = () => new AbortController().signal;
 
 describe('addMediaClips', () => {
+  it('retains the camera photo alongside its fallback movie, independent of the temporary capture', async () => {
+    const d = await abc();
+    const photo = join(env.cacheDir, 'camera.jpg');
+    writeFileSync(photo, 'full camera JPEG');
+    const { added } = await addMediaClips(
+      [{ type: 'captured-still', uri: `file://${photo}` }, image('import')],
+      d,
+      { signal: signal() },
+    );
+    const clips = await segmentsForDraft(d);
+    const still = clips.find((seg) => seg.id === added[0])!;
+    expect(still.durationMs).toBe(3000);
+    expect(still.stillImage).toBeTruthy();
+    expect(readFileSync(join(env.docDir, still.stillImage!), 'utf8')).toBe('full camera JPEG');
+    expect(existsSync(join(env.docDir, still.originalFilename))).toBe(true);
+    expect(clips.find((seg) => seg.id === added[1])!.stillImage).toBeNull();
+    expect(existsSync(photo)).toBe(true);
+  });
+
   it('stores mixed media in tap order at one split and checkpoints a single Undo step', async () => {
     const d = await abc();
     const [first] = await segmentsForDraft(d);
@@ -428,10 +447,13 @@ describe('a draft deleted before the row is written', () => {
     });
     const src = join(env.cacheDir, 'picked.mp4');
     writeFileSync(src, 'video');
+    const photo = join(env.cacheDir, 'original.jpg');
+    writeFileSync(photo, 'picture');
     await expect(
       storeClip(`file://${src}`, {
         draftId: d,
         segmentId: `${d}-1`,
+        stillUri: `file://${photo}`,
         owned: false,
         signal: signal(),
         anchor: { at: 'end' },

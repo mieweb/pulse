@@ -4,6 +4,7 @@ import * as Crypto from 'expo-crypto';
 import { holdMediaPaths } from '@/core/media-holds';
 import {
   captureVoiceoverAnchor,
+  stillVoiceoverAnchor,
   correctionSourceCut,
   placeVoiceoverTakes,
 } from '@/core/media/voiceover-placement';
@@ -19,12 +20,17 @@ import {
   toFileUri,
 } from '@/utils/file-store';
 import { parseCaptionEdit } from './captions';
-import { voiceoverPictureSignature } from '@/utils/segment-window';
+import { narratedStillMs, voiceoverPictureSignature } from '@/utils/segment-window';
 import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
 import { db, expoDb } from './client';
 import { beginDraftMutation, dropHistoryFiles } from './drafts';
 import { noteHeldFiles } from './held-files';
 import { assertEditable, LibraryError } from './host-context';
+import {
+  applyNarratedStill,
+  prepareNarratedStill,
+  restoreNarratedStillLength,
+} from './still-narration';
 import { drafts, segments, voiceoverTakes, type VoiceoverTake } from './schema';
 
 // Fully replaced takes retain their source and transcript for Undo.
@@ -88,6 +94,8 @@ export async function getVoiceover(draftId: string): Promise<VoiceoverState> {
 
 export type NewVoiceoverTake = {
   draftId: string;
+  /** This recording starts at the captured still's first frame and sets its length. */
+  stillSegmentId?: string;
   cacheUri: string;
   startMs: number;
   recordStartMs: number;
@@ -124,7 +132,17 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
   await beginDraftMutation(draftId);
   const id = Crypto.randomUUID();
   let filename: string | undefined;
+  let still: Awaited<ReturnType<typeof prepareNarratedStill>> | undefined;
   try {
+    if (input.stillSegmentId) {
+      still = await prepareNarratedStill(
+        draftId,
+        input.stillSegmentId,
+        narratedStillMs((trimEndMs - trimStartMs) / playbackRate),
+        id,
+        input.pictureSignature,
+      );
+    }
     filename = await persistVoiceoverRecording(cacheUri, draftId, id);
     // A Send or delete may have occurred while the media moved. Recheck before inserting.
     await beginDraftMutation(draftId);
@@ -154,17 +172,21 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         .orderBy(desc(voiceoverTakes.sequence))
         .get();
       const recording = { startMs, recordStartMs, durationMs, trimStartMs, playbackRate };
-      const pictureAnchor = captureVoiceoverAnchor(recording, picture, input.layout);
+      const resized = still && applyNarratedStill(tx, picture, still);
+      const pictureAnchor = resized
+        ? stillVoiceoverAnchor(resized, startMs, picture, input.layout)
+        : captureVoiceoverAnchor(recording, picture, input.layout);
       let replacedSequence: number | null = null;
       let replacedTrimEndMs: number | null = null;
-      if (input.replaceTakeId != null) {
+      const replaceTakeId = still ? still.prior?.id : input.replaceTakeId;
+      if (replaceTakeId != null) {
         const target = tx
           .select()
           .from(voiceoverTakes)
           .where(
             and(
               eq(voiceoverTakes.draftId, draftId),
-              eq(voiceoverTakes.id, input.replaceTakeId),
+              eq(voiceoverTakes.id, replaceTakeId),
               activeTake(),
             ),
           )
@@ -187,8 +209,9 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
             'The narration changed during recording. Close Voiceover and record the correction again.',
           );
         }
-        const cut =
-          input.replaceSourceMs ?? correctionSourceCut(target, { ...recording, pictureAnchor });
+        const cut = still
+          ? target.trimStartMs
+          : (input.replaceSourceMs ?? correctionSourceCut(target, { ...recording, pictureAnchor }));
         if (
           cut == null ||
           !Number.isFinite(cut) ||
@@ -233,9 +256,14 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
       return take;
     });
     deleteQuietly(toFileUri(cacheUri));
+    if (still?.newFile)
+      await dropHistoryFiles([still.source]).catch((error) =>
+        console.warn('[still] old movie cleanup', error),
+      );
     return saved;
   } catch (error) {
     if (filename) deleteQuietly(absolutize(filename));
+    if (still?.newFile) deleteQuietly(absolutize(still.newFile));
     throw error;
   }
 }
@@ -371,6 +399,7 @@ function retainVoiceoverRedo(
         if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return false;
         for (const change of changes) writeCorrection(tx, change.before);
         tx.insert(voiceoverTakes).values(removed).run();
+        restoreNarratedStillLength(tx, draftId, removed.pictureAnchor);
         tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
         return true;
       });
@@ -419,6 +448,7 @@ export async function undoVoiceoverTake(
     const changes = withoutTake(removed, remaining);
     for (const change of changes) writeCorrection(tx, change.after);
     tx.delete(voiceoverTakes).where(eq(voiceoverTakes.id, removed.id)).run();
+    restoreNarratedStillLength(tx, draftId, removed.pictureAnchor);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
     if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
     return {
@@ -467,13 +497,14 @@ async function updateActiveTake(
 ): Promise<void> {
   await beginDraftMutation(draftId);
   db.transaction((tx) => {
-    const result = tx
+    const [take] = tx
       .update(voiceoverTakes)
       .set(values)
       .where(and(eq(voiceoverTakes.draftId, draftId), eq(voiceoverTakes.id, takeId), activeTake()))
-      .run();
-    if (!result.changes)
-      throw new LibraryError('not_found', 'The narration take is no longer available.');
+      .returning({ anchor: voiceoverTakes.pictureAnchor })
+      .all();
+    if (!take) throw new LibraryError('not_found', 'The narration take is no longer available.');
+    if ('playbackRate' in values) restoreNarratedStillLength(tx, draftId, take.anchor);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
   });
 }

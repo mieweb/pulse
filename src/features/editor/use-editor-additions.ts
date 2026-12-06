@@ -68,6 +68,7 @@ export function useEditorAdditions({
   leaveEditMode,
   openOver,
   onAddClips,
+  onNarrateStill,
   screenCapture,
   placeLabels,
 }: {
@@ -89,6 +90,7 @@ export function useEditorAdditions({
   beginBatch: (key: string) => Promise<void>;
   endBatch: (key: string) => void;
   leaveEditMode: () => void;
+  onNarrateStill?: (segmentId: string) => void;
   /** Open a screen over the editor, once its pending writes are stored. */
   openOver: (go: () => void) => void;
 } & Pick<EditorScreenProps, 'onAddClips' | 'screenCapture' | 'placeLabels'>) {
@@ -183,7 +185,13 @@ export function useEditorAdditions({
       );
       recordAdded(ids, splits, batchKey);
     }
-    const goal = playheadGoal(focused ? takeEditorReturn(draftId) : null, grouped.placeAfter);
+    const returning = focused ? takeEditorReturn(draftId) : null;
+    if (returning?.narrateStillId) {
+      pendingGoal.current = null;
+      onNarrateStill?.(returning.narrateStillId);
+      return;
+    }
+    const goal = playheadGoal(returning, grouped.placeAfter);
     if (!goal) return;
     leaveEditMode();
     const placed = placeGoal(goal);

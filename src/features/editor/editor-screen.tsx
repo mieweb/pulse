@@ -89,6 +89,7 @@ import {
   cutSegmentRange,
   cutTranscriptRanges,
   editBeatTranscripts,
+  segmentsForDraft,
   setDraftCaptionY,
   splitSegment,
   type BeatTranscriptEdit,
@@ -123,6 +124,7 @@ import { previewBuildFailed, usePreviewTransport } from '@/features/editor/use-p
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
+import { stillForVoiceover, stillPreviewTime } from './voiceover-timing';
 import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/voiceover-controls';
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
@@ -155,7 +157,13 @@ import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
 import { userMessage } from '@/utils/user-message';
 import { TILE_HEIGHT } from '@/features/editor/clip-tile';
-import { clipRender, sourceAtTime, type ClipCrop, type ParsedEdit } from '@/utils/segment-window';
+import {
+  canNarrateStill,
+  clipRender,
+  sourceAtTime,
+  type ClipCrop,
+  type ParsedEdit,
+} from '@/utils/segment-window';
 import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
@@ -235,6 +243,7 @@ export function EditorScreen({
   draftId,
   allowEmpty = false,
   clipId,
+  narrateStillId,
   anchor: openAnchor,
   view: openView,
   reviewCut,
@@ -278,7 +287,10 @@ export function EditorScreen({
   }, [activePlacement, confirmation]);
   const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
+  const [pendingStill, setPendingStill] = useState(narrateStillId);
+  const [stillTarget, setStillTarget] = useState<string>();
   const voiceoverMode = mode === 'voiceover';
+  const narratingStill = voiceoverMode ? stillTarget : undefined;
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
@@ -456,6 +468,7 @@ export function EditorScreen({
     draft.segments,
     measuredPicture,
     !!(arrows.length || captions.lines.length),
+    narratingStill,
   );
   const [historyDirection, setHistoryDirection] = useState<HistoryDirection | null>(null);
   const historyRows = useMemo(
@@ -614,6 +627,56 @@ export function EditorScreen({
     placed,
     allowEmpty,
     draft.loaded,
+  ]);
+  // Both capture-and-narrate and a timeline selection identify a beat by ID; its index can
+  // change while the recorder's queued additions are settling on the returning editor.
+  useEffect(() => {
+    if (!pendingStill || !focused || !draft.loaded) return;
+    let live = true;
+    const open = async () => {
+      const i = draft.segments.findIndex((s) => s.id === pendingStill && canNarrateStill(s));
+      if (i < 0) {
+        // The recorder committed before returning, but its live-query notification may still
+        // be queued. A deleted or trimmed beat can never become ready for this request.
+        const rows = await segmentsForDraft(draftId);
+        if (!rows.some((s) => s.id === pendingStill && canNarrateStill(s)))
+          throw new Error('This still is no longer available to narrate.');
+        return;
+      }
+      if (builtStatus?.error) throw new Error(builtStatus.error);
+      if (!builtStatus?.ready || builtStatus.clipStartsMs.length !== clips.length) return;
+      ctl.pause();
+      ctl.seekTo(stillPreviewTime(builtStatus.clipStartsMs[i], draft.segments[i].durationMs));
+      if (!(await ctl.waitUntilSettled()))
+        throw new Error('Select the still and tap Narrate to try again.');
+      if (!live) return;
+      setPendingStill(undefined);
+      setStillTarget(pendingStill);
+      setView('timeline');
+      setMode('voiceover');
+    };
+    void open().catch((error: unknown) => {
+      if (!live) return;
+      setPendingStill(undefined);
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t show the still',
+        message: userMessage(error, 'Select the still and try again.', 'open still narration'),
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [
+    pendingStill,
+    focused,
+    draft.loaded,
+    draft.segments,
+    draftId,
+    builtStatus,
+    clips.length,
+    ctl,
+    showToast,
   ]);
   // The scale the timeline opens at, once the clips are known: the clip it was opened on fitted
   // (`clipZoom`, ready to trim), or the whole draft when it's short (`draftZoom`).
@@ -898,6 +961,7 @@ export function EditorScreen({
       builtStatus.clipStartsMs.length === clips.length,
     pause: ctl.pause,
     seekTo: ctl.seekTo,
+    onNarrateStill: setPendingStill,
     recordAdded: history.recordAdded,
     beginBatch: history.beginBatch,
     endBatch: history.endBatch,
@@ -1402,7 +1466,7 @@ export function EditorScreen({
   // Nothing to play until an edit (or Undo) builds a timeline again (#365). Pause still works.
   const playBlocked = previewBuildFailed(status) && !playing;
   const togglePreview = () => {
-    if (playBlocked) return;
+    if (playBlocked || narratingStill) return;
     if (voiceoverMode) {
       if (voiceover.busy) return;
       voiceover.selectAt(ctl.getPlayheadMs());
@@ -1424,6 +1488,17 @@ export function EditorScreen({
     if (voiceoverEntryDisabled) return;
     keepTyped();
     ctl.pause();
+    const still = stillForVoiceover(
+      draft.segments,
+      layout,
+      ctl.getPlayheadMs(),
+      takeId ? (narrationOf(takeId)?.pictureAnchor ?? null) : undefined,
+    );
+    if (still) {
+      setPendingStill(still);
+      return;
+    }
+    setStillTarget(undefined);
     setMode('voiceover');
     setView('timeline');
     if (at != null && takeId) voiceover.selectCorrection(takeId, at);
@@ -1552,7 +1627,7 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
-  const playDisabled = (voiceoverMode && voiceover.busy) || playBlocked;
+  const playDisabled = !!narratingStill || (voiceoverMode && voiceover.busy) || playBlocked;
   const play = (
     <Pressable
       onPress={togglePreview}
@@ -1779,9 +1854,12 @@ export function EditorScreen({
         {/* One container for both views: hidden until the playhead is placed (its style stays on one
             view, never moved between two). */}
         <Animated.View
-          importantForAccessibility={behindCrop}
           style={[{ height: stripHeight }, trackStyle, choosingShape && styles.hidden]}
-          pointerEvents={placing || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'}>
+          accessibilityElementsHidden={!!narratingStill}
+          importantForAccessibility={narratingStill ? 'no-hide-descendants' : behindCrop}
+          pointerEvents={
+            placing || narratingStill || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'
+          }>
           {view === 'timeline' ? (
             <TimelineStrip
               clips={clips}
@@ -2005,6 +2083,7 @@ export function EditorScreen({
                   onClose={() => setNarrationTranscript(false)}
                   onCorrect={(takeId, at) => {
                     setNarrationTranscript(false);
+                    setStillTarget(undefined);
                     voiceover.selectCorrection(takeId, at);
                   }}
                 />
@@ -2089,6 +2168,11 @@ export function EditorScreen({
                     edited={sel.canReset}
                     canSplit={canSplit && !add.busy}
                     busy={splitBusy || history.busy}
+                    onNarrate={
+                      draft.segments[current] && canNarrateStill(draft.segments[current])
+                        ? () => setPendingStill(sel.id)
+                        : undefined
+                    }
                     onSplit={split}
                     onFlip={() => edit(null, flippedEdit)}
                     onRotate={() => edit('rotate', rotated)}

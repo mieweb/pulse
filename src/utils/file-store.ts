@@ -71,6 +71,22 @@ export async function persistRecording(
   return segmentRelPath(draftId, segmentId);
 }
 
+/** Keep the full camera JPEG independently of the timeline movie and its small cover. */
+export async function persistStillImage(
+  cacheUri: string,
+  draftId: string,
+  segmentId: string,
+): Promise<string> {
+  const dest = new File(segmentsDir(draftId), `${segmentId}.still.jpg`);
+  try {
+    await new File(toFileUri(cacheUri)).copy(dest);
+  } catch (error) {
+    deleteQuietly(dest.uri);
+    throw error;
+  }
+  return `drafts/${draftId}/segments/${dest.name}`;
+}
+
 /** Stage a narration source, retaining the cache file until its row has committed. */
 export async function persistVoiceoverRecording(
   cacheUri: string,

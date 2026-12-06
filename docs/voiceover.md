@@ -5,6 +5,22 @@ correct a take from the playhead, edit its transcript, or fit a short overrun to
 Narration records, plays in the editor and exports on iOS and Android (see [Android](#android)).
 See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
+## Narrating a camera still
+
+Tap the camera button beside Record once per shot. Each tap adds a separate still to the
+timeline. An unnarrated still plays for three seconds. To capture a shot and explain it
+right away, open the recorder’s **+** menu and choose **Capture still and narrate**. Both actions
+are also available under **Tools**.
+
+To narrate later, tap a captured still’s thumbnail in the editor and choose **Narrate**.
+You can also choose **+ → Voiceover** on the still. Tap **Start**, speak, then tap **Stop**. Pulse holds that image while you speak. A seven-second
+take makes a seven-second beat. Return to **Narrate** and record a two-second replacement
+to shorten the beat to two seconds. The picture ends on a video frame so the last audio sample plays. Later beats and their picture-anchored narration move
+with the cut. You can add timed callouts to the still in the editor and see them in the export.
+
+This timing applies to whole captured stills. After trimming, splitting, or changing the speed
+of a beat, use the usual timeline Voiceover controls to narrate across the edited picture.
+
 ## Using it
 
 Open a draft in the editor and tap the microphone in **Timeline** or choose **+ → Voiceover** in

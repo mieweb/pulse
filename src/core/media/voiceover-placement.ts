@@ -29,7 +29,7 @@ type MeasuredLength = {
   speed: number;
   lengthMs: number;
 };
-type PictureAnchor = { version: 1; beats: BeatWindow[]; measured?: MeasuredLength[] };
+type PictureAnchor = { version: 1; beats: BeatWindow[]; measured?: MeasuredLength[]; still?: true };
 export const EMPTY_VOICEOVER_ANCHOR = '{"version":1,"beats":[]}';
 
 const sameTime = (a: number, b: number) => Math.abs(a - b) < 0.00001;
@@ -67,6 +67,41 @@ function beatWindows(
 const beatEnd = (b: BeatWindow) => b.startMs + (b.outMs - b.inMs) / b.speed;
 const videoTime = (b: BeatWindow, at: number) => b.inMs + (at - b.startMs) * b.speed;
 const draftTime = (b: BeatWindow, source: number) => b.startMs + (source - b.inMs) / b.speed;
+
+/** A take that owns a still's duration stays on that beat, even when recorded over its old end. */
+export function stillVoiceoverAnchor(
+  segment: Segment,
+  startMs: number,
+  previous: readonly Segment[],
+  layout?: PictureLayout,
+): string {
+  // A native start can differ from the estimated prefix, especially after trimming video.
+  // The resized beat's old length is obsolete. Keep the measurements for every other beat.
+  const lineage = segment.voiceoverLineage ?? segment.id;
+  const measured = layout
+    ? beatWindows(previous, layout).readings.filter((r) => r.lineage !== lineage)
+    : [];
+
+  return JSON.stringify({
+    version: 1,
+    still: true,
+    ...(measured.length && { measured }),
+    beats: [
+      {
+        lineage: segment.voiceoverLineage ?? segment.id,
+        startMs,
+        inMs: 0,
+        outMs: segment.durationMs,
+        speed: 1,
+      },
+    ],
+  } satisfies PictureAnchor);
+}
+
+export function narratedStillLineage(value: string | null): string | undefined {
+  const anchor = parseAnchor(value);
+  return anchor?.still === true ? anchor.beats[0].lineage : undefined;
+}
 
 export function captureVoiceoverAnchor(
   take: Pick<VoiceoverTake, 'startMs' | 'recordStartMs' | 'durationMs' | 'trimStartMs'>,
@@ -112,6 +147,14 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
         return;
       lastStart = b.startMs;
     }
+    if (
+      anchor.still !== undefined &&
+      (anchor.still !== true ||
+        anchor.beats.length !== 1 ||
+        anchor.beats[0].inMs !== 0 ||
+        anchor.beats[0].speed !== 1)
+    )
+      return;
     if (
       anchor.measured !== undefined &&
       (!Array.isArray(anchor.measured) ||

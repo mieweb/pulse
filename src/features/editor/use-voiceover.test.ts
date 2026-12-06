@@ -49,7 +49,19 @@ jest.mock('react', () => ({
 jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
+const mockStillMic = {
+  prepare: jest.fn(async () => {}),
+  start: jest.fn(),
+  stop: jest.fn(async () => ({ still: true, uri: 'file:///still.m4a' })),
+  cancel: jest.fn(),
+};
+const mockProbe = jest.fn(async (_uri: string) => ({ durationMs: 7000 }));
+jest.mock('./still-microphone', () => ({ stillMicrophone: () => mockStillMic }));
+jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
+  virtual: true,
+});
 let mockTakes: unknown[] = [];
+let stillId: string | undefined;
 let segments: Segment[];
 const defaultLayout = { starts: [0, 5200], totalMs: 30000 };
 let layout: typeof defaultLayout;
@@ -158,6 +170,9 @@ function render(ctl: ReturnType<typeof controller>, enabled = true) {
     true,
     layout,
     segments,
+    false,
+    false,
+    stillId,
   );
 }
 async function mount(ctl: ReturnType<typeof controller>) {
@@ -170,6 +185,7 @@ async function mount(ctl: ReturnType<typeof controller>) {
   return render(ctl);
 }
 beforeEach(() => {
+  stillId = undefined;
   mockTakes = [];
   segments = [];
   layout = defaultLayout;
@@ -686,3 +702,50 @@ it.each(['undo', 'mute'] as const)(
     expect(callsBeforeEarlierWriteSettled).toBe(0);
   },
 );
+
+it('records a whole still from its start past the silent fallback, and can replace it with a short take', async () => {
+  stillId = 'middle';
+  segments = [
+    clip('first', 3000),
+    { ...clip(stillId, 3000), stillImage: 'middle.jpg' },
+    clip('last', 3000),
+  ];
+  layout = { starts: [0, 3000, 6000], totalMs: 9000 };
+  const ctl = controller(3700);
+  ctl.totalMs = 9000;
+  // Ordinary narration crosses this still. A still retake must only replace its own earlier take.
+  mockTakes = [redoReceipt('across', 2500).removed];
+  const vo = await mount(ctl);
+  expect(vo.canUndo).toBe(false);
+  vo.undo();
+  expect(mockUndoTake).not.toHaveBeenCalled();
+  vo.press();
+  await drain();
+  vo.onTime(9000, false);
+  expect(render(ctl).phase).toBe('recording');
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
+  vo.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0]).toMatchObject({
+    stillSegmentId: stillId,
+    startMs: 3000,
+    recordStartMs: 3000,
+    trimStartMs: 0,
+    trimEndMs: 7000,
+    durationMs: 7000,
+    cacheUri: 'file:///still.m4a',
+  });
+  expect(mockAddTake.mock.calls[0][0]).not.toHaveProperty('replaceTakeId');
+  expect(mockStillMic.prepare).toHaveBeenCalledTimes(1);
+  mockProbe.mockResolvedValueOnce({ durationMs: 2000 });
+  render(ctl).press();
+  render(ctl).release();
+  await drain();
+  expect(mockAddTake.mock.calls[1][0]).toMatchObject({
+    stillSegmentId: stillId,
+    startMs: 3000,
+    durationMs: 2000,
+    trimEndMs: 2000,
+  });
+});

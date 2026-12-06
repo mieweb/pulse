@@ -154,6 +154,7 @@ function pictureRows(
       label: String(rows.length + 1),
       voiceoverLineage: null,
       originalFilename: destination,
+      stillImage: segment.stillImage ? files.get(segment.stillImage)! : null,
       durationMs: segment.editedFilename
         ? (segment.editedDurationMs ?? segment.durationMs)
         : segment.durationMs,
@@ -346,8 +347,8 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
   const { pieces, durationMs } = picturePieces(source, windows, layout);
   const files = new Map<string, string>();
   for (const { segment } of pieces) {
-    const file = clipRender(segment).file;
-    if (!files.has(file)) {
+    for (const file of [clipRender(segment).file, segment.stillImage]) {
+      if (!file || files.has(file)) continue;
       const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1] ?? 'mp4';
       files.set(file, `drafts/${draftId}/segments/${Crypto.randomUUID()}.${ext}`);
     }

@@ -9,6 +9,15 @@ of its own (a namespace), and adds three tables that never leave the phone: the 
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
 
+## Captured still beats
+
+A captured beat keeps its camera photo in `segments.still_image` (migration 0032) and a silent
+MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
+voiceover and the new picture duration commit together. If the picture needs a longer movie,
+the replacement is written before the transaction. Shorter retakes use an earlier out-point
+in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
+photo as well as the clip. Earlier recordings and imported clips have a null `still_image`.
+
 ## Saves
 
 `src/db/durability.ts` sets these pragmas when the database opens:

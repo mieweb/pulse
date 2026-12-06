@@ -7,6 +7,14 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Still capture and narration
+
+The recorder groups still capture with Record and + in its lower controls. Repeated taps
+capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
+The + menu offers immediate narration, and the clip toolbar offers
+**Narrate** when a whole camera still is selected. **Start** and **Stop** are the tap
+alternative to holding the recording control. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+
 ## iOS quick capture setup
 
 On a device with supported recording shortcuts, **About → Tips** sits above **Release notes**. Tap the heading to expand or collapse the list. A light bulb (💡) marks an unfinished tip and a muted checked box (☑︎) marks a completed one. Tap **Quick capture** in either state to open its guide. **Capture guide** beside **Compatibility** gives the same guide a second entry point farther down the sheet.

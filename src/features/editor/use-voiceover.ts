@@ -1,11 +1,11 @@
-import type { PreviewStatus } from '@mieweb/pulse-editor';
+import { probe, type PreviewStatus } from '@mieweb/pulse-editor';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { voiceoverSignature } from '@/core/media/merge-signature';
 import { savePictureLayout } from '@/core/media/voiceover-layout';
-import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { narratedStillLineage, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import type { Segment, VoiceoverTake } from '@/db/schema';
 import { setVoiceoverQueuePaused } from '@/features/transcription/clip-queue';
 import { toVoiceoverMix } from '@/core/media/voiceover';
@@ -20,7 +20,7 @@ import {
   voiceoverTakesQuery,
 } from '@/db/voiceovers';
 import { claimAudioSession } from '@/utils/audio-session';
-import { voiceoverPictureSignature } from '@/utils/segment-window';
+import { canNarrateStill, voiceoverPictureSignature } from '@/utils/segment-window';
 import { deleteQuietly } from '@/utils/file-store';
 import { userMessage } from '@/utils/user-message';
 
@@ -29,10 +29,12 @@ import { trackAtomicDraftWrite } from './draft-writes';
 import {
   correctionTarget,
   recordingBeat,
+  stillPreviewTime,
   takeAtPlayhead,
   type BeatLayout,
 } from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
+import { stillMicrophone } from './still-microphone';
 import { appStateInterrupts, VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
 
 /** Each receipt owns the audio of an undone take until redo, a new take, or editor exit. */
@@ -55,6 +57,7 @@ export function useVoiceover(
   segments: readonly Segment[],
   measuredPicture = false,
   hasTimedOverlays = false,
+  stillId?: string,
 ) {
   const { data: rows } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const takes = useMemo(
@@ -122,7 +125,7 @@ export function useVoiceover(
   const selectedTakeId =
     selection && (explicitSelection ?? takeAtPlayhead(takes, selection.at)?.id);
   const future = useRef<VoiceoverRedo[]>([]);
-  const [hasRedo, setHasRedo] = useState(false);
+  const [redoTake, setRedoTake] = useState<VoiceoverTake>();
   const recording = useRef<{
     replaceTakeId?: string;
     replaceSnapshot?: NewVoiceoverTake['replaceSnapshot'];
@@ -146,7 +149,7 @@ export function useVoiceover(
       discardRedo(receipts);
       undoing.current = false;
       setUndoBusy(false);
-      setHasRedo(false);
+      setRedoTake(undefined);
     };
   }, [draftId]);
 
@@ -154,42 +157,50 @@ export function useVoiceover(
     if (!enabled || !focused) return;
     const receipts = future.current;
     let live = true;
-    claimAudioSession();
+    if (!stillId) claimAudioSession();
     ctl.pause();
     const native = () => {
       if (!ctl.ref) throw new Error('Wait for the video preview to load, then try again.');
       return ctl.ref;
     };
-    const current = new VoiceoverSession({
-      prepare: () => native().prepareVoiceover(),
+    const mic = stillId ? stillMicrophone((error) => current.interrupt(error)) : undefined;
+    const current: VoiceoverSession = new VoiceoverSession({
+      prepare: mic?.prepare ?? (() => native().prepareVoiceover()),
       start: async () => {
         // A fling or unfinished seek cannot race the native capture/playback anchor.
         if (ctl.dragging || ctl.afterBuild != null || ctl.seeking())
           throw new Error('Let the timeline settle, then hold to record.');
+        if (mic) return mic.start();
         return native().startVoiceover(recording.current.allowOverrun ?? false);
       },
-      stop: () => native().stopVoiceover(),
-      cancel: () => ctl.ref?.cancelVoiceover(),
+      stop: mic?.stop ?? (() => native().stopVoiceover()),
+      cancel: mic?.cancel ?? (() => ctl.ref?.cancelVoiceover()),
       discard: (take) => deleteQuietly(take.uri),
       save: async (take, recordStartMs) => {
-        const trimEndMs = Math.min(
-          take.durationMs,
-          take.sourceStartMs + (take.endMs - take.startMs),
-        );
         const target = recording.current;
+        // Measure the finalized audio, including on Retry. JS button timing and the silent
+        // fallback length both differ from what the saved file will actually play.
+        const still = 'still' in take;
+        const durationMs = still ? (await probe(take.uri)).durationMs : take.durationMs;
+        const startMs = still ? recordStartMs : take.startMs;
+        const trimStartMs = still ? 0 : take.sourceStartMs;
+        const trimEndMs = still
+          ? durationMs
+          : Math.min(durationMs, trimStartMs + (take.endMs - startMs));
         const fit =
           target.beatEnd == null
             ? null
-            : fitNarration(trimEndMs - take.sourceStartMs, target.beatEnd - take.startMs);
+            : fitNarration(trimEndMs - trimStartMs, target.beatEnd - startMs);
         const rate = fit?.rate ?? 1;
         const saved = await trackAtomicDraftWrite(draftId, () =>
           addVoiceoverTake({
             draftId,
             cacheUri: take.uri,
-            startMs: take.startMs,
+            startMs,
             recordStartMs,
-            durationMs: take.durationMs,
-            trimStartMs: take.sourceStartMs,
+            durationMs,
+            trimStartMs,
+            ...(still && { stillSegmentId: stillId }),
             trimEndMs,
             layout: target.layout,
             pictureSignature: target.pictureSignature,
@@ -207,23 +218,27 @@ export function useVoiceover(
         if (future.current === receipts) {
           // A failed recording or save leaves the forward branch available.
           discardRedo(receipts);
-          setHasRedo(false);
+          setRedoTake(undefined);
         }
-        console.info('[voiceover] capture timing', {
-          startMs: take.startMs,
-          endMs: take.endMs,
-          pressToPlaybackMs: take.pressToPlaybackMs,
-          pressToCaptureMs: take.pressToCaptureMs,
-          stopAlignmentMs: take.stopAlignmentMs,
-          audioVideoOffsetMs: take.audioVideoOffsetMs,
-        });
+        if (!still)
+          console.info('[voiceover] capture timing', {
+            startMs: take.startMs,
+            endMs: take.endMs,
+            pressToPlaybackMs: take.pressToPlaybackMs,
+            pressToCaptureMs: take.pressToCaptureMs,
+            stopAlignmentMs: take.stopAlignmentMs,
+            audioVideoOffsetMs: take.audioVideoOffsetMs,
+          });
         if (live) {
           // New audio options rebuild the composition; place after that swap too.
           setFeedback(fit ? { message: fit.message, takeId: saved.id, rate } : null);
           const last = currentParts(saved).at(-1);
-          const end = last
-            ? Math.min(ctl.totalMs, last.startMs + takeDuration(last))
-            : ctl.getPlayheadMs();
+          // Stay on the paused still after a save so a second Start retakes this same beat.
+          const end = still
+            ? stillPreviewTime(recordStartMs, durationMs)
+            : last
+              ? Math.min(ctl.totalMs, last.startMs + takeDuration(last))
+              : ctl.getPlayheadMs();
           setSelection({ at: end, takeId: last ? saved.id : undefined });
           ctl.endTrim(end);
           await ctl.waitUntilSettled();
@@ -252,8 +267,14 @@ export function useVoiceover(
       setSelection(undefined);
       if (session.current === current) session.current = null;
     };
-  }, [draftId, ctl, enabled, focused]);
+  }, [draftId, ctl, enabled, focused, stillId]);
 
+  const still = stillId ? segments.find((segment) => segment.id === stillId) : undefined;
+  const lineage = still?.voiceoverLineage ?? stillId;
+  const belongsToStill = (take?: VoiceoverTake) =>
+    !!take && !!lineage && narratedStillLineage(take.pictureAnchor) === lineage;
+  const stillTake = stillId ? takes.filter(belongsToStill).at(-1) : undefined;
+  const showRedo = !!redoTake && (!stillId || belongsToStill(redoTake));
   const busy = undoBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
   const release = () => session.current?.release() ?? Promise.resolve();
   const changeHistory = async (direction: 'undo' | 'redo') => {
@@ -267,9 +288,12 @@ export function useVoiceover(
     const explicitId = selection?.at === at ? explicitSelection : undefined;
     const undoTarget =
       direction === 'undo' && !saving
-        ? (explicitId ?? takeAtPlayhead(takes, at)?.id ?? takes.at(-1)?.id)
+        ? stillId
+          ? stillTake?.id
+          : (explicitId ?? takeAtPlayhead(takes, at)?.id ?? takes.at(-1)?.id)
         : undefined;
-    if (direction === 'undo' && !saving && !undoTarget && rows.length) return;
+    if (direction === 'undo' && !saving && !undoTarget && (stillId || rows.length)) return;
+    if (direction === 'redo' && !showRedo) return;
     const receipts = future.current;
     // Own this one until the write settles, even if the editor closes meanwhile.
     const receipt = direction === 'redo' ? receipts.pop() : undefined;
@@ -302,7 +326,9 @@ export function useVoiceover(
           if (session.current === mic) setSelection(undefined);
           return;
         }
-        position = Math.min(ctl.totalMs, last.startMs + takeDuration(last));
+        position = stillId
+          ? stillPreviewTime(last.startMs, takeDuration(last))
+          : Math.min(ctl.totalMs, last.startMs + takeDuration(last));
         selected = restored.id;
       } else {
         // An Undo immediately after Stop waits for that take's durable write.
@@ -336,7 +362,7 @@ export function useVoiceover(
       if (future.current === receipts) {
         undoing.current = false;
         setUndoBusy(false);
-        setHasRedo(receipts.length > 0);
+        setRedoTake(receipts.at(-1)?.removed);
       }
     }
   };
@@ -344,10 +370,11 @@ export function useVoiceover(
     takes,
     recordings: rows,
     mix,
+    stillId,
     fitEnabled,
     setFitEnabled,
     notice,
-    selectedTakeId,
+    selectedTakeId: stillId ? stillTake?.id : selectedTakeId,
     clearSelection: () => setSelection(undefined),
     leaveForPicture: () => {
       // A touch can arrive before the recording/saving state has rendered.
@@ -365,24 +392,31 @@ export function useVoiceover(
     error,
     busy,
     undoBusy,
-    hasRedo,
-    canRedo: hasRedo && !undoBusy && phase === 'ready',
+    hasRedo: showRedo,
+    canRedo: showRedo && !undoBusy && phase === 'ready',
     canUndo:
       !undoBusy &&
       (phase === 'ready' || phase === 'saving') &&
-      (takes.length > 0 || phase === 'saving'),
+      ((stillId ? !!stillTake : takes.length > 0) || phase === 'saving'),
     sourceMuted,
     voiceoverMuted,
     retry: () => void session.current?.retry(),
     press: () => {
-      const recordStartMs = ctl.getPlayheadMs();
       if (undoing.current || session.current?.phase !== 'ready') return;
+      const index = stillId
+        ? segments.findIndex((s) => s.id === stillId && canNarrateStill(s))
+        : -1;
+      if (stillId && index < 0) {
+        setFeedback({ message: 'The still changed. Select the beat again.' });
+        return;
+      }
+      const recordStartMs = index < 0 ? ctl.getPlayheadMs() : layout.starts[index];
       if (recordStartMs >= ctl.totalMs - 1) {
         setFeedback({ message: 'Move the playhead before the end to record.' });
         return;
       }
-      const beat = fitEnabled ? recordingBeat(layout, recordStartMs) : null;
-      const hit = correctionTarget(takes, recordStartMs, selectedTakeId);
+      const beat = !stillId && fitEnabled ? recordingBeat(layout, recordStartMs) : null;
+      const hit = stillId ? null : correctionTarget(takes, recordStartMs, selectedTakeId);
       const target = hit?.take;
       recording.current = {
         replaceTakeId: target?.id,
@@ -417,7 +451,7 @@ export function useVoiceover(
         }
       }
       wasPlaying.current = playing;
-      if (!playing && ms >= ctl.totalMs - 50) void session.current?.release();
+      if (!stillId && !playing && ms >= ctl.totalMs - 50) void session.current?.release();
     },
     onStatus: (status: PreviewStatus) => {
       ctl.onStatus(status);

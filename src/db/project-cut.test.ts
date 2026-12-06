@@ -82,6 +82,17 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
 });
+it('keeps a private copy of the camera photo when cutting an edited project', async () => {
+  const photo = 'drafts/test/segments/camera.still.jpg';
+  writeFileSync(join(env.docDir, photo), 'camera original');
+  db.update(segments).set({ stillImage: photo }).where(eq(segments.id, 'b')).run();
+  const { draftId } = await save('cue');
+  const copies = readProjectCutSource(draftId).segments.filter((row) => row.stillImage);
+  expect(copies).toHaveLength(2);
+  expect(copies[1].stillImage).toBe(copies[0].stillImage);
+  expect(copies[0].stillImage).toContain(`drafts/${draftId}/segments/`);
+  expect(readFileSync(join(env.docDir, copies[0].stillImage!), 'utf8')).toBe('camera original');
+});
 it('carries independent source-timed callouts and the draft caption choices into a review copy', async () => {
   const callout = {
     id: 'point',

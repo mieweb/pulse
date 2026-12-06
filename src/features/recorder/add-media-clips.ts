@@ -5,6 +5,7 @@ import { type ClipAnchor, END } from '@/core/clip-anchor';
 import { describeError, formatSeconds } from '@/features/upload/core/upload-log';
 import { deleteQuietly } from '@/utils/file-store';
 import { isOutOfSpace } from '@/utils/import-copy';
+import { STILL_FALLBACK_MS } from '@/utils/segment-window';
 import { recorderEncodeFormat } from '@/utils/import-normalization';
 
 import { prepareVideoClip, storeClip } from './add-external-clip';
@@ -30,7 +31,7 @@ export type MediaClipsResult = {
  * completed clips in place. Register each ID with the caller's Undo batch before writing its row.
  */
 export async function addMediaClips(
-  items: readonly PickedMedia[],
+  items: readonly (PickedMedia | { uri: string; type: 'captured-still' })[],
   draftId: string | (() => Promise<string>),
   {
     signal,
@@ -54,7 +55,7 @@ export async function addMediaClips(
   const target = await getRecorderFormat();
   const imageOptions = {
     ...recorderEncodeFormat(target),
-    durationMs: 3000,
+    durationMs: STILL_FALLBACK_MS,
     background: '#000000',
   };
   let fixed: ClipAnchor | null = null;
@@ -76,7 +77,7 @@ export async function addMediaClips(
     try {
       if (item.type === 'video') {
         prepared = await prepareVideoClip(item.uri, target, signal, progress);
-      } else if (item.type === 'image') {
+      } else if (item.type === 'image' || item.type === 'captured-still') {
         prepared = (await imageClip(item.uri, imageOptions, { signal, onProgress: progress })).uri;
       } else {
         throw new Error('Unsupported media type');
@@ -107,6 +108,7 @@ export async function addMediaClips(
       draftId: result.draftId,
       segmentId,
       owned: prepared !== null,
+      stillUri: item.type === 'captured-still' ? item.uri : undefined,
       signal,
       anchor: () => {
         onWriting?.(segmentId);
