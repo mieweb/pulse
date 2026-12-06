@@ -218,6 +218,25 @@ it('corrects and hides displayed captions in sequence while Cut video retains th
   expect(onApply).not.toHaveBeenCalled();
 });
 
+it('moves to the preceding visible word with one button press after hiding the end of a caption', async () => {
+  press('Beat 1, word 2: noise');
+  press('Edit word');
+  render().get('Caption text')!.onChangeText!('noise from glasses');
+  press('Save');
+  await settled();
+  press('Beat 1, word 3: from');
+  press('Beat 1, word 4: glasses');
+  press('Hide words');
+  await settled();
+
+  press('Selection tools');
+  expect(render().get('noise')?.accessibilityState?.checked).toBe(false);
+  expect(render().get('Next transcript item')?.disabled).toBe(true);
+  press('Previous transcript item');
+  expect(render().get('lost')?.accessibilityState?.checked).toBe(false);
+  expect(render().get('Previous transcript item')?.disabled).toBe(true);
+});
+
 it('keeps a live screen recording’s Stop available in word editing and both confirmations', () => {
   const port = {} as ScreenCapturePort;
   const stop = () => render(port).get('Stop recording');

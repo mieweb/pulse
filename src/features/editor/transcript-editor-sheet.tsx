@@ -417,9 +417,10 @@ export function TranscriptEditorSheet({
     !missingRate &&
     !(rangeMode && rangeAnchor !== null && mode === 'cut');
   const count = mode !== 'cleanup' ? words.length : candidates.length;
-  const activeWord = mode !== 'cleanup' ? words[Math.min(cursor, words.length - 1)] : null;
-  const activeCandidate =
-    mode === 'cleanup' ? candidates[Math.min(cursor, candidates.length - 1)] : null;
+  const lastIndex = Math.max(0, count - 1);
+  if (cursor > lastIndex) setCursor(lastIndex);
+  const activeWord = mode !== 'cleanup' ? words[cursor] : null;
+  const activeCandidate = mode === 'cleanup' ? candidates[cursor] : null;
   const currentLabel =
     activeWord?.word.text ??
     activeCandidate?.label ??
@@ -789,7 +790,7 @@ export function TranscriptEditorSheet({
                       else if (activeCandidate) toggleCandidate(activeCandidate.id);
                     }}>
                     <ThemedText type="footnote" numberOfLines={2} style={styles.summary}>
-                      {count > 0 ? `${Math.min(cursor + 1, count)} of ${count}: ` : ''}
+                      {count > 0 ? `${cursor + 1} of ${count}: ` : ''}
                       {currentLabel}
                       {currentSelected ? ' ✓' : ''}
                     </ThemedText>
