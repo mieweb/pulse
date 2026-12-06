@@ -290,6 +290,30 @@ it('confirms removal of only the chosen take’s recognized words and allows can
   expect(cleared('Delete transcript')).toBeUndefined();
 });
 
+it('keeps a failed deletion open with its error and closes after a successful retry', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const controls = () => sheet(['first']);
+    const confirm = 'Delete all transcript words for Take 4? Your recording stays in the Pulse.';
+    editCaption.mockRejectedValueOnce(new Error('This draft is uploading.'));
+    controls()('Delete transcript').onPress!();
+    controls()('Delete transcript').onPress!();
+    await finishSave();
+    const form = controls();
+    expect(form(confirm)).toBeDefined();
+    expect(form('alert').children).toBe('This draft is uploading.');
+    expect(form('Delete transcript').disabled).toBe(false);
+    form('Delete transcript').onPress!();
+    await finishSave();
+    expect(controls()(confirm)).toBeUndefined();
+    expect(controls()('alert')).toBeUndefined();
+    expect(editCaption).toHaveBeenCalledTimes(2);
+    expect(editCaption.mock.calls[1]).toEqual(editCaption.mock.calls[0]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 it('requires a fresh review when the words change before deletion', () => {
   sheet(['first'])('Delete transcript').onPress!();
   sheet(['changed'])('Delete transcript').onPress!();

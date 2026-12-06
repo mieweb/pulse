@@ -1212,15 +1212,23 @@ export function EditorScreen({
     );
     letGo();
   };
+  const reportNarrationCaptionError = (error: unknown) =>
+    showToast({
+      kind: 'error',
+      title: 'Couldn’t save narration captions',
+      message: userMessage(error, 'Try again.', 'narration captions'),
+    });
   /** Store a clip's caption words, in the file it plays (one undo step). */
   const saveCaptionWords = (clipId: string, words: CaptionWord[]) => {
     const take = narrationOf(clipId);
     if (take) {
-      void history.editNarrationCaption(
-        take.id,
-        JSON.stringify({ file: take.filename, words }),
-        take.captionEdit,
-      );
+      void history
+        .editNarrationCaption(
+          take.id,
+          JSON.stringify({ file: take.filename, words }),
+          take.captionEdit,
+        )
+        .catch(reportNarrationCaptionError);
       return;
     }
     const seg = segmentOf(clipId);
@@ -1294,7 +1302,9 @@ export function EditorScreen({
     if (pickedTake) {
       haptics.tap();
       letGo();
-      void history.editNarrationCaption(pickedTake.id, null, pickedTake.captionEdit);
+      void history
+        .editNarrationCaption(pickedTake.id, null, pickedTake.captionEdit)
+        .catch(reportNarrationCaptionError);
       return;
     }
     const edited = [...draft.captionEdits].filter(([, v]) => v != null);

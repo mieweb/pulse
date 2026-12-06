@@ -59,8 +59,10 @@ The main editor’s **Transcript** shows words from the video clips. For narrati
 **+ → Voiceover → Transcript**. Choose a word and use **Retake from word** to place the
 playhead and target that take, then press Record. **Edit word** changes its caption
 text. If a sound produced words nobody said, tap **Delete transcript** and confirm to clear
-all words for that take. The recording keeps its place and duration. The editor’s **Undo**
-restores the words. Previous/Next take and word buttons give an alternative to tapping directly on words.
+all words for that take. If the save fails, the confirmation shows the error and you can tap
+**Delete transcript** again or **Cancel**. The recording keeps its place and duration.
+After a successful deletion, the editor’s **Undo** restores the words. Previous/Next take
+and word buttons give an alternative to tapping directly on words.
 Muted takes remain available here for editing. Speech recognition uses the same on-device model
 as video captions. The transcript can open the model picker and returns to the selected take
 after choosing a model or going back. When the download finishes, the editor queues saved takes
