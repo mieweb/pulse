@@ -42,9 +42,14 @@ export function AboutTips({
     },
   ];
   const initiallyExpanded = tips.some((tip) => tip.expandByDefault);
-  // Completing the last pending tip resets the disclosure. Ordinary refreshes preserve a toggle.
+  const allCompleted = tips.every((tip) => tip.completed);
+  // Snoozed tips also start collapsed. Completing the last one resets a manual expansion.
   return (
-    <TipList key={String(initiallyExpanded)} tips={tips} initiallyExpanded={initiallyExpanded} />
+    <TipList
+      key={`${initiallyExpanded}:${allCompleted}`}
+      tips={tips}
+      initiallyExpanded={initiallyExpanded}
+    />
   );
 }
 
