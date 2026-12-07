@@ -226,7 +226,7 @@ function usePlaybackSessionOnReturn(enabled = true) {
  * adding media;
  * one Undo rejoins its halves and Redo restores them.
  *
- * No router: where Close, Export, Record a clip here and the captions model go is the caller's
+ * No router: where Close, Export, Capture and the captions model go is the caller's
  * (`EditorScreenProps`), and whether the screen is the one on top comes through the focus port.
  */
 export function EditorScreen({
@@ -1836,25 +1836,9 @@ export function EditorScreen({
               style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
               pointerEvents="box-none">
               <EditorAddMenu
-                actions={[
-                  ...(canAddCallout
-                    ? [
-                        {
-                          key: 'callout',
-                          label: 'Add Callout',
-                          icon: 'arrow.up.right' as const,
-                          onPress: beginCallout,
-                        },
-                      ]
-                    : []),
-                  ...add.actions,
-                  {
-                    key: 'voiceover',
-                    label: 'Voiceover',
-                    icon: 'mic.fill',
-                    onPress: () => openVoiceover(),
-                  },
-                ]}
+                videoActions={add.actions}
+                onAddCallout={canAddCallout ? beginCallout : undefined}
+                onOpenVoiceover={() => openVoiceover()}
                 view={view}
                 busy={addBusy}
                 progress={add.progress}

@@ -8,6 +8,7 @@ import type { EditorView } from '@/db/settings';
 import { BatchCount } from '@/features/recorder/batch-count';
 import { PlusMenu } from '@/features/recorder/plus-menu';
 import { useTheme } from '@/hooks/use-theme';
+import { editorAddSections } from './editor-additions';
 
 /** The "+" circle's diameter: the recorder's, and a full touch target. */
 export const ADD_SIZE = 44;
@@ -79,7 +80,9 @@ export function TrackButton({
  * spinner, or a ring once the conversion reports progress, and takes no taps.
  */
 export function EditorAddMenu({
-  actions,
+  videoActions,
+  onAddCallout,
+  onOpenVoiceover,
   busy,
   progress,
   progressText,
@@ -87,7 +90,9 @@ export function EditorAddMenu({
   view,
   onOpen,
 }: {
-  actions: MenuAction[];
+  videoActions: MenuAction[];
+  onAddCallout?: () => void;
+  onOpenVoiceover: () => void;
   /** The "+" was pressed, before the menu opens. */
   onOpen?: () => void;
   busy: boolean;
@@ -107,7 +112,7 @@ export function EditorAddMenu({
       : 'Adds clips at the playhead, splitting the current clip if needed. At the end, appends a new beat.';
   return (
     <PlusMenu
-      actions={actions}
+      sections={editorAddSections(videoActions, onAddCallout, onOpenVoiceover)}
       enabled={!busy}
       onOpen={onOpen}
       label={label}

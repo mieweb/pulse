@@ -6,6 +6,7 @@ import {
   batchWriting,
   editorAddAnchor,
   editorAddActions,
+  editorAddSections,
   groupAdditions,
   type MediaBatch,
   playheadGoal,
@@ -167,11 +168,15 @@ describe('editorAddActions', () => {
     });
   });
 
-  it('offers Record, Screen and Other Pulse only when they can run', () => {
+  it('groups available video sources between callout and Voiceover in track order', () => {
     const base = { anchorNow, pause: () => {}, importMedia: () => {} };
-    expect(editorAddActions(base).actions).toMatchObject([
-      { key: 'import', label: 'Videos and photos' },
+    const openVoiceover = jest.fn();
+    const available = editorAddSections(editorAddActions(base).actions, undefined, openVoiceover);
+    expect(available.map((section) => section.map((action) => action.key))).toEqual([
+      ['import'],
+      ['voiceover'],
     ]);
+    expect(available[1][0].onPress).toBe(openVoiceover);
     const record = jest.fn();
     const { actions: all } = editorAddActions({
       ...base,
@@ -179,7 +184,12 @@ describe('editorAddActions', () => {
       recordScreen: () => {},
       fromAnotherPulse: () => {},
     });
-    expect(all.map((a) => a.key)).toEqual(['record', 'screen', 'import', 'another']);
+    const sections = editorAddSections(all, jest.fn(), openVoiceover);
+    expect(sections.map((section) => section.map((action) => action.label))).toEqual([
+      ['Add Callout'],
+      ['Capture', 'Screen', 'Videos and photos', 'Other Pulse'],
+      ['Voiceover'],
+    ]);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });

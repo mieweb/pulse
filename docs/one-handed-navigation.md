@@ -240,7 +240,14 @@ open. After the failure cleared, tapping **Delete transcript** again completed t
 In **Timeline**, tap the arrow and plus to start placing a callout at the playhead. Tap the
 picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
 videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
-recording. The **+** menu at the other end of the video track offers the same actions in both views.
+recording. In either view, the **+** menu at the other end of the video track follows the tracks
+from top to bottom. Dividers group the available video sources between **Add Callout** and **Voiceover**.
+**Capture** opens the camera for the current draft.
+
+The iOS menu keeps this top-to-bottom order when it opens above the button. The available video
+sources in the middle are **Capture**, **Screen**, **Videos and photos** and **Other Pulse**.
+[Previous menu](../screenshots/validation/timeline-shortcuts/menu-before.png) ·
+[Menu grouped by track](../screenshots/validation/timeline-shortcuts/menu.png)
 
 On the iPhone 17 Pro simulator running iOS 26.0, the three shortcuts fit in the lower half of the
 screen at the default and XXL text sizes. Each had a separate 44 × 44 pt tap target. With empty

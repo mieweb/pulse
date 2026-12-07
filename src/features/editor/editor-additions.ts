@@ -73,7 +73,7 @@ export function editorAddActions({
         ? [
             {
               key: 'record',
-              label: 'Record',
+              label: 'Capture',
               icon: 'video.badge.plus' as const,
               onPress: at(record),
             },
@@ -84,6 +84,24 @@ export function editorAddActions({
       ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
     ],
   };
+}
+
+/** The editor's menu follows its tracks from top to bottom, including when it opens upward. */
+export function editorAddSections(
+  videoActions: MenuAction[],
+  addCallout: (() => void) | undefined,
+  openVoiceover: () => void,
+): MenuAction[][] {
+  const sections = [videoActions];
+  if (addCallout) {
+    sections.unshift([
+      { key: 'callout', label: 'Add Callout', icon: 'arrow.up.right', onPress: addCallout },
+    ]);
+  }
+  sections.push([
+    { key: 'voiceover', label: 'Voiceover', icon: 'mic.fill', onPress: openVoiceover },
+  ]);
+  return sections;
 }
 
 /**
