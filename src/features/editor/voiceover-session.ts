@@ -37,10 +37,15 @@ export class VoiceoverSession {
     this.ports.changed(phase, error);
   }
 
-  async prepare() {
+  async prepare(previousStart?: Promise<void> | null) {
     const generation = ++this.generation;
     this.change('preparing');
     try {
+      if (previousStart) {
+        // Let the canceled native recorder release its input before arming the next take.
+        await previousStart;
+        if (generation !== this.generation) return;
+      }
       await this.ports.prepare();
       if (generation === this.generation) {
         this.prepared = true;
@@ -69,6 +74,12 @@ export class VoiceoverSession {
         }
       },
     );
+  }
+
+  cancelTake() {
+    if (this.phase !== 'starting' && this.phase !== 'recording') return;
+    this.cancel();
+    return this.prepare(this.startTask);
   }
 
   release(): Promise<void> {

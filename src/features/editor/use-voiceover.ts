@@ -276,7 +276,6 @@ export function useVoiceover(
   const stillTake = stillId ? takes.filter(belongsToStill).at(-1) : undefined;
   const showRedo = !!redoTake && (!stillId || belongsToStill(redoTake));
   const busy = undoBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
-  const release = () => session.current?.release() ?? Promise.resolve();
   const changeHistory = async (direction: 'undo' | 'redo') => {
     const mic = session.current;
     if (!mic || undoing.current) return;
@@ -435,7 +434,14 @@ export function useVoiceover(
       setFeedback(null);
       session.current.press(recordStartMs);
     },
-    release: () => void release(),
+    release: (cancelStillTake = false) => {
+      const mic = session.current;
+      if (!mic) return;
+      // A released hold before the first sample must not replace the still's existing take.
+      // Honor an explicit startup Cancel even if the native clock just turned live.
+      if (stillId && (cancelStillTake === true || mic.phase === 'starting')) void mic.cancelTake();
+      else void mic.release();
+    },
     onTime: (ms: number, playing: boolean) => {
       ctl.onTime(ms, playing);
       if (enabled && !busy && !undoing.current && !ctl.dragging) {

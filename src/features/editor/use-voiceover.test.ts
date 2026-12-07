@@ -740,6 +740,7 @@ it('records a whole still from its start past the silent fallback, and can repla
   expect(mockStillMic.prepare).toHaveBeenCalledTimes(1);
   mockProbe.mockResolvedValueOnce({ durationMs: 2000 });
   render(ctl).press();
+  await drain();
   render(ctl).release();
   await drain();
   expect(mockAddTake.mock.calls[1][0]).toMatchObject({
@@ -748,4 +749,50 @@ it('records a whole still from its start past the silent fallback, and can repla
     durationMs: 2000,
     trimEndMs: 2000,
   });
+});
+
+it('discards an early still release and waits for the recorder to exit before accepting the next hold', async () => {
+  stillId = 'photo';
+  segments = [{ ...clip(stillId, 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0], totalMs: 3000 };
+  const ctl = controller(0);
+  const vo = await mount(ctl);
+  const starting = deferred<void>();
+  mockStillMic.start.mockReturnValueOnce(starting.promise);
+  vo.press();
+  vo.release();
+  vo.press();
+  expect(render(ctl).phase).toBe('preparing');
+  expect(mockStillMic.start).toHaveBeenCalledTimes(1);
+  expect(mockStillMic.cancel).toHaveBeenCalledTimes(1);
+  expect(mockStillMic.prepare).toHaveBeenCalledTimes(1);
+  starting.reject(new Error('canceled recorder'));
+  await drain();
+  expect(render(ctl).phase).toBe('ready');
+  expect(mockStillMic.stop).not.toHaveBeenCalled();
+  expect(mockAddTake).not.toHaveBeenCalled();
+
+  vo.press();
+  await drain();
+  vo.release();
+  await drain();
+  expect(mockStillMic.stop).toHaveBeenCalledTimes(1);
+  expect(mockAddTake).toHaveBeenCalledTimes(1);
+});
+
+it('honors a still startup Cancel even if the microphone just started recording', async () => {
+  stillId = 'photo';
+  segments = [{ ...clip(stillId, 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0], totalMs: 3000 };
+  const ctl = controller(0);
+  const vo = await mount(ctl);
+  vo.press();
+  await drain();
+  expect(render(ctl).phase).toBe('recording');
+  vo.release(true);
+  await drain();
+  expect(render(ctl).phase).toBe('ready');
+  expect(mockStillMic.cancel).toHaveBeenCalledTimes(1);
+  expect(mockStillMic.stop).not.toHaveBeenCalled();
+  expect(mockAddTake).not.toHaveBeenCalled();
 });

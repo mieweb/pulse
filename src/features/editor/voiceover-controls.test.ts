@@ -1,9 +1,23 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { stillRecordingAction, voiceoverRecordingActions } from './voiceover-controls';
+import { Children, isValidElement, type ReactNode } from 'react';
+
+import { VoiceoverControls, voiceoverRecordingActions } from './voiceover-controls';
 import type { VoiceoverPhase } from './voiceover-session';
 
+let mockFontScale = 1;
+jest.mock('react', () => ({
+  ...jest.requireActual<typeof import('react')>('react'),
+  useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, jest.fn()],
+  useEffect: () => {},
+}));
 jest.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
+  useWindowDimensions: () => ({ width: 390, fontScale: mockFontScale }),
+  Pressable: 'Pressable',
+  View: 'View',
+  Text: 'Text',
+  ScrollView: 'ScrollView',
   Platform: { OS: 'ios' },
   StyleSheet: { create: <T>(styles: T) => styles },
 }));
@@ -12,12 +26,12 @@ jest.mock('@/components/icon', () => ({ Icon: () => null }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
 jest.mock('@/constants/theme', () => ({ Accent: '#f00' }));
 
-function controls() {
+function controls(stillId?: string) {
   const press = jest.fn<() => undefined>();
-  const release = jest.fn<() => undefined>();
+  const release = jest.fn<(cancel?: boolean) => undefined>();
   const owner = voiceoverRecordingActions();
   const render = (phase: VoiceoverPhase, undoBusy = false) =>
-    owner.forVoiceover({ phase, undoBusy, press, release });
+    owner.forVoiceover({ phase, undoBusy, press, release, stillId });
   return { press, release, resetHold: owner.resetHold, render };
 }
 
@@ -157,15 +171,44 @@ describe('voiceover recording controls', () => {
   });
 });
 
-it('only offers Stop for a still once the microphone is recording, at either text size', () => {
-  expect(stillRecordingAction('ready').action).toBe('start');
-  expect(stillRecordingAction('starting')).toMatchObject({
-    label: 'Cancel microphone startup',
-    action: 'cancel',
-  });
-  expect(stillRecordingAction('recording')).toMatchObject({
-    label: 'Stop recording voiceover',
-    action: 'stop',
-  });
-  expect(stillRecordingAction('saving').action).toBeNull();
+it.each([1, 2])('renders push-to-talk and tap recording on a still at font scale %s', (scale) => {
+  mockFontScale = scale;
+  const { press, release } = controls('picture');
+  const voiceover = {
+    phase: 'ready',
+    stillId: 'picture',
+    takes: [],
+    press,
+    release,
+  } as unknown as Parameters<typeof VoiceoverControls>[0]['voiceover'];
+  const ids: string[] = [];
+  const labels: string[] = [];
+  function visit(node: ReactNode) {
+    if (typeof node === 'string') labels.push(node);
+    if (!isValidElement<{ children?: ReactNode; testID?: string }>(node)) return;
+    if (node.props.testID) ids.push(node.props.testID);
+    Children.forEach(node.props.children, visit);
+  }
+  visit(VoiceoverControls({ voiceover, onDone: jest.fn(), onTranscript: jest.fn() }));
+  expect(ids).toEqual(expect.arrayContaining(['voiceover.record', 'voiceover.toggle']));
+  expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
+  expect(labels).toContain('Start');
+});
+
+it('cancels a pending still start on tap and finishes a live hold on release', () => {
+  const { render, press, release } = controls('picture');
+  render('ready').toggle.onPress();
+  const starting = render('starting');
+  expect(starting.toggle.accessibilityLabel).toBe('Cancel microphone startup');
+  starting.toggle.onPress();
+  expect(release).toHaveBeenLastCalledWith(true);
+  const hold = render('ready').hold;
+  hold.onPressIn();
+  const live = render('recording');
+  expect(live.toggle.accessibilityLabel).toBe('Stop recording voiceover');
+  hold.onTouchEnd();
+  hold.onTouchCancel();
+  expect(press).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenLastCalledWith();
 });

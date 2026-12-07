@@ -29,18 +29,24 @@ export function voiceoverRecordingActions() {
       held = false;
     },
     forVoiceover: (
-      voiceover: Pick<ReturnType<typeof useVoiceover>, 'phase' | 'undoBusy' | 'press' | 'release'>,
+      voiceover: Pick<
+        ReturnType<typeof useVoiceover>,
+        'phase' | 'undoBusy' | 'press' | 'release' | 'stillId'
+      >,
     ) => {
       const { phase, undoBusy, press, release } = voiceover;
       const recording = phase === 'starting' || phase === 'recording';
+      const cancelStartup = !!voiceover.stillId && phase === 'starting';
       const waiting = phase === 'preparing' || phase === 'saving';
       const disabled = !recording && (phase !== 'ready' || undoBusy);
+      const toggleText = cancelStartup ? 'Cancel' : recording ? 'Stop' : 'Start';
       const releaseHold = () => {
         if (!held) return;
         held = false;
         release();
       };
       return {
+        toggleText,
         hold: {
           onPressIn: () => {
             if (phase !== 'ready' || undoBusy) return;
@@ -60,91 +66,32 @@ export function voiceoverRecordingActions() {
         toggle: {
           onPress: () => {
             if (disabled) return;
-            if (recording) {
-              held = false;
-              release();
-            } else {
-              held = false;
-              press();
-            }
+            held = false;
+            if (recording) release(cancelStartup);
+            else press();
           },
           disabled,
           accessibilityRole: 'button' as const,
-          accessibilityLabel: recording ? 'Stop recording voiceover' : 'Start recording voiceover',
-          accessibilityHint: recording
-            ? 'Saves this take and pauses the video.'
-            : 'Starts narration while the video plays. Activate Stop to save this take and pause.',
-          accessibilityState: { busy: waiting, disabled },
+          accessibilityLabel: cancelStartup
+            ? 'Cancel microphone startup'
+            : recording
+              ? 'Stop recording voiceover'
+              : 'Start recording voiceover',
+          accessibilityHint: voiceover.stillId
+            ? cancelStartup
+              ? 'Discards this attempt and keeps the still ready for narration.'
+              : recording
+                ? 'Saves the take and adjusts the still to its length.'
+                : 'Wait for Recording, then speak. Activate Stop to save the take.'
+            : recording
+              ? 'Saves this take and pauses the video.'
+              : 'Starts narration while the video plays. Activate Stop to save this take and pause.',
+          accessibilityState: { busy: waiting || cancelStartup, disabled },
           testID: 'voiceover.toggle',
         },
       };
     },
   };
-}
-
-type RecordingPhase = ReturnType<typeof useVoiceover>['phase'];
-
-/** Start and Stop on a still share a full-width tap target. Canceling startup closes the panel
- * and discards the pending microphone, so it cannot save a nearly empty take. */
-export function stillRecordingAction(phase: RecordingPhase) {
-  switch (phase) {
-    case 'ready':
-      return { text: 'Start', label: 'Start recording voiceover', action: 'start' } as const;
-    case 'starting':
-      return {
-        text: 'Starting… Cancel',
-        label: 'Cancel microphone startup',
-        action: 'cancel',
-      } as const;
-    case 'recording':
-      return {
-        text: 'Recording · Stop',
-        label: 'Stop recording voiceover',
-        action: 'stop',
-      } as const;
-    case 'saving':
-      return { text: 'Saving take…', label: 'Saving take', action: null } as const;
-    default:
-      return {
-        text: 'Preparing microphone…',
-        label: 'Preparing microphone',
-        action: null,
-      } as const;
-  }
-}
-
-function StillRecordButton({
-  voiceover,
-  onCancel,
-}: {
-  voiceover: ReturnType<typeof useVoiceover>;
-  onCancel: () => void;
-}) {
-  const theme = useTheme();
-  const { text, label, action } = stillRecordingAction(voiceover.phase);
-  const live = action === 'stop';
-  const disabled = !action || voiceover.undoBusy;
-  return (
-    <Pressable
-      testID="voiceover.toggle"
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={
-        action === 'start'
-          ? 'Wait for Recording, then speak. Tap Stop to save the take.'
-          : undefined
-      }
-      accessibilityState={{ disabled, busy: !action || action === 'cancel' }}
-      disabled={disabled}
-      onPress={action === 'cancel' ? onCancel : live ? voiceover.release : voiceover.press}
-      style={[
-        styles.record,
-        styles.stillRecord,
-        { backgroundColor: live ? Accent : theme.backgroundElement },
-      ]}>
-      <Text style={[styles.recordText, { color: live ? '#fff' : theme.text }]}>{text}</Text>
-    </Pressable>
-  );
 }
 
 export function VoiceoverControls({
@@ -158,7 +105,6 @@ export function VoiceoverControls({
 }) {
   const theme = useTheme();
   const { phase, busy, error, takes } = voiceover;
-  const recording = phase === 'starting' || phase === 'recording';
   const [recordingActions] = useState(voiceoverRecordingActions);
   useEffect(() => {
     // An interrupted hold may unmount before its touch-cancel event is delivered.
@@ -167,7 +113,9 @@ export function VoiceoverControls({
   }, [phase, recordingActions]);
   const actions = recordingActions.forVoiceover(voiceover);
   const still = !!voiceover.stillId;
-  const stillControl = still && <StillRecordButton voiceover={voiceover} onCancel={onDone} />;
+  const recording = phase === 'recording';
+  const starting = phase === 'starting';
+  const highlightRecording = recording || (!still && starting);
   const { fontScale, width } = useWindowDimensions();
   const large = width / fontScale < 290;
   const [toolIndex, setToolIndex] = useState(0);
@@ -256,7 +204,11 @@ export function VoiceoverControls({
     ];
     const tool = tools[toolIndex % tools.length];
     const enabled = tool.disabled === undefined ? !busy : !tool.disabled;
-    const message = error || voiceover.notice || (still ? 'Narrate this still' : null);
+    const message =
+      error ||
+      (still && starting ? 'Starting microphone…' : still && recording ? 'Recording…' : null) ||
+      voiceover.notice ||
+      (still ? 'Narrate this still' : null);
     return (
       <View style={styles.root}>
         {!!message && (
@@ -306,12 +258,21 @@ export function VoiceoverControls({
               style={styles.action}>
               <Text style={[styles.largeLabel, { color: theme.text }]}>Retry</Text>
             </Pressable>
-          ) : still ? (
-            <View style={styles.stillSlot}>{stillControl}</View>
           ) : (
             <>
-              <Pressable {...actions.hold} style={styles.action}>
-                <Icon name="mic.fill" size={26} tintColor={theme.text} />
+              <Pressable
+                {...actions.hold}
+                style={[
+                  styles.record,
+                  { backgroundColor: highlightRecording ? Accent : theme.text },
+                ]}>
+                <Text
+                  style={[
+                    styles.largeLabel,
+                    { color: highlightRecording ? '#fff' : theme.background },
+                  ]}>
+                  Hold
+                </Text>
               </Pressable>
               <Pressable
                 {...actions.toggle}
@@ -322,7 +283,7 @@ export function VoiceoverControls({
                   />
                 ) : (
                   <Text style={[styles.largeLabel, { color: theme.text }]}>
-                    {recording ? 'Stop' : 'Start'}
+                    {actions.toggleText}
                   </Text>
                 )}
               </Pressable>
@@ -404,8 +365,6 @@ export function VoiceoverControls({
           style={[styles.record, { backgroundColor: theme.backgroundElement }]}>
           <Text style={[styles.small, styles.retryText, { color: theme.text }]}>{error} Retry</Text>
         </Pressable>
-      ) : still ? (
-        stillControl
       ) : (
         <View style={styles.recordingRow}>
           <Pressable
@@ -413,14 +372,22 @@ export function VoiceoverControls({
             style={[
               styles.record,
               styles.shortcut,
-              { backgroundColor: recording ? Accent : theme.text },
+              { backgroundColor: highlightRecording ? Accent : theme.text },
             ]}>
             {phase === 'preparing' || phase === 'saving' ? (
               <ActivityIndicator size="small" color={theme.background} />
             ) : (
-              <Icon name="mic.fill" size={20} tintColor={recording ? '#fff' : theme.background} />
+              <Icon
+                name="mic.fill"
+                size={20}
+                tintColor={highlightRecording ? '#fff' : theme.background}
+              />
             )}
-            <Text style={[styles.recordText, { color: recording ? '#fff' : theme.background }]}>
+            <Text
+              style={[
+                styles.recordText,
+                { color: highlightRecording ? '#fff' : theme.background },
+              ]}>
               {phase === 'preparing'
                 ? 'Preparing microphone…'
                 : phase === 'saving'
@@ -437,11 +404,11 @@ export function VoiceoverControls({
             style={[
               styles.record,
               styles.toggle,
-              { backgroundColor: recording ? Accent : theme.backgroundElement },
+              { backgroundColor: highlightRecording ? Accent : theme.backgroundElement },
               actions.toggle.disabled && styles.dim,
             ]}>
-            <Text style={[styles.recordText, { color: recording ? '#fff' : theme.text }]}>
-              {recording ? 'Stop' : 'Start'}
+            <Text style={[styles.recordText, { color: highlightRecording ? '#fff' : theme.text }]}>
+              {actions.toggleText}
             </Text>
           </Pressable>
         </View>
@@ -542,11 +509,9 @@ const styles = StyleSheet.create({
   retryText: { flex: 1, textAlign: 'center' },
   recordingRow: { flexDirection: 'row', gap: 8 },
   shortcut: { flex: 1 },
-  stillSlot: { flex: 1 },
-  stillRecord: { minHeight: TARGET },
   toggle: { minWidth: 80 },
   record: {
-    minHeight: 44,
+    minHeight: TARGET,
     borderRadius: 22,
     flexDirection: 'row',
     alignItems: 'center',

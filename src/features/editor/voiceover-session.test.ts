@@ -69,6 +69,21 @@ it('stops and saves even when the finger lifts before native start answers', asy
   expect(ports.save).toHaveBeenCalledWith(take, 12000);
 });
 
+it('does not rearm a canceled still take after its panel closes', async () => {
+  const { ports, session } = setup();
+  const starting = deferred<number>();
+  ports.start.mockReturnValueOnce(starting.promise);
+  await session.prepare();
+  session.press(0);
+  const canceled = session.cancelTake();
+  session.dispose();
+  starting.resolve(0);
+  await canceled;
+  expect(ports.prepare).toHaveBeenCalledTimes(1);
+  expect(ports.stop).not.toHaveBeenCalled();
+  expect(ports.save).not.toHaveBeenCalled();
+});
+
 it.each([0, 4312.75])(
   'retains the visible Record position %s independently of native audio timing',
   async (recordStartMs) => {
