@@ -56,6 +56,8 @@ import {
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
 import { DescriptionSheet } from '@/features/editor/description-sheet';
+import { historyPreviewRows, type HistoryDirection } from './history-preview';
+import { HistoryButtons, HistoryPreviewSheet } from './history-preview-sheet';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
@@ -453,6 +455,34 @@ export function EditorScreen({
     draft.segments,
     measuredPicture,
     !!(arrows.length || captions.lines.length),
+  );
+  const [historyDirection, setHistoryDirection] = useState<HistoryDirection | null>(null);
+  const historyRows = useMemo(
+    () =>
+      historyDirection
+        ? historyPreviewRows(historyDirection, history.stacks, {
+            clips,
+            layout,
+            captions: draft.captionEdits,
+            captionY: captionYValue ?? null,
+            segments: draft.segments,
+            frameMs,
+            clipWords: captions.clipRows,
+            takes: voiceover.takes,
+          })
+        : [],
+    [
+      historyDirection,
+      history.stacks,
+      clips,
+      layout,
+      draft.captionEdits,
+      captionYValue,
+      draft.segments,
+      frameMs,
+      captions.clipRows,
+      voiceover.takes,
+    ],
   );
   const snapTargets = useMemo(
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
@@ -994,6 +1024,17 @@ export function EditorScreen({
     setPickedModel(modelId);
     letGo();
   }
+  const openHistory = (direction: HistoryDirection) => {
+    ctl.pause();
+    setHistoryDirection(direction);
+  };
+  const jumpToHistoryEntry = (ms: number) => {
+    setHistoryDirection(null);
+    keepOn.current = null;
+    letGo();
+    setView('timeline');
+    ctl.seekTo(ms);
+  };
   const undo = () => {
     if (!history.canUndo) return;
     letGo();
@@ -2065,19 +2106,12 @@ export function EditorScreen({
                   testID="editor.close"
                 />
                 {/* Keep command slots fixed when disabled, including an empty draft awaiting Redo. */}
-                <CommandButton
-                  icon="arrow.uturn.backward"
-                  label="Undo"
-                  onPress={undo}
-                  disabled={!history.canUndo}
-                  testID="editor.undo"
-                />
-                <CommandButton
-                  icon="arrow.uturn.forward"
-                  label="Redo"
-                  onPress={redo}
-                  disabled={!history.canRedo}
-                  testID="editor.redo"
+                <HistoryButtons
+                  canUndo={history.canUndo}
+                  canRedo={history.canRedo}
+                  onUndo={undo}
+                  onRedo={redo}
+                  onOpen={openHistory}
                 />
                 {onAiEdit && (
                   <CommandButton
@@ -2108,6 +2142,16 @@ export function EditorScreen({
             crop={cropClip.edit.crop}
             onCancel={() => setCropping(null)}
             onDone={finishCrop}
+          />
+        )}
+        {historyDirection && (
+          <HistoryPreviewSheet
+            direction={historyDirection}
+            onDirection={setHistoryDirection}
+            rows={historyRows}
+            onJump={jumpToHistoryEntry}
+            onClose={() => setHistoryDirection(null)}
+            screenCapture={screenCapture}
           />
         )}
         {add.anotherPulseSheet}

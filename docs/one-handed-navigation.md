@@ -142,6 +142,17 @@ has its own browser button. On the 402 × 874 pt iPhone 17 Pro simulator at maxi
 text size, the registration buttons began at y=649, 712 and 776. The return action began at y=724
 and Back at y=787. Physical thumb reach remains unverified. [Pairing and recovery screenshots](native-return.md#simulator-verification)
 
+## Inspecting editor Undo and Redo
+
+Tap **Edit history** between the editor’s Undo and Redo buttons, or hold either arrow to open its list.
+The first row is the next edit that arrow will apply. Tap a row with a timeline location to close
+the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
+tap on the arrow applies the first step, regardless of which entry you inspected.
+
+Both history lists open in the lower half of the screen. Full-width rows can be tapped from either
+side. **Close** sits at the bottom, with page buttons beside it for longer lists. A draft-wide edit or a beat absent from the current timeline can be inspected in
+the list even when there is nowhere to jump.
+
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
