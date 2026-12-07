@@ -18,10 +18,11 @@ the replacement is written before the transaction. Shorter retakes use an earlie
 in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
 photo as well as the clip. Earlier photo imports and video clips have a null `still_image`.
 
-When a take starts on video and holds a still, its picture anchor includes both the video
-prefix and the held still. Only the audio over the still sets the new picture length.
-Retaking or undoing that portion keeps the video prefix anchored. A take recorded across
-beats uses its ordinary picture anchor and makes no change to picture duration.
+Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
+file and its trim window stay intact. The hold and narration commit together. A take’s
+picture anchor identifies the source out-point where the hold begins, so a shorter retake
+or Undo can restore the previous cut. Preview and export render the same frame through
+the hold. Earlier recordings that span a video and a still retain their original anchors.
 
 ## Saves
 

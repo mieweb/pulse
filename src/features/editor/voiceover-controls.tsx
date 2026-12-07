@@ -33,10 +33,11 @@ export function voiceoverRecordingActions() {
         ReturnType<typeof useVoiceover>,
         'phase' | 'undoBusy' | 'press' | 'release' | 'stillId'
       >,
+      extendBeat = !!voiceover.stillId,
     ) => {
       const { phase, undoBusy, press, release } = voiceover;
       const recording = phase === 'starting' || phase === 'recording';
-      const cancelStartup = !!voiceover.stillId && phase === 'starting';
+      const cancelStartup = extendBeat && phase === 'starting';
       const waiting = phase === 'preparing' || phase === 'saving';
       const disabled = !recording && (phase !== 'ready' || undoBusy);
       const toggleText = cancelStartup ? 'Cancel' : recording ? 'Stop' : 'Start';
@@ -77,11 +78,11 @@ export function voiceoverRecordingActions() {
             : recording
               ? 'Stop recording voiceover'
               : 'Start recording voiceover',
-          accessibilityHint: voiceover.stillId
+          accessibilityHint: extendBeat
             ? cancelStartup
-              ? 'Discards this attempt and keeps the still ready for narration.'
+              ? 'Discards this attempt and keeps the beat ready for narration.'
               : recording
-                ? 'Saves the take and adjusts the still to its length.'
+                ? 'Saves this take and updates the beat’s length.'
                 : 'Wait for Recording, then speak. Activate Stop to save the take.'
             : recording
               ? 'Saves this take and pauses the video.'
@@ -115,11 +116,11 @@ export function VoiceoverControls({
     if (phase === 'preparing' || phase === 'saving' || phase === 'failed')
       recordingActions.resetHold();
   }, [phase, recordingActions]);
-  const actions = recordingActions.forVoiceover(voiceover);
+  const actions = recordingActions.forVoiceover(voiceover, extendBeat);
   const still = !!voiceover.stillId;
   const recording = phase === 'recording';
   const starting = phase === 'starting';
-  const highlightRecording = recording || (!still && starting);
+  const highlightRecording = recording || (!extendBeat && starting);
   const { fontScale, width } = useWindowDimensions();
   const large = width / fontScale < 290;
   const [toolIndex, setToolIndex] = useState(0);
@@ -217,10 +218,12 @@ export function VoiceoverControls({
   const tool = tools[toolIndex % tools.length];
   const enabled = tool.disabled === undefined ? !busy : !tool.disabled;
   const liveMessage =
-    large && still && (starting ? 'Starting microphone…' : recording && 'Recording…');
+    large && extendBeat && (starting ? 'Starting microphone…' : recording && 'Recording…');
   const takeHint = still
     ? 'The still lasts as long as your take. Record again to replace it.'
-    : `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`;
+    : extendBeat
+      ? 'Keep speaking past the end to hold the final frame.'
+      : `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`;
   const message = error || voiceover.notice || liveMessage || (!large && takeHint);
   const holdText = large
     ? 'Hold'
@@ -245,7 +248,7 @@ export function VoiceoverControls({
           disabled={busy}
           accessibilityRole="switch"
           accessibilityLabel="Extend beat"
-          accessibilityHint="Turn on to hold a still for narration. Turn off to record across beats."
+          accessibilityHint="Turn on to hold the final frame of this beat while you keep recording. Turn off to record across beats."
           checked={extendBeat}
           testID="voiceover.extendBeat"
         />

@@ -94,7 +94,7 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
         voiceoverLayout: drafts.voiceoverLayout,
         voiceoverMuted: drafts.voiceoverMuted,
         clipCount: count(segments.id),
-        durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs})), 0)`,
+        durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs}) + coalesce(${segments.holdEndMs}, 0)), 0)`,
         coverThumbnail: sql<
           string | null
         >`(select thumbnail from ${segments} where ${segments.draftId} = ${drafts.id} order by sort_order limit 1)`,

@@ -61,7 +61,7 @@ type Store = {
 const stores = new Map<string, Store>();
 const lru = new Map<string, { uri: string; t: number }>();
 const inFlight = new Set<string>();
-type Want = { near: number[]; nearStep: number; coarse: number[] };
+type Want = { held: number[]; near: number[]; nearStep: number; coarse: number[] };
 const wanted = new Map<string, Want>();
 /** The frames near the screen (`uri|t`): kept decoded ahead of all others. */
 let pinned = new Set<string>();
@@ -228,7 +228,7 @@ export function framesOf(uri: string): { times: number[]; images: SkImage[] } {
  * file claimed (in `inFlight`) until the batch is done. A frame on disk is decoded on the way
  * instead of fetched. */
 async function nextBatch(): Promise<{ store: Store; times: number[]; step: number } | null> {
-  for (const pass of ['near', 'coarse'] as const) {
+  for (const pass of ['held', 'near', 'coarse'] as const) {
     for (const [uri, w] of [...wanted]) {
       const store = stores.get(uri);
       if (!store || inFlight.has(uri) || Date.now() < store.retryAt) continue;
@@ -254,7 +254,12 @@ async function nextBatch(): Promise<{ store: Store; times: number[]; step: numbe
         times.push(t);
         if (times.length >= BATCH) break;
       }
-      if (times.length) return { store, times, step: pass === 'near' ? w.nearStep : COARSE_MS };
+      if (times.length)
+        return {
+          store,
+          times,
+          step: pass === 'held' ? 0 : pass === 'near' ? w.nearStep : COARSE_MS,
+        };
       inFlight.delete(uri);
     }
   }
@@ -349,6 +354,7 @@ export type FrameWant = {
   id: string;
   uri: string;
   near: readonly number[];
+  heldMs?: number;
   nearStep: number;
   sourceMs: number;
 };
@@ -360,7 +366,9 @@ export type FrameWant = {
  */
 export function useFrames(wants: readonly FrameWant[]): number {
   const signature = wants
-    .map((w) => `${w.id}:${w.uri}:${w.nearStep}:${w.near.join(',')}:${w.sourceMs}`)
+    .map(
+      (w) => `${w.id}:${w.uri}:${w.nearStep}:${w.heldMs ?? ''}:${w.near.join(',')}:${w.sourceMs}`,
+    )
     .join('\n');
   useEffect(() => {
     // Per file (clips split from one file share it), in the order given (nearest the playhead
@@ -371,8 +379,12 @@ export function useFrames(wants: readonly FrameWant[]): number {
       storeFor(w.uri);
       const was = wanted.get(w.uri);
       const coarse = frameTimes(COARSE_MS, 0, w.sourceMs, w.sourceMs);
-      if (was) was.near.push(...w.near);
-      else wanted.set(w.uri, { near: [...w.near], nearStep: w.nearStep, coarse });
+      const held = w.heldMs == null ? [] : [w.heldMs];
+      if (was) {
+        was.held.push(...held);
+        was.near.push(...w.near);
+      } else wanted.set(w.uri, { held, near: [...w.near], nearStep: w.nearStep, coarse });
+      if (w.heldMs != null) near.add(`${w.uri}|${w.heldMs}`);
       for (const t of w.near) near.add(`${w.uri}|${t}`);
     }
     pinned = near;

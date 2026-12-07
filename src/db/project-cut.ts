@@ -76,7 +76,13 @@ export function readProjectCutSource(draftId: string) {
 }
 
 type Source = ReturnType<typeof readProjectCutSource>;
-type Piece = { segment: Segment; source: ClipWindow; timeline: ClipWindow; outputMs: number };
+type Piece = {
+  segment: Segment;
+  source: ClipWindow;
+  timeline: ClipWindow;
+  outputMs: number;
+  holdEndMs: number;
+};
 type Layout = ReturnType<typeof projectEditLayout>;
 
 function picturePieces(source: Source, windows: readonly ClipWindow[], layout: Layout) {
@@ -109,6 +115,8 @@ function picturePieces(source: Source, windows: readonly ClipWindow[], layout: L
       const a = Math.max(start, windows[j].startMs);
       const b = Math.min(playableEnd, windows[j].endMs);
       if (b <= a) continue;
+      const motionEnd = start + (render.outMs - render.inMs) / render.speed;
+      const holdEndMs = segment.holdEndMs ? Math.round(Math.max(0, b - Math.max(a, motionEnd))) : 0;
       const sourceWindow = {
         startMs: render.inMs + (a - start) * render.speed,
         endMs: Math.min(render.outMs, render.inMs + (b - start) * render.speed),
@@ -116,9 +124,19 @@ function picturePieces(source: Source, windows: readonly ClipWindow[], layout: L
       // A boundary crossing can leave a sub-millisecond sliver in the adjacent beat. The
       // persisted timeline rounds to milliseconds; never publish a beat with zero duration.
       const length = (sourceWindow.endMs - sourceWindow.startMs) / render.speed;
-      if (Math.round(length) <= 0) continue;
-      pieces.push({ segment, source: sourceWindow, timeline: { startMs: a, endMs: b }, outputMs });
-      outputMs += length;
+      if (Math.round(length) <= 0) {
+        if (holdEndMs > 0)
+          throw new Error('Include the end of the moving picture when keeping its held frame.');
+        continue;
+      }
+      pieces.push({
+        segment,
+        source: sourceWindow,
+        timeline: { startMs: a, endMs: b },
+        outputMs,
+        holdEndMs,
+      });
+      outputMs += length + holdEndMs;
     }
   }
   if (!pieces.length) throw new Error('The edit contains no playable picture.');
@@ -153,6 +171,7 @@ function pictureRows(
       order: rows.length,
       label: String(rows.length + 1),
       voiceoverLineage: null,
+      holdEndMs: piece.holdEndMs || null,
       originalFilename: destination,
       stillImage: segment.stillImage ? files.get(segment.stillImage)! : null,
       durationMs: segment.editedFilename
@@ -281,12 +300,12 @@ export async function applyProjectCut(request: ProjectCutRequest) {
   checkCutRequest(request, source);
   const layout = projectEditLayout(source.segments, source.takes, source.draft.voiceoverLayout);
   const { pieces, durationMs } = picturePieces(source, windows, layout);
-  const keptById = new Map<string, ClipWindow[]>();
+  const keptById = new Map<string, (ClipWindow & { holdEndMs: number })[]>();
   const files = new Set<string>();
   for (const piece of pieces) {
     const id = piece.segment.id;
     if (!keptById.has(id)) keptById.set(id, []);
-    keptById.get(id)!.push(piece.source);
+    keptById.get(id)!.push({ ...piece.source, holdEndMs: piece.holdEndMs });
     files.add(clipRender(piece.segment).file);
   }
   const narration = placeVoiceoverTakes(source.takes, source.segments, layout).filter((take) =>
@@ -307,9 +326,18 @@ export async function applyProjectCut(request: ProjectCutRequest) {
     // Source-track mute is a project setting. Silence only retained beats when necessary so
     // future recordings are unaffected and Undo naturally restores the exact original mix.
     const muteSource = mode === 'narration' && !source.draft.sourceAudioMuted && !muted;
-    if (kept.length === 1 && kept[0].startMs === inMs && kept[0].endMs === outMs && !muteSource)
+    if (
+      kept.length === 1 &&
+      kept[0].startMs === inMs &&
+      kept[0].endMs === outMs &&
+      kept[0].holdEndMs === (segment.holdEndMs ?? 0) &&
+      !muteSource
+    )
       continue;
-    const retainedMs = kept.reduce((sum, w) => sum + (w.endMs - w.startMs) / speed, 0);
+    const retainedMs = kept.reduce(
+      (sum, w) => sum + (w.endMs - w.startMs) / speed + w.holdEndMs,
+      0,
+    );
     plans.set(segment.id, {
       plan: { kept, removedMs: effMs(segment) - retainedMs },
       transcripts: source.transcripts.filter((row) => row.segmentId === segment.id),

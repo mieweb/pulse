@@ -1,10 +1,17 @@
 import { and, asc, desc, eq, gt } from 'drizzle-orm';
 
-import { narratedStillLineage, narratedStillStart } from '@/core/media/voiceover-placement';
+import {
+  narratedStillLineage,
+  narratedStillStart,
+  narratedVideoEnd,
+  videoHoldLength,
+} from '@/core/media/voiceover-placement';
 import { extendStillVideo } from '@/utils/video';
 import {
   canNarrateStill,
   parseEdit,
+  sameHoldFrame,
+  clipRender,
   STILL_FALLBACK_MS,
   narratedStillMs,
   effMs,
@@ -70,7 +77,7 @@ export async function prepareNarratedStill(
 
 type Prepared = Awaited<ReturnType<typeof prepareNarratedStill>>;
 
-function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
+function activeTakes(tx: Tx | typeof db, draftId: string) {
   return tx
     .select({
       id: voiceoverTakes.id,
@@ -88,8 +95,13 @@ function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
       ),
     )
     .orderBy(desc(voiceoverTakes.sequence))
-    .all()
-    .find((take) => narratedStillLineage(take.pictureAnchor) === lineage && stillTailMs(take) > 0);
+    .all();
+}
+
+function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
+  return activeTakes(tx, draftId).find(
+    (take) => narratedStillLineage(take.pictureAnchor) === lineage && stillTailMs(take) > 0,
+  );
 }
 
 function stillTailMs(take: {
@@ -161,8 +173,46 @@ export function applyNarratedStill(tx: Tx, picture: Segment[], prepared: Prepare
   return resize(tx, segment, prepared.durationMs, prepared.newFile);
 }
 
-/** Undo/Redo of a still recording restores its predecessor's length, or the silent playback default. */
-export function restoreNarratedStillLength(tx: Tx, draftId: string, anchor: string | null) {
+function activeVideoHold(tx: Tx, draftId: string, lineage: string, outMs: number) {
+  // Each independent phrase can use the hold. Corrections trim their predecessor first.
+  let holdMs = 0;
+  for (const take of activeTakes(tx, draftId)) {
+    const owner = narratedVideoEnd(take.pictureAnchor);
+    if (owner?.lineage === lineage && owner.outMs === outMs)
+      holdMs = Math.max(holdMs, videoHoldLength(take, owner.atMs));
+  }
+  return holdMs || null;
+}
+
+/** Trimming away a held frame removes its tail; restoring that source out-point restores its narration. */
+export function holdAfterPictureEdit(tx: Tx, before: Segment, after: Segment) {
+  if (sameHoldFrame(before, after)) return undefined;
+  return activeVideoHold(
+    tx,
+    after.draftId,
+    after.voiceoverLineage ?? after.id,
+    clipRender(after).outMs,
+  );
+}
+
+/** Restore the picture length required by the remaining active recordings. */
+export function restoreNarratedPictureLength(tx: Tx, draftId: string, anchor: string | null) {
+  const end = narratedVideoEnd(anchor);
+  if (end) {
+    const segment = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .all()
+      .find(
+        (s) => (s.voiceoverLineage ?? s.id) === end.lineage && clipRender(s).outMs === end.outMs,
+      );
+    if (!segment) return;
+    const holdEndMs = activeVideoHold(tx, draftId, end.lineage, end.outMs);
+    if (holdEndMs !== segment.holdEndMs)
+      tx.update(segments).set({ holdEndMs }).where(eq(segments.id, segment.id)).run();
+    return;
+  }
   const lineage = narratedStillLineage(anchor);
   if (!lineage) return;
   const segment = tx

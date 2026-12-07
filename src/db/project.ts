@@ -221,10 +221,11 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, stillImage, ...r }) => ({
+    return rows.map(({ callouts, stillImage, holdEndMs, ...r }) => ({
       ...r,
       ...(callouts != null && { callouts }),
       ...(stillImage != null && { stillImage }),
+      ...(holdEndMs != null && { holdEndMs }),
     }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
@@ -257,10 +258,10 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
-    } else if (history && (row.undoHistory as string).includes('"stillImage":null')) {
+    } else if (history && /"(?:stillImage|holdEndMs)":null/.test(row.undoHistory as string)) {
       // Older readers also validate dormant clip rows inside the history string.
       row.undoHistory = JSON.stringify(history, (key, value) =>
-        key === 'stillImage' && value === null ? undefined : value,
+        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
       );
     }
   }
@@ -393,6 +394,16 @@ export function checkProject(value: unknown): ProjectDocument {
     throw new Error(DAMAGED_PROJECT);
   }
   try {
+    if (
+      (t.segments ?? []).some(
+        (row) =>
+          row.holdEndMs != null &&
+          (typeof row.holdEndMs !== 'number' ||
+            !Number.isSafeInteger(row.holdEndMs) ||
+            row.holdEndMs < 0),
+      )
+    )
+      throw new Error(DAMAGED_PROJECT);
     assertProjectCallouts(t.segments ?? []);
     const owners = projectHistoryOwners(t);
     for (const row of t.drafts ?? []) {

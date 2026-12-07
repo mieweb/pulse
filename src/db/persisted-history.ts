@@ -97,6 +97,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'label',
       'originalFilename',
       'stillImage',
+      'holdEndMs',
       'durationMs',
       'editedFilename',
       'editedDurationMs',
@@ -119,6 +120,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
     nullableString(value.label) &&
     safePath(value.originalFilename) &&
     (value.stillImage == null || isStillImagePath(value.stillImage)) &&
+    (value.holdEndMs == null || (integer(value.holdEndMs) && value.holdEndMs >= 0)) &&
     finite(value.durationMs) &&
     value.durationMs >= 0 &&
     (value.editedFilename === null || safePath(value.editedFilename)) &&

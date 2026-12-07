@@ -30,7 +30,7 @@ export const summaryBeatsQuery = db
     segmentId: segments.id,
     addedAt: segments.addedAt,
     order: segments.order,
-    durationMs: sql<number>`coalesce(${segments.editedDurationMs}, ${segments.durationMs})`,
+    durationMs: sql<number>`coalesce(${segments.editedDurationMs}, ${segments.durationMs}) + coalesce(${segments.holdEndMs}, 0)`,
   })
   .from(drafts)
   .innerJoin(segments, eq(segments.draftId, drafts.id))

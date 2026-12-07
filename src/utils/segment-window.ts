@@ -10,7 +10,7 @@ import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 //   - edited: the original, with `editState` applied;
 //   - legacy baked (edited before settings were stored): the baked `editedFilename`, whole.
 // Source time vs timeline time: a clip plays source [inMs, outMs] at `speed`, so it occupies
-// `(outMs - inMs) / speed` of the timeline. The SQL in src/db/drafts.ts (`draftListQuery`)
+// `(outMs - inMs) / speed` of the timeline, followed by any recorded frame hold. The SQL in src/db/drafts.ts (`draftListQuery`)
 // mirrors `effMs` through `edited_duration_ms`, which holds that timeline length for edits.
 
 /** Crop rect, normalized 0–1 to the displayed frame after rotation/flip. */
@@ -189,6 +189,10 @@ export function originalVoiceoverLineage(
     ? `original:${s.voiceoverLineage ?? s.id}`
     : s.voiceoverLineage;
 }
+/** A held frame belongs to the final sample of this particular source window. */
+export const sameHoldFrame = (before: Segment, after: Segment) =>
+  (before.voiceoverLineage ?? before.id) === (after.voiceoverLineage ?? after.id) &&
+  clipRender(before).outMs === clipRender(after).outMs;
 /** Source in-point, ms. */
 export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */
@@ -196,7 +200,7 @@ export const outMs = (s: Segment) => clipRender(s).outMs;
 /** What the clip contributes to the draft's timeline, ms: its window at its speed. */
 export const effMs = (s: Segment) => {
   const r = clipRender(s);
-  return Math.max(0, (r.outMs - r.inMs) / r.speed);
+  return Math.max(0, (r.outMs - r.inMs) / r.speed) + (s.holdEndMs ?? 0);
 };
 
 /** Timeline length of an edit, ms — what `edited_duration_ms` stores for an edited clip. */
@@ -356,6 +360,7 @@ export function splitSegmentAt(
     return {
       ...s,
       id,
+      holdEndMs: endMs === outMs ? s.holdEndMs : null,
       voiceoverLineage: s.voiceoverLineage ?? s.id,
       originalFilename: file,
       durationMs,
@@ -374,9 +379,10 @@ export function splitSegmentAt(
  */
 export function renderKey(s: Segment): string {
   const file = effFile(s);
+  const hold = s.holdEndMs ? `#hold=${s.holdEndMs}` : '';
   const edit = s.editedFilename ? null : canonicalEdit(s.editState);
-  if (edit) return `${file}#${edit}`;
-  return s.stillImage && !s.editedFilename ? `${file}#still=${s.durationMs}` : file;
+  if (edit) return `${file}#${edit}${hold}`;
+  return (s.stillImage && !s.editedFilename ? `${file}#still=${s.durationMs}` : file) + hold;
 }
 
 /**
@@ -392,7 +398,19 @@ export function voiceoverPictureSignature(segments: readonly Segment[]): string 
   return JSON.stringify(
     segments.flatMap((s) => {
       const { file, inMs, outMs, speed } = clipRender(s);
-      return outMs > inMs ? [[s.id, s.voiceoverLineage ?? s.id, file, inMs, outMs, speed]] : [];
+      return outMs > inMs
+        ? [
+            [
+              s.id,
+              s.voiceoverLineage ?? s.id,
+              file,
+              inMs,
+              outMs,
+              speed,
+              ...(s.holdEndMs ? [s.holdEndMs] : []),
+            ],
+          ]
+        : [];
     }),
   );
 }

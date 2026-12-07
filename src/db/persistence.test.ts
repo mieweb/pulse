@@ -512,6 +512,7 @@ describe('schema-driven project document', () => {
   it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
+    conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
     conn.runSync(
       'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
@@ -1118,7 +1119,7 @@ describe('undo history in .pulse files', () => {
     // A regular clip is also portable to readers predating still capture.
     expect(archived).toEqual(
       JSON.parse(sourceSaved, (key, value) =>
-        key === 'stillImage' && value === null ? undefined : value,
+        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
       ),
     );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(

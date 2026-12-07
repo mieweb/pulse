@@ -462,6 +462,7 @@ export function EditorScreen({
   const { description } = captions;
   const modelId = captions.model?.id ?? null;
 
+  const canvasFrameMs = options ? 1000 / options.fps : 0;
   const voiceover = useVoiceover(
     draftId,
     ctl,
@@ -473,9 +474,9 @@ export function EditorScreen({
     !!(arrows.length || captions.lines.length),
     narratingStill,
     extendBeat,
+    (index) => lastFrameAt(clips[index].edit, layout.starts[index], frameMs[index], canvasFrameMs),
   );
-  // End the capture composition on the first still ahead so the native recorder can
-  // hold that frame. The displayed timeline and its measurements still cover every beat.
+  // End the capture composition on the starting beat so its final frame stays on screen. The displayed timeline and its measurements still cover every beat.
   const recordingClips = useMemo(
     () =>
       voiceover.previewBeatCount == null
@@ -525,8 +526,6 @@ export function EditorScreen({
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
     [layout, snapEnabled, voiceover.takes],
   );
-  // The canvas's frame, ms: the preview and the export play a clip sped past it on its grid.
-  const canvasFrameMs = options ? 1000 / options.fps : 0;
   const previewOptions = useMemo(
     () => (options ? { ...options, ...voiceover.mix } : null),
     [options, voiceover.mix],
@@ -1910,6 +1909,8 @@ export function EditorScreen({
           {view === 'timeline' ? (
             <TimelineStrip
               clips={clips}
+              frameMs={frameMs}
+              canvasFrameMs={canvasFrameMs}
               covers={covers}
               peaks={peaks}
               snapTargets={snapTargets}

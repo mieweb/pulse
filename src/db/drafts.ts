@@ -83,6 +83,7 @@ import {
 import { noteHeldFiles } from './held-files';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { parsePersistedHistory } from './persisted-history';
+import { holdAfterPictureEdit } from './still-narration';
 import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
@@ -101,6 +102,7 @@ export type NewSegment = {
   id: string;
   originalFilename: string;
   stillImage?: string | null;
+  holdEndMs?: number | null;
   durationMs: number;
   thumbnail?: string | null;
   editedFilename?: string | null;
@@ -119,7 +121,7 @@ const draftListFields = {
   uploadStatus: drafts.uploadStatus,
   segmentCount: count(segments.id),
   // Effective duration = sum of each clip's edited duration (if edited) else its original.
-  durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs})), 0)`,
+  durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs}) + coalesce(${segments.holdEndMs}, 0)), 0)`,
   // Cover frame: the first clip's persisted thumbnail (+ its effective file as a legacy fallback).
   firstSegmentFilename: sql<
     string | null
@@ -644,7 +646,7 @@ export async function cutTranscriptRanges(
 
 /** A kept source window plays with the original clip's transforms and timeline speed. */
 export type TimelineCutPlan = {
-  plan: { kept: readonly ClipWindow[]; removedMs: number };
+  plan: { kept: readonly (ClipWindow & { holdEndMs?: number })[]; removedMs: number };
   transcripts: ClipTranscript[];
   muteSource?: boolean;
 };
@@ -703,7 +705,7 @@ export async function commitTimelineCuts(
       };
       splits.push(receipt);
       noteHeldFiles(tx, takenFiles(receipt.before));
-      for (const [i, window] of plan.kept.entries()) {
+      for (const [i, { holdEndMs, ...window }] of plan.kept.entries()) {
         const id = i === 0 ? rightId : Crypto.randomUUID();
         appliedIds.push(id);
         const editState = canonicalEdit(
@@ -717,6 +719,8 @@ export async function commitTimelineCuts(
         )!;
         const kept: Segment = {
           ...original,
+          holdEndMs:
+            (holdEndMs ?? (window.endMs === settings.outMs ? original.holdEndMs : null)) || null,
           id,
           voiceoverLineage: original.voiceoverLineage ?? original.id,
           originalFilename: file,
@@ -914,6 +918,7 @@ async function commitSegments(
             label: String(firstLabel + i),
             originalFilename: segment.originalFilename,
             stillImage: segment.stillImage ?? null,
+            holdEndMs: segment.holdEndMs ?? null,
             durationMs: segment.durationMs,
             thumbnail: segment.thumbnail ?? null,
             editedFilename: segment.editedFilename ?? null,
@@ -1743,12 +1748,16 @@ async function saveEdit(segmentId: string, value: string): Promise<void> {
       .from(segments)
       .where(eq(segments.id, segmentId))
       .get();
+    const changes = {
+      editState,
+      editedFilename: null,
+      editedDurationMs: durationMs,
+      voiceoverLineage: originalVoiceoverLineage(seg),
+    };
     tx.update(segments)
       .set({
-        editState,
-        editedDurationMs: durationMs,
-        editedFilename: null,
-        voiceoverLineage: originalVoiceoverLineage(seg),
+        ...changes,
+        holdEndMs: holdAfterPictureEdit(tx, seg, { ...seg, ...changes }),
         thumbnail: ok ? coverRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -1803,12 +1812,16 @@ export async function resetEdit(segmentId: string): Promise<void> {
       .from(segments)
       .where(eq(segments.id, segmentId))
       .get();
+    const changes = {
+      editState: null,
+      editedFilename: null,
+      editedDurationMs: null,
+      voiceoverLineage: originalVoiceoverLineage(seg),
+    };
     tx.update(segments)
       .set({
-        editedFilename: null,
-        editedDurationMs: null,
-        editState: null,
-        voiceoverLineage: originalVoiceoverLineage(seg),
+        ...changes,
+        holdEndMs: holdAfterPictureEdit(tx, seg, { ...seg, ...changes }),
         thumbnail: ok ? thumbRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -2286,6 +2299,7 @@ export async function prepareClipsCopy(
           id,
           originalFilename: remap(seg.originalFilename),
           stillImage: seg.stillImage ? remap(seg.stillImage) : null,
+          holdEndMs: seg.holdEndMs,
           durationMs: seg.durationMs,
           thumbnail,
           editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,

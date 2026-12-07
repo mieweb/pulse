@@ -64,6 +64,7 @@ export function cutSegmentAt(
     )!;
     return {
       ...segment,
+      holdEndMs: endMs === outMs ? segment.holdEndMs : null,
       id,
       voiceoverLineage: segment.voiceoverLineage ?? segment.id,
       originalFilename: file,

@@ -1,5 +1,5 @@
 import type { Segment, VoiceoverTake } from '@/db/schema';
-import { clipRender } from '@/utils/segment-window';
+import { clipRender, narratedStillMs } from '@/utils/segment-window';
 
 import { takeDuration } from './voiceover-timing';
 
@@ -17,6 +17,9 @@ type PictureLayout = { starts: readonly number[]; totalMs: number };
 /** The source interval owned by one beat and its location when the narration was recorded. */
 type BeatWindow = {
   lineage: string;
+  // A held frame has its own clock after this exact source out-point. A split sibling
+  // can play real footage with the same source times as the frozen tail.
+  holdAtMs?: number;
   startMs: number;
   inMs: number;
   outMs: number;
@@ -35,6 +38,7 @@ type PictureAnchor = {
   measured?: MeasuredLength[];
   still?: true;
   endsOnStill?: true;
+  videoEnd?: { lineage: string; outMs: number; atMs: number };
 };
 export const EMPTY_VOICEOVER_ANCHOR = '{"version":1,"beats":[]}';
 
@@ -51,7 +55,8 @@ function beatWindows(
   const starts = layout?.starts.length === clips.length ? layout.starts : undefined;
   const readings: MeasuredLength[] = [];
   let offset = 0;
-  const beats = clips.map(({ s, r }, i) => {
+  const slotStarts: number[] = [];
+  const beats = clips.flatMap(({ s, r }, i): BeatWindow[] => {
     const requested = {
       lineage: s.voiceoverLineage ?? s.id,
       inMs: r.inMs,
@@ -60,19 +65,67 @@ function beatWindows(
     };
     const estimated = (r.outMs - r.inMs) / r.speed;
     const startMs = starts?.[i] ?? offset;
+    slotStarts.push(startMs);
+    const holdMs = s.holdEndMs ?? 0;
     const lengthMs = starts
-      ? (starts[i + 1] ?? layout!.totalMs) - startMs
+      ? (starts[i + 1] ?? layout!.totalMs) - startMs - holdMs
       : (measured?.get(windowKey(requested)) ?? estimated);
     if (lengthMs > 0 && !sameTime(lengthMs, estimated)) readings.push({ ...requested, lengthMs });
-    offset = startMs + lengthMs;
-    return { ...requested, startMs, outMs: r.inMs + lengthMs * r.speed };
+    offset = startMs + lengthMs + holdMs;
+    const motion = { ...requested, startMs, outMs: r.inMs + lengthMs * r.speed };
+    if (!holdMs) return [motion];
+    return [
+      motion,
+      {
+        lineage: requested.lineage,
+        holdAtMs: r.outMs,
+        startMs: startMs + lengthMs,
+        inMs: 0,
+        outMs: holdMs,
+        speed: 1,
+      },
+    ];
   });
-  return { beats, readings };
+  return { beats, readings, slotStarts };
 }
 
 const beatEnd = (b: BeatWindow) => b.startMs + (b.outMs - b.inMs) / b.speed;
 const videoTime = (b: BeatWindow, at: number) => b.inMs + (at - b.startMs) * b.speed;
 const draftTime = (b: BeatWindow, source: number) => b.startMs + (source - b.inMs) / b.speed;
+
+export function videoHoldLength(take: VoiceoverPart, atMs: number) {
+  return narratedStillMs(Math.max(0, take.startMs + takeDuration(take) - atMs));
+}
+
+/** The moving picture keeps its source interval. A second clock owns only the frozen audio. */
+export function videoVoiceoverAnchor(
+  take: VoiceoverPart,
+  segment: Segment,
+  picture: readonly Segment[],
+  layout?: PictureLayout,
+) {
+  const { beats, readings } = beatWindows(picture, layout);
+  const r = clipRender(segment);
+  const lineage = segment.voiceoverLineage ?? segment.id;
+  const motion = beats.find(
+    (b) => b.holdAtMs === undefined && b.lineage === lineage && b.inMs === r.inMs,
+  );
+  if (!motion) throw new Error('The video beat is no longer available to extend.');
+  const atMs = beatEnd(motion);
+  // Keep the full microphone source available if a fitted take returns to its original speed.
+  const holdMs = videoHoldLength({ ...take, playbackRate: 1 }, atMs);
+  const tail = { lineage, holdAtMs: r.outMs, startMs: atMs, inMs: 0, outMs: holdMs, speed: 1 };
+  return JSON.stringify({
+    version: 1,
+    beats: holdMs ? [motion, tail] : [motion],
+    videoEnd: { lineage, outMs: r.outMs, atMs },
+    ...(readings.length && { measured: readings }),
+  } satisfies PictureAnchor);
+}
+
+export function narratedVideoEnd(anchor: string | null) {
+  return parseAnchor(anchor)?.videoEnd;
+}
 
 /** A take that owns a still's duration stays on that beat, even when recorded over its old end. */
 export function stillVoiceoverAnchor(
@@ -153,6 +206,27 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
         return;
       lastStart = b.startMs;
     }
+    if (anchor.videoEnd !== undefined) {
+      const end = anchor.videoEnd;
+      if (
+        !end ||
+        typeof end.lineage !== 'string' ||
+        !Number.isFinite(end.outMs) ||
+        end.outMs <= 0 ||
+        !Number.isFinite(end.atMs) ||
+        end.atMs <= 0 ||
+        !anchor.beats.some((b) => b.lineage === end.lineage)
+      )
+        return;
+    }
+    if (
+      anchor.beats.some(
+        (b) =>
+          b.holdAtMs !== undefined &&
+          (!Number.isFinite(b.holdAtMs) || b.holdAtMs <= 0 || b.speed !== 1),
+      )
+    )
+      return;
     if (anchor.still !== undefined && (anchor.still !== true || anchor.beats.length !== 1)) return;
     if (anchor.endsOnStill !== undefined && (anchor.endsOnStill !== true || !anchor.beats.length))
       return;
@@ -208,7 +282,7 @@ export function recordedPictureLayout(
   const picture = beatWindows(segments, undefined, measured);
   if (!picture.readings.length) return;
   return {
-    starts: picture.beats.map((b) => b.startMs),
+    starts: picture.slotStarts,
     totalMs: beatEnd(picture.beats[picture.beats.length - 1]),
   };
 }
@@ -233,12 +307,15 @@ function appendPart(parts: VoiceoverPart[], part: VoiceoverPart) {
   } else parts.push(part);
 }
 
+const sourceClock = (beat: BeatWindow) => JSON.stringify([beat.lineage, beat.holdAtMs]);
+
 function byLineage(beats: readonly BeatWindow[]) {
   const picture = new Map<string, BeatWindow[]>();
   for (const beat of beats) {
-    const lineage = picture.get(beat.lineage);
+    const key = sourceClock(beat);
+    const lineage = picture.get(key);
     if (lineage) lineage.push(beat);
-    else picture.set(beat.lineage, [beat]);
+    else picture.set(key, [beat]);
   }
   for (const lineage of picture.values()) lineage.sort((a, b) => a.inMs - b.inMs);
   return picture;
@@ -259,7 +336,7 @@ function placedParts(
     const audioEnd = Math.min(take.trimEndMs, audioAt(old.outMs));
     // Advance the speech clock in source order, including the interval removed by a cut.
     // Each remaining slice hears the same samples as before splitting, at the take's own rate.
-    for (const live of picture.get(old.lineage) ?? []) {
+    for (const live of picture.get(sourceClock(old)) ?? []) {
       const begin = Math.max(live.inMs, videoMs);
       const end = Math.min(live.outMs, old.outMs);
       if (end <= begin) continue;
@@ -342,7 +419,7 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
       if (
         old &&
         live &&
-        old.lineage === live.lineage &&
+        sourceClock(old) === sourceClock(live) &&
         sameTime(videoTime(old, press), videoTime(live, at))
       )
         return parent.trimStartMs;

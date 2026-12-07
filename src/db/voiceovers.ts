@@ -5,6 +5,7 @@ import { holdMediaPaths } from '@/core/media-holds';
 import {
   captureVoiceoverAnchor,
   stillVoiceoverAnchor,
+  videoVoiceoverAnchor,
   narratedStillStart,
   correctionSourceCut,
   placeVoiceoverTakes,
@@ -30,7 +31,7 @@ import { assertEditable, LibraryError } from './host-context';
 import {
   applyNarratedStill,
   prepareNarratedStill,
-  restoreNarratedStillLength,
+  restoreNarratedPictureLength,
 } from './still-narration';
 import { drafts, segments, voiceoverTakes, type VoiceoverTake } from './schema';
 
@@ -97,6 +98,8 @@ export type NewVoiceoverTake = {
   draftId: string;
   /** The portion of this recording over the held still sets that beat’s length. */
   stillSegmentId?: string;
+  /** The starting video beat whose last frame may be held after its source ends. */
+  extendVideoSegmentId?: string;
   cacheUri: string;
   startMs: number;
   recordStartMs: number;
@@ -174,6 +177,10 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         .get();
       const recording = { startMs, recordStartMs, durationMs, trimStartMs, playbackRate };
       const resized = still && applyNarratedStill(tx, picture, still);
+      const video =
+        input.extendVideoSegmentId && picture.find((s) => s.id === input.extendVideoSegmentId);
+      if (input.extendVideoSegmentId && !video)
+        throw new LibraryError('invalid_options', 'The video changed. Record this take again.');
       const pictureAnchor =
         resized && still
           ? stillVoiceoverAnchor(
@@ -183,7 +190,9 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
               input.layout,
               Math.min(startMs, recordStartMs),
             )
-          : captureVoiceoverAnchor(recording, picture, input.layout);
+          : video
+            ? videoVoiceoverAnchor({ ...recording, trimEndMs }, video, picture, input.layout)
+            : captureVoiceoverAnchor(recording, picture, input.layout);
       let replacedSequence: number | null = null;
       let replacedTrimEndMs: number | null = null;
       const replaceTakeId = input.replaceTakeId ?? still?.prior?.id;
@@ -265,6 +274,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         createdAt: Date.now(),
       };
       tx.insert(voiceoverTakes).values(take).run();
+      if (video) restoreNarratedPictureLength(tx, draftId, pictureAnchor);
       tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
       return take;
     });
@@ -412,7 +422,7 @@ function retainVoiceoverRedo(
         if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return false;
         for (const change of changes) writeCorrection(tx, change.before);
         tx.insert(voiceoverTakes).values(removed).run();
-        restoreNarratedStillLength(tx, draftId, removed.pictureAnchor);
+        restoreNarratedPictureLength(tx, draftId, removed.pictureAnchor);
         tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
         return true;
       });
@@ -461,7 +471,7 @@ export async function undoVoiceoverTake(
     const changes = withoutTake(removed, remaining);
     for (const change of changes) writeCorrection(tx, change.after);
     tx.delete(voiceoverTakes).where(eq(voiceoverTakes.id, removed.id)).run();
-    restoreNarratedStillLength(tx, draftId, removed.pictureAnchor);
+    restoreNarratedPictureLength(tx, draftId, removed.pictureAnchor);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
     if (retainForRedo) noteHeldFiles(tx, [removed.filename]);
     return {
@@ -517,7 +527,7 @@ async function updateActiveTake(
       .returning({ anchor: voiceoverTakes.pictureAnchor })
       .all();
     if (!take) throw new LibraryError('not_found', 'The narration take is no longer available.');
-    if ('playbackRate' in values) restoreNarratedStillLength(tx, draftId, take.anchor);
+    if ('playbackRate' in values) restoreNarratedPictureLength(tx, draftId, take.anchor);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
   });
 }

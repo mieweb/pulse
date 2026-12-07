@@ -60,6 +60,7 @@ export function useVoiceover(
   hasTimedOverlays = false,
   stillId?: string,
   extendBeat = false,
+  lastFrameOf?: (index: number) => number,
 ) {
   const { data: rows } = useLiveQuery(voiceoverTakesQuery(draftId), [draftId]);
   const takes = useMemo(
@@ -140,7 +141,13 @@ export function useVoiceover(
     allowOverrun?: boolean;
     stillId?: string;
     savedTakeId?: string;
-    extendInto?: { id: string; at: number; previewCount?: number };
+    extend?: {
+      id: string;
+      startMs: number;
+      endMs: number;
+      holdPicture: boolean;
+      previewCount?: number;
+    };
   }>({});
   const undoing = useRef(false);
   const wasPlaying = useRef(false);
@@ -179,25 +186,23 @@ export function useVoiceover(
         // A fling or unfinished seek cannot race the native capture/playback anchor.
         if (ctl.dragging || ctl.afterBuild != null || ctl.seeking())
           throw new Error('Let the timeline settle, then hold to record.');
-        const { stillId, extendInto, allowOverrun } = recording.current;
+        const { extend, allowOverrun } = recording.current;
         const begin = () =>
-          stillId
+          extend?.holdPicture
             ? native().startVoiceover(false, true)
-            : native().startVoiceover(!!extendInto || !!allowOverrun);
-        return previewWindow.start(
-          extendInto?.previewCount,
-          picture.current.segments.length,
-          begin,
-        );
+            : native().startVoiceover(!!extend || !!allowOverrun);
+        return previewWindow.start(extend?.previewCount, picture.current.segments.length, begin);
       },
       stop: async () => {
         try {
           return await native().stopVoiceover();
         } finally {
+          ctl.endBeatRecording();
           previewWindow.close();
         }
       },
       cancel: () => {
+        ctl.endBeatRecording();
         previewWindow.close();
         ctl.ref?.cancelVoiceover();
       },
@@ -207,12 +212,9 @@ export function useVoiceover(
         // Keep the native sample window in both modes. A held picture places its first
         // audible sample at the beat's start, even when the press was halfway into it.
         const { durationMs, sourceStartMs: trimStartMs } = take;
-        const startMs = target.stillId ? recordStartMs : take.startMs;
+        const startMs = target.extend?.holdPicture ? recordStartMs : take.startMs;
         const trimEndMs = Math.min(durationMs, trimStartMs + (take.endMs - take.startMs));
         const endMs = startMs + trimEndMs - trimStartMs;
-        const reachedStill =
-          target.extendInto && endMs > target.extendInto.at ? target.extendInto : undefined;
-        const resizeId = target.stillId ?? reachedStill?.id;
         const fit =
           target.beatEnd == null
             ? null
@@ -226,7 +228,9 @@ export function useVoiceover(
             recordStartMs,
             durationMs,
             trimStartMs,
-            ...(resizeId && { stillSegmentId: resizeId }),
+            ...(target.stillId
+              ? { stillSegmentId: target.stillId }
+              : target.extend && { extendVideoSegmentId: target.extend.id }),
             trimEndMs,
             layout: target.layout,
             pictureSignature: target.pictureSignature,
@@ -261,8 +265,8 @@ export function useVoiceover(
           // Stay on the paused still after a save so a second Start retakes this same beat.
           const end = target.stillId
             ? stillPreviewTime(recordStartMs, trimEndMs - trimStartMs)
-            : reachedStill
-              ? stillPreviewTime(reachedStill.at, endMs - reachedStill.at)
+            : target.extend
+              ? Math.max(recordStartMs, endMs - 1)
               : last
                 ? Math.min(ctl.totalMs, last.startMs + takeDuration(last))
                 : ctl.getPlayheadMs();
@@ -274,7 +278,12 @@ export function useVoiceover(
       changed: (next, failure) => {
         if (!live) return;
         if (next === 'preparing') setFeedback(null);
-        if (next === 'failed') previewWindow.close();
+        if (next === 'failed') {
+          ctl.endBeatRecording();
+          previewWindow.close();
+        }
+        const extend = recording.current.extend;
+        if (next === 'recording' && extend) ctl.beginBeatRecording(extend.startMs, extend.endMs);
         setVoiceoverQueuePaused(next === 'starting' || next === 'recording' || next === 'saving');
         setPhase(next);
         setError(failure ? userMessage(failure, 'Try again.', 'record voiceover') : null);
@@ -452,30 +461,35 @@ export function useVoiceover(
         return;
       }
       const recordStartMs = stillId && startingBeat ? layout.starts[startingBeat.index] : at;
-      if (recordStartMs >= ctl.totalMs - 1) {
+      if (recordStartMs >= ctl.totalMs - 1 && !((extendBeat || stillId) && startingBeat)) {
         setFeedback({ message: 'Move the playhead before the end to record.' });
         return;
       }
-      const upcoming =
-        extendBeat && !stillId && startingBeat
-          ? segments.findIndex((s, i) => i > startingBeat.index && canNarrateStill(s))
-          : -1;
-      const extendInto =
-        upcoming < 0
-          ? undefined
-          : {
-              id: segments[upcoming].id,
-              at: layout.starts[upcoming],
-              // A terminal still already is the native composition's end frame.
-              previewCount: upcoming + 1 < segments.length ? upcoming + 1 : undefined,
-            };
+      // A picture already on its final frame has no later moving frame for Android
+      // to use as a playback anchor. Its input can start against the held frame directly.
+      const holdPicture =
+        !!stillId ||
+        (!!startingBeat && at >= (lastFrameOf?.(startingBeat.index) ?? Number.POSITIVE_INFINITY));
+      const extend =
+        (extendBeat || stillId) && startingBeat && segment
+          ? {
+              id: segment.id,
+              startMs: recordStartMs,
+              endMs: startingBeat.endMs,
+              holdPicture,
+              previewCount:
+                !holdPicture && startingBeat.index + 1 < segments.length
+                  ? startingBeat.index + 1
+                  : undefined,
+            }
+          : undefined;
       const beat = !extendBeat && !stillId && fitEnabled ? startingBeat : null;
       const hit = stillId ? null : correctionTarget(takes, recordStartMs, selectedTakeId);
       const target = hit?.take;
-      if (extendInto && ctl.playing) ctl.pause();
+      if (extend && ctl.playing) ctl.pause();
       recording.current = {
         stillId,
-        extendInto,
+        extend,
         replaceTakeId: target?.id,
         replaceSourceMs: hit?.sourceMs,
         replaceSnapshot: target && {
@@ -492,25 +506,16 @@ export function useVoiceover(
       setFeedback(null);
       session.current.press(recordStartMs);
     },
-    release: (cancelStillTake = false) => {
+    release: (cancelStartup = false) => {
       const mic = session.current;
       if (!mic) return;
-      // A released hold before the first sample must not replace the still's existing take.
+      // A released hold before the first sample must preserve the beat's previous take.
       // Honor an explicit startup Cancel even if the native clock just turned live.
-      if (
-        (recording.current.stillId && cancelStillTake === true) ||
-        ((recording.current.stillId || recording.current.extendInto) && mic.phase === 'starting')
-      )
+      if (recording.current.extend && (cancelStartup === true || mic.phase === 'starting'))
         void mic.cancelTake();
       else void mic.release();
     },
     onTime: (ms: number, playing: boolean) => {
-      const reached = recording.current.extendInto;
-      const activeTake = session.current?.phase === 'recording';
-      if (reached && activeTake && ms >= reached.at) {
-        ctl.onTime(reached.at, false);
-        return;
-      }
       ctl.onTime(ms, playing);
       if (enabled && !busy && !undoing.current && !ctl.dragging) {
         if (playing) {
@@ -525,12 +530,7 @@ export function useVoiceover(
         }
       }
       wasPlaying.current = playing;
-      if (
-        !recording.current.stillId &&
-        !recording.current.extendInto &&
-        !playing &&
-        ms >= ctl.totalMs - 50
-      )
+      if (!recording.current.extend && !playing && ms >= ctl.totalMs - 50)
         void session.current?.release();
     },
     onStatus: (status: PreviewStatus) => {

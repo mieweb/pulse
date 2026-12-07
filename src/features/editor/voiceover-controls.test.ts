@@ -26,12 +26,12 @@ jest.mock('@/components/icon', () => ({ Icon: () => null }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
 jest.mock('@/constants/theme', () => ({ Accent: '#f00' }));
 
-function controls(stillId?: string) {
+function controls(stillId?: string, extendBeat = !!stillId) {
   const press = jest.fn<() => undefined>();
   const release = jest.fn<(cancel?: boolean) => undefined>();
   const owner = voiceoverRecordingActions();
   const render = (phase: VoiceoverPhase, undoBusy = false) =>
-    owner.forVoiceover({ phase, undoBusy, press, release, stillId });
+    owner.forVoiceover({ phase, undoBusy, press, release, stillId }, extendBeat);
   return { press, release, resetHold: owner.resetHold, render };
 }
 
@@ -56,6 +56,14 @@ describe('voiceover recording controls', () => {
     toggle.onPress();
     expect(press).toHaveBeenCalledTimes(1);
     expect(release).not.toHaveBeenCalled();
+  });
+
+  it('can cancel an Extend video take while its end frame is being prepared', () => {
+    const { render, release } = controls(undefined, true);
+    const { toggle } = render('starting');
+    expect(toggle.accessibilityLabel).toBe('Cancel microphone startup');
+    toggle.onPress();
+    expect(release).toHaveBeenCalledWith(true);
   });
 
   it.each(['starting', 'recording'] as const)('keeps Stop reachable during %s', (phase) => {

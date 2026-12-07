@@ -10,7 +10,7 @@ import { calloutsFromSegment } from '@/core/media/callout';
 import { clipRender } from '@/utils/segment-window';
 import { db } from './client';
 import { drafts, segments, settings, clipTranscripts, voiceoverTakes } from './schema';
-import { createProjectCut, readProjectCutSource } from './project-cut';
+import { applyProjectCut, createProjectCut, readProjectCutSource } from './project-cut';
 import { undoVoiceoverTake } from './voiceovers';
 
 const save = (
@@ -82,6 +82,31 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
 });
+it('keeps only the reviewed portion of the held frame and rejects ranges with no source frame', async () => {
+  db.update(segments).set({ holdEndMs: 500 }).where(eq(segments.id, 'a')).run();
+  const { draftId, durationMs } = await save('cue', [
+    { startMs: 300, endMs: 500 },
+    { startMs: 800, endMs: 1200 },
+  ]);
+  expect(durationMs).toBe(600);
+  expect(readProjectCutSource(draftId).segments.map((segment) => segment.holdEndMs)).toEqual([
+    null,
+    200,
+  ]);
+  const source = readProjectCutSource('test');
+  const windows = [{ startMs: 1100, endMs: 1300 }];
+  await expect(save('cue', windows)).rejects.toThrow('held frame');
+  await expect(
+    applyProjectCut({
+      sourceDraftId: 'test',
+      expectedSourceSignature: source.signature,
+      mode: 'cue',
+      windows,
+    }),
+  ).rejects.toThrow('held frame');
+  expect(readProjectCutSource('test')).toEqual(source);
+});
+
 it('keeps a private copy of the camera photo when cutting an edited project', async () => {
   const photo = 'drafts/test/segments/camera.still.jpg';
   writeFileSync(join(env.docDir, photo), 'camera original');

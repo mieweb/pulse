@@ -10,7 +10,16 @@ function pictureWindows(segments: readonly Segment[]) {
   return segments.flatMap((s) => {
     const r = clipRender(s);
     return r.outMs > r.inMs
-      ? [[s.voiceoverLineage ?? s.id, !!s.editedFilename, r.inMs, r.outMs, r.speed]]
+      ? [
+          [
+            s.voiceoverLineage ?? s.id,
+            !!s.editedFilename,
+            r.inMs,
+            r.outMs,
+            r.speed,
+            ...(s.holdEndMs ? [s.holdEndMs] : []),
+          ],
+        ]
       : [];
   });
 }

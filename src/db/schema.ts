@@ -110,7 +110,7 @@ export const drafts = sqliteTable(
  * plays and when the export's merge renders it, so re-editing never compounds loss; reset nulls
  * the edit columns. Older versions baked edits into a re-encoded `editedFilename`, still played
  * when present. The effective file is `editedFilename ?? originalFilename` and the effective
- * duration is `editedDurationMs ?? durationMs`.
+ * motion duration is `editedDurationMs ?? durationMs`. A last-frame hold adds `holdEndMs`.
  */
 export const segments = sqliteTable(
   'segments',
@@ -135,6 +135,8 @@ export const segments = sqliteTable(
     originalFilename: text('original_filename').notNull(),
     // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
     stillImage: text('still_image'),
+    // Extra timeline time showing the last edited frame, after the motion and source audio end.
+    holdEndMs: integer('hold_end_ms'),
     durationMs: integer('duration_ms').notNull(),
     // A baked edit from an older version (relative path; null for edits stored as settings), and
     // the clip's edited timeline length (null when unedited).
@@ -387,9 +389,10 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
 // Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
 export type Segment = Omit<
   typeof segments.$inferSelect,
-  'voiceoverLineage' | 'callouts' | 'stillImage'
+  'voiceoverLineage' | 'callouts' | 'stillImage' | 'holdEndMs'
 > & {
   stillImage?: string | null;
+  holdEndMs?: number | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;
 };

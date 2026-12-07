@@ -232,6 +232,13 @@
       "when": 1796590337772,
       "tag": "0032_captured_still_image",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796624580905,
+      "tag": "0033_narration_frame_hold",
+      "breakpoints": true
     }
   ]
 }

@@ -19,19 +19,24 @@ and scrub to the shot. Both use the same controls. Press **Hold to record**, spe
 
 **Extend beat** sits beside **Narration**. It starts on and Pulse remembers your choice.
 
-- **On** holds the first whole still reached during the take. Starting on a still records
-  from the beginning of that shot. Starting on video plays the video up to the still, then
-  holds the image until release. A take with two seconds over video and five over a still
-  gives the still five seconds. Retaking just the still preserves the words over the video.
-- **Off** records continuously from the playhead across the existing cuts. Picture durations
-  stay as edited. This also works immediately after **Capture still and narrate**.
+- **On** keeps the take on its starting beat. The playhead advances to the cut on both a still
+  and a video. At the cut, the playhead and the last picture hold while the microphone keeps
+  recording. Release or tap **Stop** to save.
+- **Off** records across cuts at their existing times.
 
-The microphone stays ready when you switch between takes or scrub to another shot with
-Voiceover open. A still fits the recorded audio up to the next video frame. Later beats and their anchored narration move
-with the cut. Timed callouts appear in preview and export.
+A whole camera still or newly imported photo starts narration at the beginning of the shot and
+resizes to the recorded audio. A video starts at the playhead. For example, recording for
+five seconds from the beginning of a three-second video plays the three seconds of motion and
+holds its final frame for two more seconds. A shorter retake can remove a previous hold.
+The video's original motion and source audio play at their edited speed. Only narration plays
+during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
 
-Pulse can resize whole camera stills and newly imported photos. Earlier imports stored as
-video, split or trimmed windows, and speed-edited clips play at their edited lengths.
+When applying a project cut or creating an edited copy, a range that keeps part of a video hold
+must also include the end of its moving picture. Pulse asks you to adjust a range that starts
+and ends entirely inside the hold.
+
+The microphone stays ready when you switch Extend between takes. Later beats and their anchored
+narration move with the cut. Timed callouts appear in preview and export.
 
 ## Using it
 
