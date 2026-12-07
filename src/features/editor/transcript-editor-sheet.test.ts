@@ -95,6 +95,7 @@ const source: TranscriptSource = {
   fps: 30,
   transcript: { file: 'clip.mp4', model: 'model', words: JSON.stringify(words) },
 };
+let reviewedSource: TranscriptSource;
 const onEdit = jest
   .fn<(edits: BeatTranscriptEdit[]) => Promise<void>>()
   .mockResolvedValue(undefined);
@@ -139,7 +140,7 @@ function render(screenCapture?: ScreenCapturePort) {
   }
   visit(
     TranscriptEditorSheet({
-      sources: [source],
+      sources: [reviewedSource],
       initialClipId: 'clip',
       screenCapture,
       onEdit,
@@ -160,6 +161,7 @@ function press(label: string) {
 const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 beforeEach(() => {
   mockSlots = [];
+  reviewedSource = source;
   jest.clearAllMocks();
 });
 
@@ -216,6 +218,41 @@ it('corrects and hides displayed captions in sequence while Cut video retains th
   expect(render().has('Beat 1, word 1: lost')).toBe(true);
   expect(render().has('Beat 1, word 2: noise')).toBe(true);
   expect(onApply).not.toHaveBeenCalled();
+});
+
+it('can correct and hide rounded zero-duration caption words while footage selection requires a duration', async () => {
+  const recognized = [
+    { text: 'brief', t0: 100, t1: 101 },
+    { text: 'echo', t0: 200, t1: 200 },
+  ];
+  reviewedSource = {
+    ...source,
+    words: recognized,
+    transcript: { file: 'clip.mp4', model: 'model', words: JSON.stringify(recognized) },
+  };
+  press('Beat 1, word 1: brief');
+  press('Edit word');
+  render().get('Caption text')!.onChangeText!('one two three');
+  press('Save');
+  await settled();
+
+  press('Beat 1, word 1: one');
+  press('Edit word');
+  render().get('Caption text')!.onChangeText!('first');
+  press('Save');
+  await settled();
+  press('Beat 1, word 3: three');
+  press('Hide words');
+  await settled();
+  expect(onEdit.mock.lastCall![0][0].words).toEqual([
+    { text: 'first', t0: 100, t1: 100, start: true },
+    { text: 'two', t0: 100, t1: 101 },
+    recognized[1],
+  ]);
+
+  press('Cut video');
+  expect(render().has('Beat 1, word 1: brief')).toBe(true);
+  expect(render().has('Beat 1, word 2: echo')).toBe(false);
 });
 
 it('moves to the preceding visible word with one button press after hiding the end of a caption', async () => {

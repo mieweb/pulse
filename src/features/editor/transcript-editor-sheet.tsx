@@ -145,10 +145,9 @@ export function TranscriptEditorSheet({
     const shownWords = mode === 'captions' ? source.words : source.recordedWords;
     return shownWords.flatMap((word, index) => {
       const mid = (word.t0 + word.t1) * 5;
-      return Number.isFinite(mid) &&
-        word.t1 > word.t0 &&
-        mid >= rendered.inMs &&
-        mid < rendered.outMs
+      // Splitting a short caption can round both word boundaries to the same centisecond.
+      const validTiming = mode === 'captions' ? word.t1 >= word.t0 : word.t1 > word.t0;
+      return Number.isFinite(mid) && validTiming && mid >= rendered.inMs && mid < rendered.outMs
         ? [{ id: wordId(source, index), source, index, word }]
         : [];
     });
