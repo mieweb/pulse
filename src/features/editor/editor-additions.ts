@@ -60,19 +60,30 @@ export function editorAddActions({
   importMedia: (anchor: ClipAnchor) => void;
   /** Copies of another draft's clips, with their edits and captions. */
   fromAnotherPulse?: (anchor: ClipAnchor) => void;
-}): MenuAction[] {
+}): { actions: MenuAction[]; mediaAction: MenuAction } {
   const at = (add: (anchor: ClipAnchor) => void) => () => {
     pause();
     add(anchorNow());
   };
-  return [
-    ...(record
-      ? [{ key: 'record', label: 'Record', icon: 'video.badge.plus' as const, onPress: at(record) }]
-      : []),
-    ...(recordScreen ? [recordScreenAction(at(recordScreen))] : []),
-    importMediaAction(at(importMedia)),
-    ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
-  ];
+  const mediaAction = importMediaAction(at(importMedia));
+  return {
+    mediaAction,
+    actions: [
+      ...(record
+        ? [
+            {
+              key: 'record',
+              label: 'Record',
+              icon: 'video.badge.plus' as const,
+              onPress: at(record),
+            },
+          ]
+        : []),
+      ...(recordScreen ? [recordScreenAction(at(recordScreen))] : []),
+      mediaAction,
+      ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
+    ],
+  };
 }
 
 /**

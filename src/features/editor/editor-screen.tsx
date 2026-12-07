@@ -29,7 +29,7 @@ import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus'
 import Sortable from 'react-native-sortables';
 
 import { CaptionStatus, CaptionTools, CaptionWordPicker } from '@/features/editor/caption-tools';
-import { ADD_SIZE, EditorAddMenu } from '@/features/editor/editor-add-menu';
+import { ADD_SIZE, EditorAddMenu, TrackButton } from '@/features/editor/editor-add-menu';
 import {
   CalloutControls,
   PlacementControls,
@@ -63,6 +63,7 @@ import {
   CALLOUT_LANE_HEIGHT,
   RULER_HEIGHT,
   STRIP_HEIGHT,
+  timelineStripHeight,
   TimelineStrip,
   type TrimInfo,
   type TrimSide,
@@ -433,7 +434,12 @@ export function EditorScreen({
     const ms = ctl.getPlayheadMs();
     if (ms < startOfShape || ms >= endOfShape) ctl.seekTo(startOfShape);
   }, [choosingShape, startOfShape, endOfShape, ctl]);
-  const laneHeight = view === 'timeline' && arrows.length ? CALLOUT_LANE_HEIGHT : 0;
+  const showTrackButtons =
+    view === 'timeline' && !voiceoverMode && !placing && !typing && !choosingShape;
+  const showCallouts = view === 'timeline' && arrows.length > 0;
+  const laneHeight = showCallouts ? CALLOUT_LANE_HEIGHT : 0;
+  const tilesTop = RULER_HEIGHT + laneHeight;
+  const videoCenter = tilesTop + TILE_HEIGHT / 2;
   // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
   const captions = useDraftCaptions(draftId, draft.segments, layout);
   const { description } = captions;
@@ -1358,14 +1364,17 @@ export function EditorScreen({
     }
     ctl.toggle();
   };
-  const voiceoverEntryDisabled = add.busy || history.busy || splitBusy || voiceover.busy;
+  const addBusy = add.busy || history.busy || splitBusy;
+  const voiceoverEntryDisabled = addBusy || voiceover.busy;
+  const showVoiceovers = voiceoverMode || voiceover.takes.length > 0;
+  const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
   const canDescribe = description !== undefined && !libraryNewerSchema() && !voiceoverEntryDisabled;
   const openDescription = () => {
     if (!canDescribe) return;
     ctl.pause();
     setDescriptionForm({ draftId, initial: description, generated: captions.descriptionGenerated });
   };
-  /** The existing take and the + menu enter the same workflow; neither adds a recording. */
+  /** Opening Voiceover selects the take at the playhead. Recording needs a separate press. */
   const openVoiceover = (at?: number, takeId?: string) => {
     if (voiceoverEntryDisabled) return;
     keepTyped();
@@ -1392,6 +1401,7 @@ export function EditorScreen({
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && fitW > 0;
+  const canAddCallout = callouts.ready && showPreview && !!status?.ready;
   const beginCallout = () => {
     keepTyped();
     ctl.pause();
@@ -1725,15 +1735,7 @@ export function EditorScreen({
             view, never moved between two). */}
         <Animated.View
           importantForAccessibility={behindCrop}
-          style={[
-            styles.track,
-            trackStyle,
-            {
-              height:
-                STRIP_HEIGHT + laneHeight + (voiceoverMode || voiceover.takes.length > 0 ? 30 : 0),
-            },
-            choosingShape && styles.hidden,
-          ]}
+          style={[{ height: stripHeight }, trackStyle, choosingShape && styles.hidden]}
           pointerEvents={placing || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'}>
           {view === 'timeline' ? (
             <TimelineStrip
@@ -1746,12 +1748,13 @@ export function EditorScreen({
               trim={trim}
               values={values}
               captions={captions.lines}
+              showCallouts={showCallouts}
               callouts={arrows}
               selectedCalloutId={arrow?.id ?? null}
               onCalloutTap={selectCallout}
               voiceovers={voiceover.takes}
               selectedVoiceoverId={voiceoverMode ? voiceover.selectedTakeId : undefined}
-              showVoiceovers={voiceoverMode || voiceover.takes.length > 0}
+              showVoiceovers={showVoiceovers}
               onVoiceoverTap={openVoiceover}
               voiceoversDisabled={voiceoverEntryDisabled}
               captionSelected={selLine}
@@ -1792,19 +1795,49 @@ export function EditorScreen({
               onBlankTap={deselect}
             />
           )}
-          {/* Add at the playhead: over the clips at the right edge, outside their scroll and gestures, so it
-              stays put while they scroll under it (each view pads half its width at the end, so
-              the last clip scrolls clear of it) and while a clip is selected. */}
+          {/* Without a callout lane, space the first two 44 pt targets within the base strip.
+              The microphone hugs the bottom edge, including when the narration lane is empty. */}
+          {showTrackButtons && (
+            <>
+              <TrackButton
+                centerY={showCallouts ? RULER_HEIGHT + laneHeight / 2 : ADD_SIZE / 2}
+                icon="arrow.up.right"
+                plus
+                label="Add callout"
+                hint="Place a callout at the playhead."
+                testID="editor.track.addCallout"
+                disabled={addBusy || !canAddCallout}
+                onPress={beginCallout}
+              />
+              <TrackButton
+                centerY={showCallouts ? videoCenter : STRIP_HEIGHT / 2}
+                icon="film"
+                plus
+                label="Add video"
+                hint="Choose videos and photos to insert at the playhead."
+                testID="editor.track.addVideo"
+                disabled={addBusy}
+                onPress={add.mediaAction.onPress}
+              />
+              <TrackButton
+                centerY={stripHeight - ADD_SIZE / 2}
+                icon="mic.fill"
+                label="Open Voiceover"
+                hint="Open narration controls at the playhead."
+                testID="editor.track.voiceover"
+                disabled={voiceoverEntryDisabled || !showPreview || !status?.ready}
+                onPress={() => openVoiceover()}
+              />
+            </>
+          )}
+          {/* The full Add menu stays opposite the track shortcuts and also serves Clips view. */}
           {!voiceoverMode && !placing && (
             <View
-              style={[
-                styles.add,
-                { top: RULER_HEIGHT + laneHeight + (TILE_HEIGHT - ADD_SIZE) / 2 },
-              ]}
+              style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
               pointerEvents="box-none">
               <EditorAddMenu
                 actions={[
-                  ...(callouts.ready && showPreview && status?.ready
+                  ...(canAddCallout
                     ? [
                         {
                           key: 'callout',
@@ -1823,7 +1856,7 @@ export function EditorScreen({
                   },
                 ]}
                 view={view}
-                busy={add.busy || history.busy || splitBusy}
+                busy={addBusy}
                 progress={add.progress}
                 progressText={add.progressText}
                 progressCount={add.progressCount}
@@ -2152,9 +2185,8 @@ const styles = StyleSheet.create({
   },
   contextTools: { minWidth: 0 },
   switchSlot: { flex: 1, alignItems: 'flex-end' },
-  track: { height: STRIP_HEIGHT },
   // Centred on the clip tiles, which both views draw under the ruler.
-  add: { position: 'absolute', right: 12, top: RULER_HEIGHT + (TILE_HEIGHT - ADD_SIZE) / 2 },
+  add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },

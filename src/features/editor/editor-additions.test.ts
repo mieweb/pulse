@@ -146,7 +146,7 @@ describe('editorAddActions', () => {
   it('Videos and photos freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
     let readLater: (() => ClipAnchor) | null = null;
     const pause = jest.fn();
-    const actions = editorAddActions({
+    const { actions, mediaAction } = editorAddActions({
       anchorNow,
       pause,
       // As the editor passes it on: read as each clip's row is written.
@@ -155,7 +155,8 @@ describe('editorAddActions', () => {
       },
     });
     playhead = 1200; // 200 source ms inside b
-    actions.find((a) => a.key === 'import')!.onPress();
+    expect(actions.find((a) => a.key === 'import')).toBe(mediaAction);
+    mediaAction.onPress();
     expect(pause).toHaveBeenCalled();
     // Scrubbed (or played) to c while the first clip converts.
     playhead = 3200;
@@ -168,9 +169,11 @@ describe('editorAddActions', () => {
 
   it('offers Record, Screen and Other Pulse only when they can run', () => {
     const base = { anchorNow, pause: () => {}, importMedia: () => {} };
-    expect(editorAddActions(base)).toMatchObject([{ key: 'import', label: 'Videos and photos' }]);
+    expect(editorAddActions(base).actions).toMatchObject([
+      { key: 'import', label: 'Videos and photos' },
+    ]);
     const record = jest.fn();
-    const all = editorAddActions({
+    const { actions: all } = editorAddActions({
       ...base,
       record,
       recordScreen: () => {},
@@ -184,7 +187,7 @@ describe('editorAddActions', () => {
 
   it('appends every media type when the playhead is at the end', () => {
     const add = jest.fn();
-    const actions = editorAddActions({
+    const { actions } = editorAddActions({
       anchorNow,
       pause: () => {},
       record: add,

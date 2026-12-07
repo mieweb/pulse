@@ -235,6 +235,24 @@ For narration, a simulated storage failure kept the original words and the confi
 open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
 [Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
 
+## Timeline track buttons
+
+In **Timeline**, tap the arrow and plus to start placing a callout at the playhead. Tap the
+picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
+videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
+recording. The **+** menu at the other end of the video track offers the same actions in both views.
+
+On the iPhone 17 Pro simulator running iOS 26.0, the three shortcuts fit in the lower half of the
+screen at the default and XXL text sizes. Each had a separate 44 × 44 pt tap target. With empty
+callout and narration tracks, the timeline kept its original 138 pt height. It measured 166 pt
+with a callout, 168 pt with narration and 196 pt with both. One tap paused playback for callout
+placement. The video shortcut inserted a six-second movie inside a clip, and one Undo restored
+the original clip. The microphone opened Voiceover ready to record. Physical thumb reach with
+each hand and spoken VoiceOver remain unverified.
+[Before](../screenshots/validation/timeline-shortcuts/before.png) ·
+[Compact shortcuts](../screenshots/validation/timeline-shortcuts/compact.png) ·
+[Compact shortcuts at XXL](../screenshots/validation/timeline-shortcuts/compact-xxl.png)
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and

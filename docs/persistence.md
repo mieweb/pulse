@@ -82,9 +82,8 @@ its authorship. The upload's video title continues to come from the project name
 
 ## Editor operations and Undo
 
-The editor has **one sticky + at the right edge of the clip row**, visible in both editor views
-and while a clip is selected. Its target is captured when an action is chosen and depends on the
-current view:
+Choosing a media action in the editor’s **+** menu captures the insertion target for the current
+view. Opening the picker directly from the Timeline’s video track captures the same target.
 
 - **Clips (beat list):** use the nearest clip boundary without splitting. A playhead in the first
   half of a clip inserts before it; the second half inserts after it. An exact midpoint inserts
