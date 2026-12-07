@@ -1,6 +1,8 @@
+import { Platform } from 'react-native';
+
 import type { IconName } from '@/components/icon';
 
-import type { IOSSetupCapabilities } from './capabilities';
+import { getIOSSetupCapabilities } from './capabilities';
 
 export type GuideId =
   | 'camera-control'
@@ -111,11 +113,10 @@ const bottomControl: SetupGuide = {
   ],
 };
 
-export function availableSetupGuides(
-  capabilities: IOSSetupCapabilities,
-  isPad: boolean,
-  iosMajor: number,
-): SetupGuide[] {
+export function availableSetupGuides(): SetupGuide[] {
+  const capabilities = getIOSSetupCapabilities();
+  const isPad = Platform.OS === 'ios' && Platform.isPad;
+  const iosMajor = parseInt(String(Platform.Version), 10);
   const guides: SetupGuide[] = [];
   if (capabilities.actionButton === 'supported') guides.push(action);
   if (capabilities.lockScreenWidget) {

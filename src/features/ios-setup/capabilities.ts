@@ -16,7 +16,19 @@ type SetupNative = {
   setupExtensionNames: string[];
   simulatedModelId?: string;
   supportsCameraControl?(): boolean;
+  quickCaptureConfigured?(): Promise<boolean | null>;
 };
+
+/** WidgetKit can confirm a configured Pulse widget or control. Older builds cannot query it. */
+export async function readQuickCaptureConfigured(): Promise<boolean | null> {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    const native = requireOptionalNativeModule<SetupNative>('PulseCameraLauncher');
+    return (await native?.quickCaptureConfigured?.()) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // Model identifiers from Apple's Simulator device profiles; button locations from
 // https://support.apple.com/en-us/108044. Unknown future models get optional instructions.

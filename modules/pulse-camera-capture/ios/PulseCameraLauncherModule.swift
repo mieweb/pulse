@@ -55,6 +55,9 @@ public final class PulseCameraLauncherModule: Module {
       guard #available(iOS 18.0, *) else { return false }
       return AVCaptureSession().supportsControls
     }
+    AsyncFunction("quickCaptureConfigured") { () async -> Bool? in
+      await PulseQuickCapture.configured()
+    }
     #if targetEnvironment(simulator)
     // uname reports the host architecture here. The simulator supplies the modeled hardware ID.
     Constant("simulatedModelId") { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] }

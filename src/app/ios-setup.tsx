@@ -6,7 +6,6 @@ import {
   I18nManager,
   Image as NativeImage,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,7 +20,7 @@ import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
 import { Opacity, Radius, Spacing } from '@/constants/theme';
 import { getDraftName } from '@/db/drafts';
-import { getIOSSetupCapabilities } from '@/features/ios-setup/capabilities';
+import { markIOSSetupComplete } from '@/db/settings';
 import {
   availableSetupGuides,
   type GuidePhoto,
@@ -30,7 +29,6 @@ import {
 import { getActiveCaptureProject } from '@/features/screen-capture/active-project';
 import { useToast } from '@/features/toast/toast-provider';
 import { useTheme } from '@/hooks/use-theme';
-import { markIOSSetupViewed } from '@/shell/standalone/ios-setup-tip';
 
 const featuredCardColor = '#302027';
 const featuredLabelColor = '#FFBDBF';
@@ -39,19 +37,8 @@ export default function IOSSetupScreen() {
   const { topic } = useLocalSearchParams<{ topic?: string }>();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const guides = useMemo(
-    () =>
-      availableSetupGuides(
-        getIOSSetupCapabilities(),
-        Platform.OS === 'ios' && Platform.isPad,
-        parseInt(String(Platform.Version), 10),
-      ),
-    [],
-  );
+  const guides = useMemo(() => availableSetupGuides(), []);
   const selected = guides.find((guide) => guide.id === topic);
-  useEffect(() => {
-    markIOSSetupViewed();
-  }, []);
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -239,6 +226,12 @@ function StepGuide({ guide, showOverview }: { guide: SetupGuide; showOverview: (
   const step = guide.steps[index];
   const last = index === guide.steps.length - 1;
   const back = () => (index === 0 ? showOverview() : setIndex(index - 1));
+  const finish = () => {
+    void markIOSSetupComplete().catch((error: unknown) =>
+      console.warn('[ios-setup] Could not save guide completion', error),
+    );
+    showOverview();
+  };
 
   const focusStep = () => {
     if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -342,8 +335,8 @@ function StepGuide({ guide, showOverview }: { guide: SetupGuide; showOverview: (
               onPress: back,
             }}
             primary={{
-              label: last ? 'All guides' : 'Next step',
-              onPress: last ? showOverview : () => setIndex(index + 1),
+              label: last ? 'Done' : 'Next step',
+              onPress: last ? finish : () => setIndex(index + 1),
             }}
           />
         </View>
