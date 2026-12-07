@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 
 import { fileA, fileB, mic, words, edit } from '@/test-support/project-cut-fixture';
 import { env, File } from '@/test-support/expo-fs-node';
-import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { calloutsFromSegment } from '@/core/media/callout';
 import { clipRender } from '@/utils/segment-window';
 import { db } from './client';
@@ -82,6 +82,39 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
 });
+it('keeps each source clock through a speed edit, a project copy and a second speed change', async () => {
+  const original = readProjectCutSource('test');
+  const take = original.takes[0];
+  db.update(voiceoverTakes)
+    .set({ pictureAnchor: captureVoiceoverAnchor(take, original.segments) })
+    .where(eq(voiceoverTakes.id, take.id))
+    .run();
+  db.update(segments)
+    .set({ editState: JSON.stringify({ ...edit, speed: 1 }), editedDurationMs: 2000 })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const copy = readProjectCutSource(
+    (await save('narration', [{ startMs: 0, endMs: 3500 }])).draftId,
+  );
+  expect(copy.takes.map((t) => t.playbackRate)).toEqual([1.25, 1.25]);
+  const placed = (clips: typeof copy.segments) =>
+    placeVoiceoverTakes(copy.takes, clips).flatMap((t) => t.parts);
+  expect(placed(copy.segments)).toEqual([
+    { startMs: 1000, trimStartMs: 250, trimEndMs: 875, playbackRate: 0.625 },
+    { startMs: 2000, trimStartMs: 875, trimEndMs: 2750, playbackRate: 1.25 },
+  ]);
+  const [first, second] = copy.segments;
+  expect(
+    placed([
+      { ...first, editState: JSON.stringify({ ...JSON.parse(first.editState!), speed: 4 }) },
+      second,
+    ]),
+  ).toEqual([
+    { startMs: 250, trimStartMs: 250, trimEndMs: 875, playbackRate: 2.5 },
+    { startMs: 500, trimStartMs: 875, trimEndMs: 2750, playbackRate: 1.25 },
+  ]);
+});
+
 it('keeps only the reviewed portion of the held frame and rejects ranges with no source frame', async () => {
   db.update(segments).set({ holdEndMs: 500 }).where(eq(segments.id, 'a')).run();
   const { draftId, durationMs } = await save('cue', [

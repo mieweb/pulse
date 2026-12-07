@@ -1050,12 +1050,14 @@ function VoiceoverBlock({
     width: voiceoverWidth(duration, zoom.get()),
   }));
   const name = voiceoverTakeName(bar.take);
+  const rate = (bar.playbackRate ?? 1).toFixed(2);
+  const label = rate === '1.00' ? name : `${name} · ${rate}×`;
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
+      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
       accessibilityHint={
         onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
       }
@@ -1067,8 +1069,7 @@ function VoiceoverBlock({
         numberOfLines={1}
         maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
         style={styles.voiceoverLabel}>
-        {name}
-        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
+        {label}
       </Text>
     </Animated.View>
   );

@@ -12,7 +12,7 @@ import {
   seedCaptionWords,
   type CaptionLine,
   type NarrationCaptions,
-  voiceoverSpan,
+  voiceoverCaptionSpans,
   wordOnTimeline,
   type ClipSpan,
 } from '@/features/transcription/compose';
@@ -560,7 +560,7 @@ export function historyPreviewRows(
           source?.words ?? null,
           (baseline) => seed(step.takeId, baseline),
         );
-        const spans = take.parts.map((part) => voiceoverSpan(part, ctx.layout.totalMs));
+        const spans = voiceoverCaptionSpans(take.parts, ctx.layout.totalMs);
         const at = words
           ? captionLocator(spans)(words)
           : spans.find((s) => s.lengthMs > 0)?.offsetMs;

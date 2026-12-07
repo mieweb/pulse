@@ -25,6 +25,7 @@ type BeatWindow = {
   outMs: number;
   speed: number;
 };
+type SourceWindow = BeatWindow & { authoredSpeed?: number };
 type MeasuredLength = {
   lineage: string;
   inMs: number;
@@ -35,6 +36,9 @@ type MeasuredLength = {
 type PictureAnchor = {
   version: 1;
   beats: BeatWindow[];
+  // An edited copy can start with a picture speed change already applied to its narration.
+  // Keep that source-clock ratio separate from the author's optional Fit to beat setting.
+  pictureRate?: number;
   measured?: MeasuredLength[];
   still?: true;
   endsOnStill?: true;
@@ -43,8 +47,13 @@ type PictureAnchor = {
 export const EMPTY_VOICEOVER_ANCHOR = '{"version":1,"beats":[]}';
 
 const sameTime = (a: number, b: number) => Math.abs(a - b) < 0.00001;
-const windowKey = (w: Omit<MeasuredLength, 'lengthMs'>) =>
-  JSON.stringify([w.lineage, w.inMs, w.outMs, w.speed]);
+const windowKey = (w: Omit<MeasuredLength, 'lengthMs'>, speed: number | null = w.speed) =>
+  JSON.stringify([w.lineage, w.inMs, w.outMs, speed]);
+// The pitch-preserving native renderers support these effective sample-to-timeline ratios.
+const MIN_RENDER_RATE = 1 / 32;
+const MAX_RENDER_RATE = 32;
+const validPictureRate = (rate: number) =>
+  Number.isFinite(rate) && rate >= MIN_RENDER_RATE && rate <= MAX_RENDER_RATE;
 
 function beatWindows(
   segments: readonly Segment[],
@@ -67,9 +76,15 @@ function beatWindows(
     const startMs = starts?.[i] ?? offset;
     slotStarts.push(startMs);
     const holdMs = s.holdEndMs ?? 0;
+    // After a speed edit an earlier reading of the same source range still locates its
+    // last frame. The native engines round the new slot down to whole timeline milliseconds.
+    const measuredSourceMs = measured?.get(windowKey(requested, null));
     const lengthMs = starts
       ? (starts[i + 1] ?? layout!.totalMs) - startMs - holdMs
-      : (measured?.get(windowKey(requested)) ?? estimated);
+      : (measured?.get(windowKey(requested)) ??
+        (measuredSourceMs === undefined
+          ? estimated
+          : Math.floor(measuredSourceMs / r.speed + 1e-6)));
     if (lengthMs > 0 && !sameTime(lengthMs, estimated)) readings.push({ ...requested, lengthMs });
     offset = startMs + lengthMs + holdMs;
     const motion = { ...requested, startMs, outMs: r.inMs + lengthMs * r.speed };
@@ -166,10 +181,12 @@ export function captureVoiceoverAnchor(
   take: Pick<VoiceoverTake, 'startMs' | 'recordStartMs' | 'durationMs' | 'trimStartMs'>,
   segments: readonly Segment[],
   layout?: PictureLayout,
+  pictureRate = 1,
 ): string | null {
+  if (!validPictureRate(pictureRate)) return null;
   const first = Math.min(take.recordStartMs ?? take.startMs, take.startMs);
   // Include hidden tails and the full 1× source for correction Undo and Restore original speed.
-  const last = take.startMs + take.durationMs - take.trimStartMs;
+  const last = take.startMs + (take.durationMs - take.trimStartMs) / pictureRate;
   const { beats: picture, readings } = beatWindows(segments, layout);
   const covered = new Set(
     picture.filter((b) => beatEnd(b) > first && b.startMs < last).map((b) => b.lineage),
@@ -181,6 +198,7 @@ export function captureVoiceoverAnchor(
   return JSON.stringify({
     version: 1,
     beats,
+    ...(pictureRate !== 1 && { pictureRate }),
     ...(readings.length > 0 && { measured: readings }),
   } satisfies PictureAnchor);
 }
@@ -190,6 +208,9 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
   try {
     const anchor: PictureAnchor = JSON.parse(value);
     if (anchor?.version !== 1 || !Array.isArray(anchor.beats)) return;
+    // Authored and edited picture speeds both fall within 0.25×–4×. Native slots
+    // round down to positive whole ms, which can change the shortest slot ratios by <2×.
+    if (anchor.pictureRate !== undefined && !validPictureRate(anchor.pictureRate)) return;
     let lastStart = -1;
     for (const b of anchor.beats) {
       if (
@@ -263,8 +284,11 @@ export const anchoredPictureLineages = (value: string | null) =>
 function measuredLengths(anchors: readonly (PictureAnchor | undefined)[]) {
   const measured = new Map<string, number>();
   for (const anchor of anchors) {
-    for (const reading of anchor?.measured ?? [])
+    for (const reading of anchor?.measured ?? []) {
       measured.set(windowKey(reading), reading.lengthMs);
+      const range = windowKey(reading, null);
+      measured.set(range, Math.max(measured.get(range) ?? 0, reading.lengthMs * reading.speed));
+    }
   }
   return measured;
 }
@@ -309,8 +333,27 @@ function appendPart(parts: VoiceoverPart[], part: VoiceoverPart) {
 
 const sourceClock = (beat: BeatWindow) => JSON.stringify([beat.lineage, beat.holdAtMs]);
 
-function byLineage(beats: readonly BeatWindow[]) {
-  const picture = new Map<string, BeatWindow[]>();
+/** A measured v1 window stores its duration as a source end at the requested speed. Use
+ * its authored endpoints as the common coordinates so a rounded slot still plays all the
+ * samples belonging to it. A later trim cuts just its intersection with those coordinates. */
+function sourceWindows(
+  beats: readonly BeatWindow[],
+  readings?: readonly MeasuredLength[],
+): readonly SourceWindow[] {
+  if (!readings?.length) return beats;
+  const measured = new Map(
+    readings.map((r) => [windowKey({ ...r, outMs: r.inMs + r.lengthMs * r.speed }), r]),
+  );
+  return beats.map((b) => {
+    const r = b.holdAtMs === undefined && measured.get(windowKey(b));
+    return r
+      ? { ...b, outMs: r.outMs, speed: (r.outMs - r.inMs) / r.lengthMs, authoredSpeed: b.speed }
+      : b;
+  });
+}
+
+function byLineage(beats: readonly SourceWindow[]) {
+  const picture = new Map<string, SourceWindow[]>();
   for (const beat of beats) {
     const key = sourceClock(beat);
     const lineage = picture.get(key);
@@ -323,34 +366,45 @@ function byLineage(beats: readonly BeatWindow[]) {
 
 function placedParts(
   take: VoiceoverPart,
-  beats: readonly BeatWindow[],
-  picture: ReadonlyMap<string, BeatWindow[]>,
+  beats: readonly SourceWindow[],
+  picture: ReadonlyMap<string, SourceWindow[]>,
+  pictureRate = 1,
 ): VoiceoverPart[] {
   const pieces: VoiceoverPart[] = [];
-  const rate = take.playbackRate ?? 1;
+  const rate = (take.playbackRate ?? 1) * pictureRate;
   for (const old of beats) {
     let videoMs = Math.max(old.inMs, videoTime(old, take.startMs));
     const audioAt = (source: number) =>
       take.trimStartMs + (draftTime(old, source) - take.startMs) * rate;
-    let audioMs = Math.max(take.trimStartMs, audioAt(videoMs));
-    const audioEnd = Math.min(take.trimEndMs, audioAt(old.outMs));
-    // Advance the speech clock in source order, including the interval removed by a cut.
-    // Each remaining slice hears the same samples as before splitting, at the take's own rate.
+    // The recording-time picture identifies the microphone samples. Today's picture
+    // determines their placement and how quickly they play through the same source frames.
     for (const live of picture.get(sourceClock(old)) ?? []) {
       const begin = Math.max(live.inMs, videoMs);
       const end = Math.min(live.outMs, old.outMs);
       if (end <= begin) continue;
-      const trimStartMs = audioMs + ((begin - videoMs) / live.speed) * rate;
-      audioMs = trimStartMs + ((end - begin) / live.speed) * rate;
       videoMs = end;
-      const trimEndMs = Math.min(audioEnd, audioMs);
-      if (trimEndMs > trimStartMs)
+      const trimStartMs = Math.max(take.trimStartMs, audioAt(begin));
+      const trimEndMs = Math.min(take.trimEndMs, audioAt(end));
+      if (trimEndMs > trimStartMs) {
+        const measured = rate * (live.speed / old.speed);
+        // Rounding a very short slot (e.g. 1.9 ms to 1 ms) can exceed the renderer's
+        // pitch range. Keep all mic samples at the authored ratio across that sub-frame seam.
+        const playbackRate = validPictureRate(measured)
+          ? measured
+          : Math.min(
+              MAX_RENDER_RATE,
+              Math.max(
+                MIN_RENDER_RATE,
+                (rate * (live.authoredSpeed ?? live.speed)) / (old.authoredSpeed ?? old.speed),
+              ),
+            );
         pieces.push({
           startMs: draftTime(live, begin),
           trimStartMs,
           trimEndMs,
-          playbackRate: rate,
+          playbackRate,
         });
+      }
     }
   }
   pieces.sort((a, b) => a.startMs - b.startMs);
@@ -369,7 +423,8 @@ export function placeVoiceoverTakes(
   if (!takes.length) return [];
   const recordings = takes.map((take) => ({ take, anchor: parseAnchor(take.pictureAnchor) }));
   const measured = layout ? undefined : measuredLengths(recordings.map((r) => r.anchor));
-  const picture = byLineage(beatWindows(segments, layout, measured).beats);
+  const live = beatWindows(segments, layout, measured);
+  const picture = byLineage(sourceWindows(live.beats, live.readings));
   // Punching in over video can correct one take at the playhead and reach a still with its
   // own earlier narration. Only the newest take speaks for that still; keep both video prefixes.
   const owners = new Map<string, number>();
@@ -390,7 +445,9 @@ export function placeVoiceoverTakes(
       held && (owners.get(held.lineage) ?? 0) > take.sequence
         ? anchor?.beats.slice(0, -1)
         : anchor?.beats;
-    const parts = beats ? placedParts(take, beats, picture) : [...voiceoverParts(take)];
+    const parts = beats
+      ? placedParts(take, sourceWindows(beats, anchor?.measured), picture, anchor?.pictureRate)
+      : [...voiceoverParts(take)];
     if (parts.length) result.push({ ...take, parts });
   }
   return result;
@@ -404,18 +461,21 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
   const childAnchor = parseAnchor(child.pictureAnchor);
   if (parentAnchor?.beats.length === 0 || childAnchor?.beats.length === 0) return null;
   if (parentAnchor && childAnchor) {
+    const parentBeats = sourceWindows(parentAnchor.beats, parentAnchor.measured);
+    const childBeats = sourceWindows(childAnchor.beats, childAnchor.measured);
     const parts = placedParts(
       { ...parent, trimEndMs: Infinity },
-      parentAnchor.beats,
-      byLineage(childAnchor.beats),
+      parentBeats,
+      byLineage(childBeats),
+      parentAnchor.pictureRate,
     );
     const playing = parts.find((p) => p.startMs <= at && at < p.startMs + takeDuration(p));
     if (playing) return playing.trimStartMs + (at - playing.startMs) * playing.playbackRate;
     // A press at the same frame can precede the first retained microphone sample.
     const press = parent.recordStartMs;
     if (press != null && press < parent.startMs) {
-      const old = parentAnchor.beats.find((b) => b.startMs <= press && press < beatEnd(b));
-      const live = childAnchor.beats.find((b) => b.startMs <= at && at < beatEnd(b));
+      const old = parentBeats.find((b) => b.startMs <= press && press < beatEnd(b));
+      const live = childBeats.find((b) => b.startMs <= at && at < beatEnd(b));
       if (
         old &&
         live &&
@@ -432,5 +492,8 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
     Math.abs(at - parent.recordStartMs) < 0.00001
   )
     return parent.trimStartMs;
-  return parent.trimStartMs + (at - parent.startMs) * parent.playbackRate;
+  return (
+    parent.trimStartMs +
+    (at - parent.startMs) * parent.playbackRate * (parentAnchor?.pictureRate ?? 1)
+  );
 }

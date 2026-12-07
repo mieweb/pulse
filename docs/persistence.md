@@ -24,6 +24,12 @@ picture anchor identifies the source out-point where the hold begins, so a short
 or Undo can restore the previous cut. Preview and export render the same frame through
 the hold. Earlier recordings that span a video and a still retain their original anchors.
 
+For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
+microphone samples that belong to it. The current picture sets their playback duration.
+The take row retains its original audio trims and Fit to beat setting. Creating an edited
+project copy can add a `pictureRate` factor to the copied anchor to preserve a speed change
+already applied to that audio. Earlier anchors use a factor of 1.
+
 ## Saves
 
 `src/db/durability.ts` sets these pragmas when the database opens:

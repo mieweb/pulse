@@ -243,6 +243,27 @@ it('maps a narration caption to the surviving part that owns the changed source 
   });
 });
 
+it('jumps to the start of a changed narration word that crosses a playback-rate change', () => {
+  const ctx = context([beat('a', '1')]);
+  const word = { t0: 90, t1: 130, text: 'word' };
+  ctx.takes = [
+    {
+      id: 'voice',
+      filename: 'voice',
+      transcriptModel: 'model',
+      transcriptStatus: 'done',
+      transcriptWords: JSON.stringify([word]),
+      parts: [
+        { startMs: 0, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 },
+        { startMs: 1000, trimStartMs: 1000, trimEndMs: 2000, playbackRate: 2 },
+      ],
+    } as PlacedVoiceoverTake,
+  ];
+  const after = JSON.stringify({ file: 'voice', words: [{ ...word, text: 'changed' }] });
+  const step: Step = { kind: 'narrationCaption', takeId: 'voice', before: null, after };
+  expect(historyPreviewRows('undo', { past: [step], future: [] }, ctx)[0].atMs).toBe(900);
+});
+
 it('shows one cut at the matching seam and preserves a whole-beat cut in an empty draft', () => {
   const a = beat('a', '5');
   const { left } = splitSegmentAt(a, 2000, 'unused');

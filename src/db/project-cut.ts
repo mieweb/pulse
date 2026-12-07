@@ -244,13 +244,19 @@ function narrationRows(
           recordStartMs: startMs,
           trimStartMs,
           trimEndMs,
-          playbackRate: part.playbackRate,
           sequence: rows.length + 1,
           replacedSequence: null,
           replacedTrimEndMs: null,
           captionEdit: mapCaption(take.captionEdit, take.filename, filename),
         };
-        row.pictureAnchor = captureVoiceoverAnchor(row, picture);
+        // Keep the take's chosen fit. Copy the picture-speed ratio separately so a later
+        // speed edit or “Restore original speed” can still reproduce the source recording.
+        row.pictureAnchor = captureVoiceoverAnchor(
+          row,
+          picture,
+          undefined,
+          part.playbackRate / take.playbackRate,
+        );
         if (!row.pictureAnchor) throw new Error('The narration could not be placed on this edit.');
         rows.push(row);
       }

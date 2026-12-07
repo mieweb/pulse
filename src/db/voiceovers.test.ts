@@ -359,6 +359,55 @@ describe('captured still narration', () => {
     await check(0);
   });
 
+  it('punches in at the original microphone sample after the middle of three shots is sped up', async () => {
+    const { draft } = await stillDraft();
+    conn.runSync('UPDATE segments SET still_image=NULL WHERE draft_id=?', draft);
+    const original = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 2000,
+      recordStartMs: 2000,
+      durationMs: 6100,
+      trimStartMs: 100,
+    });
+    await setEditState(
+      'middle',
+      JSON.stringify({
+        startMs: 0,
+        endMs: 3000,
+        speed: 2,
+        rotation: 0,
+        flipped: false,
+        muted: false,
+      }),
+    );
+    const parts = async () =>
+      placeVoiceoverTakes(
+        [(await getVoiceoverTake(original.id))!],
+        await segmentsForDraft(draft),
+      )[0].parts;
+    const before = [
+      { startMs: 2000, trimStartMs: 100, trimEndMs: 1100, playbackRate: 1 },
+      { startMs: 3000, trimStartMs: 1100, trimEndMs: 4100, playbackRate: 2 },
+      { startMs: 4500, trimStartMs: 4100, trimEndMs: 6100, playbackRate: 1 },
+    ];
+    expect(await parts()).toEqual(before);
+    const replacement = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 3500,
+      recordStartMs: 3500,
+      durationMs: 1000,
+      replaceTakeId: original.id,
+    });
+    const corrected = [before[0], { ...before[1], trimEndMs: 2100 }];
+    expect(await parts()).toEqual(corrected);
+    const undo = await undoVoiceoverTake(draft, true, replacement.id);
+    expect(await parts()).toEqual(before);
+    await undo!.redo();
+    expect(await parts()).toEqual(corrected);
+  });
+
   it('resizes one beat with its take, retaining annotations, following audio and picture Undo', async () => {
     const { draft, narrate, check } = await stillDraft();
     const history = () =>

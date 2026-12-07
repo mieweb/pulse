@@ -5,6 +5,7 @@ import { segmentDefaults, splitSegmentAt } from '@/utils/segment-window';
 import {
   captureVoiceoverAnchor,
   stillVoiceoverAnchor,
+  videoVoiceoverAnchor,
   correctionSourceCut,
   EMPTY_VOICEOVER_ANCHOR,
   placeVoiceoverTakes,
@@ -25,6 +26,10 @@ function beat(id: string, durationMs: number): Segment {
 }
 const first = beat('first', 4000);
 const second = beat('second', 8000);
+const atSpeed = (clip: Segment, speed: number) => ({
+  ...clip,
+  editState: JSON.stringify({ ...segmentDefaults(clip), speed }),
+});
 function take(
   startMs: number,
   durationMs: number,
@@ -136,18 +141,112 @@ describe('narration tied to picture', () => {
       const retimed = { ...clip, editState: JSON.stringify({ ...segmentDefaults(clip), speed }) };
       const { left, right } = splitSegmentAt(retimed, 1500, 'tail');
       const before = placeVoiceoverTakes([row], [retimed])[0].parts;
+      expect(before).toEqual([part(0, 0, 6000, speed)]);
       expect(placeVoiceoverTakes([row], [left, right])[0].parts).toEqual(before);
-      expect(placeVoiceoverTakes([row], [right])[0].parts).toEqual([
-        part(0, 1500 / speed, Math.min(6000, 6000 / speed)),
-      ]);
+      expect(placeVoiceoverTakes([row], [right])[0].parts).toEqual([part(0, 1500, 6000, speed)]);
       const child = take(1000, 1000);
       child.pictureAnchor = captureVoiceoverAnchor(child, [retimed]);
-      expect(correctionSourceCut(row, child)).toBe(1000);
+      expect(correctionSourceCut(row, child)).toBe(1000 * speed);
       expect(placeVoiceoverTakes([{ ...row, trimEndMs: 1000 }], [retimed])[0].parts).toEqual([
-        part(0, 0, 1000),
+        part(0, 0, 1000, speed),
       ]);
     },
   );
+
+  it('follows each beat independently and keeps every sample of a fitted take across both cuts', () => {
+    const picture = [beat('a', 5000), beat('b', 4000), beat('c', 6000)];
+    const row = take(2000, 10100, { trimStartMs: 100, playbackRate: 1.25 });
+    row.pictureAnchor = captureVoiceoverAnchor(row, picture);
+    const [a, b, c] = picture;
+    const parts = (clips: Segment[]) => placeVoiceoverTakes([row], clips)[0].parts;
+    expect(parts([a, atSpeed(b, 2), atSpeed(c, 0.5)])).toEqual([
+      part(2000, 100, 3850, 1.25),
+      part(5000, 3850, 8850, 2.5),
+      part(7000, 8850, 10100, 0.625),
+    ]);
+    expect(parts([atSpeed(c, 0.5), a, atSpeed(b, 2)])).toEqual([
+      part(0, 8850, 10100, 0.625),
+      part(14000, 100, 3850, 1.25),
+      part(17000, 3850, 8850, 2.5),
+    ]);
+    expect(parts(picture)).toEqual([part(2000, 100, 10100, 1.25)]);
+  });
+
+  it.each([
+    [4, 0.25, 1, 1 / 16],
+    [0.25, 4, 1.25, 20],
+  ])(
+    'uses the speed at recording (%s×) as the reference for an edit to %s×',
+    (old, live, fit, rate) => {
+      const clip = beat('video', 8000);
+      const row = take(0, 1000, { playbackRate: fit });
+      row.pictureAnchor = captureVoiceoverAnchor(row, [atSpeed(clip, old)]);
+      expect(placeVoiceoverTakes([row], [atSpeed(clip, live)])[0].parts).toEqual([
+        part(0, 0, 1000, rate),
+      ]);
+    },
+  );
+
+  it('plays the entire measured source interval in a rounded slot and lands on the following cut', () => {
+    const clip = beat('variable-frame-video', 1001);
+    const next = beat('following', 1000);
+    const row = take(0, 5005);
+    // The legacy anchor stores the measured source end separately from the authored end.
+    row.pictureAnchor = captureVoiceoverAnchor(row, [atSpeed(clip, 0.25), next], {
+      starts: [0, 4005],
+      totalMs: 5005,
+    });
+    const picture = [atSpeed(clip, 4), next];
+    const native = { starts: [0, 250], totalMs: 1250 };
+    const expected = [part(0, 0, 4005, 4005 / 250), part(250, 4005, 5005)];
+    expect(placeVoiceoverTakes([row], picture, native)[0].parts).toEqual(expected);
+    expect(placeVoiceoverTakes([row], picture)[0].parts).toEqual(expected);
+    expect(recordedPictureLayout([row], picture)).toEqual(native);
+  });
+
+  it('keeps every fitted sample when rounding a tiny video slot would exceed the renderer’s pitch range', () => {
+    const clip = beat('short high-frame-rate video', 7.9);
+    const row = take(0, 38.75, { playbackRate: 1.25 });
+    row.pictureAnchor = captureVoiceoverAnchor(row, [atSpeed(clip, 0.25)], {
+      starts: [0],
+      totalMs: 31,
+    });
+    expect(
+      placeVoiceoverTakes([row], [atSpeed(clip, 4)], { starts: [0], totalMs: 1 })[0].parts,
+    ).toEqual([part(0, 0, 38.75, 20)]);
+  });
+
+  it('changes the moving portion of an extended video and keeps the held speech on its own clock', () => {
+    const video = beat('video', 3000);
+    const row = take(0, 7000);
+    row.pictureAnchor = videoVoiceoverAnchor(row, video, [video, second]);
+    const fast = { ...atSpeed(video, 2), holdEndMs: 4000 };
+    expect(placeVoiceoverTakes([row], [fast, second])[0].parts).toEqual([
+      part(0, 0, 3000, 2),
+      part(1500, 3000, 7000),
+    ]);
+    const child = take(2000, 300);
+    child.pictureAnchor = captureVoiceoverAnchor(child, [fast, second]);
+    expect(correctionSourceCut(row, child)).toBe(3500);
+  });
+
+  it('restores fit independently of an edited copy’s existing picture speed across beats', () => {
+    const picture = [beat('a', 2000), beat('b', 3000), beat('c', 4000)];
+    const row = take(500, 4000, { playbackRate: 1.25 });
+    row.pictureAnchor = captureVoiceoverAnchor(row, picture, undefined, 0.5);
+    expect(validVoiceoverAnchor(row.pictureAnchor!)).toBe(true);
+    expect(placeVoiceoverTakes([row], picture)[0].parts).toEqual([part(500, 0, 4000, 0.625)]);
+    expect(placeVoiceoverTakes([{ ...row, playbackRate: 1 }], picture)[0].parts).toEqual([
+      part(500, 0, 4000, 0.5),
+    ]);
+    const child = take(5500, 300);
+    child.pictureAnchor = captureVoiceoverAnchor(child, picture);
+    expect(correctionSourceCut(row, child)).toBe(3125);
+    for (const pictureRate of [0, 33, 'bad'])
+      expect(validVoiceoverAnchor(JSON.stringify({ version: 1, beats: [], pictureRate }))).toBe(
+        false,
+      );
+  });
 
   it('keeps an explicitly dormant legacy take silent when unrelated picture is added', () => {
     const dormant = { ...take(8000, 1000), pictureAnchor: EMPTY_VOICEOVER_ANCHOR };
