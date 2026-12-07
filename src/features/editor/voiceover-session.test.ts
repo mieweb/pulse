@@ -1,6 +1,8 @@
 import { expect, it, jest } from '@jest/globals';
 
-import { appStateInterrupts, VoiceoverSession, type CapturedVoiceover } from './voiceover-session';
+import type { VoiceoverTake } from '@mieweb/pulse-editor';
+
+import { appStateInterrupts, VoiceoverSession } from './voiceover-session';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -12,7 +14,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const take: CapturedVoiceover = {
+const take: VoiceoverTake = {
   uri: 'file:///take.caf',
   startMs: 12000,
   endMs: 14500,
@@ -31,7 +33,7 @@ function setup() {
     stop: jest.fn(async () => take),
     cancel: jest.fn(),
     discard: jest.fn(),
-    save: jest.fn(async (_take: CapturedVoiceover, _recordStartMs: number) => {}),
+    save: jest.fn(async (_take: VoiceoverTake, _recordStartMs: number) => {}),
     changed: jest.fn(),
   };
   return { ports, session: new VoiceoverSession(ports) };
@@ -111,7 +113,7 @@ it('gives each successive retake its own Record position', async () => {
 
 it('cancellation during a pending stop preserves all previously saved narration', async () => {
   const { ports, session } = setup();
-  const stopped = deferred<CapturedVoiceover>();
+  const stopped = deferred<VoiceoverTake>();
   ports.stop.mockReturnValueOnce(stopped.promise);
   await session.prepare();
   session.press(12000);

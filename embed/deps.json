@@ -6,7 +6,7 @@
     "expo": "The Expo runtime PulseKit hosts the Pulse JS in.",
     "expo-application": "Listed in embed/package.json; the embed's JS doesn't import it today (only deferred pairing, which is standalone-only, does).",
     "expo-asset": "Bundled assets (fonts, images) in the release bundle.",
-    "expo-audio": "Audio focus in the recorder, editor preview audio and microphone recording over a still.",
+    "expo-audio": "Audio focus in the recorder and preview audio in the editor.",
     "expo-brownfield": "Builds PulseKit and carries the JS-to-native messaging the facade uses.",
     "expo-build-properties": "Config plugin only (Android minSdk 29, whisper.rn's ProGuard keep rule); no native code.",
     "expo-constants": "App config at run time; required by the Expo runtime.",

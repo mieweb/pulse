@@ -542,8 +542,8 @@ export function EditorScreen({
   );
   const candidate = draft.segments[tracked];
   const candidateId = candidate && canNarrateStill(candidate) ? candidate.id : undefined;
-  // Adopt the beat reported by the scrubber between takes. While the input is recording,
-  // saving or awaiting Retry, a moving playhead must not dispose it.
+  // Follow the scrubber between takes. Keep the target of a recording or failed save
+  // selected until it finishes so its controls continue to describe that beat.
   if (
     voiceoverMode &&
     extendBeat &&

@@ -26,8 +26,8 @@ and scrub to the shot. Both use the same controls. Press **Hold to record**, spe
 - **Off** records continuously from the playhead across the existing cuts. Picture durations
   stay as edited. This also works immediately after **Capture still and narrate**.
 
-Switch between takes or scrub to another shot with Voiceover open. A still fits the
-recorded audio up to the next video frame. Later beats and their anchored narration move
+The microphone stays ready when you switch between takes or scrub to another shot with
+Voiceover open. A still fits the recorded audio up to the next video frame. Later beats and their anchored narration move
 with the cut. Timed callouts appear in preview and export.
 
 Pulse can resize whole camera stills and newly imported photos. Earlier imports stored as

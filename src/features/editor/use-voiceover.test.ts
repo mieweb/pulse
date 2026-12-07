@@ -19,8 +19,13 @@ import { useVoiceover } from './use-voiceover';
 // durable-write completions. These checks do not simulate microphone timing or native seeks.
 let mockSlots: unknown[] = [];
 let mockSlot = 0;
-let mockEffects: (() => void | (() => void))[] = [];
-let cleanup: (() => void) | undefined;
+type Effect = { setup: () => void | (() => void); deps: readonly unknown[] };
+let mockEffects: Effect[] = [];
+let mountedEffects: { deps: readonly unknown[]; cleanup: void | (() => void) }[] = [];
+function unmount() {
+  for (const effect of mountedEffects) effect.cleanup?.();
+  mountedEffects = [];
+}
 function mockUseState<T>(initial: T | (() => T)) {
   const index = mockSlot++;
   if (!(index in mockSlots)) {
@@ -43,23 +48,21 @@ jest.mock('react', () => ({
   useState: mockUseState,
   useRef: mockUseRef,
   useMemo: (calculate: () => unknown) => calculate(),
-  useEffect: (effect: () => void | (() => void)) => mockEffects.push(effect),
+  useEffect: (setup: Effect['setup'], deps: Effect['deps']) => mockEffects.push({ setup, deps }),
   useLayoutEffect: (effect: () => void) => effect(),
 }));
 jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
-const mockStillMic = {
-  prepare: jest.fn(async () => {}),
-  start: jest.fn(),
-  stop: jest.fn(async () => ({ still: true, uri: 'file:///still.m4a' })),
-  cancel: jest.fn(),
-};
-const mockProbe = jest.fn(async (_uri: string) => ({ durationMs: 7000 }));
-jest.mock('./still-microphone', () => ({ stillMicrophone: () => mockStillMic }));
-jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
-  virtual: true,
-});
+const mockCallActive = jest.fn(() => false);
+let mockCallChanged: ((event: { isActive: boolean }) => void) | undefined;
+jest.mock('../../../modules/expo-call-detector/src/CallDetectorModule', () => ({
+  isCallActive: () => mockCallActive(),
+  addListener: (_event: string, listener: typeof mockCallChanged) => {
+    mockCallChanged = listener;
+    return { remove: () => (mockCallChanged = undefined) };
+  },
+}));
 let mockTakes: unknown[] = [];
 let stillId: string | undefined;
 let extendBeat = false;
@@ -165,7 +168,7 @@ function render(ctl: ReturnType<typeof controller>, enabled = true) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness without a native renderer.
-  return useVoiceover(
+  const voiceover = useVoiceover(
     'draft',
     ctl as unknown as PreviewTransport['ctl'],
     enabled,
@@ -177,13 +180,16 @@ function render(ctl: ReturnType<typeof controller>, enabled = true) {
     stillId,
     extendBeat,
   );
+  mockEffects.forEach(({ setup, deps }, index) => {
+    const previous = mountedEffects[index];
+    if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+    previous?.cleanup?.();
+    mountedEffects[index] = { deps, cleanup: setup() };
+  });
+  return voiceover;
 }
 async function mount(ctl: ReturnType<typeof controller>) {
   render(ctl);
-  const disposals = mockEffects.map((effect) => effect());
-  cleanup = () => {
-    for (const stop of disposals) stop?.();
-  };
   await drain();
   return render(ctl);
 }
@@ -200,8 +206,7 @@ beforeEach(() => {
   mockUndoTake.mockResolvedValue(null);
 });
 afterEach(() => {
-  cleanup?.();
-  cleanup = undefined;
+  unmount();
   jest.restoreAllMocks();
 });
 
@@ -451,8 +456,7 @@ it('releases an Undo receipt whose durable write completes after the editor clos
   const vo = await mount(ctl);
   vo.undo();
   await drain();
-  cleanup?.();
-  cleanup = undefined;
+  unmount();
   undo.resolve(receipt);
   await drain();
   expect(receipt.discard).toHaveBeenCalledTimes(1);
@@ -482,25 +486,18 @@ it('retains Redo when Voiceover closes and discards its source on editor exit', 
   const ctl = controller(1500);
   const receipt = redoReceipt('undone', 3100);
   mockUndoTake.mockResolvedValueOnce(receipt);
-  render(ctl);
-  const startSessions = () =>
-    mockEffects.map((setup) => setup()).filter((dispose) => typeof dispose === 'function');
-  const [leaveDraft, closeMic] = startSessions();
-  await drain();
+  await mount(ctl);
   render(ctl).undo();
   await drain();
   render(ctl).selectCorrection('another-take', 9000);
-  closeMic?.();
+  render(ctl, false);
   expect(render(ctl, false).selectedTakeId).toBeUndefined();
   expect(receipt.discard).not.toHaveBeenCalled();
 
   render(ctl);
-  const [, microphoneEffect] = mockEffects.slice(-2);
-  const closeReopenedMic = microphoneEffect();
   await drain();
   expect(render(ctl).canRedo).toBe(true);
-  closeReopenedMic?.();
-  leaveDraft?.();
+  unmount();
   expect(receipt.discard).toHaveBeenCalledTimes(1);
 });
 
@@ -717,6 +714,15 @@ it('records a whole still from its start past the silent fallback, and can repla
   layout = { starts: [0, 3000, 6000], totalMs: 9000 };
   const ctl = controller(3700);
   ctl.totalMs = 9000;
+  // The native clock begins at the displayed frame. Keep its seven seconds of audible
+  // samples anchored at the beginning of the still, irrespective of that preview position.
+  ctl.ref.stopVoiceover.mockResolvedValueOnce({
+    ...take,
+    startMs: 3700,
+    endMs: 10700,
+    sourceStartMs: 15,
+    durationMs: 7020,
+  });
   // Ordinary narration crosses this still. A still retake must only replace its own earlier take.
   mockTakes = [redoReceipt('across', 2500).removed];
   const vo = await mount(ctl);
@@ -727,7 +733,7 @@ it('records a whole still from its start past the silent fallback, and can repla
   await drain();
   vo.onTime(9000, false);
   expect(render(ctl).phase).toBe('recording');
-  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false, true);
   expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
   vo.release();
   await drain();
@@ -735,14 +741,13 @@ it('records a whole still from its start past the silent fallback, and can repla
     stillSegmentId: stillId,
     startMs: 3000,
     recordStartMs: 3000,
-    trimStartMs: 0,
-    trimEndMs: 7000,
-    durationMs: 7000,
-    cacheUri: 'file:///still.m4a',
+    trimStartMs: 15,
+    trimEndMs: 7015,
+    durationMs: 7020,
+    cacheUri: take.uri,
   });
   expect(mockAddTake.mock.calls[0][0]).not.toHaveProperty('replaceTakeId');
-  expect(mockStillMic.prepare).toHaveBeenCalledTimes(1);
-  mockProbe.mockResolvedValueOnce({ durationMs: 2000 });
+  expect(ctl.ref.prepareVoiceover).toHaveBeenCalledTimes(1);
   render(ctl).press();
   await drain();
   render(ctl).release();
@@ -750,9 +755,110 @@ it('records a whole still from its start past the silent fallback, and can repla
   expect(mockAddTake.mock.calls[1][0]).toMatchObject({
     stillSegmentId: stillId,
     startMs: 3000,
-    durationMs: 2000,
-    trimEndMs: 2000,
+    durationMs: take.durationMs,
+    trimStartMs: take.sourceStartMs,
+    trimEndMs: 2015,
   });
+});
+
+it('uses the already-prepared microphone immediately after switching Extend beat or choosing another still', async () => {
+  segments = [
+    { ...clip('first', 3000), stillImage: 'first.jpg' },
+    { ...clip('second', 3000), stillImage: 'second.jpg' },
+  ];
+  layout = { starts: [0, 3000], totalMs: 6000 };
+  const ctl = controller(500);
+  ctl.totalMs = layout.totalMs;
+  await mount(ctl);
+
+  // Toggle twice on the same frame and press immediately. Any second preparation
+  // would still be outstanding when the user presses this control.
+  for (const enabled of [true, false]) {
+    extendBeat = enabled;
+    stillId = enabled ? 'first' : undefined;
+    expect(render(ctl).phase).toBe('ready');
+  }
+  const across = render(ctl);
+  across.press();
+  expect(ctl.ref.startVoiceover).toHaveBeenLastCalledWith(false);
+  across.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0].stillSegmentId).toBeUndefined();
+
+  ctl.lastMs = 500;
+  extendBeat = true;
+  stillId = 'first';
+  render(ctl);
+  ctl.lastMs = 3500;
+  stillId = 'second';
+  const held = render(ctl);
+  held.press();
+  expect(ctl.ref.startVoiceover).toHaveBeenLastCalledWith(false, true);
+  await drain();
+  held.release();
+  await drain();
+  expect(mockAddTake.mock.calls[1][0]).toMatchObject({
+    stillSegmentId: 'second',
+    startMs: 3000,
+    recordStartMs: 3000,
+  });
+  expect(ctl.ref.prepareVoiceover).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.cancelVoiceover).not.toHaveBeenCalled();
+  render(ctl, false);
+  expect(ctl.ref.cancelVoiceover).toHaveBeenCalledTimes(1);
+});
+
+it('requires an active call to end before preparing and cancels an interrupted still take', async () => {
+  segments = [{ ...clip('photo', 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0], totalMs: 3000 };
+  stillId = 'photo';
+  extendBeat = true;
+  const ctl = controller(500);
+  mockCallActive.mockReturnValueOnce(true);
+  const failed = await mount(ctl);
+  expect(failed.phase).toBe('failed');
+  expect(ctl.ref.prepareVoiceover).not.toHaveBeenCalled();
+  failed.retry();
+  await drain();
+  render(ctl).press();
+  await drain();
+  expect(render(ctl).phase).toBe('recording');
+  mockCallChanged?.({ isActive: true });
+  render(ctl).release();
+  expect(render(ctl).phase).toBe('failed');
+  expect(ctl.ref.cancelVoiceover).toHaveBeenCalledTimes(1);
+  expect(mockAddTake).not.toHaveBeenCalled();
+  render(ctl, false);
+  expect(mockCallChanged).toBeUndefined();
+});
+
+it('can switch to a held picture while initial microphone preparation is pending', async () => {
+  segments = [{ ...clip('photo', 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0], totalMs: 3000 };
+  const ctl = controller(500);
+  ctl.totalMs = layout.totalMs;
+  const prepared = deferred<void>();
+  ctl.ref.prepareVoiceover.mockReturnValueOnce(prepared.promise);
+  render(ctl);
+
+  extendBeat = true;
+  stillId = 'photo';
+  const loading = render(ctl);
+  expect(loading.phase).toBe('preparing');
+  loading.press();
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  prepared.resolve();
+  await drain();
+
+  const held = render(ctl);
+  held.press();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false, true);
+  await drain();
+  held.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0].stillSegmentId).toBe('photo');
+  expect(ctl.ref.prepareVoiceover).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.cancelVoiceover).not.toHaveBeenCalled();
 });
 
 it('discards an early still release and waits for the recorder to exit before accepting the next hold', async () => {
@@ -761,26 +867,26 @@ it('discards an early still release and waits for the recorder to exit before ac
   layout = { starts: [0], totalMs: 3000 };
   const ctl = controller(0);
   const vo = await mount(ctl);
-  const starting = deferred<void>();
-  mockStillMic.start.mockReturnValueOnce(starting.promise);
+  const starting = deferred<number>();
+  ctl.ref.startVoiceover.mockReturnValueOnce(starting.promise);
   vo.press();
   vo.release();
   vo.press();
   expect(render(ctl).phase).toBe('preparing');
-  expect(mockStillMic.start).toHaveBeenCalledTimes(1);
-  expect(mockStillMic.cancel).toHaveBeenCalledTimes(1);
-  expect(mockStillMic.prepare).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.cancelVoiceover).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.prepareVoiceover).toHaveBeenCalledTimes(1);
   starting.reject(new Error('canceled recorder'));
   await drain();
   expect(render(ctl).phase).toBe('ready');
-  expect(mockStillMic.stop).not.toHaveBeenCalled();
+  expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
   expect(mockAddTake).not.toHaveBeenCalled();
 
   vo.press();
   await drain();
   vo.release();
   await drain();
-  expect(mockStillMic.stop).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.stopVoiceover).toHaveBeenCalledTimes(1);
   expect(mockAddTake).toHaveBeenCalledTimes(1);
 });
 
@@ -796,8 +902,8 @@ it('honors a still startup Cancel even if the microphone just started recording'
   vo.release(true);
   await drain();
   expect(render(ctl).phase).toBe('ready');
-  expect(mockStillMic.cancel).toHaveBeenCalledTimes(1);
-  expect(mockStillMic.stop).not.toHaveBeenCalled();
+  expect(ctl.ref.cancelVoiceover).toHaveBeenCalledTimes(1);
+  expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
   expect(mockAddTake).not.toHaveBeenCalled();
 });
 
@@ -905,7 +1011,6 @@ it('keeps an out-of-date still target from resizing the wrong shot after a scrub
   stillId = 'still';
   const vo = await mount(ctl);
   vo.press();
-  expect(mockStillMic.start).not.toHaveBeenCalled();
   expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
   expect(ctl.seekTo).toHaveBeenCalledWith(1000, { allowEnd: true });
 });

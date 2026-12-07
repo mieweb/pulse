@@ -1,17 +1,14 @@
 import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
-/** One native microphone take, anchored to the player's clock rather than JS event times. */
-export type CapturedVoiceover = VoiceoverTake | { still: true; uri: string };
-
 export type VoiceoverPhase = 'preparing' | 'ready' | 'starting' | 'recording' | 'saving' | 'failed';
 
 type Ports = {
   prepare: () => Promise<void>;
   start: () => Promise<void | number>;
-  stop: () => Promise<CapturedVoiceover>;
+  stop: () => Promise<VoiceoverTake>;
   cancel: () => void;
-  save: (take: CapturedVoiceover, recordStartMs: number) => Promise<void>;
-  discard?: (take: CapturedVoiceover) => void;
+  save: (take: VoiceoverTake, recordStartMs: number) => Promise<void>;
+  discard?: (take: VoiceoverTake) => void;
   changed: (phase: VoiceoverPhase, error?: unknown) => void;
 };
 
@@ -27,7 +24,7 @@ export class VoiceoverSession {
   private startTask: Promise<void> | null = null;
   private finishTask: Promise<void> | null = null;
   private recordStartMs = 0;
-  private unsaved: { take: CapturedVoiceover; recordStartMs: number } | null = null;
+  private unsaved: { take: VoiceoverTake; recordStartMs: number } | null = null;
   private prepared = false;
 
   constructor(private readonly ports: Ports) {}
