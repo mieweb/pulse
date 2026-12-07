@@ -80,7 +80,8 @@ import { expoDb } from '@/db/client';
 import { addSegment, createDraft, deleteDraft, segmentsForDraft } from '@/db/drafts';
 import { env } from '@/test-support/expo-fs-node';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
-import { renderKey } from '@/utils/segment-window';
+import { canNarrateStill, renderKey } from '@/utils/segment-window';
+import { isStillImagePath } from '@/utils/media-paths';
 import { storeClip } from './add-external-clip';
 import { addMediaClips, type PickedMedia } from './add-media-clips';
 /* eslint-enable import/first */
@@ -137,11 +138,12 @@ async function abc(): Promise<string> {
   return draftId;
 }
 const s = (draftId: string, id: string) => `${draftId}${id}`;
-const image = (name: string): PickedMedia => ({
-  uri: `file:///picked/${name}.heic`,
-  type: 'image',
-});
-const images = (...names: string[]) => names.map(image);
+function image(name: string, extension = 'heic'): PickedMedia {
+  const file = join(env.cacheDir, extension ? `${name}.${extension}` : name);
+  writeFileSync(file, name);
+  return { uri: `file://${file}`, type: 'image' };
+}
+const images = (...names: string[]) => names.map((name) => image(name));
 function video(name: string): PickedMedia {
   const path = join(env.cacheDir, `${name}.mp4`);
   writeFileSync(path, name);
@@ -150,23 +152,32 @@ function video(name: string): PickedMedia {
 const signal = () => new AbortController().signal;
 
 describe('addMediaClips', () => {
-  it('retains the camera photo alongside its fallback movie, independent of the temporary capture', async () => {
+  it('retains each full photo after the picker releases it and leaves videos at their own length', async () => {
     const d = await abc();
-    const photo = join(env.cacheDir, 'camera.jpg');
-    writeFileSync(photo, 'full camera JPEG');
-    const { added } = await addMediaClips(
-      [{ type: 'captured-still', uri: `file://${photo}` }, image('import')],
-      d,
-      { signal: signal() },
-    );
+    const picks = [
+      image('camera', 'jpg'),
+      image('library', 'HEIC'),
+      image('transparent', 'png'),
+      image('unnamed', ''),
+      video('movie'),
+    ];
+    const { added } = await addMediaClips(picks, d, {
+      signal: signal(),
+      onItemFinished: (index) => rmSync(picks[index].uri.slice('file://'.length)),
+    });
     const clips = await segmentsForDraft(d);
-    const still = clips.find((seg) => seg.id === added[0])!;
-    expect(still.durationMs).toBe(3000);
-    expect(still.stillImage).toBeTruthy();
-    expect(readFileSync(join(env.docDir, still.stillImage!), 'utf8')).toBe('full camera JPEG');
-    expect(existsSync(join(env.docDir, still.originalFilename))).toBe(true);
-    expect(clips.find((seg) => seg.id === added[1])!.stillImage).toBeNull();
-    expect(existsSync(photo)).toBe(true);
+    for (const [index, ext] of ['jpg', 'heic', 'png', 'img'].entries()) {
+      const still = clips.find((seg) => seg.id === added[index])!;
+      expect(still.durationMs).toBe(3000);
+      expect(still.stillImage).toBe(`drafts/${d}/segments/${still.id}.still.${ext}`);
+      expect(canNarrateStill(still)).toBe(true);
+      expect(isStillImagePath(still.stillImage)).toBe(true);
+      expect(readFileSync(join(env.docDir, still.stillImage!), 'utf8')).toBe(
+        ['camera', 'library', 'transparent', 'unnamed'][index],
+      );
+      expect(existsSync(join(env.docDir, still.originalFilename))).toBe(true);
+    }
+    expect(clips.find((seg) => seg.id === added[4])!.stillImage).toBeNull();
   });
 
   it('stores mixed media in tap order at one split and checkpoints a single Undo step', async () => {
@@ -414,6 +425,10 @@ describe('addMediaClips', () => {
     expect(ids(d)).toEqual([s(d, 'a'), s(d, 'b'), s(d, 'c'), result.added[0]]);
     expect(mockImageClip).toHaveBeenCalledTimes(2);
     expect(steps).toEqual([0, 1]);
+    // Only the completed still owns a durable source.
+    expect(
+      readdirSync(join(env.docDir, `drafts/${d}/segments`)).filter((f) => f.includes('.still.')),
+    ).toEqual([`${result.added[0]}.still.heic`]);
     // The second image's output, made as the cancel landed, isn't left in the caches folder.
     expect(outputs.filter(existsSync)).toEqual([]);
   });
@@ -511,6 +526,20 @@ describe('a draft deleted before the row is written', () => {
       release();
       stop();
     }
+  });
+
+  it('removes the generated movie when copying the original picked photo fails', async () => {
+    const d = await abc();
+    const picked = image('lost');
+    mockImageClip.mockImplementationOnce(async (uri) => {
+      const made = await makeClip(uri);
+      rmSync(uri.slice('file://'.length));
+      return made;
+    });
+    await expect(addMediaClips([picked], d, { signal: signal() })).rejects.toThrow();
+    expect(leftIn(d)).toEqual([]);
+    expect(outputs.filter(existsSync)).toEqual([]);
+    expect(ids(d)).toEqual([s(d, 'a'), s(d, 'b'), s(d, 'c')]);
   });
 
   it('addMediaClips leaves no clip behind and throws', async () => {

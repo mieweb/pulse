@@ -11,10 +11,10 @@ requires applicability, flow evidence and reviewed exceptions.
 
 The recorder groups still capture with Record and + in its lower controls. Repeated taps
 capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
-The + menu offers immediate narration, and the clip toolbar offers
-**Narrate** when a whole camera still is selected. The lower Voiceover controls offer **Hold to record** and a separate
-**Start/Stop** button. At large text sizes the hold target reads **Hold**. Both methods
-show when the microphone begins recording. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+The + menu offers immediate narration, and the clip toolbar offers **Narrate** on a
+whole still. **Extend beat** sits beside **Narration** at default and accessibility text
+sizes. The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
+shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
 
 ## iOS quick capture setup
 
@@ -214,7 +214,7 @@ The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and 
 are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
 Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
 words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
-Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
+Undo and Video audio. Narration and Extend beat stay visible together above Hold, Start/Stop and Done. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save

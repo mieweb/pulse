@@ -133,7 +133,7 @@ export const segments = sqliteTable(
     label: text('label'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
-    // Full camera still. Its silent video can be extended when a voiceover outlasts the beat.
+    // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
     stillImage: text('still_image'),
     durationMs: integer('duration_ms').notNull(),
     // A baked edit from an older version (relative path; null for edits stored as settings), and

@@ -11,12 +11,17 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 ## Captured still beats
 
-A captured beat keeps its camera photo in `segments.still_image` (migration 0032) and a silent
+New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
 MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
 voiceover and the new picture duration commit together. If the picture needs a longer movie,
 the replacement is written before the transaction. Shorter retakes use an earlier out-point
 in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
-photo as well as the clip. Earlier recordings and imported clips have a null `still_image`.
+photo as well as the clip. Earlier photo imports and video clips have a null `still_image`.
+
+When a take starts on video and holds a still, its picture anchor includes both the video
+prefix and the held still. Only the audio over the still sets the new picture length.
+Retaking or undoing that portion keeps the video prefix anchored. A take recorded across
+beats uses its ordinary picture anchor and makes no change to picture duration.
 
 ## Saves
 

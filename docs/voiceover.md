@@ -12,17 +12,26 @@ timeline. An unnarrated still plays for three seconds. To capture a shot and exp
 right away, open the recorder’s **+** menu and choose **Capture still and narrate**. Both actions
 are also available under **Tools**.
 
-To narrate later, tap a captured still’s thumbnail in the editor and choose **Narrate**.
-You can also choose **+ → Voiceover** on the still. Press and hold **Hold to record**, speak
-when **Recording…** appears, then lift your finger to save. For hands-free recording, tap
-**Start** and **Stop**. Lifting your finger or tapping **Cancel** while the microphone is
-still starting discards that attempt. Pulse holds the image while you speak. A seven-second
-take makes a seven-second beat. Return to **Narrate** and record a two-second replacement
-to shorten the beat to two seconds. The picture ends on a video frame so the last audio sample plays. Later beats and their picture-anchored narration move
-with the cut. You can add timed callouts to the still in the editor and see them in the export.
+To narrate later, select a still in the editor and tap **Narrate**, or open **+ → Voiceover**
+and scrub to the shot. Both use the same controls. Press **Hold to record**, speak when
+**Recording…** appears, and release to save. You can also tap **Start** and **Stop**. Tap
+**Done** beside Start to return to the editor.
 
-This timing applies to whole captured stills. After trimming, splitting, or changing the speed
-of a beat, use the usual timeline Voiceover controls to narrate across the edited picture.
+**Extend beat** sits beside **Narration**. It starts on and Pulse remembers your choice.
+
+- **On** holds the first whole still reached during the take. Starting on a still records
+  from the beginning of that shot. Starting on video plays the video up to the still, then
+  holds the image until release. A take with two seconds over video and five over a still
+  gives the still five seconds. Retaking just the still preserves the words over the video.
+- **Off** records continuously from the playhead across the existing cuts. Picture durations
+  stay as edited. This also works immediately after **Capture still and narrate**.
+
+Switch between takes or scrub to another shot with Voiceover open. A still fits the
+recorded audio up to the next video frame. Later beats and their anchored narration move
+with the cut. Timed callouts appear in preview and export.
+
+Pulse can resize whole camera stills and newly imported photos. Earlier imports stored as
+video, split or trimmed windows, and speed-edited clips play at their edited lengths.
 
 ## Using it
 
@@ -96,7 +105,7 @@ wording and **Redo** reapplies the edit. For example, if you mute a video clip a
 narration word, the first Undo restores the word. The second Undo restores the clip’s audio.
 In **Voiceover**, **Undo take** still operates on entire recordings.
 
-**Fit to beat** targets the end of the beat containing the playhead when recording starts.
+With **Extend beat** off, **Fit to beat** targets the end of the beat containing the playhead when recording starts.
 Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
 recorded duration by the time from the audio start to the beat end. An eleven-second take
 with ten seconds available plays at 1.10×. Fit preserves pitch and applies when the overrun

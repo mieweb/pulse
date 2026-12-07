@@ -284,7 +284,7 @@ function seedFixture(conn: SQLiteDatabase) {
         order: 0,
         label: '1',
         originalFilename: P(S4, '.mp4', D2),
-        stillImage: P(S4, '.still.jpg', D2),
+        stillImage: P(S4, '.still.heic', D2),
         durationMs: 1000,
         thumbnail: P(S4, '.thumb.jpg', D2),
       },
@@ -464,7 +464,7 @@ const FIXTURE_MEDIA = [
   VOICEOVER,
   P(S4, '.mp4', D2),
   P(S4, '.thumb.jpg', D2),
-  P(S4, '.still.jpg', D2),
+  P(S4, '.still.heic', D2),
   `drafts/${D2}/export.mp4`,
 ].sort();
 
@@ -1987,7 +1987,7 @@ describe('referencedMediaPaths and library safety', () => {
   it('retains and remaps the full photo, and refuses a transfer that omits it', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
-    const original = P(S4, '.still.jpg', D2);
+    const original = P(S4, '.still.heic', D2);
     const doc = buildProject(conn, { draftIds: [D2], now: 0, byteLength });
     let id = 0;
     const plan = planCopy(checkProject(doc), () => `still-copy-${++id}`);

@@ -4,6 +4,7 @@ import {
   editedSegmentRelPath,
   exportRelPath,
   segmentRelPath,
+  stillImageExtension,
   voiceoverRelPath,
 } from './media-paths';
 import { documentDir } from '@/utils/storage-root';
@@ -71,15 +72,19 @@ export async function persistRecording(
   return segmentRelPath(draftId, segmentId);
 }
 
-/** Keep the full camera JPEG independently of the timeline movie and its small cover. */
+/** Keep the original image independently of the picker/camera cache and timeline movie. */
 export async function persistStillImage(
   cacheUri: string,
   draftId: string,
   segmentId: string,
 ): Promise<string> {
-  const dest = new File(segmentsDir(draftId), `${segmentId}.still.jpg`);
+  const source = new File(toFileUri(cacheUri));
+  const dest = new File(
+    segmentsDir(draftId),
+    `${segmentId}.still.${stillImageExtension(source.name)}`,
+  );
   try {
-    await new File(toFileUri(cacheUri)).copy(dest);
+    await source.copy(dest);
   } catch (error) {
     deleteQuietly(dest.uri);
     throw error;

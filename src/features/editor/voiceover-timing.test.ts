@@ -1,6 +1,5 @@
 import { expect, it } from '@jest/globals';
 import { fitNarration } from '@/core/media/voiceover-timing';
-import { stillVoiceoverAnchor } from '@/core/media/voiceover-placement';
 import type { Segment, VoiceoverTake } from '@/db/schema';
 import {
   correctionTarget,
@@ -77,7 +76,7 @@ it('uses the painted bar for playhead selection when a later take was pressed be
   expect(correctionTarget([under, top], 180)?.take.id).toBe('top');
 });
 
-it('opens a whole still from its playhead or linked recording, and preserves ordinary overlapping takes', () => {
+it('chooses the picture at the current playhead, including the leading edge of a still', () => {
   const still = {
     id: 'still',
     voiceoverLineage: 'origin',
@@ -89,10 +88,8 @@ it('opens a whole still from its playhead or linked recording, and preserves ord
   const rows = [video, still];
   expect(stillForVoiceover(rows, layout, 1999)).toBeUndefined();
   expect(stillForVoiceover(rows, layout, 2500)).toBe('still');
-  expect(stillForVoiceover(rows, layout, 2500, null)).toBeUndefined();
-  const linked = stillVoiceoverAnchor(still, 2000, rows);
-  expect(stillForVoiceover(rows, layout, 1600, linked)).toBe('still');
+  expect(stillForVoiceover(rows, layout, 2000)).toBe('still');
   expect(
-    stillForVoiceover([video, { ...still, editedFilename: 'baked.mp4' }], layout, 1600, linked),
+    stillForVoiceover([video, { ...still, editedFilename: 'baked.mp4' }], layout, 2500),
   ).toBeUndefined();
 });

@@ -31,7 +31,7 @@ export type MediaClipsResult = {
  * completed clips in place. Register each ID with the caller's Undo batch before writing its row.
  */
 export async function addMediaClips(
-  items: readonly (PickedMedia | { uri: string; type: 'captured-still' })[],
+  items: readonly PickedMedia[],
   draftId: string | (() => Promise<string>),
   {
     signal,
@@ -77,7 +77,7 @@ export async function addMediaClips(
     try {
       if (item.type === 'video') {
         prepared = await prepareVideoClip(item.uri, target, signal, progress);
-      } else if (item.type === 'image' || item.type === 'captured-still') {
+      } else if (item.type === 'image') {
         prepared = (await imageClip(item.uri, imageOptions, { signal, onProgress: progress })).uri;
       } else {
         throw new Error('Unsupported media type');
@@ -108,7 +108,7 @@ export async function addMediaClips(
       draftId: result.draftId,
       segmentId,
       owned: prepared !== null,
-      stillUri: item.type === 'captured-still' ? item.uri : undefined,
+      stillUri: item.type === 'image' ? item.uri : undefined,
       signal,
       anchor: () => {
         onWriting?.(segmentId);

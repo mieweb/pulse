@@ -156,7 +156,7 @@ export async function storeClip(
     draftId: string;
     segmentId: string;
     owned: boolean;
-    /** Original camera photo, retained so its beat can be sized to narration. */
+    /** Original photo, retained so its beat can be sized to narration. */
     stillUri?: string;
     signal: AbortSignal;
     anchor: ClipAnchor | (() => ClipAnchor);

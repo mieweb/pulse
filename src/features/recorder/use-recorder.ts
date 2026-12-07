@@ -656,7 +656,7 @@ export function useRecorder(
         if (frame.status === 'rejected') throw frame.reason;
         const uri = frame.value;
         try {
-          const result = await addMediaClips([{ type: 'captured-still', uri }], ensureDraft, {
+          const result = await addMediaClips([{ type: 'image', uri }], ensureDraft, {
             anchor: () => anchor,
             signal: new AbortController().signal,
             onAdded: noteSegmentAdded,

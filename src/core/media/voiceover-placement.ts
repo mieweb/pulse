@@ -29,7 +29,13 @@ type MeasuredLength = {
   speed: number;
   lengthMs: number;
 };
-type PictureAnchor = { version: 1; beats: BeatWindow[]; measured?: MeasuredLength[]; still?: true };
+type PictureAnchor = {
+  version: 1;
+  beats: BeatWindow[];
+  measured?: MeasuredLength[];
+  still?: true;
+  endsOnStill?: true;
+};
 export const EMPTY_VOICEOVER_ANCHOR = '{"version":1,"beats":[]}';
 
 const sameTime = (a: number, b: number) => Math.abs(a - b) < 0.00001;
@@ -74,33 +80,33 @@ export function stillVoiceoverAnchor(
   startMs: number,
   previous: readonly Segment[],
   layout?: PictureLayout,
+  recordStartMs = startMs,
 ): string {
   // A native start can differ from the estimated prefix, especially after trimming video.
   // The resized beat's old length is obsolete. Keep the measurements for every other beat.
   const lineage = segment.voiceoverLineage ?? segment.id;
-  const measured = layout
-    ? beatWindows(previous, layout).readings.filter((r) => r.lineage !== lineage)
-    : [];
-
+  const original = beatWindows(previous, layout);
+  const measured = original.readings.filter((r) => r.lineage !== lineage);
+  const prefix = original.beats.filter((b) => b.startMs < startMs && beatEnd(b) > recordStartMs);
   return JSON.stringify({
     version: 1,
-    still: true,
+    ...(prefix.length ? { endsOnStill: true as const } : { still: true as const }),
     ...(measured.length && { measured }),
-    beats: [
-      {
-        lineage: segment.voiceoverLineage ?? segment.id,
-        startMs,
-        inMs: 0,
-        outMs: segment.durationMs,
-        speed: 1,
-      },
-    ],
+    beats: [...prefix, { lineage, startMs, inMs: 0, outMs: segment.durationMs, speed: 1 }],
   } satisfies PictureAnchor);
 }
 
+function heldBeat(anchor: PictureAnchor | undefined) {
+  return anchor?.still || anchor?.endsOnStill ? anchor.beats.at(-1) : undefined;
+}
+
 export function narratedStillLineage(value: string | null): string | undefined {
-  const anchor = parseAnchor(value);
-  return anchor?.still === true ? anchor.beats[0].lineage : undefined;
+  return heldBeat(parseAnchor(value))?.lineage;
+}
+
+/** The recording may begin over video. Only its suffix over the held picture sets its length. */
+export function narratedStillStart(value: string | null) {
+  return heldBeat(parseAnchor(value))?.startMs;
 }
 
 export function captureVoiceoverAnchor(
@@ -147,14 +153,11 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
         return;
       lastStart = b.startMs;
     }
-    if (
-      anchor.still !== undefined &&
-      (anchor.still !== true ||
-        anchor.beats.length !== 1 ||
-        anchor.beats[0].inMs !== 0 ||
-        anchor.beats[0].speed !== 1)
-    )
+    if (anchor.still !== undefined && (anchor.still !== true || anchor.beats.length !== 1)) return;
+    if (anchor.endsOnStill !== undefined && (anchor.endsOnStill !== true || !anchor.beats.length))
       return;
+    const held = heldBeat(anchor);
+    if (held && (held.inMs !== 0 || held.speed !== 1)) return;
     if (
       anchor.measured !== undefined &&
       (!Array.isArray(anchor.measured) ||
@@ -243,12 +246,12 @@ function byLineage(beats: readonly BeatWindow[]) {
 
 function placedParts(
   take: VoiceoverPart,
-  anchor: PictureAnchor,
+  beats: readonly BeatWindow[],
   picture: ReadonlyMap<string, BeatWindow[]>,
 ): VoiceoverPart[] {
   const pieces: VoiceoverPart[] = [];
   const rate = take.playbackRate ?? 1;
-  for (const old of anchor.beats) {
+  for (const old of beats) {
     let videoMs = Math.max(old.inMs, videoTime(old, take.startMs));
     const audioAt = (source: number) =>
       take.trimStartMs + (draftTime(old, source) - take.startMs) * rate;
@@ -290,10 +293,27 @@ export function placeVoiceoverTakes(
   const recordings = takes.map((take) => ({ take, anchor: parseAnchor(take.pictureAnchor) }));
   const measured = layout ? undefined : measuredLengths(recordings.map((r) => r.anchor));
   const picture = byLineage(beatWindows(segments, layout, measured).beats);
+  // Punching in over video can correct one take at the playhead and reach a still with its
+  // own earlier narration. Only the newest take speaks for that still; keep both video prefixes.
+  const owners = new Map<string, number>();
+  for (const { take, anchor } of recordings) {
+    const held = heldBeat(anchor);
+    if (
+      held &&
+      take.trimEndMs > take.trimStartMs &&
+      take.startMs + takeDuration(take) > held.startMs
+    )
+      owners.set(held.lineage, Math.max(owners.get(held.lineage) ?? 0, take.sequence));
+  }
   const result: PlacedVoiceoverTake[] = [];
   for (const { take, anchor } of recordings) {
     if (take.trimEndMs <= take.trimStartMs) continue;
-    const parts = anchor ? placedParts(take, anchor, picture) : [...voiceoverParts(take)];
+    const held = heldBeat(anchor);
+    const beats =
+      held && (owners.get(held.lineage) ?? 0) > take.sequence
+        ? anchor?.beats.slice(0, -1)
+        : anchor?.beats;
+    const parts = beats ? placedParts(take, beats, picture) : [...voiceoverParts(take)];
     if (parts.length) result.push({ ...take, parts });
   }
   return result;
@@ -309,7 +329,7 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
   if (parentAnchor && childAnchor) {
     const parts = placedParts(
       { ...parent, trimEndMs: Infinity },
-      parentAnchor,
+      parentAnchor.beats,
       byLineage(childAnchor.beats),
     );
     const playing = parts.find((p) => p.startMs <= at && at < p.startMs + takeDuration(p));

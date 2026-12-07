@@ -1,4 +1,4 @@
-import { narratedStillLineage, voiceoverParts } from '@/core/media/voiceover-placement';
+import { voiceoverParts } from '@/core/media/voiceover-placement';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import type { Segment, VoiceoverTake } from '@/db/schema';
 import { canNarrateStill } from '@/utils/segment-window';
@@ -12,21 +12,12 @@ export type BeatLayout = { starts: readonly number[]; totalMs: number };
 export const stillPreviewTime = (startMs: number, durationMs: number) =>
   startMs + Math.min(100, durationMs / 2);
 
-/** A tapped take owns its recording mode, even when another beat is now under the playhead. */
 export function stillForVoiceover(
   segments: readonly Segment[],
   layout: BeatLayout,
   position: number,
-  /** Undefined for the + menu. A timeline recording without a still anchor keeps ordinary corrections. */
-  takeAnchor?: string | null,
 ) {
-  const lineage = takeAnchor && narratedStillLineage(takeAnchor);
-  const target =
-    takeAnchor === undefined
-      ? segments[clipIndexAt(layout.starts, position)]
-      : lineage
-        ? segments.find((s) => (s.voiceoverLineage ?? s.id) === lineage)
-        : undefined;
+  const target = segments[clipIndexAt(layout.starts, position)];
   return target && canNarrateStill(target) ? target.id : undefined;
 }
 

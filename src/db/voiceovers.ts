@@ -5,6 +5,7 @@ import { holdMediaPaths } from '@/core/media-holds';
 import {
   captureVoiceoverAnchor,
   stillVoiceoverAnchor,
+  narratedStillStart,
   correctionSourceCut,
   placeVoiceoverTakes,
 } from '@/core/media/voiceover-placement';
@@ -20,7 +21,7 @@ import {
   toFileUri,
 } from '@/utils/file-store';
 import { parseCaptionEdit } from './captions';
-import { narratedStillMs, voiceoverPictureSignature } from '@/utils/segment-window';
+import { voiceoverPictureSignature } from '@/utils/segment-window';
 import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
 import { db, expoDb } from './client';
 import { beginDraftMutation, dropHistoryFiles } from './drafts';
@@ -94,7 +95,7 @@ export async function getVoiceover(draftId: string): Promise<VoiceoverState> {
 
 export type NewVoiceoverTake = {
   draftId: string;
-  /** This recording starts at the captured still's first frame and sets its length. */
+  /** The portion of this recording over the held still sets that beat’s length. */
   stillSegmentId?: string;
   cacheUri: string;
   startMs: number;
@@ -138,7 +139,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
       still = await prepareNarratedStill(
         draftId,
         input.stillSegmentId,
-        narratedStillMs((trimEndMs - trimStartMs) / playbackRate),
+        { startMs, audibleMs: (trimEndMs - trimStartMs) / playbackRate, layout: input.layout },
         id,
         input.pictureSignature,
       );
@@ -173,12 +174,19 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         .get();
       const recording = { startMs, recordStartMs, durationMs, trimStartMs, playbackRate };
       const resized = still && applyNarratedStill(tx, picture, still);
-      const pictureAnchor = resized
-        ? stillVoiceoverAnchor(resized, startMs, picture, input.layout)
-        : captureVoiceoverAnchor(recording, picture, input.layout);
+      const pictureAnchor =
+        resized && still
+          ? stillVoiceoverAnchor(
+              resized,
+              still.stillStartMs,
+              picture,
+              input.layout,
+              Math.min(startMs, recordStartMs),
+            )
+          : captureVoiceoverAnchor(recording, picture, input.layout);
       let replacedSequence: number | null = null;
       let replacedTrimEndMs: number | null = null;
-      const replaceTakeId = still ? still.prior?.id : input.replaceTakeId;
+      const replaceTakeId = input.replaceTakeId ?? still?.prior?.id;
       if (replaceTakeId != null) {
         const target = tx
           .select()
@@ -209,9 +217,14 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
             'The narration changed during recording. Close Voiceover and record the correction again.',
           );
         }
-        const cut = still
-          ? target.trimStartMs
-          : (input.replaceSourceMs ?? correctionSourceCut(target, { ...recording, pictureAnchor }));
+        // A previous mixed take keeps the words spoken over video when only its still is retaken.
+        const previousHeldStart = narratedStillStart(target.pictureAnchor) ?? target.startMs;
+        const cut =
+          input.replaceSourceMs ??
+          (still?.prior?.id === target.id
+            ? target.trimStartMs +
+              Math.max(0, previousHeldStart - target.startMs) * target.playbackRate
+            : correctionSourceCut(target, { ...recording, pictureAnchor }));
         if (
           cut == null ||
           !Number.isFinite(cut) ||

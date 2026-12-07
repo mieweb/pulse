@@ -7,9 +7,17 @@ export function segmentRelPath(draftId: string, segmentId: string): string {
   return `drafts/${draftId}/segments/${segmentId}.mp4`;
 }
 
-/** Camera, copy and transfer create JPEGs with plain names under a draft's segments folder. */
+const imageSuffix = /\.(avif|bmp|dng|gif|heic|heif|ico|img|jpe?g|png|tiff?|webp)$/i;
+
+/** The native image decoder reads the bytes, including for a picker file without an extension. */
+export function stillImageExtension(name: string): string {
+  return imageSuffix.exec(name)?.[1].toLowerCase() ?? 'img';
+}
+
 export const isStillImagePath = (path: unknown): path is string =>
-  typeof path === 'string' && /^drafts\/[a-z0-9_-]+\/segments\/[a-z0-9_.-]+\.jpe?g$/i.test(path);
+  typeof path === 'string' &&
+  /^drafts\/[a-z0-9_-]+\/segments\/[a-z0-9_.-]+\.[a-z0-9]+$/i.test(path) &&
+  imageSuffix.test(path);
 
 /** An immutable narration source, separate from the draft's video clips. */
 export function voiceoverRelPath(draftId: string, takeId: string, extension = 'caf'): string {

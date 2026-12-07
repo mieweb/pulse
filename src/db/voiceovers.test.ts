@@ -300,6 +300,64 @@ describe('captured still narration', () => {
     await check(7000);
   });
 
+  it('sizes only the suffix of a continuous take, and retains its video prefix on a still retake and Undo/Redo', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    conn.runSync('UPDATE segments SET still_image=NULL WHERE id=?', 'first');
+    const crossing = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      stillSegmentId: 'middle',
+      startMs: 1000,
+      recordStartMs: 980,
+      trimStartMs: 60,
+      trimEndMs: 7070,
+      durationMs: 7090,
+      layout: { starts: [0, 3000, 6000], totalMs: 9000 },
+    });
+    const placed = async () =>
+      placeVoiceoverTakes((await getVoiceover(draft)).takes, await segmentsForDraft(draft));
+    await check(5033);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts).toEqual([
+      { startMs: 1000, trimStartMs: 60, trimEndMs: 7070, playbackRate: 1 },
+    ]);
+    const again = await narrate(1200);
+    await check(1200);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(2060);
+    const undo = await undoVoiceoverTake(draft, true, again.id);
+    await check(5033);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(7070);
+    await undo!.redo();
+    await check(1200);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(2060);
+  });
+
+  it('can punch into video and replace an existing still narration in one take', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const earlier = await take(draft, 0);
+    const previousStill = await narrate(2000);
+    const mixed = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      stillSegmentId: 'middle',
+      durationMs: 5400,
+      startMs: 200,
+      recordStartMs: 200,
+      replaceTakeId: earlier.id,
+      replaceSourceMs: 300,
+      layout: { starts: [0, 3000, 5000], totalMs: 8000 },
+    });
+    await check(2600);
+    const placed = async () =>
+      placeVoiceoverTakes((await getVoiceover(draft)).takes, await segmentsForDraft(draft));
+    expect((await placed()).some((t) => t.id === previousStill.id)).toBe(false);
+    expect((await placed()).find((t) => t.id === earlier.id)?.parts[0].trimEndMs).toBe(300);
+    const undo = await undoVoiceoverTake(draft, true, mixed.id);
+    await check(2000);
+    expect((await placed()).some((t) => t.id === previousStill.id)).toBe(true);
+    expect((await placed()).find((t) => t.id === earlier.id)?.parts[0].trimEndMs).toBe(900);
+    await undo?.discard();
+  });
+
   it('covers off-frame and multi-minute recordings and preserves a failed take for Retry', async () => {
     const { draft, narrate, check, following } = await stillDraft();
     const offFrame = await narrate(2001);

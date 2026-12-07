@@ -62,6 +62,7 @@ jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri
 });
 let mockTakes: unknown[] = [];
 let stillId: string | undefined;
+let extendBeat = false;
 let segments: Segment[];
 const defaultLayout = { starts: [0, 5200], totalMs: 30000 };
 let layout: typeof defaultLayout;
@@ -137,6 +138,7 @@ function controller(position: number) {
     onTime: jest.fn((ms: number, _playing: boolean) => {
       ctl.lastMs = ms;
     }),
+    onStatus: jest.fn(),
     dragging: false,
     inflight: false,
     pending: null,
@@ -173,6 +175,7 @@ function render(ctl: ReturnType<typeof controller>, enabled = true) {
     false,
     false,
     stillId,
+    extendBeat,
   );
 }
 async function mount(ctl: ReturnType<typeof controller>) {
@@ -186,6 +189,7 @@ async function mount(ctl: ReturnType<typeof controller>) {
 }
 beforeEach(() => {
   stillId = undefined;
+  extendBeat = false;
   mockTakes = [];
   segments = [];
   layout = defaultLayout;
@@ -795,4 +799,138 @@ it('honors a still startup Cancel even if the microphone just started recording'
   expect(mockStillMic.cancel).toHaveBeenCalledTimes(1);
   expect(mockStillMic.stop).not.toHaveBeenCalled();
   expect(mockAddTake).not.toHaveBeenCalled();
+});
+
+function mixedPicture(terminal = false) {
+  extendBeat = true;
+  segments = [clip('video', 3000), { ...clip('still', 3000), stillImage: 'frame.jpg' }];
+  if (!terminal) segments.push(clip('following', 3000));
+  layout = { starts: terminal ? [0, 3000] : [0, 3000, 6000], totalMs: terminal ? 6000 : 9000 };
+  const ctl = controller(1000);
+  ctl.totalMs = layout.totalMs;
+  return ctl;
+}
+
+const limitedStatus = { ready: true, durationMs: 6000, clipStartsMs: [0, 3000] };
+
+it.each([
+  [2200, undefined],
+  [3000, undefined],
+  [4400, 'still'],
+  [9000, 'still'],
+])(
+  'resizes only the reached still when a continuous native take ends at %s ms',
+  async (endMs, resized) => {
+    const ctl = mixedPicture();
+    ctl.ref.stopVoiceover.mockResolvedValueOnce({
+      ...take,
+      startMs: 1000,
+      sourceStartMs: 0,
+      durationMs: Number(endMs) - 1000,
+      endMs: Number(endMs),
+    });
+    const vo = await mount(ctl);
+    vo.press();
+    expect(vo.canChangeRecording()).toBe(false);
+    expect(render(ctl).previewBeatCount).toBe(2);
+    expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+    vo.onStatus(limitedStatus);
+    expect(ctl.onStatus).not.toHaveBeenCalled();
+    await new Promise((done) => setTimeout(done, 30));
+    expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(true);
+    expect(render(ctl).phase).toBe('recording');
+    vo.onTime(6000, false);
+    expect(render(ctl).phase).toBe('recording');
+    vo.release();
+    await drain();
+    expect(mockAddTake).toHaveBeenCalledTimes(1);
+    const written = mockAddTake.mock.calls[0][0];
+    expect(written.stillSegmentId).toBe(resized);
+    expect(written).toMatchObject({
+      recordStartMs: 1000,
+      startMs: 1000,
+      trimEndMs: Number(endMs) - 1000,
+      layout,
+    });
+    expect(render(ctl).previewBeatCount).toBeUndefined();
+    vo.onStatus(limitedStatus);
+    expect(ctl.onStatus).not.toHaveBeenCalled();
+    vo.onStatus({ ...limitedStatus, durationMs: 9000, clipStartsMs: [0, 3000, 6000] });
+    expect(ctl.onStatus).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('releases the temporary picture and the microphone when a hold ends during the preview swap', async () => {
+  const ctl = mixedPicture();
+  const vo = await mount(ctl);
+  vo.press();
+  vo.release();
+  vo.onStatus(limitedStatus);
+  await new Promise((done) => setTimeout(done, 30));
+  expect(render(ctl).previewBeatCount).toBeUndefined();
+  expect(render(ctl).canChangeRecording()).toBe(true);
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  expect(mockAddTake).not.toHaveBeenCalled();
+});
+
+it('uses native end overrun without swapping when the next still already ends the project', async () => {
+  const ctl = mixedPicture(true);
+  const vo = await mount(ctl);
+  vo.press();
+  await drain();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(true);
+  expect(render(ctl).previewBeatCount).toBeUndefined();
+  vo.onTime(6000, false);
+  expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
+  vo.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0].stillSegmentId).toBe('still');
+});
+
+it('records all the way across the same still with Extend beat switched off', async () => {
+  const ctl = mixedPicture();
+  extendBeat = false;
+  const vo = await mount(ctl);
+  vo.press();
+  await drain();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false);
+  expect(render(ctl).previewBeatCount).toBeUndefined();
+  vo.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0].stillSegmentId).toBeUndefined();
+});
+
+it('keeps an out-of-date still target from resizing the wrong shot after a scrub', async () => {
+  const ctl = mixedPicture();
+  stillId = 'still';
+  const vo = await mount(ctl);
+  vo.press();
+  expect(mockStillMic.start).not.toHaveBeenCalled();
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  expect(ctl.seekTo).toHaveBeenCalledWith(1000, { allowEnd: true });
+});
+
+it('waits for the full native picture before recording across beats immediately after an extended take', async () => {
+  const ctl = mixedPicture();
+  const vo = await mount(ctl);
+  vo.press();
+  vo.onStatus(limitedStatus);
+  await new Promise((done) => setTimeout(done, 30));
+  vo.release();
+  await drain();
+
+  extendBeat = false;
+  ctl.lastMs = 1000;
+  const across = render(ctl);
+  across.press();
+  expect(ctl.ref.startVoiceover.mock.calls).toEqual([[true]]);
+  across.onStatus(limitedStatus);
+  await new Promise((done) => setTimeout(done, 30));
+  expect(ctl.ref.startVoiceover.mock.calls).toEqual([[true]]);
+  across.onStatus({ ...limitedStatus, durationMs: 9000, clipStartsMs: [0, 3000, 6000] });
+  await new Promise((done) => setTimeout(done, 30));
+  expect(ctl.ref.startVoiceover.mock.calls).toEqual([[true], [false]]);
+  across.release();
+  await drain();
+  expect(mockAddTake.mock.calls.at(-1)?.[0].stillSegmentId).toBeUndefined();
 });

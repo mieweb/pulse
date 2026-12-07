@@ -1,12 +1,13 @@
 import { and, asc, desc, eq, gt } from 'drizzle-orm';
 
-import { narratedStillLineage } from '@/core/media/voiceover-placement';
+import { narratedStillLineage, narratedStillStart } from '@/core/media/voiceover-placement';
 import { extendStillVideo } from '@/utils/video';
 import {
   canNarrateStill,
   parseEdit,
   STILL_FALLBACK_MS,
   narratedStillMs,
+  effMs,
   voiceoverPictureSignature,
 } from '@/utils/segment-window';
 import { db, expoDb } from './client';
@@ -23,7 +24,7 @@ const changed = () =>
 export async function prepareNarratedStill(
   draftId: string,
   segmentId: string,
-  durationMs: number,
+  recording: { startMs: number; audibleMs: number; layout?: { starts: readonly number[] } },
   revision: string,
   expectedPicture?: string,
 ) {
@@ -37,6 +38,14 @@ export async function prepareNarratedStill(
   const segment = picture.find((s) => s.id === segmentId);
   if (!segment || !canNarrateStill(segment) || (expectedPicture && signature !== expectedPicture))
     throw changed();
+  const index = picture.indexOf(segment);
+  const stillStartMs =
+    recording.layout?.starts.length === picture.length
+      ? recording.layout.starts[index]
+      : picture.slice(0, index).reduce((ms, s) => ms + effMs(s), 0);
+  const tail = recording.startMs + recording.audibleMs - stillStartMs;
+  if (tail <= 0) throw changed();
+  const durationMs = narratedStillMs(tail);
   const prior = latestStillTake(db, draftId, segment.voiceoverLineage ?? segment.id);
   const newFile =
     durationMs > segment.durationMs
@@ -48,7 +57,15 @@ export async function prepareNarratedStill(
           revision,
         )
       : undefined;
-  return { segmentId, signature, durationMs, newFile, source: segment.originalFilename, prior };
+  return {
+    segmentId,
+    signature,
+    durationMs,
+    stillStartMs,
+    newFile,
+    source: segment.originalFilename,
+    prior,
+  };
 }
 
 type Prepared = Awaited<ReturnType<typeof prepareNarratedStill>>;
@@ -57,6 +74,7 @@ function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
   return tx
     .select({
       id: voiceoverTakes.id,
+      startMs: voiceoverTakes.startMs,
       trimStartMs: voiceoverTakes.trimStartMs,
       trimEndMs: voiceoverTakes.trimEndMs,
       playbackRate: voiceoverTakes.playbackRate,
@@ -71,7 +89,21 @@ function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
     )
     .orderBy(desc(voiceoverTakes.sequence))
     .all()
-    .find((take) => narratedStillLineage(take.pictureAnchor) === lineage);
+    .find((take) => narratedStillLineage(take.pictureAnchor) === lineage && stillTailMs(take) > 0);
+}
+
+function stillTailMs(take: {
+  pictureAnchor: string | null;
+  startMs: number;
+  trimStartMs: number;
+  trimEndMs: number;
+  playbackRate: number;
+}) {
+  return (
+    (take.trimEndMs - take.trimStartMs) / take.playbackRate +
+    take.startMs -
+    (narratedStillStart(take.pictureAnchor) ?? take.startMs)
+  );
 }
 
 /** Update the whole-picture out-point, retaining spatial edits, timed callouts and the stable lineage. */
@@ -141,8 +173,6 @@ export function restoreNarratedStillLength(tx: Tx, draftId: string, anchor: stri
     .find((s) => (s.voiceoverLineage ?? s.id) === lineage && canNarrateStill(s));
   if (!segment) return;
   const prior = latestStillTake(tx, draftId, lineage);
-  const length = prior
-    ? narratedStillMs((prior.trimEndMs - prior.trimStartMs) / prior.playbackRate)
-    : STILL_FALLBACK_MS;
+  const length = prior ? narratedStillMs(stillTailMs(prior)) : STILL_FALLBACK_MS;
   if (length !== segment.durationMs) resize(tx, segment, length);
 }
