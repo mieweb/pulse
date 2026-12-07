@@ -151,7 +151,7 @@ it('uses restored clip state to describe subsequent steps without seeking into a
   };
   expect(historyPreviewRows('redo', history, current).map((r) => [r.title, r.atMs])).toEqual([
     ['Add beat', null],
-    ['Edit beat settings', null],
+    ['Change speed', null],
   ]);
 });
 
@@ -235,5 +235,81 @@ it('shows one cut at the matching seam and preserves a whole-beat cut in an empt
   expect(historyPreviewRows('undo', { past: [all], future: [] }, context([]))[0]).toMatchObject({
     title: 'Cut video ranges',
     atMs: null,
+  });
+});
+
+it('locates the moved beat after a reorder and the source boundary before a trim is reapplied', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((id, i) => beat(id, String(i + 1)));
+  const moved = context([b, c, a]);
+  expect(
+    historyPreviewRows('undo', { past: [state(context([a, b, c]))], future: [] }, moved)[0],
+  ).toMatchObject({ title: 'Reorder beats', location: 'Beat 1 · 0:20.0', atMs: 20000 });
+  const trimmed = { ...c, editState: JSON.stringify({ ...segmentDefaults(c), startMs: 2100 }) };
+  expect(
+    historyPreviewRows('redo', { past: [], future: [state(context([b, trimmed, a]))] }, moved)[0],
+  ).toMatchObject({ title: 'Trim beat', atMs: 12100 });
+});
+
+it.each(['Beat', 'Narration'] as const)(
+  '%s captions seek the visible version of a retimed word in each direction',
+  (source) => {
+    const lead = beat('a', '1', 1000);
+    const b = beat('b', '2');
+    b.editState = JSON.stringify({ ...segmentDefaults(b), startMs: 2500, endMs: 5000 });
+    const current = context([lead, b]);
+    current.takes = [
+      {
+        id: 'voice',
+        filename: 'b',
+        parts: [{ startMs: 1000, trimStartMs: 2500, trimEndMs: 5000, playbackRate: 1 }],
+      } as PlacedVoiceoverTake,
+    ];
+    const edit = (t0: number, t1: number) =>
+      JSON.stringify({ file: 'b', words: [{ text: 'word', t0, t1 }] });
+    const entry = (direction: 'undo' | 'redo', before: string | null, after: string) => {
+      const undo = direction === 'undo';
+      const at = (raw: string | null) => ({ ...current, captions: new Map([['b', raw]]) });
+      const step: Step =
+        source === 'Beat'
+          ? state(at(undo ? before : after))
+          : { kind: 'narrationCaption', takeId: 'voice', before, after };
+      return historyPreviewRows(
+        direction,
+        { past: undo ? [step] : [], future: undo ? [] : [step] },
+        at(undo ? after : before),
+      )[0];
+    };
+    // Old word starts before the trim but its midpoint is visible. The rendered start is clamped.
+    const oldTime = edit(200, 400);
+    const newTime = edit(450, 480);
+    expect(entry('undo', oldTime, newTime).atMs).toBe(3000);
+    expect(entry('redo', oldTime, newTime).atMs).toBe(1000);
+    // Both start before the end, both midpoints fall on or beyond the excluded edge.
+    expect(entry('undo', edit(470, 530), edit(460, 550)).atMs).toBeNull();
+    expect(entry('undo', null, newTime)).toMatchObject({
+      location: `Beat 2 · ${source === 'Beat' ? 'Beat start' : 'Narration start'} · 0:01.0`,
+      atMs: 1000,
+    });
+  },
+);
+
+it('follows an older caption across a split without jumping to an independent copy of the same file', () => {
+  const b = beat('b', '2');
+  const copy = { ...b, id: 'copy', label: '8' };
+  const edited = { ...b, captionEdit: editedWords };
+  const { left, right } = splitSegmentAt(edited, 5000, 'right');
+  const current = context([copy, left, { ...right, label: '5' }]);
+  current.clipWords = new Map([['b', { segmentId: 'b', file: 'b', failed: false, words }]]);
+  const split: Step = {
+    kind: 'added',
+    ids: [],
+    taken: null,
+    splits: [{ rightId: 'right', fullyRemoved: false, before: receipt(['copy', 'b'], [edited]) }],
+  };
+  const history = { past: [state(context([copy, b])), split], future: [] };
+  expect(historyPreviewRows('undo', history, current)[1]).toMatchObject({
+    title: 'Edit captions',
+    location: 'Beat 5 · 0:16.3',
+    atMs: 16300,
   });
 });
