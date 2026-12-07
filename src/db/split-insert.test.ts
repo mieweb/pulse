@@ -70,11 +70,14 @@ import { canSplitAtPlayhead, clipSplitAnchor } from '@/features/editor/clip-spli
 import { engineLayout } from '@/test-support/engine-layout';
 // eslint-disable-next-line import/no-restricted-paths -- verify caption projection after a stored cut
 import { composeCaptions } from '@/features/transcription/compose';
+// eslint-disable-next-line import/no-restricted-paths -- exercise the transcript screen's word operations
+import { removeWords, replaceWordText } from '@/features/transcription/caption-edits';
 // eslint-disable-next-line import/no-restricted-paths -- verify the real native export contract
 import { toMergeClip } from '@/features/export/editor-merge';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
 import { expoDb } from './client';
+import { parseCaptionEdit, serializeCaptionEdit, setCaptionEdits } from './captions';
 import {
   addSegment,
   createDraft,
@@ -82,6 +85,7 @@ import {
   cutTranscriptRanges,
   deleteSegment,
   dropTakenOut,
+  editBeatTranscripts,
   insertSegments,
   reorderSegments,
   resetEdit,
@@ -235,8 +239,7 @@ function databaseHistory(
       writes.push(value == null ? resetEdit(id) : setEditState(id, value));
     }
     if (diff.order) writes.push(reorderSegments(diff.order));
-    // These histories change video transforms, so captions never require an independent write.
-    expect(diff.captions.size).toBe(0);
+    if (diff.captions.size) writes.push(setCaptionEdits(diff.captions));
     expect(diff.captionY).toBeUndefined();
   };
   return {
@@ -251,6 +254,153 @@ function databaseHistory(
     },
   };
 }
+
+describe('editing reviewed beat captions', () => {
+  const review = (row: Segment) => ({
+    clipId: row.id,
+    sourceKey: renderKey(row),
+    captionKey: row.captionEdit,
+    transcript: row.captionEdit ? undefined : transcript(row.id)[0],
+  });
+
+  it('clears only the reviewed captions and restores generated and edited wording in one Undo', async () => {
+    const t = await setup(true);
+    const untouched = t.object('keep');
+    await addSegment(t.d, {
+      ...untouched,
+      captionEdit: JSON.stringify({
+        file: untouched.originalFilename,
+        words: [{ text: 'keep', t0: 0, t1: 20 }],
+      }),
+    });
+    const before = await segmentsForDraft(t.d);
+    const second = before[1];
+    put(second.originalFilename, 'second beat video bytes');
+    conn.runSync(
+      "INSERT INTO clip_transcripts (segment_id, model, file, status, words) VALUES (?, 'base', ?, 'done', ?)",
+      second.id,
+      second.originalFilename,
+      '[{"text":"bogus","t0":0,"t1":20}]',
+    );
+    const persisted = () =>
+      parsePersistedHistory(
+        conn.getFirstSync<{ value: string }>(
+          'SELECT undo_history AS value FROM drafts WHERE id = ?',
+          t.d,
+        )?.value,
+        t.d,
+      )!;
+    const earlier = persisted().past.length;
+    await editBeatTranscripts(
+      t.d,
+      before.slice(0, 2).map((row) => ({ ...review(row), words: [] })),
+    );
+    const after = await segmentsForDraft(t.d);
+    expect(after).toEqual(
+      before.map((row, i) =>
+        i === 2
+          ? row
+          : {
+              ...row,
+              captionEdit: JSON.stringify({ file: clipRender(row).file, words: [] }),
+            },
+      ),
+    );
+    const models = await getClipTranscripts([t.a, t.b], 'base');
+    expect(composeCaptions(after, models).lines.map((line) => line.text)).toEqual(['keep']);
+    expect(bytes(t.video)).toBe('original video bytes');
+    expect(bytes(t.baked)).toBe('baked video bytes');
+    const saved = persisted();
+    expect(saved.past).toHaveLength(earlier + 1);
+    const h = databaseHistory(t.d, { ...saved, lastOp: null });
+    try {
+      h.history.undo(await h.present(), h.apply);
+      await h.settled();
+      const undone = await segmentsForDraft(t.d);
+      expect(undone).toEqual(before);
+      expect(composeCaptions(undone, models).lines.map((line) => line.text)).toEqual([
+        'hello',
+        'bogus',
+        'keep',
+      ]);
+      h.history.redo(await h.present(), h.apply);
+      await h.settled();
+      expect(await segmentsForDraft(t.d)).toEqual(after);
+      expect(h.failed).not.toHaveBeenCalled();
+    } finally {
+      h.history.dispose();
+    }
+  });
+
+  it('rolls the batch back when the reviewed captions, beat or model result changed', async () => {
+    const t = await setup();
+    const before = await segmentsForDraft(t.d);
+    const history = () => conn.getFirstSync('SELECT undo_history FROM drafts WHERE id = ?', t.d);
+    const prior = history();
+    const [first, second] = before.map(review);
+    for (const stale of [
+      { ...second, captionKey: 'stale captions' },
+      { ...second, sourceKey: 'stale clip' },
+      { ...second, transcript: { model: 'base', file: before[1].originalFilename, words: '[]' } },
+    ]) {
+      await expect(
+        editBeatTranscripts(
+          t.d,
+          [first, stale].map((source) => ({ ...source, words: [] })),
+        ),
+      ).rejects.toThrow(/changed/);
+      expect(await segmentsForDraft(t.d)).toEqual(before);
+      expect(history()).toEqual(prior);
+    }
+  });
+
+  it('corrects a word and hides selected words without changing timing, source audio or the original recognition', async () => {
+    const t = await setup();
+    const originalWords = [
+      { text: 'trimmed.', t0: 0, t1: 40, start: true },
+      { text: 'My', t0: 50, t1: 90, start: true },
+      { text: 'classes.', t0: 100, t1: 210 },
+      { text: 'Thank', t0: 215, t1: 225, start: true },
+      { text: 'you', t0: 230, t1: 235 },
+      { text: 'again.', t0: 240, t1: 260 },
+    ];
+    const raw = JSON.stringify(originalWords);
+    conn.runSync('UPDATE clip_transcripts SET words = ? WHERE segment_id = ?', raw, t.a);
+    await setCaptionEdits(new Map([[t.a, null]]));
+    const before = await segmentsForDraft(t.d);
+    const first = review(before[0]);
+    const corrected = replaceWordText(originalWords, 2, 'new glasses.');
+    await editBeatTranscripts(t.d, [{ ...first, words: corrected }]);
+    const [row] = await segmentsForDraft(t.d);
+    const saved = serializeCaptionEdit(t.video, corrected);
+    expect(row).toEqual({ ...before[0], captionEdit: saved });
+    expect(parseCaptionEdit(saved)?.words.slice(2, 4)).toEqual([
+      { text: 'new', t0: 100, t1: 130 },
+      { text: 'glasses.', t0: 130, t1: 210 },
+    ]);
+    const hidden = removeWords(corrected, new Set([1, 4, 5]));
+    expect(hidden).toEqual([
+      originalWords[0],
+      { text: 'new', t0: 100, t1: 130, start: true },
+      { text: 'glasses.', t0: 130, t1: 210 },
+      { ...originalWords[5], start: true },
+    ]);
+    // The sheet can apply the next correction immediately using the saved review key.
+    await editBeatTranscripts(t.d, [
+      { ...first, captionKey: saved, transcript: undefined, words: hidden },
+    ]);
+    const after = await segmentsForDraft(t.d);
+    expect(after[0]).toEqual({ ...before[0], captionEdit: serializeCaptionEdit(t.video, hidden) });
+    expect(after.slice(1)).toEqual(before.slice(1));
+    const lines = composeCaptions(after, await getClipTranscripts([t.a, t.b], 'base')).lines;
+    expect(lines.map((line) => line.text)).toEqual(['new glasses.', 'again.']);
+    expect(transcript(t.a)[0].words).toBe(raw);
+    expect(bytes(t.video)).toBe('original video bytes');
+    await expect(editBeatTranscripts(t.d, [{ ...first, words: corrected }])).rejects.toThrow(
+      /changed/,
+    );
+  });
+});
 
 describe('bulk transcript source cuts', () => {
   it('restores an intentional whole-beat removal without resurrecting a deleted sibling cut', async () => {

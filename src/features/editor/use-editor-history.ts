@@ -51,7 +51,6 @@ export function useEditorHistory(
   captionY: number | null,
   setCaptionY: (y: number | null) => void,
 ) {
-  const { showToast } = useToast();
   const [session] = useState(() => editorUndoSession(draftId));
   const store = session.store;
   useOpenUndoSession(session);
@@ -78,26 +77,13 @@ export function useEditorHistory(
       if (value === prior) return;
       // Caption controls disable during Undo/Redo. An already-delivered press can still arrive
       // before React redraws them. Starting a tracked save behind that replay could deadlock.
-      if (store.getState().busy) {
-        showToast({
-          kind: 'error',
-          title: 'Couldn’t save narration captions',
-          message: 'An Undo or Redo is in progress. Try again.',
-        });
-        return;
-      }
+      if (store.getState().busy) throw new Error('An Undo or Redo is in progress. Try again.');
       const key = randomUUID();
       void store.beginBatch(key);
       try {
         await trackAtomicDraftWrite(draftId, (otherWritesPending) =>
           editVoiceoverCaptionWithUndo(draftId, takeId, value, prior, otherWritesPending),
         );
-      } catch (error) {
-        showToast({
-          kind: 'error',
-          title: 'Couldn’t save narration captions',
-          message: userMessage(error, 'Try again.', 'narration captions'),
-        });
       } finally {
         store.endBatch(key);
       }

@@ -4,6 +4,7 @@ import { Children, isValidElement, type ReactNode } from 'react';
 import type { VoiceoverTake } from '@/db/schema';
 import type { VoiceoverPart } from '@/core/media/voiceover-placement';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
+import { TranscriptConfirmation } from './transcript-confirmation';
 import { draftWriteFailureVersion, flushDraftWrites, hasPendingDraftWrites } from './draft-writes';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
 
@@ -49,6 +50,7 @@ jest.mock('@/features/recorder/sheet-stop-bar', () => ({
   useSheetStopBar: () => ({ insets: { top: 0, bottom: 0 }, stopBar: null }),
 }));
 jest.mock('@/components/primary-button', () => ({ PrimaryButton: 'PrimaryButton' }));
+jest.mock('@/components/themed-text', () => ({ ThemedText: 'ThemedText' }));
 jest.mock('./editor-controls', () => ({ CommandButton: 'CommandButton' }));
 jest.mock('@/features/transcription/on-device-ai-sheet', () => ({
   OnDeviceAiSheet: 'OnDeviceAiSheet',
@@ -63,6 +65,8 @@ jest.mock('@/db/drafts', () => ({}));
 jest.mock('@/db/captions', () => ({}));
 
 const correct = jest.fn<(takeId: string, at: number) => void>();
+const editCaption =
+  jest.fn<(takeId: string, value: string, prior: string | null) => Promise<void>>();
 type ButtonProps = {
   label?: string;
   accessibilityLabel?: string;
@@ -79,6 +83,7 @@ function sheet(
   name: string | null = null,
   parts?: VoiceoverPart[],
   takeIds?: readonly string[],
+  overrides?: Partial<VoiceoverTake>,
 ) {
   const take: VoiceoverTake & { parts?: VoiceoverPart[] } = {
     id: 'take',
@@ -106,10 +111,15 @@ function sheet(
           words: words.map((text, i) => ({ text, t0: i * 100, t1: i * 100 + 50 })),
         })
       : null,
+    ...overrides,
   };
   const buttons = new Map<string, ButtonProps>();
   function visit(node: ReactNode) {
     if (!isValidElement<ButtonProps>(node)) return;
+    if (node.type === TranscriptConfirmation) {
+      visit(TranscriptConfirmation(node.props as Parameters<typeof TranscriptConfirmation>[0]));
+      return;
+    }
     if (typeof node.props.children === 'string') buttons.set(node.props.children, node.props);
     if (node.props.label) buttons.set(node.props.label, node.props);
     if (node.props.accessibilityLabel) buttons.set(node.props.accessibilityLabel, node.props);
@@ -128,7 +138,10 @@ function sheet(
         preferredTakeId,
         position: 0,
         totalMs: 3000,
-        captions: { model: null } as DraftCaptions,
+        captions: {
+          model: take.transcriptModel ? { id: take.transcriptModel } : null,
+        } as DraftCaptions,
+        onEditCaption: editCaption,
         onClose: () => {},
         onCorrect: correct,
       }),
@@ -144,6 +157,7 @@ async function finishSave() {
 beforeEach(() => {
   mockSlots = [];
   correct.mockClear();
+  editCaption.mockReset().mockResolvedValue(undefined);
   mockRename.mockReset().mockResolvedValue(undefined);
 });
 
@@ -247,6 +261,75 @@ it('keeps the entered name and preserves unrelated Undo history when a rename is
 
 const liveSheet = (ids: string[], preferred = 'overlap') =>
   sheet(['first', 'second'], preferred, null, undefined, ids);
+
+it('confirms removal of only the chosen take’s recognized words and allows cancellation', async () => {
+  const stored = {
+    transcriptModel: 'speech',
+    transcriptStatus: 'done',
+    transcriptWords: JSON.stringify([{ text: 'hello', t0: 0, t1: 50 }]),
+    captionEdit: null,
+  } as const;
+  const controls = (overrides?: Partial<VoiceoverTake>) =>
+    sheet([], 'overlap', null, undefined, ['take', 'overlap'], { ...stored, ...overrides });
+  controls()('Delete transcript').onPress!();
+  expect(
+    controls()('Delete all transcript words for Take 7? Your recording stays in the Pulse.'),
+  ).toBeDefined();
+  controls()('Cancel').onPress!();
+  expect(editCaption).not.toHaveBeenCalled();
+  expect(controls()('hello')).toBeDefined();
+  controls()('Delete transcript').onPress!();
+  controls()('Delete transcript').onPress!();
+  await finishSave();
+  const empty = JSON.stringify({ file: 'voice.caf', words: [] });
+  expect(editCaption).toHaveBeenCalledTimes(1);
+  expect(editCaption).toHaveBeenCalledWith('overlap', empty, null);
+  const cleared = controls({ captionEdit: empty });
+  expect(cleared('Transcript deleted from this take.')).toBeDefined();
+  expect(cleared('Restore original words')).toBeDefined();
+  expect(cleared('Delete transcript')).toBeUndefined();
+});
+
+it('keeps a failed deletion open with its error and closes after a successful retry', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const controls = () => sheet(['first']);
+    const confirm = 'Delete all transcript words for Take 4? Your recording stays in the Pulse.';
+    editCaption.mockRejectedValueOnce(new Error('This draft is uploading.'));
+    controls()('Delete transcript').onPress!();
+    controls()('Delete transcript').onPress!();
+    await finishSave();
+    const form = controls();
+    expect(form(confirm)).toBeDefined();
+    expect(form('alert').children).toBe('This draft is uploading.');
+    expect(form('Delete transcript').disabled).toBe(false);
+    form('Delete transcript').onPress!();
+    await finishSave();
+    expect(controls()(confirm)).toBeUndefined();
+    expect(controls()('alert')).toBeUndefined();
+    expect(editCaption).toHaveBeenCalledTimes(2);
+    expect(editCaption.mock.calls[1]).toEqual(editCaption.mock.calls[0]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('requires a fresh review when the words change before deletion', () => {
+  sheet(['first'])('Delete transcript').onPress!();
+  sheet(['changed'])('Delete transcript').onPress!();
+  const updated = sheet(['changed']);
+  expect(updated('alert').children).toBe('The transcript changed. Review its words again.');
+  expect(updated('changed')).toBeDefined();
+  expect(editCaption).not.toHaveBeenCalled();
+});
+
+it('dismisses the delete confirmation when Undo removes the reviewed take', () => {
+  liveSheet(['take', 'overlap'])('Delete transcript').onPress!();
+  const remaining = liveSheet(['take']);
+  expect(remaining('Cancel')).toBeUndefined();
+  expect(remaining('Rename Take 4')).toBeDefined();
+  expect(editCaption).not.toHaveBeenCalled();
+});
 
 it('keeps a valid selection and moves to a surviving take when Undo removes the selected take', () => {
   liveSheet(['take', 'overlap'])('Next word').onPress!();

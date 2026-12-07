@@ -188,6 +188,49 @@ On the Crop screen, Cancel and Done are still at the top (the deferred P1 item i
 below). At large text sizes the title moves under them and the aspect presets wrap onto a
 second line, so every preset and Reset stays on screen (#375).
 
+### Correcting captions and cutting video
+
+**Transcript** opens with **Captions** selected. The lower toolbar has labeled icons for
+**Edit word**, **Hide words** and **Delete transcript**. **Tools** offers Previous and Next,
+a button to select the current word, Listen, and Range as a two-tap alternative to dragging.
+Multi-beat projects also offer **This beat** and **Whole Pulse**. **Back to transcript**
+returns to the actions with the selection intact.
+
+Switching to **Cut video** clears the selection. Select words or use **Clean up**,
+then tap **Review cuts**. The confirmation gives the duration that will be removed
+and places **Cut video** and **Cancel** across the bottom. Narration has a separate
+[Delete transcript action for the selected take](../screenshots/validation/transcript-delete/narration-after.png), above Done.
+[Previous transcript](../screenshots/validation/transcript-editing/before.png) ·
+[Previous word selection](../screenshots/validation/transcript-editing/before-selected.png) ·
+[Caption tools](../screenshots/validation/transcript-editing/caption-mode.png) ·
+[Delete transcript confirmation](../screenshots/validation/transcript-editing/delete-confirm.png) ·
+[Cut tools](../screenshots/validation/transcript-editing/cut-mode.png) ·
+[Cut confirmation](../screenshots/validation/transcript-editing/cut-review.png)
+
+On an iPhone 16e simulator running iOS 26.0, correcting “Thank” to “Thanks” and hiding
+“you” changed the burned-in caption from “Thank you for watching.” to “Thanks for watching.”
+Both MP4 exports lasted 4.000 seconds. Cutting the original word “you” in **Cut video**
+produced a 3.633-second MP4. One editor Undo restored the full footage with the corrected
+captions. The next two Undo actions restored the hidden word and the original spelling.
+[Original video frame](../screenshots/validation/transcript-editing/burn-before.png) ·
+[Corrected video frame](../screenshots/validation/transcript-editing/burn-edited.png)
+
+On an iPhone SE simulator at the first accessibility text size, the lower **Tools** controls
+could select a word and open **Edit word**. With the software keyboard open, **Save** and
+**Cancel** were full-width buttons ending at y 359 and y 422, above the keyboard at y 451.
+Both returned to the same transcript. At the default text size on the iPhone 16e, canceling
+**Delete transcript** kept every word. Confirming it cleared the captions and left every
+original word available in **Cut video**. Physical thumb reach with either hand, spoken
+VoiceOver, RTL layout and Android interaction remain unverified.
+[Compact toolbar](../screenshots/validation/transcript-editing/compact-initial.png) ·
+[Word editor with keyboard](../screenshots/validation/transcript-editing/compact-input.png)
+
+On the iPhone 16e simulator, hiding the last four of six words left **Tools** on the
+second word. One press of **Previous** reached the first word and disabled **Previous**.
+For narration, a simulated storage failure kept the original words and the confirmation
+open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
+[Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
+
 ## Editor toolbar follow-up (#337)
 
 The current editor gives contextual tools a full-width lower row above Close, Undo, Redo and

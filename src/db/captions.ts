@@ -1,6 +1,6 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 
-import type { TranscriptWord } from '@/core/types/transcription';
+import type { CaptionWord } from '@/core/types/transcription';
 import { db } from './client';
 import { LEGACY_CAPTIONS_OFF_KEY_PREFIX } from './legacy-captions-off';
 import { drafts, segments, settings } from './schema';
@@ -8,7 +8,11 @@ import { drafts, segments, settings } from './schema';
 const now = sql`(unixepoch('subsec') * 1000)`;
 
 /** A clip's edited captions: words timed in `file` (centiseconds), as `segments.caption_edit`. */
-export type CaptionEdit = { file: string; words: TranscriptWord[] };
+export type CaptionEdit = { file: string; words: CaptionWord[] };
+
+export function serializeCaptionEdit(file: string, words: readonly CaptionWord[]): string {
+  return JSON.stringify({ file, words });
+}
 
 /** `segments.caption_edit` parsed; null when unset or unreadable. */
 export function parseCaptionEdit(json: string | null | undefined): CaptionEdit | null {

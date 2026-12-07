@@ -1,13 +1,12 @@
 import { linesFromWords } from './group-lines';
-import type { TranscriptWord } from './whisper';
+import type { CaptionWord } from '@/core/types/transcription';
+
+export type { CaptionWord } from '@/core/types/transcription';
 
 // Edits to a clip's words (in the file's time, centiseconds), as the editor makes them on its
 // captions. Edited words carry where each sentence (a caption box) starts, `start`, so a split or
 // a merge sticks instead of being regrouped: a clip's first edit freezes the sentences shown
 // (`seedStarts`), and every edit here keeps the starts right.
-
-/** A clip's word as edited: `start` on the first word of each sentence. */
-export type CaptionWord = TranscriptWord & { start?: boolean };
 
 /** The shortest a word can be made, centiseconds. */
 export const MIN_WORD_CS = 8;
@@ -16,7 +15,7 @@ export const MIN_WORD_CS = 8;
 export function withStarts(words: readonly CaptionWord[]): CaptionWord[] {
   if (words.some((w) => w.start)) return words.map((w) => ({ ...w }));
   const out: CaptionWord[] = [];
-  for (const line of linesFromWords(words.map((w) => ({ text: w.text, t0: w.t0, t1: w.t1 })))) {
+  for (const line of linesFromWords([...words])) {
     (line.words ?? []).forEach((w, i) => out.push(i === 0 ? { ...w, start: true } : { ...w }));
   }
   return out;
@@ -65,20 +64,35 @@ export function replaceWordText(
   i: number,
   text: string,
 ): CaptionWord[] {
+  if (!text.trim()) return removeWord(words, i);
   const w = withStarts(words);
   const t0 = w[i]?.t0 ?? 0;
   const t1 = w[i]?.t1 ?? t0;
   const made = spread(text, t0, t1);
-  if (made.length && w[i]?.start) made[0].start = true;
-  const rest = w.slice(i + 1);
-  // The sentence's first word went with nothing in its place: the next word starts it.
-  if (!made.length && w[i]?.start && rest.length && !rest[0].start) rest[0].start = true;
-  return [...w.slice(0, i), ...made, ...rest];
+  if (w[i]?.start) made[0].start = true;
+  return [...w.slice(0, i), ...made, ...w.slice(i + 1)];
 }
 
 /** Word `i` removed. */
 export function removeWord(words: readonly CaptionWord[], i: number) {
-  return replaceWordText(words, i, '');
+  return removeWords(words, new Set([i]));
+}
+
+/** Hide the selected source indices together. A removed line start moves to its next word. */
+export function removeWords(
+  words: readonly CaptionWord[],
+  indices: ReadonlySet<number>,
+): CaptionWord[] {
+  const kept: CaptionWord[] = [];
+  let start = false;
+  for (const [index, word] of withStarts(words).entries()) {
+    if (word.start) start = true;
+    if (indices.has(index)) continue;
+    if (start) word.start = true;
+    kept.push(word);
+    start = false;
+  }
+  return kept;
 }
 
 /** A new sentence starts at word `i`. */

@@ -20,6 +20,7 @@ import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { acceptUndoAddition } from '@/core/undo-additions';
 import type { LegacyCutAnchors, Step } from '@/core/types/editor-history';
+import type { CaptionWord } from '@/core/types/transcription';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
   canonicalEdit,
@@ -45,6 +46,7 @@ import {
   getCaptionY,
   isCaptionsOff,
   parseCaptionEdit,
+  serializeCaptionEdit,
   setCaptionEdits,
   setCaptionsOff,
   setCaptionY,
@@ -52,6 +54,7 @@ import {
 import { db, expoDb } from './client';
 import {
   additionHistoryBefore,
+  checkpointHistoryStacks,
   checkpointInsertedClips,
   trimAdditionHistory,
   type AdditionHistory,
@@ -478,14 +481,20 @@ export async function cutSegmentRange(
 }
 
 /** Frozen review input: a source/edit or transcript change invalidates the whole batch. */
-export type TranscriptCutRequest = {
+export type ReviewedTranscript = {
   clipId: string;
   sourceKey: string;
   captionKey: string | null;
-  ranges: readonly ClipWindow[];
-  fps: number;
   transcript?: { model: string; file: string; words: string };
 };
+
+export type TranscriptCutRequest = ReviewedTranscript & {
+  ranges: readonly ClipWindow[];
+  fps: number;
+};
+
+/** Replacement captions in the beat's source-file time, including words outside its trim. */
+export type BeatTranscriptEdit = ReviewedTranscript & { words: readonly CaptionWord[] };
 
 function canonicalJson(text: string): string {
   const sort = (value: unknown): unknown =>
@@ -499,6 +508,103 @@ function canonicalJson(text: string): string {
           )
         : value;
   return JSON.stringify(sort(JSON.parse(text)));
+}
+
+function reviewedBeat(tx: Tx, original: Segment | undefined, request: ReviewedTranscript) {
+  if (
+    !original ||
+    renderKey(original) !== request.sourceKey ||
+    original.captionEdit !== request.captionKey
+  ) {
+    throw new Error('A clip or its captions changed. Reopen the transcript to review it again.');
+  }
+  const transcripts = tx
+    .select()
+    .from(clipTranscripts)
+    .where(eq(clipTranscripts.segmentId, original.id))
+    .all();
+  if (request.transcript) {
+    const frozen = request.transcript;
+    const current = transcripts.find((row) => row.model === frozen.model);
+    let same = false;
+    try {
+      same =
+        !!current &&
+        current.status === 'done' &&
+        current.file === frozen.file &&
+        canonicalJson(current.words ?? '[]') === canonicalJson(frozen.words);
+    } catch {
+      /* malformed review inputs are not silently repaired */
+    }
+    if (!same) throw new Error('The transcript changed. Reopen it to review it again.');
+  }
+  return { original, transcripts };
+}
+
+/** Correct or hide caption words across reviewed beats in one text-only Undo step.
+ * Even an empty edit takes precedence over a later recognition result. */
+export async function editBeatTranscripts(
+  draftId: string,
+  sources: readonly BeatTranscriptEdit[],
+  otherWritesPending?: () => boolean,
+): Promise<void> {
+  if (!sources.length || new Set(sources.map((source) => source.clipId)).size !== sources.length)
+    throw new Error('Choose beats with a transcript to edit.');
+  await beginClipMutation(draftId);
+  const committed = db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const draft = tx
+      .select({ captionY: drafts.captionY })
+      .from(drafts)
+      .where(eq(drafts.id, draftId))
+      .get();
+    if (!draft) throw new Error('This project no longer exists.');
+    const all = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const byId = new Map(all.map((row) => [row.id, row]));
+    const history = additionHistoryBefore(expoDb, draftId);
+    const step: Step = {
+      kind: 'state',
+      snapshot: {
+        order: all.map((row) => row.id),
+        edits: Object.fromEntries(
+          all.map((row) => [row.id, row.editedFilename ? null : canonicalEdit(row.editState)]),
+        ),
+        captions: Object.fromEntries(all.map((row) => [row.id, row.captionEdit])),
+        captionY: draft.captionY,
+      },
+    };
+    let changed = false;
+    for (const source of sources) {
+      const { original } = reviewedBeat(tx, byId.get(source.clipId), source);
+      const { file } = clipRender(original);
+      const edit = parseCaptionEdit(original.captionEdit);
+      if (!(edit?.file === file && edit.words.length) && source.transcript?.file !== file)
+        throw new Error('There is no reviewed transcript for this beat.');
+      const value = serializeCaptionEdit(file, source.words);
+      if (original.captionEdit === value) continue;
+      tx.update(segments).set({ captionEdit: value }).where(eq(segments.id, original.id)).run();
+      changed = true;
+    }
+    if (!changed) return null;
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+    return checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      history,
+      { past: [...(history?.past ?? []), step], future: [] },
+      step,
+      otherWritesPending?.(),
+    );
+  });
+  if (!committed) return;
+  acceptUndoAddition(draftId, committed.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(committed.removed));
 }
 
 /**
@@ -521,34 +627,11 @@ export async function cutTranscriptRanges(
   return commitTimelineCuts(draftId, (tx, all) => {
     const plans = new Map(
       requests.map((request) => {
-        const original = all.find((row) => row.id === request.clipId);
-        if (
-          !original ||
-          renderKey(original) !== request.sourceKey ||
-          original.captionEdit !== request.captionKey
-        ) {
-          throw new Error('A clip or its captions changed. Review the cleanup again.');
-        }
-        const transcripts = tx
-          .select()
-          .from(clipTranscripts)
-          .where(eq(clipTranscripts.segmentId, original.id))
-          .all();
-        if (request.transcript) {
-          const frozen = request.transcript;
-          const current = transcripts.find((row) => row.model === frozen.model);
-          let same = false;
-          try {
-            same =
-              !!current &&
-              current.status === 'done' &&
-              current.file === frozen.file &&
-              canonicalJson(current.words ?? '[]') === canonicalJson(frozen.words);
-          } catch {
-            /* malformed review inputs are not silently repaired */
-          }
-          if (!same) throw new Error('The transcript changed. Review the cleanup again.');
-        }
+        const { original, transcripts } = reviewedBeat(
+          tx,
+          all.find((row) => row.id === request.clipId),
+          request,
+        );
         const plan = planTranscriptCut(original, request.ranges, request.fps);
         if (!plan) throw new Error('Choose a cut at least one source frame long.');
         return [original.id, { transcripts, plan }] as const;

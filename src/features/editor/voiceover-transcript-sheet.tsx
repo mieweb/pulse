@@ -27,6 +27,7 @@ import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
+import { TranscriptConfirmation } from './transcript-confirmation';
 import { trackAtomicDraftWrite } from './draft-writes';
 import { formatTime } from './timeline-geometry';
 import { CommandButton } from './editor-controls';
@@ -41,6 +42,7 @@ type Props = {
   captions: DraftCaptions;
   /** The Pulse app's screen recording: a live take's Stop shows at the sheet's foot. */
   screenCapture?: ScreenCapturePort;
+  onEditCaption: (takeId: string, value: string, prior: string | null) => Promise<void>;
   onClose: () => void;
   onCorrect: (takeId: string, at: number) => void;
 };
@@ -51,6 +53,7 @@ export function VoiceoverTranscriptSheet({
   preferredTakeId,
   totalMs,
   captions,
+  onEditCaption,
   screenCapture,
   onClose,
   onCorrect,
@@ -73,7 +76,11 @@ export function VoiceoverTranscriptSheet({
     words: NonNullable<ReturnType<typeof voiceoverWords>>['words'];
     modelId?: string;
   } | null>(null);
-  const [input, setInput] = useState<{ kind: 'word' | 'name'; text: string } | null>(null);
+  const [input, setInput] = useState<
+    | { kind: 'word' | 'name'; text: string }
+    | { kind: 'delete'; take: VoiceoverTake; modelId?: string }
+    | null
+  >(null);
   const [save, setSave] = useState<{ busy: boolean; error: string } | null>(null);
   const busy = save?.busy ?? false;
   const error = save?.error;
@@ -118,12 +125,12 @@ export function VoiceoverTranscriptSheet({
     setIndex(0);
     setSave(null);
   };
-  const change = async (action: () => Promise<void>) => {
+  const saveForm = async (action: () => Promise<void>) => {
     if (busy || !take) return;
     const pending = { busy: true, error: '' };
     setSave(pending);
     try {
-      await trackAtomicDraftWrite(take.draftId, action);
+      await action();
       // A save for a removed take can finish while the person edits the replacement take.
       setInput((current) => (current === input ? null : current));
       setSave((current) => (current === pending ? null : current));
@@ -132,8 +139,33 @@ export function VoiceoverTranscriptSheet({
       setSave((current) => (current === pending ? { busy: false, error } : current));
     }
   };
+  const change = (action: () => Promise<void>) =>
+    take && saveForm(() => trackAtomicDraftWrite(take.draftId, action));
   const saveInput = () => {
     if (!take || !input) return;
+    if (input.kind === 'delete') {
+      const before = input.take;
+      if (
+        take.id !== before.id ||
+        take.filename !== before.filename ||
+        take.captionEdit !== before.captionEdit ||
+        take.transcriptWords !== before.transcriptWords ||
+        captions.model?.id !== input.modelId
+      ) {
+        setInput(null);
+        setSave({ busy: false, error: 'The transcript changed. Review its words again.' });
+        return;
+      }
+      // The editor commits this caption edit and its Undo step in one tracked write.
+      void saveForm(() =>
+        onEditCaption(
+          take.id,
+          JSON.stringify({ file: take.filename, words: [] }),
+          before.captionEdit,
+        ),
+      );
+      return;
+    }
     if (input.kind === 'name') {
       if (input.text.trim() === takeName) {
         setInput(null);
@@ -177,15 +209,17 @@ export function VoiceoverTranscriptSheet({
     ? 'Record a take to see its transcript.'
     : own?.failed
       ? 'Transcription failed.'
-      : own
-        ? 'No speech in this part of the take.'
-        : !captions.model
-          ? 'Choose an on-device speech model.'
-          : captions.downloadProgress !== null
-            ? `Downloading model · ${Math.round(captions.downloadProgress * 100)}%`
-            : !captions.modelReady
-              ? 'Download the selected speech model.'
-              : 'Transcribing narration…';
+      : own?.edited && own.words.length === 0
+        ? 'Transcript deleted from this take.'
+        : own
+          ? 'No speech in this part of the take.'
+          : !captions.model
+            ? 'Choose an on-device speech model.'
+            : captions.downloadProgress !== null
+              ? `Downloading model · ${Math.round(captions.downloadProgress * 100)}%`
+              : !captions.modelReady
+                ? 'Download the selected speech model.'
+                : 'Transcribing narration…';
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
       {openingModels ? (
@@ -204,6 +238,18 @@ export function VoiceoverTranscriptSheet({
           </View>
           {stopBar}
         </View>
+      ) : input?.kind === 'delete' ? (
+        <TranscriptConfirmation
+          screenCapture={screenCapture}
+          title="Delete transcript?"
+          message={`Delete all transcript words for ${takeName}? Your recording stays in the Pulse.`}
+          confirmLabel="Delete transcript"
+          icon="trash"
+          busy={busy}
+          error={error}
+          onConfirm={saveInput}
+          onCancel={close}
+        />
       ) : (
         <KeyboardAvoidingView
           behavior="padding"
@@ -411,7 +457,21 @@ export function VoiceoverTranscriptSheet({
               )}
             </ScrollView>
             {input === null ? (
-              <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
+              <View style={styles.bottomActions}>
+                {take && active && (
+                  <PrimaryButton
+                    variant="card"
+                    label="Delete transcript"
+                    icon="trash"
+                    disabled={busy}
+                    onPress={() => {
+                      setSave(null);
+                      setInput({ kind: 'delete', take, modelId: captions.model?.id });
+                    }}
+                  />
+                )}
+                <PrimaryButton variant="card" label="Done" onPress={onClose} disabled={busy} />
+              </View>
             ) : (
               <View style={styles.row}>
                 <PrimaryButton variant="card" label="Cancel" disabled={busy} onPress={close} />
@@ -436,6 +496,7 @@ const styles = StyleSheet.create({
   picker: { paddingHorizontal: 12 },
   sheet: { flex: 1, paddingHorizontal: 16 },
   actions: { maxHeight: '51%', flexGrow: 0 },
+  bottomActions: { gap: 6 },
   editBody: { flexGrow: 1, justifyContent: 'flex-end' },
   title: { fontSize: 22, fontWeight: '600', marginBottom: 12 },
   body: { flex: 1 },

@@ -237,10 +237,11 @@ describe('Captions toolbar narration edits', () => {
     mockStore.recordAdded(['a']);
     toolbar.undo();
     expect(mockStore.getState().busy).toBe(true);
-    await toolbar.editNarrationCaption('take', 'new text', null);
+    await expect(toolbar.editNarrationCaption('take', 'new text', null)).rejects.toThrow(
+      'An Undo or Redo is in progress.',
+    );
     expect(mockEdit).not.toHaveBeenCalled();
     expect(hasPendingDraftWrites('draft')).toBe(false);
-    expect(mockShowToast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
     await mockStore.settled();
     expect(mockStore.getState().batchOpen).toBe(false);
   });
@@ -248,28 +249,25 @@ describe('Captions toolbar narration edits', () => {
   it('preserves unrelated history if a stale caption reset is rejected', async () => {
     const before = mockStore.getState();
     const failures = draftWriteFailureVersion('draft');
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      mockEdit.mockRejectedValueOnce(new Error('The narration changed.'));
-      await render(true, loaded).editNarrationCaption('take', null, 'earlier word');
-      expect(mockEdit).toHaveBeenCalledWith(
-        'draft',
-        'take',
-        null,
-        'earlier word',
-        expect.any(Function),
-      );
-      expect(mockShowToast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
-      expect(draftWriteFailureVersion('draft')).toBe(failures);
-      expect(mockStore.getState()).toMatchObject({
-        past: before.past,
-        future: before.future,
-        batchOpen: false,
-      });
-      render(true, loaded).undo();
-      expect(setValue).toHaveBeenCalledWith('a', 'prior-edit');
-    } finally {
-      warn.mockRestore();
-    }
+    const error = new Error('The narration changed.');
+    mockEdit.mockRejectedValueOnce(error);
+    await expect(
+      render(true, loaded).editNarrationCaption('take', null, 'earlier word'),
+    ).rejects.toBe(error);
+    expect(mockEdit).toHaveBeenCalledWith(
+      'draft',
+      'take',
+      null,
+      'earlier word',
+      expect.any(Function),
+    );
+    expect(draftWriteFailureVersion('draft')).toBe(failures);
+    expect(mockStore.getState()).toMatchObject({
+      past: before.past,
+      future: before.future,
+      batchOpen: false,
+    });
+    render(true, loaded).undo();
+    expect(setValue).toHaveBeenCalledWith('a', 'prior-edit');
   });
 });
