@@ -150,8 +150,24 @@ the sheet and move the playhead to that beat. This works for earlier entries too
 tap on the arrow applies the first step, regardless of which entry you inspected.
 
 Both history lists open in the lower half of the screen. Full-width rows can be tapped from either
-side. **Close** sits at the bottom, with page buttons beside it for longer lists. A draft-wide edit or a beat absent from the current timeline can be inspected in
-the list even when there is nowhere to jump.
+side. **Close** sits at the bottom, with page buttons beside it for longer lists. Draft-wide edits
+and absent beats still appear in the list.
+
+On the iPhone 16e simulator running iOS 26.0, selecting the older caption edit moved the playhead
+to 0:04.7 on beat 2. Selecting the newer split moved it to 0:13.4. Both edits were still present.
+Two taps on Undo reversed the split and the caption edit in order. Redo history then showed the
+caption first and the split second.
+[Before](../screenshots/validation/history-preview/before-timeline.jpg) ·
+[Undo history](../screenshots/validation/history-preview/undo-history.jpg) ·
+[Jump to the caption](../screenshots/validation/history-preview/caption-jump.jpg) ·
+[Redo history](../screenshots/validation/history-preview/redo-history.jpg)
+
+At maximum Dynamic Type on the same 390 × 844 pt simulator, the lower page buttons reached all
+14 entries. The accessibility tree exposed each jump destination, both direction tabs and Close.
+With RTL enabled at default text size, the direction tabs mirrored and the caption jump landed
+at the same time. Actual thumb reach and spoken VoiceOver navigation still need a physical check.
+[Largest text](../screenshots/validation/history-preview/largest-history.jpg) ·
+[NASA speech fixture](../scripts/make-speech-fixtures.py)
 
 ## Recorder Undo and Redo
 
