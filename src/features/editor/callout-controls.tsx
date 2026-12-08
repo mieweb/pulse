@@ -175,21 +175,22 @@ function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: Share
   const hint = 'Scrub inside the spotlight to inspect tracking';
   const [label, setLabel] = useState(hint);
   const { samples, startMs, endMs, terminalLossMs } = arrow;
+  const reviewEndMs = arrow.reviewEndMs ?? endMs;
   useAnimatedReaction(
     () => {
       const ms = timeMs.get();
-      const sample = samples && ms >= startMs && ms < endMs ? sampleAt(samples, ms) : null;
+      const sample = samples && ms >= startMs && ms < reviewEndMs ? sampleAt(samples, ms) : null;
       if (!sample) return hint;
       const score = `${Math.round(sample.confidence * 100)}% confidence`;
       if (sample.locked) return `Following target · ${score}`;
       if (terminalLossMs !== undefined && ms >= terminalLossMs)
-        return `Lost target · ${score} · spotlight hidden`;
+        return `Lost target · ${score} · ${ms >= endMs ? 'spotlight ended' : 'spotlight hidden'}`;
       return `Lost target · ${score} · ${sample.visible ? 'holding position' : 'outside crop'}`;
     },
     (next, prev) => {
       if (next !== prev) scheduleOnRN(setLabel, next);
     },
-    [samples, startMs, endMs, terminalLossMs, timeMs],
+    [samples, startMs, endMs, reviewEndMs, terminalLossMs, timeMs],
   );
   return (
     <Text
@@ -199,6 +200,12 @@ function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: Share
       {label}
     </Text>
   );
+}
+
+/** Show a tracked frame boundary to the nearest hundredth in the inspector. */
+function spotlightTime(ms: number) {
+  const hundredths = Math.round(ms / 10);
+  return formatTime(hundredths * 10) + (hundredths % 10);
 }
 
 export function CalloutControls({
@@ -312,8 +319,9 @@ export function CalloutControls({
         accessibilityLiveRegion="polite"
         maxFontSizeMultiplier={MaxTextScale}
         style={[styles.status, { color: theme.textSecondary }]}>
-        {analyzing ? 'Finding the callout end…' : 'Callout'} · {formatTime(arrow.startMs)} –{' '}
-        {formatTime(arrow.endMs)}
+        {arrow.samples
+          ? `Spotlight · ${spotlightTime(arrow.startMs)} – ${spotlightTime(arrow.endMs)}`
+          : `${analyzing ? 'Finding the callout end…' : 'Callout'} · ${formatTime(arrow.startMs)} – ${formatTime(arrow.endMs)}`}
       </Text>
       {arrow.samples && <FollowStatus arrow={arrow} timeMs={timeMs} />}
       <View style={styles.row}>

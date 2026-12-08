@@ -1,11 +1,12 @@
 import { expect, it } from '@jest/globals';
 import {
+  followLockEndMs,
   followSamples,
   makeFollowTrack,
   validFollowTrack,
   type FollowSample,
 } from './callout-follow';
-import { readCalloutData } from './callout';
+import { calloutReviewEnd, copyCallouts, readCalloutData, type CalloutData } from './callout';
 
 const meta = {
   startMs: 100,
@@ -37,6 +38,68 @@ it('round trips fractional PTS, confidence and the last reliable point through p
   expect(followSamples(reopened.follow!)).toEqual(expected);
   expect(validFollowTrack(track)).toBe(true);
   expect(readCalloutData(JSON.stringify([staticData]))).toEqual([staticData]);
+});
+
+it('ends at the first PTS of the final loss within the half-open range, including a held in-point', () => {
+  const track = makeFollowTrack(meta, [
+    [80, 0.3, 0.4, 1, true],
+    [180.125, 0.3, 0.4, 0, false],
+    [240, 0.3, 0.4, 0.2, false],
+    [420, 0.4, 0.4, 1, true],
+    [560.375, 0.4, 0.4, 0.2, false],
+    [690, 0.4, 0.4, 0.1, false],
+  ]);
+  expect(followLockEndMs(track, 100, 800)).toBe(560.375);
+  expect(followLockEndMs(track, 100, 420)).toBe(180.125);
+  expect(followLockEndMs(track, 100, 420.001)).toBe(420.001);
+  expect(followLockEndMs(track, 200, 410)).toBe(200);
+  expect(followLockEndMs(track, 210, 500)).toBe(500);
+  expect(followLockEndMs(track, 430, 500)).toBe(500);
+});
+
+it('clips the saved analysis independently of the mark and omits duplicate repair chips after a split', () => {
+  const track = makeFollowTrack(meta, samples);
+  const mark: CalloutData = {
+    ...staticData,
+    type: 'arrow',
+    startMs: 100,
+    endMs: 412,
+    endMode: 'automatic',
+    follow: track,
+  };
+  const cut = (c: CalloutData, startMs: number, endMs: number) =>
+    readCalloutData(
+      copyCallouts({ id: 'source', callouts: JSON.stringify([c]) }, null, { startMs, endMs }),
+    );
+  expect(calloutReviewEnd(mark)).toBe(800);
+  expect(cut(mark, 250, 700)[0]).toMatchObject({
+    startMs: 250,
+    endMs: 412,
+    follow: { startMs: 250, endMs: 700 },
+  });
+  expect(cut(mark, 412, 800)).toEqual([]);
+  const older = { ...mark, endMs: 800, endMode: undefined };
+  const row = { id: 'source', callouts: JSON.stringify([older]) };
+  const copied = readCalloutData(copyCallouts(row, () => 'copy'));
+  expect(copied[0]).toMatchObject({
+    id: 'copy',
+    endMs: 412,
+    endMode: 'automatic',
+    follow: { endMs: 800 },
+  });
+  expect(readCalloutData(row.callouts)[0]).toEqual(older);
+  const lost = { ...mark, endMs: 800, follow: makeFollowTrack(meta, [[80, 0.3, 0.4, 0, false]]) };
+  expect(cut(lost, 0, 500)[0]).toMatchObject({ startMs: 100, endMs: 500 });
+  expect(cut(lost, 500, 800)).toEqual([]);
+  // An untraceable custom end (older rows) survives a cut inside its lost tail.
+  const manual = { ...mark, endMs: 730, endMode: undefined };
+  expect(calloutReviewEnd(manual)).toBe(730);
+  expect(cut(manual, 500, 800)[0]).toMatchObject({
+    startMs: 500,
+    endMs: 730,
+    endMode: 'manual',
+    follow: { endMs: 800 },
+  });
 });
 
 it('rejects malformed native results and corrupted saved tracks', () => {

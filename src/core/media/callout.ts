@@ -1,4 +1,9 @@
-import { sliceFollowTrack, validFollowTrack, type FollowTrack } from './callout-follow';
+import {
+  followLockEndMs,
+  sliceFollowTrack,
+  validFollowTrack,
+  type FollowTrack,
+} from './callout-follow';
 
 /** Picture coordinates are fractions of the composed canvas. Times use the owning clip's
  * source clock so trimming, reordering and speed changes carry its overlays with the picture. */
@@ -19,6 +24,29 @@ export type CalloutData = {
 };
 export type Callout = CalloutData & { clipId: string };
 export const DEFAULT_CALLOUT_TEXT = 'Look here';
+
+/** A legacy follow with a separately customized end keeps that end until explicitly retimed. */
+export function hasAutomaticFollowEnd(c: CalloutData) {
+  return (
+    !!c.follow &&
+    (c.endMode === 'automatic' || (c.endMode === undefined && c.endMs === c.follow.endMs))
+  );
+}
+
+export function calloutReviewEnd(c: CalloutData) {
+  return c.follow && hasAutomaticFollowEnd(c) ? Math.max(c.endMs, c.follow.endMs) : c.endMs;
+}
+
+/** Materialize the detected end on an explicit edit or copy. Read and replay use the original
+ * row for comparisons. Legacy all-lost marks need a positive window to remain repairable. */
+export function withDetectedFollowEnd<T extends CalloutData>(c: T): T {
+  if (!c.follow || !hasAutomaticFollowEnd(c)) return c;
+  // An older row can extend beyond its saved scan. Keep that repair range until reanalysis.
+  if (c.endMs > c.follow.endMs) return c;
+  const horizon = calloutReviewEnd(c);
+  const lockEnd = followLockEndMs(c.follow, c.startMs, horizon);
+  return { ...c, endMode: 'automatic', endMs: lockEnd > c.startMs ? lockEnd : horizon };
+}
 
 const unit = (v: unknown) => typeof v === 'number' && v >= 0 && v <= 1;
 export function validCallout(value: unknown): value is CalloutData {
@@ -87,13 +115,28 @@ export function copyCallouts(
   const lineage = calloutLineage(row);
   const copies = readCalloutData(row.callouts).flatMap((c) => {
     if (!matchesCalloutSource(c, lineage)) return [];
+    const automatic = hasAutomaticFollowEnd(c);
+    const horizon = calloutReviewEnd(c);
     const startMs = Math.max(c.startMs, window?.startMs ?? c.startMs);
-    const endMs = Math.min(c.endMs, window?.endMs ?? c.endMs);
+    const endMs = Math.min(horizon, window?.endMs ?? horizon);
     if (endMs <= startMs) return [];
+    // Beyond the mark's automatic end, a split must not create a second review-only callout.
+    // An entirely lost legacy mark belongs to the half containing its original in-point.
+    if (
+      window &&
+      automatic &&
+      c.follow &&
+      startMs > c.startMs &&
+      startMs >= followLockEndMs(c.follow, c.startMs, horizon)
+    )
+      return [];
     const copy = { ...c, id: makeId?.() ?? c.id, startMs, endMs };
-    if (copy.follow && window) copy.follow = sliceFollowTrack(copy.follow, startMs, endMs);
+    if (copy.follow && window) {
+      copy.follow = sliceFollowTrack(copy.follow, window.startMs, window.endMs);
+      copy.endMode = automatic ? 'automatic' : 'manual';
+    }
     if (destinationLineage !== undefined) copy.sourceLineage = destinationLineage;
-    return [copy];
+    return [withDetectedFollowEnd(copy)];
   });
   return copies.length ? JSON.stringify(copies) : null;
 }

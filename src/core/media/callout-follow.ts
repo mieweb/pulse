@@ -84,6 +84,24 @@ export function followSamples(f: FollowTrack): readonly FollowSample[] {
   return samples;
 }
 
+/** Exclusive end of the last locked picture in [startMs, endMs), on the source PTS clock.
+ * A held picture can begin before the in-point. No lock in this window yields startMs. */
+export function followLockEndMs(follow: FollowTrack, startMs: number, endMs: number): number {
+  const start = Math.max(startMs, follow.startMs);
+  const end = Math.min(endMs, follow.endMs);
+  if (end <= start) return startMs;
+  const samples = followSamples(follow);
+  let lossMs = end;
+  for (let i = samples.length - 1; i >= 0; i--) {
+    const [ms, , , , locked] = samples[i];
+    if (ms >= end) continue;
+    if (locked) return lossMs;
+    if (ms <= start) break;
+    lossMs = ms;
+  }
+  return startMs;
+}
+
 export function validFollowTrack(value: unknown): value is FollowTrack {
   if (!value || typeof value !== 'object') return false;
   const f = value as FollowTrack;

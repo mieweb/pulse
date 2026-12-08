@@ -820,13 +820,14 @@ On an iPhone 17 Pro simulator the picker supported the default and XXL text size
 ### Follow target
 
 Choose **+ → Add spotlight** and tap a detail in the paused picture, or use **Aim with buttons**
-and the lower checkmark. One selection starts following from that frame through the end of the
-beat. For a static callout that's already on the picture, **Follow target** uses its mark
+and the lower checkmark. Pulse follows from that frame and looks for the target through the
+end of the beat. For a static callout that's already on the picture, **Follow target** uses its mark
 directly. A manually chosen end time is kept. Placement and analysis both offer Cancel.
 The selected spotlight displays the current frame’s confidence. **Review loss** seeks to
 the next flagged interval, even when the spotlight is hidden. A temporary loss holds the mark
-in place until the target returns. If it never returns during the spotlight, the mark disappears
-at the first lost frame. **Retarget** picks a new reference. **Stop follow** converts the
-retained position into a static callout when that point is inside the picture.
+in place until the target returns. If the target is still missing at the end of the beat, the automatic spotlight and
+its timeline bar end at the first frame of that final loss. **Retarget** picks a new reference,
+including after the detected end. **Stop follow** converts the retained position into a static
+callout when that point is inside the picture.
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
 checks are recorded in [Follow target verification](testing/spotlights.md).

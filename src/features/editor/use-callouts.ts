@@ -1,12 +1,20 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { makeFollowTrack, sliceFollowTrack, type FollowTrack } from '@/core/media/callout-follow';
+import {
+  followLockEndMs,
+  makeFollowTrack,
+  sliceFollowTrack,
+  type FollowTrack,
+} from '@/core/media/callout-follow';
 import { calloutSourcePoint } from '@/core/media/callout-point';
 import {
   calloutsFromSegment,
   calloutLineage,
+  calloutReviewEnd,
+  hasAutomaticFollowEnd,
   matchesCalloutSource,
+  withDetectedFollowEnd,
   type Callout,
   type CalloutData,
   type CalloutRow,
@@ -109,7 +117,15 @@ async function trackPoint(
     },
     signal,
   );
-  return { ...arrow, frameMs: arrow.frameMs ?? anchor.frameMs, follow };
+  const lockEnd = followLockEndMs(follow, startMs, endMs);
+  if (lockEnd <= startMs)
+    throw new Error('Couldn’t acquire this target. Choose a more distinctive point.');
+  return {
+    ...arrow,
+    endMs: arrow.endMode === 'automatic' ? lockEnd : endMs,
+    frameMs: arrow.frameMs ?? anchor.frameMs,
+    follow,
+  };
 }
 
 export function useCallouts(draftId: string, rows: readonly Segment[], ready: boolean) {
@@ -413,17 +429,32 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       const frameMs = before.frameMs ?? 1000 / (await loadFrameRate(where.clip.uri));
       const anchor = calloutSourceWindow(where, frameMs);
       if (!anchor) throw new Error('Choose a frame inside the callout.');
-      const arrow = { ...before, endMs: useBeatEnd ? anchor.endMs : before.endMs };
+      const arrow: Callout = {
+        ...before,
+        endMode: useBeatEnd ? 'automatic' : 'manual',
+        endMs: useBeatEnd ? anchor.endMs : before.endMs,
+      };
       return trackPoint(arrow, anchor, canvasAspect, signal);
     });
   }
 
-  /** Retarget keeps the authored interval, including any saved manual extension. */
+  /** Retarget can regain a target after its old detected end. Keep a deliberate manual end. */
   function follow(id: string, anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
     const before = sourceCallout(id, anchor.clip);
     if (!before) return false;
     return startTracking(before, (signal) =>
-      trackPoint({ ...before, x, y }, anchor, canvasAspect, signal),
+      trackPoint(
+        {
+          ...before,
+          x,
+          y,
+          endMs: calloutReviewEnd(before),
+          endMode: hasAutomaticFollowEnd(before) ? 'automatic' : 'manual',
+        },
+        anchor,
+        canvasAspect,
+        signal,
+      ),
     );
   }
   function freeze(id: string, x: number, y: number) {
@@ -431,13 +462,25 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     if (!before?.follow) return;
     stop(id);
     const after = { ...before, x, y };
+    if (hasAutomaticFollowEnd(before)) {
+      const horizon = calloutReviewEnd(before);
+      const end = followLockEndMs(before.follow, before.startMs, horizon);
+      after.endMs = end > before.startMs ? end : horizon;
+      after.endMode = 'automatic';
+    }
     delete after.follow;
     commit(before, after, 'edit');
   }
 
   function trim(id: string, side: 'startMs' | 'endMs', ms: number) {
     const arrow = currentValue(id);
-    if (!arrow || (side === 'startMs' ? ms >= arrow.endMs : ms <= arrow.startMs)) {
+    const automatic = arrow && hasAutomaticFollowEnd(arrow);
+    const horizon = arrow ? calloutReviewEnd(arrow) : 0;
+    const priorEnd =
+      arrow?.follow && automatic
+        ? followLockEndMs(arrow.follow, arrow.startMs, horizon)
+        : (arrow?.endMs ?? 0);
+    if (!arrow || (side === 'startMs' ? ms >= priorEnd : ms <= arrow.startMs)) {
       showToast({
         kind: 'info',
         title: side === 'startMs' ? 'Move before the callout end' : 'Move after the callout start',
@@ -445,8 +488,12 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       return;
     }
     const after = { ...arrow, [side]: ms };
-    if (side === 'endMs') after.endMode = 'manual';
     const saved = arrow.follow;
+    if (side === 'endMs') after.endMode = 'manual';
+    else if (saved) {
+      after.endMode = automatic ? 'automatic' : 'manual';
+      if (automatic) after.endMs = horizon;
+    }
     if (saved && (after.startMs < saved.startMs || after.endMs > saved.endMs)) {
       const row = rows.find((s) => s.id === arrow.clipId);
       if (!row || !matchesCalloutSource(arrow, calloutLineage(row))) {
@@ -463,18 +510,18 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
           },
           signal,
         );
-        return { ...after, follow };
+        return withDetectedFollowEnd({ ...after, follow });
       });
       return;
     }
     stop(id);
-    commit(arrow, after, 'edit');
+    commit(arrow, withDetectedFollowEnd(after), 'edit');
   }
   function update(id: string, patch: Partial<Pick<Callout, 'type' | 'text' | 'x' | 'y'>>) {
     const arrow = currentValue(id);
     if (!arrow) return false;
     stop(id);
-    return !!commit(arrow, { ...arrow, ...patch }, 'edit');
+    return !!commit(arrow, withDetectedFollowEnd({ ...arrow, ...patch }), 'edit');
   }
   function remove(id: string) {
     const arrow = currentValue(id);

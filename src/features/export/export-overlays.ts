@@ -76,7 +76,7 @@ export function makeExportOverlays(
         })),
         readPictureLayout(clips, savedLayout) ?? timelineLayout(clips.map(effMs), null),
         frames,
-      )
+      ).filter((callout) => callout.endMs > callout.startMs) // Review-only markers paint no frames.
     : [];
   // v2 re-encodes saved overlay movies with corrected alpha and frame boundaries.
   const key =

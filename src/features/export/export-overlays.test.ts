@@ -46,19 +46,45 @@ it('invalidates saved movies for changed motion while confidence alone leaves th
   ]);
   const longKey = movie(0.3, 0.1, moving).key;
   expect(longKey).not.toBe(original.key);
-  expect(longKey.length).toBe(original.key.length);
   expect(movie(0.3, 0.2).key).toBe(original.key);
-  expect(overlayBoundaries(original.callouts, original.lines)).toEqual([
-    0, 150, 200, 600, 900, 1000,
-  ]);
+  expect(original.callouts[0].endMs).toBe(600);
+  expect(overlayBoundaries(original.callouts, original.lines)).toEqual([0, 150, 200, 600, 900]);
   expect(original.callouts[0].review).toEqual([{ startMs: 600, endMs: 1000 }]);
   // Former exports of this row painted through the end exactly like a continuously locked mark.
   const previousPaint = movie(0.3, 0.1, [], true);
   expect(original.key).not.toBe(previousPaint.key);
+  expect(longKey.length).toBe(previousPaint.key.length);
   const reacquired = movie(0.3, 0.1, [[950, 0.3, 0.8, 1, true]]);
   expect(reacquired.key).toBe(previousPaint.key);
+  expect(reacquired.callouts[0].endMs).toBe(1000);
   expect(reacquired.callouts[0].review).toEqual([{ startMs: 600, endMs: 950 }]);
   expect(reacquired.callouts[0].terminalLossMs).toBeUndefined();
+});
+
+it('excludes a saved spotlight with no locked frames from the movie while leaving captions intact', () => {
+  const mark = { id: 'lost', type: 'arrow', x: 0.3, y: 0.4, startMs: 0, endMs: 900 } as const;
+  const follow = makeFollowTrack(
+    {
+      startMs: 0,
+      endMs: 900,
+      referenceMs: 0,
+      referenceX: mark.x,
+      referenceY: mark.y,
+      video: { width: 320, height: 240, rotation: 0 },
+    },
+    [[0, mark.x, mark.y, 0, false]],
+  );
+  const clip = {
+    id: 'clip',
+    durationMs: 1000,
+    originalFilename: 'one.mp4',
+    callouts: JSON.stringify([{ ...mark, follow }]),
+  } as Segment;
+  const captions = [{ text: 'Still here', t0: 5, t1: 100 }];
+  const movie = makeExportOverlays([clip], null, captions);
+  expect(movie.callouts).toEqual([]);
+  expect(movie.key).toBe(makeExportOverlays([{ ...clip, callouts: null }], null, captions).key);
+  expect(overlayBoundaries(movie.callouts, movie.lines)).toEqual([0, 50, 1000]);
 });
 
 it('reuses the decoded row between cold frame-clock lookup and export and observes replacements', () => {

@@ -274,18 +274,23 @@ holds until the next source presentation timestamp. A lost sample retains the la
 position and records its confidence. Identical consecutive states share a record. Split
 clips keep the state on screen at the cut, including a frame held across it. Preview and
 export project these coordinates through the current crop, rotation, mirror, trim and speed.
-Both use the lock states in the visible callout interval to decide when to draw. During a
-temporary loss, the mark stays at its last reliable position. When no later frame in the
-interval regains lock, the mark disappears from the first lost frame. The authored end,
-confidence and review interval remain available when reopening a saved project.
+An automatic spotlight has two end times. The track records how far Pulse looked for the
+target. The callout ends at the first lost source timestamp if no later frame regains lock.
+If the target returns, the callout holds its last reliable position across the gap and
+continues. The timeline bar and export use the callout end. The longer analyzed window
+keeps confidence, **Review loss** and **Retarget** available after that end. Reopening an
+older spotlight computes its automatic end from the saved track without running the
+detector again. **End here** keeps a manually chosen boundary.
 
 **Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
 preview enters the document with the completed path as one undoable placement.
 A static callout records whether its end came from placement or departure detection
 (`endMode: automatic`) or from **End here** (`manual`). **Follow target** uses the existing
-mark on its first visible frame and extends an automatic end to the current beat end.
+mark on its first visible frame. For an automatic callout, it scans to the current beat end
+and saves the end it detects.
 For older records, retained placement history can confirm an automatic end. A manually
-edited or untraceable end keeps its stored time. **Retarget** preserves the saved timing.
+edited or untraceable static end keeps its stored time. **Retarget** can change the detected
+end of an automatic spotlight and preserves an explicit manual end.
 
 A manual **Start here** or **End here** edit within the analyzed window reuses the saved path.
 Extending beyond it tracks the requested source interval using the original reference picture

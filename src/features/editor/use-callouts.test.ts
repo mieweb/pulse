@@ -243,7 +243,7 @@ function trimmedBeat(): CalloutAnchor {
   };
 }
 
-it('creates a direct Spotlight once, spanning the tap to the beat end with its path', async () => {
+it('places a Spotlight through its first terminal lost PTS and retains analysis through the beat', async () => {
   const editor = mount(staticMark);
   const { clip } = trimmedBeat();
   const window = { clip, startMs: 5800, endMs: 9000, frameMs: 40 };
@@ -261,7 +261,7 @@ it('creates a direct Spotlight once, spanning the tap to the beat end with its p
   gate.resolve([
     [5800, 0.24, 0.36, 1, true],
     [6000, 0.3, 0.4, 1, true],
-    [8000, 0.3, 0.4, 0, false],
+    [8000.375, 0.3, 0.4, 0, false],
   ]);
   await editor.waitForDetection();
   expect(mockEdit).toHaveBeenCalledTimes(1);
@@ -276,11 +276,29 @@ it('creates a direct Spotlight once, spanning the tap to the beat end with its p
     x: 0.24,
     y: 0.36,
     startMs: 5800,
-    endMs: 9000,
+    endMs: 8000.375,
     endMode: 'automatic',
     follow: { startMs: 5800, endMs: 9000, referenceMs: 5800 },
   });
   expect(followSamples(after!.follow!).map((f) => f[4])).toEqual([true, true, false]);
+});
+
+it('never commits a new placement or replaces a saved follow if the target is never acquired', async () => {
+  const editor = mount(original);
+  const { clip } = trimmedBeat();
+  const window = { clip, startMs, endMs: 9000, frameMs: 40 };
+  mockTrack.mockResolvedValue([[5700, 0.24, 0.36, 0.15, false]]);
+  editor.placeSpotlight(window, 0.24, 0.36, canvasAspect);
+  await editor.waitForDetection();
+  editor.follow(original.id, window, 0.24, 0.36, canvasAspect);
+  await editor.waitForDetection();
+  expect(mockToast).toHaveBeenCalledTimes(2);
+  expect(mockToast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      message: expect.stringContaining('Couldn’t acquire this target'),
+    }),
+  );
+  expect(mockEdit).not.toHaveBeenCalled();
 });
 
 it('cancels an uncommitted direct Spotlight without leaving a static placement', async () => {
@@ -325,7 +343,10 @@ it.each([
         before: { ...mark, endMs: 5900 },
         after: mark,
       });
-    mockTrack.mockResolvedValue([[5800, mark.x, mark.y, 1, true]]);
+    mockTrack.mockResolvedValue([
+      [5800, mark.x, mark.y, 1, true],
+      [5840, mark.x, mark.y, 0, false],
+    ]);
     expect(editor.followMarked(mark.id, where, canvasAspect)).toBe(true);
     await editor.waitForDetection();
     expect(mockLoadRate).toHaveBeenCalledTimes(1);
@@ -343,7 +364,8 @@ it.each([
       x: mark.x,
       y: mark.y,
       frameMs: 40,
-      endMs: end,
+      endMs: end === 9000 ? 5840 : end,
+      endMode: end === 9000 ? 'automatic' : 'manual',
       follow: { endMs: end },
     });
   },
@@ -374,4 +396,48 @@ it('retargets within the entire saved interval even if its old path ended early'
     x: 0.45,
     y: 0.56,
   });
+});
+
+it('retargets beyond the saved detected end, keeping a new reacquisition and dropping the later tail', async () => {
+  const full = makeFollowTrack({ ...ref, startMs, endMs: 9000 }, [held, next, lost]);
+  const placed = { ...original, endMs: lost[0], endMode: 'automatic' as const, follow: full };
+  const editor = mount(placed);
+  const { clip } = trimmedBeat();
+  mockTrack.mockResolvedValue([
+    held,
+    next,
+    lost,
+    [7840, 0.45, 0.56, 1, true],
+    [8077.5, 0.45, 0.56, 0.1, false],
+  ]);
+  editor.follow(
+    placed.id,
+    { clip, startMs: 7840, endMs: 9000, frameMs: 40 },
+    0.45,
+    0.56,
+    canvasAspect,
+  );
+  await editor.waitForDetection();
+  expect(mockTrack.mock.calls[0][1]).toMatchObject({ referenceMs: 7840, endMs: 9000 });
+  expect(mockEdit.mock.calls[0][2]).toEqual(placed);
+  expect(mockEdit.mock.calls[0][3]).toMatchObject({ endMs: 8077.5, follow: { endMs: 9000 } });
+});
+
+it('keeps the detected end when stopping follow and preserves explicit End here within saved analysis', () => {
+  const full = makeFollowTrack({ ...ref, startMs, endMs: 9000 }, [held, next, lost]);
+  const legacy = { ...original, endMs: 9000, follow: full };
+  const editor = mount(legacy);
+  editor.freeze(legacy.id, 0.31, 0.55);
+  expect(mockEdit.mock.calls[0][3]).toEqual({
+    ...legacy,
+    x: 0.31,
+    y: 0.55,
+    endMs: 6180,
+    endMode: 'automatic',
+    follow: undefined,
+  });
+  const placed = { ...legacy, endMs: 6180, endMode: 'automatic' as const };
+  mount(placed).trim(placed.id, 'endMs', 8900);
+  expect(mockTrack).not.toHaveBeenCalled();
+  expect(mockEdit.mock.calls[1][3]).toEqual({ ...placed, endMode: 'manual', endMs: 8900 });
 });

@@ -3,6 +3,8 @@ import { makeFollowTrack } from '@/core/media/callout-follow';
 import type { Callout } from '@/db/callouts';
 import {
   calloutAnchor,
+  calloutLaneTime,
+  inCalloutReviewRange,
   calloutSourceWindow,
   layoutCallouts,
   timelineFollowSample,
@@ -42,6 +44,59 @@ it('captures the source frame and beat end under the playhead of a trimmed, sped
   });
   expect(calloutAnchor(3000, clipOrder, layout)?.clip.id).toBe(trimmed.id);
   expect(calloutAnchor(5000, clipOrder, layout)).toBeNull();
+});
+
+it('ends automatic spotlight bars at terminal loss while retaining their review and retarget frames', () => {
+  const follow = makeFollowTrack(
+    {
+      startMs: 0,
+      endMs: 3000,
+      referenceMs: 0,
+      referenceX: 0.3,
+      referenceY: 0.4,
+      video: { width: 1080, height: 1920, rotation: 0 },
+    },
+    [
+      [0, 0.3, 0.4, 1, true],
+      [500, 0.3, 0.4, 0.1, false],
+      [900, 0.5, 0.6, 1, true],
+      [2160, 0.5, 0.6, 0, false],
+    ],
+  );
+  const legacy = { ...arrow, clipId: other.id, startMs: 0, endMs: 3000, frameMs: 40, follow };
+  const current = { ...legacy, endMode: 'automatic' as const, endMs: 2160 };
+  const layout = { starts: [0], totalMs: 3000 };
+  for (const c of [legacy, current]) {
+    const [item] = layoutCallouts([c], [other], layout);
+    expect(item).toMatchObject({
+      startMs: 0,
+      endMs: 2160,
+      reviewEndMs: 3000,
+      terminalLossMs: 2160,
+      review: [
+        { startMs: 500, endMs: 900 },
+        { startMs: 2160, endMs: 3000 },
+      ],
+    });
+    expect(calloutLaneTime(item, 2159, 0.1)).toBe(2159);
+    expect(calloutLaneTime(item, 2160, 0.1)).toBeUndefined();
+    expect(timelineFollowSample(item, 2600)).toMatchObject({ locked: false, confidence: 0 });
+    expect(inCalloutReviewRange(item, 2600)).toBe(true);
+    expect(inCalloutReviewRange(item, 3000)).toBe(false);
+  }
+  // End here is an authored override.
+  const [manual] = layoutCallouts([{ ...legacy, endMode: 'manual' }], [other], layout);
+  expect(manual).toMatchObject({ endMs: 3000, terminalLossMs: 2160 });
+  expect(calloutLaneTime(manual, 2600, 0.1)).toBe(2600);
+
+  // A trimmed copy can contain only samples from the old review tail. It has a
+  // single selectable marker and retains review, even though no picture is painted.
+  const tailClip = { ...other, edit: { ...other.edit, startMs: 2400 } };
+  const [tail] = layoutCallouts([current], [tailClip], { starts: [0], totalMs: 600 });
+  expect(tail).toMatchObject({ startMs: 0, endMs: 0, reviewEndMs: 600, terminalLossMs: 0 });
+  expect(calloutLaneTime(tail, 100, 0.1)).toBe(0);
+  expect(calloutLaneTime(tail, 500, 0.1)).toBeUndefined();
+  expect(timelineFollowSample(tail, 500)?.locked).toBe(false);
 });
 
 it('maps a detected source end back to timeline time, including after a reorder and trim', () => {

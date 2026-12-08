@@ -53,7 +53,7 @@ import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 import { voiceoverTakeName } from './voiceover-take-name';
-import type { TimelineCallout } from './callout-timing';
+import { calloutLaneTime, REVIEW_MARKER_WIDTH, type TimelineCallout } from './callout-timing';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
@@ -297,12 +297,16 @@ export function TimelineStrip(props: Props) {
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
     tap: (ms: number) => latest.current.onTap(ms),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
-    calloutTap: (ms: number) => {
+    calloutTap: (ms: number, zoom: number) => {
       const props = latest.current;
-      const hits = props.callouts.filter((a) => a.startMs <= ms && ms < a.endMs);
+      const hits = props.callouts.flatMap((a) => {
+        const at = calloutLaneTime(a, ms, zoom);
+        return at === undefined ? [] : [{ id: a.id, at }];
+      });
       if (hits.length) {
         const i = hits.findIndex((a) => a.id === props.selectedCalloutId);
-        props.onCalloutTap(hits[(i + 1) % hits.length].id, ms);
+        const hit = hits[(i + 1) % hits.length];
+        props.onCalloutTap(hit.id, hit.at);
       }
     },
     voiceoverTap: (ms: number, z: number) => {
@@ -532,7 +536,7 @@ export function TimelineStrip(props: Props) {
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
         const y = e.y - RULER_HEIGHT - calloutLane.get();
         if (y < 0 && y >= -calloutLane.get()) {
-          scheduleOnRN(calloutTap, ms);
+          scheduleOnRN(calloutTap, ms, zoomNow.get());
           return;
         }
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
@@ -979,9 +983,10 @@ function CalloutBlock({
   onSelect: (id: string, ms: number) => void;
 }) {
   const { startMs, endMs } = arrow;
+  const reviewOnly = startMs === endMs && arrow.terminalLossMs !== undefined;
   const position = useAnimatedStyle(() => ({
     left: startMs * zoom.get(),
-    width: Math.max(2, (endMs - startMs) * zoom.get()),
+    width: reviewOnly ? REVIEW_MARKER_WIDTH : Math.max(2, (endMs - startMs) * zoom.get()),
   }));
   const select = () => onSelect(arrow.id, startMs);
   return (
@@ -990,9 +995,11 @@ function CalloutBlock({
       accessible
       accessibilityRole="button"
       accessibilityLabel={
-        arrow.samples
-          ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
-          : 'Edit callout'
+        reviewOnly
+          ? 'Review spotlight with no locked frames'
+          : arrow.samples
+            ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
+            : 'Edit callout'
       }
       accessibilityState={{ selected }}
       onAccessibilityTap={select}
@@ -1000,22 +1007,36 @@ function CalloutBlock({
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'activate') select();
       }}
-      style={[styles.callout, selected && styles.selectedVoiceover, position]}>
+      style={[
+        styles.callout,
+        reviewOnly && styles.reviewMarker,
+        selected && styles.selectedVoiceover,
+        position,
+      ]}>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
-        {arrow.samples ? (arrow.review?.length ? '⚠ Spotlight' : '◎ Spotlight') : '↗ Callout'}
+        {reviewOnly
+          ? '!'
+          : arrow.samples
+            ? arrow.review?.length
+              ? '⚠ Spotlight'
+              : '◎ Spotlight'
+            : '↗ Callout'}
       </Text>
-      {arrow.review?.map((r) => (
-        <View
-          key={r.startMs}
-          style={[
-            styles.calloutReview,
-            {
-              left: `${(100 * (r.startMs - startMs)) / (endMs - startMs)}%`,
-              width: `${(100 * (r.endMs - r.startMs)) / (endMs - startMs)}%`,
-            },
-          ]}
-        />
-      ))}
+      {arrow.review
+        ?.filter((r) => r.startMs < endMs)
+        .map((r) => (
+          <View
+            key={r.startMs}
+            style={[
+              styles.calloutReview,
+              {
+                left: `${(100 * (r.startMs - startMs)) / (endMs - startMs)}%`,
+                width: `${(100 * (Math.min(r.endMs, endMs) - r.startMs)) / (endMs - startMs)}%`,
+              },
+            ]}
+          />
+        ))}
+      {!reviewOnly && arrow.terminalLossMs === endMs && <View style={styles.calloutEndReview} />}
     </Animated.View>
   );
 }
@@ -1080,6 +1101,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   calloutReview: { position: 'absolute', bottom: 0, height: 4, backgroundColor: '#932d12' },
+  calloutEndReview: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    backgroundColor: '#932d12',
+  },
+  reviewMarker: {
+    alignItems: 'center',
+    backgroundColor: '#ffd440',
+    borderWidth: 2,
+    borderColor: '#932d12',
+  },
   calloutLabel: { fontSize: 12, fontWeight: '600', color: '#28200e', paddingHorizontal: 4 },
   voiceover: {
     position: 'absolute',

@@ -1,4 +1,4 @@
-import type { Callout } from '@/core/media/callout';
+import { calloutReviewEnd, hasAutomaticFollowEnd, type Callout } from '@/core/media/callout';
 import { followSamples, type FollowSample, type FollowTrack } from '@/core/media/callout-follow';
 import { calloutCanvasProjection } from '@/core/media/callout-point';
 import { REELS_TARGET } from '@/core/media/merge-signature';
@@ -16,6 +16,8 @@ export type TimelineCallout = Pick<
   motion?: readonly OverlayPosition[];
   review?: { startMs: number; endMs: number }[];
   terminalLossMs?: number;
+  /** Confidence and retargeting remain available through the analyzed tail. */
+  reviewEndMs?: number;
 };
 // Sample visibility describes the point's crop for editing. Motion describes what is painted.
 type TimelineSample = OverlayPosition & { confidence: number; locked: boolean };
@@ -23,8 +25,25 @@ type LayoutEdit = Pick<ParsedEdit, 'startMs' | 'speed'> &
   Partial<Pick<ParsedEdit, 'rotation' | 'flipped' | 'crop'>>;
 
 export function timelineFollowSample(arrow: TimelineCallout, ms: number) {
-  if (!arrow.samples || ms < arrow.startMs || ms >= arrow.endMs) return undefined;
+  if (!arrow.samples || !inCalloutReviewRange(arrow, ms)) return undefined;
   return sampleAt(arrow.samples, ms);
+}
+
+/** A selection made at Review loss is a valid reference for another tracking pass. */
+export function inCalloutReviewRange(arrow: TimelineCallout, ms: number) {
+  return ms >= arrow.startMs && ms < (arrow.reviewEndMs ?? arrow.endMs);
+}
+
+export const REVIEW_MARKER_WIDTH = 16;
+
+/** A fully lost copy has a review marker at its start instead of a duration bar. */
+export function calloutLaneTime(arrow: TimelineCallout, ms: number, zoom: number) {
+  if (arrow.startMs === arrow.endMs && arrow.terminalLossMs !== undefined) {
+    const offset = (ms - arrow.startMs) * zoom;
+    const hitSlop = (44 - REVIEW_MARKER_WIDTH) / 2;
+    return offset >= -hitSlop && offset < REVIEW_MARKER_WIDTH + hitSlop ? arrow.startMs : undefined;
+  }
+  return ms >= arrow.startMs && ms < arrow.endMs ? ms : undefined;
 }
 
 /** Project the source PTS onto this copy's visible trim. Preserve which picture was already
@@ -113,11 +132,30 @@ export function layoutCallouts(
     if (clips[i].edit.startMs > 0 && !(frame > 0)) return [];
     const time = (ms: number) => timeAtSource(clips[i].edit, origin, ms, frame);
     const startMs = Math.max(origin, time(callout.startMs));
-    const endMs = Math.min(end, time(callout.endMs));
-    if (endMs <= startMs) return [];
+    const authoredEnd = Math.min(end, time(callout.endMs));
+    const reviewEndMs = Math.min(end, time(calloutReviewEnd(callout)));
+    if (reviewEndMs <= startMs) return [];
     const { id, x, y, type, text, follow } = callout;
-    const tracking = follow ? layoutFollow(follow, clips[i].edit, startMs, endMs, time) : undefined;
-    return [{ id, type, text, x, y, startMs, endMs, ...tracking }];
+    const tracking = follow
+      ? layoutFollow(follow, clips[i].edit, startMs, reviewEndMs, time)
+      : undefined;
+    const endMs =
+      hasAutomaticFollowEnd(callout) && tracking?.terminalLossMs !== undefined
+        ? tracking.terminalLossMs
+        : authoredEnd;
+    return [
+      {
+        id,
+        type,
+        text,
+        x,
+        y,
+        startMs,
+        endMs: Math.max(startMs, endMs),
+        ...tracking,
+        ...(tracking && { reviewEndMs }),
+      },
+    ];
   });
 }
 

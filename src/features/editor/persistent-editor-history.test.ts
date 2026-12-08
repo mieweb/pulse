@@ -240,7 +240,7 @@ describe('persistent editor Undo on a migrated library', () => {
       y: 0.3,
       endMode: 'automatic' as const,
       startMs: 20,
-      endMs: 1000,
+      endMs: 400,
       follow,
     };
     const place = () =>
@@ -519,6 +519,7 @@ describe('persistent editor Undo on a migrated library', () => {
           follow: sliceFollowTrack(follow, 100, 500),
           clipId: clip.id,
           endMs: 500,
+          endMode: 'automatic',
         },
         {
           ...arrow,
@@ -526,6 +527,8 @@ describe('persistent editor Undo on a migrated library', () => {
           id: expect.any(String),
           clipId: 'split-screen',
           startMs: 500,
+          endMs: 700,
+          endMode: 'automatic',
         },
       ]),
     );

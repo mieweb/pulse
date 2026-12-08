@@ -40,6 +40,7 @@ import {
 import { CalloutPlacement } from './callout-placement';
 import {
   calloutAnchor,
+  inCalloutReviewRange,
   layoutCallouts,
   timelineFollowSample,
   type CalloutAnchor,
@@ -1489,7 +1490,7 @@ export function EditorScreen({
         showToast({ kind: 'info', title: 'Choose a frame inside this beat' });
         return;
       }
-      if (selectedArrow && (!selected || now < selected.startMs || now >= selected.endMs)) {
+      if (selectedArrow && (!selected || !inCalloutReviewRange(selected, now))) {
         showToast({ kind: 'info', title: 'Choose a frame inside the callout' });
         return;
       }
@@ -1994,7 +1995,7 @@ export function EditorScreen({
                   return;
                 }
                 const now = ctl.getPlayheadMs();
-                const at = now >= arrow.startMs && now < arrow.endMs ? now : arrow.startMs;
+                const at = inCalloutReviewRange(arrow, now) ? now : arrow.startMs;
                 const where = calloutAnchor(at, clips, layout);
                 if (!where) return;
                 if (at !== now || playing) ctl.seekTo(at);
@@ -2005,7 +2006,7 @@ export function EditorScreen({
               onFreeze={() => {
                 ctl.pause();
                 const now = ctl.getPlayheadMs();
-                const at = now >= arrow.startMs && now < arrow.endMs ? now : arrow.startMs;
+                const at = inCalloutReviewRange(arrow, now) ? now : arrow.startMs;
                 const point = timelineFollowSample(arrow, at);
                 if (point?.visible) callouts.freeze(arrow.id, point.x, point.y);
                 else
