@@ -76,7 +76,7 @@ it('lists the actual steps nearest first and seeks a caption change in the curre
   b.editState = JSON.stringify({ ...segmentDefaults(b), startMs: 300, speed: 2 });
   const before = context([a, b]);
   const split = splitSegmentAt(a, 2000, 'right');
-  const edited = { ...b, captionEdit: editedWords };
+  const edited = { ...b, title: 'Windy summit', captionEdit: editedWords };
   const current = context([split.left, split.right, edited]);
   current.layout = { starts: [0, 2010, 2990], totalMs: 7840 };
   current.clipWords = new Map([['b', { segmentId: 'b', file: 'b', failed: false, words }]]);
@@ -94,7 +94,7 @@ it('lists the actual steps nearest first and seeks a caption change in the curre
     ['Split beat', 2010],
     ['Edit captions', 5990],
   ]);
-  expect(result[1].location).toBe('Beat 7 · 0:05.9');
+  expect(result[1].location).toBe('Windy summit · 0:05.9');
   expect(JSON.stringify(history)).toBe(initial);
   expect(current.captions.get('b')).toBe(editedWords);
 
@@ -119,7 +119,7 @@ it('lists the actual steps nearest first and seeks a caption change in the curre
 });
 
 it('keeps the draft-wide step and absent grouped addition as separate entries without a jump', () => {
-  const a = beat('a', '3');
+  const a = { ...beat('a', '3'), title: 'On the trail' };
   const b = beat('b', '4');
   const current = context([]);
   const history = {
@@ -134,7 +134,7 @@ it('keeps the draft-wide step and absent grouped addition as separate entries wi
     {
       key: 'redo-0',
       title: 'Add 2 beats',
-      location: 'Beats 3, 4 absent from this timeline',
+      location: 'On the trail, Beat 4 absent from this timeline',
       atMs: null,
     },
   ]);

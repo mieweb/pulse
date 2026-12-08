@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
+import { beatDisplayName } from '@/utils/beat-name';
 import { END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
@@ -256,7 +257,7 @@ export function EditorScreen({
   const { clips, covers, options } = draft;
   // Titles are editor metadata. A rename must not replace the clips driving native playback.
   const beatTitles = useMemo(
-    () => new Map(draft.segments.map((segment) => [segment.id, segment.title ?? null])),
+    () => new Map(draft.segments.map((segment) => [segment.id, segment.title?.trim() || null])),
     [draft.segments],
   );
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
@@ -515,8 +516,9 @@ export function EditorScreen({
   const showBeatOverlay = view === 'timeline' && !placing && !choosingShape && !cropping;
   const tracked = usePlayheadClip(layout.starts, values.timeMs, mode === 'edit' || showBeatOverlay);
   const previewBeat = showBeatOverlay ? clips[tracked] : undefined;
-  const previewBeatNumber = previewBeat?.label || String(tracked + 1);
-  const previewBeatTitle = previewBeat && beatTitles.get(previewBeat.id);
+  const previewBeatName =
+    previewBeat &&
+    beatDisplayName(previewBeat.label || String(tracked + 1), beatTitles.get(previewBeat.id));
   // Entering edit mode on a known clip (tapped, moved, or under the playhead): that clip until
   // the playhead's own answer arrives, so the clip's tools show at once, not the main ones first.
   const [editOn, setEditOn] = useState(-1);
@@ -528,9 +530,7 @@ export function EditorScreen({
     setMode('edit');
     const label = clip?.label || String(i + 1);
     const title = clip && beatTitles.get(clip.id);
-    AccessibilityInfo.announceForAccessibility(
-      Announce.editingClip(title ? `${label}, ${title}` : label),
-    );
+    AccessibilityInfo.announceForAccessibility(Announce.editingClip(title || label));
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
@@ -1182,7 +1182,7 @@ export function EditorScreen({
   const openTranscript = () => {
     if (splitting.current || history.busy || add.busy || voiceover.busy) return;
     ctl.pause();
-    const sources: TranscriptSource[] = clips.flatMap((clip) => {
+    const sources: TranscriptSource[] = clips.flatMap((clip, index) => {
       const segment = segmentOf(clip.id);
       if (!segment) return [];
       const own = clipWords(segment, captions.clipRows);
@@ -1195,7 +1195,7 @@ export function EditorScreen({
           sourceKey: clip.sourceKey,
           uri: clip.uri,
           sourceMuted: voiceover.sourceMuted,
-          label: `Beat ${clip.label ?? clips.indexOf(clip) + 1}`,
+          label: beatDisplayName(clip.label || String(index + 1), segment.title),
           hasTranscript: !!own && !own.failed,
           words: wordsOf(clip.id),
           recordedWords: recording?.words,
@@ -1695,11 +1695,7 @@ export function EditorScreen({
           accessible={!choosingShape}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
-          accessibilityValue={
-            previewBeat
-              ? { text: [`Beat ${previewBeatNumber}`, previewBeatTitle].filter(Boolean).join(', ') }
-              : undefined
-          }
+          accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
           accessibilityState={{ disabled: playBlocked || choosingShape }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
@@ -1752,15 +1748,12 @@ export function EditorScreen({
               />
             </View>
           )}
-          {showPreview && previewBeat && (
+          {showPreview && previewBeatName && (
             <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
               <View testID="editor.preview-beat" style={styles.previewBeat}>
-                <Text style={styles.previewBeatNumber}>Beat {previewBeatNumber}</Text>
-                {!!previewBeatTitle && (
-                  <Text style={styles.previewBeatTitle} numberOfLines={2}>
-                    {previewBeatTitle}
-                  </Text>
-                )}
+                <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                  {previewBeatName}
+                </Text>
               </View>
             </View>
           )}
@@ -2152,7 +2145,6 @@ export function EditorScreen({
                 ) : (
                   <ClipToolbar
                     key={textSizeKey}
-                    beatLabel={sel.label || String(current + 1)}
                     beatTitle={beatTitles.get(sel.id) ?? null}
                     onTitle={canEditBeatTitle ? openBeatTitle : undefined}
                     muted={sel.edit.muted}
@@ -2300,7 +2292,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  previewBeatNumber: { color: '#fff', fontSize: 13, fontWeight: '700' },
   previewBeatTitle: { color: '#fff', fontSize: 15, fontWeight: '500' },
   error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {

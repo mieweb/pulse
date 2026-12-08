@@ -17,6 +17,7 @@ import { saveProjectDetails, setBeatTitle, type ProjectDetailsChanges } from '@/
 import type { ScreenCapturePort } from '@/features/recorder/contract';
 import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { useTheme } from '@/hooks/use-theme';
+import { beatDisplayName } from '@/utils/beat-name';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
 import { userMessage } from '@/utils/user-message';
 
@@ -46,7 +47,6 @@ export function EditorTextSheet({
   onClose: () => void;
 }) {
   const project = field.kind === 'project-details' ? field : undefined;
-  const heading = field.kind === 'beat-title' ? `Beat ${field.label} title` : 'Project details';
   const testID = `editor.${field.kind}`;
   const theme = useTheme();
   const { insets, stopBar } = useSheetStopBar(screenCapture);
@@ -54,6 +54,14 @@ export function EditorTextSheet({
   const [description, setDescription] = useState(project?.description ?? '');
   const [keepDescription, setKeepDescription] = useState(false);
   const [beatEdits, setBeatEdits] = useState(() => new Map<string, string>());
+  const quickTitle =
+    field.kind === 'beat-title' ? (beatEdits.get(field.segmentId) ?? field.initial ?? '') : '';
+  const heading =
+    field.kind === 'beat-title'
+      ? quickTitle.trim()
+        ? 'Beat title'
+        : `${beatDisplayName(field.label)} title`
+      : 'Project details';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -139,7 +147,7 @@ export function EditorTextSheet({
         onLayout={({ nativeEvent }) => {
           frames.current[index] = nativeEvent.layout;
         }}>
-        {project && <Text style={[styles.label, { color: theme.text }]}>{label}</Text>}
+        {project && index < 2 && <Text style={[styles.label, { color: theme.text }]}>{label}</Text>}
         <TextInput
           ref={(input) => {
             inputs.current[index] = input;
@@ -213,12 +221,8 @@ export function EditorTextSheet({
               {heading}
             </Text>
             {field.kind === 'beat-title' ? (
-              inputRow(
-                0,
-                heading,
-                'editor.beat-title.input',
-                beatEdits.get(field.segmentId) ?? field.initial ?? '',
-                (text) => updateBeat(field.segmentId, text),
+              inputRow(0, heading, 'editor.beat-title.input', quickTitle, (text) =>
+                updateBeat(field.segmentId, text),
               )
             ) : (
               <>
@@ -265,15 +269,18 @@ export function EditorTextSheet({
                     Beats
                   </Text>
                 )}
-                {field.beats.map((beat, i) =>
-                  inputRow(
+                {field.beats.map((beat, i) => {
+                  const value = beatEdits.get(beat.segmentId) ?? beat.title ?? '';
+                  const fallback = beatDisplayName(beat.label);
+                  return inputRow(
                     i + 2,
-                    `Beat ${beat.label} title`,
+                    value.trim() ? 'Beat title' : `${fallback} title`,
                     `editor.project-details.beat.${beat.segmentId}`,
-                    beatEdits.get(beat.segmentId) ?? beat.title ?? '',
+                    value,
                     (text) => updateBeat(beat.segmentId, text),
-                  ),
-                )}
+                    value.trim() ? undefined : fallback,
+                  );
+                })}
               </>
             )}
           </ScrollView>

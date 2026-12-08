@@ -1,5 +1,6 @@
 import { anchorAtSlot, anchorSlot, isEnd, sameAnchor, type ClipAnchor } from '@/core/clip-anchor';
 import type { Segment } from '@/db/schema';
+import { beatDisplayName } from '@/utils/beat-name';
 import { renderKey } from '@/utils/segment-window';
 
 export type InsertionPickerConfiguration = {
@@ -20,9 +21,11 @@ export function insertionPicker(
 ) {
   if (ids.length === 0) return null;
   const byId = new Map(segments.map((s) => [s.id, s]));
-  const titles = ids.map((id, index) =>
-    index === 0 ? 'Start' : `Before beat ${byId.get(id)?.label || index + 1}`,
-  );
+  const titles = ids.map((id, index) => {
+    if (index === 0) return 'Start';
+    const beat = byId.get(id);
+    return `Before ${beatDisplayName(beat?.label || String(index + 1), beat?.title)}`;
+  });
   titles.push('End');
 
   // A playhead inside a clip is between two wheel stops. Keep its own stop until the right

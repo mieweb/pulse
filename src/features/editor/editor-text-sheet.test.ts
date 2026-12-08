@@ -60,6 +60,8 @@ const project = {
 const close = jest.fn();
 type Control = {
   accessibilityLabel?: string;
+  testID?: string;
+  placeholder?: string;
   accessibilityRole?: string;
   label?: string;
   value?: string;
@@ -80,6 +82,7 @@ function render(focus: 'title' | 'description' = 'title') {
     if (!isValidElement<Control>(node)) return;
     const key = node.props.accessibilityLabel ?? node.props.label ?? node.props.accessibilityRole;
     if (key) controls.set(key, node.props);
+    if (node.props.testID) controls.set(node.props.testID, node.props);
     Children.forEach(node.props.children, visit);
   }
   visit(modal);
@@ -101,7 +104,12 @@ beforeEach(() => {
 it.each(['title', 'description'] as const)('opens with the requested %s field focused', (focus) => {
   const { control, show } = render(focus);
   const focused = jest.fn();
-  for (const name of ['Project title', 'Description', 'Beat 7 title', 'Beat 3 title']) {
+  for (const name of [
+    'Project title',
+    'Description',
+    'editor.project-details.beat.ordinary',
+    'editor.project-details.beat.constructor',
+  ]) {
     control(name).ref!({ focus: () => focused(name) });
   }
   show();
@@ -110,14 +118,25 @@ it.each(['title', 'description'] as const)('opens with the requested %s field fo
 
 it('saves only the edited beat by ID and leaves imported whitespace and generated wording intact', async () => {
   const { control } = render('description');
-  expect(control('Beat 3 title').value).toBe('River');
-  control('Beat 3 title').onChangeText!('Downstream');
+  expect(control('editor.project-details.beat.constructor').value).toBe('River');
+  control('editor.project-details.beat.constructor').onChangeText!('Downstream');
   await render('description').control('Save').onPress!();
   expect(jest.mocked(saveProjectDetails).mock.calls).toEqual([
     ['draft', { beatTitles: [{ segmentId: 'constructor', title: 'Downstream' }] }],
   ]);
   expect(setBeatTitle).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('uses the title as the visible identifier and restores the beat number when cleared', () => {
+  const id = 'editor.project-details.beat.constructor';
+  const named = render().control(id);
+  expect(named.value).toBe('River');
+  expect(named.accessibilityLabel).toBe('Beat title');
+  named.onChangeText!('');
+  const cleared = render().control(id);
+  expect(cleared.placeholder).toBe('Beat 3');
+  expect(cleared.accessibilityLabel).toBe('Beat 3 title');
 });
 
 it('keeps generated wording explicitly when the checkbox is selected', async () => {
@@ -133,7 +152,7 @@ it('discards every field on Cancel', async () => {
   const { control } = render();
   control('Project title').onChangeText!('Replacement name');
   control('Description').onChangeText!('Replacement description');
-  control('Beat 7 title').onChangeText!('');
+  control('editor.project-details.beat.ordinary').onChangeText!('');
   await render().control('Cancel').onPress!();
   expect(close).toHaveBeenCalledTimes(1);
   expect(saveProjectDetails).not.toHaveBeenCalled();

@@ -197,7 +197,6 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
-  beatLabel: string;
   beatTitle: string | null;
   onTitle?: () => void;
   muted: boolean;
@@ -276,11 +275,10 @@ export function ClipToolbar(p: Props) {
       {!!p.beatTitle && (
         <Text
           testID="editor.beat-title.selected"
-          accessibilityLabel={`Beat ${p.beatLabel}, ${p.beatTitle}`}
           numberOfLines={2}
           maxFontSizeMultiplier={MaxTextScale}
           style={[styles.beatTitle, { color: theme.text }]}>
-          {p.beatLabel} · {p.beatTitle}
+          {p.beatTitle}
         </Text>
       )}
       <View style={styles.row}>

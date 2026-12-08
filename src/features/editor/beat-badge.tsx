@@ -1,29 +1,31 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-/** A beat's stable number has priority when the thumbnail or timeline tile is narrow. */
+/** Only the Timeline keeps a numbered badge above a named beat. */
 export function BeatBadge({
   label,
   title,
-  titleLines = 1,
+  timeline = false,
 }: {
   label: string;
   title: string | null;
-  titleLines?: number;
+  timeline?: boolean;
 }) {
   return (
     <View
       style={styles.stack}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      <View style={styles.badge}>
-        <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={1}>
-          {label}
-        </Text>
-      </View>
+      {(timeline || !title) && (
+        <View style={styles.badge}>
+          <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={1}>
+            {label}
+          </Text>
+        </View>
+      )}
       {!!title && (
         <Text
           style={[styles.text, styles.title]}
-          numberOfLines={titleLines}
+          numberOfLines={timeline ? 1 : 2}
           maxFontSizeMultiplier={1}>
           {title}
         </Text>

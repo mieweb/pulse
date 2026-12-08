@@ -100,7 +100,7 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
         </View>
       </Sortable.Touchable>
       <View style={styles.badgeWrap} pointerEvents="none">
-        <BeatBadge label={label} title={title} titleLines={2} />
+        <BeatBadge label={label} title={title} />
       </View>
     </View>
   );
@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   glyphs: { position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center' },
-  titledGlyphs: { top: 37 },
+  titledGlyphs: { top: 22 },
   speedWrap: { position: 'absolute', bottom: 20, left: 0, right: 0, alignItems: 'center' },
   durationWrap: { position: 'absolute', bottom: 4, left: 0, right: 0, alignItems: 'center' },
   duration: {

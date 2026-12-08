@@ -183,7 +183,7 @@ function Bar({
   const byId = new Map(segments.map((s) => [s.id, s]));
   const clipInfo = shownIds.flatMap((id) => {
     const s = byId.get(id);
-    return s ? [{ label: s.label, durationMs: effMs(s) }] : [];
+    return s ? [{ label: s.label, title: s.title, durationMs: effMs(s) }] : [];
   });
   const cursorAt = cursorPosition(insertAnchor, shownIds, clipInfo);
   const chip = insertChipForAnchor(insertAnchor, shownIds, clipInfo);
@@ -541,7 +541,11 @@ function SegmentThumb({
         onTap={onSelect}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={clipA11yLabel(segment.label || String(index + 1), durationMs)}
+        accessibilityLabel={clipA11yLabel(
+          segment.label || String(index + 1),
+          durationMs,
+          segment.title,
+        )}
         accessibilityHint="Opens the clip in the editor. Hold to reorder."
         style={styles.thumbTouch}>
         {thumbnail ? (
@@ -571,15 +575,14 @@ function SegmentThumb({
         </View>
       )}
 
-      {/* Clip label — a pill straddling the thumb's top edge (half out, half in), centered.
-          Pure decoration now (the whole thumb drags): pointerEvents none so it can never
-          swallow a tap. The label is initialized to the clip's creation number when it's
-          recorded and never renumbered on reorder (deletes leave gaps), so "move 7 between
-          3 and 12" stays meaningful however the draft is shuffled. */}
-      <View style={styles.badgeWrap} pointerEvents="none">
+      <View
+        style={styles.badgeWrap}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants">
         <View style={styles.badge}>
           <Text style={styles.badgeText} numberOfLines={1} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
-            {segment.label || '≡'}
+            {segment.title?.trim() || segment.label || index + 1}
           </Text>
         </View>
       </View>
@@ -729,6 +732,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   badge: {
+    maxWidth: '100%',
     height: BADGE_SIZE,
     minWidth: BADGE_SIZE,
     paddingHorizontal: 5,

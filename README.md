@@ -95,7 +95,7 @@ flowchart TB
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
 - Tap the project title or its pencil above the preview to open **Project details**. The lower
   toolbar’s **Description** button opens the same sheet with the description ready to edit.
-  Scroll through the numbered beats to edit their titles alongside the project title and description.
+  Scroll through the beats in project order to edit their titles alongside the project title and description.
   Tap **Save** to apply the edits together, or **Cancel** to discard them.
   With a speech model selected in **Captions**, Pulse can fill an empty description from a
   short passage of narration, falling back to speech in the video clips. The generated wording
@@ -104,8 +104,9 @@ flowchart TB
 - To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
   enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
   and title stay with the beat when you move it. Clear the field and save to use just the number.
-  In Clips and Timeline, the title appears beneath the beat number. The Timeline preview shows
-  the beat at the playhead as you scrub or play. Beat titles stay out of the exported video.
+  Clips and the Timeline preview show a named beat’s title. An untitled beat shows its number.
+  Each tile in the Timeline video track keeps the number at the top with any title underneath.
+  The preview follows the playhead as you scrub or play. Beat titles stay out of the exported video.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
