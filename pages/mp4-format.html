@@ -6,7 +6,7 @@
     <title>The Pulse MP4 format · Pulse</title>
     <meta
       name="description"
-      content="A proposed open format for replying with video. Explore a chaptered MP4 with beat credits, inspect the metadata, and see what players and publishing services support." />
+      content="A proposed open format for video replies. Explore an MP4 with chapters, embedded WebVTT captions, and beat credits." />
     <link rel="canonical" href="https://mieweb.github.io/pulse/mp4-format.html" />
     <link rel="icon" href="assets/icon.png" />
     <link rel="stylesheet" href="styles.css" />
@@ -115,7 +115,7 @@
             controls
             playsinline
             preload="metadata"
-            aria-label="Three silent chapter cards"
+            aria-label="Three chapter cards with selectable English captions"
             aria-describedby="sample-description"
             src="examples/pulse-beats/example.mp4"></video>
           <figcaption>
@@ -123,7 +123,9 @@
               The 36-second example shows three silent title cards.
               <strong>Introduction</strong> starts at 0:00, <strong>Demonstration</strong> at 0:12,
               and <strong>Credits</strong> at 0:24. A player with a chapter menu lets you jump to
-              each by name.
+              each by name. The file’s English captions describe the cards. Two phrases in the
+              middle caption have their own timestamps. This preview plays the MP4 directly. If your
+              browser has no caption menu, you can read the captions below.
             </p>
             <p>
               The middle beat credits a passage from another publication. The example registry is
@@ -132,6 +134,7 @@
             </p>
             <p>
               <a href="examples/pulse-beats/example.mp4" download>Download the example MP4</a> ·
+              <a href="examples/pulse-beats/captions.vtt">Read its captions</a> ·
               <a href="examples/pulse-beats/pulse.xmp">Inspect its XMP packet</a>
             </p>
           </figcaption>
@@ -160,22 +163,39 @@
           >
         </p>
         <p>
-          <strong>Proposed next step.</strong> Put player chapters and public credits inside the
-          shared MP4. Another device could download it, play it offline, and start a new edit using
-          its published beats. The app does not yet export or reimport the profile demonstrated
-          here. Registry lookup and reply threads are proposed host features.
+          <strong>Proposed next step.</strong> Put player chapters, public credits, and any captions
+          the author chooses to share inside one MP4. Another device could download it, play it
+          offline, and start a new edit using its published beats. The app does not yet export or
+          reimport the profile demonstrated here. Registry lookup and reply threads are proposed
+          host features.
         </p>
 
         <h2 id="file">What goes in the proposed file</h2>
         <dl>
-          <dt>Picture, sound, and captions</dt>
+          <dt>Picture and sound</dt>
           <dd>
             A normal MP4 with a finished picture and a complete default audio mix. The example uses
-            H.264 video and AAC audio. Overlays are baked into the picture. An author can choose to
-            publish a timed-text subtitle track (for example, MPEG-4 <code>tx3g</code>) with the
-            final caption text and language. If they want others to rebalance narration, they can
-            explicitly publish both isolated narration and a narration-free mix alongside the
-            default mix.
+            H.264 video and AAC audio. Overlays are baked into the picture. Authors who want others
+            to rebalance narration can explicitly publish both isolated narration and a
+            narration-free mix alongside the default mix.
+          </dd>
+          <dt id="captions">Selectable captions inside the MP4</dt>
+          <dd>
+            When the author publishes timed captions, the shared MP4 must contain an embedded WebVTT
+            track with sample entry <code>wvtt</code> as defined by ISO/IEC 14496-30. Label each
+            track with its language when known and use a separate track for each published caption
+            language. Omit the track when no timed captions are published. Burning words into the
+            picture alone cannot provide selectable text.
+            <a href="https://www.iso.org/standard/75394.html">ISO timed text carriage</a> ·
+            <a href="https://mp4ra.org/registered-types/codecs">Registered MP4 sample entries</a>
+          </dd>
+          <dd>
+            Preserve the approved cue text, start and end times, any inline word timestamps, and
+            authored cue settings such as vertical position. Use the finished movie’s timeline after
+            cuts, speed changes, and reordering. Keep ordinary line-timed cues when word timing is
+            unavailable, and leave unspecified positioning to the player. A reader should recover
+            these same cues from the MP4 alone.
+            <a href="https://www.w3.org/TR/webvtt1/">WebVTT cue syntax</a>
           </dd>
           <dt>One player chapter per beat</dt>
           <dd>
@@ -230,6 +250,18 @@
 
         <details>
           <summary>Field names for readers and writers</summary>
+          <p>
+            A <code>wvtt</code> sample entry carries the WebVTT header in <code>vttC</code>. MP4
+            presentation times and durations place cues on the movie timeline. Each active cue’s
+            <code>vttc</code> box carries its UTF-8 text and inline markup in <code>payl</code> and
+            its authored settings in <code>sttg</code>. For cues with internal timestamps, include
+            <code>ctim</code> with the WebVTT clock value at the start of the sample. An empty
+            <code>vtte</code> sample represents a gap between cues.
+            <a
+              href="https://validator.unified-streaming.com/docs/available_suites/timed-text-recommendations.html"
+              >ISO timed text validation checks</a
+            >
+          </p>
           <p>
             The proposed namespace is <code>https://mieweb.github.io/pulse/ns/1.0/</code>. The
             example uses UUID URNs for identity, HTTPS URLs for navigation, and integer milliseconds
@@ -384,10 +416,22 @@
           <dd>
             Offer the exact published MP4 for download, alongside any streaming renditions. Verify
             the original by checksum and support HTTP byte-range requests so browsers can seek
-            through it. Google Drive’s blob-download API is one example of an original-file path. A
-            reader receiving a file with missing or unrecognized credit data can still play it and
-            use any surviving chapters. It should leave the author unknown wherever the credit
-            cannot be recovered.
+            through it. A host can extract each <code>wvtt</code> track from that one upload and
+            serve it as <code>text/vtt</code> for a browser’s
+            <code>&lt;track kind="captions"&gt;</code>
+            element. The current PulseVault demo players need an hours field in cue boundaries. They
+            recognized <code>00:00:12.000</code> but skipped the equivalent
+            <code>00:12.000</code> in the extracted file.
+            <a
+              href="https://github.com/mieweb/pulsevault/blob/15514db32148056bd186b811e0ea01e691e2bcc1/examples/fastify-demo/public/videos.html#L171-L186"
+              >PulseVault demo caption reader</a
+            >
+          </dd>
+          <dd>
+            Google Drive’s blob-download API is one example of an original-file path. A reader
+            receiving a file with missing or unrecognized credit data can still play it and use any
+            surviving chapters. It should leave the author unknown wherever the credit cannot be
+            recovered.
             <a
               href="https://developers.google.com/workspace/drive/api/guides/manage-downloads#download_blob_file_content"
               >Drive file downloads</a
@@ -397,37 +441,65 @@
 
         <h2 id="inspect">Inspect or reproduce the example</h2>
         <p>
-          FFmpeg 8.1.2 wrote the chapter track. ExifTool 13.50 wrote the XMP. To inspect both, run
-          this command on the downloaded example.
+          Download the example MP4. Use FFprobe to list its tracks, chapter times, and movie tags.
+          Look for the English <code>wvtt</code> track and the chapters starting at 0, 12, and 24
+          seconds. The <code>xmp</code> tag contains the beat IDs, producer credits, and the middle
+          beat’s source.
         </p>
         <pre><code>ffprobe -v error -export_xmp 1 -show_chapters \
-  -show_entries format_tags=title,description,xmp -of json example.mp4</code></pre>
+  -show_entries stream=index,id,codec_tag_string:stream_tags=language:format_tags=title,description,xmp \
+  -of json example.mp4</code></pre>
         <p>
-          Look for three chapters starting at 0, 12, and 24 seconds. The XML in the
-          <code>xmp</code> tag contains the corresponding beat IDs, producer credits, and the middle
-          beat’s source. For this three-card example, start with a rendered 36-second MP4 whose
-          first video and audio tracks contain the approved picture and mix. Save the
-          <a href="examples/pulse-beats/beats.ffmeta" download>FFmpeg chapter input</a> and
-          <a href="examples/pulse-beats/pulse.xmp" download>XMP input</a> alongside it.
+          Extract the captions using the MP4 track ID (<code>4</code> in this example). Check the
+          two-second gap from 0:10 to 0:12 and the middle cue’s inline timestamps at 12.500 and
+          13.250 seconds. Its <code>line:82%</code> setting places it near the bottom. MP4Box
+          26.07.0 recovered the three cue IDs, times, settings, and text. The extracted file matches
+          the WebVTT input apart from a final blank line.
+        </p>
+        <pre><code>MP4Box -info example.mp4
+MP4Box -raw 4 -out extracted.vtt example.mp4</code></pre>
+        <p>
+          To build an example, start in an empty working directory with a rendered 36-second
+          <code>finished.mp4</code> whose first video and audio tracks contain the approved picture
+          and mix. Download the
+          <a href="examples/pulse-beats/beats.ffmeta" download>chapter input</a>,
+          <a href="examples/pulse-beats/captions.vtt" download>WebVTT input</a>,
+          <a href="examples/pulse-beats/pack-captions.mjs" download>caption packing script</a>, and
+          <a href="examples/pulse-beats/pulse.xmp" download>XMP packet</a> into that directory.
+          FFmpeg writes the chapters. The script packs the English captions, including the sample
+          clock needed for inline timestamps. MP4Box adds that track to the movie. Write XMP last
+          with ExifTool. The recipe was tested with Node 24, FFmpeg 8.1.2, MP4Box 26.07.0, and
+          ExifTool 13.50.
         </p>
         <pre><code>ffmpeg -i finished.mp4 -f ffmetadata -i beats.ffmeta \
   -map 0:v:0 -map '0:a:0?' -map_metadata 1 -map_chapters 1 \
   -c copy -movflags +faststart chapters.mp4
-exiftool -o published.mp4 '-XMP&lt;=pulse.xmp' chapters.mp4</code></pre>
+npm install --no-save --package-lock=false mediabunny@1.66.0
+node pack-captions.mjs captions.vtt caption-track.mp4
+MP4Box -add 'caption-track.mp4#trackID=1:lang=en' -out captioned.mp4 chapters.mp4
+exiftool -o published.mp4 '-XMP&lt;=pulse.xmp' captioned.mp4</code></pre>
         <p>
           The downloadable example’s SHA-256 is
-          <code>e82c4c557eeab9b538761e693b37c616cd62849d1c85f07591359a0b376debec</code>. On macOS,
-          AVFoundation recovered all three chapter names and times using the file’s advertised
-          chapter locale (<code>und</code>, undetermined). A reader that requested only English
-          missed them.
+          <code>c2318a136010c21b9b7013bf78f1e35b4041cc571971514cd32a6ecf6206714f</code>. On macOS
+          27.2.1, AVFoundation read all three chapters, offered English captions, delivered their
+          text during playback, cleared it in the gap, and allowed captions to be turned off.
         </p>
         <p>
-          A local FFmpeg stream copy with <code>-map_metadata 0 -map_chapters 0</code> retained the
-          chapters and dropped the standard XMP box. Write XMP after the last media-processing step
-          and read back the final file. Compare the chapter boundaries, UUIDs, source ranges, and
-          credits before claiming a successful round trip. Testing with Pulse on a second device and
-          testing social-platform uploads remain open.
+          In a macOS browser test, WebKit 26.5 exposed both the embedded chapter and caption tracks
+          to the video element. The middle caption retained its inline timestamps and position.
+          Chrome 158 exposed no in-file caption track. When given the extracted WebVTT through an
+          HTML track element, Chrome exposed the same cue, timestamps, and settings.
+        </p>
+        <p>
+          FFmpeg 8.1.2 can write the chapters, but its MP4 muxer rejects
+          <code>-c:s webvtt</code>. Its <code>mov_text</code> option produces a different sample
+          entry, <code>tx3g</code>. In a local stream copy,
+          <code>-map_metadata 0 -map_chapters 0</code> retained the chapters and dropped both the
+          WebVTT track and the XMP packet. Read back the final file and compare its caption text,
+          timing and settings, chapter boundaries, UUIDs, and credits with the inputs. Testing with
+          Pulse on a second device and testing social-platform uploads remain open.
           <a href="https://ffmpeg.org/ffmpeg-formats.html">FFmpeg formats</a> ·
+          <a href="https://wiki.gpac.io/Howtos/subtitles/Subtitling-with-GPAC/">GPAC subtitles</a> ·
           <a href="https://github.com/exiftool/exiftool">ExifTool</a>
         </p>
         <p>
@@ -435,8 +507,8 @@ exiftool -o published.mp4 '-XMP&lt;=pulse.xmp' chapters.mp4</code></pre>
           <a href="https://github.com/mieweb/pulse/issues"
             >Share a compatibility result on GitHub</a
           >
-          with the application version, the file you used, which chapters appeared, and which
-          credits survived re-export.
+          with the application version and the file you used. Tell us which chapters and captions
+          appeared, and whether word timing, caption placement, and beat credits survived re-export.
         </p>
       </main>
     </div>

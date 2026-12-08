@@ -20,7 +20,7 @@ _Capture knowledge before it walks out the door — training walkthroughs, proce
 
 Pulse is a React Native (Expo) app for capturing institutional knowledge as short-form video. Everything happens on the device: segmented recording, trimming, merging, and even speech-to-text captioning run locally. When you're ready to publish, Pulse uploads to a [**PulseVault**](#pulsevault--self-hosted-uploads) server _you_ run — your organization keeps the content on its own infrastructure and owns auth, retention, and quota decisions. No central Pulse service exists.
 
-**Proposed MP4 format.** A recipient could reply to a published video or quote one of its beats in a new Pulse and credit the original creator. The MP4 would carry the finished video, captions and beat references. Cut footage and undo history would stay in the author's draft. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
+**Proposed MP4 format.** A recipient could reply to a published video or quote one of its beats in a new Pulse and credit the original creator. The MP4 would carry the finished video, any published captions as selectable WebVTT tracks, and beat references. Cut footage and undo history would stay in the author's draft. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
 
 ## Anatomy of a Pulse
 
