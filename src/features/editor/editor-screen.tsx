@@ -1649,7 +1649,8 @@ export function EditorScreen({
     !status?.error &&
     picture.width >= 116 &&
     picture.height >= 100 &&
-    pictureBottom - 8 >= height / 2;
+    // Half a 44 pt tab plus its capsule padding and gap to the picture edge.
+    pictureBottom - 26 >= height / 2;
   const switcher = !voiceoverMode && !placing && !choosingShape && (
     <ViewSwitcher
       view={view}
@@ -1659,6 +1660,8 @@ export function EditorScreen({
       }}
     />
   );
+
+  const dockedSwitcher = floatSwitcher ? null : switcher;
 
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
@@ -1836,21 +1839,22 @@ export function EditorScreen({
             </Text>
           </View>
           {wrapTransport ? (
-            // Its own row of three equal cells under the timecode, so Play sits under it at any
-            // text size. A row of its own, not `flexWrap`: flex cells measure zero width when
-            // Yoga decides where to wrap, so they'd stay beside the timecode and run off screen.
+            // Equal cells keep the docked tabs centered under the timecode. With the tabs over
+            // the picture, Play occupies the center cell instead.
             <View style={styles.wrappedRow}>
               <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
-              <View style={styles.wrappedCell}>{play}</View>
+              <View style={styles.wrappedCell}>{dockedSwitcher || play}</View>
               <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>
-                {!floatSwitcher && switcher}
+                {dockedSwitcher && play}
               </View>
             </View>
           ) : (
             <>
-              {play}
-              {!floatSwitcher && snap}
-              <View style={styles.switchSlot}>{floatSwitcher ? snap : switcher}</View>
+              {dockedSwitcher || play}
+              <View style={styles.transportEnd}>
+                {dockedSwitcher && play}
+                {snap}
+              </View>
             </>
           )}
         </Pressable>
@@ -2299,14 +2303,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   contextTools: { minWidth: 0 },
-  switchSlot: { flex: 1, alignItems: 'flex-end' },
+  transportEnd: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   // Centred on the clip tiles, which both views draw under the ruler.
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   previewContent: { alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
-  viewOverlay: { justifyContent: 'flex-end', paddingBottom: 6 },
+  viewOverlay: { justifyContent: 'flex-end', paddingBottom: 1 },
   previewBeatInset: { alignItems: 'flex-start', padding: 8 },
   previewBeat: {
     maxWidth: '100%',
