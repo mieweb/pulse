@@ -138,8 +138,119 @@ export function videoVoiceoverAnchor(
   } satisfies PictureAnchor);
 }
 
-export function narratedVideoEnd(anchor: string | null) {
-  return parseAnchor(anchor)?.videoEnd;
+export function narratedVideoEnd(value: string | null) {
+  const anchor = parseAnchor(value);
+  const end = anchor?.videoEnd;
+  if (!end) return;
+  const tail = anchor.beats.find((b) => b.lineage === end.lineage && b.holdAtMs === end.outMs);
+  return { ...end, maxHoldMs: tail?.outMs ?? 0, pictureRate: anchor.pictureRate ?? 1 };
+}
+
+export type AnchoredVoiceoverPart = VoiceoverPart & { pictureAnchor: string | null };
+
+/** Keep the frame through the last retained microphone sample spoken on its frozen clock.
+ * Across-beats takes can use several such clocks. Their capture anchors also include windows
+ * where the microphone was silent, which contribute no duration to the picture. */
+export function narrationHoldFrames(take: AnchoredVoiceoverPart) {
+  const anchor = parseAnchor(take.pictureAnchor);
+  const frames: { lineage: string; outMs: number; holdMs: number; owner: boolean }[] = [];
+  if (!anchor) return frames;
+  const owner = anchor.videoEnd;
+  // A shorter Extend take still owns its cut, so removing its last sample can clear a hold.
+  if (owner) frames.push({ lineage: owner.lineage, outMs: owner.outMs, holdMs: 0, owner: true });
+  const endMs = take.startMs + takeDuration(take) / (anchor.pictureRate ?? 1);
+  for (const beat of anchor.beats) {
+    if (beat.holdAtMs === undefined) continue;
+    const end = Math.min(endMs, beatEnd(beat));
+    if (end <= Math.max(take.startMs, beat.startMs)) continue;
+    const holdMs = Math.min(beat.outMs, narratedStillMs(videoTime(beat, end)));
+    if (owner?.lineage === beat.lineage && owner.outMs === beat.holdAtMs)
+      frames[0].holdMs = Math.max(frames[0].holdMs, holdMs);
+    else frames.push({ lineage: beat.lineage, outMs: beat.holdAtMs, holdMs, owner: false });
+  }
+  return frames;
+}
+
+/** Redo depends only on cuts to frozen frames the removed take would use again.
+ * Capture those windows from each surviving anchor without retaining unrelated picture history. */
+export function redoHoldWindows(take: AnchoredVoiceoverPart) {
+  const touched = new Set(
+    narrationHoldFrames(take)
+      .filter((frame) => frame.holdMs > 0)
+      .map((frame) => JSON.stringify([frame.lineage, frame.outMs])),
+  );
+  return (value: string | null) => {
+    if (!touched.size) return '';
+    const windows = parseAnchor(value)
+      ?.beats.filter((beat) => beat.holdAtMs !== undefined && touched.has(sourceClock(beat)))
+      .map((beat) => [beat.lineage, beat.holdAtMs, beat.startMs, beat.inMs, beat.outMs]);
+    return windows?.length ? JSON.stringify(windows) : '';
+  };
+}
+
+/** Only the affected frozen window is needed to reverse a picture cut on a long recording. */
+export type VoiceoverHoldCut = {
+  lineage: string;
+  holdAtMs: number;
+  startMs: number;
+  inMs: number;
+  fromMs: number;
+  toMs: number;
+};
+
+export function voiceoverHoldCuts(
+  value: string,
+  limits: ReadonlyMap<string, { outMs: number; holdMs: number }[]>,
+): VoiceoverHoldCut[] {
+  if (!limits.size) return [];
+  const anchor = parseAnchor(value);
+  return (
+    anchor?.beats.flatMap((b) => {
+      if (b.holdAtMs === undefined) return [];
+      const limit = limits.get(b.lineage)?.find((end) => end.outMs === b.holdAtMs);
+      return !limit || b.outMs <= limit.holdMs
+        ? []
+        : [
+            {
+              lineage: b.lineage,
+              holdAtMs: b.holdAtMs,
+              startMs: b.startMs,
+              inMs: b.inMs,
+              fromMs: b.outMs,
+              toMs: limit.holdMs,
+            },
+          ];
+    }) ?? []
+  );
+}
+
+/** Redo shortens or removes exactly the recorded window. Undo verifies the retained end before restoring it. */
+export function replayVoiceoverHoldCuts(
+  value: string | null,
+  cuts: readonly VoiceoverHoldCut[],
+  undo: boolean,
+): string {
+  const anchor = parseAnchor(value);
+  if (!anchor)
+    throw new Error('Narration placement changed. The picture edit could not be applied.');
+  const beats = [...anchor.beats];
+  for (const { lineage, holdAtMs, startMs, inMs, fromMs, toMs } of cuts) {
+    const at = beats.findIndex(
+      (b) =>
+        b.lineage === lineage &&
+        b.holdAtMs === holdAtMs &&
+        b.startMs === startMs &&
+        b.inMs === inMs,
+    );
+    const expected = undo ? toMs : fromMs;
+    const outMs = undo ? fromMs : toMs;
+    if (beats[at]?.outMs !== (expected > inMs ? expected : undefined))
+      throw new Error('Narration placement changed. The picture edit could not be applied.');
+    if (at < 0) beats.push({ lineage, holdAtMs, startMs, inMs, outMs, speed: 1 });
+    else if (outMs <= inMs) beats.splice(at, 1);
+    else beats[at] = { ...beats[at], outMs };
+  }
+  return JSON.stringify({ ...anchor, beats: beats.sort((a, b) => a.startMs - b.startMs) });
 }
 
 /** A take that owns a still's duration stays on that beat, even when recorded over its old end. */
@@ -182,6 +293,7 @@ export function captureVoiceoverAnchor(
   segments: readonly Segment[],
   layout?: PictureLayout,
   pictureRate = 1,
+  heldVideoId?: string,
 ): string | null {
   if (!validPictureRate(pictureRate)) return null;
   const first = Math.min(take.recordStartMs ?? take.startMs, take.startMs);
@@ -195,9 +307,13 @@ export function captureVoiceoverAnchor(
   // Keep all pieces of a covered beat so a later correction can replay its original source clock.
   // Unrelated beats only need a measurement when their native and estimated lengths differed.
   const beats = picture.filter((b) => covered.has(b.lineage));
+  const tail = beats.find((b) => b.lineage === heldVideoId && b.holdAtMs !== undefined);
   return JSON.stringify({
     version: 1,
     beats,
+    ...(tail?.holdAtMs !== undefined && {
+      videoEnd: { lineage: tail.lineage, outMs: tail.holdAtMs, atMs: tail.startMs },
+    }),
     ...(pictureRate !== 1 && { pictureRate }),
     ...(readings.length > 0 && { measured: readings }),
   } satisfies PictureAnchor);

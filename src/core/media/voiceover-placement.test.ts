@@ -4,6 +4,9 @@ import { segmentDefaults, splitSegmentAt } from '@/utils/segment-window';
 
 import {
   captureVoiceoverAnchor,
+  narrationHoldFrames,
+  voiceoverHoldCuts,
+  replayVoiceoverHoldCuts,
   stillVoiceoverAnchor,
   videoVoiceoverAnchor,
   correctionSourceCut,
@@ -55,6 +58,41 @@ const part = (startMs: number, trimStartMs: number, trimEndMs: number, playbackR
   trimEndMs,
   playbackRate,
 });
+it('counts only retained samples inside each recorded freeze, including fitted and copied rates', () => {
+  const shots = [
+    { ...beat('a', 3000), holdEndMs: 4000 },
+    { ...beat('b', 1000), holdEndMs: 3000 },
+  ];
+  const recording = { ...take(4000, 9000), trimStartMs: 200, trimEndMs: 7200, playbackRate: 1.25 };
+  const pictureAnchor = captureVoiceoverAnchor(recording, shots, undefined, 1);
+  const frozen = (lineage: string, outMs: number, holdMs: number) => ({
+    lineage,
+    outMs,
+    holdMs,
+    owner: false,
+  });
+  const firstHold = frozen('a', 3000, 4000);
+  // The 7 s retained source lasts 5.6 s. It ends 1.6 s inside the second frozen frame.
+  expect(narrationHoldFrames({ ...recording, pictureAnchor })).toEqual([
+    firstHold,
+    frozen('b', 1000, 1600),
+  ]);
+  const copied = captureVoiceoverAnchor(recording, shots, undefined, 2);
+  expect(narrationHoldFrames({ ...recording, pictureAnchor: copied })).toEqual([
+    frozen('a', 3000, 3800),
+  ]);
+  const cuts = voiceoverHoldCuts(pictureAnchor!, new Map([['b', [{ outMs: 1000, holdMs: 500 }]]]));
+  const limited = replayVoiceoverHoldCuts(pictureAnchor, cuts, false);
+  expect(narrationHoldFrames({ ...recording, pictureAnchor: limited })).toEqual([
+    firstHold,
+    frozen('b', 1000, 500),
+  ]);
+  // The anchor includes the whole first shot. The audible mic samples stop exactly at its cut.
+  expect(
+    narrationHoldFrames({ ...recording, pictureAnchor, startMs: 2000, trimEndMs: 1450 }),
+  ).toEqual([]);
+});
+
 it('retains measured neighboring picture lengths after a still grows', () => {
   const shots = [beat('opening', 1300), beat('still', 3000), beat('closing', 1510)];
   const picture = [shots[0], { ...shots[1], durationMs: 7000 }, shots[2]];

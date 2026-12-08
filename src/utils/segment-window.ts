@@ -38,16 +38,20 @@ export type ClipRender = {
 export type ParsedEdit = Omit<ClipRender, 'file' | 'inMs' | 'outMs'> & {
   startMs: number;
   endMs: number;
-  baseWindow?: ClipWindow;
+  baseWindow?: ClipWindow & { holdEndMs?: number };
 };
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-function parseWindow(v: unknown): ClipWindow | undefined {
+function parseWindow(v: unknown): ParsedEdit['baseWindow'] {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { startMs, endMs } = v as Record<string, unknown>;
+  const { startMs, endMs, holdEndMs } = v as Record<string, unknown>;
   return isNum(startMs) && isNum(endMs) && startMs >= 0 && endMs > startMs
-    ? { startMs, endMs }
+    ? {
+        startMs,
+        endMs,
+        ...(isNum(holdEndMs) && Number.isSafeInteger(holdEndMs) && holdEndMs >= 0 && { holdEndMs }),
+      }
     : undefined;
 }
 

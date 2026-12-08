@@ -1,17 +1,21 @@
+import type { VoiceoverHoldCut } from '@/core/media/voiceover-placement';
 import type { CalloutData } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 
 export type Snapshot = {
   order: string[];
   edits: Record<string, string | null>;
+  /** Explicit out-points that coincided with the end of a whole still after narration resized it. */
+  fixedStillEnds?: string[];
   captions: Record<string, string | null>;
   captionY: number | null;
 };
 
-/** Legacy microphone takes use absolute time until a picture edit binds them to source beats. */
+/** A picture cut can bind legacy takes to the same anchor or shorten individual held-frame windows. */
 export type LegacyCutAnchors = {
   before: Record<string, string | null>;
   after: string;
+  holds?: Record<string, VoiceoverHoldCut[]>;
 };
 
 export type AddedStep = {

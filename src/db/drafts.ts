@@ -83,7 +83,7 @@ import {
 import { noteHeldFiles } from './held-files';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { parsePersistedHistory } from './persisted-history';
-import { holdAfterPictureEdit } from './still-narration';
+import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
 import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
@@ -676,6 +676,7 @@ export async function commitTimelineCuts(
       .orderBy(asc(segments.order))
       .all();
     const order = all.map((row) => row.id);
+    const originalsForReplay = savedReplayRows(tx, draftId, all);
     const { plans, legacyAnchors } = prepare(tx, all);
     const ids: string[] = [];
     const splits: SplitReceipt[] = [];
@@ -686,7 +687,7 @@ export async function commitTimelineCuts(
     tx.delete(segments)
       .where(and(eq(segments.draftId, draftId), inArray(segments.id, [...plans.keys()])))
       .run();
-    for (const original of all) {
+    for (const [index, original] of all.entries()) {
       const entry = plans.get(original.id);
       if (!entry) {
         nextRows.push(original);
@@ -698,7 +699,7 @@ export async function commitTimelineCuts(
       const rightId = Crypto.randomUUID();
       const appliedIds: string[] = [];
       const receipt: SplitReceipt = {
-        before: { draftId, order, rows: [original], transcripts },
+        before: { draftId, order, rows: [originalsForReplay[index]], transcripts },
         rightId,
         fullyRemoved: plan.kept.length === 0,
         appliedIds,
@@ -869,7 +870,7 @@ async function commitSegments(
           .where(eq(clipTranscripts.segmentId, original.id))
           .all();
         receipt = {
-          before: { draftId, order, rows: [original], transcripts },
+          before: { draftId, order, rows: savedReplayRows(tx, draftId, [original]), transcripts },
           rightId: point.rightId,
           fullyRemoved: false,
           ...(k > 0 && { firstInsertedId: newSegments[0].id }),
@@ -1450,12 +1451,22 @@ function takeOutSegmentsInTransaction(
     ...splits.flatMap((split) => [split.rightId, ...(split.appliedIds ?? [])]),
   ]);
   const originals = new Map<string, Segment>();
+  const splitIds = new Set(
+    restorable
+      .filter((split) => !split.appliedIds)
+      .flatMap((split) => [split.rightId, ...split.before.rows.map((row) => row.id)]),
+  );
+  const replayHold = holdsForReplay(
+    tx,
+    draftId,
+    rows.filter((row) => splitIds.has(row.id)),
+  );
   for (const split of restorable) {
     // Several additions can be taken together when returning from the recorder. Keep the
     // earliest original of each clip, and never resurrect a half/object created by this group.
-    const rows = split.before.rows.filter(
-      (row) => !generated.has(row.id) && !originals.has(row.id),
-    );
+    const rows = split.before.rows
+      .filter((row) => !generated.has(row.id) && !originals.has(row.id))
+      .map((row) => ({ ...row, holdEndMs: replayHold(row) }));
     if (rows.length === 0) continue;
     putSegmentsBack(tx, { ...split.before, rows });
     for (const row of rows) originals.set(row.id, row);
@@ -1477,7 +1488,7 @@ function takeOutSegmentsInTransaction(
   const taken: TakenOutClips = {
     draftId,
     order: all.map((r) => r.id),
-    rows: replayRows,
+    rows: savedReplayRows(tx, draftId, replayRows),
     transcripts,
   };
   if (splits.length > 0) {
@@ -1529,6 +1540,8 @@ export async function restoreSegments(
     }
     const draft = tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get();
     if (!draft) return;
+    const liveSplitFrames: Segment[] = [];
+    const replayRowIds = new Set(taken.rows.map((row) => row.id));
     if (taken.replaced?.length) {
       for (const original of taken.replaced) {
         const current = tx
@@ -1538,12 +1551,14 @@ export async function restoreSegments(
           .get();
         if (
           !current ||
-          renderKey(current) !== renderKey(original) ||
+          // Narration changes the tail on its own Undo lane while this picture step is dormant.
+          renderKey(current) !== renderKey({ ...original, holdEndMs: current.holdEndMs }) ||
           current.captionEdit !== original.captionEdit ||
           (current.callouts ?? null) !== (original.callouts ?? null)
         ) {
           throw new Error('The clip changed since Undo. The insertion could not be redone.');
         }
+        if (replayRowIds.has(original.id)) liveSplitFrames.push(current);
       }
       tx.delete(segments)
         .where(
@@ -1557,7 +1572,11 @@ export async function restoreSegments(
         )
         .run();
     }
-    putSegmentsBack(tx, taken);
+    const replayHold = holdsForReplay(tx, draftId, liveSplitFrames);
+    putSegmentsBack(tx, {
+      ...taken,
+      rows: taken.rows.map((row) => ({ ...row, holdEndMs: replayHold(row) })),
+    });
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
     checkpoint?.(tx);
   });
@@ -1758,7 +1777,7 @@ async function saveEdit(segmentId: string, value: string): Promise<void> {
     tx.update(segments)
       .set({
         ...changes,
-        holdEndMs: holdAfterPictureEdit(tx, seg, { ...seg, ...changes }),
+        ...pictureHoldEdits(tx, seg, { ...seg, ...changes }),
         thumbnail: ok ? coverRel : null,
       })
       .where(eq(segments.id, segmentId))
@@ -1822,7 +1841,7 @@ export async function resetEdit(segmentId: string): Promise<void> {
     tx.update(segments)
       .set({
         ...changes,
-        holdEndMs: holdAfterPictureEdit(tx, seg, { ...seg, ...changes }),
+        ...pictureHoldEdits(tx, seg, { ...seg, ...changes }),
         thumbnail: ok ? thumbRel : null,
       })
       .where(eq(segments.id, segmentId))

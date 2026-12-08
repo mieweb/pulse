@@ -30,6 +30,9 @@ A whole camera still or newly imported photo starts narration at the beginning o
 resizes to the recorded audio. A video starts at the playhead. For example, recording for
 five seconds from the beginning of a three-second video plays the three seconds of motion and
 holds its final frame for two more seconds. A shorter retake can remove a previous hold.
+If you narrate across an existing freeze with Extend off, the cuts stay in place while you
+record. Later changes to that hold keep the picture through the last word still audible on
+the frozen frame, including words from a correction recorded with Extend off.
 The video's original motion and source audio play at their edited speed. Only narration plays
 during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
 A photo with a narrated final-frame hold also follows the video behavior after you reset its

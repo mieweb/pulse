@@ -6,6 +6,10 @@ import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
 import {
   captureVoiceoverAnchor,
+  narratedVideoEnd,
+  voiceoverHoldCuts,
+  EMPTY_VOICEOVER_ANCHOR,
+  type VoiceoverHoldCut,
   placeVoiceoverTakes,
   validVoiceoverAnchor,
 } from '@/core/media/voiceover-placement';
@@ -223,6 +227,7 @@ function narrationRows(
   }
   const rows: VoiceoverTake[] = [];
   for (const { parts, ...take } of placeVoiceoverTakes(source.takes, source.segments, layout)) {
+    const owner = narratedVideoEnd(take.pictureAnchor);
     for (const part of parts) {
       for (const run of runs) {
         const a = Math.max(part.startMs, run.startMs);
@@ -256,11 +261,22 @@ function narrationRows(
         };
         // Keep the take's chosen fit. Copy the picture-speed ratio separately so a later
         // speed edit or “Restore original speed” can still reproduce the source recording.
+        const ownerIndex = owner
+          ? pieces.findIndex(
+              (piece) =>
+                (piece.segment.voiceoverLineage ?? piece.segment.id) === owner.lineage &&
+                piece.source.endMs === owner.outMs &&
+                piece.holdEndMs > 0 &&
+                a < piece.timeline.endMs &&
+                b > piece.timeline.endMs - piece.holdEndMs,
+            )
+          : -1;
         row.pictureAnchor = captureVoiceoverAnchor(
           row,
           picture,
           undefined,
           part.playbackRate / take.playbackRate,
+          picture[ownerIndex]?.id,
         );
         if (!row.pictureAnchor) throw new Error('The narration could not be placed on this edit.');
         rows.push(row);
@@ -284,22 +300,41 @@ function checkCutRequest(request: ProjectCutRequest, source: Source) {
     throw new Error('The source project changed. Preview the edit again.');
 }
 
-/** Attach fixed-clock legacy recordings to the original picture before it is shortened. */
-function legacyCutAnchors(source: Source, layout: Layout) {
-  const before = Object.fromEntries(
-    source.takes
-      .filter((take) => !take.pictureAnchor || !validVoiceoverAnchor(take.pictureAnchor))
-      .map((take) => [take.id, take.pictureAnchor]),
-  );
-  if (!Object.keys(before).length) return;
-  const total = layout?.totalMs ?? source.segments.reduce((sum, row) => sum + effMs(row), 0);
-  const after = captureVoiceoverAnchor(
-    { startMs: 0, recordStartMs: 0, durationMs: total, trimStartMs: 0 },
-    source.segments,
-    layout,
-  );
-  if (!after) throw new Error('The narration could not be placed on this edit.');
-  return { before, after };
+/** Keep immutable microphone windows for the picture before and after this cut. */
+function cutAnchors(source: Source, layout: Layout, pieces: readonly Piece[]) {
+  const limits = new Map<string, { outMs: number; holdMs: number }[]>();
+  for (const piece of pieces) {
+    const { segment } = piece;
+    const outMs = clipRender(segment).outMs;
+    if (piece.source.endMs !== outMs || piece.holdEndMs >= (segment.holdEndMs ?? 0)) continue;
+    const lineage = segment.voiceoverLineage ?? segment.id;
+    limits.set(lineage, [...(limits.get(lineage) ?? []), { outMs, holdMs: piece.holdEndMs }]);
+  }
+  const before: Record<string, string | null> = {};
+  const holds: Record<string, VoiceoverHoldCut[]> = {};
+  let legacy: string | null = null;
+  for (const take of source.takes) {
+    let anchor = take.pictureAnchor;
+    if (!anchor || !validVoiceoverAnchor(anchor)) {
+      const total = layout?.totalMs ?? source.segments.reduce((sum, row) => sum + effMs(row), 0);
+      legacy ??= captureVoiceoverAnchor(
+        { startMs: 0, recordStartMs: 0, durationMs: total, trimStartMs: 0 },
+        source.segments,
+        layout,
+      );
+      if (!legacy) throw new Error('The narration could not be placed on this edit.');
+      before[take.id] = anchor;
+      anchor = legacy;
+    }
+    const cuts = voiceoverHoldCuts(anchor, limits);
+    if (cuts.length) holds[take.id] = cuts;
+  }
+  if (!legacy && !Object.keys(holds).length) return;
+  return {
+    before,
+    after: legacy ?? EMPTY_VOICEOVER_ANCHOR,
+    ...(Object.keys(holds).length && { holds }),
+  };
 }
 
 /** Keep the original recordings and track settings. Each replaced beat and its captions are
@@ -356,7 +391,7 @@ export async function applyProjectCut(request: ProjectCutRequest) {
     });
   }
   if (!plans.size) throw new Error('This project already matches the edit.');
-  const legacyAnchors = legacyCutAnchors(source, layout);
+  const legacyAnchors = cutAnchors(source, layout, pieces);
   await commitTimelineCuts(
     draftId,
     (tx) => {

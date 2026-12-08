@@ -1,10 +1,13 @@
 import { and, asc, desc, eq, gt } from 'drizzle-orm';
 
 import {
+  voiceoverHoldCuts,
+  replayVoiceoverHoldCuts,
+  EMPTY_VOICEOVER_ANCHOR,
   narratedStillLineage,
   narratedStillStart,
-  narratedVideoEnd,
-  videoHoldLength,
+  narrationHoldFrames,
+  type AnchoredVoiceoverPart,
 } from '@/core/media/voiceover-placement';
 import { extendStillVideo } from '@/utils/video';
 import {
@@ -18,11 +21,17 @@ import {
   voiceoverPictureSignature,
 } from '@/utils/segment-window';
 import { db, expoDb } from './client';
-import { historyCheckpoint } from './undo-history';
-import { parsePersistedHistory } from './persisted-history';
+import {
+  additionHistoryBefore,
+  checkpointHistoryStacks,
+  trimAdditionHistory,
+} from './addition-history';
+import type { PersistedHistory } from './persisted-history';
+import type { Step } from '@/core/types/editor-history';
+import { acceptUndoAddition, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
 import { noteHeldFiles } from './held-files';
 import { LibraryError } from './host-context';
-import { drafts, segments, voiceoverTakes, type Segment } from './schema';
+import { segments, voiceoverTakes, type Segment } from './schema';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const changed = () =>
@@ -118,22 +127,87 @@ function stillTailMs(take: {
   );
 }
 
-/** Update the whole-picture out-point, retaining spatial edits, timed callouts and the stable lineage. */
+/** A split/cut redo was authored for the former movie. Discard it and the steps that depend on
+ * those ranges. Other steps still use the same source photo and timeline identities. */
+function rebaseStillStack(stack: Step[], segment: Segment, durationMs: number): Step[] {
+  let from = 0;
+  stack.forEach((step, index) => {
+    if (
+      step.kind === 'added' &&
+      step.splits?.some((s) => s.before.rows.some((r) => r.id === segment.id))
+    )
+      from = index + 1;
+  });
+  return stack.slice(from).map((step) => {
+    if (step.kind !== 'state') return step;
+    const { snapshot } = step;
+    const value = snapshot.edits[segment.id];
+    const edit = parseEdit(value);
+    if (
+      !value ||
+      !edit ||
+      edit.baseWindow ||
+      edit.startMs !== 0 ||
+      snapshot.fixedStillEnds?.includes(segment.id)
+    )
+      return step;
+    if (edit.endMs === segment.durationMs) {
+      const resized = JSON.stringify({ ...JSON.parse(value), endMs: durationMs });
+      return {
+        ...step,
+        snapshot: { ...snapshot, edits: { ...snapshot.edits, [segment.id]: resized } },
+      };
+    }
+    // A deliberate trim can coincide with the new duration. Remember that boundary so a
+    // subsequent retake cannot mistake it for a whole-still edit.
+    if (edit.endMs === durationMs)
+      return {
+        ...step,
+        snapshot: { ...snapshot, fixedStillEnds: [...(snapshot.fixedStillEnds ?? []), segment.id] },
+      };
+    return step;
+  });
+}
+
+type ResizeStill = (segment: Segment, durationMs: number, newFile?: string) => Segment;
+
+/** Commit the resized movie and revised picture history together. Publish the stacks to the
+ * open editor only after the recording transaction succeeds, including whole-take Undo/Redo. */
+export function withPictureResizes<T>(
+  draftId: string,
+  mutate: (tx: Tx, resizeStill: ResizeStill) => T,
+): T {
+  let active: UndoStacks | undefined;
+  const result = db.transaction((tx) => {
+    const repaired = bindRetainedVideoHolds(tx, draftId);
+    let before: PersistedHistory | null | undefined = repaired?.history;
+    let stored: UndoStacks | null = repaired?.stacks ?? null;
+    active = repaired?.active;
+    const result = mutate(tx, (segment, durationMs, newFile) => {
+      if (durationMs === segment.durationMs && !newFile) return segment;
+      // Active stacks can include a picture edit still waiting for its own row write. Only
+      // advance the durable checkpoint from stacks that already described the persisted picture.
+      if (before === undefined) {
+        before = additionHistoryBefore(expoDb, draftId, 'persisted');
+        stored = before;
+        active = undoAdditionSnapshot(draftId);
+      }
+      const rebase = (stacks: UndoStacks): UndoStacks => ({
+        past: rebaseStillStack(stacks.past, segment, durationMs),
+        future: rebaseStillStack(stacks.future, segment, durationMs),
+      });
+      if (stored) stored = rebase(stored);
+      if (active) active = rebase(active);
+      return resize(tx, segment, durationMs, newFile);
+    });
+    if (before && stored) checkpointHistoryStacks(expoDb, tx, draftId, before, stored);
+    return result;
+  });
+  if (active) acceptUndoAddition(draftId, active);
+  return result;
+}
+
 function resize(tx: Tx, segment: Segment, durationMs: number, newFile?: string) {
-  if (durationMs === segment.durationMs && !newFile) return segment;
-  const checkpoint = tx
-    .select({ value: drafts.undoHistory })
-    .from(drafts)
-    .where(eq(drafts.id, segment.draftId))
-    .get()?.value;
-  let history;
-  try {
-    history = parsePersistedHistory(checkpoint, segment.draftId);
-  } catch {
-    // An unreadable historical checkpoint does not prevent recording on the live picture.
-  }
-  const refreshHistory =
-    history && history.checkpoint === historyCheckpoint(expoDb, segment.draftId);
   const changes = {
     durationMs,
     ...(newFile && { originalFilename: newFile }),
@@ -143,23 +217,16 @@ function resize(tx: Tx, segment: Segment, durationMs: number, newFile?: string) 
     }),
   };
   tx.update(segments).set(changes).where(eq(segments.id, segment.id)).run();
-  // Narration has its own Undo lane. Preserve the matching picture-history checkpoint
-  // across this resize, including a crash/reopen before the editor's next checkpoint.
-  if (refreshHistory)
-    tx.update(drafts)
-      .set({
-        undoHistory: JSON.stringify({
-          ...history,
-          checkpoint: historyCheckpoint(expoDb, segment.draftId),
-        }),
-      })
-      .where(eq(drafts.id, segment.draftId))
-      .run();
   if (newFile) noteHeldFiles(tx, [segment.originalFilename]);
   return { ...segment, ...changes };
 }
 
-export function applyNarratedStill(tx: Tx, picture: Segment[], prepared: Prepared): Segment {
+export function applyNarratedStill(
+  tx: Tx,
+  picture: Segment[],
+  prepared: Prepared,
+  resizeStill: ResizeStill,
+): Segment {
   const segment = picture.find((row) => row.id === prepared.segmentId);
   if (
     !segment ||
@@ -170,50 +237,219 @@ export function applyNarratedStill(tx: Tx, picture: Segment[], prepared: Prepare
   const prior = latestStillTake(tx, segment.draftId, segment.voiceoverLineage ?? segment.id);
   if (prior?.id !== prepared.prior?.id || prior?.trimEndMs !== prepared.prior?.trimEndMs)
     throw changed();
-  return resize(tx, segment, prepared.durationMs, prepared.newFile);
+  return resizeStill(segment, prepared.durationMs, prepared.newFile);
 }
 
-function activeVideoHold(tx: Tx, draftId: string, lineage: string, outMs: number) {
-  // Each independent phrase can use the hold. Corrections trim their predecessor first.
-  let holdMs = 0;
-  for (const take of activeTakes(tx, draftId)) {
-    const owner = narratedVideoEnd(take.pictureAnchor);
-    if (owner?.lineage === lineage && owner.outMs === outMs)
-      holdMs = Math.max(holdMs, videoHoldLength(take, owner.atMs));
+/** Before retained holds were included in cut receipts, the live picture could be
+ * shorter than its owning take. Recover the pictured window and its historical inverse
+ * before a new edit has a chance to erase that evidence. */
+function bindRetainedVideoHolds(tx: Tx, draftId: string) {
+  const picture = tx.select().from(segments).where(eq(segments.draftId, draftId)).all();
+  const structural = picture.filter((s) => parseEdit(s.editState)?.baseWindow);
+  if (!structural.length) return;
+  const holds = videoHolds(tx, draftId).owned;
+  // Older edited copies did not distinguish the retained picture from its narration.
+  // Capture that baseline before a take is changed or removed. Zero records a known
+  // narration-owned frame, even if a later Undo leaves only Across takes on it.
+  for (const row of structural) {
+    if (row.voiceoverLineage || !row.holdEndMs || !row.editState) continue;
+    const base = parseEdit(row.editState)?.baseWindow;
+    if (base?.endMs !== clipRender(row).outMs || base.holdEndMs !== undefined) continue;
+    const holdEndMs = holds.has(heldFrame(row)) ? 0 : row.holdEndMs;
+    const editState = JSON.stringify({
+      ...JSON.parse(row.editState),
+      baseWindow: { ...base, holdEndMs },
+    });
+    tx.update(segments).set({ editState }).where(eq(segments.id, row.id)).run();
   }
-  return holdMs || null;
+  const mismatches = structural.filter((s) => (holds.get(heldFrame(s)) ?? 0) > (s.holdEndMs ?? 0));
+  if (!mismatches.length) return;
+  const history = additionHistoryBefore(expoDb, draftId, 'persisted');
+  const session = undoAdditionSnapshot(draftId);
+  const priorPast = history?.past ?? session?.past ?? [];
+  const past = [...priorPast];
+  const takes = tx
+    .select({ id: voiceoverTakes.id, anchor: voiceoverTakes.pictureAnchor })
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .all();
+  let revisedHistory = false;
+  for (const live of mismatches) {
+    let piece: Segment = live;
+    const cuts: { index: number; holdMs: number }[] = [];
+    for (let i = past.length - 1; i >= 0; i--) {
+      const step = past[i];
+      if (step.kind !== 'added') continue;
+      const split = step.splits?.find((s) => s.appliedIds?.includes(piece.id));
+      const original = split?.before.rows.find((s) => sameHoldFrame(s, piece));
+      if (!original) continue;
+      if ((original.holdEndMs ?? 0) > (piece.holdEndMs ?? 0))
+        cuts.unshift({ index: i, holdMs: piece.holdEndMs ?? 0 });
+      piece = original;
+    }
+    // Without a retained receipt only a positive, still-visible portion identifies a
+    // reviewed tail. A missing tail could also belong to an undone recording or trim.
+    if (!cuts.length && live.holdEndMs) cuts.push({ index: -1, holdMs: live.holdEndMs });
+    for (const cut of cuts) {
+      const limits = new Map([
+        [live.voiceoverLineage ?? live.id, [{ outMs: clipRender(live).outMs, holdMs: cut.holdMs }]],
+      ]);
+      const step = past[cut.index];
+      const receipt = step?.kind === 'added' ? step.legacyAnchors : undefined;
+      const holds = { ...receipt?.holds };
+      let changed = false;
+      for (const take of takes) {
+        if (!take.anchor) continue;
+        const changes = voiceoverHoldCuts(take.anchor, limits);
+        if (!changes.length) continue;
+        const next = replayVoiceoverHoldCuts(take.anchor, changes, false);
+        holds[take.id] = [...(holds[take.id] ?? []), ...changes];
+        take.anchor = next;
+        tx.update(voiceoverTakes)
+          .set({ pictureAnchor: next })
+          .where(eq(voiceoverTakes.id, take.id))
+          .run();
+        changed = true;
+      }
+      if (step?.kind === 'added' && changed) {
+        past[cut.index] = {
+          ...step,
+          legacyAnchors: { before: {}, after: EMPTY_VOICEOVER_ANCHOR, ...receipt, holds },
+        };
+        revisedHistory = true;
+      }
+    }
+  }
+  if (revisedHistory) {
+    const stacks = history && { past, future: history.future };
+    if (stacks) {
+      const retained = trimAdditionHistory(expoDb, draftId, stacks);
+      if (retained.past.length !== past.length || retained.future.length !== stacks.future.length)
+        throw new Error('This narration change cannot retain the existing picture Undo history.');
+    }
+    const activeStep = (step: Step): Step => {
+      if (step.kind !== 'added' || !step.splits?.length) return step;
+      const changed = past.find(
+        (candidate, i) =>
+          candidate !== priorPast[i] &&
+          candidate.kind === 'added' &&
+          candidate.splits?.[0]?.rightId === step.splits?.[0]?.rightId,
+      );
+      return changed?.kind === 'added' ? { ...step, legacyAnchors: changed.legacyAnchors } : step;
+    };
+    return {
+      history,
+      stacks,
+      active: session && {
+        past: session.past.map(activeStep),
+        future: session.future.map(activeStep),
+      },
+    };
+  }
 }
 
-/** Trimming away a held frame removes its tail; restoring that source out-point restores its narration. */
-export function holdAfterPictureEdit(tx: Tx, before: Segment, after: Segment) {
-  if (sameHoldFrame(before, after)) return undefined;
-  return activeVideoHold(
-    tx,
-    after.draftId,
-    after.voiceoverLineage ?? after.id,
-    clipRender(after).outMs,
+/** Each independent phrase may use this frame. A project cut can retain just the
+ * beginning of the frozen interval even though the original mic file is longer. */
+function videoHolds(tx: Tx, draftId: string) {
+  const required = new Map<string, number>();
+  const owned = new Map<string, number>();
+  for (const take of activeTakes(tx, draftId)) {
+    for (const frame of narrationHoldFrames(take)) {
+      const key = JSON.stringify([frame.lineage, frame.outMs]);
+      required.set(key, Math.max(required.get(key) ?? 0, frame.holdMs));
+      if (frame.owner) owned.set(key, Math.max(owned.get(key) ?? 0, frame.holdMs));
+    }
+  }
+  return { required, owned };
+}
+
+const heldFrame = (s: Segment) => JSON.stringify([s.voiceoverLineage ?? s.id, clipRender(s).outMs]);
+
+/** Some earlier edited copies have a retained frozen picture and no narration-owner
+ * metadata. Preserve that known picture duration as a property of its structural out-point. */
+const retainedHold = (s: Segment) => {
+  const base = parseEdit(s.editState)?.baseWindow;
+  return base?.endMs === clipRender(s).outMs ? (base?.holdEndMs ?? 0) : 0;
+};
+
+export function pictureHoldEdits(tx: Tx, before: Segment, after: Segment) {
+  if (sameHoldFrame(before, after)) return {};
+  const { required, owned } = videoHolds(tx, after.draftId);
+  const base = parseEdit(before.editState)?.baseWindow;
+  const changes: Partial<Pick<Segment, 'editState' | 'holdEndMs'>> = {};
+  if (
+    after.editState &&
+    before.holdEndMs &&
+    base &&
+    base.holdEndMs === undefined &&
+    base.endMs === clipRender(before).outMs &&
+    !owned.has(heldFrame(before))
+  ) {
+    changes.editState = JSON.stringify({
+      ...JSON.parse(after.editState),
+      baseWindow: { ...base, holdEndMs: before.holdEndMs },
+    });
+  }
+  changes.holdEndMs = Math.max(retainedHold(after), required.get(heldFrame(after)) ?? 0) || null;
+  return changes;
+}
+
+/** A dormant row retains the picture's own hold. Replay adds the duration required by the
+ * takes that still exist, even if recordings were removed while the row was absent. */
+export function savedReplayRows(tx: Tx, draftId: string, rows: Segment[]): Segment[] {
+  if (!rows.some((row) => row.holdEndMs)) return rows;
+  const { required, owned } = videoHolds(tx, draftId);
+  return rows.map((row) =>
+    row.holdEndMs &&
+    owned.has(heldFrame(row)) &&
+    (required.get(heldFrame(row)) ?? 0) >= row.holdEndMs
+      ? { ...row, holdEndMs: retainedHold(row) || null }
+      : row,
   );
 }
 
-/** Restore the picture length required by the remaining active recordings. */
-export function restoreNarratedPictureLength(tx: Tx, draftId: string, anchor: string | null) {
-  const end = narratedVideoEnd(anchor);
-  if (end) {
-    const segment = tx
-      .select()
-      .from(segments)
-      .where(eq(segments.draftId, draftId))
-      .all()
-      .find(
-        (s) => (s.voiceoverLineage ?? s.id) === end.lineage && clipRender(s).outMs === end.outMs,
-      );
-    if (!segment) return;
-    const holdEndMs = activeVideoHold(tx, draftId, end.lineage, end.outMs);
-    if (holdEndMs !== segment.holdEndMs)
-      tx.update(segments).set({ holdEndMs }).where(eq(segments.id, segment.id)).run();
-    return;
+/** Applied and dormant split rows can predate later narration. Preserve transferred picture-only
+ * holds when there is no owner, and carry the live frame's length through an ordinary split. */
+export function holdsForReplay(tx: Tx, draftId: string, liveSplitFrames: readonly Segment[]) {
+  const splitFrames = new Map(liveSplitFrames.map((s) => [heldFrame(s), s.holdEndMs ?? 0]));
+  const { required, owned } = videoHolds(tx, draftId);
+  return (s: Segment) => {
+    const key = heldFrame(s);
+    const saved = owned.has(key) ? 0 : (splitFrames.get(key) ?? s.holdEndMs ?? 0);
+    return Math.max(retainedHold(s), required.get(key) ?? 0, saved) || null;
+  };
+}
+
+/** Refresh the final frames whose owning microphone windows changed in this transaction. */
+export function refreshVideoHolds(
+  tx: Tx,
+  draftId: string,
+  takes: readonly AnchoredVoiceoverPart[],
+) {
+  const keys = new Set(
+    takes.flatMap((t) => narrationHoldFrames(t).map((f) => JSON.stringify([f.lineage, f.outMs]))),
+  );
+  if (!keys.size) return;
+  const { required } = videoHolds(tx, draftId);
+  for (const s of tx.select().from(segments).where(eq(segments.draftId, draftId)).all()) {
+    const key = heldFrame(s);
+    if (!keys.has(key)) continue;
+    const holdEndMs = Math.max(required.get(key) ?? 0, retainedHold(s)) || null;
+    if (s.holdEndMs !== holdEndMs)
+      tx.update(segments).set({ holdEndMs }).where(eq(segments.id, s.id)).run();
   }
-  const lineage = narratedStillLineage(anchor);
+}
+
+/** Restore the picture length required by the remaining active recordings. */
+export function restoreNarratedPictureLength(
+  tx: Tx,
+  draftId: string,
+  take: AnchoredVoiceoverPart,
+  resizeStill: ResizeStill,
+  affected: readonly AnchoredVoiceoverPart[] = [],
+) {
+  refreshVideoHolds(tx, draftId, [take, ...affected]);
+  const lineage = narratedStillLineage(take.pictureAnchor);
   if (!lineage) return;
   const segment = tx
     .select()
@@ -224,5 +460,5 @@ export function restoreNarratedPictureLength(tx: Tx, draftId: string, anchor: st
   if (!segment) return;
   const prior = latestStillTake(tx, draftId, lineage);
   const length = prior ? narratedStillMs(stillTailMs(prior)) : STILL_FALLBACK_MS;
-  if (length !== segment.durationMs) resize(tx, segment, length);
+  if (length !== segment.durationMs) resizeStill(segment, length);
 }

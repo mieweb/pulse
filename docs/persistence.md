@@ -16,13 +16,33 @@ MP4 in `original_filename`. Its initial timeline duration is three seconds. A sa
 voiceover and the new picture duration commit together. If the picture needs a longer movie,
 the replacement is written before the transaction. Shorter retakes use an earlier out-point
 in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
-photo as well as the clip. Earlier photo imports and video clips have a null `still_image`.
+photo as well as the clip. When narration changes a whole still’s duration, spatial edits in
+the open and saved Undo stacks follow its new out-point. Explicit trim endpoints stay fixed.
+A split or cut waiting in Redo was recorded against the previous still movie and its ranges.
+Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
+imports and video clips have a null `still_image`.
 
 Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
 file and its trim window stay intact. The hold and narration commit together. A take’s
 picture anchor identifies the source out-point where the hold begins, so a shorter retake
 or Undo can restore the previous cut. Preview and export render the same frame through
 the hold. Earlier recordings that span a video and a still retain their original anchors.
+
+A project cut that shortens a frozen ending limits the stored microphone windows at that frame.
+Its Undo receipt stores the affected frozen windows. Unrelated windows stay on the take. A
+later recording can extend the picture again while the words removed by the cut stay trimmed.
+An edited copy associates the retained narration with the copied frame’s new identity. Split
+replay recalculates the hold from the surviving narration and retains any independent picture
+hold.
+
+On a narration edit, older drafts can recover a missing limit from the retained picture and its
+saved cut history. The Undo receipt records the changed frozen windows. A visible portion of a
+hold can still bound the audio when that history has expired. If the receipt exceeds the
+existing picture-history limits, the narration write rolls back and preserves the saved cut,
+recording and Undo history. Older edited copies may lack ownership metadata. Before changing
+narration or trimming the copy, Pulse preserves its known picture hold at the original
+out-point. Removing the take or restoring the trimmed frame keeps that duration. If neither the
+saved picture nor history records an earlier hold, its length cannot be recovered.
 
 For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
 microphone samples that belong to it. The current picture sets their playback duration.
