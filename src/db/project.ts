@@ -24,6 +24,7 @@ import * as schema from './schema';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
+import { projectSpotlightTables } from './project-spotlights';
 
 // The `pulse-project` document (v2): every row of the chosen drafts — or of the whole library —
 // with every column, read from the Drizzle schema so a new column is carried without code here.
@@ -41,7 +42,7 @@ export type ProjectDocument = {
   /** The newest migration applied to the source library (`when` in drizzle's journal). */
   schemaVersion: number | null;
   exportedAt: number;
-  /** Rows by SQL table name, keyed by the schema's property names. */
+  /** Rows by SQL table name. Segment overlays travel under the portable name `spotlights`. */
   tables: Record<string, Row[]>;
   /**
    * Files (relative to the documents folder) the rows need, with their sizes and native MD5. In a
@@ -280,7 +281,7 @@ export function buildProject(
     scope: draftIds ? 'selection' : 'library',
     schemaVersion: schemaVersion(conn),
     exportedAt: opts.now,
-    tables,
+    tables: projectSpotlightTables(tables, 'export'),
     media,
   };
 }
@@ -367,6 +368,7 @@ export function checkProject(value: unknown): ProjectDocument {
   const known = new Map(
     TABLES.map((t) => [tableName(t), new Set(Object.keys(getTableColumns(t)))]),
   );
+  known.get('segments')!.add('spotlights');
   for (const [name, rows] of Object.entries(doc.tables)) {
     // Never written into a document: one that carries them wasn't made by Pulse.
     if (LOCAL_TABLES.has(name)) throw new Error(DAMAGED_PROJECT);
@@ -379,7 +381,7 @@ export function checkProject(value: unknown): ProjectDocument {
   }
   // Every child row's parent is in the file: a copy remaps ids through its parent, and an orphan
   // would land under `drafts/undefined/`.
-  const t = doc.tables;
+  const t = projectSpotlightTables(doc.tables, 'import');
   const idsOf = (rows: Row[] | undefined) => new Set((rows ?? []).map((r) => r.id));
   const draftIds = idsOf(t.drafts);
   const segmentIds = idsOf(t.segments);
@@ -443,7 +445,7 @@ export function checkProject(value: unknown): ProjectDocument {
     }
     if (m.entry !== undefined) entries.add(m.entry);
   }
-  return doc;
+  return { ...doc, tables: t };
 }
 
 /**
@@ -491,7 +493,7 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
         t === schema.settings ? ne(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY) : undefined;
       tx.delete(t).where(replacedRows).run();
     }
-    insertAll(tx, doc.tables);
+    insertAll(tx, projectSpotlightTables(doc.tables, 'import'));
     if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
       for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
     }
@@ -584,7 +586,7 @@ export type CopyPlan = {
  * place (a link's or a host's), and the merged export (merged again). Pure; `commitCopy` writes it.
  */
 export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan {
-  const t = doc.tables;
+  const t = projectSpotlightTables(doc.tables, 'import');
   const draftIds = new Map((t.drafts ?? []).map((r) => [r.id as string, freshId()]));
   // Snapshot-only IDs (e.g. a deleted clip) and dormant redo rows also belong to this copy.
   // Maps are per draft: even a historical reference to another draft's old ID cannot link the

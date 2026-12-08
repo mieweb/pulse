@@ -89,6 +89,7 @@ export async function mergeWithEditor(
       lines: overlays.lines,
       style: captionStyleFor(overlays.captionY),
       signal,
+      onProgress: (p) => onProgress(0.45 + p * 0.25),
     });
     try {
       if (!raster.frames.length) {
@@ -101,7 +102,7 @@ export async function mergeWithEditor(
         height,
         raster.frames,
         signal,
-        (p) => onProgress(0.45 + 0.55 * p),
+        (p) => onProgress(0.7 + 0.3 * p),
       );
       return { path, durationMs: result.durationMs };
     } finally {

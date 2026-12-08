@@ -81,7 +81,7 @@ export function TrackButton({
  */
 export function EditorAddMenu({
   videoActions,
-  onAddCallout,
+  onAddSpotlight,
   onOpenVoiceover,
   busy,
   progress,
@@ -91,7 +91,7 @@ export function EditorAddMenu({
   onOpen,
 }: {
   videoActions: MenuAction[];
-  onAddCallout?: () => void;
+  onAddSpotlight?: () => void;
   onOpenVoiceover: () => void;
   /** The "+" was pressed, before the menu opens. */
   onOpen?: () => void;
@@ -112,7 +112,7 @@ export function EditorAddMenu({
       : 'Adds clips at the playhead, splitting the current clip if needed. At the end, appends a new beat.';
   return (
     <PlusMenu
-      sections={editorAddSections(videoActions, onAddCallout, onOpenVoiceover)}
+      sections={editorAddSections(videoActions, onAddSpotlight, onOpenVoiceover)}
       enabled={!busy}
       onOpen={onOpen}
       label={label}

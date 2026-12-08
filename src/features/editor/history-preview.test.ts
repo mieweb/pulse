@@ -194,7 +194,7 @@ it.each(['split', 'cut'] as const)(
     };
     const rows = historyPreviewRows('undo', { past: [callout, structural], future: [] }, current);
     expect(rows[1]).toMatchObject({
-      title: 'Add callout',
+      title: 'Add spotlight',
       location: keepLeft ? 'Beat 5 · 0:17.0' : 'Beat 5 · 0:12.0',
       atMs: keepLeft ? 17000 : 12000,
     });
@@ -221,6 +221,17 @@ it('resolves callout source timing against the current beat and reports a hidden
     current,
   );
   expect(result.map((r) => r.atMs)).toEqual([null, 10750]);
+  expect(result[1].title).toBe('Add spotlight');
+  const edited = { ...callout, x: 0.7 };
+  const future = [
+    { ...step, before: callout, after: edited },
+    { ...step, before: edited, after: null },
+  ];
+  expect(
+    historyPreviewRows('redo', { past: [], future }, current)
+      .map((row) => row.title)
+      .sort(),
+  ).toEqual(['Edit spotlight', 'Remove spotlight']);
 });
 
 it('locates an edit to a callout on the retained part of the final frame', () => {

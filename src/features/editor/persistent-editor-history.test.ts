@@ -1,3 +1,4 @@
+import { followSamples, makeFollowTrack, sliceFollowTrack } from '@/core/media/callout-follow';
 import { afterAll, afterEach, describe, expect, it, jest } from '@jest/globals';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -360,6 +361,127 @@ describe('persistent editor Undo on a migrated library', () => {
     expect(second.failed).not.toHaveBeenCalled();
   });
 
+  it('guards a direct spotlight against a changed beat and replays its completed path in one step', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'one-tap');
+    const session = open(draft);
+    const follow = makeFollowTrack(
+      {
+        startMs: 20,
+        endMs: 1000,
+        referenceMs: 20,
+        referenceX: 0.4,
+        referenceY: 0.3,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.4, 0.3, 1, true],
+        [150, 0.42, 0.3, 1, true],
+        [400, 0.42, 0.3, 0, false],
+      ],
+    );
+    const mark = {
+      id: 'new',
+      type: 'arrow' as const,
+      x: 0.4,
+      y: 0.3,
+      endMode: 'automatic' as const,
+      startMs: 20,
+      endMs: 400,
+      follow,
+    };
+    const place = () =>
+      editCallout(draft, clip.id, null, mark, 'edit', undefined, () => true, clip.relative);
+    conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', speedEdit, clip.id);
+    await expect(place()).rejects.toThrow('changed');
+    expect(await loadCallouts(draft)).toEqual([]);
+    conn.runSync('UPDATE segments SET edit_state = NULL WHERE id = ?', clip.id);
+    expect(await place()).toBe(true);
+    expect(session.store.getState().past.at(-1)).toMatchObject({
+      kind: 'callout',
+      before: null,
+      after: mark,
+    });
+    session.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([]);
+    session.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...mark, clipId: clip.id }]);
+  });
+
+  it('reopens a follow edit and replays both the original static callout and its path', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'target');
+    const first = open(draft);
+    const base = { id: 'target', type: 'circle' as const, x: 0.2, y: 0.3, startMs: 0, endMs: 900 };
+    const follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs: 900,
+        referenceMs: 300,
+        referenceX: 0.4,
+        referenceY: 0.3,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.2, 0.3, 0.8, true],
+        [300, 0.4, 0.3, 1, true],
+        [600, 0.4, 0.3, 0.1, false],
+      ],
+    );
+    const tracked = { ...base, follow };
+    await editCallout(draft, clip.id, null, base, 'place');
+    await editCallout(draft, clip.id, base, tracked, 'edit');
+    await first.close();
+    const second = open(draft);
+    expect(await loadCallouts(draft)).toEqual([{ ...tracked, clipId: clip.id }]);
+    second.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...base, clipId: clip.id }]);
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...tracked, clipId: clip.id }]);
+    await expect(editCallout(draft, clip.id, base, { ...base, x: 0.6 }, 'edit')).rejects.toThrow(
+      'changed',
+    );
+  });
+
+  it('keeps a shape edit on a maximum-length moving spotlight undoable after reopening', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'long-screen');
+    const endMs = 1_200_000;
+    conn.runSync('UPDATE segments SET duration_ms=? WHERE id=?', endMs, clip.id);
+    const follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs,
+        referenceMs: 0,
+        referenceX: 0,
+        referenceY: 0.5,
+        video: { width: 1080, height: 1920, rotation: 0 },
+      },
+      Array.from({ length: 36_000 }, (_, i) => [(i * 100) / 3, (i % 600) / 600, 0.5, 1, true]),
+    );
+    const arrow = { id: 'long', type: 'arrow' as const, startMs: 0, endMs, x: 0, y: 0.5, follow };
+    const circle = { ...arrow, type: 'circle' as const };
+    const first = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    await editCallout(draft, clip.id, arrow, circle, 'edit');
+    await first.close();
+    const stored = conn.getFirstSync<{ n: number }>(
+      'SELECT length(CAST(undo_history AS BLOB)) AS n FROM drafts WHERE id=?',
+      draft,
+    )!.n;
+    expect(stored).toBeGreaterThan(follow.samples.length * 2);
+    expect(stored).toBeLessThanOrEqual(HISTORY_MAX_JSON_BYTES);
+    const second = open(draft);
+    second.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
   it('keeps old and bound baked-clock callouts dormant after Reset, including during Undo and Redo', async () => {
     const draft = await createDraft();
     const clip = await add(draft, 'legacy');
@@ -398,7 +520,7 @@ describe('persistent editor Undo on a migrated library', () => {
     );
     await expect(
       editCallout(draft, clip.id, null, { ...arrow, id: 'stale' }, 'place'),
-    ).rejects.toThrow('callout changed');
+    ).rejects.toThrow('spotlight changed');
     const onOriginal = { ...arrow, id: 'original', sourceLineage: `original:${clip.id}` };
     await editCallout(draft, clip.id, null, onOriginal, 'place');
     expect(await visible()).toEqual({ preview: ['original'], movie: ['original'] });
@@ -499,7 +621,23 @@ describe('persistent editor Undo on a migrated library', () => {
       baked.relative,
       clip.id,
     );
+    const follow = makeFollowTrack(
+      {
+        startMs: 100,
+        endMs: 800,
+        referenceMs: 100,
+        referenceX: 0.25,
+        referenceY: 0.4,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [100, 0.25, 0.4, 1, true],
+        [450, 0.5, 0.5, 0.95, true],
+        [700, 0.5, 0.5, 0.1, false],
+      ],
+    );
     const arrow = {
+      follow,
       id: 'star',
       sourceLineage: clip.id,
       type: 'arrow' as const,
@@ -523,8 +661,28 @@ describe('persistent editor Undo on a migrated library', () => {
     const split = await loadCallouts(draft);
     expect(split).toEqual(
       expect.arrayContaining([
-        { ...arrow, clipId: clip.id, endMs: 500 },
-        { ...arrow, id: expect.any(String), clipId: 'split-screen', startMs: 500 },
+        {
+          ...arrow,
+          follow: sliceFollowTrack(follow, 100, 500),
+          clipId: clip.id,
+          endMs: 500,
+          endMode: 'automatic',
+        },
+        {
+          ...arrow,
+          follow: sliceFollowTrack(follow, 500, 800),
+          id: expect.any(String),
+          clipId: 'split-screen',
+          startMs: 500,
+          endMs: 700,
+          endMode: 'automatic',
+        },
+      ]),
+    );
+    expect(split.map((c) => followSamples(c.follow!).map(([ms]) => ms))).toEqual(
+      expect.arrayContaining([
+        [100, 450],
+        [450, 700],
       ]),
     );
     expect(new Set(split.map((c) => c.id)).size).toBe(2);

@@ -158,7 +158,7 @@ The first row is the next edit that arrow will apply. Tap a row with a timeline 
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
 For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
-If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
+If a later split or cut moved a caption or spotlight onto another beat, its history entry jumps to
 the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
 time, the entry says **Beat start**.
 
@@ -283,11 +283,11 @@ open. After the failure cleared, tapping **Delete transcript** again completed t
 
 ## Timeline track buttons
 
-In **Timeline**, tap the arrow and plus to start placing a callout at the playhead. Tap the
+In **Timeline**, tap the target and plus to add a spotlight at the playhead. Tap the
 picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
 videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
 recording. In either view, the **+** menu at the other end of the video track follows the tracks
-from top to bottom. Dividers group the available video sources between **Add Callout** and **Voiceover**.
+from top to bottom. Dividers group the available video sources between **Add Spotlight** and **Voiceover**.
 **Capture** opens the camera for the current draft.
 
 The iOS menu keeps this top-to-bottom order when it opens above the button. The available video
@@ -845,8 +845,8 @@ in that order before the existing clip. One Undo removed all three and Redo rest
 At Accessibility Medium text size the editor’s menu opened, the media action was readable and
 canceling the picker preserved the timeline. At the same text size, one recorder import created
 a draft with the selected green and red videos in tap order. One Undo removed them together and
-Redo restored both. The original screenshots came from a development build that also showed an
-unrelated Add Callout command.
+Redo restored both. The original screenshots came from a development build that also showed a
+spotlight placement command.
 [Previous video picker](../screenshots/validation/ordered-media/before-picker.jpg) ·
 [Numbered selection](../screenshots/validation/ordered-media/after-picker.jpg) ·
 [Timeline after Add](../screenshots/validation/ordered-media/after-editor.jpg) ·
@@ -857,8 +857,25 @@ XCTest could read the system thumbnail labels but direct activation failed, so t
 tapped their reported frames. Retest spoken selection order with VoiceOver and thumb reach with
 either hand on an iPhone. Android picker behavior also needs a runtime check.
 
-## Callouts and caption burn-in
+## Spotlights and caption burn-in
 
-**+ → Add Callout** pauses the picture. Tap a target or use **Aim with buttons**, the four directional controls and the checkmark to place it. The same lower controls can move an existing callout. Selecting its timeline entry opens timing controls and the shape picker. To set either boundary without dragging, play the video, pause, and tap **Start here** or **End here**. Shape icons sit below the paused video. The X and checkmark stay together above the keyboard while editing a bubble. The caption burn-in checkbox is in the lower Captions tools and the project’s caption model sheet. Export also offers the setting.
+**+ → Add Spotlight** pauses the picture. Tap to follow a target, or choose **Stay fixed** to mark an area for the rest of the beat. **Aim with buttons** and the lower checkmark let you place the mark with one thumb. The same lower controls can move a fixed spotlight. Selecting its timeline entry opens timing controls and the shape picker. To set either boundary without dragging, play the video, pause, and tap **Start here** or **End here**. Shape icons sit below the paused video. The X and checkmark stay together above the keyboard while editing a bubble. The caption burn-in checkbox is in the lower Captions tools and the project’s caption model sheet. Export also offers the setting.
 
 On an iPhone 17 Pro simulator the picker supported the default and XXL text sizes, including bubble entry, and the button-based Move flow worked at XXL. Physical reach with either hand and spoken VoiceOver remain unverified. [Editor and export evidence](testing/callout-prototype.md)
+
+### Follow target
+
+Choose **+ → Add Spotlight** and tap a detail in the paused picture, or use **Aim with buttons**
+and the lower checkmark. Pulse follows from that frame and looks for the target through the
+end of the beat. For a static callout that's already on the picture, **Follow target** uses its mark
+directly. A manually chosen end time is kept. Placement and analysis both offer Cancel.
+If a tap lands on an area with too little detail to follow, **Keep here** saves it as fixed,
+**Tap again** returns to that frame, and **Cancel** discards the placement.
+The selected spotlight displays the current frame’s confidence. **Review loss** seeks to
+the next flagged interval, even when the spotlight is hidden. A temporary loss holds the mark for one second, then hides it until the
+target returns. The **Keep loss** checkbox in the lower timing controls keeps the mark visible
+throughout a temporary loss. If the target is still missing at the end of the beat, the automatic spotlight and
+its timeline bar end at the first frame of that final loss. **Retarget** picks a new reference,
+including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
+Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
+checks are recorded in [Follow target verification](testing/spotlights.md).

@@ -1,13 +1,16 @@
 import { ImageFormat, Skia } from '@shopify/react-native-skia';
 import { randomUUID } from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
+import { Platform } from 'react-native';
+
+import { REELS_TARGET } from '@/core/media/merge-signature';
 
 import type { TranscriptLine } from '@/core/types/transcription';
 import { cacheDir } from '@/utils/storage-root';
 import { loadCaptionFont } from './caption-font';
 import type { CaptionStyle } from './caption-style';
 import { captionFontSize, drawOverlay, OVERLAY_HEIGHT, prepareOverlay } from './overlay-compositor';
-import { overlayBoundaries, type OverlayCallout } from './overlay-timing';
+import { containsOutputFrame, overlayBoundaries, type OverlayCallout } from './overlay-timing';
 
 type Options = {
   lines: readonly TranscriptLine[];
@@ -18,6 +21,7 @@ type Options = {
   height: number;
   durationMs: number;
   signal: AbortSignal;
+  onProgress?: (progress: number) => void;
 };
 
 function checkAbort(signal: AbortSignal) {
@@ -46,6 +50,7 @@ export async function rasterizeOverlays({
   height,
   durationMs,
   signal,
+  onProgress,
 }: Options) {
   checkAbort(signal);
   const frames: Frame[] = [];
@@ -73,11 +78,17 @@ export async function rasterizeOverlays({
     for (let i = 0; i + 1 < times.length; i++) {
       // Run the completion screen's progress, cancel, and navigation handlers on long projects.
       if (Date.now() - yieldedAt > 16) {
+        onProgress?.(i / (times.length - 1));
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         yieldedAt = Date.now();
       }
       checkAbort(signal);
       const startMs = times[i];
+      const endMs = times[i + 1];
+      // Android can also draw at irregular source PTS between grid points. Only the Apple
+      // compositor guarantees constant-frame-rate requests (OverlayMovie.frameDuration).
+      if (Platform.OS === 'ios' && !containsOutputFrame(startMs, endMs, REELS_TARGET.targetFps))
+        continue;
       canvas.clear(clear);
       const bounds = drawOverlay(canvas, model, startMs, style.y);
       if (!bounds) continue;
@@ -95,11 +106,12 @@ export async function rasterizeOverlays({
         const file = new File(directory, `${i}.png`);
         file.create();
         file.write(bytes);
-        frames.push({ startMs, endMs: times[i + 1], uri: file.uri, ...rect });
+        frames.push({ startMs, endMs, uri: file.uri, ...rect });
       } finally {
         image.dispose();
       }
     }
+    onProgress?.(1);
     return { frames, cleanup };
   } catch (error) {
     cleanup();

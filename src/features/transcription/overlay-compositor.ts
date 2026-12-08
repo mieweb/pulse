@@ -13,7 +13,7 @@ import type { CaptionStyle } from './caption-style';
 import { captionRows } from './caption-track';
 import { wordGap } from './group-lines';
 import { drawMovedCallout, prepareCallouts, type OverlayRect } from './overlay-callout';
-import type { OverlayCallout } from './overlay-timing';
+import { sampleAt, type OverlayCallout } from './overlay-timing';
 
 // Both render targets use this logical height. A font's hinting, its metrics, paragraph wrapping
 // and the caption box therefore agree even when previewing a 1920-pixel movie at 400 points.
@@ -215,8 +215,18 @@ export function drawOverlay(
   let bounds: OverlayRect | null = null;
   for (const callout of overlay.callouts) {
     if (timeMs >= callout.startMs && timeMs < callout.endMs) {
-      if (moved && callout.id === moved.id) {
-        const rect = drawMovedCallout(c, callout, moved.x, moved.y, overlay.width, OVERLAY_HEIGHT);
+      const sampled = callout.motion && sampleAt(callout.motion, timeMs);
+      if (sampled && !sampled.visible) continue;
+      const position = moved && callout.id === moved.id ? moved : sampled;
+      if (position) {
+        const rect = drawMovedCallout(
+          c,
+          callout,
+          position.x,
+          position.y,
+          overlay.width,
+          OVERLAY_HEIGHT,
+        );
         bounds = union(bounds, rect);
       } else {
         c.drawPicture(callout.picture);

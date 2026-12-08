@@ -522,7 +522,11 @@ export function historyPreviewRows(
         }
       }
     } else if (step.kind === 'callout') {
-      const title = !step.before ? 'Add callout' : !step.after ? 'Remove callout' : 'Edit callout';
+      const title = !step.before
+        ? 'Add spotlight'
+        : !step.after
+          ? 'Remove spotlight'
+          : 'Edit spotlight';
       const callout =
         (direction === 'undo' ? step.after : step.before) ?? step.before ?? step.after;
       const source = sources.get(step.clipId);

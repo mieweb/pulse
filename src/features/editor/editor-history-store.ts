@@ -257,7 +257,7 @@ export function createEditorHistory(deps: HistoryDeps) {
           .flush()
           .then(() => {
             if (plan.kind === 'callout') {
-              if (!deps.replayCallout) throw new Error('Callout history is unavailable.');
+              if (!deps.replayCallout) throw new Error('Spotlight history is unavailable.');
               return deps.replayCallout(plan.step, direction);
             }
             if (!deps.replayNarrationCaption)

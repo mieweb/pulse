@@ -321,6 +321,48 @@ shape, text or removal edit records its own before/after value. The overlay and 
 commit in the same SQLite transaction. Undo or a later manual edit prevents a pending detector
 result from replacing the stored timing.
 
+A callout with **Follow target** also stores its analyzed source window, reference time and
+upright source point, video dimensions and rotation, and a timestamped path. Each sample
+holds until the next source presentation timestamp. A lost sample retains the last reliable
+position and records its confidence. Identical consecutive states share a record. Split
+clips keep the state on screen at the cut, including a frame held across it. Preview and
+export project these coordinates through the current crop, rotation, mirror, trim and speed.
+An automatic spotlight has two end times. The track records how far Pulse looked for the
+target. The callout ends at the first lost source timestamp if no later frame regains lock.
+During a temporary loss, the spotlight holds its last reliable position for one second of
+edited playback, then disappears until the target returns. When a trim or split starts
+inside that loss, the timer still runs from the first lost frame. The optional per-spotlight
+`keepLoss` boolean keeps that position visible throughout a temporary loss. A missing
+value uses the one-second default. Changing the preference preserves the saved analysis.
+The timeline bar and export use the callout end. The longer analyzed window
+keeps confidence, **Review loss** and **Retarget** available after that end. Reopening an
+older spotlight computes its automatic end from the saved track without running the
+detector again. **End here** keeps a manually chosen boundary.
+
+**Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
+preview enters the document with the completed path as one undoable placement.
+A static callout records whether its end came from placement or departure detection
+(`endMode: automatic`) or from **End here** (`manual`). **Follow target** uses the existing
+mark on its first visible frame. For an automatic callout, it scans to the current beat end
+and saves the end it detects.
+For older records, retained placement history can confirm an automatic end. A manually
+edited or untraceable static end keeps its stored time. **Retarget** can change the detected
+end of an automatic spotlight and preserves an explicit manual end.
+
+A manual **Start here** or **End here** edit within the analyzed window reuses the saved path.
+Extending beyond it tracks the requested source interval using the original reference picture
+and target point. Split copies can read that reference from elsewhere in the same source file.
+The new timing and trajectory commit together as one Undo step after analysis succeeds.
+Cancelling an extension or a read failure preserves the previous timing and path. For an older
+draft whose callout already extends past its saved path, setting that boundary again also
+analyzes the uncovered interval.
+
+The optional `follow` field fits the existing segment JSON. Each changed frame takes 14
+bytes before base64 encoding. A 36,000-frame request has at most 672,000 characters of
+sample data. The saved-history size limit still applies across the project. A shape change
+can therefore keep both sides of a maximum-length path in one Undo step. Tracking completes
+as one edit. Cancelling leaves the previous callout available. [Spotlight verification](testing/spotlights.md)
+
 Migration 0022 adds `drafts.undo_history`: version 1 JSON containing both stacks and a checkpoint
 of the current clip order, sources, edits, edited captions and draft caption position. A draft
 without the column's value starts with empty stacks. The checkpoint excludes regenerable covers
@@ -532,6 +574,20 @@ cause videos to be deleted.
 
 **Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
 if a schema column is missing from the export.
+
+In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
+text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
+also carries its `follow` path, confidence samples and analyzed interval. New documents omit an
+unset overlay field. Portable Undo and Redo use the receipt kind `spotlight` and
+the same `spotlights` field on captured segment rows. The file-mode PulseKit project uses this
+format too.
+
+Import also reads the earlier `callouts` field and `callout` receipts. If a row contains both
+fields, import keeps `spotlights` order followed by IDs found only in `callouts`. It accepts
+identical definitions of an ID once and rejects conflicting definitions before copying any
+draft. Shape data, IDs, timing and packed paths carry through unchanged. Builds that only know
+the legacy names cannot open a document carrying the new field or receipt. Full-library backups
+carry the SQLite database with its existing `callouts` column and Undo format.
 
 **Integrity and safety**, checked before anything in the library is touched:
 - Each file's MD5 is computed natively (`File.info({ md5: true })`) and checked on import.

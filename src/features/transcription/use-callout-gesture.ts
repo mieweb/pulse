@@ -35,7 +35,17 @@ export function useCalloutGesture(
   }, [dropped, generation, live]);
 
   const targets = useMemo(
-    () => items.map(({ id, x, y, startMs, endMs, hit }) => ({ id, x, y, startMs, endMs, hit })),
+    () =>
+      items.map(({ id, x, y, startMs, endMs, hit, motion, body }) => ({
+        id,
+        x,
+        y,
+        startMs,
+        endMs,
+        hit,
+        motion,
+        bubble: body.type === 'text' ? { pad: body.pad, scale: body.scale } : undefined,
+      })),
     [items],
   );
   const gesture = useMemo(() => {
@@ -54,7 +64,16 @@ export function useCalloutGesture(
     };
     const targetAt = (x: number, y: number) => {
       'worklet';
-      return calloutAt(targets, timeMs.get(), x / scale, y / scale, 12 / scale, selectedId);
+      return calloutAt(
+        targets,
+        timeMs.get(),
+        x / scale,
+        y / scale,
+        12 / scale,
+        selectedId,
+        width / scale,
+        height / scale,
+      );
     };
     const pan = Gesture.Pan()
       .minDistance(5)
@@ -63,7 +82,7 @@ export function useCalloutGesture(
       .onTouchesDown((event, manager) => {
         const touch = event.allTouches[0];
         const item = touch && targetAt(touch.x, touch.y);
-        if (event.numberOfTouches !== 1 || !item?.id) {
+        if (event.numberOfTouches !== 1 || !item?.id || item.motion) {
           manager.fail();
           return;
         }
