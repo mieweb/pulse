@@ -719,13 +719,21 @@ describe('schema-driven project document', () => {
     ]);
   });
 
-  it('remaps the owner of a callout Undo receipt when importing a .pulse project as a copy', async () => {
+  it.each([false, true])('remaps .pulse callout Undo (held: %s)', async (held) => {
     const conn = await openMigrated();
     seedFixture(conn);
     const [arrow] = JSON.parse(
       conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id = ?', S1)!
         .callouts,
     );
+    if (held) {
+      Object.assign(arrow, { holdAtMs: 900, startMs: 1150, endMs: 1600 });
+      conn.runSync(
+        'UPDATE segments SET callouts = ?, hold_end_ms = 700 WHERE id = ?',
+        JSON.stringify([arrow]),
+        S1,
+      );
+    }
     const step = { kind: 'callout', clipId: S1, before: null, after: arrow, index: 0 };
     conn.runSync(
       'UPDATE drafts SET undo_history = ? WHERE id = ?',

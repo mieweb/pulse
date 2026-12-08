@@ -140,6 +140,40 @@ it('keeps only the reviewed portion of the held frame and rejects ranges with no
   expect(readProjectCutSource('test')).toEqual(source);
 });
 
+it('keeps the visible part of a held-frame callout on the copied side of a cut', async () => {
+  const arrow = {
+    id: 'arrow',
+    type: 'arrow',
+    x: 0.5,
+    y: 0.3,
+    holdAtMs: 3000,
+    startMs: 2850,
+    endMs: 3400,
+  };
+  db.update(segments)
+    .set({ holdEndMs: 500, callouts: JSON.stringify([arrow]) })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const copy = readProjectCutSource(
+    (
+      await save('cue', [
+        { startMs: 300, endMs: 500 },
+        { startMs: 800, endMs: 1200 },
+      ])
+    ).draftId,
+  );
+  const [before, held] = copy.segments;
+  expect(calloutsFromSegment(before)).toEqual([]);
+  expect(calloutsFromSegment(held)).toMatchObject([
+    {
+      sourceLineage: held.id,
+      startMs: 2850,
+      endMs: 3200,
+      holdAtMs: 3000,
+    },
+  ]);
+});
+
 it('keeps a private copy of the camera photo when cutting an edited project', async () => {
   const photo = 'drafts/test/segments/camera.still.jpg';
   writeFileSync(join(env.docDir, photo), 'camera original');

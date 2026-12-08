@@ -37,7 +37,12 @@ import {
   type CalloutAppearance,
 } from './callout-controls';
 import { CalloutPlacement } from './callout-placement';
-import { calloutAnchor, layoutCallouts, type CalloutAnchor } from './callout-timing';
+import {
+  calloutAnchor,
+  calloutTimeAtOffset,
+  layoutCallouts,
+  type CalloutAnchor,
+} from './callout-timing';
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
@@ -1656,10 +1661,9 @@ export function EditorScreen({
     callouts.trim(
       arrow.id,
       side,
-      clamp(
-        sourceAtTime(clips[i].edit, origin, ms, saved?.frameMs ?? frameMs[i]),
-        0,
-        clips[i].sourceMs,
+      calloutTimeAtOffset(
+        { clip: clips[i], offsetMs: ms - origin, beatMs: beatEnd - origin },
+        saved?.frameMs ?? frameMs[i],
       ),
     );
   };

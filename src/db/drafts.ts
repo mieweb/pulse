@@ -717,10 +717,11 @@ export async function commitTimelineCuts(
             baseWindow: window,
           }),
         )!;
+        const keptHoldMs =
+          (holdEndMs ?? (window.endMs === settings.outMs ? original.holdEndMs : null)) || null;
         const kept: Segment = {
           ...original,
-          holdEndMs:
-            (holdEndMs ?? (window.endMs === settings.outMs ? original.holdEndMs : null)) || null,
+          holdEndMs: keptHoldMs,
           id,
           voiceoverLineage: original.voiceoverLineage ?? original.id,
           originalFilename: file,
@@ -731,7 +732,7 @@ export async function commitTimelineCuts(
           editedFilename: null,
           editedDurationMs: editTimelineMs(editState),
           editState,
-          callouts: copyCallouts(original, Crypto.randomUUID, window),
+          callouts: copyCallouts(original, Crypto.randomUUID, { ...window, holdEndMs: keptHoldMs }),
           captionEdit: compactCaptionWords(original.captionEdit, file, window),
           label: i === 0 ? original.label : String(++clipNumber),
           order: 0,
@@ -852,7 +853,7 @@ async function commitSegments(
           half.callouts = copyCallouts(
             original,
             half.id === original.id ? null : Crypto.randomUUID,
-            { startMs: inMs, endMs: outMs },
+            { startMs: inMs, endMs: outMs, holdEndMs: half.holdEndMs },
           );
         }
         const order = tx

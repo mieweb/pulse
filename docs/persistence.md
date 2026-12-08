@@ -254,7 +254,12 @@ the limit applies again when the batch closes. Addition Undo checks every record
 storage, so a delayed live-query update cannot discard or partly undo the operation.
 
 Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
-picture. Start and end times use the clip’s source clock. Placement saves the source frame duration
+picture. Moving-picture times use the clip’s source clock. A callout that continues onto a
+frozen ending also stores the source out-point as `holdAtMs`. Times beyond it count elapsed
+milliseconds on that frame, so a speed edit moves the start of the hold and keeps the callout
+at the same offset within it. Trimming to another final frame hides the frozen portion.
+Splits and edited copies keep only the visible portion of the callout on each retained beat.
+Placement saves the source frame duration
 so trims use the same frame as the native picture. For older callouts on trimmed clips, preview,
 export, Send and the host catalog recover that frame duration from the source file. The catalog
 checks the resolved times before offering a saved movie. Splitting a beat or saving an AI-edited

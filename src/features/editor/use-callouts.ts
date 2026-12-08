@@ -6,6 +6,8 @@ import {
   calloutsFromSegment,
   calloutLineage,
   matchesCalloutSource,
+  trimCallout,
+  type CalloutTime,
   type Callout,
   type CalloutData,
   type CalloutRow,
@@ -161,6 +163,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       startMs,
       endMs,
       frameMs: anchor.frameMs,
+      ...(anchor.holdAtMs !== undefined && { holdAtMs: anchor.holdAtMs }),
     };
     if (!commit(null, arrow, 'place')) return null;
     if (!isDepartureDetectionAvailable) return id;
@@ -177,9 +180,13 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
           showToast({ kind: 'info', title: 'Tap inside the recorded picture' });
         return;
       }
-      const end = await detectDeparture(clip.uri, { ...source, startMs, endMs });
-      if (current() && end !== null && end > startMs && end < endMs) {
-        commit(arrow, { ...arrow, endMs: end }, 'refine');
+      // There are no new source frames to scan during a hold. If the subject remains in
+      // the last moving frame, keep the callout through its saved hold interval.
+      const motionEnd = arrow.holdAtMs ?? endMs;
+      if (startMs >= motionEnd) return;
+      const end = await detectDeparture(clip.uri, { ...source, startMs, endMs: motionEnd });
+      if (current() && end !== null && end > startMs && end < motionEnd) {
+        commit(arrow, trimCallout(arrow, 'endMs', { ms: end }), 'refine');
       }
     })()
       .catch(() => {
@@ -193,9 +200,10 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     return id;
   }
 
-  function trim(id: string, side: 'startMs' | 'endMs', ms: number) {
+  function trim(id: string, side: 'startMs' | 'endMs', point: CalloutTime) {
     const arrow = currentValue(id);
-    if (!arrow || (side === 'startMs' ? ms >= arrow.endMs : ms <= arrow.startMs)) {
+    const next = arrow && trimCallout(arrow, side, point);
+    if (!next) {
       showToast({
         kind: 'info',
         title: side === 'startMs' ? 'Move before the callout end' : 'Move after the callout start',
@@ -203,7 +211,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       return;
     }
     stop(id);
-    commit(arrow, { ...arrow, [side]: ms }, 'edit');
+    commit(arrow, next, 'edit');
   }
   function update(id: string, patch: Partial<Pick<Callout, 'type' | 'text' | 'x' | 'y'>>) {
     const arrow = currentValue(id);
