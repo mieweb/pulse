@@ -43,7 +43,12 @@ export function webVttCues(
       const words = line.words?.length
         ? durationMs === Infinity
           ? line.words
-          : line.words.filter((word) => csToMs(word.t0) < durationMs && csToMs(word.t1) > 0)
+          : line.words.filter((word) => {
+              const from = csToMs(word.t0);
+              const to = csToMs(word.t1);
+              // Zero-length tokens on the first frame can be part of the approved cue.
+              return from < durationMs && (to > 0 || (from === 0 && to === 0));
+            })
         : null;
       let last = start;
       const text = words

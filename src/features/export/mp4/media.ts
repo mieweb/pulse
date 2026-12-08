@@ -151,6 +151,11 @@ export function mediaTrack(track: Atom[], media: Extent[], movieScale: number, m
   // These are the native output's sample descriptions and sample indexing/timing boxes.
   // In particular sgpd/sbgp preserve audio preroll; unknown ancillary boxes are omitted.
   const sampleTables = tables
+    .filter(
+      ({ type, data }) =>
+        (type !== 'sgpd' && type !== 'sbgp') ||
+        ['roll', 'prol', 'rap ', 'sync'].includes(data.toString('latin1', 4, 8)),
+    )
     .filter(({ type }) =>
       [
         'stsd',
