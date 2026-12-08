@@ -33,12 +33,12 @@ type MeasuredLength = {
   speed: number;
   lengthMs: number;
 };
-type PictureAnchor = {
-  version: 1;
+type PictureRateChange = { atMs: number; rate: number };
+// An edited copy retains the picture-speed ratios independently of the authored Fit setting.
+type PictureRates = { pictureRate?: number; pictureRateChanges?: readonly PictureRateChange[] };
+type PictureAnchor = PictureRates & {
+  version: 1 | 2;
   beats: BeatWindow[];
-  // An edited copy can start with a picture speed change already applied to its narration.
-  // Keep that source-clock ratio separate from the author's optional Fit to beat setting.
-  pictureRate?: number;
   measured?: MeasuredLength[];
   still?: true;
   endsOnStill?: true;
@@ -54,6 +54,51 @@ const MIN_RENDER_RATE = 1 / 32;
 const MAX_RENDER_RATE = 32;
 const validPictureRate = (rate: number) =>
   Number.isFinite(rate) && rate >= MIN_RENDER_RATE && rate <= MAX_RENDER_RATE;
+
+function validRateChanges(changes: readonly PictureRateChange[]) {
+  return (
+    Array.isArray(changes) &&
+    changes.every(
+      (c, i) =>
+        c &&
+        Number.isFinite(c.atMs) &&
+        c.atMs > (changes[i - 1]?.atMs ?? 0) &&
+        validPictureRate(c.rate),
+    )
+  );
+}
+
+/** Change of coordinates between the copied picture and the original, pre-Fit microphone clock. */
+function pictureClock({ pictureRate = 1, pictureRateChanges }: PictureRates) {
+  const sections = [{ atMs: 0, clockMs: 0, rate: pictureRate }];
+  for (const change of pictureRateChanges ?? []) {
+    const prev = sections[sections.length - 1];
+    sections.push({ ...change, clockMs: prev.clockMs + (change.atMs - prev.atMs) * prev.rate });
+  }
+  return sections;
+}
+
+type ClockSections = ReturnType<typeof pictureClock>;
+
+function clockTime(sections: ClockSections, ms: number, from: 'atMs' | 'clockMs') {
+  let lo = 0;
+  let hi = sections.length;
+  while (lo + 1 < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (sections[mid][from] <= ms) lo = mid;
+    else hi = mid;
+  }
+  const section = sections[lo];
+  return from === 'atMs'
+    ? section.clockMs + (ms - section.atMs) * section.rate
+    : section.atMs + (ms - section.clockMs) / section.rate;
+}
+
+function pictureEnd(startMs: number, elapsedMs: number, rates: PictureRates) {
+  if (!rates.pictureRateChanges?.length) return startMs + elapsedMs / (rates.pictureRate ?? 1);
+  const clock = pictureClock(rates);
+  return clockTime(clock, clockTime(clock, startMs, 'atMs') + elapsedMs, 'clockMs');
+}
 
 function beatWindows(
   segments: readonly Segment[],
@@ -158,7 +203,7 @@ export function narrationHoldFrames(take: AnchoredVoiceoverPart) {
   const owner = anchor.videoEnd;
   // A shorter Extend take still owns its cut, so removing its last sample can clear a hold.
   if (owner) frames.push({ lineage: owner.lineage, outMs: owner.outMs, holdMs: 0, owner: true });
-  const endMs = take.startMs + takeDuration(take) / (anchor.pictureRate ?? 1);
+  const endMs = pictureEnd(take.startMs, takeDuration(take), anchor);
   for (const beat of anchor.beats) {
     if (beat.holdAtMs === undefined) continue;
     const end = Math.min(endMs, beatEnd(beat));
@@ -292,13 +337,22 @@ export function captureVoiceoverAnchor(
   take: Pick<VoiceoverTake, 'startMs' | 'recordStartMs' | 'durationMs' | 'trimStartMs'>,
   segments: readonly Segment[],
   layout?: PictureLayout,
-  pictureRate = 1,
+  rates: number | PictureRates = 1,
   heldVideoId?: string,
 ): string | null {
-  if (!validPictureRate(pictureRate)) return null;
+  const { pictureRate = 1, pictureRateChanges } =
+    typeof rates === 'number' ? { pictureRate: rates } : rates;
+  if (
+    !validPictureRate(pictureRate) ||
+    (pictureRateChanges && !validRateChanges(pictureRateChanges))
+  )
+    return null;
   const first = Math.min(take.recordStartMs ?? take.startMs, take.startMs);
   // Include hidden tails and the full 1× source for correction Undo and Restore original speed.
-  const last = take.startMs + (take.durationMs - take.trimStartMs) / pictureRate;
+  const last = pictureEnd(take.startMs, take.durationMs - take.trimStartMs, {
+    pictureRate,
+    pictureRateChanges,
+  });
   const { beats: picture, readings } = beatWindows(segments, layout);
   const covered = new Set(
     picture.filter((b) => beatEnd(b) > first && b.startMs < last).map((b) => b.lineage),
@@ -309,12 +363,13 @@ export function captureVoiceoverAnchor(
   const beats = picture.filter((b) => covered.has(b.lineage));
   const tail = beats.find((b) => b.lineage === heldVideoId && b.holdAtMs !== undefined);
   return JSON.stringify({
-    version: 1,
+    version: pictureRateChanges?.length ? 2 : 1,
     beats,
     ...(tail?.holdAtMs !== undefined && {
       videoEnd: { lineage: tail.lineage, outMs: tail.holdAtMs, atMs: tail.startMs },
     }),
     ...(pictureRate !== 1 && { pictureRate }),
+    ...(pictureRateChanges?.length && { pictureRateChanges }),
     ...(readings.length > 0 && { measured: readings }),
   } satisfies PictureAnchor);
 }
@@ -323,10 +378,14 @@ function parseAnchor(value: string | null | undefined): PictureAnchor | undefine
   if (!value) return undefined;
   try {
     const anchor: PictureAnchor = JSON.parse(value);
-    if (anchor?.version !== 1 || !Array.isArray(anchor.beats)) return;
+    if ((anchor?.version !== 1 && anchor?.version !== 2) || !Array.isArray(anchor.beats)) return;
     // Authored and edited picture speeds both fall within 0.25×–4×. Native slots
     // round down to positive whole ms, which can change the shortest slot ratios by <2×.
     if (anchor.pictureRate !== undefined && !validPictureRate(anchor.pictureRate)) return;
+    if (anchor.version === 2) {
+      if (!anchor.pictureRateChanges?.length || !validRateChanges(anchor.pictureRateChanges))
+        return;
+    } else if (anchor.pictureRateChanges !== undefined) return;
     let lastStart = -1;
     for (const b of anchor.beats) {
       if (
@@ -433,6 +492,13 @@ export function voiceoverParts(
   return take.parts ?? [take];
 }
 
+export function continuousVoiceoverParts(left: VoiceoverPart, right: VoiceoverPart) {
+  return (
+    sameTime(left.trimEndMs, right.trimStartMs) &&
+    sameTime(left.startMs + takeDuration(left), right.startMs)
+  );
+}
+
 function appendPart(parts: VoiceoverPart[], part: VoiceoverPart) {
   if (part.trimEndMs <= part.trimStartMs) return;
   const previous = parts.at(-1);
@@ -440,8 +506,7 @@ function appendPart(parts: VoiceoverPart[], part: VoiceoverPart) {
   if (
     previous &&
     previous.playbackRate === part.playbackRate &&
-    sameTime(previous.trimEndMs, part.trimStartMs) &&
-    sameTime(previous.startMs + takeDuration(previous), part.startMs)
+    continuousVoiceoverParts(previous, part)
   ) {
     previous.trimEndMs = part.trimEndMs;
   } else parts.push(part);
@@ -529,6 +594,44 @@ function placedParts(
   return parts;
 }
 
+/** Replay every copied rate section on one microphone clock. Split a picture window if a
+ * former speed boundary now falls inside it (for example, after undoing a picture split). */
+function anchoredParts(
+  take: VoiceoverPart,
+  anchor: PictureAnchor,
+  beats: readonly SourceWindow[],
+  picture: ReadonlyMap<string, SourceWindow[]>,
+) {
+  if (!anchor.pictureRateChanges?.length)
+    return placedParts(take, beats, picture, anchor.pictureRate);
+  const clock = pictureClock(anchor);
+  const recorded: SourceWindow[] = [];
+  let i = 0;
+  for (const beat of beats) {
+    const end = beatEnd(beat);
+    let start = beat.startMs;
+    while (start < end) {
+      while (clock[i + 1] && clock[i + 1].atMs <= start) i++;
+      const section = clock[i];
+      const stop = Math.min(end, clock[i + 1]?.atMs ?? end);
+      recorded.push({
+        ...beat,
+        inMs: videoTime(beat, start),
+        outMs: stop === end ? beat.outMs : videoTime(beat, stop),
+        startMs: section.clockMs + (start - section.atMs) * section.rate,
+        speed: beat.speed / section.rate,
+        authoredSpeed: (beat.authoredSpeed ?? beat.speed) / section.rate,
+      });
+      start = stop;
+    }
+  }
+  return placedParts(
+    { ...take, startMs: clockTime(clock, take.startMs, 'atMs') },
+    recorded,
+    picture,
+  );
+}
+
 /** Retain the recording's identity and source-clock fields; only its surviving audio windows
  * are placed on the current picture. Hidden recordings remain in storage for picture Undo. */
 export function placeVoiceoverTakes(
@@ -561,9 +664,10 @@ export function placeVoiceoverTakes(
       held && (owners.get(held.lineage) ?? 0) > take.sequence
         ? anchor?.beats.slice(0, -1)
         : anchor?.beats;
-    const parts = beats
-      ? placedParts(take, sourceWindows(beats, anchor?.measured), picture, anchor?.pictureRate)
-      : [...voiceoverParts(take)];
+    const parts =
+      anchor && beats
+        ? anchoredParts(take, anchor, sourceWindows(beats, anchor.measured), picture)
+        : [...voiceoverParts(take)];
     if (parts.length) result.push({ ...take, parts });
   }
   return result;
@@ -579,11 +683,11 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
   if (parentAnchor && childAnchor) {
     const parentBeats = sourceWindows(parentAnchor.beats, parentAnchor.measured);
     const childBeats = sourceWindows(childAnchor.beats, childAnchor.measured);
-    const parts = placedParts(
+    const parts = anchoredParts(
       { ...parent, trimEndMs: Infinity },
+      parentAnchor,
       parentBeats,
       byLineage(childBeats),
-      parentAnchor.pictureRate,
     );
     const playing = parts.find((p) => p.startMs <= at && at < p.startMs + takeDuration(p));
     if (playing) return playing.trimStartMs + (at - playing.startMs) * playing.playbackRate;
@@ -608,6 +712,14 @@ export function correctionSourceCut(parent: TakeAnchor, child: TakeAnchor): numb
     Math.abs(at - parent.recordStartMs) < 0.00001
   )
     return parent.trimStartMs;
+  if (parentAnchor?.pictureRateChanges?.length) {
+    const clock = pictureClock(parentAnchor);
+    return (
+      parent.trimStartMs +
+      (clockTime(clock, at, 'atMs') - clockTime(clock, parent.startMs, 'atMs')) *
+        parent.playbackRate
+    );
+  }
   return (
     parent.trimStartMs +
     (at - parent.startMs) * parent.playbackRate * (parentAnchor?.pictureRate ?? 1)

@@ -3,21 +3,96 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 
-import { mic } from '@/test-support/project-cut-fixture';
+import { edit, fileA, fileB, mic } from '@/test-support/project-cut-fixture';
 import { env, File } from '@/test-support/expo-fs-node';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 import { savePictureLayout } from '@/core/media/voiceover-layout';
-import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
-import { drafts, clipTranscripts, voiceoverTakes } from '@/db/schema';
+import { drafts, segments, clipTranscripts, voiceoverTakes } from '@/db/schema';
 import { HISTORY_MAX_JSON_BYTES } from '@/db/persisted-history';
-import { applyProjectCut, readProjectCutSource } from '@/db/project-cut';
+import { applyProjectCut, createProjectCut, readProjectCutSource } from '@/db/project-cut';
 import { undoVoiceoverTake } from '@/db/voiceovers';
 import { editorUndoSession } from '@/features/editor/persistent-editor-history';
+import { composeCaptions, wordTimelineMs } from '@/features/transcription/compose';
 import { clipRender } from '@/utils/segment-window';
 
 jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: jest.fn() }));
+
+it('keeps a crossing word and its seek point on one take in a reopened edited copy', async () => {
+  const saveCopy = (endMs: number) =>
+    createProjectCut({
+      sourceDraftId: 'test',
+      expectedSourceSignature: readProjectCutSource('test').signature,
+      name: 'Copy',
+      mode: 'narration',
+      windows: [{ startMs: 0, endMs }],
+    });
+  const crossing = [{ text: 'crossing', t0: 80, t1: 120 }];
+  for (const [id, file] of [
+    ['a', fileA],
+    ['b', fileB],
+  ]) {
+    db.update(segments)
+      .set({ originalFilename: file, durationMs: 1000, editedFilename: null, editState: null })
+      .where(eq(segments.id, id))
+      .run();
+  }
+  const source = readProjectCutSource('test');
+  const take = {
+    ...source.takes[0],
+    startMs: 0,
+    recordStartMs: 0,
+    durationMs: 2000,
+    trimStartMs: 0,
+    trimEndMs: 2000,
+    playbackRate: 1,
+    name: 'Guide',
+  };
+  db.update(voiceoverTakes)
+    .set({
+      ...take,
+      pictureAnchor: captureVoiceoverAnchor(take, source.segments),
+      transcriptWords: JSON.stringify(crossing),
+      captionEdit: JSON.stringify({ file: mic, words: crossing }),
+    })
+    .where(eq(voiceoverTakes.id, take.id))
+    .run();
+  for (const [i, s] of source.segments.entries()) {
+    db.update(segments)
+      .set({
+        editState: JSON.stringify({ ...edit, startMs: 0, endMs: 1000, speed: i === 0 ? 2 : 0.5 }),
+      })
+      .where(eq(segments.id, s.id))
+      .run();
+  }
+  const copy = readProjectCutSource((await saveCopy(2500)).draftId);
+  const [line] = composeCaptions(copy.segments, new Map(), undefined, {
+    takes: copy.takes,
+    sourceMuted: true,
+    voiceoverMuted: false,
+    modelId: 'existing',
+  }).lines;
+  expect(line).toMatchObject({ text: 'crossing', t0: 40, t1: 90 });
+  expect(wordTimelineMs(line.span!, crossing[0].t0)).toBe(400);
+  expect(copy.takes).toHaveLength(1);
+  expect(copy.takes[0]).toMatchObject({
+    name: 'Guide',
+    playbackRate: 1,
+    transcriptWords: JSON.stringify(crossing),
+  });
+  // Trim 100 ms of microphone source out of the first beat. This seam is now an audible cut.
+  db.update(segments)
+    .set({ editState: JSON.stringify({ ...edit, startMs: 0, endMs: 900, speed: 2 }) })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const cut = readProjectCutSource((await saveCopy(2450)).draftId);
+  expect(cut.takes.map((row) => [row.trimStartMs, row.trimEndMs])).toEqual([
+    [0, 900],
+    [1000, 2000],
+  ]);
+});
 
 describe('Apply to this project', () => {
   const source = () => readProjectCutSource('test');

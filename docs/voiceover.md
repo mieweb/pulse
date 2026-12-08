@@ -180,7 +180,12 @@ Migration `0027` records the source windows of the beats a take covered. Split a
 retain their original beat identity. Pulse intersects those saved windows with the current
 picture and maps the surviving intervals back to the immutable narration file. Each interval
 plays at the saved fit rate multiplied by the ratio between its current and recorded picture
-speeds. An edited project copy retains this ratio in the take’s anchor. The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
+speeds. An edited project copy keeps a continuous recording as one take, including when a word
+crosses a speed change or the transition to a frozen frame. The take's anchor stores the picture
+time and ratio at each change, so its captions and transcript seek points follow the whole word
+after reopening or editing the picture again. Removing an interval of picture or microphone audio
+creates separate takes in the copy. Previously saved copies retain their existing take names and edits.
+The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
 editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,

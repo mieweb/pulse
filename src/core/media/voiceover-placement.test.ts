@@ -286,6 +286,46 @@ describe('narration tied to picture', () => {
       );
   });
 
+  it('locates corrections on both sides of a copied rate boundary inside one picture window', () => {
+    const picture = [beat('copy', 2000)];
+    const row = take(200, 1400);
+    row.pictureAnchor = captureVoiceoverAnchor(row, picture, undefined, {
+      pictureRate: 2,
+      pictureRateChanges: [{ atMs: 600, rate: 0.5 }],
+    });
+    const saved = JSON.parse(row.pictureAnchor!);
+    expect(saved.version).toBe(2);
+    expect(validVoiceoverAnchor(row.pictureAnchor!)).toBe(true);
+    expect(placeVoiceoverTakes([row], picture)[0].parts).toEqual([
+      part(200, 0, 800, 2),
+      part(600, 800, 1400, 0.5),
+    ]);
+    for (const [press, sample] of [
+      [400, 400],
+      [600, 800],
+      [900, 950],
+    ]) {
+      const child = take(press, 300);
+      child.pictureAnchor = captureVoiceoverAnchor(child, picture);
+      expect(correctionSourceCut(row, child)).toBe(sample);
+      expect(correctionSourceCut(row, { ...child, pictureAnchor: null })).toBe(sample);
+    }
+    for (const changes of [
+      [],
+      [{ atMs: 0, rate: 1 }],
+      [{ atMs: 500, rate: 0 }],
+      [
+        { atMs: 600, rate: 1 },
+        { atMs: 599, rate: 0.5 },
+      ],
+    ]) {
+      expect(validVoiceoverAnchor(JSON.stringify({ ...saved, pictureRateChanges: changes }))).toBe(
+        false,
+      );
+    }
+    expect(validVoiceoverAnchor(JSON.stringify({ ...saved, version: 1 }))).toBe(false);
+  });
+
   it('keeps an explicitly dormant legacy take silent when unrelated picture is added', () => {
     const dormant = { ...take(8000, 1000), pictureAnchor: EMPTY_VOICEOVER_ANCHOR };
     expect(validVoiceoverAnchor(EMPTY_VOICEOVER_ANCHOR)).toBe(true);

@@ -96,7 +96,7 @@ it('keeps each source clock through a speed edit, a project copy and a second sp
   const copy = readProjectCutSource(
     (await save('narration', [{ startMs: 0, endMs: 3500 }])).draftId,
   );
-  expect(copy.takes.map((t) => t.playbackRate)).toEqual([1.25, 1.25]);
+  expect(copy.takes.map((t) => t.playbackRate)).toEqual([1.25]);
   const placed = (clips: typeof copy.segments) =>
     placeVoiceoverTakes(copy.takes, clips).flatMap((t) => t.parts);
   expect(placed(copy.segments)).toEqual([

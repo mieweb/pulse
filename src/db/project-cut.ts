@@ -6,10 +6,12 @@ import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
 import {
   captureVoiceoverAnchor,
+  continuousVoiceoverParts,
   narratedVideoEnd,
   voiceoverHoldCuts,
   EMPTY_VOICEOVER_ANCHOR,
   type VoiceoverHoldCut,
+  type VoiceoverPart,
   placeVoiceoverTakes,
   validVoiceoverAnchor,
 } from '@/core/media/voiceover-placement';
@@ -238,8 +240,16 @@ function narrationRows(
   const rows: VoiceoverTake[] = [];
   for (const { parts, ...take } of placeVoiceoverTakes(source.takes, source.segments, layout)) {
     const owner = narratedVideoEnd(take.pictureAnchor);
-    for (const part of parts) {
-      for (const run of runs) {
+    let firstPart = 0;
+    for (const run of runs) {
+      const groups: VoiceoverPart[][] = [];
+      while (
+        firstPart < parts.length &&
+        parts[firstPart].startMs + takeDuration(parts[firstPart]) <= run.startMs
+      )
+        firstPart++;
+      for (let i = firstPart; i < parts.length && parts[i].startMs < run.endMs; i++) {
+        const part = parts[i];
         const a = Math.max(part.startMs, run.startMs);
         const b = Math.min(part.startMs + takeDuration(part), run.endMs);
         if (b <= a) continue;
@@ -249,28 +259,42 @@ function narrationRows(
           part.trimStartMs + (b - part.startMs) * part.playbackRate,
         );
         if (trimEndMs <= trimStartMs) continue;
+        const piece = {
+          startMs: run.outputMs + a - run.startMs,
+          trimStartMs,
+          trimEndMs,
+          playbackRate: part.playbackRate,
+        };
+        const group = groups.at(-1);
+        if (group && continuousVoiceoverParts(group[group.length - 1], piece)) group.push(piece);
+        else groups.push([piece]);
+      }
+      for (const group of groups) {
+        const first = group[0];
+        const last = group[group.length - 1];
         const id = Crypto.randomUUID();
         const filename =
           files.get(take.filename) ??
           voiceoverRelPath(draftId, id, /\.([a-z0-9]+)$/i.exec(take.filename)?.[1] ?? 'caf');
         files.set(take.filename, filename);
-        const startMs = run.outputMs + a - run.startMs;
         const row: VoiceoverTake = {
           ...take,
           id,
           draftId,
           filename,
-          startMs,
-          recordStartMs: startMs,
-          trimStartMs,
-          trimEndMs,
+          startMs: first.startMs,
+          recordStartMs: first.startMs,
+          trimStartMs: first.trimStartMs,
+          trimEndMs: last.trimEndMs,
           sequence: rows.length + 1,
           replacedSequence: null,
           replacedTrimEndMs: null,
           captionEdit: mapCaption(take.captionEdit, take.filename, filename),
         };
-        // Keep the take's chosen fit. Copy the picture-speed ratio separately so a later
-        // speed edit or “Restore original speed” can still reproduce the source recording.
+        // Keep one editable take across rate changes. True gaps in the mic or picture
+        // remain separate, even when removing a picture range joins two cuts in the copy.
+        const a = run.startMs + first.startMs - run.outputMs;
+        const b = run.startMs + last.startMs + takeDuration(last) - run.outputMs;
         const ownerIndex = owner
           ? pieces.findIndex(
               (piece) =>
@@ -285,7 +309,16 @@ function narrationRows(
           row,
           picture,
           undefined,
-          part.playbackRate / take.playbackRate,
+          {
+            pictureRate: first.playbackRate / take.playbackRate,
+            pictureRateChanges: group
+              .slice(1)
+              .flatMap((part, i) =>
+                part.playbackRate === group[i].playbackRate
+                  ? []
+                  : [{ atMs: part.startMs, rate: part.playbackRate / take.playbackRate }],
+              ),
+          },
           picture[ownerIndex]?.id,
         );
         if (!row.pictureAnchor) throw new Error('The narration could not be placed on this edit.');
