@@ -117,10 +117,26 @@ needs a physical slide-and-record check, including thumb reach with each hand.
 
 ## Switching between Cards and Tracks
 
-The **Cards** and **Tracks** buttons sit in the playback ribbon below the picture. **Cards** shows
+The divided rectangle and waveform icons select **Cards** and **Tracks** in the ribbon below the picture. **Cards** shows
 each beat’s number above its title. **Tracks** shows the title on the video track and over the
 preview as the playhead moves. An untitled beat uses its number in both views. Tap the magnet
-in the same ribbon to turn snapping to transitions on or off.
+in the same ribbon to turn snapping to transitions on or off. Hold any of these three icons to
+read its explanation. The tip stays open after you lift your finger. Tap **×** or elsewhere
+to dismiss it. The close button’s accessibility label is **Close tip**.
+
+Build 4316 on the iPhone SE (3rd generation) simulator running iOS 26.0 kept the targets at
+least 44 × 44 pt while removing the text beneath the icons. The picture gained 4 pt of height
+at default text size. Holding the inactive Cards or Tracks button left the current view selected.
+Holding the magnet left snapping in its original state. Short taps still changed the view and
+toggled snapping. At maximum Dynamic Type all three explanations and their close buttons fit
+on screen, including the full Snap message. Each control exposed its explanation as the
+accessibility hint. Invoking its registered UIKit **Show help** action opened the same tip.
+Spoken VoiceOver, physical thumb reach with either hand, RTL and Android remain unverified.
+
+[Before, build 4315](images/editor-views/ribbon-snap-on.png) · [Icon-only ribbon](images/editor-views/ribbon-icons.png) ·
+[Tracks help](images/editor-views/help-tracks.png) · [Snap help at maximum text size](images/editor-views/help-snap-large.png)
+
+### Build 4315 ribbon checks
 
 In build 4315 on the iPhone SE (3rd generation) simulator running iOS 26.0, the ribbon stayed
 below the preview with a beat selected or unselected at default and maximum Dynamic Type.
