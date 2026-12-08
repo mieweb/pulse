@@ -7,7 +7,8 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 ## Using it
 
-Open a draft in the editor, tap **+ → Voiceover**, and scrub the timeline to choose a position.
+Open a draft in the editor and tap the microphone in **Timeline** or choose **+ → Voiceover** in
+either view. Voiceover opens at the playhead. Scrub to change position.
 To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
 In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceover** panel.
@@ -58,7 +59,11 @@ Other takes keep their placement. If a save fails, Retry uses the original corre
 The main editor’s **Transcript** shows words from the video clips. For narration, open
 **+ → Voiceover → Transcript**. Choose a word and use **Retake from word** to place the
 playhead and target that take, then press Record. **Edit word** changes its caption
-text. Previous/Next take and word buttons give an alternative to tapping directly on words.
+text. If a sound produced words nobody said, tap **Delete transcript** and confirm to clear
+all words for that take. If the save fails, the confirmation shows the error and you can tap
+**Delete transcript** again or **Cancel**. The recording keeps its place and duration.
+After a successful deletion, the editor’s **Undo** restores the words. Previous/Next take
+and word buttons give an alternative to tapping directly on words.
 Muted takes remain available here for editing. Speech recognition uses the same on-device model
 as video captions. The transcript can open the model picker and returns to the selected take
 after choosing a model or going back. When the download finishes, the editor queues saved takes

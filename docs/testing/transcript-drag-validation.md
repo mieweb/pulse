@@ -1,20 +1,20 @@
 # Dragging across transcript words
 
-Open **Edit → Transcript → Words** in an existing project. Drag from one word to another to
+Open **Edit → Transcript → Cut video** in an existing project. Drag from one word to another to
 select the inclusive span in transcript order, including down wrapped lines and across beat
 headings. Start on a highlighted word to deselect a span. Moving back toward the starting word
 shrinks the current span and restores the selection outside it to its pre-drag state.
 
 Hold near the top or bottom of the word viewport to scroll while selecting. Swipe from a blank
 margin to scroll without changing the selection. Individual taps, two-endpoint **Range**, and the
-lower Previous/Next and checkbox controls remain available. **Cancel** discards the preview;
-**Apply cuts** commits all highlighted passages as one Undo/Redo operation.
+lower Previous/Next and checkbox controls remain available in **Tools**. **Done** discards the
+selection. **Review cuts → Cut video** commits all highlighted passages as one Undo/Redo operation.
 
 Each contiguous highlighted run cuts a continuous passage, including pauses at beat edges and
 intervening beats without timed words. Unchecked words split runs, so deselecting part of a span
 does not silently cut the unchecked gap. A cancelled gesture restores both the prior word
-selection and its selection mode. Words mode uses the reachable **Cancel** action to close the
-sheet; vertical word drags are reserved for selection.
+selection and its selection mode. **Done** at the bottom closes the sheet while vertical
+word drags select passages.
 
 ## Source verification
 

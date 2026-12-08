@@ -27,7 +27,7 @@ private struct RecorderIconProvider: TimelineProvider {
 
 private struct PulseRecorderAccessory: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "com.mieweb.pulse.recorder-widget", provider: RecorderIconProvider()) { _ in
+    StaticConfiguration(kind: PulseQuickCapture.widgetKind, provider: RecorderIconProvider()) { _ in
       ZStack {
         AccessoryWidgetBackground()
         Image("PulseMark")
@@ -47,7 +47,7 @@ private struct PulseRecorderAccessory: Widget {
 
 struct PulseCameraControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    StaticControlConfiguration(kind: "com.mieweb.pulse.camera") {
+    StaticControlConfiguration(kind: PulseQuickCapture.controlKind) {
       ControlWidgetButton(action: PulseLockScreenCaptureIntent()) {
         Label("Pulse Camera", image: "PulseMark")
       }

@@ -99,6 +99,13 @@ module.exports = function withIosCameraControls(config) {
         addMember(
           project,
           group,
+          sources,
+          '../../modules/pulse-camera-capture/ios/PulseQuickCapture.swift',
+          'Sources',
+        );
+        addMember(
+          project,
+          group,
           project.pbxResourcesBuildPhaseObj(uuid),
           'PulseCameraAssets.xcassets',
           'Resources',

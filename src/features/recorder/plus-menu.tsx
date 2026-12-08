@@ -10,7 +10,7 @@ import type { PlusMenuProps } from './add-menu-actions';
  * system menu, plus-menu.ios.tsx). The recorder's and the editor's "+" are both this, each with its
  * own items and button.
  */
-export function PlusMenu({ actions, enabled, onOpen, renderButton }: PlusMenuProps) {
+export function PlusMenu({ sections, enabled, onOpen, renderButton }: PlusMenuProps) {
   const ref = useRef<View>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const close = () => setAnchor(null);
@@ -34,13 +34,16 @@ export function PlusMenu({ actions, enabled, onOpen, renderButton }: PlusMenuPro
         visible={anchor !== null}
         anchor={anchor}
         // Each action closes the menu first, as the system menu does.
-        actions={actions.map((a) => ({
-          ...a,
-          onPress: () => {
-            close();
-            a.onPress();
-          },
-        }))}
+        actions={sections.flatMap((section, sectionIndex) =>
+          section.map((action, index) => ({
+            ...action,
+            separatorBefore: sectionIndex > 0 && index === 0,
+            onPress: () => {
+              close();
+              action.onPress();
+            },
+          })),
+        )}
         onClose={close}
       />
     </>

@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from 'expo';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 
-import { getIOSSetupCapabilities } from './capabilities';
+import { getIOSSetupCapabilities, readQuickCaptureConfigured } from './capabilities';
 
 jest.mock('expo', () => ({ requireOptionalNativeModule: jest.fn() }));
 jest.mock('expo-device', () => ({
@@ -125,4 +125,22 @@ it('omits the iOS entry points on desktop or Android', () => {
   mockDevice.type = Device.DeviceType.PHONE;
   Object.assign(Platform, { OS: 'android' });
   expect(getIOSSetupCapabilities()).toMatchObject(hidden);
+});
+
+it.each([true, false, null])('reports the native configuration result %s', async (configured) => {
+  native.mockReturnValue({ quickCaptureConfigured: async () => configured });
+  expect(await readQuickCaptureConfigured()).toBe(configured);
+});
+
+it('leaves configuration unknown in older shells and when WidgetKit is unavailable', async () => {
+  expect(await readQuickCaptureConfigured()).toBeNull();
+  native.mockReturnValue(null);
+  expect(await readQuickCaptureConfigured()).toBeNull();
+  native.mockReturnValue({
+    quickCaptureConfigured: () => Promise.reject(new Error('WidgetKit unavailable')),
+  });
+  expect(await readQuickCaptureConfigured()).toBeNull();
+  Object.assign(Platform, { OS: 'android' });
+  native.mockReturnValue({ quickCaptureConfigured: async () => true });
+  expect(await readQuickCaptureConfigured()).toBeNull();
 });

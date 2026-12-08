@@ -6,6 +6,7 @@ import {
   batchWriting,
   editorAddAnchor,
   editorAddActions,
+  editorAddSections,
   groupAdditions,
   type MediaBatch,
   playheadGoal,
@@ -146,7 +147,7 @@ describe('editorAddActions', () => {
   it('Videos and photos freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
     let readLater: (() => ClipAnchor) | null = null;
     const pause = jest.fn();
-    const actions = editorAddActions({
+    const { actions, mediaAction } = editorAddActions({
       anchorNow,
       pause,
       // As the editor passes it on: read as each clip's row is written.
@@ -155,7 +156,8 @@ describe('editorAddActions', () => {
       },
     });
     playhead = 1200; // 200 source ms inside b
-    actions.find((a) => a.key === 'import')!.onPress();
+    expect(actions.find((a) => a.key === 'import')).toBe(mediaAction);
+    mediaAction.onPress();
     expect(pause).toHaveBeenCalled();
     // Scrubbed (or played) to c while the first clip converts.
     playhead = 3200;
@@ -166,17 +168,34 @@ describe('editorAddActions', () => {
     });
   });
 
-  it('offers Record, Screen and Other Pulse only when they can run', () => {
+  it('groups available video sources between callout and Voiceover in track order', () => {
     const base = { anchorNow, pause: () => {}, importMedia: () => {} };
-    expect(editorAddActions(base)).toMatchObject([{ key: 'import', label: 'Videos and photos' }]);
+    const openVoiceover = jest.fn();
+    const available = editorAddSections(editorAddActions(base).actions, undefined, openVoiceover);
+    expect(available.map((section) => section.map((action) => action.key))).toEqual([
+      ['import'],
+      ['voiceover'],
+    ]);
+    expect(available[1][0].onPress).toBe(openVoiceover);
     const record = jest.fn();
-    const all = editorAddActions({
+    const { actions: all } = editorAddActions({
       ...base,
       record,
       recordScreen: () => {},
       fromAnotherPulse: () => {},
     });
-    expect(all.map((a) => a.key)).toEqual(['record', 'screen', 'import', 'another']);
+    const addCallout = jest.fn();
+    const addSpotlight = jest.fn();
+    const sections = editorAddSections(all, addCallout, openVoiceover, addSpotlight);
+    expect(sections.map((section) => section.map((action) => action.label))).toEqual([
+      ['Add Callout', 'Add spotlight'],
+      ['Capture', 'Screen', 'Videos and photos', 'Other Pulse'],
+      ['Voiceover'],
+    ]);
+    expect(sections[0].map((action) => action.onPress)).toEqual([addCallout, addSpotlight]);
+    expect(
+      editorAddSections(all, addCallout, openVoiceover)[0].map((action) => action.key),
+    ).toEqual(['callout']);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });
@@ -184,7 +203,7 @@ describe('editorAddActions', () => {
 
   it('appends every media type when the playhead is at the end', () => {
     const add = jest.fn();
-    const actions = editorAddActions({
+    const { actions } = editorAddActions({
       anchorNow,
       pause: () => {},
       record: add,

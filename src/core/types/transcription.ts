@@ -7,6 +7,9 @@
  */
 export type TranscriptWord = { text: string; t0: number; t1: number };
 
+/** A source word as edited, with an explicit start for each caption line. */
+export type CaptionWord = TranscriptWord & { start?: boolean };
+
 /**
  * One transcribed line (caption cue). `t0`/`t1` are **centiseconds** relative to the clip's
  * audio start — divide by 100 for seconds when rendering. `words` (when present) carries the

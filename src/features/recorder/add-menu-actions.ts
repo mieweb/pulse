@@ -7,8 +7,8 @@ import type { MenuAction } from '@/components/action-menu';
  * behind one round button. Both screens offer the ordered videos and photos picker.
  */
 export type PlusMenuProps = {
-  /** The items, in order. */
-  actions: MenuAction[];
+  /** Nonempty groups in display order. A single group uses the platform's usual menu order. */
+  sections: MenuAction[][];
   /** The menu can open now (not while the button is disabled or busy). */
   enabled: boolean;
   /** The "+" was pressed, before its menu opens (the editor pauses, so the playhead stays put). */

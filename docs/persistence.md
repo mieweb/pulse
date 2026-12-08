@@ -82,9 +82,8 @@ its authorship. The upload's video title continues to come from the project name
 
 ## Editor operations and Undo
 
-The editor has **one sticky + at the right edge of the clip row**, visible in both editor views
-and while a clip is selected. Its target is captured when an action is chosen and depends on the
-current view:
+Choosing a media action in the editor’s **+** menu captures the insertion target for the current
+view. Opening the picker directly from the Timeline’s video track captures the same target.
 
 - **Clips (beat list):** use the nearest clip boundary without splitting. A playhead in the first
   half of a clip inserts before it; the second half inserts after it. An exact midpoint inserts
@@ -117,8 +116,21 @@ the saved kept ranges, and one Undo/Redo restores/reapplies the cut across reope
 Narration follows the retained picture. A cut before a take moves it earlier. A cut through it
 removes the matching audio and captions from the mix. The original recording stays in the draft.
 
-**Transcript** opens a frozen review of the current source words. Select multiple words or use
-**Range** to select a passage, in **This beat** or **Whole Pulse**. **Clean up → Analyze** proposes
+**Transcript** opens in **Captions**. Select one word and tap **Edit word** to correct its
+spelling or replace it with a phrase over the same time interval. **Hide words** removes the
+selected words from preview, caption burn-in and timed captions. **Delete transcript**
+clears every caption word for the reviewed beat after confirmation. In multi-beat projects,
+**Tools → Whole Pulse** extends the review to all beats. Narration takes have their own
+[transcript editor](voiceover.md).
+
+Each caption action saves one undoable edit against the reviewed source and keeps the
+sheet open for the next correction. The audio and video keep their timing. An empty caption
+edit stays empty after reopening the project or switching speech models.
+
+**Cut video** starts a fresh selection. It shows the recording’s original timed recognition
+when available, including words hidden from captions. A beat without a matching recognition
+row uses the caption words available when the review opened. Select individual words or use
+**Tools → Range** to select a passage. **Clean up → Analyze** proposes
 conservative transcript fillers and actual low-energy audio pauses, with adjustable minimum pause
 length and retained breathing space. Transcription models may omit fillers; meaningful words such
 as “like” and “so” are not selected by default. Muted/no-audio beats are skipped, and entirely quiet
@@ -133,7 +145,8 @@ reversing or shrinking the gesture restores the pre-drag selection outside its c
 Each contiguous highlighted run is a passage, so pauses and intervening untimed beats are included
 without cutting unchecked gaps. Holding at the viewport edges scrolls while selecting; drags
 starting in blank margins scroll normally. Taps, two-endpoint Range and the lower Previous/Next
-controls remain available. Dragging changes only the review selection until **Apply cuts**.
+controls remain available in **Tools**. **Review cuts** shows how much picture and sound
+will be removed. Confirm with **Cut video** to apply the edits.
 
 Applying unions overlapping, frame-snapped source cuts and stores every retained range in one
 SQLite transaction and one persistent Undo step. Source/render, caption-edit and model-transcript
