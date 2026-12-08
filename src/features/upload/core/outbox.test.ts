@@ -82,6 +82,7 @@ import {
   deleteDraft,
   renameDraft,
   reorderSegments,
+  saveProjectDetails,
   setDraftCaptionEdits,
   setDraftCaptionsOff,
   setDraftCaptionY,
@@ -667,6 +668,101 @@ describe('sendDraft and cancelJob', () => {
     expect(second.draftKey).toBe(first.draftKey);
     expect(second.clientKey).not.toBe(first.clientKey);
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: second.clientKey });
+  });
+
+  it('keeps a queued Send for local details and releases it when the project title changes', async () => {
+    const sent = await queuedWithTarget('d1');
+    answer = () => ({ result: null });
+    asked.length = 0;
+    conn.runSync(
+      "UPDATE drafts SET merged_signature = 'cached', merged_duration_ms = 4000 WHERE id = 'd1'",
+    );
+    await saveProjectDetails('d1', {
+      name: null,
+      description: 'Edited locally.',
+      beatTitles: [{ segmentId: 'd1-s1', title: 'First beat' }],
+    });
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+    expect(releases()).toEqual([]);
+
+    await saveProjectDetails('d1', { name: 'Ready to share' });
+    expect(getUploadJob('d1')).toBeNull();
+    await settle();
+    expect(releases()).toEqual([{ uploadId: 'u1', clientKey: sent.clientKey, reason: 'edited' }]);
+    expect(
+      conn.getFirstSync(
+        'SELECT name, description, merged_signature, merged_duration_ms FROM drafts WHERE id = ?',
+        'd1',
+      ),
+    ).toEqual({
+      name: 'Ready to share',
+      description: 'Edited locally.',
+      merged_signature: 'cached',
+      merged_duration_ms: 4000,
+    });
+    expect(conn.getFirstSync('SELECT title FROM segments WHERE id = ?', 'd1-s1')).toEqual({
+      title: 'First beat',
+    });
+  });
+
+  it.each(['deleted-beat', 'other-s1'])(
+    'keeps all details and the queued Send when beat %s is unavailable',
+    async (unavailable) => {
+      const sent = await queuedWithTarget('d1');
+      addDraft('other');
+      conn.runSync(
+        "UPDATE drafts SET description = 'From speech.', description_generated = 1, last_modified = 1234 WHERE id = 'd1'",
+      );
+      answer = () => ({ result: null });
+      asked.length = 0;
+      await expect(
+        saveProjectDetails('d1', {
+          name: 'Attempted rename',
+          description: 'Attempted description',
+          beatTitles: [
+            { segmentId: 'd1-s1', title: 'Attempted title' },
+            { segmentId: unavailable, title: 'Gone or in another project' },
+          ],
+        }),
+      ).rejects.toThrow();
+      expect(
+        conn.getFirstSync(
+          'SELECT name, description, description_generated, last_modified FROM drafts WHERE id = ?',
+          'd1',
+        ),
+      ).toEqual({
+        name: null,
+        description: 'From speech.',
+        description_generated: 1,
+        last_modified: 1234,
+      });
+      expect(conn.getFirstSync('SELECT count(title) AS named FROM segments')).toEqual({ named: 0 });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+      await settle();
+      expect(releases()).toEqual([]);
+      expect(cancelTusUpload).not.toHaveBeenCalled();
+    },
+  );
+
+  it('releases no upload resources if a project details commit fails after removing the job', async () => {
+    const sent = await queuedWithTarget('d1');
+    asked.length = 0;
+    // The DELETE succeeds, but the outer COMMIT fails until this deferred reference is gone.
+    conn.execSync(`CREATE TABLE test_job_guard (
+      job TEXT REFERENCES upload_jobs(draft_id) DEFERRABLE INITIALLY DEFERRED
+    ); INSERT INTO test_job_guard VALUES ('d1');`);
+    try {
+      await expect(saveProjectDetails('d1', { name: 'Attempted rename' })).rejects.toThrow();
+      expect(conn.getFirstSync('SELECT name FROM drafts WHERE id = ?', 'd1')).toEqual({
+        name: null,
+      });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+      await settle();
+      expect(releases()).toEqual([]);
+      expect(cancelTusUpload).not.toHaveBeenCalled();
+    } finally {
+      conn.execSync('DROP TABLE test_job_guard');
+    }
   });
 
   it('edits through drafts.ts take a queued job out and release its target', async () => {

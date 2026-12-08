@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    top: FILM_HEIGHT - 20,
+    bottom: TILE_HEIGHT - FILM_HEIGHT + 2,
     start: 0,
     end: 0,
     alignItems: 'flex-start',

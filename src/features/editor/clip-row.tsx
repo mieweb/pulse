@@ -87,7 +87,7 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
         ) : (
           <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
         )}
-        <View style={styles.glyphs} pointerEvents="none">
+        <View style={[styles.glyphs, !!title && styles.titledGlyphs]} pointerEvents="none">
           <EditCues edit={clip.edit} layout="stack" showMute part="glyphs" />
         </View>
         <View style={styles.speedWrap} pointerEvents="none">
@@ -100,7 +100,7 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
         </View>
       </Sortable.Touchable>
       <View style={styles.badgeWrap} pointerEvents="none">
-        <BeatBadge label={label} title={title} />
+        <BeatBadge label={label} title={title} titleLines={2} />
       </View>
     </View>
   );
@@ -380,6 +380,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   glyphs: { position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center' },
+  titledGlyphs: { top: 37 },
   speedWrap: { position: 'absolute', bottom: 20, left: 0, right: 0, alignItems: 'center' },
   durationWrap: { position: 'absolute', bottom: 4, left: 0, right: 0, alignItems: 'center' },
   duration: {

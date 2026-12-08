@@ -93,16 +93,19 @@ flowchart TB
   project**: **Blank project** opens the camera, while creating a new **Summary** opens its
   collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
-- The title above the preview is the project name. To edit its description, tap **Description**
-  in the main toolbar at the bottom, edit the text, and tap **Save**. Tap **More** if the button
-  is offscreen.
+- Tap the project title or its pencil above the preview to open **Project details**. The lower
+  toolbar’s **Description** button opens the same sheet with the description ready to edit.
+  Scroll through the numbered beats to edit their titles alongside the project title and description.
+  Tap **Save** to apply the edits together, or **Cancel** to discard them.
   With a speech model selected in **Captions**, Pulse can fill an empty description from a
   short passage of narration, falling back to speech in the video clips. The generated wording
-  follows audio edits until you save your own version. Clearing the text and saving keeps it blank.
+  follows audio edits until you save your own version or choose **Keep this wording when the audio changes**.
+  Clearing the text and saving keeps it blank.
 - To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
   enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
   and title stay with the beat when you move it. Clear the field and save to use just the number.
-  Beat titles are project metadata for organizing the edit.
+  In Clips and Timeline, the title appears beneath the beat number. The Timeline preview shows
+  the beat at the playhead as you scrub or play. Beat titles stay out of the exported video.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet

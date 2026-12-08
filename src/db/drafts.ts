@@ -86,6 +86,7 @@ import { parsePersistedHistory } from './persisted-history';
 import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
+  cancelJobForChangeInTransaction,
   isLockedJobState,
   LOCKED_JOB_STATES,
   type JobChangeReason,
@@ -240,23 +241,67 @@ export function draftDescriptionQuery(draftId: string, reader: Pick<typeof db, '
     .where(eq(drafts.id, draftId));
 }
 
-/** A beat's optional editorial title. A rename leaves its badge, media and export caches intact. */
-export async function setBeatTitle(
+export type ProjectDetailsChanges = {
+  name?: string | null;
+  description?: string;
+  beatTitles?: readonly { segmentId: string; title: string }[];
+};
+
+/** Save only authored fields in one commit. A change to the uploaded title also withdraws a waiting Send. */
+export async function saveProjectDetails(
   draftId: string,
-  segmentId: string,
-  input: string,
+  changes: ProjectDetailsChanges,
 ): Promise<void> {
   assertEditable();
-  const title = input.trim() || null;
-  const beat = and(eq(segments.id, segmentId), eq(segments.draftId, draftId));
-  db.transaction((tx) => {
-    const current = tx.select({ title: segments.title }).from(segments).where(beat).get();
-    if (!current) throw new LibraryError('not_found', 'The beat no longer exists.');
-    if (current.title === title) return;
-    readUploadLock(draftId, tx);
-    tx.update(segments).set({ title }).where(beat).run();
-    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+  const afterCommit = db.transaction((tx) => {
+    const draft = tx
+      .select({
+        name: drafts.name,
+        description: drafts.description,
+        generated: drafts.descriptionGenerated,
+      })
+      .from(drafts)
+      .where(eq(drafts.id, draftId))
+      .get();
+    if (!draft) throw new LibraryError('not_found', 'The draft no longer exists.');
+    const name = changes.name === undefined ? draft.name : changes.name?.trim() || null;
+    const description = changes.description?.trim();
+    const rename = name !== draft.name;
+    const describe =
+      description !== undefined && (draft.generated || description !== draft.description);
+    const titles = new Map(
+      changes.beatTitles?.map(({ segmentId, title }) => [segmentId, title.trim() || null]),
+    );
+    for (const [id, title] of titles) {
+      const beat = tx
+        .select({ title: segments.title })
+        .from(segments)
+        .where(and(eq(segments.id, id), eq(segments.draftId, draftId)))
+        .get();
+      if (!beat) throw new LibraryError('not_found', 'The beat no longer exists.');
+      if (beat.title === title) titles.delete(id);
+    }
+    if (!rename && !describe && !titles.size) return;
+    const job = readUploadLock(draftId, tx);
+    for (const [id, title] of titles) {
+      tx.update(segments).set({ title }).where(eq(segments.id, id)).run();
+    }
+    tx.update(drafts)
+      .set({
+        ...(rename && { name }),
+        ...(describe && { description, descriptionGenerated: false }),
+        lastModified: now,
+      })
+      .where(eq(drafts.id, draftId))
+      .run();
+    if (rename && job) return cancelJobForChangeInTransaction(tx, draftId, 'edited');
   });
+  afterCommit?.();
+}
+
+/** A beat's optional editorial title, independent of its badge and media. */
+export function setBeatTitle(draftId: string, segmentId: string, title: string): Promise<void> {
+  return saveProjectDetails(draftId, { beatTitles: [{ segmentId, title }] });
 }
 
 /** Every segment in the library — drives the global background transcription engine. */
@@ -1955,19 +2000,8 @@ export async function renameDraft(draftId: string, name: string | null): Promise
 }
 
 /** A manual save, including a deliberate clear, owns the description from then on. */
-export async function setDraftDescription(draftId: string, input: string): Promise<void> {
-  assertEditable();
-  const description = input.trim();
-  db.transaction((tx) => {
-    const current = draftDescriptionQuery(draftId, tx).get();
-    if (!current) throw new LibraryError('not_found', 'The draft no longer exists.');
-    if (current.description === description && !current.descriptionGenerated) return;
-    readUploadLock(draftId, tx);
-    tx.update(drafts)
-      .set({ description, descriptionGenerated: false, lastModified: now })
-      .where(eq(drafts.id, draftId))
-      .run();
-  });
+export function setDraftDescription(draftId: string, description: string): Promise<void> {
+  return saveProjectDetails(draftId, { description });
 }
 
 /** Refresh text from a complete mix (null for no speech), respecting authored text and active uploads. */

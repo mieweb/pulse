@@ -74,8 +74,15 @@ and uses clip speech when the narration has no audible words. It selects up to t
 from the transcript, with a 180-character budget. A generated description can change as audio
 is edited. An incomplete transcript keeps the previous wording available.
 
-A description supplied at creation or saved in the editor belongs to the author. This includes
-saving generated wording as written and clearing the field. The latter stores an empty string.
+The editor’s **Project details** sheet saves the project name, description and changed beat titles
+together. It leaves untouched fields alone, including a description regenerated while the sheet
+is open. A changed name withdraws a waiting Send because it supplies the uploaded video title.
+Changing only the local description or beat titles leaves that Send queued.
+
+A description supplied at creation or edited by the author takes precedence over later audio edits.
+**Keep this wording when the audio changes** pins a generated description as written. Clearing the field stores an
+empty string. **Keep description blank** also allows the author to leave it empty before Pulse
+has generated a description.
 Automatic writes check authorship and upload state in SQLite and preserve the draft's library
 sort position. Whole-project copies, `.pulse` files and library backups carry the text and
 its authorship. The upload's video title continues to come from the project name.

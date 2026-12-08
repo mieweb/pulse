@@ -512,7 +512,11 @@ export function EditorScreen({
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
   // In edit mode the clip being edited is the one under the playhead: scrubbing, flinging or
   // playing onto another clip moves the selection (and its red frame) with it.
-  const tracked = usePlayheadClip(layout.starts, values.timeMs, mode === 'edit');
+  const showBeatOverlay = view === 'timeline' && !placing && !choosingShape && !cropping;
+  const tracked = usePlayheadClip(layout.starts, values.timeMs, mode === 'edit' || showBeatOverlay);
+  const previewBeat = showBeatOverlay ? clips[tracked] : undefined;
+  const previewBeatNumber = previewBeat?.label || String(tracked + 1);
+  const previewBeatTitle = previewBeat && beatTitles.get(previewBeat.id);
   // Entering edit mode on a known clip (tapped, moved, or under the playhead): that clip until
   // the playhead's own answer arrives, so the clip's tools show at once, not the main ones first.
   const [editOn, setEditOn] = useState(-1);
@@ -1423,18 +1427,31 @@ export function EditorScreen({
   const voiceoverEntryDisabled = addBusy || voiceover.busy;
   const showVoiceovers = voiceoverMode || voiceover.takes.length > 0;
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
-  const canDescribe = description !== undefined && !libraryNewerSchema() && !voiceoverEntryDisabled;
-  const openDescription = () => {
-    if (!canDescribe) return;
+  const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
+  const placeLabel = project
+    ? (placeLabels?.(project.contextServer, project.contextRef) ?? project.contextLabel)
+    : null;
+  const projectTitle = draftDisplayName(project?.name ?? null, placeLabel);
+  const openDetails = (focus: 'title' | 'description') => {
+    if (!canEditDetails || !project || description === undefined) return;
     ctl.pause();
     setTextField({
-      kind: 'description',
+      kind: 'project-details',
       draftId,
-      initial: description,
+      focus,
+      name: project.name,
+      fallback: draftDisplayName(null, placeLabel),
+      description,
       generated: captions.descriptionGenerated,
+      beats: draft.segments.map((beat, i) => ({
+        segmentId: beat.id,
+        label: beat.label || String(i + 1),
+        title: beat.title ?? null,
+      })),
     });
   };
-  const canEditBeatTitle = !!sel && !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const canEditBeatTitle = !!sel && metadataEditable;
   const openBeatTitle = () => {
     if (!sel || !canEditBeatTitle) return;
     ctl.pause();
@@ -1642,18 +1659,26 @@ export function EditorScreen({
         enabled={textField === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         {!voiceoverMode && !typing && !choosingShape && project && (
-          <View importantForAccessibility={behindCrop} style={styles.titleRow}>
-            <Text
-              key={textSizeKey}
+          <View importantForAccessibility={behindCrop}>
+            <Pressable
               testID="editor.title"
-              accessibilityRole="header"
-              numberOfLines={1}
-              style={[styles.title, { color: theme.text }]}>
-              {draftDisplayName(
-                project.name,
-                placeLabels?.(project.contextServer, project.contextRef) ?? project.contextLabel,
+              accessibilityRole="button"
+              accessibilityLabel="Edit project title"
+              accessibilityValue={{ text: projectTitle }}
+              accessibilityState={{ disabled: !canEditDetails || placing }}
+              disabled={!canEditDetails || placing}
+              onPress={() => openDetails('title')}
+              style={({ pressed }) => [styles.titleRow, pressed && styles.titlePressed]}>
+              <Text
+                key={textSizeKey}
+                numberOfLines={1}
+                style={[styles.title, { color: theme.text }]}>
+                {projectTitle}
+              </Text>
+              {canEditDetails && !placing && (
+                <Icon name="pencil" size={15} tintColor={theme.textSecondary} scalesWithText />
               )}
-            </Text>
+            </Pressable>
           </View>
         )}
         <Pressable
@@ -1670,6 +1695,11 @@ export function EditorScreen({
           accessible={!choosingShape}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityValue={
+            previewBeat
+              ? { text: [`Beat ${previewBeatNumber}`, previewBeatTitle].filter(Boolean).join(', ') }
+              : undefined
+          }
           accessibilityState={{ disabled: playBlocked || choosingShape }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
@@ -1720,6 +1750,18 @@ export function EditorScreen({
                 onMove={moveCaptions}
                 onTap={() => onCaptionTap(values.timeMs.get())}
               />
+            </View>
+          )}
+          {showPreview && previewBeat && (
+            <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
+              <View testID="editor.preview-beat" style={styles.previewBeat}>
+                <Text style={styles.previewBeatNumber}>Beat {previewBeatNumber}</Text>
+                {!!previewBeatTitle && (
+                  <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                    {previewBeatTitle}
+                  </Text>
+                )}
+              </View>
             </View>
           )}
           {placing && showPreview && (
@@ -2089,7 +2131,7 @@ export function EditorScreen({
                     captionsBusy={captionsBusy}
                     onCaptions={openCaptions}
                     onTranscript={openTranscript}
-                    onDescription={canDescribe ? openDescription : undefined}
+                    onDescription={canEditDetails ? () => openDetails('description') : undefined}
                     tip={
                       captionsTip.mounted && (
                         <TipAnchor
@@ -2227,10 +2269,14 @@ const styles = StyleSheet.create({
   hidden: { display: 'none' },
   titleRow: {
     minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
+    gap: 6,
   },
-  title: { textAlign: 'center', fontSize: 17, fontWeight: '600' },
+  titlePressed: { opacity: 0.65 },
+  title: { flexShrink: 1, textAlign: 'center', fontSize: 17, fontWeight: '600' },
   toolbar: {
     minHeight: TOOLBAR_HEIGHT,
     paddingHorizontal: 4,
@@ -2246,6 +2292,16 @@ const styles = StyleSheet.create({
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
+  previewBeatInset: { alignItems: 'flex-start', padding: 8 },
+  previewBeat: {
+    maxWidth: '100%',
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  previewBeatNumber: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  previewBeatTitle: { color: '#fff', fontSize: 15, fontWeight: '500' },
   error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
     height: 48,
