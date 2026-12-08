@@ -149,7 +149,7 @@ The first row is the next edit that arrow will apply. Tap a row with a timeline 
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
 For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
-If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
+If a later split or cut moved a caption or spotlight onto another beat, its history entry jumps to
 the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
 time, the entry says **Beat start**.
 
