@@ -22,6 +22,8 @@ export async function requestViewLink(opts: {
   token: string | null;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  /** A paired publish also excludes the reusable Vault grant from shareable playback URLs. */
+  acceptToken?: (token: string) => Promise<boolean>;
 }): Promise<ViewLink | null> {
   const { server, artifactId, token, signal } = opts;
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -32,9 +34,10 @@ export async function requestViewLink(opts: {
       signal,
       headers: { ...clientHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
-    if (res.status !== 200) return null;
+    if (res.status !== 200 || res.redirected) return null;
     const body = (await res.json()) as Partial<ViewLinkResponse>;
     if (typeof body.token !== 'string' || body.token === '' || body.token === token) return null;
+    if (opts.acceptToken && !(await opts.acceptToken(body.token))) return null;
     if (typeof body.expiresAt !== 'number' || !Number.isSafeInteger(body.expiresAt)) return null;
     return {
       url: `${server}/artifacts/${encodeURIComponent(artifactId)}?token=${encodeURIComponent(body.token)}`,

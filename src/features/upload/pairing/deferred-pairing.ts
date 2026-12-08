@@ -38,9 +38,9 @@ export async function checkDeferredPairing(
     const found = await look();
     await setSetting(CHECKED_KEY, 'true');
     return found;
-  } catch (e) {
+  } catch {
     const attempts = failed + 1;
-    uploadLog.warn(`deferred pairing: look failed (${attempts}/${MAX_ATTEMPTS}): ${String(e)}`);
+    uploadLog.warn(`deferred pairing: look failed (${attempts}/${MAX_ATTEMPTS})`);
     await setSetting(CHECKED_KEY, attempts >= MAX_ATTEMPTS ? 'true' : `retry:${attempts}`);
     return null;
   }
@@ -55,7 +55,8 @@ async function look(): Promise<DeferredPairing | null> {
     );
     // An install that didn't come from the page reports `utm_source=…`; only a pairing link has these.
     const params = new URLSearchParams(referrer ?? '');
-    if (!params.get('artifactId') || !params.get('server')) return null;
+    if (params.has('pairingCode') || !params.get('artifactId') || !params.get('server'))
+      return null;
     return { kind: 'link', url: `pulsecam://?${referrer}` };
   }
 

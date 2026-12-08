@@ -1,10 +1,12 @@
 import * as Linking from 'expo-linking';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Alert, AppState } from 'react-native';
 
 import { getDestination } from '@/db/destinations';
 import { draftPlaceQuery } from '@/db/drafts';
 import { listPublishVaults } from '@/db/publish-vaults';
+import { listVaultPairings, removeVaultPairing, subscribeVaultPairings } from '@/db/vault-pairings';
 import { PUBLIC_VAULT_SERVER } from '@/features/upload/core/publish-reservation';
 import { type UploadTargets, UploadTargetsContext } from '@/features/upload/core/target-provider';
 
@@ -32,11 +34,33 @@ export function usePoolTargets(draftId: string): UploadTargets {
   const { data: draftRows } = useLiveQuery(draftPlaceQuery(draftId), [draftId]);
   const draft = draftRows[0];
   const [saved, setSaved] = useState<SavedVault[]>([]);
+  const [pairings, setPairings] = useState(listVaultPairings);
+  useEffect(() => {
+    const refresh = () => setPairings(listVaultPairings());
+    const unsubscribe = subscribeVaultPairings(refresh);
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    refresh();
+    return () => {
+      unsubscribe();
+      foreground.remove();
+    };
+  }, []);
+  useEffect(() => {
+    if (!pairings.length) return;
+    const expiresAt = Math.min(...pairings.map((p) => p.expiresAt)) * 1000;
+    // JS timers use signed 32-bit delays. Long-lived grants can span several timer periods.
+    const delay = Math.min(2_147_483_647, Math.max(0, expiresAt - Date.now()));
+    const timer = setTimeout(() => setPairings(listVaultPairings()), delay);
+    return () => clearTimeout(timer);
+  }, [pairings]);
   const [picked, setPicked] = useState<PublishOption | null>(null);
   const choice = {
     draft,
     pool,
     poolReady,
+    pairings,
     placeLabel: draft ? placeLabels(draft.server, draft.ref) : null,
     picked,
   };
@@ -47,9 +71,11 @@ export function usePoolTargets(draftId: string): UploadTargets {
     beginPicking() {
       const latest = listPublishVaults();
       setSaved(latest);
+      const active = listVaultPairings();
+      setPairings(active);
       // Freeze even a default at the moment the picker opens. If its private link expires while
       // the person reads the sheet, they must explicitly choose a different destination.
-      setPicked(uploadChoice({ ...choice, saved: latest }).selected);
+      setPicked(uploadChoice({ ...choice, saved: latest, pairings: active }).selected);
     },
     picker: (busy, error) => (
       <DestinationSelector
@@ -58,6 +84,28 @@ export function usePoolTargets(draftId: string): UploadTargets {
         onSelect={setPicked}
         disabled={busy}
         error={error}
+        onDisconnect={() => {
+          if (selected?.kind !== 'pairing') return;
+          Alert.alert(
+            'Disconnect this Vault?',
+            `You’ll need a new pairing link to post to ${selected.server} with this account again.`,
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Disconnect',
+                style: 'destructive',
+                onPress: () => {
+                  void removeVaultPairing(selected.id).catch(() => {
+                    Alert.alert(
+                      'Couldn’t finish disconnecting',
+                      'Unlock your device and try again.',
+                    );
+                  });
+                },
+              },
+            ],
+          );
+        }}
       />
     ),
     picked:
@@ -66,6 +114,23 @@ export function usePoolTargets(draftId: string): UploadTargets {
         : null,
     async resolvePicked() {
       if (!selected || selected.kind === 'missing') return null;
+      if (selected.kind === 'pairing') {
+        const active = listVaultPairings();
+        if (!active.some((p) => p.id === selected.id && p.server === selected.server)) {
+          setPairings(active);
+          return null;
+        }
+        return {
+          destinationId: null,
+          destination: {
+            server: selected.server,
+            pairingId: selected.id,
+            token: null,
+            artifactId: '',
+            ref: null,
+          },
+        };
+      }
       if (selected.kind === 'server') {
         if (selected.server !== PUBLIC_VAULT_SERVER) {
           const latest = listPublishVaults();

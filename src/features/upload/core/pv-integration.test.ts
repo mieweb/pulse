@@ -17,19 +17,28 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The wire test pairs a link the way the app does; core code itself never imports pairing.
-// eslint-disable-next-line import/no-restricted-paths
-import { parseUploadDeepLink, type UploadDeepLink } from '@/features/upload/pairing/deep-link';
+import {
+  parsePairingLink,
+  parseUploadDeepLink,
+  type UploadDeepLink,
+  // eslint-disable-next-line import/no-restricted-paths
+} from '@/features/upload/pairing/deep-link';
 
 import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { setClientIdentity } from './client-identity';
+import { redeemVaultPairing, requestPublishReservation } from './publish-reservation';
 import { checkToken } from './token-check';
 import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
 import { requestViewLink } from './view-link';
+
+// Exercise the phone's credential and response handling over real HTTP in Node.
+jest.mock('expo/fetch', () => ({ fetch: (...args: Parameters<typeof fetch>) => fetch(...args) }));
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const DIST = process.env.PV_CORE
@@ -125,7 +134,9 @@ if (ENABLED && !HAVE_DIST) {
 
 /** Spawn scripts/pv-test-server.mjs; resolves to its origin once it prints its port. */
 async function spawnServer(): Promise<{ child: ChildProcess; origin: string }> {
-  const child = spawn(process.execPath, [SERVER_SCRIPT], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [SERVER_SCRIPT], {
+    stdio: ['pipe', 'pipe', 'inherit', 'ipc'],
+  });
   const port = await new Promise<number>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('pv-test-server did not start')), 10_000);
     let buffer = '';
@@ -143,14 +154,15 @@ async function spawnServer(): Promise<{ child: ChildProcess; origin: string }> {
 }
 
 async function stopServer(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
   child.stdin?.end();
-  await new Promise((resolve) => {
-    child.on('exit', resolve);
-    setTimeout(() => {
-      child.kill('SIGTERM');
-      resolve(undefined);
-    }, 2000);
-  });
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 2000);
+  try {
+    await exited;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 describeIf('pulsevault integration (real server, real wire)', () => {
@@ -216,6 +228,41 @@ describeIf('pulsevault integration (real server, real wire)', () => {
       SERVER_MAJOR > 2 || (SERVER_MAJOR === 2 && SERVER_MINOR >= 8),
     );
   });
+
+  itSince(2, 10)(
+    'delivers two independent posts to the paired account and enforces server revocation',
+    async () => {
+      async function host(message: { action: string; pairingId?: string }) {
+        const reply = once(child, 'message');
+        child.send(message);
+        return (await reply)[0];
+      }
+      const { link, pairingId } = await host({ action: 'issue' });
+      const parsed = parsePairingLink(link);
+      if (!parsed.ok || !('enrollment' in parsed)) throw new Error('Invalid enrollment link');
+      const { server, pairingCode } = parsed.enrollment;
+      const grant = await redeemVaultPairing(server, pairingCode);
+      await expect(redeemVaultPairing(server, pairingCode)).rejects.toThrow();
+      const first = await requestPublishReservation(server, undefined, grant);
+      const second = await requestPublishReservation(server, undefined, grant);
+      expect(second.artifactId).not.toBe(first.artifactId);
+      expect(second.token).not.toBe(first.token);
+      for (const target of [first, second]) {
+        await upload(target, makeMp4(4096), {
+          artifactId: target.artifactId,
+          filename: 'post.mp4',
+          kind: 'video',
+        });
+      }
+      expect(await host({ action: 'posts' })).toEqual(
+        [first, second].map(({ artifactId }) => ({ artifactId, ownerId: 'fixture-account' })),
+      );
+      await host({ action: 'revoke', pairingId });
+      await expect(requestPublishReservation(server, undefined, grant)).rejects.toThrow(
+        /reconnect/i,
+      );
+    },
+  );
 
   itSince(2, 7)('accepts the signed place token of a native handoff before upload', async () => {
     const { artifactId, server } = await pair();

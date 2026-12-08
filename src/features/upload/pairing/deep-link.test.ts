@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { parseUploadDeepLink, readReturnUrl } from './deep-link';
+import { parsePairingLink, parseUploadDeepLink, readReturnUrl } from './deep-link';
 
 const ARTIFACT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
@@ -472,5 +472,48 @@ describe('parseUploadDeepLink: a link for a place', () => {
       'links.example.org',
     );
     expect(result.ok && result.link.place).toMatchObject({ ref: 'u1:huddle:t1', label: 'Huddle' });
+  });
+});
+
+describe('reusable Vault pairing links', () => {
+  const code = 'a'.repeat(43);
+  const server = 'https://vault.example.org/team';
+  const query = new URLSearchParams({ v: '1', server: server + '/', pairingCode: code }).toString();
+  const native = 'pulsecam://?' + query;
+  const host = 'links.example.org';
+  const web = 'https://' + host + '/pulse/open#' + query;
+  it('recognizes both enrollment forms and displays the exact Vault base', () => {
+    // Launch Services delivers the empty-host URL with a slash on some iOS releases.
+    for (const url of [native, native.replace('pulsecam://?', 'pulsecam:///?'), web]) {
+      expect(parsePairingLink(url, host)).toEqual({
+        ok: true,
+        enrollment: { server, pairingCode: code },
+      });
+      expect(parseUploadDeepLink(url, host).ok).toBe(false);
+    }
+  });
+  it('refuses ambiguous purposes, unsupported versions and malformed codes or destinations', () => {
+    expect(parsePairingLink(native.replace('v=1', 'v=9'))).toEqual({
+      ok: false,
+      reason: 'unsupported-version',
+    });
+    const mixed = native + '&artifactId=' + ARTIFACT_ID;
+    expect(parseUploadDeepLink(mixed).ok).toBe(false);
+    for (const url of [
+      mixed,
+      native + '&token=other',
+      native + '&pairingCode=' + code,
+      native + '&server=https://other.example',
+      native.replace(code, '!'),
+      native.replace(code, 'a'.repeat(513)),
+      native.replace('https%3A', 'http%3A'),
+      native.replace('pulsecam://?', 'pulsecam://other?'),
+      native.replace('pulsecam://?', 'pulsecam:///recorder?'),
+      native.replace('pulsecam://?', 'pulsecam:////?'),
+      web.replace('#', '?x=1#'),
+      web.replace(host, 'other.example'),
+      web.replace('#', '?'),
+    ])
+      expect(parsePairingLink(url, host).ok).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { eq, like, sql } from 'drizzle-orm';
+import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { getInfoAsync } from 'expo-file-system/legacy';
 
@@ -11,6 +12,7 @@ import {
   setDestinationToken,
 } from '@/db/secure-token';
 import { parseParts, type UploadPart } from '@/db/upload-jobs';
+import { getVaultPairing, removeVaultPairing } from '@/db/vault-pairings';
 import { absolutize } from '@/utils/file-store';
 
 import { clientHeaders } from './client-identity';
@@ -19,11 +21,14 @@ import {
   PUBLIC_PULSE_MAX_BYTES,
   PUBLIC_VAULT_SERVER,
   requestPublishReservation,
+  isPairingRefused,
+  PublishReservationError,
+  RECONNECT_VAULT,
   type PublishServer,
 } from './publish-reservation';
 import { packSendFile, writeSendFiles } from './send-files';
 import { cancelTusUpload, TusUploadError, uploadViaTus } from './tus-client';
-import type { Destination, MergedOutput, LiveUploadState, ReturnTo } from './types';
+import type { Destination, LiveUploadState, ReturnTo, UploadClaim } from './types';
 import { formatBytes } from './upload-log';
 import { requestViewLink, type ViewLink } from './view-link';
 
@@ -39,11 +44,13 @@ export type PublishTransfer = {
   returnTo?: ReturnTo | null;
   tokenless?: boolean;
   paired?: boolean;
+  /** Excludes an echoed grant from playback even after reconnection or process restart. */
+  grantDigest?: string;
 };
 
 type SavedTransfer = Pick<
   PublishTransfer,
-  'draftId' | 'parts' | 'returnTo' | 'tokenless' | 'paired'
+  'draftId' | 'parts' | 'returnTo' | 'tokenless' | 'paired' | 'grantDigest'
 > & {
   server: string;
 };
@@ -64,6 +71,7 @@ function save(transfer: PublishTransfer): void {
     returnTo: transfer.returnTo,
     tokenless: transfer.tokenless,
     paired: transfer.paired,
+    grantDigest: transfer.grantDigest,
   } satisfies SavedTransfer);
   db.insert(localSettings)
     .values({ key: key(draftId, destination.artifactId), value })
@@ -79,12 +87,13 @@ function outgoingFile(part: UploadPart) {
 /** With the draft locked, prepare everything before asking for the first reservation.
  * maxUploadSize applies to each artifact. Only the public Vault publishes a known aggregate cap. */
 export async function preparePublish(
-  draftId: string,
+  claim: UploadClaim,
   checked: PublishServer,
-  merged: MergedOutput,
   signal: AbortSignal,
-  pairing?: { destination: Destination; returnTo?: ReturnTo | null },
 ): Promise<PublishTransfer> {
+  const { draftId, merged } = claim;
+  const ticket = claim.destinationId === null ? null : claim.destination;
+  const pairingId = ticket ? undefined : claim.destination.pairingId;
   let { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
   if (checked.singleFileMp4) {
     const video = parts.find((part) => part.role === 'video');
@@ -96,7 +105,11 @@ export async function preparePublish(
     throw new PublishFileError('Couldn’t prepare the video thumbnail. Reopen the draft and retry.');
   }
   const total = parts.reduce((sum, part) => sum + outgoingFile(part).bytes, 0);
-  if (checked.server === PUBLIC_VAULT_SERVER && total > PUBLIC_PULSE_MAX_BYTES) {
+  if (
+    pairingId === undefined &&
+    checked.server === PUBLIC_VAULT_SERVER &&
+    total > PUBLIC_PULSE_MAX_BYTES
+  ) {
     throw new PublishFileError(
       `This Pulse and its related files are ${formatBytes(total)}. Trim it to 10 MiB or choose another Vault.`,
     );
@@ -108,15 +121,34 @@ export async function preparePublish(
     );
   }
   checkPublishCancelled(signal);
-  const destination = pairing?.destination ?? (await requestPublishReservation(checked, signal));
+  // Read the generation after file preparation, so removal or rotation while composing cannot
+  // turn the request into an anonymous send or silently switch to a replacement device grant.
+  const grant = pairingId !== undefined ? await getVaultPairing(pairingId) : null;
+  if (pairingId !== undefined && (!grant || grant.server !== checked.server))
+    throw new PublishReservationError(RECONNECT_VAULT);
+  const grantDigest = grant
+    ? await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, grant.token)
+    : undefined;
+  let destination: Destination;
+  try {
+    destination = ticket ?? (await requestPublishReservation(checked, signal, grant ?? undefined));
+  } catch (error) {
+    if (grant && error instanceof PublishReservationError && isPairingRefused(error.statusCode)) {
+      // Removal tombstones this generation before cleaning Keychain. A locked Keychain must
+      // not replace the server's reconnect instruction with a generic preparation error.
+      await removeVaultPairing(grant.id).catch(() => {});
+    }
+    throw error;
+  }
   for (const p of parts) if (p.role === 'video') p.artifactId = destination.artifactId;
   const transfer = {
     draftId,
     destination,
     parts,
-    returnTo: pairing?.returnTo,
+    returnTo: ticket ? claim.returnTo : undefined,
+    grantDigest,
     tokenless: destination.token === null,
-    paired: !!pairing,
+    paired: !!ticket,
   };
   // Write the non-secret journal first so even a kill during a keychain write leaves an entry
   // the launch sweep can clean. No upload is created until the draft claims this artifact id.
@@ -168,6 +200,7 @@ export async function recoverPublishes(): Promise<Map<string, PublishTransfer>> 
             returnTo: saved.returnTo,
             tokenless: saved.tokenless === true,
             paired: saved.paired === true,
+            grantDigest: saved.grantDigest,
             destination: { server: row.server, ref: row.ref, artifactId: id, token: null },
           });
           continue;
@@ -356,6 +389,11 @@ export async function transferPublish(
   const link = await requestViewLink({
     ...destination,
     fetchImpl: publishFetch,
+    acceptToken: transfer.grantDigest
+      ? async (token) =>
+          (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, token)) !==
+          transfer.grantDigest
+      : undefined,
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
   if (!link || !Number.isSafeInteger(link.expiresAt) || link.expiresAt <= Date.now())

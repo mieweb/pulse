@@ -41,9 +41,10 @@ export type UploadSession = {
  */
 export type UploadClaim = {
   draftId: string;
-  /** Null for an anonymous reservation requested from the selected server at Publish. */
+  /** Null when the selected server will issue the reservation at Publish. */
   destinationId: string | null;
-  destination: Destination;
+  /** Local pairing generation to reread at Publish. The reusable credential never enters a session. */
+  destination: Destination & { pairingId?: string };
   segments: UploadSession['segments'];
   merged: UploadSession['merged'];
   returnTo?: UploadSession['returnTo'];

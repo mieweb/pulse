@@ -36,6 +36,7 @@ const {
   createLocalStorage,
   createMp4Sniffer,
   createPulseVaultCore,
+  createSqliteUploadPairings,
   issueCapabilityToken,
   // Protocol 2.2+ only — absent from older builds, which then offer no view links.
   createViewLinkIssuer,
@@ -62,34 +63,14 @@ const validateAny = createChecksumValidator();
 const validateVideo = createChecksumValidator(createMp4Sniffer(storage));
 
 const events = [];
-
-const core = createPulseVaultCore({
-  basePath: BASE_PATH,
-  storage,
-  singleFileMp4: true,
-  maxUploadSize: 64 * 1024 * 1024,
-  validatePayload: (request, ctx) =>
-    ctx.kind === 'video' ? validateVideo(request, ctx) : validateAny(request, ctx),
-  authorize: createCapabilityAuthorize(lookupSecret, { issuer: ISSUER }),
-  onArtifactEvent: (event) => void events.push(event),
-  ...(createViewLinkIssuer
-    ? {
-        issueViewLink: createViewLinkIssuer({
-          keyId: KEY_ID,
-          secret: SECRET,
-          issuer: ISSUER,
-          expirySeconds: 3600,
-        }),
-      }
-    : {}),
-  logger: { info() {}, error() {} },
-});
+const pairedPosts = [];
 
 const TOKEN_SECONDS = 2 * 60 * 60;
 const CORS = { 'access-control-allow-origin': '*' };
 /** Artifacts /pair has minted; /token only signs for these. */
 const paired = new Set();
 
+const sqlite = createSqliteUploadPairings && process.send ? await import('node:sqlite') : null;
 let port = 0;
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/pair') {
@@ -139,6 +120,66 @@ const server = http.createServer((req, res) => {
 
 await new Promise((resolve) => server.listen(LISTEN_PORT, LISTEN_HOST, resolve));
 port = server.address().port;
+// The test driver acts as the signed-in host over a private process channel. No network
+// endpoint issues enrollment links or selects accounts. Older published servers lack the API.
+let database;
+let pairedReservations;
+if (sqlite) {
+  database = new sqlite.DatabaseSync(path.join(workspaceDir, 'pairings.sqlite'));
+  pairedReservations = createSqliteUploadPairings({
+    database,
+    server: `http://127.0.0.1:${port}${BASE_PATH}`,
+    keyId: KEY_ID,
+    secret: SECRET,
+    issuer: ISSUER,
+  });
+  process.on('message', (message) => {
+    if (message.action === 'issue') {
+      const now = Math.floor(Date.now() / 1000);
+      process.send(
+        pairedReservations.issue({
+          ownerId: 'fixture-account',
+          codeExpiresAt: now + 300,
+          grantExpiresAt: now + 86400,
+          form: 'pulsecam',
+        }),
+      );
+    } else if (message.action === 'revoke') {
+      pairedReservations.revoke(message.pairingId);
+      process.send({ revoked: true });
+    } else if (message.action === 'posts') {
+      process.send(pairedPosts);
+    }
+  });
+}
+
+const core = createPulseVaultCore({
+  basePath: BASE_PATH,
+  pairedReservations,
+  singleFileMp4: true,
+  storage,
+  maxUploadSize: 64 * 1024 * 1024,
+  validatePayload: (request, ctx) =>
+    ctx.kind === 'video' ? validateVideo(request, ctx) : validateAny(request, ctx),
+  authorize: createCapabilityAuthorize(lookupSecret, { issuer: ISSUER }),
+  onUploadComplete: (_request, { artifactId, kind, context }) => {
+    if (kind === 'video' && context?.ownerId)
+      pairedPosts.push({ artifactId, ownerId: context.ownerId });
+  },
+  onArtifactEvent: (event) => void events.push(event),
+  ...(createViewLinkIssuer
+    ? {
+        issueViewLink: createViewLinkIssuer({
+          keyId: KEY_ID,
+          secret: SECRET,
+          issuer: ISSUER,
+          expirySeconds: 3600,
+        }),
+      }
+    : {}),
+  logger: { info() {}, error() {} },
+});
+
 process.stdout.write(`PV_PORT=${port}\n`);
 
 let shuttingDown = false;
@@ -149,6 +190,7 @@ async function shutdown() {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await core.shutdown();
+  database?.close();
   await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
   process.exit(0);
 }

@@ -57,6 +57,24 @@ describe('requestViewLink', () => {
     ).resolves.toBeNull();
   });
 
+  it('does not turn an echoed reusable grant into a playback URL or send it on the request', async () => {
+    const grant = 'reusable-secret';
+    const { fetchImpl, calls } = fetchAnswering(() =>
+      json({ token: grant, expiresAt: 2_000_000_000 }),
+    );
+    const acceptToken = async (token: string) => token !== grant;
+    await expect(
+      requestViewLink({
+        server: SERVER,
+        artifactId: ARTIFACT_ID,
+        token: 'scoped',
+        acceptToken,
+        fetchImpl,
+      }),
+    ).resolves.toBeNull();
+    expect(new Headers(calls[0].init?.headers).get('Authorization')).toBe('Bearer scoped');
+  });
+
   it('resolves null when the network fails', async () => {
     const fetchImpl = (async () => {
       throw new TypeError('Network request failed');

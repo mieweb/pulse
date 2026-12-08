@@ -136,7 +136,7 @@
       <a class="button" id="play-button" href="#">Get Pulse on Google Play</a>
       <ol class="steps">
         <li><span class="n">1</span><span><b>Install Pulse from Google Play.</b><span class="sub">It’s free. Google Play should open by itself.</span></span></li>
-        <li><span class="n">2</span><span><b>Open Pulse.</b><span class="sub">It connects automatically, nothing to copy.</span></span></li>
+        <li><span class="n">2</span><span><b id="android-next">Open Pulse.</b><span class="sub" id="android-detail">It connects automatically, nothing to copy.</span></span></li>
       </ol>
     </section>
 
@@ -174,10 +174,15 @@
       // Everything after '#' — browsers never send it to GitHub.
       var fragment = location.hash.replace(/^#/, '');
       var params = new URLSearchParams(fragment);
-      var hasPairing = !!(params.get('artifactId') && params.get('server'));
+      var hasCode = params.has('pairingCode');
+      var reusable = hasCode && !!params.get('pairingCode') && !params.has('artifactId') && !params.has('token');
+      var hasPairing = !!params.get('server') && (reusable || (!hasCode && !!params.get('artifactId')));
+      var purpose = reusable
+        ? 'Connect once to send multiple posts to this Vault until your pairing expires.'
+        : 'You’ll record a video in Pulse and upload it to this server.';
 
       var appLink = 'pulsecam://?' + fragment;
-      var referrer = hasPairing ? '&referrer=' + encodeURIComponent(fragment) : '';
+      var referrer = hasPairing && !hasCode ? '&referrer=' + encodeURIComponent(fragment) : '';
       var playApp = 'market://details?id=' + PACKAGE + referrer;
 
       var ua = navigator.userAgent;
@@ -206,9 +211,13 @@
         $('play-button').href = playApp;
         $('badges-label').hidden = $('badges').hidden = true;
         $('title').textContent = 'Get Pulse to continue';
-        $('lead').textContent = 'You’ll record a video in Pulse and upload it to this server.';
-        // The link rides to Play as the install referrer, so it doesn't stay on this device.
-        $('privacy-text').textContent = 'This website never receives your link’s details. Google Play passes them to Pulse when it installs.';
+        $('lead').textContent = purpose;
+        if (reusable) {
+          $('android-next').textContent = 'Reopen your pairing link.';
+          $('android-detail').textContent = 'Return to this page and tap “Already have Pulse? Open it”.';
+        } else {
+          $('privacy-text').textContent = 'This website never receives your link’s details. Google Play passes them to Pulse when it installs.';
+        }
         // Reaching this page means Pulse isn't installed (or Android didn't open it), so go
         // straight to Play — once per visit: coming back to this tab must not bounce again.
         if (!(history.state && history.state.sentToStore)) {
@@ -221,7 +230,7 @@
         $('open-app').href = appLink;
         $('badges-label').hidden = $('badges').hidden = true;
         $('title').textContent = 'Get Pulse to continue';
-        $('lead').textContent = 'You’ll record a video in Pulse and upload it to this server.';
+        $('lead').textContent = purpose;
         var copyFailed = false;
         $('get-pulse').addEventListener('click', function () {
           var go = function () { location.href = APP_STORE; };
@@ -242,7 +251,9 @@
         $('main').classList.add('wide');
         $('desktop').hidden = false;
         $('title').textContent = 'Open this on your phone';
-        $('lead').textContent = 'Pulse is a phone app. Scan the code to record a video and upload it to this server.';
+        $('lead').textContent = reusable
+          ? 'Scan the code with Pulse Cam to pair this phone for multiple posts.'
+          : 'Pulse is a phone app. Scan the code to record a video and upload it to this server.';
         var script = document.createElement('script');
         script.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
         script.integrity = 'sha512-ZDSPMa/JM1D+7kdg2x3BsruQ6T/JpJo3jWDWkCZsP+5yVyp1KfESqLI+7RqB5k24F7p2cV7i2YHh/890y6P6Sw==';

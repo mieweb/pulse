@@ -13,7 +13,10 @@ export type Capabilities = Pick<
   'protocolVersion' | 'minSupportedVersion' | 'maxSupportedVersion'
 > &
   Partial<
-    Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks' | 'maxUploadSize' | 'singleFileMp4'>
+    Pick<
+      CapabilitiesResponse,
+      'protocolRevision' | 'viewLinks' | 'maxUploadSize' | 'singleFileMp4' | 'pairedReservations'
+    >
   > & {
     /** Optional host extension in protocol 2.9. Older Vaults require a pairing. */
     anonymousReservations?: boolean;
@@ -41,13 +44,15 @@ async function fetchCapabilities(
   signal?: AbortSignal,
 ): Promise<Capabilities> {
   const timeout = AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS);
-  const res = await fetchImpl(`${server}/capabilities`, {
+  const url = `${server}/capabilities`;
+  const res = await fetchImpl(url, {
     headers: clientHeaders(),
     redirect: 'manual',
     credentials: 'omit',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  if (!res.ok || res.redirected) throw new Error(`Server responded with ${res.status}`);
+  if (!res.ok || res.redirected || (res.url && res.url !== url))
+    throw new Error(`Server responded with ${res.status}`);
   const body = (await res.json()) as Partial<Capabilities>;
   if (
     typeof body.minSupportedVersion !== 'number' ||
@@ -68,6 +73,7 @@ async function fetchCapabilities(
     // Protocol 2.2: whether the server mints read-only view links (PROTOCOL.md §6.4).
     ...(body.viewLinks === true ? { viewLinks: true } : {}),
     ...(body.anonymousReservations === true ? { anonymousReservations: true } : {}),
+    ...(body.pairedReservations === true ? { pairedReservations: true } : {}),
     ...(typeof body.maxUploadSize === 'number' &&
     Number.isSafeInteger(body.maxUploadSize) &&
     body.maxUploadSize > 0

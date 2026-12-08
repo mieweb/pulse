@@ -10,11 +10,17 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { addDestination, hasNativeReturnForPlace, placeHoldsLink } from '@/db/destinations';
 import { findOpenDraftForContext } from '@/db/drafts';
 import { isOnboardingComplete } from '@/db/settings';
+import {
+  cleanVaultPairings,
+  saveVaultPairing,
+  vaultPairingReceipt,
+  wasLastVaultPairing,
+} from '@/db/vault-pairings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { offerRecorderPlace } from '@/features/recorder/link-place';
 import {
@@ -28,6 +34,10 @@ import {
   checkCapabilities,
 } from '@/features/upload/core/capabilities';
 import { expiresAtMs, takesOver } from '@/features/upload/core/capability-token';
+import {
+  PublishReservationError,
+  redeemVaultPairing,
+} from '@/features/upload/core/publish-reservation';
 import { checkToken } from '@/features/upload/core/token-check';
 import { hostOf, shortHost } from '@/utils/format';
 import { createPresence } from '@/utils/presence';
@@ -36,7 +46,8 @@ import { checkDeferredPairing } from './deferred-pairing';
 import {
   type LinkPlace,
   pairingLinkParams,
-  parseUploadDeepLink,
+  parsePairingLink,
+  type VaultEnrollment,
   type UploadDeepLink,
 } from './deep-link';
 import {
@@ -85,6 +96,7 @@ export type PairingRequest =
       nativeReturnUrl: string | null;
       held?: boolean;
     }
+  | { kind: 'enroll'; link: VaultEnrollment; host: string; receipt?: string }
   /** iOS first launch after a store install: paste the link the `/pulse/open` page copied. */
   | { kind: 'paste' };
 
@@ -96,9 +108,11 @@ type PairingSheet = {
    */
   connect(shown: PairingRequest, trust: boolean, allowReturn?: boolean): boolean;
   /** Paste: pair from the pasted text straight away; the person chose this link on the page. */
-  pairPasted(text: string): void;
+  pairPasted(shown: PairingRequest, text: string): boolean;
+  enroll(shown: PairingRequest): void;
+  enrolling: boolean;
   /** Cancel: close the sheet; nothing was persisted and no request made. */
-  cancel(): void;
+  cancel(shown: PairingRequest): boolean;
   /** The sheet went away without an answer (swiped down): same as cancel, minus the close. */
   closed(shown: PairingRequest): void;
 };
@@ -106,8 +120,10 @@ type PairingSheet = {
 const PairingSheetContext = createContext<PairingSheet>({
   request: null,
   connect: () => false,
-  pairPasted: () => {},
-  cancel: () => {},
+  pairPasted: () => false,
+  enroll: () => {},
+  enrolling: false,
+  cancel: () => false,
   closed: () => {},
 });
 
@@ -163,8 +179,9 @@ const openRecorder = createRecorderOpener({
  * server's origin (TOFU) before anything is fetched from it. Confirming adds the destination to
  * the device-wide pool (db/destinations.ts) and toasts — it does NOT pick a draft. Any draft (a
  * fresh recording or an existing one) can select it later from its export screen, and several
- * servers can be paired at once. Each destination is single-use (one server-minted artifactId)
- * and drops out of the pool once a draft claims it or the user deletes it.
+ * servers can be paired at once. A single-upload link drops out of the pool once a draft claims
+ * its artifact ID or the user deletes it. A reusable link prompts for consent and exchanges
+ * its code for a device grant that can reserve new posts until the server's expiry.
  *
  * A link that names the place its upload is for (`ref`, deep-link.ts) does more. It is refused
  * when it has already expired; one the place already holds opens its recorder at once, with
@@ -196,6 +213,26 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
     requestRef.current = next;
     setRequestState(next);
   }, []);
+  const linkVersion = useRef(0);
+  const enrollmentVersion = useRef(0);
+  const redemption = useRef<AbortController | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const stopEnrollment = useCallback(() => {
+    redemption.current?.abort();
+    redemption.current = null;
+    setEnrolling(false);
+  }, []);
+  useEffect(() => {
+    const clean = () => void cleanVaultPairings().catch(() => {});
+    clean();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') clean();
+    });
+    return () => {
+      subscription.remove();
+      redemption.current?.abort();
+    };
+  }, []);
   const sheetOpen = useRef(false);
   // Bumped when the sheet goes away while a newer request waits, so the effect below shows it.
   const [sheetGone, bumpSheetGone] = useReducer((n: number) => n + 1, 0);
@@ -224,7 +261,8 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
     if (!current || sheetOpen.current || !navigationReady) return;
     sheetOpen.current = true;
     // Its presentation is decided as it opens (`pairingSheetOptions`).
-    const nativeReturn = current.kind === 'confirm' && !!current.nativeReturnUrl;
+    const nativeReturn =
+      current.kind === 'enroll' || (current.kind === 'confirm' && !!current.nativeReturnUrl);
     router.push({ pathname: '/pair', params: nativeReturn ? { nativeReturn: '1' } : {} });
   }, [request, navigationReady, sheetGone]);
 
@@ -387,8 +425,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   // confirm its server, unless the person ticked "Don't ask again" for it. Linking links and
   // Android's install referrer share it. `launch`: it is the link the app was launched with.
   const confirmLink = useCallback(
-    (pairingUrl: string, launch = false) => {
-      const result = parseUploadDeepLink(pairingUrl, LINK_HOST);
+    (result: ReturnType<typeof parsePairingLink>, launch = false) => {
       // Failures that leave nothing to decide are toasts; only the pairing itself asks (the sheet).
       if (!result.ok) {
         showToast({
@@ -398,6 +435,33 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         });
         return;
       }
+      const version = ++linkVersion.current;
+      stopEnrollment();
+      if ('enrollment' in result) {
+        enrollmentVersion.current = version;
+        // Even a trusted host needs explicit consent to save credentials for future uploads.
+        const { enrollment } = result;
+        const showEnrollment = (receipt?: string) => {
+          if (
+            linkVersion.current !== version ||
+            (launch && receipt && wasLastVaultPairing(receipt))
+          )
+            return;
+          setRequest({
+            kind: 'enroll',
+            link: enrollment,
+            host: hostOf(enrollment.server),
+            receipt,
+          });
+        };
+        if (Platform.OS === 'android' && launch) {
+          void vaultPairingReceipt(enrollment.server, enrollment.pairingCode)
+            .then(showEnrollment)
+            .catch(() => showEnrollment());
+        } else showEnrollment();
+        return;
+      }
+      if (requestRef.current?.kind === 'enroll') closeSheet();
       const { link } = result;
       const { place } = link;
       void screenLink(link, {
@@ -416,6 +480,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         outcome: handledLinkOutcome,
       })
         .then((screened) => {
+          if (enrollmentVersion.current > version) return;
           const from = { label: place?.label, host: shortHost(hostOf(link.server)) };
           switch (screened) {
             // A launch link whose upload was used, handed back: nothing to do, nothing to say.
@@ -441,6 +506,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             default:
               return pairingConfirmation(link, { isTrustedServer, hasNativeReturnForPlace }).then(
                 ({ required, nativeReturnUrl }) => {
+                  if (enrollmentVersion.current > version) return;
                   if (required)
                     setRequest({
                       kind: 'confirm',
@@ -455,7 +521,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         })
         .catch(() => {});
     },
-    [addToPool, openPlace, setRequest, showToast],
+    [addToPool, closeSheet, openPlace, setRequest, showToast, stopEnrollment],
   );
 
   const handleUrl = useCallback(
@@ -464,8 +530,12 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
       if (params === null) return;
       // A link for a place opened again reopens that place's recorder. A plain link opened again
       // in this session is ignored, as before (cancel or a failure clears that).
-      const parsed = parseUploadDeepLink(url, LINK_HOST);
-      if (!gate.admit(url, parsed.ok && !!parsed.link.place)) return;
+      const parsed = parsePairingLink(url, LINK_HOST);
+      const linkKey =
+        parsed.ok && 'enrollment' in parsed
+          ? JSON.stringify([parsed.enrollment.server, parsed.enrollment.pairingCode])
+          : url;
+      if (!gate.admit(linkKey, parsed.ok && 'link' in parsed && !!parsed.link.place)) return;
       // Bare `pulsecam://` (Android's upload notification opens it) only brings the app forward.
       if (params === '') return;
       // Development only: `pulsecam://bench?...` opens the git-excluded bench screen (.devrun/), a
@@ -474,7 +544,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
 
       // `+native-intent` keeps the router on the current screen for both link forms, so the sheet
       // opens over whatever is up (recorder, export, onboarding…) and closing it returns there.
-      confirmLink(url, launch);
+      confirmLink(parsed, launch);
     },
     [confirmLink, gate],
   );
@@ -493,18 +563,20 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     if (launchChecked.current) return;
     launchChecked.current = true;
+    const onLaunch = linkVersion.current;
     void getInitialURL()
       .catch(() => null)
       .then((initial) => {
-        if (initial) handleUrl(initial, true);
+        if (initial && onLaunch === linkVersion.current) handleUrl(initial, true);
         return checkDeferredPairing(!!initial && !!pairingLinkParams(initial, LINK_HOST));
       })
       .then((found) => {
-        if (found?.kind === 'link') confirmLink(found.url);
+        if (onLaunch !== linkVersion.current) return;
+        if (found?.kind === 'link') handleUrl(found.url);
         if (found?.kind === 'pasteboard') setRequest({ kind: 'paste' });
       })
       .catch(() => {});
-  }, [handleUrl, confirmLink, setRequest]);
+  }, [handleUrl, setRequest]);
 
   const sheet = useMemo<PairingSheet>(
     () => ({
@@ -539,15 +611,69 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         );
         return true;
       },
-      pairPasted: (text) => {
+      enrolling,
+      enroll: (shown) => {
+        if (shown.kind !== 'enroll' || shown !== requestRef.current || redemption.current) return;
+        const controller = new AbortController();
+        redemption.current = controller;
+        setEnrolling(true);
+        const { server, pairingCode } = shown.link;
+        const receipt =
+          Platform.OS === 'android' && !shown.receipt
+            ? vaultPairingReceipt(server, pairingCode).catch(() => undefined)
+            : shown.receipt;
+        void Promise.all([redeemVaultPairing(server, pairingCode, controller.signal), receipt])
+          .then(([grant, redeemedLink]) => {
+            if (controller.signal.aborted) return;
+            if (grant.server !== server) throw new Error('Unexpected Vault.');
+            return saveVaultPairing(grant, controller.signal, redeemedLink);
+          })
+          .then(() => {
+            if (controller.signal.aborted) return;
+            closeSheet();
+            showToast({
+              kind: 'success',
+              title: 'Vault connected',
+              message: `Choose ${shown.host} in Publish when you want to send a Pulse.`,
+            });
+          })
+          .catch((error: unknown) => {
+            if (controller.signal.aborted) return;
+            gate.release();
+            closeSheet();
+            showToast({
+              kind: 'error',
+              title: 'Couldn’t connect this Vault',
+              message:
+                error instanceof PublishReservationError
+                  ? error.message
+                  : 'Get a new pairing link from this Vault and try again.',
+            });
+          })
+          .finally(() => {
+            if (redemption.current === controller) {
+              redemption.current = null;
+              setEnrolling(false);
+            }
+          });
+      },
+      pairPasted: (shown, text) => {
+        if (shown.kind !== 'paste' || shown !== requestRef.current) return false;
         const url = text.trim();
-        const result = parseUploadDeepLink(url, LINK_HOST);
+        const result = parsePairingLink(url, LINK_HOST);
+        if (result.ok && 'enrollment' in result) {
+          handleUrl(url);
+          return false;
+        }
+        const pastedAt = ++linkVersion.current;
         closeSheet();
         if (result.ok && result.link.place?.nativeReturnUrl) {
           // Paste authorizes pairing, not registering an app. Screen a native link just like a
           // tap, including held/expired links, once the paste sheet has left the navigator.
-          void pairingSheetPresence.whenGone(SCREEN_GONE_TIMEOUT_MS).then(() => confirmLink(url));
-          return;
+          void pairingSheetPresence.whenGone(SCREEN_GONE_TIMEOUT_MS).then(() => {
+            if (linkVersion.current === pastedAt) confirmLink(result);
+          });
+          return true;
         }
         if (result.ok) addToPool(result.link);
         else
@@ -556,11 +682,15 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             title: 'No Pulse link found',
             message: 'What you copied isn’t a Pulse link. Scan the code or open the link again.',
           });
+        return true;
       },
-      cancel: () => {
+      cancel: (shown) => {
+        if (shown !== requestRef.current) return false;
+        stopEnrollment();
         // Let the same link be scanned/opened again if the user changes their mind.
         gate.release();
         closeSheet();
+        return true;
       },
       closed: (shown) => {
         // The route is gone either way.
@@ -570,11 +700,24 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
           bumpSheetGone();
           return;
         }
+        stopEnrollment();
         gate.release();
         setRequest(null);
       },
     }),
-    [request, gate, closeSheet, addToPool, openPlace, confirmLink, setRequest, showToast],
+    [
+      request,
+      gate,
+      closeSheet,
+      addToPool,
+      openPlace,
+      confirmLink,
+      handleUrl,
+      setRequest,
+      showToast,
+      enrolling,
+      stopEnrollment,
+    ],
   );
 
   return <PairingSheetContext.Provider value={sheet}>{children}</PairingSheetContext.Provider>;

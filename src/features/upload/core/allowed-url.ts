@@ -43,13 +43,7 @@ function isPrivateDevOrigin(url: URL): boolean {
  */
 const NOT_IN_A_LINK_URL = /[\s\\\p{Cc}]/u;
 
-/**
- * An https URL, or an http one on a private/dev origin, as the platform's `URL` reads it; `null`
- * for anything else. The rule is checked against the parsed host, and so is what is shown — which
- * is why a host with an escaped space or control character (`%7f`), decoded where it can't be
- * seen, is refused as well.
- */
-export function parseAllowedUrl(raw: string | null | undefined): URL | null {
+function parseUrl(raw: string | null | undefined): URL | null {
   if (!raw || NOT_IN_A_LINK_URL.test(raw)) return null;
   let url: URL;
   try {
@@ -58,5 +52,38 @@ export function parseAllowedUrl(raw: string | null | undefined): URL | null {
     return null;
   }
   if (NOT_IN_A_LINK_URL.test(url.host)) return null;
-  return url.protocol === 'https:' || isPrivateDevOrigin(url) ? url : null;
+  return url;
+}
+
+/**
+ * An https URL, or an http one on a private/dev origin, as the platform's `URL` reads it; `null`
+ * for anything else. The rule is checked against the parsed host, and so is what is shown — which
+ * is why a host with an escaped space or control character (`%7f`), decoded where it can't be
+ * seen, is refused as well.
+ */
+export function parseAllowedUrl(raw: string | null | undefined): URL | null {
+  const url = parseUrl(raw);
+  return url && (url.protocol === 'https:' || isPrivateDevOrigin(url)) ? url : null;
+}
+
+function parseServerBase(raw: unknown): URL | null {
+  if (typeof raw !== 'string' || !/^https?:\/\/[^/]/i.test(raw) || /[?#]/.test(raw)) return null;
+  const url = parseUrl(raw);
+  return url && !url.username && !url.password ? url : null;
+}
+
+export function publishServerBase(raw: unknown): string | null {
+  const url = parseServerBase(raw);
+  return url && (url.protocol === 'https:' || isPrivateDevOrigin(url))
+    ? url.href.replace(/\/$/, '')
+    : null;
+}
+
+/** A reusable Vault credential may only travel over TLS, except to a literal loopback host. */
+export function pairedServerBase(raw: unknown): string | null {
+  const url = parseServerBase(raw);
+  if (!url) return null;
+  const loopback =
+    typeof raw === 'string' && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(raw);
+  return url.protocol === 'https:' || loopback ? url.href.replace(/\/$/, '') : null;
 }

@@ -72,6 +72,13 @@ describe('redact', () => {
     expect(redact('Basic plan; Bearer of good news')).toContain('Basic plan');
   });
 
+  it('removes a single-use Vault enrollment code from links and diagnostic fields', () => {
+    expect(
+      redact('pulsecam://?v=1&server=https%3A%2F%2Fvault.example&pairingCode=private-code'),
+    ).toContain(`&pairingCode=${REDACTED}`);
+    expect(redact('{"pairingCode":"private-code"}')).toBe(`{"pairingCode":"${REDACTED}"}`);
+  });
+
   it('changes nothing the second time', () => {
     const lines = [
       '{"token":"abc","Authorization":"Bearer x"}',

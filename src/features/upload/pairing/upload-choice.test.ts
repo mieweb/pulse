@@ -4,6 +4,8 @@ import { PUBLIC_VAULT_SERVER } from '../core/publish-reservation';
 import type { DestinationOption } from './destination-options';
 import { type DraftPlace, nativeReturnFor, returnToFor, uploadChoice } from './upload-choice';
 
+jest.mock('expo-localization', () => ({ getCalendars: () => [{ timeZone: 'UTC' }] }));
+
 const SERVER = 'https://vault.example.org/pulsevault';
 const REF = 'ticket%3A12:a/b';
 
@@ -36,6 +38,7 @@ const choose = (args: Partial<Parameters<typeof uploadChoice>[0]>) =>
     placeLabel: null,
     picked: null,
     saved: [],
+    pairings: [],
     ...args,
   });
 
@@ -75,6 +78,49 @@ describe('publish destination choices', () => {
       server: SERVER,
       kind: 'missing',
     });
+  });
+
+  const pairing = { server: SERVER, id: 'device-grant-1', expiresAt: 2_000_000_000 };
+
+  it('asks which account destination to use when multiple Vaults are paired', () => {
+    const pairings = [
+      pairing,
+      { ...pairing, server: 'https://home.example.org', id: 'device-grant-2' },
+    ];
+    const { options, selected } = choose({ pairings });
+    expect(selected).toBeNull();
+    expect(choose({ pairings, picked: options[1] }).selected?.id).toBe('device-grant-2');
+  });
+
+  it('offers the same pairing for successive drafts, including on a registered or public Vault', () => {
+    for (const server of [SERVER, PUBLIC_VAULT_SERVER]) {
+      const args = {
+        saved: [{ server, label: 'Work Vault' }],
+        pairings: [{ ...pairing, server }],
+      };
+      const first = choose(args);
+      expect(first.options.filter((o) => o.server === server)).toEqual([first.selected]);
+      expect(first.selected).toMatchObject({ kind: 'pairing', name: 'Work Vault', id: pairing.id });
+      expect(first.selected?.detail).toContain('Paired for multiple posts until');
+      expect(choose({ ...args, draft: { ...PLAIN_DRAFT } }).selected).toEqual(first.selected);
+    }
+  });
+
+  it('keeps a one-use ticket and a standing pairing on the same server distinct', () => {
+    const pool = [option('huddle', { ref: REF })];
+    const pairings = [pairing];
+    expect(choose({ pool, pairings, draft: draftFor() }).selected?.id).toBe('huddle');
+    expect(choose({ pool, pairings }).selected?.kind).toBe('pairing');
+    expect(choose({ pairings, draft: draftFor() }).selected?.kind).toBe('missing');
+  });
+
+  it('requires a new choice when a selected grant expires, is revoked, or is replaced', () => {
+    const picked = choose({ pairings: [pairing] }).selected;
+    const saved = [{ server: SERVER, label: 'Work Vault' }];
+    for (const pairings of [[], [{ ...pairing, id: 'device-grant-2' }]]) {
+      const { selected } = choose({ picked, saved, pairings });
+      expect(selected).toMatchObject({ id: pairing.id, server: SERVER, kind: 'missing' });
+    }
   });
 
   it('keeps the missing Huddle link selected and names the link to reopen', () => {

@@ -5,9 +5,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { CHOOSE_DESTINATION_LINE } from '@/features/export/primary-action';
 
-import { publishServerBase } from '@/features/upload/core/publish-reservation';
-
-import type { PublishOption } from './upload-choice';
+import { optionAddress, type PublishOption } from './upload-choice';
 
 /** A full-width button reaches every choice without scrolling through a rail of servers. */
 export function DestinationSelector({
@@ -16,16 +14,18 @@ export function DestinationSelector({
   onSelect,
   disabled,
   error,
+  onDisconnect,
 }: {
   options: PublishOption[];
   selected: PublishOption | null;
   onSelect: (option: PublishOption) => void;
   disabled: boolean;
   error: string | null;
+  onDisconnect: () => void;
 }) {
   const index = options.findIndex((option) => option.id === selected?.id);
   const next = options[(index + 1) % options.length];
-  const address = selected && publishServerBase(selected.server);
+  const address = selected && optionAddress(selected);
   return (
     <>
       <ScrollView bounces={false} contentContainerStyle={styles.stack}>
@@ -51,6 +51,15 @@ export function DestinationSelector({
           </ThemedText>
         )}
       </ScrollView>
+      {selected?.kind === 'pairing' && (
+        <PrimaryButton
+          variant="card"
+          label="Disconnect this Vault"
+          onPress={onDisconnect}
+          disabled={disabled}
+          testID="export.disconnectVault"
+        />
+      )}
       {next && (options.length > 1 || !selected) && (
         <PrimaryButton
           variant="card"
@@ -63,7 +72,7 @@ export function DestinationSelector({
           onPress={() => {
             onSelect(next);
             AccessibilityInfo.announceForAccessibility(
-              [next.name, publishServerBase(next.server), next.detail].filter(Boolean).join('. '),
+              [next.name, optionAddress(next), next.detail].filter(Boolean).join('. '),
             );
           }}
           testID="export.nextDestination"
