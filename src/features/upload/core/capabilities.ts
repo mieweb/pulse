@@ -12,7 +12,10 @@ export type Capabilities = Pick<
   CapabilitiesResponse,
   'protocolVersion' | 'minSupportedVersion' | 'maxSupportedVersion'
 > &
-  Partial<Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks'>>;
+  Partial<Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks' | 'maxUploadSize'>> & {
+    /** Optional host extension in protocol 2.9. Older Vaults require a pairing. */
+    anonymousReservations?: boolean;
+  };
 
 type CapabilitiesRejectionReason = 'unreachable' | 'version-too-old' | 'version-too-new';
 
@@ -25,17 +28,26 @@ export type CapabilitiesResult =
     }
   | { ok: false; reason: CapabilitiesRejectionReason };
 
-async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<Capabilities> {
+async function fetchCapabilities(
+  server: string,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Capabilities> {
   const timeout = AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS);
-  const res = await fetch(`${server}/capabilities`, {
+  const res = await fetchImpl(`${server}/capabilities`, {
     headers: clientHeaders(),
+    redirect: 'manual',
+    credentials: 'omit',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  if (!res.ok) throw new Error(`Server responded with ${res.status}`);
-  const body = (await res.json()) as Partial<CapabilitiesResponse>;
+  if (!res.ok || res.redirected) throw new Error(`Server responded with ${res.status}`);
+  const body = (await res.json()) as Partial<Capabilities>;
   if (
     typeof body.minSupportedVersion !== 'number' ||
-    typeof body.maxSupportedVersion !== 'number'
+    typeof body.maxSupportedVersion !== 'number' ||
+    !Number.isSafeInteger(body.minSupportedVersion) ||
+    !Number.isSafeInteger(body.maxSupportedVersion) ||
+    body.minSupportedVersion > body.maxSupportedVersion
   ) {
     throw new Error('Server returned an unexpected /capabilities response');
   }
@@ -48,6 +60,12 @@ async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<
       : {}),
     // Protocol 2.2: whether the server mints read-only view links (PROTOCOL.md §6.4).
     ...(body.viewLinks === true ? { viewLinks: true } : {}),
+    ...(body.anonymousReservations === true ? { anonymousReservations: true } : {}),
+    ...(typeof body.maxUploadSize === 'number' &&
+    Number.isSafeInteger(body.maxUploadSize) &&
+    body.maxUploadSize > 0
+      ? { maxUploadSize: body.maxUploadSize }
+      : {}),
   };
 }
 
@@ -61,10 +79,11 @@ async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<
 export async function checkCapabilities(
   server: string,
   signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<CapabilitiesResult> {
   let capabilities: Capabilities;
   try {
-    capabilities = await fetchCapabilities(server, signal);
+    capabilities = await fetchCapabilities(server, fetchImpl, signal);
   } catch {
     if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
     return { ok: false, reason: 'unreachable' };

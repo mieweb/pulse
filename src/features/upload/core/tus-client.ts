@@ -107,11 +107,16 @@ export type TusUploadResult = { resourceUrl: string };
 export class TusUploadError extends Error {
   readonly retryable: boolean;
   readonly statusCode?: number;
-  constructor(message: string, opts: { retryable: boolean; statusCode?: number }) {
+  readonly retryAfterMs?: number;
+  constructor(
+    message: string,
+    opts: { retryable: boolean; statusCode?: number; retryAfterMs?: number },
+  ) {
     super(message);
     this.name = 'TusUploadError';
     this.retryable = opts.retryable;
     this.statusCode = opts.statusCode;
+    this.retryAfterMs = opts.retryAfterMs;
   }
 }
 
@@ -222,7 +227,8 @@ async function withRetry<T>(
       return await fn();
     } catch (err) {
       if (isAbortError(err)) throw err;
-      if (err instanceof TusUploadError && !err.retryable) throw err;
+      if (err instanceof TusUploadError && (!err.retryable || err.retryAfterMs !== undefined))
+        throw err;
       attempt += 1;
       if (attempt >= MAX_RETRY_ATTEMPTS) {
         log?.warn(`${label}: giving up after ${attempt} attempts: ${describeError(err)}`);
@@ -239,8 +245,39 @@ async function withRetry<T>(
   }
 }
 
+/** Retry-After accepts either a number of seconds or an HTTP date. */
+export function readRetryAfterMs(
+  value: string | null | undefined,
+  now = Date.now(),
+): number | undefined {
+  if (!value) return undefined;
+  const raw = value.trim();
+  if (/^\d+$/.test(raw)) {
+    const ms = Number(raw) * 1000;
+    return Number.isSafeInteger(ms) && now + ms <= 8.64e15 ? ms : undefined;
+  }
+  // Date.parse alone interprets malformed values such as "-1" as calendar dates.
+  if (!/^[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/i.test(raw)) return undefined;
+  const time = Date.parse(raw);
+  return Number.isFinite(time) ? Math.max(0, time - now) : undefined;
+}
+
+function quotaError(retryAfter: string | null | undefined): TusUploadError {
+  return new TusUploadError('This Vault has reached its upload limit.', {
+    retryable: true,
+    statusCode: 429,
+    retryAfterMs: readRetryAfterMs(retryAfter),
+  });
+}
+
 async function statusError(res: Response, fallbackMessage: string): Promise<TusUploadError> {
   if (res.status === 426) return upgradeRequiredError();
+  if (res.status === 429) return quotaError(res.headers.get('retry-after'));
+  if (res.status === 413)
+    return new TusUploadError('This Pulse exceeds the Vault’s size limit.', {
+      retryable: false,
+      statusCode: 413,
+    });
   let message = fallbackMessage;
   try {
     const body = (await res.json()) as { error?: string };
@@ -248,18 +285,19 @@ async function statusError(res: Response, fallbackMessage: string): Promise<TusU
   } catch {
     // Non-JSON error body — keep the fallback message.
   }
-  // 4xx (except a transient 429) is the server telling us this exact request
+  // Any remaining 4xx is the server telling us this exact request
   // is wrong — retrying unchanged won't help. Everything else (5xx, network)
   // is worth retrying.
-  const retryable = res.status >= 500 || res.status === 429;
+  const retryable = res.status >= 500;
   return new TusUploadError(message, { retryable, statusCode: res.status });
 }
 
 function statusErrorFromChunk(result: ChunkUploadResult, fallbackMessage: string): TusUploadError {
   if (result.status === 426) return upgradeRequiredError();
+  if (result.status === 429) return quotaError(headerValue(result.headers, 'retry-after'));
   // A PATCH 409 is an offset conflict — e.g. a PATCH that "failed" had actually landed. The next
   // attempt re-HEADs for the server's offset, so it's worth retrying.
-  const retryable = result.status >= 500 || result.status === 429 || result.status === 409;
+  const retryable = result.status >= 500 || result.status === 409;
   return new TusUploadError(fallbackMessage, { retryable, statusCode: result.status });
 }
 
