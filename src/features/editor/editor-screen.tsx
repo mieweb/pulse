@@ -1889,22 +1889,31 @@ export function EditorScreen({
         {!voiceoverMode && !typing && !choosingShape && project && (
           <View importantForAccessibility={behindCrop}>
             <Pressable
-              testID="editor.title"
-              accessibilityRole="button"
-              accessibilityLabel="Edit project title"
-              accessibilityValue={{ text: projectTitle }}
-              accessibilityState={{ disabled: !canEditDetails || placing }}
+              accessible={false}
+              importantForAccessibility="no"
+              focusable={false}
               disabled={!canEditDetails || placing}
               onPress={() => openDetails('title')}
               style={({ pressed }) => [styles.titleRow, pressed && styles.titlePressed]}>
               <Text
                 key={textSizeKey}
+                testID="editor.title.heading"
+                accessible
+                accessibilityRole="header"
                 numberOfLines={1}
                 style={[styles.title, { color: theme.text }]}>
                 {projectTitle}
               </Text>
               {canEditDetails && !placing && (
-                <Icon name="pencil" size={15} tintColor={theme.textSecondary} scalesWithText />
+                <Pressable
+                  testID="editor.title"
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit project title"
+                  accessibilityValue={{ text: projectTitle }}
+                  onPress={() => openDetails('title')}
+                  style={styles.editTitle}>
+                  <Icon name="pencil" size={15} tintColor={theme.textSecondary} scalesWithText />
+                </Pressable>
               )}
             </Pressable>
           </View>
@@ -2592,8 +2601,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
-    gap: 6,
   },
+  editTitle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   titlePressed: { opacity: 0.65 },
   title: { flexShrink: 1, textAlign: 'center', fontSize: 17, fontWeight: '600' },
   toolbar: {
