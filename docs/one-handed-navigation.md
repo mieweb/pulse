@@ -53,8 +53,8 @@ In the **unlocked recorder**, open a project with clips or record your first bea
 the lower-right Camera Control to show **Insert Position**. If another adjustment is selected,
 lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
 Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
-For example, to add a take between clips 1 and 2, slide to **Before beat 2**, then fully press
-and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
+For example, to add a take before a clip named **Crossing**, slide to **Before Crossing**, then
+fully press and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
 below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
 
 On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
@@ -118,9 +118,28 @@ needs a physical slide-and-record check, including thumb reach with each hand.
 ## Naming a beat
 
 Tap a beat in **Clips** or **Timeline**, or move the playhead to the beat and tap **Edit**.
-Choose **Beat title** in the lower toolbar. The sheet identifies the beat by its number and
-places **Cancel** and **Save** above the keyboard. Clearing the field and saving returns the
-beat to its number alone. To see the whole title on a narrow screen, open **Beat title** again.
+Choose **Beat title** in the lower toolbar. The sheet identifies a named beat by its title and
+keeps **Cancel** and **Save** above the keyboard. Clearing the field and saving returns the
+beat to its number. To see the whole title on a narrow screen, open **Beat title** again.
+
+On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4313 showed
+“Butterfly alights” on the Clips tile, above the selected beat’s tools, in **Beat title** and
+in **Project details**. Renaming updated the selected heading. Clearing the title and saving
+restored the “2” badge and “Beat 2 title” field heading. During playback, the Timeline
+preview changed from “Butterfly alights” to “Beat 3” at the cut. The second Timeline tile
+kept its number above its title throughout. The recorder’s lower strip showed the two
+names and the third beat’s number. Its narrow cards truncated the names visually, and
+their accessibility labels contained the full titles. Redo history identified the reorder
+destination as “Morning light”. At maximum Dynamic Type the quick editor kept **Cancel** and
+**Save** visible, and the title field scrolled horizontally. This fixture had no transcript.
+Spoken VoiceOver, physical reach with either hand, RTL and Android remain unverified.
+
+[Build 4312 before](images/beat-titles/labels-before.png) · [Clips](images/beat-titles/labels-clips.png) ·
+[Beat title](images/beat-titles/labels-quick.png) · [Project details](images/beat-titles/labels-details.png) ·
+[Named Timeline beat](images/beat-titles/labels-timeline.png) · [Untitled Timeline beat](images/beat-titles/labels-unnamed-preview.png) ·
+[Recorder strip](images/beat-titles/labels-recorder.png) · [Maximum text size](images/beat-titles/labels-largest.png)
+
+### Earlier beat-title checks
 
 On an iPhone SE (3rd generation) simulator running iOS 26.0, adding, editing, canceling and
 clearing titles worked at the bottom of the editor. Titles persisted after relaunch and followed
@@ -141,7 +160,7 @@ where each beat has its own title field in project order. The previous and next 
 through the form above the keyboard. **Save** applies the edits together and **Cancel** discards them.
 To edit only one beat, tap its thumbnail and choose **Beat title**.
 
-On the iPhone SE (3rd generation) simulator running iOS 26.0, typing immediately after opening
+In build 4312 on the iPhone SE (3rd generation) simulator running iOS 26.0, typing immediately after opening
 the sheet changed the project title from the pencil and the description from the lower toolbar.
 **Cancel** discarded the typing. A single **Save** updated the project title, description and all
 three beat titles. Reopening the app retained those values. Clearing the third beat title kept the
@@ -153,7 +172,7 @@ At maximum Dynamic Type, the next and previous field buttons reached the last be
 Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
 
 [Editor before](images/project-details/editor-before.png) · [Clips](images/project-details/clips.png) ·
-[Project fields](images/project-details/project-fields.png) · [Numbered beat fields](images/project-details/beat-fields.png) ·
+[Project fields](images/project-details/project-fields.png) · [Build 4312 beat fields](images/project-details/beat-fields.png) ·
 [Timeline preview](images/project-details/timeline-preview.png) · [Maximum text size](images/project-details/largest-text.png)
 
 ### Earlier description-editor checks
