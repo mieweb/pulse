@@ -373,6 +373,37 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
     expect(samePlace.set.partsJson).toBeUndefined();
   });
 
+  it('renegotiates a new endpoint or artifact and keeps the original video available for legacy servers', () => {
+    const video = {
+      role: 'video',
+      artifactId: 'v-1',
+      file: 'render.mp4',
+      bytes: 100,
+      tusUrl: 'https://pv/upload/1',
+      done: false,
+      publication: { mode: 'mp4-v1', file: 'send/published.mp4', bytes: 150 },
+    };
+    const current = job('queued', {
+      endpoint: TARGET.endpoint,
+      artifactId: 'v-1',
+      bytesTotal: 150,
+      partsJson: JSON.stringify([video]),
+    });
+    for (const change of [{ endpoint: 'https://pv/other' }, { artifactId: 'v-2' }]) {
+      const answer = nextJobState(current, { ...TARGET, ...change }, ctx());
+      if (answer.kind !== 'update') throw new Error('expected an update');
+      expect(JSON.parse(answer.set.partsJson!)).toEqual([
+        {
+          ...video,
+          artifactId: 'artifactId' in change ? change.artifactId : 'v-1',
+          publication: { mode: 'pending' },
+          tusUrl: null,
+        },
+      ]);
+      expect(answer.set.bytesTotal).toBe(100);
+    }
+  });
+
   it('backs off 5 s · 2^n, capped at 15 min', () => {
     expect([0, 1, 2, 3, 7, 8, 50].map(backoffMs)).toEqual([
       5_000, 10_000, 20_000, 40_000, 640_000, 900_000, 900_000,
@@ -703,6 +734,32 @@ describe('sendDraft and cancelJob', () => {
     expect(conn.getFirstSync('SELECT title FROM segments WHERE id = ?', 'd1-s1')).toEqual({
       title: 'First beat',
     });
+  });
+
+  it('withdraws a queued publication when its description or beat title changes, and reserves a different cut', async () => {
+    const sent = await queuedWithTarget('d1');
+    const job = getUploadJob('d1')!;
+    const parts = JSON.parse(job.partsJson!) as { role: string; publication?: { mode: string } }[];
+    parts.find((p) => p.role === 'video')!.publication = { mode: 'pending' };
+    conn.runSync(
+      'UPDATE upload_jobs SET parts_json=? WHERE draft_id=?',
+      JSON.stringify(parts),
+      'd1',
+    );
+    await saveProjectDetails('d1', {
+      description: 'Approved',
+      beatTitles: [{ segmentId: 'd1-s1', title: 'Introduction' }],
+    });
+    expect(getUploadJob('d1')).toBeNull();
+    await settle();
+    expect(releases()).toContainEqual({
+      uploadId: 'u1',
+      clientKey: sent.clientKey,
+      reason: 'edited',
+    });
+    const replacement = await sendDraft('d1', merge);
+    expect(replacement.clientKey).not.toBe(sent.clientKey);
+    expect(replacement.draftKey).toBe(sent.draftKey);
   });
 
   it.each(['deleted-beat', 'other-s1'])(

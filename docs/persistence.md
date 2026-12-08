@@ -773,14 +773,19 @@ stateDiagram-v2
 
 - **Keys.** `draftKey` is `<installationId>:<draftId>`, the same for every Send of the draft.
   `clientKey` adds the first 16 hex of SHA-256 over the merged signature and the captions (clip
-  caption edits, position, the switch), so an edit to the video or its captions makes a new one.
+  caption edits, position, the switch), plus the saved description and beat titles when present.
+  Changes to those published fields produce a new Send identity. Renaming the project retains its cut key.
   The server cancels an older `clientKey` with the same `draftKey`.
 - **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit (caption
   words and position included), Move to and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
   `queued`, `needs_credentials` or `failed` job they first take the job out (`cancelJob`): the
   host's target is released and the job's TUS uploads are deleted.
 - **What a Send freezes.** The merged signature, and the send files under `drafts/<id>/send/`
-  (captions, beat manifest, thumbnail), so a resumed upload sends the bytes the person sent.
+  (captions, beat manifest and thumbnail), plus the public metadata and caption cues as of Send.
+  The host supplies its endpoint after the Send is queued. Before its first TUS create, the
+  runner persists the negotiated format. For a single-file endpoint it packs a separate MP4
+  and records its path and size. A restart resumes the same bytes. A fresh artifact or changed
+  endpoint negotiates again. Jobs already queued by older builds retain their original parts.
 - **Tokens stay in memory.** A job stores the token's expiry, never the token. After a relaunch the
   loop asks the host again (`refreshUploadToken`).
 - **The launch rule** runs at boot and on `resumeOutbox`: a Send stopped while `preparing` never

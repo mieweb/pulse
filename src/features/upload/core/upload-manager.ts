@@ -12,6 +12,7 @@ import {
   setUploadDestination,
 } from '@/db/drafts';
 import { deleteSavedLink, getSavedLink, setSavedLink } from '@/db/secure-token';
+import { writePublishedMp4 } from '@/features/export/published-mp4';
 import { linesToVtt } from '@/features/transcription/vtt';
 import { getDraftCaptions } from '@/features/transcription/draft-captions';
 import { absolutize, toFileUri } from '@/utils/file-store';
@@ -21,15 +22,22 @@ import { generateCoverFile } from '@/utils/video';
 
 import { buildBeatManifest } from './beat-manifest';
 import { expiresAtMs, isTokenExpired } from './capability-token';
-import { checkCapabilities } from './capabilities';
+import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { keepAlive } from './keep-alive';
 import {
   cancelOrphanedUploadTasks,
   cleanupStaleUploadTempFiles,
   uploadChunkNative,
 } from './native-chunk-upload';
+import { readPublishedMetadata } from './published-metadata';
 import { uploadNotify } from './notify';
-import { type ArtifactKind, cancelTusUpload, TusUploadError, uploadViaTus } from './tus-client';
+import {
+  type ArtifactKind,
+  cancelTusUpload,
+  TusUploadError,
+  type TusUploadOptions,
+  uploadViaTus,
+} from './tus-client';
 import {
   describeError,
   formatBytes,
@@ -180,16 +188,10 @@ async function discard(urls: readonly string[], token: string | null): Promise<v
 const draftLabel = (draftId: string) => `draft ${shortId(draftId)}`;
 
 /** The video or one of its related artifacts — the input to `uploadOne`. */
-type ArtifactInput = {
-  artifactId: string;
-  filename: string;
-  kind: ArtifactKind;
-  relatedTo?: string;
-  checksum?: string;
-  /** Free-form display title (the draft name). Set only on the video. */
-  name?: string;
-  file: File;
-};
+type ArtifactInput = Pick<
+  TusUploadOptions,
+  'artifactId' | 'filename' | 'kind' | 'relatedTo' | 'checksum' | 'pulseFormat' | 'name' | 'file'
+>;
 
 /** What one run owns while it's live: the handles its cancel and cleanup need. */
 type Run = {
@@ -568,7 +570,7 @@ class BackgroundUploadManager {
       if (!compat.ok && compat.reason !== 'unreachable') {
         throw new UploadStoppedError(STOPPED_MESSAGE[compat.reason]);
       }
-      await this.uploadPulse(run);
+      await this.uploadPulse(run, acceptsSingleFileMp4(compat));
       // Recorded as uploaded the moment the bytes are in — nothing (a view link) comes first.
       if (!(await markUploaded(draftId, destination.artifactId))) {
         // A cancel unpaired the draft while the last bytes landed, and its outcome stands: reset
@@ -682,6 +684,7 @@ class BackgroundUploadManager {
     onProgress?: (progress: UploadProgress) => void,
   ): Promise<void> {
     const { destination } = run.session;
+    if (run.signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
     // Re-checked before every artifact (not just at the start of a run) — a token fine at the
     // start can go stale partway through a session.
     if (isTokenExpired(destination.token, Date.now())) {
@@ -718,28 +721,12 @@ class BackgroundUploadManager {
     return persisted?.exists ? persisted : null;
   }
 
-  /**
-   * Upload a pulse: its captions, beat manifest and thumbnail (each `relatedTo` the video), then
-   * the video itself, named by the pairing link's `artifactId`. The related artifacts get a fresh
-   * artifactId every upload. The video carries the draft's name as its title.
-   */
-  private async uploadPulse(run: Run): Promise<void> {
+  /** Legacy servers receive the related artifacts before the video anchor. */
+  private async uploadRelatedFiles(
+    run: Run,
+    captions: NonNullable<UploadSession['captions']>,
+  ): Promise<void> {
     const { draftId, destination, segments, merged } = run.session;
-    // merged.path may be a bare filesystem path — normalize to a file:// URI or the
-    // File API rejects it outright ("URI is not absolute").
-    const file = new File(toFileUri(merged.path));
-    // The draft's title rides the video.
-    const draftName = await getDraftName(draftId);
-    // Backstop: the persisted export lives in the draft dir (safe from cache sweeps) and the draft
-    // is locked while uploading, so a missing file means something outside the app removed it.
-    if (!file.exists) throw new UploadStoppedError(STOPPED_MESSAGE['video-missing']);
-    const hashStarted = Date.now();
-    const checksum = await md5Checksum(file);
-    const videoBytes = file.size ?? 0;
-    uploadLog.info(
-      `video: ${formatBytes(videoBytes)}, checksum took ${formatSeconds(Date.now() - hashStarted)}`,
-    );
-
     // The small related artifacts go FIRST. The big video PATCH is the only network step that
     // survives iOS backgrounding (native background URLSession) — JS-driven fetches freeze the
     // moment the app leaves the foreground. With the video last, a backgrounded upload has only
@@ -755,8 +742,6 @@ class BackgroundUploadManager {
         file: relatedFile,
       });
 
-    // Captions: as composed when Upload was tapped, else from the clips as they are now.
-    const captions = run.session.captions ?? (await getDraftCaptions(draftId));
     if (captions.lines.length > 0) {
       this.setRunLive(run, { status: 'uploading', phase: 'captions', progress: 0 });
       const vttFile = writeTempTextFile(`${draftId}.vtt`, linesToVtt(captions.lines, captions.y));
@@ -777,6 +762,44 @@ class BackgroundUploadManager {
     this.setRunLive(run, { status: 'uploading', phase: 'thumbnail', progress: 0 });
     const thumbFile = await this.resolveThumbnailFile(run, merged.path);
     if (thumbFile) await related(`${draftId}.jpg`, 'thumbnail', thumbFile);
+  }
+
+  private async uploadPulse(run: Run, singleFile: boolean): Promise<void> {
+    const { draftId, destination, segments, merged } = run.session;
+    const source = new File(toFileUri(merged.path));
+    if (!source.exists) throw new UploadStoppedError(STOPPED_MESSAGE['video-missing']);
+    const captions = run.session.captions ?? (await getDraftCaptions(draftId));
+    let file = source;
+    let draftName: string | undefined;
+    if (singleFile) {
+      const publicationId = Crypto.randomUUID();
+      const metadata = await readPublishedMetadata(
+        draftId,
+        publicationId,
+        merged.durationMs,
+        segments,
+      );
+      draftName = metadata.title ?? undefined;
+      file = tempFile(`published-${publicationId}.mp4`);
+      run.temps.push(file);
+      await writePublishedMp4({
+        source,
+        destination: file,
+        ...metadata,
+        captions,
+        signal: run.signal,
+      });
+    } else {
+      draftName = await getDraftName(draftId);
+    }
+    const hashStarted = Date.now();
+    const checksum = await md5Checksum(file);
+    const videoBytes = file.size ?? 0;
+    uploadLog.info(
+      `video: ${formatBytes(videoBytes)}, checksum took ${formatSeconds(Date.now() - hashStarted)}`,
+    );
+
+    if (!singleFile) await this.uploadRelatedFiles(run, captions);
 
     // The video itself — LAST, so it's the only thing still moving when backgrounded.
     // Throttle progress to at most one store update / 200ms — the native task ticks fast; the
@@ -792,6 +815,7 @@ class BackgroundUploadManager {
         artifactId: destination.artifactId,
         filename: `${draftId}.mp4`,
         kind: 'video',
+        pulseFormat: singleFile ? 'mp4-v1' : undefined,
         checksum,
         name: draftName,
         file,

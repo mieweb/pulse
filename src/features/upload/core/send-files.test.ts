@@ -39,7 +39,13 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo-secure-store', () => ({}));
 jest.mock('expo-crypto', () => {
   let n = 0;
-  return { randomUUID: () => `rel-${++n}` };
+  const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  return {
+    randomUUID: () => `rel-${++n}`,
+    CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+    digestStringAsync: async (_algorithm: string, data: string) =>
+      createHash('sha256').update(data).digest('hex'),
+  };
 });
 jest.mock('@/utils/video', () => ({
   generateCoverFile: jest.fn(async () => false),
@@ -55,7 +61,7 @@ import { expoDb } from '@/db/client';
 import { setCaptionsOff } from '@/db/captions';
 import { env } from '@/test-support/expo-fs-node';
 import { generateCoverFile } from '@/utils/video';
-import { sendDirRelPath, writeSendFiles } from './send-files';
+import { packSendFile, sendDirRelPath, writeSendFiles } from './send-files';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as {
@@ -146,6 +152,15 @@ describe('writeSendFiles', () => {
       ['video', 'drafts/d1/export.mp4', null],
     ]);
     expect(bytesTotal).toBe(1234);
+    expect(parts.at(-1)?.publication).toEqual({ mode: 'pending' });
+    const snapshot = JSON.parse(readFileSync(docPath('drafts/d1/send/publication.json'), 'utf8'));
+    expect(snapshot.metadata.beats).toHaveLength(3);
+    expect(snapshot.captions.lines.map((line: { text: string }) => line.text)).toEqual([
+      'one',
+      'two',
+      'three',
+    ]);
+    expect(JSON.stringify(snapshot)).not.toMatch(/originalFilename|captionEdit|clipId|segments\//);
     expect(parts.every((p) => p.tusUrl === null && !p.done)).toBe(true);
     for (const p of parts) {
       expect(existsSync(docPath(p.file))).toBe(true);
@@ -163,6 +178,28 @@ describe('writeSendFiles', () => {
       ['00:00:05.000', 'two'],
       ['00:00:09.000', 'three'],
     ]);
+  });
+
+  it('packages the frozen Send and reuses a completed publication after restart', async () => {
+    addDraft();
+    conn.runSync("UPDATE drafts SET name='Approved title' WHERE id='d1'");
+    const render = readFileSync(
+      join(__dirname, '../../../../pages/examples/pulse-beats/example.mp4'),
+    );
+    writeFileSync(docPath('drafts/d1/export.mp4'), render);
+    const { parts } = await writeSendFiles('d1', 36_000);
+    const video = parts.at(-1)!;
+    conn.runSync("UPDATE drafts SET name='Later rename' WHERE id='d1'");
+    writeDoc(`${sendDirRelPath('d1')}/packing-interrupted.tmp`, 'incomplete');
+    const packed = await packSendFile('d1', video.file, new AbortController().signal);
+    const bytes = readFileSync(docPath(packed.file));
+    expect(packed.bytes).toBe(bytes.length);
+    expect(bytes.includes(Buffer.from('Approved title'))).toBe(true);
+    expect(bytes.includes(Buffer.from('Later rename'))).toBe(false);
+    expect(bytes.includes(Buffer.from('Pulse Demo Studio'))).toBe(false);
+    expect(readFileSync(docPath(video.file)).equals(render)).toBe(true);
+    expect(await packSendFile('d1', video.file, new AbortController().signal)).toEqual(packed);
+    expect(readFileSync(docPath(packed.file)).equals(bytes)).toBe(true);
   });
 
   it('sends fitted narration at the same times as the caption preview, respects both mutes, and retains words in gaps', async () => {

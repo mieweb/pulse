@@ -32,6 +32,7 @@ import {
   type HostUploadTarget,
 } from './host-services';
 import { writeSendFiles } from './send-files';
+import { readPublishedText } from './published-metadata';
 import { cancelTusUpload } from './tus-client';
 import { describeError, shortId, uploadLog } from './upload-log';
 
@@ -104,7 +105,7 @@ export type JobEvent =
   | { type: 'retryableError'; code: string; message: string; retryAfterMs?: number }
   | { type: 'permanentError'; code: PermanentCode; message: string }
   /** While uploading: a part was created or finished, or the video moved (not its end). */
-  | { type: 'partsProgress'; parts: UploadPart[]; bytesSent?: number }
+  | { type: 'partsProgress'; parts: UploadPart[]; bytesSent?: number; bytesTotal?: number }
   | { type: 'videoDone'; parts: UploadPart[] }
   /** The status route has the outcome: the draft retires (retire.ts). */
   | { type: 'outcome'; outcome: 'done' | 'kept' }
@@ -161,39 +162,40 @@ export function renewParts(
   }));
 }
 
-function originOf(url: string): string | null {
+function sameServer(a: string, b: string): boolean {
   try {
-    return new URL(url).origin;
+    return new URL(a).origin === new URL(b).origin;
   } catch {
-    return null;
+    return false;
   }
 }
 
-/**
- * The video part's id set to the target's; a different one than before renews every part. The
- * same artifact on another origin keeps its ids but none of its uploads: their URLs belong to the
- * old server, and HEAD/PATCH/DELETE there would carry this target's token.
- */
+/** Preserve an existing transfer for the same endpoint and artifact. A moved target starts
+ * fresh negotiation before it can create or resume a TUS resource with the new credentials. */
 function partsForTarget(
   job: UploadJob,
   artifactId: string,
   endpoint: string,
   newId: () => string,
-): string | undefined {
+): UploadPart[] | undefined {
   const parts = parseParts(job.partsJson);
-  if (parts.length === 0) return undefined;
-  const previous = parts.find((p) => p.role === 'video')?.artifactId ?? null;
-  if (previous === artifactId) {
-    const moved = job.endpoint !== null && originOf(job.endpoint) !== originOf(endpoint);
-    if (!moved || !parts.some((p) => p.tusUrl || p.done)) return undefined;
-    return serializeParts(parts.map((p) => ({ ...p, tusUrl: null, done: false })));
-  }
-  if (previous === null) {
-    return serializeParts(
-      parts.map((p) => (p.role === 'video' ? { ...p, artifactId, tusUrl: null, done: false } : p)),
-    );
-  }
-  return serializeParts(renewParts(parts, artifactId, newId));
+  const video = parts.find((p) => p.role === 'video');
+  if (!video) return undefined;
+  const moved =
+    job.endpoint !== null &&
+    job.endpoint !== endpoint &&
+    (video.publication !== undefined || !sameServer(job.endpoint, endpoint));
+  if (video.artifactId === artifactId && !moved) return undefined;
+  const fresh =
+    video.artifactId !== null && video.artifactId !== artifactId
+      ? renewParts(parts, artifactId, newId)
+      : parts.map((p) => ({
+          ...p,
+          artifactId: p.role === 'video' ? artifactId : p.artifactId,
+          tusUrl: null,
+          done: false,
+        }));
+  return fresh.map((p) => (p.publication ? { ...p, publication: { mode: 'pending' } } : p));
 }
 
 /**
@@ -273,7 +275,7 @@ export function nextJobState(
       // The server has the video already (a resend after a kill): straight to its outcome.
       const landed =
         event.state === 'processing' || event.state === 'delivered' || event.state === 'kept';
-      const partsJson = partsForTarget(job, event.artifactId, event.endpoint, ctx.newId);
+      const parts = partsForTarget(job, event.artifactId, event.endpoint, ctx.newId);
       return update(landed ? 'delivering' : 'uploading', {
         uploadId: event.uploadId,
         artifactId: event.artifactId,
@@ -284,7 +286,13 @@ export function nextJobState(
         nextAttemptAt: null,
         lastErrorCode: null,
         lastErrorMessage: null,
-        ...(partsJson === undefined ? {} : { partsJson, bytesSent: 0 }),
+        ...(parts
+          ? {
+              partsJson: serializeParts(parts),
+              bytesTotal: parts.find((p) => p.role === 'video')!.bytes,
+              bytesSent: 0,
+            }
+          : {}),
       });
     }
 
@@ -329,6 +337,7 @@ export function nextJobState(
       return update('uploading', {
         partsJson: serializeParts(event.parts),
         ...(event.bytesSent === undefined ? {} : { bytesSent: event.bytesSent }),
+        ...(event.bytesTotal === undefined ? {} : { bytesTotal: event.bytesTotal }),
       });
 
     case 'videoDone':
@@ -529,7 +538,15 @@ export async function sendDraft(
     y: await getCaptionY(draftId),
     off: await isCaptionsOff(draftId),
   };
-  const keys = await jobKeys(draftId, sendIdentity(signature, captions));
+  const text = await readPublishedText(draftId);
+  const titles = segments.map((s) => s.title);
+  const cut = sendIdentity(signature, captions);
+  // The host contract keeps the same cut key on rename (including clock-bound Sends).
+  const identity =
+    text.description || titles.some(Boolean)
+      ? JSON.stringify([cut, text.description ?? '', titles])
+      : cut;
+  const keys = await jobKeys(draftId, identity);
   const sent = applyTransition(draftId, { type: 'send', ...keys, mergedSignature: signature });
   if (sent.kind === 'refuse') throw refused(sent, draftId);
   if (sent.kind !== 'insert') {

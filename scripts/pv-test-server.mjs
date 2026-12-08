@@ -66,6 +66,7 @@ const events = [];
 const core = createPulseVaultCore({
   basePath: BASE_PATH,
   storage,
+  singleFileMp4: true,
   maxUploadSize: 64 * 1024 * 1024,
   validatePayload: (request, ctx) =>
     ctx.kind === 'video' ? validateVideo(request, ctx) : validateAny(request, ctx),

@@ -1,6 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
 
+import type { TranscriptLine } from '@/core/types/transcription';
+import type { PublishedMetadata } from '@/features/export/published-xmp';
+import { writePublishedMp4 } from '@/features/export/published-mp4';
 import { segmentsForDraft } from '@/db/drafts';
 import type { UploadPart } from '@/db/upload-jobs';
 import { getDraftCaptions } from '@/features/transcription/draft-captions';
@@ -10,6 +13,7 @@ import { documentDir } from '@/utils/storage-root';
 import { generateCoverFile } from '@/utils/video';
 
 import { buildBeatManifest } from './beat-manifest';
+import { readPublishedMetadata } from './published-metadata';
 
 // The files an embedded Send uploads, written at PREPARING into the draft's own folder
 // (pulse-schema.md §3.2): the captions, the beat manifest and the cover, next to the export they
@@ -100,6 +104,59 @@ export async function writeSendFiles(draftId: string, durationMs: number): Promi
     );
   }
 
-  parts.push(part('video', null, { file: videoRel, bytes: videoBytes }));
+  // The host supplies the endpoint later. Freeze just the public inputs now so the published
+  // file and legacy parts describe the same Send, even if the app is killed before negotiation.
+  const metadata = await readPublishedMetadata(draftId, Crypto.randomUUID(), durationMs, segments);
+  const lines = captions.lines.map(({ t0, t1, text, words }) => ({
+    t0,
+    t1,
+    text,
+    words: words?.map(({ t0, t1, text }) => ({ t0, t1, text })),
+  }));
+  const snapshot: PublicationSnapshot = { metadata, captions: { y: captions.y, lines } };
+  writeText(draftId, 'publication.json', JSON.stringify(snapshot));
+  parts.push({
+    ...part('video', null, { file: videoRel, bytes: videoBytes }),
+    publication: { mode: 'pending' },
+  });
   return { parts, bytesTotal: videoBytes };
+}
+
+type PublicationSnapshot = {
+  metadata: PublishedMetadata;
+  captions: { lines: TranscriptLine[]; y: number | null };
+};
+
+/** Materialize the frozen publication only for a destination that explicitly accepts it. */
+export async function packSendFile(draftId: string, sourcePath: string, signal: AbortSignal) {
+  const dir = sendDir(draftId);
+  const { metadata, captions } = JSON.parse(
+    new File(dir, 'publication.json').textSync(),
+  ) as PublicationSnapshot;
+  const name = `published-${metadata.publicationId}.mp4`;
+  const destination = new File(dir, name);
+  if (!destination.exists) {
+    // A final name means the complete file was closed and renamed. A kill during packing leaves
+    // only a temporary file. Never resume a TUS upload from partially written publication bytes.
+    const temporary = new File(dir, `packing-${Crypto.randomUUID()}.tmp`);
+    try {
+      await writePublishedMp4({
+        ...metadata,
+        captions,
+        source: new File(absolutize(sourcePath)),
+        destination: temporary,
+        signal,
+      });
+      if (signal.aborted) throw new Error('MP4 publication was cancelled.');
+      temporary.moveSync(destination);
+    } catch (error) {
+      if (temporary.exists) temporary.delete();
+      throw error;
+    }
+  }
+  return {
+    mode: 'mp4-v1' as const,
+    file: `${sendDirRelPath(draftId)}/${name}`,
+    bytes: destination.size,
+  };
 }

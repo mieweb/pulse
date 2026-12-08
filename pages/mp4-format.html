@@ -140,21 +140,30 @@
           </figcaption>
         </figure>
 
-        <h2 id="export">What Pulse exports today</h2>
+        <h2 id="export">How Pulse uploads to a server</h2>
         <p>
           The app renders the selected clips, edits, callouts, and audio mix into a playable MP4.
-          Captions can be burned into the picture. When you send a Pulse to PulseVault, the upload
-          also carries a separate JSON beat manifest, WebVTT captions when available, and a
-          thumbnail when available. The manifest records each local segment’s ID, order, and start
-          and end in milliseconds on the finished timeline. You can name beats in the editor. Those
-          titles currently stay in the project. A <code>.pulse</code> project archive transfers
-          editable drafts, original media, and retained undo history between devices.
+          Captions can be burned into the picture. For a compatible PulseVault server that
+          advertises
+          <code>singleFileMp4: true</code>, Pulse sends one video artifact marked
+          <code>pulseFormat=mp4-v1</code>. It includes named beat chapters, public IDs, the
+          project's title and saved description when present, and the published captions as a
+          selectable WebVTT track. The upload excludes generated descriptions that the author has
+          yet to accept. With captions off the MP4 has no caption track.
+        </p>
+        <p>
+          An older server, a server with this feature turned off, or a server whose capabilities
+          could not be read receives the existing video, JSON beat manifest, and any available
+          WebVTT and thumbnail as separate artifacts. Hosts can enable the single-file capability
+          once their completion hooks and players can use the published MP4. A host can generate a
+          cover from the finished picture. The editable <code>.pulse</code> project archive remains
+          available for moving drafts between devices.
           <a href="https://github.com/mieweb/pulse/blob/main/README.md#anatomy-of-a-pulse"
             >Pulse and beat definitions</a
           >
           ·
           <a
-            href="https://github.com/mieweb/pulsevault/blob/15514db32148056bd186b811e0ea01e691e2bcc1/PROTOCOL.md#8-artifact-relationships-relatedto"
+            href="https://github.com/mieweb/pulsevault/blob/f06cc3f468f48c922a9ec7d35c245f7f774e9ce6/PROTOCOL.md#2-capability-discovery"
             >Upload protocol</a
           >
           ·
@@ -163,11 +172,10 @@
           >
         </p>
         <p>
-          <strong>Proposed next step.</strong> Put player chapters, public credits, and any captions
-          the author chooses to share inside one MP4. Another device could download it, play it
-          offline, and start a new edit using its published beats. The app does not yet export or
-          reimport the profile demonstrated here. Registry lookup and reply threads are proposed
-          host features.
+          <strong>Proposed next step.</strong> A reader could import the published beats into a new
+          edit and credit their original producer. The downloadable example includes fictional
+          source and reply links to show that proposal. Registry lookup, author attribution, and
+          remix import still need application and host support.
         </p>
 
         <h2 id="file">What goes in the proposed file</h2>

@@ -90,6 +90,8 @@ import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
   cancelJobForChangeInTransaction,
+  parseParts,
+  readJob,
   isLockedJobState,
   LOCKED_JOB_STATES,
   type JobChangeReason,
@@ -252,7 +254,7 @@ export type ProjectDetailsChanges = {
   beatTitles?: readonly { segmentId: string; title: string }[];
 };
 
-/** Save only authored fields in one commit. A change to the uploaded title also withdraws a waiting Send. */
+/** Save only authored fields in one commit. Withdraw a waiting Send when its published fields change. */
 export async function saveProjectDetails(
   draftId: string,
   changes: ProjectDetailsChanges,
@@ -299,7 +301,12 @@ export async function saveProjectDetails(
       })
       .where(eq(drafts.id, draftId))
       .run();
-    if (rename && job) return cancelJobForChangeInTransaction(tx, draftId, 'edited');
+    if (job) {
+      const parts = parseParts(readJob(tx, draftId)?.partsJson);
+      if (rename || parts.some((p) => p.publication && p.publication.mode !== 'legacy')) {
+        return cancelJobForChangeInTransaction(tx, draftId, 'edited');
+      }
+    }
   });
   afterCommit?.();
 }

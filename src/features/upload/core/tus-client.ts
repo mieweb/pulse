@@ -60,6 +60,8 @@ export type TusUploadOptions = {
   artifactId: string;
   filename: string;
   kind: ArtifactKind;
+  /** Set on negotiated single-file Pulse videos (protocol 2.8). */
+  pulseFormat?: UploadMetadata['pulseFormat'];
   /** UUID of another artifact this one belongs to (e.g. a video's captions). */
   relatedTo?: string;
   /** `<algorithm>:<hex digest>` of the finished file, verified by the server if it supports checksums. */
@@ -157,19 +159,13 @@ function base64EncodeUtf8(value: string): string | null {
   return btoa(bytes);
 }
 
-function buildUploadMetadata(opts: {
-  artifactId: string;
-  filename: string;
-  kind: ArtifactKind;
-  relatedTo?: string;
-  checksum?: string;
-  name?: string;
-}): string {
+function buildUploadMetadata(opts: TusUploadOptions): string {
   const parts = [
     `artifactId ${base64Encode(opts.artifactId)}`,
     `filename ${base64Encode(opts.filename)}`,
     `kind ${base64Encode(opts.kind)}`,
   ];
+  if (opts.pulseFormat) parts.push(`pulseFormat ${base64Encode(opts.pulseFormat)}`);
   if (opts.relatedTo) parts.push(`relatedTo ${base64Encode(opts.relatedTo)}`);
   if (opts.checksum) parts.push(`checksum ${base64Encode(opts.checksum)}`);
   // Free-form title → UTF-8-safe encoder. Sent only on the session anchor;

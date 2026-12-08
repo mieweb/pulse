@@ -113,6 +113,20 @@ jest.mock('@/db/secure-token', () => {
     }),
   };
 });
+jest.mock('./published-metadata', () => ({
+  readPublishedMetadata: jest.fn(async (pulseId: string, publicationId: string) => ({
+    pulseId,
+    publicationId,
+    beats: [],
+    title: 'Published title',
+  })),
+}));
+jest.mock('@/features/export/published-mp4', () => ({
+  writePublishedMp4: jest.fn(
+    async ({ destination }: { destination: { write(text: string): void } }) =>
+      destination.write('packaged movie'),
+  ),
+}));
 jest.mock('@/features/transcription/draft-captions', () => ({
   getDraftCaptions: jest.fn(async () => ({ lines: [{ text: 'hi', t0: 0, t1: 100 }], y: null })),
 }));
@@ -224,6 +238,8 @@ type TusCall = {
   kind: string;
   relatedTo?: string;
   checksum?: string;
+  pulseFormat?: string;
+  file: { uri: string };
   name?: string;
   token: string | null;
   signal: AbortSignal;
@@ -278,6 +294,11 @@ import { generateCoverFile } from '@/utils/video';
 import { TusUploadError } from './tus-client';
 // eslint-disable-next-line import/first
 import { uploads } from './upload-manager';
+
+// eslint-disable-next-line import/first
+import { writePublishedMp4 } from '@/features/export/published-mp4';
+// eslint-disable-next-line import/first
+import { getInfoAsync } from 'expo-file-system/legacy';
 
 type Status = 'uploading' | 'uploaded' | null;
 const db = (
@@ -572,6 +593,86 @@ describe('upload', () => {
     expect(files.deletedFiles).toEqual(
       expect.arrayContaining(['d1.vtt', 'd1-beats.pulse', 'd1.jpg']),
     );
+  });
+
+  function advertiseSingleFile() {
+    jest.mocked(checkCapabilities).mockResolvedValueOnce({
+      ok: true,
+      protocol: 2,
+      capabilities: {
+        protocolVersion: 2,
+        minSupportedVersion: 1,
+        maxSupportedVersion: 2,
+        singleFileMp4: true,
+      },
+    });
+  }
+
+  it('uploads only the packaged MP4 and computes its checksum from those bytes', async () => {
+    advertiseSingleFile();
+    tusWith();
+    await claim('single');
+    await eventually(() => db.status.get('single') === 'uploaded');
+
+    const [[video]] = mockUploadViaTus.mock.calls;
+    expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
+    expect(video).toMatchObject({
+      artifactId: 'art-dest-single',
+      kind: 'video',
+      filename: 'single.mp4',
+      pulseFormat: 'mp4-v1',
+      name: 'Published title',
+      checksum: 'md5:deadbeef',
+    });
+    expect(video.relatedTo).toBeUndefined();
+    expect(video.file.uri).toMatch(/^published-.+\.mp4$/);
+    expect(writePublishedMp4).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ uri: 'file:///drafts/single/export.mp4' }),
+        destination: video.file,
+        captions: { lines: [{ text: 'hi', t0: 0, t1: 100 }], y: null },
+        signal: video.signal,
+      }),
+    );
+    expect(getInfoAsync).toHaveBeenLastCalledWith(video.file.uri, { md5: true });
+    expect(files.deletedFiles).toEqual([video.file.uri]);
+  });
+
+  it('fails before creating anything when packaging fails and preserves the original export', async () => {
+    advertiseSingleFile();
+    jest.mocked(writePublishedMp4).mockImplementationOnce(async ({ destination }) => {
+      destination.write('incomplete');
+      throw new Error('Unable to package captions');
+    });
+    tusWith();
+    await claim('bad-package');
+    await eventually(() => db.log.includes('burn:bad-package'));
+
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+    expect(files.deletedFiles).toEqual([expect.stringMatching(/^published-.+\.mp4$/)]);
+    expect(mockCancelTus).not.toHaveBeenCalled();
+  });
+
+  it('discards only the single video after a transfer failure and never switches upload formats', async () => {
+    advertiseSingleFile();
+    tusWith(() => {
+      throw new TusUploadError('Transfer rejected', { retryable: false });
+    });
+    await claim('bad-single');
+    await eventually(() => db.log.includes('burn:bad-single'));
+    await eventually(() => mockCancelTus.mock.calls.length === 1);
+    expect(mockUploadViaTus.mock.calls.map(([o]) => o.kind)).toEqual(['video']);
+    expect(mockCancelTus).toHaveBeenCalledWith(`${SERVER}/upload/art-dest-bad-single`, 'tok');
+  });
+
+  it('uses the original upload when capability discovery fails', async () => {
+    jest.mocked(checkCapabilities).mockResolvedValueOnce({ ok: false, reason: 'unreachable' });
+    tusWith();
+    await claim('unreachable-capabilities');
+    await eventually(() => db.status.get('unreachable-capabilities') === 'uploaded');
+    const transfers = mockUploadViaTus.mock.calls.map(([o]) => o);
+    expect(transfers.map((o) => o.kind)).toEqual(['captions', 'project', 'thumbnail', 'video']);
+    expect(transfers.some((o) => o.pulseFormat)).toBe(false);
   });
 
   it('a terminal failure unpairs the draft, DELETEs what the run created, and says why', async () => {
