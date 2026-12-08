@@ -1,3 +1,8 @@
+import {
+  PUBLIC_VAULT_ALLOWANCE,
+  PUBLIC_VAULT_SERVER,
+  publishServerBase,
+} from '@/features/upload/core/publish-reservation';
 import type { ReturnTo } from '@/features/upload/core/types';
 import { hostOf, shortHost } from '@/utils/format';
 
@@ -14,62 +19,114 @@ export type DraftPlace = {
   uploadStatus: 'uploading' | 'uploaded' | null;
 };
 
-export type UploadChoice = {
-  /** The pool as the picker lists it: the draft's own destination first. */
-  destinations: DestinationOption[];
-  /** The destination for the place the draft was recorded for, while one is in the pool. */
-  ownDestination: DestinationOption | null;
-  /** The destination Upload uses: the person's pick, else the default. */
-  selectedId: string | null;
-  /**
-   * What to say when the draft was recorded for a place and that place has no destination to
-   * upload to (its link expired, was spent on an upload that failed or was cancelled, or was
-   * removed); `null` otherwise.
-   */
-  reopen: string | null;
+/** The picker's display state contains no credentials. */
+export type PublishOption = {
+  id: string;
+  kind: 'link' | 'server' | 'missing';
+  server: string;
+  ref: string | null;
+  name: string;
+  detail: string;
 };
 
-/**
- * Which destination a draft's Upload uses.
- *
- * A draft recorded for a place (a link that named one opened its recorder) uploads to that
- * place's destination, preselected. It never falls back to another one by itself: with its own
- * gone, nothing is selected and the screen says to open a new link for the place — named by the
- * draft's own name, else by the place's label while its expired row is still in the pool
- * (`placeLabel`), else by the server's host. The person can still pick another destination.
- *
- * Any other draft defaults to the newest destination, as it always has.
- *
- * Nothing is decided before it is known: no default until the draft has loaded (`draft`
- * undefined), and no "open a new link" until the pool has (`poolReady`) — an empty pool that
- * is only still loading isn't a missing link.
- */
+export type SavedVault = { server: string; label: string | null };
+
+/** Keep legacy addresses containing userinfo, search parameters or fragments out of the UI.
+ * Keep their slot in the picker so their disappearance cannot make Publish send somewhere else. */
+function checkedOption(option: PublishOption): PublishOption {
+  if (publishServerBase(option.server)) return option;
+  return {
+    ...option,
+    kind: 'missing',
+    name: 'Unavailable Vault',
+    detail: 'Reconnect this Vault with a valid server address, or choose another destination.',
+  };
+}
+
+function serverOption(server: string, label: string | null): PublishOption {
+  const isPublic = server === PUBLIC_VAULT_SERVER;
+  return checkedOption({
+    id: `server:${server}`,
+    server,
+    ref: null,
+    kind: 'server',
+    name: label ?? (isPublic ? 'Public PulseVault' : hostOf(server)),
+    detail: isPublic ? PUBLIC_VAULT_ALLOWANCE : 'This Vault sets its own publishing allowance.',
+  });
+}
+
+/** A Huddle link belongs to its particular place. A missing link never selects another server. */
 export function uploadChoice(args: {
   draft: DraftPlace | undefined;
   pool: readonly DestinationOption[];
+  saved: readonly SavedVault[];
   poolReady: boolean;
   placeLabel: string | null;
-  pickedId: string | null;
-}): UploadChoice {
-  const { draft, pool, poolReady, placeLabel, pickedId } = args;
-  const place = draft?.server && draft.ref ? { server: draft.server, ref: draft.ref } : null;
-  const ownDestination = place
-    ? (pool.find((d) => d.server === place.server && d.ref === place.ref) ?? null)
-    : null;
-  const destinations = ownDestination
-    ? [ownDestination, ...pool.filter((d) => d !== ownDestination)]
-    : [...pool];
-  const defaultId = !draft ? null : place ? (ownDestination?.id ?? null) : (pool[0]?.id ?? null);
-  const selectedId = pickedId && pool.some((d) => d.id === pickedId) ? pickedId : defaultId;
-  // Only an unsent draft: uploading, its link was just claimed; uploaded, it needs none.
-  const reopen =
-    place && poolReady && !ownDestination && draft?.uploadStatus == null
-      ? openNewLink({
-          label: draft?.name || placeLabel,
-          host: shortHost(hostOf(place.server)),
-        })
-      : null;
-  return { destinations, ownDestination, selectedId, reopen };
+  picked: PublishOption | null;
+}): { options: PublishOption[]; selected: PublishOption | null } {
+  const { draft, pool, poolReady, saved, picked } = args;
+  if (!draft || !poolReady) return { options: [], selected: null };
+  const options: PublishOption[] = pool.map((link) =>
+    checkedOption({
+      id: link.id,
+      kind: 'link',
+      server: link.server,
+      ref: link.ref,
+      name: link.label ?? hostOf(link.server),
+      detail: link.expiryLabel,
+    }),
+  );
+  let own: PublishOption | undefined;
+  if (draft.server && draft.ref) {
+    own = options.find((option) => option.server === draft.server && option.ref === draft.ref);
+    if (!own) {
+      const name = draft.name || args.placeLabel;
+      own = checkedOption({
+        id: `place:${draft.server}:${draft.ref}`,
+        kind: 'missing',
+        server: draft.server,
+        ref: draft.ref,
+        name: name ?? hostOf(draft.server),
+        detail: openNewLink({ label: name, host: shortHost(hostOf(draft.server)) }),
+      });
+      options.unshift(own);
+    }
+  }
+
+  // A registration and an active ticket for that server have different scopes. Prefer a live
+  // ticket for the same server in the defaults, while preserving an explicit server choice.
+  const servers = new Map(
+    saved.map((vault) => [vault.server, serverOption(vault.server, vault.label)]),
+  );
+  if (!servers.has(PUBLIC_VAULT_SERVER))
+    servers.set(PUBLIC_VAULT_SERVER, serverOption(PUBLIC_VAULT_SERVER, null));
+  options.push(...servers.values());
+  if (picked) {
+    // A renewed ticket for the exact same place can replace the spent one. A plain single-use
+    // link, or a removed registration, needs a decision before a different target can be used.
+    const live = options.find(
+      (o) =>
+        (o.id === picked.id && o.server === picked.server) ||
+        (picked.ref !== null && o.ref === picked.ref && o.server === picked.server),
+    );
+    if (live) return { options, selected: live };
+    const missing: PublishOption = {
+      ...picked,
+      kind: 'missing',
+      detail: 'This destination is unavailable. Reconnect it or choose another destination.',
+    };
+    return { options: [missing, ...options], selected: missing };
+  }
+  const plainLink = pool.find((link) => link.ref === null);
+  const selected =
+    own ??
+    options.find((o) => o.id === plainLink?.id) ??
+    (saved.length
+      ? servers.get(saved[0].server)
+      : pool.length
+        ? null
+        : servers.get(PUBLIC_VAULT_SERVER));
+  return { options, selected: selected ?? null };
 }
 
 /**

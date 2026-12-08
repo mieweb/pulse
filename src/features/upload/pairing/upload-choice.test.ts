@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
+import { PUBLIC_VAULT_SERVER } from '../core/publish-reservation';
 import type { DestinationOption } from './destination-options';
 import { type DraftPlace, nativeReturnFor, returnToFor, uploadChoice } from './upload-choice';
 
@@ -33,100 +34,85 @@ const choose = (args: Partial<Parameters<typeof uploadChoice>[0]>) =>
     pool: [],
     poolReady: true,
     placeLabel: null,
-    pickedId: null,
+    picked: null,
+    saved: [],
     ...args,
   });
 
-describe('uploadChoice: a draft recorded for no place', () => {
-  it('defaults to the newest destination, in the pool’s own order', () => {
-    const pool = [option('newest'), option('older', { ref: 'some-place' })];
-    const choice = choose({ pool });
-    expect(choice.selectedId).toBe('newest');
-    expect(choice.destinations.map((d) => d.id)).toEqual(['newest', 'older']);
-    expect(choice.ownDestination).toBeNull();
-    expect(choice.reopen).toBeNull();
+describe('publish destination choices', () => {
+  it('offers the public allowance for a fresh install only once destination loading finishes', () => {
+    expect(choose({ poolReady: false }).selected).toBeNull();
+    expect(choose({ draft: undefined }).options).toEqual([]);
+    const { selected, options } = choose({});
+    expect(selected).toMatchObject({ server: PUBLIC_VAULT_SERVER, kind: 'server' });
+    expect(selected?.detail).toContain('10 MiB');
+    expect(options).toHaveLength(1);
   });
 
-  it('never asks for a new link, with an empty pool or a full one', () => {
-    expect(choose({}).reopen).toBeNull();
-    expect(choose({ pool: [option('a')] }).reopen).toBeNull();
-  });
-});
-
-describe('uploadChoice: a draft recorded for a place', () => {
-  const own = option('own', { ref: REF, label: 'Team · Huddle' });
-
-  it('preselects its place’s destination and lists it first', () => {
-    const choice = choose({ draft: draftFor(), pool: [option('newest'), own, option('other')] });
-    expect(choice.selectedId).toBe('own');
-    expect(choice.ownDestination).toBe(own);
-    expect(choice.destinations.map((d) => d.id)).toEqual(['own', 'newest', 'other']);
-    expect(choice.reopen).toBeNull();
+  it('defaults to the newest plain link but never spends an unrelated Huddle ticket by default', () => {
+    const ticket = option('unrelated', { ref: 'other-ticket' });
+    expect(choose({ pool: [ticket] }).selected).toBeNull();
+    expect(choose({ pool: [ticket, option('plain')] }).selected?.id).toBe('plain');
   });
 
-  it('matches its place on server and key, exactly', () => {
-    for (const other of [
-      option('same-key-other-server', { server: 'https://other.example.org', ref: REF }),
-      option('decoded-key', { ref: 'ticket:12:a/b' }),
-      option('plain'),
-    ]) {
-      expect(choose({ draft: draftFor(), pool: [other] }).ownDestination).toBeNull();
-    }
+  it('selects the registered private Vault and allows an explicit public choice', () => {
+    const saved = [{ server: SERVER, label: 'Team Vault' }];
+    const choices = choose({ saved });
+    expect(choices.selected).toMatchObject({ server: SERVER, name: 'Team Vault' });
+    const publicOption = choices.options.find((o) => o.server === PUBLIC_VAULT_SERVER)!;
+    expect(choose({ saved, picked: publicOption }).selected).toEqual(publicOption);
+    expect(choose({ picked: choices.selected }).selected).toMatchObject({
+      server: SERVER,
+      kind: 'missing',
+    });
   });
 
-  it('never falls back to another destination: nothing is selected, and it says what to do', () => {
-    const choice = choose({ draft: draftFor(), pool: [option('newest'), option('other')] });
-    expect(choice.selectedId).toBeNull();
-    expect(choice.reopen).toBe('Open a new link from vault.example.org to upload.');
-    // The person can still pick one.
-    expect(choose({ draft: draftFor(), pool: [option('a')], pickedId: 'a' }).selectedId).toBe('a');
-  });
-
-  it('names the link to open again by the draft’s own name, else the place’s label, else the host', () => {
-    const say = (draft: DraftPlace, placeLabel: string | null = null) =>
-      choose({ draft, placeLabel }).reopen;
-    expect(say(draftFor({ name: 'Huddle update' }), 'Team · Huddle')).toBe(
-      'Open a new link for Huddle update to upload.',
+  it('keeps the missing Huddle link selected and names the link to reopen', () => {
+    const draft = draftFor({ name: 'Huddle update' });
+    const choice = choose({
+      draft,
+      pool: [option('same-ref', { server: 'https://other.example', ref: REF })],
+    });
+    expect(choice.selected).toMatchObject({
+      kind: 'missing',
+      server: SERVER,
+      detail: 'Open a new link for Huddle update to upload.',
+    });
+    expect(choose({ draft: draftFor(), placeLabel: 'Team', pool: [] }).selected?.detail).toContain(
+      'for Team',
     );
-    // Unnamed, while the place's expired row is still in the pool.
-    expect(say(draftFor(), 'Team · Huddle')).toBe('Open a new link for Team · Huddle to upload.');
-    // After a claim the row is gone: the host.
-    expect(say(draftFor())).toBe('Open a new link from vault.example.org to upload.');
+    expect(choose({ draft: draftFor() }).selected?.detail).toContain('from vault.example.org');
   });
 
-  it('says it after a failed or cancelled upload, which leaves the draft unsent with its place', () => {
-    // The row was spent at the claim; the draft is unpaired again.
-    const choice = choose({ draft: draftFor({ name: 'Huddle update', uploadStatus: null }) });
-    expect(choice.reopen).toBe('Open a new link for Huddle update to upload.');
-    // A new link for the place: its fresh row is the draft's own again.
-    const fresh = option('fresh', { ref: REF });
-    const again = choose({ draft: draftFor({ name: 'Huddle update' }), pool: [fresh] });
-    expect(again.selectedId).toBe('fresh');
-    expect(again.reopen).toBeNull();
+  it('uses the exact place link when it arrives, including after the sheet was opened', () => {
+    const missing = choose({ draft: draftFor() }).selected;
+    const own = option('own', { ref: REF, label: 'Team' });
+    const { selected } = choose({
+      draft: draftFor(),
+      pool: [own, option('plain')],
+      picked: missing,
+    });
+    expect(selected).toMatchObject({ kind: 'link', id: 'own', name: 'Team' });
+    expect(choose({ draft: draftFor(), pool: [own], picked: null }).selected).toEqual(selected);
   });
 
-  it('says nothing while it uploads (its link was just claimed) or once it is uploaded', () => {
-    expect(choose({ draft: draftFor({ uploadStatus: 'uploading' }) }).reopen).toBeNull();
-    expect(choose({ draft: draftFor({ uploadStatus: 'uploaded' }) }).reopen).toBeNull();
+  it('keeps unsafe legacy addresses unavailable without defaulting to a different server', () => {
+    const unsafe = 'https://person:password@vault.example/pulsevault?token=secret';
+    const choices = choose({ pool: [option('old', { server: unsafe, label: unsafe })] });
+    expect(choices.selected).toMatchObject({ kind: 'missing', name: 'Unavailable Vault' });
+    expect(choose({ saved: [{ server: unsafe, label: unsafe }] }).selected?.kind).toBe('missing');
   });
 
-  it('says nothing before the pool has loaded: an empty pool then is not a missing link', () => {
-    expect(choose({ draft: draftFor(), poolReady: false }).reopen).toBeNull();
-    expect(choose({ draft: draftFor(), poolReady: true }).reopen).not.toBeNull();
-  });
-
-  it('keeps the person’s pick while it is in the pool, and goes back to its own when it isn’t', () => {
-    const pool = [own, option('other')];
-    expect(choose({ draft: draftFor(), pool, pickedId: 'other' }).selectedId).toBe('other');
-    expect(choose({ draft: draftFor(), pool, pickedId: 'gone' }).selectedId).toBe('own');
-  });
-});
-
-describe('uploadChoice: before the draft has loaded', () => {
-  it('selects nothing by default, so a place’s draft is never offered the wrong destination first', () => {
-    const choice = choose({ draft: undefined, pool: [option('newest')] });
-    expect(choice.selectedId).toBeNull();
-    expect(choice.reopen).toBeNull();
+  it('retains a spent explicit choice even when a different valid link is available', () => {
+    const picked = choose({ pool: [option('old')] }).selected;
+    const other = option('other');
+    const gone = choose({ pool: [other], picked });
+    expect(gone.selected).toMatchObject({ id: 'old', server: SERVER, kind: 'missing' });
+    expect(gone.options.map((o) => o.id)).toContain('other');
+    expect(choose({ pool: [other, option('old')], picked }).selected).toMatchObject({
+      id: 'old',
+      kind: 'link',
+    });
   });
 });
 

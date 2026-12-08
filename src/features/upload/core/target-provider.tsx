@@ -36,7 +36,9 @@ export type UploadTargets = {
   /** Whether there are targets to pick from: the picker and the Upload button show. */
   readonly available: boolean;
   /** The picker over the targets, ready to render. */
-  readonly picker: ReactNode;
+  readonly picker: ((busy: boolean, error: string | null) => ReactNode) | null;
+  /** Refresh saved registrations and keep this server selected while the sheet is open. */
+  beginPicking(): void;
   /** The picked target's names for the Upload button, or null while none is picked. */
   readonly picked: { name: string; spokenName: string } | null;
   /** A line saying the draft's own target is gone and how to get another, or null. */
@@ -57,6 +59,7 @@ export type UploadTargets = {
 export const NO_TARGETS: UploadTargets = {
   available: false,
   picker: null,
+  beginPicking: () => {},
   picked: null,
   reopen: null,
   resolvePicked: async () => null,

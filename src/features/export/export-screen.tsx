@@ -50,6 +50,7 @@ import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
 import type { ExportScreenProps } from '@/features/export/contract';
+import { PublishSheet } from '@/features/export/publish-sheet';
 import { exportActions } from '@/features/export/primary-action';
 import { checkSend, TRIM_LABEL, uploadRulesOf } from '@/features/export/send-checks';
 import { useExport } from '@/features/export/use-export';
@@ -254,7 +255,7 @@ export function ExportScreen({
   // Tapping Upload LOCKS the draft (see `assertNotUploading`) until the run settles or is
   // cancelled: no caption edits here, and leaving skips the recorder underneath — an editable
   // timeline under a locked draft — for Home.
-  const uploading = uState.status === 'uploading';
+  const uploading = uState.status === 'uploading' || uState.status === 'paused';
   // An upload that finishes while this screen is open turns the UPLOAD section into Watch / Share
   // link (the toast still says it uploaded, and that the link was copied). Only announcements
   // newer than the one current when the screen opened count, so leaving the screen puts the
@@ -262,8 +263,10 @@ export function ExportScreen({
   const announcement = useUploadAnnouncement(draftId || null);
   const [seqAtOpen] = useState(() => (draftId ? (uploads.getAnnouncement(draftId)?.seq ?? 0) : 0));
   const justFinished = announcement && announcement.seq > seqAtOpen ? announcement : null;
-  const finishedLink = useWatchLink(justFinished ? draftId || null : null);
-  const finished = justFinished && finishedLink ? { ...justFinished, link: finishedLink } : null;
+  // A read-only playback link remains available when Export is reopened, including after a
+  // restart. A legacy private Watch link is offered only for the upload that just finished.
+  const finishedLink = useWatchLink(pool && !uploading ? draftId || null : null);
+  const finished = finishedLink && (justFinished || finishedLink.shareable) ? finishedLink : null;
   // The host page a place's link came from, to go back to once the upload is in. It rides the
   // upload's announcement, so it is still here after this screen was left and opened again while
   // the upload ran — and for a while after it finished, which `finished` alone (an upload that
@@ -422,35 +425,29 @@ export function ExportScreen({
     }
   };
 
-  // The pool selector + claim button, shared by every non-uploading state — including a draft
-  // that was already uploaded before (claiming re-pairs it and restarts cleanly, see `claim`),
-  // so a destination paired after a finished upload is always reachable.
-  const selectorAndUpload = (targets.available || targets.reopen) && (
-    <>
-      {/* The draft's own destination is gone, and it never falls back to another one. */}
-      {targets.reopen && (
-        <ThemedText type="footnote" themeColor="textSecondary" accessibilityRole="text">
-          {targets.reopen}
-        </ThemedText>
-      )}
-      {targets.available && (
-        <>
-          {targets.picker}
-          {/* The section is already titled Upload: the icon and the destination say the rest.
-              Middle truncation keeps the domain's end (e.g. "…mieweb.org") visible. */}
-          <PrimaryButton
-            label={actions.primary.label}
-            icon="icloud.and.arrow.up"
-            busy={state.status === 'merging'}
-            truncate={state.status !== 'merging' ? 'middle' : undefined}
-            onPress={() => void targets.resolvePicked().then(upload.claim)}
-            disabled={!targets.picked || !uploadReady}
-            accessibilityLabel={actions.primary.accessibilityLabel}
-            testID="export.primary"
-          />
-        </>
-      )}
-    </>
+  const [choosingVault, setChoosingVault] = useState(false);
+  const selectorAndUpload = targets.available && (
+    <PrimaryButton
+      label={actions.primary.label}
+      icon="icloud.and.arrow.up"
+      busy={state.status === 'merging'}
+      onPress={() => {
+        try {
+          targets.beginPicking();
+          setChoosingVault(true);
+        } catch {
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t load destinations',
+            message: 'Reopen Publish to try again.',
+          });
+        }
+      }}
+      disabled={!uploadReady}
+      style={styles.nativeReturn}
+      accessibilityLabel={actions.primary.accessibilityLabel}
+      testID="export.primary"
+    />
   );
 
   return (
@@ -756,87 +753,90 @@ export function ExportScreen({
             </View>
           )}
 
-          {/* The UPLOAD section. The merge always runs (above) and the Upload button waits on
-            `state.status === 'done'`. Shown while there's something actionable: destinations to
-            pick, or a run in flight. A failed upload is a toast, not UI here — the draft is
-            unpaired again, and a new link is the retry (for a draft recorded for a place, the
-            line that says to open a new link for it). A previously-uploaded draft with nothing to
-            pick shows no upload UI at all (§ post-upload UX — no persistent buttons), but for
-            the way back to the host its upload just came from. */}
-          {pool &&
-            (targets.available ||
-              targets.reopen ||
-              uState.status === 'uploading' ||
-              finished ||
-              web) && (
-              <View style={styles.uploadSection}>
-                {/* On the content's edge: this section's text and buttons aren't in a card. */}
-                <SectionHeader title="Upload" style={styles.uploadHeader} />
-
-                {uState.status === 'uploading' ? (
-                  <View style={[styles.uploadingBar, elementSurface]}>
-                    <ActivityIndicator color={theme.text} />
-                    {/* Phase-aware label — names the step in flight (preparing, captions,
+          {pool && (uploading || finished || web) && (
+            <View style={styles.uploadSection}>
+              {(uploading || finished) && (
+                <SectionHeader
+                  title={finished ? 'Last published Pulse' : 'Publishing'}
+                  style={styles.uploadHeader}
+                />
+              )}
+              {uState.status === 'paused' ? (
+                <View style={styles.finishedStack}>
+                  <ThemedText type="headline">Upload paused</ThemedText>
+                  <ThemedText type="footnote">{uState.server}</ThemedText>
+                  <ThemedText type="footnote" accessibilityRole="alert">
+                    {uState.message}
+                  </ThemedText>
+                  <PrimaryButton label="Retry upload" onPress={() => void uploads.retry(draftId)} />
+                  <PrimaryButton variant="card" label="Cancel upload" onPress={upload.cancel} />
+                </View>
+              ) : uState.status === 'uploading' ? (
+                <View style={[styles.uploadingBar, elementSurface]}>
+                  <ActivityIndicator color={theme.text} />
+                  {/* Phase-aware label — names the step in flight (preparing, captions,
                     manifest, thumbnail, video) instead of sitting at a
                     generic "Uploading… 0%" through all the pre-video work. It fills the row
                     (one line, tabular digits), so the spinner stays left and the ✕ stays put
                     as the percentage ticks. */}
-                    <ThemedText numberOfLines={1} style={styles.uploadingLabel}>
-                      {uploadPhaseLabel(uState)}
-                    </ThemedText>
-                    <Pressable
-                      onPress={() => void upload.cancel()}
-                      // 16pt glyph + 14 each side = a 44pt tap target.
-                      hitSlop={14}
-                      accessibilityRole="button"
-                      accessibilityLabel="Cancel upload"
-                      style={({ pressed }) => pressed && styles.pressedIcon}>
-                      <Icon name="xmark" size={16} tintColor={theme.textSecondary} />
-                    </Pressable>
-                  </View>
-                ) : finished ? (
-                  // Side by side in one 52pt row — the same space the Upload button took, so the
-                  // preview doesn't shrink when the upload finishes. The "link copied" toast
-                  // covers what the old note under these buttons said.
-                  <View style={styles.finishedStack}>
-                    {webButton}
-                    <View style={styles.finishedRow}>
+                  <ThemedText numberOfLines={1} style={styles.uploadingLabel}>
+                    {uploadPhaseLabel(uState)}
+                  </ThemedText>
+                  <Pressable
+                    onPress={() => void upload.cancel()}
+                    // 16pt glyph + 14 each side = a 44pt tap target.
+                    hitSlop={14}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel upload"
+                    style={({ pressed }) => pressed && styles.pressedIcon}>
+                    <Icon name="xmark" size={16} tintColor={theme.textSecondary} />
+                  </Pressable>
+                </View>
+              ) : finished ? (
+                // Side by side in one 52pt row — the same space the Upload button took, so the
+                // preview doesn't shrink when the upload finishes. The "link copied" toast
+                // covers what the old note under these buttons said.
+                <View style={styles.finishedStack}>
+                  {webButton}
+                  <View style={styles.finishedRow}>
+                    <PrimaryButton
+                      variant={nativeReturn || web ? 'card' : 'filled'}
+                      label="Watch"
+                      icon="play.fill"
+                      onPress={() => void targets.watch(finished.url)}
+                      style={styles.rowButton}
+                    />
+                    {/* Only a link that's safe to share — never one carrying the upload token. */}
+                    {finished.shareable && (
                       <PrimaryButton
-                        variant={nativeReturn || web ? 'card' : 'filled'}
-                        label="Watch"
-                        icon="play.fill"
-                        onPress={() => void targets.watch(finished.link.url)}
+                        variant="card"
+                        label="Share link"
+                        icon="square.and.arrow.up"
+                        busy={busy}
+                        disabled={busy}
+                        onPress={() => void runShareLink(finished.url)}
                         style={styles.rowButton}
                       />
-                      {/* Only a link that's safe to share — never one carrying the upload token. */}
-                      {finished.link.shareable && (
-                        <PrimaryButton
-                          variant="card"
-                          label="Share link"
-                          icon="square.and.arrow.up"
-                          busy={busy}
-                          disabled={busy}
-                          onPress={() => void runShareLink(finished.link.url)}
-                          style={styles.rowButton}
-                        />
-                      )}
-                    </View>
+                    )}
                   </View>
-                ) : web ? (
-                  // An upload that finished before this screen was opened again: its way back, then
-                  // whatever there is to upload to next.
-                  <View style={styles.finishedStack}>
-                    {webButton}
-                    {selectorAndUpload}
-                  </View>
-                ) : (
-                  selectorAndUpload
-                )}
-              </View>
-            )}
+                </View>
+              ) : (
+                webButton
+              )}
+            </View>
+          )}
         </View>
       </ScrollView>
+      {choosingVault && (
+        <PublishSheet
+          targets={targets}
+          claim={upload.claim}
+          cancelClaim={upload.cancel}
+          close={() => setChoosingVault(false)}
+        />
+      )}
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.two }]}>
+        {pool && !uploading && selectorAndUpload}
         {nativeReturn && (
           <PrimaryButton
             label={`Back to ${nativeReturn.app}`}

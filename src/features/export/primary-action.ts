@@ -3,7 +3,7 @@
 import type { ExportPolicy } from './contract';
 
 export const USE_VIDEO_LABEL = 'Use this video';
-export const UPLOAD_LABEL = 'Upload';
+export const PUBLISH_LABEL = 'Publish';
 export const PREPARING_LABEL = 'Preparing video…';
 
 export type ExportActionsInput = {
@@ -29,7 +29,7 @@ export type ExportActions = {
 };
 
 export function exportActions(input: ExportActionsInput): ExportActions {
-  const { primaryAction, policy, photosAddPurpose, merging, destination } = input;
+  const { primaryAction, policy, photosAddPurpose, merging } = input;
   let primary: ExportActions['primary'];
   if (primaryAction.kind === 'use-video') {
     const label = primaryAction.label.trim() || USE_VIDEO_LABEL;
@@ -37,9 +37,8 @@ export function exportActions(input: ExportActionsInput): ExportActions {
   } else {
     primary = {
       kind: 'upload',
-      // The place's own name when its link gave one, else the server's host (the caller's pick).
-      label: merging ? PREPARING_LABEL : destination?.name || UPLOAD_LABEL,
-      accessibilityLabel: destination ? `Upload to ${destination.spokenName}` : UPLOAD_LABEL,
+      label: merging ? PREPARING_LABEL : PUBLISH_LABEL,
+      accessibilityLabel: PUBLISH_LABEL,
     };
   }
   return {
