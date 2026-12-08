@@ -2,7 +2,7 @@ import { expect, it, jest } from '@jest/globals';
 
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { Step } from '@/core/types/editor-history';
-import type { Segment } from '@/db/schema';
+import type { ClipTranscript, Segment } from '@/db/schema';
 import {
   canonicalEdit,
   effMs,
@@ -39,6 +39,7 @@ function context(segments: Segment[]): Context {
     })),
     captions: new Map(segments.map((s) => [s.id, s.captionEdit])),
     clipWords: new Map(),
+    modelId: 'test-model',
     captionY: null,
     frameMs: segments.map(() => 10),
     takes: [],
@@ -154,6 +155,44 @@ it('uses restored clip state to describe subsequent steps without seeking into a
     ['Change speed', null],
   ]);
 });
+
+it.each(['split', 'cut'] as const)(
+  'locates an earlier callout on the surviving beat after a %s',
+  (operation) => {
+    const original = beat('source', '2');
+    const copy = { ...original, id: 'independent', label: '4' };
+    const { left, right } = splitSegmentAt(original, 5000, 'right');
+    right.label = '5';
+    const keepLeft = operation === 'split';
+    const current = context(keepLeft ? [copy, left, right] : [copy, right]);
+    const structural: Step = {
+      kind: 'added',
+      ids: keepLeft ? [] : [right.id],
+      taken: null,
+      splits: [
+        {
+          before: receipt([copy.id, original.id], [original]),
+          rightId: right.id,
+          fullyRemoved: false,
+          ...(keepLeft ? {} : { appliedIds: [right.id] }),
+        },
+      ],
+    };
+    const callout: Step = {
+      kind: 'callout',
+      clipId: original.id,
+      before: null,
+      after: { id: 'arrow', type: 'arrow', x: 0.5, y: 0.5, startMs: 7000, endMs: 8000 },
+      index: 0,
+    };
+    const rows = historyPreviewRows('undo', { past: [callout, structural], future: [] }, current);
+    expect(rows[1]).toMatchObject({
+      title: 'Add callout',
+      location: keepLeft ? 'Beat 5 · 0:17.0' : 'Beat 5 · 0:12.0',
+      atMs: keepLeft ? 17000 : 12000,
+    });
+  },
+);
 
 it('resolves callout source timing against the current beat and reports a hidden interval', () => {
   const a = beat('a', '8');
@@ -311,5 +350,135 @@ it('follows an older caption across a split without jumping to an independent co
     title: 'Edit captions',
     location: 'Beat 5 · 0:16.3',
     atMs: 16300,
+  });
+});
+
+it.each(['Beat', 'Narration'] as const)(
+  '%s history finds a later visible correction without choosing an unchanged word between edits',
+  (source) => {
+    const b = beat('b', '4');
+    const word = (text: string, t0: number) => ({ text, t0, t1: t0 + 10 });
+    const before = JSON.stringify({
+      file: 'b',
+      words: [word('hidden', 0), word('kept', 700), word('old', 800)],
+    });
+    const after = JSON.stringify({
+      file: 'b',
+      words: [word('changed', 0), word('inserted', 40), word('kept', 700), word('new', 800)],
+    });
+    const preview = (endMs: number) => {
+      const trimmed = {
+        ...b,
+        editState: JSON.stringify({ ...segmentDefaults(b), startMs: 6500, endMs }),
+        captionEdit: after,
+      };
+      const ctx = context([trimmed]);
+      ctx.takes = [
+        {
+          id: 'voice',
+          filename: 'b',
+          parts: [{ startMs: 0, trimStartMs: 6500, trimEndMs: endMs, playbackRate: 1 }],
+        } as PlacedVoiceoverTake,
+      ];
+      const earlier = state({ ...ctx, captions: new Map([['b', before]]) });
+      const step: Step =
+        source === 'Beat' ? earlier : { kind: 'narrationCaption', takeId: 'voice', before, after };
+      return historyPreviewRows('undo', { past: [step], future: [] }, ctx)[0];
+    };
+    expect(preview(10000).atMs).toBe(1500);
+    expect(preview(7800).atMs).toBeNull();
+  },
+);
+
+it('compares a pre-cut caption with the full recognition from its model and file, never a compacted descendant', () => {
+  const b = beat('b', '9');
+  const full = [
+    { text: 'early', t0: 0, t1: 10 },
+    { text: 'seven', t0: 700, t1: 710 },
+    { text: 'eight', t0: 800, t1: 810 },
+  ];
+  const edited = {
+    ...b,
+    captionEdit: JSON.stringify({
+      file: 'b',
+      words: [full[0], full[1], { ...full[2], text: 'edited' }],
+    }),
+  };
+  const { right } = splitSegmentAt(edited, 7000, 'kept');
+  const ctx = context([
+    {
+      ...right,
+      captionEdit: JSON.stringify({ file: 'b', words: [full[1], { ...full[2], text: 'edited' }] }),
+    },
+  ]);
+  ctx.clipWords = new Map([
+    ['kept', { segmentId: 'kept', file: 'b', words: full.slice(1), failed: false }],
+  ]);
+  const recognition: ClipTranscript = {
+    segmentId: 'b',
+    file: 'b',
+    model: ctx.modelId!,
+    status: 'done',
+    words: JSON.stringify(full),
+    createdAt: 0,
+  };
+  const preview = (transcripts: ClipTranscript[]) => {
+    const cut: Step = {
+      kind: 'added',
+      ids: ['kept'],
+      taken: null,
+      splits: [
+        {
+          before: { ...receipt(['b'], [edited]), transcripts },
+          rightId: 'kept',
+          fullyRemoved: false,
+          appliedIds: ['kept'],
+        },
+      ],
+    };
+    return historyPreviewRows('undo', { past: [state(context([b])), cut], future: [] }, ctx)[1];
+  };
+  const otherModel = {
+    ...recognition,
+    model: 'another-model',
+    words: JSON.stringify(full.slice(1)),
+  };
+  expect(preview([recognition, otherModel])).toMatchObject({
+    location: 'Beat 9 · 0:01.0',
+    atMs: 1000,
+  });
+  for (const rows of [
+    [],
+    [otherModel],
+    [{ ...recognition, file: 'previous-file' }],
+    [{ ...recognition, words: 'corrupt' }],
+  ]) {
+    expect(preview(rows)).toMatchObject({ location: 'Beat 9 · Beat start · 0:00.0', atMs: 0 });
+  }
+});
+
+it('finds the actual visible correction on another beat in a grouped reset', () => {
+  const missing = beat('missing', '1');
+  const trimmed = beat('trimmed', '2');
+  trimmed.editState = JSON.stringify({ ...segmentDefaults(trimmed), startMs: 5000 });
+  const visible = beat('visible', '3');
+  const correction = (s: Segment, text: string) =>
+    JSON.stringify({ file: s.id, words: [{ text, t0: 200, t1: 220 }] });
+  const ctx = context(
+    [missing, trimmed, visible].map((s) => ({ ...s, captionEdit: correction(s, 'changed') })),
+  );
+  ctx.clipWords = new Map(
+    [trimmed, visible].map((s) => [
+      s.id,
+      { segmentId: s.id, file: s.id, failed: false, words: [{ text: 'old', t0: 200, t1: 220 }] },
+    ]),
+  );
+  const reset = state(context([missing, trimmed, visible]));
+  const preview = historyPreviewRows('undo', { past: [reset], future: [] }, ctx);
+  expect(preview).toHaveLength(1);
+  expect(preview[0]).toMatchObject({
+    title: 'Edit captions on 3 beats',
+    location: 'Beat 3 · 0:17.0',
+    atMs: 17000,
   });
 });

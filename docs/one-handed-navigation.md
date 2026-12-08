@@ -148,6 +148,9 @@ Tap **Edit history** between the editor’s Undo and Redo buttons, or hold eithe
 The first row is the next edit that arrow will apply. Tap a row with a timeline location to close
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
+If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
+the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
+time, the entry says **Beat start**.
 
 Both history lists open in the lower half of the screen. Full-width rows can be tapped from either
 side. **Close** sits at the bottom, with page buttons beside it for longer lists. Draft-wide edits

@@ -445,6 +445,7 @@ export function EditorScreen({
   // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
   const captions = useDraftCaptions(draftId, draft.segments, layout);
   const { description } = captions;
+  const modelId = captions.model?.id ?? null;
 
   const voiceover = useVoiceover(
     draftId,
@@ -468,6 +469,7 @@ export function EditorScreen({
             segments: draft.segments,
             frameMs,
             clipWords: captions.clipRows,
+            modelId,
             takes: voiceover.takes,
           })
         : [],
@@ -481,6 +483,7 @@ export function EditorScreen({
       draft.segments,
       frameMs,
       captions.clipRows,
+      modelId,
       voiceover.takes,
     ],
   );
@@ -1018,7 +1021,6 @@ export function EditorScreen({
     setPicked(null);
     setTyping(null);
   };
-  const modelId = captions.model?.id ?? null;
   const [pickedModel, setPickedModel] = useState(modelId);
   if (pickedModel !== modelId) {
     setPickedModel(modelId);
