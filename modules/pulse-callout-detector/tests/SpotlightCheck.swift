@@ -28,13 +28,18 @@ import Foundation
     let held = try SpotlightVideo.track(recording, from: 1510, to: 2090, reference: reference,
         x: ref[1].doubleValue, y: ref[2].doubleValue, current: { true })
     precondition(stride(from: 0, to: held.count, by: 5).map { held[$0] } == [1280, 1920, 2000, 2080])
+    do {
+      _ = try SpotlightVideo.track(recording, from: 0, to: 4000, reference: 3500,
+          x: 0.5, y: 0.5, current: { true })
+      preconditionFailure("A reference after the last presentation returned a trajectory")
+    } catch SpotlightError.invalid {}
 
     // After leaving the left edge, the original returns on the opposite side. Its first
     // picture (2400 ms) and its confirming picture (2600 ms) have different coordinates.
     // The stationary lookalike, a one-picture impostor and the EOF impostor remain lost.
-    func labelledTrack(_ name: String) throws -> (URL, [[NSNumber]]) {
+    func labelledTrack(_ name: String, labels labelName: String? = nil) throws -> (URL, [[NSNumber]]) {
       let labels = try JSONSerialization.jsonObject(with: Data(contentsOf:
-          fixtures.appendingPathComponent("\(name)-labels.json"))) as! [String: Any]
+          fixtures.appendingPathComponent("\(labelName ?? name)-labels.json"))) as! [String: Any]
       let positions = labels["frames"] as! [[NSNumber]]
       let movie = fixtures.appendingPathComponent("\(name).mp4")
       let result = try SpotlightVideo.track(movie, from: 0, to: labels["durationMs"] as! Double,
@@ -54,8 +59,21 @@ import Foundation
     try checkUnconfirmed(jump, positions, index: 4, end: 1000)
     try checkUnconfirmed(jump, positions, index: 12, end: 2500)
     // Two differently positioned decoder pictures at 1000 ms are only one observation.
-    let (duplicate, distinct) = try labelledTrack("spotlight-duplicate-pts")
-    try checkUnconfirmed(duplicate, distinct, index: 4, end: 1100)
+    for name in ["spotlight-duplicate-pts", "spotlight-duplicate-pts-bframes"] {
+      let (duplicate, distinct) = try labelledTrack(name, labels: "spotlight-duplicate-pts")
+      try checkUnconfirmed(duplicate, distinct, index: 4, end: 1100)
+      let returnFrames = Array(distinct.suffix(2))
+      // The picture at 600 ms is still on screen at 900 ms, even with a decode-time offset.
+      let held = try SpotlightVideo.track(duplicate, from: 900, to: 1400, reference: 1000,
+          x: returnFrames[0][1].doubleValue, y: returnFrames[0][2].doubleValue, current: { true })
+      precondition(stride(from: 0, to: held.count, by: 5).map { held[$0] } == [600, 1000, 1200])
+      for reference in [1000.0, 1100.0] {
+        let path = try SpotlightVideo.track(duplicate, from: reference, to: 1400,
+            reference: reference, x: returnFrames[0][1].doubleValue,
+            y: returnFrames[0][2].doubleValue, current: { true })
+        check(path, returnFrames, width: 240, height: 320)
+      }
+    }
     _ = try labelledTrack("spotlight-zoom")
     _ = try labelledTrack("spotlight-held-zoom")
 

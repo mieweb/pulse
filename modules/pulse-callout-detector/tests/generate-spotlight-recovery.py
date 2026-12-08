@@ -60,6 +60,20 @@ subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(HERE / 'spotlight-jump.
                 r'setts=pts=if(eq(N\,4)\,PTS+DURATION\,PTS):dts=DTS',
                 str(HERE / 'spotlight-duplicate-pts.mp4')], check=True)
 
+# The same two landmarks share a PTS in two B pictures. Decoding either requires
+# neighboring reference pictures, so the all-keyframe fixture alone cannot cover it.
+with tempfile.TemporaryDirectory() as tmp:
+    encoded = str(Path(tmp) / 'inter.mp4')
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray',
+                    '-s', f'{WIDTH}x{HEIGHT}', '-r', '5', '-i', '-', '-c:v', 'libx264',
+                    '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '30', '-bf', '2',
+                    '-x264-params', 'b-adapt=0:scenecut=0', encoded],
+                   input=frames[:7 * WIDTH * HEIGHT], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-copyts', '-display_rotation', '-90',
+                    '-i', encoded, '-c', 'copy', '-bsf:v',
+                    r'setts=pts=if(eq(PTS\,4*DURATION)\,5*DURATION\,PTS):dts=DTS',
+                    str(HERE / 'spotlight-duplicate-pts-bframes.mp4')], check=True)
+
 
 def write_labels(name, rows, duration, width=HEIGHT, height=WIDTH):
     body = ',\n    '.join(json.dumps(row) for row in rows)
