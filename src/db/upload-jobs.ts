@@ -37,15 +37,33 @@ export type UploadPart = {
   /** The TUS upload's URL once created: HEAD it for the offset to resume from. */
   tusUrl: string | null;
   done: boolean;
+  /** Only new Send snapshots can negotiate. Keep the original parts for a renewed target. */
+  publication?: { mode: 'pending' | 'legacy' } | { mode: 'mp4-v1'; file: string; bytes: number };
 };
 
 const ROLES: readonly UploadPart['role'][] = ['captions', 'manifest', 'thumbnail', 'video'];
+
+function validPublication(value: unknown, role: unknown): boolean {
+  if (value === undefined) return true; // Existing jobs have only the original parts.
+  if (role !== 'video' || !value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
+  return (
+    p.mode === 'pending' ||
+    p.mode === 'legacy' ||
+    (p.mode === 'mp4-v1' &&
+      typeof p.file === 'string' &&
+      typeof p.bytes === 'number' &&
+      Number.isSafeInteger(p.bytes) &&
+      p.bytes > 0)
+  );
+}
 
 function isPart(v: unknown): v is UploadPart {
   if (typeof v !== 'object' || v === null) return false;
   const p = v as Record<string, unknown>;
   return (
     ROLES.includes(p.role as UploadPart['role']) &&
+    validPublication(p.publication, p.role) &&
     (p.artifactId === null || typeof p.artifactId === 'string') &&
     typeof p.file === 'string' &&
     typeof p.bytes === 'number' &&

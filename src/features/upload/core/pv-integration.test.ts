@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 // eslint-disable-next-line import/no-restricted-paths
 import { parseUploadDeepLink, type UploadDeepLink } from '@/features/upload/pairing/deep-link';
 
-import { checkCapabilities } from './capabilities';
+import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { setClientIdentity } from './client-identity';
 import { checkToken } from './token-check';
 import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
@@ -180,7 +180,13 @@ describeIf('pulsevault integration (real server, real wire)', () => {
   const upload = (
     link: UploadDeepLink,
     bytes: Buffer,
-    artifact: { artifactId: string; filename: string; kind: ArtifactKind; relatedTo?: string },
+    artifact: {
+      artifactId: string;
+      filename: string;
+      kind: ArtifactKind;
+      relatedTo?: string;
+      pulseFormat?: 'mp4-v1';
+    },
     token: string | null = link.token,
   ) =>
     uploadViaTus({
@@ -206,6 +212,9 @@ describeIf('pulsevault integration (real server, real wire)', () => {
 
     const caps = await checkCapabilities(link.server);
     expect(caps.ok).toBe(true);
+    expect(acceptsSingleFileMp4(caps)).toBe(
+      SERVER_MAJOR > 2 || (SERVER_MAJOR === 2 && SERVER_MINOR >= 8),
+    );
   });
 
   itSince(2, 7)('accepts the signed place token of a native handoff before upload', async () => {
@@ -225,6 +234,25 @@ describeIf('pulsevault integration (real server, real wire)', () => {
     });
     expect(await checkToken({ server, artifactId, token })).toBe('accepted');
   });
+
+  itSince(2, 8)(
+    'delivers a marked, chaptered MP4 with embedded captions and credits as one artifact',
+    async () => {
+      const link = await pair();
+      expect(acceptsSingleFileMp4(await checkCapabilities(link.server))).toBe(true);
+      const bytes = readFileSync(path.join(ROOT, 'pages/examples/pulse-beats/example.mp4'));
+      await upload(link, bytes, {
+        artifactId: link.artifactId,
+        filename: 'published.mp4',
+        kind: 'video',
+        pulseFormat: 'mp4-v1',
+      });
+      const result = await download(link, link.artifactId);
+      expect(result.res.status).toBe(200);
+      expect(result.res.headers.get('content-type')).toBe('video/mp4');
+      expect(result.bytes.equals(bytes)).toBe(true);
+    },
+  );
 
   it('uploads a pulse — the video plus its captions, beat manifest and thumbnail — under one token, byte for byte', async () => {
     const link = await pair();

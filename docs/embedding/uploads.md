@@ -2,10 +2,15 @@
 
 In pulse mode, Export's primary action is Send. The person taps it, Pulse queues the video and
 closes, and your page gets a `completed` result at once. Pulse then asks your page for an upload
-target, sends the video and its captions, beat manifest and thumbnail to your PulseVault server
-over TUS, and waits for your server to say what it did with the video. Uploads go on after Pulse
+target, sends the publication to your PulseVault server over TUS, and waits for your server to say what it did with the video. Uploads go on after Pulse
 closes, while your app is in the background and with the phone locked. A killed app resumes from
 the bytes the server already has.
+
+A PulseVault host that opts in with `singleFileMp4: true` receives one video artifact containing
+the finished media, chapters, public IDs and any published WebVTT captions. A server that omits
+the flag or returns false receives the existing video, beat manifest and available captions and
+thumbnail. The initial host reservation uses the rendered video size. After negotiation, upload
+progress and the TUS length use the actual file size. [Published MP4 format](https://mieweb.github.io/pulse/mp4-format.html)
 
 **Before you start:**
 
@@ -82,7 +87,7 @@ pulse.setHostServices(services);
   server already reserved. Return that upload (with its `state`), not a new one. When the server
   already has the outcome, Pulse skips straight to retiring the draft.
 - `draftKey` stays the same for every Send of one draft; `clientKey` changes when the video or
-  its captions are edited. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
+  its captions, saved description, or beat titles are edited. A project rename keeps the cut key. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
 
 ## Upload types
 

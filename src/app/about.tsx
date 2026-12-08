@@ -72,6 +72,7 @@ const COPY_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
 const COMPATIBILITY_URL = `https://mieweb.github.io/pulse/compatibility.html?app=${encodeURIComponent(
   build.version,
 )}&protocol=${APP_PROTOCOL.min}-${APP_PROTOCOL.max}`;
+const MP4_FORMAT_URL = 'https://mieweb.github.io/pulse/mp4-format.html';
 
 /** A new GitHub issue on the app's repo: Copy details or Share logs gives it the bug report. */
 const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
@@ -318,6 +319,25 @@ export default function AboutScreen() {
             ]}>
             <Icon name="link" size={18} tintColor={theme.accent} scalesWithText />
             <ThemedText themeColor="accent">Compatibility & docs</ThemedText>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              Linking.openURL(MP4_FORMAT_URL).catch(() =>
+                showToast({ kind: 'error', title: 'Couldn’t open the MP4 format guide' }),
+              )
+            }
+            accessibilityRole="link"
+            accessibilityLabel="Shared MP4 format"
+            accessibilityHint="Opens the proposed format for sharing Pulse videos in your browser"
+            style={({ pressed }) => [
+              styles.inlineButton,
+              { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
+              pressed && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <Icon name="link" size={18} tintColor={theme.accent} scalesWithText />
+            <ThemedText themeColor="accent" style={styles.linkLabel}>
+              Shared MP4 format
+            </ThemedText>
           </Pressable>
         </Section>
 
@@ -628,6 +648,7 @@ const styles = StyleSheet.create({
   },
   heroText: { flex: 1, gap: Spacing.half },
   guideLink: { textDecorationLine: 'underline' },
+  linkLabel: { flexShrink: 1 },
   appIcon: {
     width: 64,
     height: 64,

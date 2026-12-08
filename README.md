@@ -20,13 +20,15 @@ _Capture knowledge before it walks out the door — training walkthroughs, proce
 
 Pulse is a React Native (Expo) app for capturing institutional knowledge as short-form video. Everything happens on the device: segmented recording, trimming, merging, and even speech-to-text captioning run locally. When you're ready to publish, Pulse uploads to a [**PulseVault**](#pulsevault--self-hosted-uploads) server _you_ run — your organization keeps the content on its own infrastructure and owns auth, retention, and quota decisions. No central Pulse service exists.
 
+**Published MP4 format.** Pulse can send one downloadable MP4 with named beat chapters, Pulse and beat UUIDs, and selectable WebVTT captions. PulseVault hosts opt in with `singleFileMp4: true`. Existing hosts continue to receive the video and its companion files. The public proposal also describes how replies and borrowed beats can credit their source. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
+
 ## Anatomy of a Pulse
 
 Two words show up throughout Pulse — here's what they mean.
 
 ### What is a Pulse?
 
-A **Pulse** is a single short-form video, assembled on-device from an ordered set of clips. Record a few, import a few, reorder them — on export they merge (losslessly where formats match) into one `.mp4`. Publishing a Pulse sends a small bundle: the merged video, its captions (WebVTT), a **beat manifest**, and a thumbnail. On-device each Pulse is a _draft_ in your library; drafts move between devices as `.pulse` bundles.
+A **Pulse** is a single short-form video, assembled on-device from an ordered set of clips. Record a few, import a few, reorder them — on export they merge (losslessly where formats match) into one `.mp4`. Publishing sends the finished video. A destination that advertises single-file support receives the chapters and timed captions inside that MP4. Other destinations receive the existing **beat manifest**, captions and thumbnail alongside the video when available. On-device each Pulse is a _draft_ in your library; drafts move between devices as `.pulse` bundles.
 
 ```mermaid
 flowchart LR
@@ -35,9 +37,8 @@ flowchart LR
         c0["Clip 0"] --> c1["Clip 1"] --> c2["Clip 2"]
     end
     pulse ==>|"merge on export"| merged["Merged .mp4"]
-    merged --> vtt["Captions · .vtt"]
-    merged --> man["Beat manifest"]
-    merged --> thumb["Thumbnail"]
+    merged -->|singleFileMp4| published["One MP4 with chapters, XMP and optional WebVTT"]
+    merged -->|legacy| files["Video + beat manifest, optional WebVTT and thumbnail"]
 ```
 
 ### What is a Beat?
@@ -109,7 +110,7 @@ flowchart TB
   icons to read its explanation. Tap **×** to close it. Pulse remembers the last view.
   In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
   tiles and the preview at the playhead show the title when present, or the beat number when untitled.
-  The preview follows the playhead as you scrub or play. Beat titles stay out of the exported video.
+  The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
@@ -141,7 +142,7 @@ Select the spotlight above the video track to switch modes, change its timing, o
 - Word-level timestamps reflowed into broadcast-style cues (line-length, duration, and sentence-boundary aware; Chinese, Japanese and Thai keep their per-character timing), never across a cut
 - Captions live in the editor: shown over the preview and on a lane under the clips; tap a word to edit or delete it, split or merge sentences at the playhead, drag the caption to move them all — edits are kept per clip and undoable
 - **Burn captions into video** in Captions or Export includes them permanently in the finished movie. New projects start with this off.
-- Captions upload as WebVTT with word-level cue timestamps (karaoke-ready) and their position, alongside the video
+- Captions upload as WebVTT with word-level cue timestamps and their position, embedded for single-file destinations and as a companion file for legacy destinations
 
 ### Drafts & library
 
@@ -162,7 +163,7 @@ Select the spotlight above the video track to switch modes, change its timing, o
 - A place link can supply an optional URL-encoded `description` for a new project, for example
   `&description=Inspect%20the%20bridge%20deck`. Pulse accepts up to 500 Unicode code points
   of plain text. Reopening a project from a link preserves its existing description.
-- A Pulse uploads as one video, plus its captions (WebVTT), beat manifest and thumbnail — each declaring `relatedTo` the video
+- Pulse rechecks the destination before upload. When a compatible server advertises `singleFileMp4: true`, Pulse sends one `kind=video` artifact marked `pulseFormat=mp4-v1`. A missing or false flag, or an unavailable capability check, uses the legacy video plus related artifacts.
 - A finished upload's Watch and Copy link live in the draft's ⋯ menu on Home. Copy link shares a read-only view link (servers on protocol 2.2+), never the upload token
 - Bearer tokens stored in the secure keychain, never in the database
 

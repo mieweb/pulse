@@ -151,6 +151,7 @@ describe('uploadViaTus', () => {
     expect(headers.Authorization).toBe('Bearer tok');
     expect(headers['Upload-Metadata']).toContain(`artifactId ${btoa(ARTIFACT_ID)}`);
     expect(headers['Upload-Metadata']).toContain(`kind ${btoa('video')}`);
+    expect(headers['Upload-Metadata']).not.toContain('pulseFormat ');
 
     expect(chunkCalls).toHaveLength(1);
     expect(chunkCalls[0].offset).toBe(0);
@@ -686,6 +687,26 @@ describe('uploadViaTus', () => {
     const metadata = (createCall?.init?.headers as Record<string, string>)['Upload-Metadata'];
     expect(metadata).toContain(`relatedTo ${btoa('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')}`);
     expect(metadata).toContain(`checksum ${btoa('sha256:deadbeef')}`);
+  });
+
+  it('marks a packaged video as mp4-v1 on its TUS creation request', async () => {
+    const { fetchImpl, calls } = createFetchStub({
+      POST: [new Response(null, { status: 201, headers: { location: '/pulsevault/upload/abc' } })],
+      HEAD: [new Response(null, { status: 200, headers: { 'upload-offset': '0' } })],
+    });
+    await uploadViaTus({
+      server: SERVER,
+      token: null,
+      artifactId: ARTIFACT_ID,
+      filename: 'published.mp4',
+      kind: 'video',
+      pulseFormat: 'mp4-v1',
+      file: fakeFile(0) as never,
+      fetchImpl,
+      uploadChunk: createChunkStub([]).uploadChunk,
+    });
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers['Upload-Metadata'].split(',')).toContain(`pulseFormat ${btoa('mp4-v1')}`);
   });
 
   it('includes an ASCII name in Upload-Metadata, and omits it when unset', async () => {

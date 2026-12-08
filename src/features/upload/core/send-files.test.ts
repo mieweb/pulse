@@ -1,5 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -39,7 +47,13 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo-secure-store', () => ({}));
 jest.mock('expo-crypto', () => {
   let n = 0;
-  return { randomUUID: () => `rel-${++n}` };
+  const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  return {
+    randomUUID: () => `rel-${++n}`,
+    CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+    digestStringAsync: async (_algorithm: string, data: string) =>
+      createHash('sha256').update(data).digest('hex'),
+  };
 });
 jest.mock('@/utils/video', () => ({
   generateCoverFile: jest.fn(async () => false),
@@ -55,7 +69,7 @@ import { expoDb } from '@/db/client';
 import { setCaptionsOff } from '@/db/captions';
 import { env } from '@/test-support/expo-fs-node';
 import { generateCoverFile } from '@/utils/video';
-import { sendDirRelPath, writeSendFiles } from './send-files';
+import { packSendFile, sendDirRelPath, writeSendFiles } from './send-files';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as {
@@ -146,6 +160,15 @@ describe('writeSendFiles', () => {
       ['video', 'drafts/d1/export.mp4', null],
     ]);
     expect(bytesTotal).toBe(1234);
+    expect(parts.at(-1)?.publication).toEqual({ mode: 'pending' });
+    const snapshot = JSON.parse(readFileSync(docPath('drafts/d1/send/publication.json'), 'utf8'));
+    expect(snapshot.metadata.beats).toHaveLength(3);
+    expect(snapshot.captions.lines.map((line: { text: string }) => line.text)).toEqual([
+      'one',
+      'two',
+      'three',
+    ]);
+    expect(JSON.stringify(snapshot)).not.toMatch(/originalFilename|captionEdit|clipId|segments\//);
     expect(parts.every((p) => p.tusUrl === null && !p.done)).toBe(true);
     for (const p of parts) {
       expect(existsSync(docPath(p.file))).toBe(true);
@@ -163,6 +186,75 @@ describe('writeSendFiles', () => {
       ['00:00:05.000', 'two'],
       ['00:00:09.000', 'three'],
     ]);
+  });
+
+  it('packages the frozen Send and reuses a completed publication after restart', async () => {
+    addDraft();
+    conn.runSync("UPDATE drafts SET name='Approved title' WHERE id='d1'");
+    const render = readFileSync(
+      join(__dirname, '../../../../pages/examples/pulse-beats/example.mp4'),
+    );
+    writeFileSync(docPath('drafts/d1/export.mp4'), render);
+    const { parts } = await writeSendFiles('d1', 36_000);
+    const video = parts.at(-1)!;
+    conn.runSync("UPDATE drafts SET name='Later rename' WHERE id='d1'");
+    const send = sendDirRelPath('d1');
+    const orphan = `${send}/packing-interrupted.tmp`;
+    writeDoc(orphan, 'incomplete');
+    writeDoc(`${send}/published-previous.mp4`, 'previous publication');
+    writeDoc(`${send}/another.tmp`, 'unrelated');
+    const packed = await packSendFile('d1', video.file, new AbortController().signal);
+    expect(existsSync(docPath(orphan))).toBe(false);
+    expect(readFileSync(docPath(`${send}/published-previous.mp4`), 'utf8')).toBe(
+      'previous publication',
+    );
+    expect(readFileSync(docPath(`${send}/another.tmp`), 'utf8')).toBe('unrelated');
+    const bytes = readFileSync(docPath(packed.file));
+    expect(packed.bytes).toBe(bytes.length);
+    expect(bytes.includes(Buffer.from('Approved title'))).toBe(true);
+    expect(bytes.includes(Buffer.from('Later rename'))).toBe(false);
+    expect(bytes.includes(Buffer.from('Pulse Demo Studio'))).toBe(false);
+    expect(readFileSync(docPath(video.file)).equals(render)).toBe(true);
+    writeDoc(orphan, 'left by a second interrupted attempt');
+    expect(await packSendFile('d1', video.file, new AbortController().signal)).toEqual(packed);
+    expect(existsSync(docPath(orphan))).toBe(false);
+    expect(readFileSync(docPath(packed.file)).equals(bytes)).toBe(true);
+  });
+
+  it('protects an active writer when another pack starts for the same frozen Send', async () => {
+    addDraft();
+    writeFileSync(
+      docPath('drafts/d1/export.mp4'),
+      readFileSync(join(__dirname, '../../../../pages/examples/pulse-beats/example.mp4')),
+    );
+    const { parts } = await writeSendFiles('d1', 36_000);
+    const video = parts.at(-1)!;
+    const dir = docPath(sendDirRelPath('d1'));
+    const packingFiles = () => readdirSync(dir).filter((name) => name.startsWith('packing-'));
+    const signal = new AbortController().signal;
+    const first = packSendFile('d1', video.file, signal);
+    const live = packingFiles();
+    expect(live).toHaveLength(1);
+    const second = packSendFile('d1', video.file, signal);
+    expect(packingFiles()).toEqual(expect.arrayContaining(live));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual(b);
+    expect(packingFiles()).toEqual([]);
+    expect(readFileSync(docPath(a.file))).toHaveLength(a.bytes);
+  });
+
+  it('reclaims every orphan before a failed retry creates another publication', async () => {
+    addDraft(); // Its placeholder video cannot be packed.
+    const { parts } = await writeSendFiles('d1', 12_000);
+    const send = sendDirRelPath('d1');
+    for (const attempt of ['a', 'b']) writeDoc(`${send}/packing-${attempt}.tmp`, 'partial');
+    await expect(
+      packSendFile('d1', parts.at(-1)!.file, new AbortController().signal),
+    ).rejects.toThrow();
+    expect(
+      readdirSync(docPath(send)).filter((name) => /^(packing-|published-)/.test(name)),
+    ).toEqual([]);
+    expect(existsSync(docPath(`${send}/publication.json`))).toBe(true);
   });
 
   it('sends fitted narration at the same times as the caption preview, respects both mutes, and retains words in gaps', async () => {

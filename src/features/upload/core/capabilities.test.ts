@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
-import { checkCapabilities } from './capabilities';
+import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { APP_PROTOCOL } from './client-identity';
 
 const respond = (body: unknown) =>
@@ -45,6 +45,31 @@ describe('checkCapabilities', () => {
       },
       protocol: 2,
     });
+  });
+
+  it.each([
+    [2, true, true],
+    [2, false, false],
+    [2, 'true', false],
+    [2, undefined, false],
+    [1, true, false],
+  ])(
+    'selects single-file uploads for major %s, capability %s: %s',
+    async (major, value, expected) => {
+      respond(
+        range(Number(major), Number(major), { protocolRevision: '2.8', singleFileMp4: value }),
+      );
+      expect(acceptsSingleFileMp4(await checkCapabilities('https://vault.example.org'))).toBe(
+        expected,
+      );
+    },
+  );
+
+  it('never opts in from an invalid version range or an unavailable capabilities endpoint', async () => {
+    respond(range(2, 1, { singleFileMp4: true }));
+    expect(acceptsSingleFileMp4(await checkCapabilities('https://vault.example.org'))).toBe(false);
+    jest.mocked(globalThis.fetch).mockResolvedValue(new Response(null, { status: 404 }));
+    expect(acceptsSingleFileMp4(await checkCapabilities('https://vault.example.org'))).toBe(false);
   });
 
   it('speaks the highest protocol both sides support', async () => {

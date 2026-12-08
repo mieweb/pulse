@@ -5,10 +5,9 @@ import { installationId } from '@/db/local-settings';
 // The two keys an embedded upload is known by (AD32, pulse-schema.md §3.1):
 //   draftKey  = `${installationId}:${draftId}`          one video, the same across edits and Moves
 //   clientKey = `${installationId}:${draftId}:${sig16}` one attempt at sending exactly this cut
-// sig16 is the first 16 hex digits of SHA-256 over the Send's identity (`sendIdentity`): the
-// draft's merged signature and its captions. Any edit to the video or its captions changes it, so
-// it changes the clientKey; sending again with no edit gives the same one, and the server answers
-// with the same upload. A rename or a move keeps it.
+// sig16 is the first 16 hex digits of SHA-256 over the Send's merged signature, captions, and
+// authored description and beat titles. Sending again without editing gives the same key, so the host can
+// return the existing upload. A rename or move keeps its cut identity.
 
 /** The captions a Send carries: each clip's caption edit in clip order, their place and switch. */
 export type SendCaptions = { edits: readonly (string | null)[]; y: number | null; off: boolean };

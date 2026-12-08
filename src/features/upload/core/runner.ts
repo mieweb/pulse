@@ -18,6 +18,14 @@ import {
   type UploadPart,
 } from '@/db/upload-jobs';
 import { absolutize } from '@/utils/file-store';
+import { uploadRulesOf } from '@/features/export/send-checks';
+
+import {
+  acceptsSingleFileMp4,
+  CAPABILITIES_REJECTION_MESSAGE,
+  checkCapabilities,
+} from './capabilities';
+import { packSendFile } from './send-files';
 
 import { clientHeaders } from './client-identity';
 import {
@@ -105,6 +113,8 @@ export type RunnerHost = {
 
 export type RunnerDeps = {
   host: RunnerHost;
+  checkCapabilities: typeof checkCapabilities;
+  packSendFile: typeof packSendFile;
   /** Headers-only requests: TUS create and HEAD, and the status route. */
   fetchImpl: typeof fetch;
   /** The byte-carrying PATCH. */
@@ -166,6 +176,8 @@ async function md5Of(file: File): Promise<string | undefined> {
 
 const DEFAULT_DEPS: RunnerDeps = {
   host: { getUploadTarget, refreshUploadToken, token: uploadToken },
+  checkCapabilities,
+  packSendFile,
   fetchImpl: (...args) => fetch(...args),
   uploadChunk: uploadChunkNative,
   cancelOrphans: (live) => cancelOrphanedUploadTasks(live),
@@ -458,6 +470,63 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
     return { kind: 'event', event: { type: 'retryableError', code: 'upload.failed', message } };
   }
 
+  /** Persist the wire format before the first POST, including a legacy decision on discovery
+   * failure. A relaunch or lost 201 must continue with exactly the same files and sizes. */
+  async function selectParts(job: UploadJob, signal: AbortSignal): Promise<UploadJob | null> {
+    const parts = parseParts(job.partsJson);
+    const video = parts.find((p) => p.role === 'video');
+    if (!video || !job.endpoint) {
+      apply(job, {
+        type: 'permanentError',
+        code: 'upload.refused',
+        message: 'The saved upload is missing its video or destination.',
+      });
+      return null;
+    }
+    if (video.publication?.mode !== 'pending') return job;
+    const capabilities = await deps.checkCapabilities(job.endpoint, signal);
+    if (signal.aborted) return null;
+    if (!capabilities.ok && capabilities.reason !== 'unreachable') {
+      apply(job, {
+        type: 'permanentError',
+        code: 'upload.refused',
+        message: CAPABILITIES_REJECTION_MESSAGE[capabilities.reason],
+      });
+      return null;
+    }
+    let publication: NonNullable<UploadPart['publication']> = { mode: 'legacy' };
+    if (acceptsSingleFileMp4(capabilities)) {
+      try {
+        publication = await deps.packSendFile(job.draftId, video.file, signal);
+      } catch (e) {
+        if (!signal.aborted)
+          apply(job, {
+            type: 'permanentError',
+            code: 'upload.refused',
+            message: `Could not prepare the published MP4: ${describeError(e)}`,
+          });
+        return null;
+      }
+      if (signal.aborted) return null;
+      const draft = draftFor(job.draftId);
+      const maxBytes = draft && uploadRulesOf(hostContextOf(draft)?.uploadType)?.maxBytes;
+      if (maxBytes && publication.bytes > maxBytes) {
+        apply(job, {
+          type: 'permanentError',
+          code: 'upload.too_large',
+          message: 'The published MP4 exceeds the upload size limit.',
+        });
+        return null;
+      }
+    }
+    video.publication = publication;
+    return apply(job, {
+      type: 'partsProgress',
+      parts,
+      bytesTotal: publication.mode === 'mp4-v1' ? publication.bytes : video.bytes,
+    });
+  }
+
   /**
    * Upload the job's parts that aren't done, in order. The pass ends when the video is done
    * (`delivering`), on a failure (written), or when the job changes under it.
@@ -487,18 +556,23 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
 
     let refreshed = false;
     let renewed = false;
+    const selected = await selectParts(job, signal);
+    if (!selected || selected.state !== 'uploading' || signal.aborted) return;
+    job = selected;
     let parts = sortedParts(job);
     let i = 0;
     let lastPersist = deps.now();
     while (i < parts.length) {
       if (signal.aborted) return;
       const part = parts[i];
-      if (part.done) {
+      const video = parts.find((p) => p.role === 'video');
+      const published = video?.publication?.mode === 'mp4-v1' ? video.publication : null;
+      if (part.done || (published && part.role !== 'video')) {
         i++;
         continue;
       }
-      const video = parts.find((p) => p.role === 'video');
-      const file = deps.openFile(part.file);
+      const outgoing = published ?? part;
+      const file = deps.openFile(outgoing.file);
       if (!part.artifactId || !video?.artifactId || !job.endpoint) {
         apply(job, {
           type: 'retryableError',
@@ -518,7 +592,7 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
       const isVideo = part.role === 'video';
       const name = isVideo ? (draftFor(job.draftId)?.name ?? undefined) : undefined;
       try {
-        if (part.tusUrl) await attachRunning(job, part, file, signal);
+        if (part.tusUrl) await attachRunning(job, { ...part, bytes: outgoing.bytes }, file, signal);
         if (signal.aborted) return;
         const result = await uploadViaTus({
           server: job.endpoint,
@@ -526,6 +600,7 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
           artifactId: part.artifactId,
           filename: FILENAME[part.role](job.draftId),
           kind: KIND[part.role],
+          pulseFormat: published ? 'mp4-v1' : undefined,
           relatedTo: isVideo ? undefined : video.artifactId,
           checksum: isVideo && !part.tusUrl ? await deps.checksum(file) : undefined,
           name,
@@ -553,7 +628,7 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
           j === i ? { ...p, tusUrl: result.resourceUrl, done: true } : p,
         );
         if (isVideo) {
-          emitProgress(job.draftId, part.bytes, part.bytes, true);
+          emitProgress(job.draftId, outgoing.bytes, outgoing.bytes, true);
           log.info(`job ${shortId(job.draftId)}: video done; waiting for the host's outcome`);
           apply(job, { type: 'videoDone', parts });
           return;
@@ -593,7 +668,9 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
           log.warn(`job ${shortId(job.draftId)}: the server lost the ${part.role}; renewing`);
           const next = await askTarget(job, true);
           if (!next || next.state !== 'uploading' || signal.aborted) return;
-          job = next;
+          const selection = await selectParts(next, signal);
+          if (!selection || selection.state !== 'uploading' || signal.aborted) return;
+          job = selection;
           token = host.token(job.uploadId ?? '')?.token ?? token;
           parts = sortedParts(job);
           i = 0;

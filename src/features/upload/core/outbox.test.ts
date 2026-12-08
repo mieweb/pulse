@@ -373,6 +373,37 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
     expect(samePlace.set.partsJson).toBeUndefined();
   });
 
+  it('renegotiates a new endpoint or artifact and keeps the original video available for legacy servers', () => {
+    const video = {
+      role: 'video',
+      artifactId: 'v-1',
+      file: 'render.mp4',
+      bytes: 100,
+      tusUrl: 'https://pv/upload/1',
+      done: false,
+      publication: { mode: 'mp4-v1', file: 'send/published.mp4', bytes: 150 },
+    };
+    const current = job('queued', {
+      endpoint: TARGET.endpoint,
+      artifactId: 'v-1',
+      bytesTotal: 150,
+      partsJson: JSON.stringify([video]),
+    });
+    for (const change of [{ endpoint: 'https://pv/other' }, { artifactId: 'v-2' }]) {
+      const answer = nextJobState(current, { ...TARGET, ...change }, ctx());
+      if (answer.kind !== 'update') throw new Error('expected an update');
+      expect(JSON.parse(answer.set.partsJson!)).toEqual([
+        {
+          ...video,
+          artifactId: 'artifactId' in change ? change.artifactId : 'v-1',
+          publication: { mode: 'pending' },
+          tusUrl: null,
+        },
+      ]);
+      expect(answer.set.bytesTotal).toBe(100);
+    }
+  });
+
   it('backs off 5 s · 2^n, capped at 15 min', () => {
     expect([0, 1, 2, 3, 7, 8, 50].map(backoffMs)).toEqual([
       5_000, 10_000, 20_000, 40_000, 640_000, 900_000, 900_000,
@@ -670,7 +701,7 @@ describe('sendDraft and cancelJob', () => {
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: second.clientKey });
   });
 
-  it('keeps a queued Send for local details and releases it when the project title changes', async () => {
+  it('keeps a queued Send without a publication snapshot for local details and releases it on rename', async () => {
     const sent = await queuedWithTarget('d1');
     answer = () => ({ result: null });
     asked.length = 0;
@@ -704,6 +735,46 @@ describe('sendDraft and cancelJob', () => {
       title: 'First beat',
     });
   });
+
+  it.each([
+    { mode: 'pending', field: 'description' },
+    { mode: 'legacy', field: 'description' },
+    { mode: 'legacy', field: 'beat title' },
+  ] as const)(
+    'withdraws a queued $mode publication when its $field is removed',
+    async ({ mode, field }) => {
+      addDraft('d1');
+      await saveProjectDetails('d1', {
+        description: 'Original description',
+        beatTitles: [{ segmentId: 'd1-s1', title: 'Original beat title' }],
+      });
+      const sent = await sendDraft('d1', merge);
+      applyTransition('d1', TARGET);
+      applyTransition('d1', {
+        type: 'partsProgress',
+        parts: [PARTS[0], { ...PARTS[1], artifactId: 'v-1', publication: { mode } }],
+      });
+      applyTransition('d1', { type: 'retryableError', code: 'upload.failed', message: 'reset' });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+
+      await saveProjectDetails(
+        'd1',
+        field === 'description'
+          ? { description: '' }
+          : { beatTitles: [{ segmentId: 'd1-s1', title: '' }] },
+      );
+      expect(getUploadJob('d1')).toBeNull();
+      await settle();
+      expect(releases()).toContainEqual({
+        uploadId: 'u1',
+        clientKey: sent.clientKey,
+        reason: 'edited',
+      });
+      const replacement = await sendDraft('d1', merge);
+      expect(replacement.clientKey).not.toBe(sent.clientKey);
+      expect(replacement.draftKey).toBe(sent.draftKey);
+    },
+  );
 
   it.each(['deleted-beat', 'other-s1'])(
     'keeps all details and the queued Send when beat %s is unavailable',

@@ -90,6 +90,8 @@ import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
   cancelJobForChangeInTransaction,
+  parseParts,
+  readJob,
   isLockedJobState,
   LOCKED_JOB_STATES,
   type JobChangeReason,
@@ -252,7 +254,7 @@ export type ProjectDetailsChanges = {
   beatTitles?: readonly { segmentId: string; title: string }[];
 };
 
-/** Save only authored fields in one commit. A change to the uploaded title also withdraws a waiting Send. */
+/** Save only authored fields in one commit. Withdraw a waiting Send when its published fields change. */
 export async function saveProjectDetails(
   draftId: string,
   changes: ProjectDetailsChanges,
@@ -299,7 +301,13 @@ export async function saveProjectDetails(
       })
       .where(eq(drafts.id, draftId))
       .run();
-    if (rename && job) return cancelJobForChangeInTransaction(tx, draftId, 'edited');
+    if (job) {
+      const parts = parseParts(readJob(tx, draftId)?.partsJson);
+      // A new target can negotiate the frozen publication even after an earlier target chose legacy.
+      if (rename || parts.some((p) => p.publication !== undefined)) {
+        return cancelJobForChangeInTransaction(tx, draftId, 'edited');
+      }
+    }
   });
   afterCommit?.();
 }
@@ -1172,7 +1180,7 @@ export async function getDraftUploadStatus(draftId: string): Promise<Draft['uplo
  * Two upload states, one per shell, read in one query (AD33): the Pulse app's `upload_status`
  * ('uploading' locks), and an embedded draft's outbox job, which locks while it prepares, uploads
  * or delivers and refuses with `draft.locked`. Changes to what is sent take a waiting job out
- * through `takeOutForChange`. Edits to a local project description keep that job.
+ * through `takeOutForChange` or the project details transaction.
  */
 export async function assertNotUploading(draftId: string): Promise<void> {
   readUploadLock(draftId);

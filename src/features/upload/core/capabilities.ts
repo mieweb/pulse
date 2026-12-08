@@ -12,7 +12,7 @@ export type Capabilities = Pick<
   CapabilitiesResponse,
   'protocolVersion' | 'minSupportedVersion' | 'maxSupportedVersion'
 > &
-  Partial<Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks'>>;
+  Partial<Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks' | 'singleFileMp4'>>;
 
 type CapabilitiesRejectionReason = 'unreachable' | 'version-too-old' | 'version-too-new';
 
@@ -25,6 +25,11 @@ export type CapabilitiesResult =
     }
   | { ok: false; reason: CapabilitiesRejectionReason };
 
+/** Older servers and failed capability lookups use the original related-artifact upload. */
+export function acceptsSingleFileMp4(result: CapabilitiesResult): boolean {
+  return result.ok && result.protocol >= 2 && result.capabilities.singleFileMp4 === true;
+}
+
 async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<Capabilities> {
   const timeout = AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS);
   const res = await fetch(`${server}/capabilities`, {
@@ -35,7 +40,10 @@ async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<
   const body = (await res.json()) as Partial<CapabilitiesResponse>;
   if (
     typeof body.minSupportedVersion !== 'number' ||
-    typeof body.maxSupportedVersion !== 'number'
+    typeof body.maxSupportedVersion !== 'number' ||
+    !Number.isSafeInteger(body.minSupportedVersion) ||
+    !Number.isSafeInteger(body.maxSupportedVersion) ||
+    body.minSupportedVersion > body.maxSupportedVersion
   ) {
     throw new Error('Server returned an unexpected /capabilities response');
   }
@@ -48,6 +56,7 @@ async function fetchCapabilities(server: string, signal?: AbortSignal): Promise<
       : {}),
     // Protocol 2.2: whether the server mints read-only view links (PROTOCOL.md §6.4).
     ...(body.viewLinks === true ? { viewLinks: true } : {}),
+    ...(body.singleFileMp4 === true ? { singleFileMp4: true } : {}),
   };
 }
 
