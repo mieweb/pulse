@@ -104,16 +104,16 @@ or its first surviving piece has since been deleted.
 ## Editor operations and Undo
 
 Choosing a media action in the editor’s **+** menu captures the insertion target for the current
-view. Opening the picker directly from the Timeline’s video track captures the same target.
+view. Opening the picker directly from the video track in **Tracks** captures the same target.
 
-- **Clips (beat list):** use the nearest clip boundary without splitting. A playhead in the first
+- **Cards** uses the nearest clip boundary without splitting. A playhead in the first
   half of a clip inserts before it; the second half inserts after it. An exact midpoint inserts
   after the clip.
-- **Timeline:** use the exact playhead position. Inside clip A, a successful addition of X commits
+- **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
 
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
-existing Pulse. In Timeline, A stays unsplit until the first new clip commits, so canceling or
+existing Pulse. In Tracks, A stays unsplit until the first new clip commits, so canceling or
 rejecting media before that leaves it unchanged. If A's source or edits change before that commit,
 the insertion is rejected instead of moving to another position. A canceled batch keeps clips
 already committed. The recorder retains its explicit insert cursor; opening it from the editor
@@ -188,7 +188,7 @@ report a recovery error and keep their history/media rather than guessing which 
 Narration follows the surviving beat ranges as above. Quiet-audio detection is not a semantic speech
 classifier; review very quiet speech and music-backed recordings before applying its proposals.
 
-One Undo step owns a Timeline split and insertion together. Undo takes the inserted clips and
+One Undo step owns a split in Tracks and insertion together. Undo takes the inserted clips and
 halves out and restores the unsplit original in one transaction; Redo restores the applied rows,
 including their edits, captions and transcripts. Media needed by either form stays held while a
 live clip or retained Undo/Redo step references it. A batch uses one split and keeps its additions

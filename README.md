@@ -95,7 +95,7 @@ flowchart TB
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
 - Tap the project title or its pencil above the preview to open **Project details**. The lower
   toolbar’s **Description** button opens the same sheet with the description ready to edit.
-  Scroll through the beats in project order to edit their titles alongside the project title and description.
+  Each beat title field is labeled with its number, such as **Beat 2**. The fields appear in project order.
   Tap **Save** to apply the edits together, or **Cancel** to discard them.
   With a speech model selected in **Captions**, Pulse can fill an empty description from a
   short passage of narration, falling back to speech in the video clips. The generated wording
@@ -104,8 +104,10 @@ flowchart TB
 - To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
   enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
   and title stay with the beat when you move it. Clear the field and save to use just the number.
-  Clips and the Timeline preview show a named beat’s title. An untitled beat shows its number.
-  Each tile in the Timeline video track keeps the number at the top with any title underneath.
+- Use **Cards** and **Tracks** at the bottom of the picture to switch views. When space is tight or
+  you’re editing the picture, the controls move to the row with **Play**. Pulse remembers the last view.
+  In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
+  tiles and the preview at the playhead show the title when present, or the beat number when untitled.
   The preview follows the playhead as you scrub or play. Beat titles stay out of the exported video.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
@@ -113,11 +115,11 @@ flowchart TB
   work and validation requirements.
 - Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
-- In **Timeline**, tap the arrow button to place a callout, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
-- The **+** at the right edge opens the full Add menu in both views. **Add Callout** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Clips (beat list)** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Timeline** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
-- In Timeline, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
+- In **Tracks**, tap the arrow button to place a callout, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
+- The **+** at the right edge opens the full Add menu in both views. **Add Callout** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
+- In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
-- To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Clips and Timeline views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
+- To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Cards and Tracks views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
 - One Undo removes the clips from one picker selection. The first clip starts the history step and later clips join it in selection order. Edits remain available; Undo/Redo waits until the batch finishes or is canceled. A canceled partial batch keeps its committed clips in that step.
 - Undoing an addition can remove the last remaining clips. The editor stays open for Redo, which restores those clips with their edits; export stays disabled while the draft is empty.
 - Undo/Redo survives reopening and app restarts, and travels with its retained media in `.pulse` files, including an empty draft with clips available for Redo. History has bounded step, media and JSON retention; see [persistence](docs/persistence.md#editor-operations-and-undo) for limits and interruption recovery.

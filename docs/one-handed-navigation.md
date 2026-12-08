@@ -115,12 +115,37 @@ The tester confirmed that the upper-left Action button and the lower-right Camer
 supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
 needs a physical slide-and-record check, including thumb reach with each hand.
 
+## Switching between Cards and Tracks
+
+The two buttons at the bottom center of the video picture switch the edit view. **Cards** shows
+each beat’s number above its title. **Tracks** shows the title on the video track and over the
+preview as the playhead moves. An untitled beat uses its number in both views. With limited
+preview space, the buttons move below the picture beside the playback controls.
+
+On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4314 exposed “Cards view”
+and “Tracks view” in the native accessibility tree with the active selection. Tapping either button selected
+the view and left playback paused. Switching views with “Butterfly alights” selected kept its
+editing tools open. Reopening the project restored Tracks. During playback the preview changed
+from “Butterfly alights” to “Beat 3” at the cut. At default text size the floating buttons
+measured 47 × 45 pt with their centers 335.5 pt down the 667 pt screen. Selecting a beat
+docked the controls below the picture with their centers 367 pt down. At maximum Dynamic Type,
+the two controls stayed centered in the playback row, with centers 384.5 pt down. Both labels
+fit under their icons, and the tabs stayed clear of Play and Snap. The narrow preview truncated
+the beat title at this size. The preview’s accessibility value contained its full title.
+Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
+
+[Before, build 4313](images/beat-titles/labels-clips.png) ·
+[Cards](images/editor-views/cards.png) · [Selected card](images/editor-views/cards-docked.png) ·
+[Tracks](images/editor-views/tracks.png) · [Maximum text size](images/editor-views/maximum-text.png)
+
 ## Naming a beat
 
-Tap a beat in **Clips** or **Timeline**, or move the playhead to the beat and tap **Edit**.
+Tap a beat in **Cards** or **Tracks**, or move the playhead to the beat and tap **Edit**.
 Choose **Beat title** in the lower toolbar. The sheet identifies a named beat by its title and
 keeps **Cancel** and **Save** above the keyboard. Clearing the field and saving returns the
 beat to its number. To see the whole title on a narrow screen, open **Beat title** again.
+
+### Build 4313 beat-title checks
 
 On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4313 showed
 “Butterfly alights” on the Clips tile, above the selected beat’s tools, in **Beat title** and
@@ -156,9 +181,15 @@ thumb reach with either hand, spoken VoiceOver, RTL and Android interaction rema
 Tap the title or pencil above the preview to edit the project title. Tap **Description** in the
 lower main toolbar to start in the description field. If clip tools are open, tap **Done** to
 return to the main toolbar. **More** reveals offscreen tools. Both entries open **Project details**,
-where each beat has its own title field in project order. The previous and next field buttons step
-through the form above the keyboard. **Save** applies the edits together and **Cancel** discards them.
+where a numbered label such as **Beat 2** stays above each beat title field. The previous
+and next field buttons step through the form above the keyboard. **Save** applies the edits together and **Cancel** discards them.
 To edit only one beat, tap its thumbnail and choose **Beat title**.
+
+In build 4314 on the iPhone SE simulator, both the project title and **Description** opened
+the same numbered beat fields. “Beat 2” remained above the field while typing and after clearing
+its title. At maximum text size the field buttons reached the empty **Beat 3** field, with
+**Save** and **Cancel** visible below it.
+[Numbered fields](images/editor-views/beat-fields.png) · [Maximum text size](images/editor-views/beat-fields-maximum.png)
 
 In build 4312 on the iPhone SE (3rd generation) simulator running iOS 26.0, typing immediately after opening
 the sheet changed the project title from the pencil and the description from the lower toolbar.
@@ -335,9 +366,9 @@ For narration, a simulated storage failure kept the original words and the confi
 open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
 [Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
 
-## Timeline track buttons
+## Track buttons
 
-In **Timeline**, tap the arrow and plus to start placing a callout at the playhead. Tap the
+In **Tracks**, tap the arrow and plus to start placing a callout at the playhead. Tap the
 picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
 videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
 recording. In either view, the **+** menu at the other end of the video track follows the tracks
