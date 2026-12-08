@@ -22,7 +22,7 @@ export const REDACTED = '[redacted]';
  * word boundary to the end of a long token (base64url, joined UUIDs), which made one large logged
  * string take seconds.
  */
-const SECRET_KEY = String.raw`[A-Za-z0-9_.-]{0,40}?(?:token|secret|password|passwd|api[_-]?key|cookie|signature|authorization|credential)`;
+const SECRET_KEY = String.raw`[A-Za-z0-9_.-]{0,40}?(?:token|secret|password|passwd|api[_-]?key|cookie|signature|authorization|credential|pairingCode)`;
 
 /** `"uploadToken": "…"` and `'token': '…'`: a quoted key, then a quoted value. */
 const JSON_FIELD = new RegExp(

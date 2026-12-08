@@ -19,6 +19,26 @@ From Export, the full-width **Publish** button opens a bottom sheet. The sheet n
 
 Physical thumb reach with either hand and spoken VoiceOver and TalkBack navigation remain unverified. No production quota was consumed.
 
+## Reusable Vault pairings
+
+Open the Vault’s connection link, confirm its address with **Connect Vault**, then choose it
+in **Export → Publish**. The picker shows the expiry and offers **Disconnect this Vault**.
+When a pairing expires with the picker open, its selected row shows a reconnect message and
+Publish becomes disabled. Pulse also removes the grant when the Vault reports revocation.
+
+On an iPhone 16e simulator (iOS 26.0, 390 × 844 pt), two separate drafts were published to
+the same server-side account across app restarts. At default text size, the full-width
+Connect and Cancel controls started at y=690 and 750. At maximum accessibility text size,
+the picker’s Disconnect, Next destination, Publish and Cancel controls started at y=515,
+579, 682 and 746. A 35-second pairing expired with the sheet open. The checks used native
+accessibility identifiers and button labels. Physical thumb reach with either hand, spoken
+VoiceOver, RTL and native Android layout remain unverified.
+
+[Picker before pairing](../screenshots/validation/vault-pairing/before-picker.jpg) ·
+[Connection confirmation](../screenshots/validation/vault-pairing/enrollment.jpg) ·
+[Paired destination](../screenshots/validation/vault-pairing/paired-picker.jpg) ·
+[Expired pairing at maximum text size](../screenshots/validation/vault-pairing/expired-large.jpg)
+
 ## Shared MP4 format guide
 
 In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.

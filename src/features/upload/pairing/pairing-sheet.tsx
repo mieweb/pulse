@@ -55,7 +55,15 @@ export function pairingSheetOptions(nativeReturn: boolean) {
 export function PairingSheet() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { request: current, connect, pairPasted, cancel, closed } = usePairingSheet();
+  const {
+    request: current,
+    connect,
+    pairPasted,
+    enroll,
+    enrolling,
+    cancel,
+    closed,
+  } = usePairingSheet();
 
   // Decided when the sheet opens, as its route options are (`tallSheetOptions`).
   const [scrolls] = useState(() => !tallSheetFits());
@@ -70,8 +78,7 @@ export function PairingSheet() {
   const reopens =
     Platform.OS === 'android' &&
     !openedFullHeight &&
-    current?.kind === 'confirm' &&
-    !!current.nativeReturnUrl;
+    (current?.kind === 'enroll' || (current?.kind === 'confirm' && !!current.nativeReturnUrl));
   // Once it starts closing to reopen, it stays closing, whatever arrives next: the reopened sheet
   // shows the provider's newest request.
   const [leaving, setLeaving] = useState(false);
@@ -135,11 +142,18 @@ export function PairingSheet() {
   if (!request) return null;
   const isPaste = request.kind === 'paste';
   const nativeReturn = request.kind === 'confirm' ? request.nativeReturnUrl : null;
-  const fullHeight = scrolls || !!nativeReturn;
+  const isEnrollment = request.kind === 'enroll';
+  const fullHeight = scrolls || !!nativeReturn || isEnrollment;
 
   // Leading-aligned like the app's other sheets; the buttons stay centered.
   const title = (
-    <ThemedText type="title2">{isPaste ? 'Finish pairing' : 'Connect to this server?'}</ThemedText>
+    <ThemedText type="title2">
+      {isPaste
+        ? 'Finish pairing'
+        : isEnrollment
+          ? 'Save this Vault for publishing?'
+          : 'Connect to this server?'}
+    </ThemedText>
   );
 
   return (
@@ -162,7 +176,7 @@ export function PairingSheet() {
         style={[
           styles.container,
           { paddingTop: 0 },
-          nativeReturn
+          nativeReturn || isEnrollment
             ? { paddingBottom: Spacing.four }
             : { paddingBottom: insets.bottom + Spacing.four },
         ]}>
@@ -178,16 +192,18 @@ export function PairingSheet() {
           {/* The whole host, never shortened: its end is exactly what a look-alike changes
             ("pulsevault.os.mieweb.org.evil-site.example"), so it wraps instead. */}
           <ThemedText type="headline" style={styles.serverHost}>
-            {request.kind === 'confirm'
-              ? nativeReturn
-                ? request.link.server
-                : request.host
-              : 'The link you copied'}
+            {request.kind === 'enroll'
+              ? request.link.server
+              : request.kind === 'confirm'
+                ? nativeReturn
+                  ? request.link.server
+                  : request.host
+                : 'The link you copied'}
           </ThemedText>
         </View>
 
         {/* A host with non-ASCII letters, or their punycode ("xn--"), can pass for another name. */}
-        {request.kind === 'confirm' &&
+        {request.kind !== 'paste' &&
           (hasNonAsciiHost(request.host) || /(^|\.)xn--/i.test(request.host)) && (
             <ThemedText type="footnote" themeColor="warning">
               This address contains unusual characters. It may imitate another server’s name.
@@ -208,7 +224,9 @@ export function PairingSheet() {
         <ThemedText type="body" themeColor="textSecondary">
           {isPaste
             ? 'Paste the link you copied before installing to connect.'
-            : 'Your videos will upload here. Only connect if you recognize it.'}
+            : isEnrollment
+              ? 'Connect to choose this Vault for future Pulses until its permission expires. You choose when to publish each video.'
+              : 'Your videos will upload here. Only connect if you recognize it.'}
         </ThemedText>
 
         {nativeReturn && (
@@ -221,7 +239,7 @@ export function PairingSheet() {
           </View>
         )}
 
-        {!isPaste && !nativeReturn && (
+        {request.kind === 'confirm' && !nativeReturn && (
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: dontAsk }}
@@ -251,26 +269,26 @@ export function PairingSheet() {
               style={styles.button}
               onPress={(data) => {
                 if (leaving) return;
-                answered.current = true;
-                pairPasted(data.type === 'text' ? data.text : '');
+                if (pairPasted(request, data.type === 'text' ? data.text : ''))
+                  answered.current = true;
               }}
             />
             <Pressable
               accessibilityRole="button"
               hitSlop={Spacing.two}
-              onPress={answer(cancel)}
+              onPress={answer(() => cancel(request))}
               style={styles.cancel}>
               <ThemedText type="body" themeColor="textSecondary">
                 Cancel
               </ThemedText>
             </Pressable>
           </View>
-        ) : nativeReturn ? null : (
+        ) : nativeReturn || isEnrollment ? null : (
           // The app's paired actions: side by side in one row, the choice on the right, stacked
           // when a label wouldn't fit. (Paste keeps Apple's own button, whose size and shape iOS
           // fixes.)
           <ButtonPair
-            secondary={{ variant: 'card', label: 'Cancel', onPress: answer(cancel) }}
+            secondary={{ variant: 'card', label: 'Cancel', onPress: answer(() => cancel(request)) }}
             primary={{ label: 'Connect', onPress: answer(() => connect(request, dontAsk)) }}
           />
         )}
@@ -282,6 +300,20 @@ export function PairingSheet() {
           </ThemedText>
         )}
       </SheetBody>
+      {isEnrollment && (
+        <View style={[styles.nativeActions, { paddingBottom: insets.bottom + Spacing.two }]}>
+          <PrimaryButton
+            label={enrolling ? 'Connecting…' : 'Connect Vault'}
+            testID="pair.connectVault"
+            disabled={enrolling}
+            busy={enrolling}
+            onPress={() => {
+              if (!leaving) enroll(request);
+            }}
+          />
+          <PrimaryButton variant="card" label="Cancel" onPress={answer(() => cancel(request))} />
+        </View>
+      )}
       {nativeReturn && (
         <View style={[styles.nativeActions, { paddingBottom: insets.bottom + Spacing.two }]}>
           <PrimaryButton
@@ -293,7 +325,7 @@ export function PairingSheet() {
             label="Connect without return"
             onPress={answer(() => connect(request, false))}
           />
-          <PrimaryButton variant="card" label="Cancel" onPress={answer(cancel)} />
+          <PrimaryButton variant="card" label="Cancel" onPress={answer(() => cancel(request))} />
         </View>
       )}
     </View>

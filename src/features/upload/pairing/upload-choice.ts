@@ -1,3 +1,5 @@
+import type { VaultPairing } from '@/db/vault-pairings';
+import { pairedServerBase } from '@/features/upload/core/allowed-url';
 import {
   PUBLIC_VAULT_ALLOWANCE,
   PUBLIC_VAULT_SERVER,
@@ -5,6 +7,7 @@ import {
 } from '@/features/upload/core/publish-reservation';
 import type { ReturnTo } from '@/features/upload/core/types';
 import { hostOf, shortHost } from '@/utils/format';
+import { formatDateTime } from '@/utils/relative-date';
 
 import { cleanApp, readReturnUrl } from './deep-link';
 import type { DestinationOption } from './destination-options';
@@ -22,7 +25,7 @@ export type DraftPlace = {
 /** The picker's display state contains no credentials. */
 export type PublishOption = {
   id: string;
-  kind: 'link' | 'server' | 'missing';
+  kind: 'link' | 'server' | 'pairing' | 'missing';
   server: string;
   ref: string | null;
   name: string;
@@ -34,13 +37,19 @@ export type SavedVault = { server: string; label: string | null };
 /** Keep legacy addresses containing userinfo, search parameters or fragments out of the UI.
  * Keep their slot in the picker so their disappearance cannot make Publish send somewhere else. */
 function checkedOption(option: PublishOption): PublishOption {
-  if (publishServerBase(option.server)) return option;
+  if (optionAddress(option)) return option;
   return {
     ...option,
     kind: 'missing',
     name: 'Unavailable Vault',
     detail: 'Reconnect this Vault with a valid server address, or choose another destination.',
   };
+}
+
+export function optionAddress(option: PublishOption): string | null {
+  return option.kind === 'pairing'
+    ? pairedServerBase(option.server)
+    : publishServerBase(option.server);
 }
 
 function serverOption(server: string, label: string | null): PublishOption {
@@ -60,11 +69,12 @@ export function uploadChoice(args: {
   draft: DraftPlace | undefined;
   pool: readonly DestinationOption[];
   saved: readonly SavedVault[];
+  pairings: readonly VaultPairing[];
   poolReady: boolean;
   placeLabel: string | null;
   picked: PublishOption | null;
 }): { options: PublishOption[]; selected: PublishOption | null } {
-  const { draft, pool, poolReady, saved, picked } = args;
+  const { draft, pool, poolReady, saved, pairings, picked } = args;
   if (!draft || !poolReady) return { options: [], selected: null };
   const options: PublishOption[] = pool.map((link) =>
     checkedOption({
@@ -103,6 +113,21 @@ export function uploadChoice(args: {
   );
   if (!servers.has(PUBLIC_VAULT_SERVER))
     servers.set(PUBLIC_VAULT_SERVER, serverOption(PUBLIC_VAULT_SERVER, null));
+  // A paired send should be attributed even if this Vault also accepts anonymous posts.
+  // Use the grant's local generation id so replacing it can never silently change accounts.
+  const paired = pairings.map(({ id, server, expiresAt }) => {
+    const registration = servers.get(server);
+    servers.delete(server);
+    return checkedOption({
+      id,
+      server,
+      kind: 'pairing',
+      ref: null,
+      name: registration?.name ?? hostOf(server),
+      detail: `Paired for multiple posts until ${formatDateTime(expiresAt * 1000)}.`,
+    });
+  });
+  options.push(...paired);
   options.push(...servers.values());
   if (picked) {
     // A renewed ticket for the exact same place can replace the spent one. A plain single-use
@@ -116,19 +141,22 @@ export function uploadChoice(args: {
     const missing: PublishOption = {
       ...picked,
       kind: 'missing',
-      detail: 'This destination is unavailable. Reconnect it or choose another destination.',
+      detail:
+        picked.kind === 'pairing'
+          ? 'This pairing has ended or changed. Open a new pairing link or choose a destination.'
+          : 'This destination is unavailable. Reconnect it or choose another destination.',
     };
     return { options: [missing, ...options], selected: missing };
   }
   const plainLink = pool.find((link) => link.ref === null);
-  const selected =
-    own ??
-    options.find((o) => o.id === plainLink?.id) ??
-    (saved.length
-      ? servers.get(saved[0].server)
-      : pool.length
-        ? null
-        : servers.get(PUBLIC_VAULT_SERVER));
+  const link = own ?? options.find((o) => o.id === plainLink?.id);
+  if (link) return { options, selected: link };
+  if (paired.length) return { options, selected: paired.length === 1 ? paired[0] : null };
+  const selected = saved.length
+    ? servers.get(saved[0].server)
+    : pool.length
+      ? null
+      : servers.get(PUBLIC_VAULT_SERVER);
   return { options, selected: selected ?? null };
 }
 

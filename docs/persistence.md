@@ -744,7 +744,9 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 
 ## Standalone publishing
 
-Before reserving an anonymous upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
+A reusable pairing belongs to this installation. Keychain or Keystore holds the grant. A device-local `local_settings` entry records the pairing generation, exact Vault base URL and server-issued expiry. Reconnecting to the same Vault replaces its generation. Each post gets its own upload credential, so a transfer can resume after its pairing expires or is revoked. Library and draft archives exclude the grant and pairing records. [Vault pairing contract](../pulsevault-mieweb/PROTOCOL.md#21-reusable-upload-pairings-optional)
+
+Before reserving an upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
 
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
 

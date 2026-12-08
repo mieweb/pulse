@@ -62,6 +62,11 @@ function utf8(bytes: string): string | null {
   }
 }
 
+/** The one-time enrollment code and reusable grant defined by PROTOCOL.md §2.1. */
+export function isVaultPairingCredential(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43,512}$/.test(value);
+}
+
 const MAX_REF_LENGTH = 200;
 
 /** Half of a surrogate pair on its own: with the `u` flag a whole pair is one character. */

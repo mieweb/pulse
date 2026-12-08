@@ -165,7 +165,13 @@ jest.mock('@/utils/file-store', () => ({
 
 jest.mock('expo-crypto', () => {
   let n = 0;
-  return { randomUUID: () => `related-${++n}` };
+  const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  return {
+    randomUUID: () => `related-${++n}`,
+    CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+    digestStringAsync: async (_algorithm: string, value: string) =>
+      createHash('sha256').update(value).digest('hex'),
+  };
 });
 
 jest.mock('expo-file-system', () => {
@@ -251,6 +257,14 @@ jest.mock('./capabilities', () => ({
   checkCapabilities: jest.fn(async () => ({ ok: true, capabilities: {} })),
 }));
 
+jest.mock('@/db/vault-pairings', () => ({
+  getVaultPairing: jest.fn(),
+  removeVaultPairing: jest.fn(async () => {}),
+}));
+const pairings = jest.mocked(
+  jest.requireMock<typeof import('@/db/vault-pairings')>('@/db/vault-pairings'),
+);
+
 jest.mock('./publish-reservation', () => ({
   ...jest.requireActual<typeof import('./publish-reservation')>('./publish-reservation'),
   discoverPublishServer: jest.fn(async (server: string) => ({
@@ -272,8 +286,11 @@ jest.mock('./publish-reservation', () => ({
 jest.mock('./send-files', () => ({ writeSendFiles: jest.fn(), packSendFile: jest.fn() }));
 const mockPrepareFiles = jest.requireMock<typeof import('./send-files')>('./send-files')
   .writeSendFiles as jest.MockedFunction<typeof import('./send-files').writeSendFiles>;
-const { requestPublishReservation: mockReserve, PUBLIC_VAULT_SERVER } =
-  jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
+const {
+  requestPublishReservation: mockReserve,
+  PUBLIC_VAULT_SERVER,
+  PublishReservationError,
+} = jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
 
 type TusCall = {
   server: string;
@@ -306,6 +323,7 @@ const mockRequestViewLink = jest.fn<
     server: string;
     artifactId: string;
     token: string | null;
+    acceptToken?: (token: string) => Promise<boolean>;
   }) => Promise<{ url: string; expiresAt: number } | null>
 >(async () => null);
 // Upload lines go to the debug log in the app; keep them out of the test output.
@@ -1310,11 +1328,16 @@ describe('outbox jobs', () => {
     };
   }
 
-  function publish(manager: typeof uploads, draftId: string, server = PUBLIC_VAULT_SERVER) {
+  function publish(
+    manager: typeof uploads,
+    draftId: string,
+    server = PUBLIC_VAULT_SERVER,
+    pairingId?: string,
+  ) {
     return manager.claim({
       draftId,
       destinationId: null,
-      destination: { server, artifactId: '', token: null },
+      destination: { server, artifactId: '', token: null, pairingId },
       segments: [],
       merged: { path: `/drafts/${draftId}/export.mp4`, durationMs: 1000 },
     });
@@ -1334,6 +1357,121 @@ describe('outbox jobs', () => {
     expect(db.log).toEqual([]);
   });
 
+  const grant = {
+    id: 'generation-1',
+    server: PUBLIC_VAULT_SERVER,
+    token: 'g'.repeat(43),
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  };
+
+  it.each([401, 403, 410])(
+    'disconnects the exact refused generation before releasing the draft (%s)',
+    async (status) => {
+      const { manager, library } = launchWithLibrary();
+      addDraft(library, 'paired', null);
+      pairings.getVaultPairing.mockResolvedValue(grant);
+      pairings.removeVaultPairing.mockClear();
+      if (status === 410)
+        pairings.removeVaultPairing.mockRejectedValueOnce(new Error('locked Keychain'));
+      mockPrepareFiles.mockResolvedValue(sendFiles('paired'));
+      jest
+        .mocked(mockReserve)
+        .mockClear()
+        .mockRejectedValueOnce(new PublishReservationError('Open a new link to reconnect', status));
+      await expect(publish(manager, 'paired', grant.server, grant.id)).rejects.toThrow(/reconnect/);
+      expect(pairings.removeVaultPairing).toHaveBeenCalledWith(grant.id);
+      expect(mockReserve).toHaveBeenCalledTimes(1);
+      expect(mockUploadViaTus).not.toHaveBeenCalled();
+      expect(manager.getDraftState('paired').status).toBe('idle');
+      expect(library.get("SELECT upload_status FROM drafts WHERE id='paired'")).toEqual({
+        upload_status: null,
+      });
+    },
+  );
+
+  it('fails a missing or mismatched pairing without sending anonymously or changing Vaults', async () => {
+    const { manager, library } = launchWithLibrary();
+    addDraft(library, 'removed', null);
+    mockPrepareFiles.mockResolvedValue(sendFiles('removed'));
+    pairings.getVaultPairing
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...grant, server: grant.server + '/other' });
+    jest.mocked(mockReserve).mockClear();
+    for (let i = 0; i < 2; i++)
+      await expect(publish(manager, 'removed', grant.server, grant.id)).rejects.toThrow(
+        /reconnect/,
+      );
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+  });
+
+  it('leaves the public anonymous allowance out of a paired reservation', async () => {
+    const { manager, library } = launchWithLibrary();
+    addDraft(library, 'paired-large', null);
+    pairings.getVaultPairing.mockResolvedValueOnce(grant);
+    mockPrepareFiles.mockResolvedValue(sendFiles('paired-large', 10 * 1024 * 1024));
+    mockUploadViaTus.mockRejectedValueOnce(new Error('offline'));
+    await publish(manager, 'paired-large', grant.server, grant.id);
+    await eventually(() => manager.getDraftState('paired-large').status === 'paused');
+    expect(mockReserve).toHaveBeenLastCalledWith(
+      expect.objectContaining({ server: grant.server }),
+      expect.anything(),
+      grant,
+    );
+    await manager.cancel('paired-large');
+  });
+
+  it.each([false, true])(
+    'resumes a paired publish with scoped credentials and rejects an echoed grant (negotiated MP4: %s)',
+    async (singleFile) => {
+      const { manager, library } = launchWithLibrary();
+      addDraft(library, 'standing', null);
+      pairings.getVaultPairing.mockReset().mockResolvedValueOnce(grant);
+      mockPrepareFiles.mockResolvedValue(sendFiles('standing'));
+      if (singleFile)
+        acceptPackedMp4(true).mockResolvedValueOnce({
+          mode: 'mp4-v1',
+          file: 'drafts/standing/published.mp4',
+          bytes: 1024,
+        });
+      mockUploadViaTus.mockRejectedValueOnce(new Error('offline'));
+      await publish(manager, 'standing', grant.server, grant.id);
+      await eventually(() => manager.getDraftState('standing').status === 'paused');
+      expect(mockReserve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ server: grant.server }),
+        expect.anything(),
+        grant,
+      );
+      const journal = String(
+        library.get("SELECT value FROM local_settings WHERE key LIKE 'anonymousPublish.%'")?.value,
+      );
+      expect(journal).not.toContain(grant.token);
+      expect(journal).not.toContain('owner-private-credential');
+      expect(JSON.parse(journal).grantDigest).toMatch(/^[0-9a-f]{64}$/);
+      const resumed = launchWithLibrary(false).manager;
+      mockUploadViaTus.mockImplementation(async (opts) => ({
+        resourceUrl: opts.server + '/upload/' + opts.artifactId,
+      }));
+      mockRequestViewLink.mockResolvedValue(null);
+      await resumed.prepareLaunch();
+      await eventually(() => resumed.getDraftState('standing').status === 'paused');
+      const view = mockRequestViewLink.mock.calls.at(-1)?.[0];
+      expect(view?.token).toEqual('owner-private-credential');
+      expect(await view?.acceptToken?.(grant.token)).toBe(false);
+      expect(await view?.acceptToken?.('private-playback-token')).toBe(true);
+      expect(
+        mockUploadViaTus.mock.calls.every(([call]) => call.token === 'owner-private-credential'),
+      ).toBe(true);
+      expect(
+        mockUploadViaTus.mock.calls.every(
+          ([call]) => call.pulseFormat === (singleFile ? 'mp4-v1' : undefined),
+        ),
+      ).toBe(true);
+      expect(pairings.getVaultPairing).toHaveBeenCalledTimes(1);
+      await resumed.cancel('standing');
+    },
+  );
+
   it('counts every prepared sidecar before reserving, keeping an oversized draft editable', async () => {
     const { manager, library } = launchWithLibrary();
     addDraft(library, 'large', null);
@@ -1347,7 +1485,7 @@ describe('outbox jobs', () => {
     });
   });
 
-  function acceptPackedMp4() {
+  function acceptPackedMp4(paired = false) {
     const { discoverPublishServer } =
       jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
     jest.mocked(discoverPublishServer).mockResolvedValueOnce({
@@ -1357,7 +1495,7 @@ describe('outbox jobs', () => {
         protocolVersion: 2,
         minSupportedVersion: 2,
         maxSupportedVersion: 2,
-        anonymousReservations: true,
+        ...(paired ? { pairedReservations: true } : { anonymousReservations: true }),
         viewLinks: true,
         singleFileMp4: true,
       },

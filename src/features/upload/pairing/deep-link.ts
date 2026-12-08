@@ -1,5 +1,9 @@
 import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
-import { decodeCapabilityClaims } from '@/features/upload/core/capability-token';
+import { pairedServerBase } from '@/features/upload/core/allowed-url';
+import {
+  decodeCapabilityClaims,
+  isVaultPairingCredential,
+} from '@/features/upload/core/capability-token';
 import { cleanDisplayText, codePointLength, cutToFit } from '@/utils/display-text';
 import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
 
@@ -63,6 +67,39 @@ const MAX_RETURN_URL_LENGTH = 512;
 export type DeepLinkResult =
   | { ok: true; link: UploadDeepLink }
   | { ok: false; reason: 'unsupported-version' | 'invalid-link' };
+
+export type VaultEnrollment = { server: string; pairingCode: string };
+
+/** A reusable pairing must never be interpreted as a single-upload link, or vice versa. */
+export function parsePairingLink(
+  url: string,
+  linkHost?: string | null,
+): DeepLinkResult | { ok: true; enrollment: VaultEnrollment } {
+  const query = pairingLinkParams(url, linkHost);
+  if (query === null) return { ok: false, reason: 'invalid-link' };
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(query);
+  } catch {
+    return { ok: false, reason: 'invalid-link' };
+  }
+  if (params.get('v') !== SUPPORTED_LINK_VERSION)
+    return { ok: false, reason: 'unsupported-version' };
+  if (!params.has('pairingCode')) return parseArtifactLink(params);
+  const pairingCode = params.get('pairingCode') ?? '';
+  const server = pairedServerBase(params.get('server'));
+  if (
+    !server ||
+    !isVaultPairingCredential(pairingCode) ||
+    query.split('&').length !== 3 ||
+    // iOS Launch Services can add a slash to an empty path when it opens the URL.
+    (url.startsWith('pulsecam://')
+      ? !/^pulsecam:\/\/\/?\?/.test(url)
+      : url.split('#')[0].includes('?'))
+  )
+    return { ok: false, reason: 'invalid-link' };
+  return { ok: true, enrollment: { server, pairingCode } };
+}
 
 /** A place's `label` as shown: one clean line of at most 60 characters, or `null`. */
 export function cleanLabel(raw: string | null | undefined): string | null {
@@ -144,18 +181,12 @@ const USABLE_TOKEN = /^[\x21-\x7e]+$/;
  * the link's naming hints; without one it is a plain one-use upload, exactly as before.
  */
 export function parseUploadDeepLink(url: string, linkHost?: string | null): DeepLinkResult {
-  const query = pairingLinkParams(url, linkHost);
-  if (query === null) return { ok: false, reason: 'invalid-link' };
+  const result = parsePairingLink(url, linkHost);
+  return result.ok && 'enrollment' in result ? { ok: false, reason: 'invalid-link' } : result;
+}
 
-  // The same parameter string, whichever form the link took: `application/x-www-form-urlencoded`
-  // (PROTOCOL.md §3), which `URLSearchParams` decodes. The first value of a name counts.
-  const params = new URLSearchParams(query);
+function parseArtifactLink(params: URLSearchParams): DeepLinkResult {
   const param = (key: string): string | null => params.get(key);
-
-  if (param('v') !== SUPPORTED_LINK_VERSION) {
-    return { ok: false, reason: 'unsupported-version' };
-  }
-
   const artifactId = param('artifactId');
   if (!artifactId || !UUID_REGEX.test(artifactId)) {
     return { ok: false, reason: 'invalid-link' };

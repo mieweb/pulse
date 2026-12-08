@@ -445,7 +445,11 @@ class BackgroundUploadManager {
       if (previous?.returnTo) this.announcements.set(draftId, { ...previous, returnTo: null });
       const checked =
         destinationId === null
-          ? await discoverPublishServer(destination.server, controller.signal)
+          ? await discoverPublishServer(
+              destination.server,
+              controller.signal,
+              destination.pairingId !== undefined,
+            )
           : await inspectPublishServer(destination.server, controller.signal);
       if (pending.cancelled) return;
       if (destinationId !== null && !checked.capabilities.viewLinks) {
@@ -510,7 +514,7 @@ class BackgroundUploadManager {
     checked: PublishServer,
     controller: AbortController,
   ): Promise<void> {
-    const { draftId, destinationId, destination, merged, returnTo } = params;
+    const { draftId, destinationId, destination } = params;
     const server = checked.server;
     const lockId = Crypto.randomUUID();
     let publish: PublishTransfer | undefined;
@@ -522,13 +526,7 @@ class BackgroundUploadManager {
       // releases this temporary claim at launch without spending a publishing slot.
       await setUploadDestination(draftId, { server, artifactId: lockId });
       this.setLive(draftId, { status: 'uploading', phase: 'preparing', progress: 0 });
-      publish = await preparePublish(
-        draftId,
-        checked,
-        merged,
-        controller.signal,
-        destinationId === null ? undefined : { destination, returnTo },
-      );
+      publish = await preparePublish(params, checked, controller.signal);
       checkPublishCancelled(controller.signal);
       if (isTokenExpired(publish.destination.token, Date.now())) {
         throw new PublishFileError(
