@@ -7,6 +7,15 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Still capture and narration
+
+The recorder groups still capture with Record and + in its lower controls. Repeated taps
+capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
+The + menu offers immediate narration, and the clip toolbar offers **Narrate** on a
+whole still. **Extend beat** sits beside **Narration** at default and accessibility text
+sizes. The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
+shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+
 ## iOS quick capture setup
 
 On a device with supported recording shortcuts, **About → Tips** sits above **Release notes**. Tap the heading to expand or collapse the list. A light bulb (💡) marks an unfinished tip and a muted checked box (☑︎) marks a completed one. Tap **Quick capture** in either state to open its guide. **Capture guide** beside **Compatibility** gives the same guide a second entry point farther down the sheet.
@@ -115,150 +124,73 @@ The tester confirmed that the upper-left Action button and the lower-right Camer
 supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
 needs a physical slide-and-record check, including thumb reach with each hand.
 
-## Switching between Cards and Tracks
+## Editing project details
 
-The divided rectangle and waveform icons select **Cards** and **Tracks** in the ribbon below the picture. **Cards** shows
-each beat’s number above its title. **Tracks** shows the title on the video track and over the
-preview as the playhead moves. An untitled beat uses its number in both views. Tap the magnet
-in the same ribbon to turn snapping to transitions on or off. Hold any of these three icons to
-read its explanation. The tip stays open after you lift your finger. Tap **×** or elsewhere
-to dismiss it. The close button’s accessibility label is **Close tip**.
+The heading above the preview shows the project title used in the library. Tap it or its pencil
+to edit the title. The **Description** button in the lower toolbar opens the same **Project details**
+sheet with the description ready to edit. From the clip tools, tap **Done** to return to the
+main toolbar. **More** brings offscreen tools into view.
 
-Build 4316 on the iPhone SE (3rd generation) simulator running iOS 26.0 kept the targets at
-least 44 × 44 pt while removing the text beneath the icons. The picture gained 4 pt of height
-at default text size. Holding the inactive Cards or Tracks button left the current view selected.
-Holding the magnet left snapping in its original state. Short taps still changed the view and
-toggled snapping. At maximum Dynamic Type all three explanations and their close buttons fit
-on screen, including the full Snap message. Each control exposed its explanation as the
-accessibility hint. Invoking its registered UIKit **Show help** action opened the same tip.
-Spoken VoiceOver, physical thumb reach with either hand, RTL and Android remain unverified.
+The sheet lists the project title, description and each beat’s title in project order. A stable
+label such as **Beat 2** identifies each beat even while its title is blank. Use the previous and
+next field buttons to move through the sheet above the keyboard. **Save** applies the edits
+together. **Cancel** discards them.
+[Description in the former heading](images/project-description/title-before.png) ·
+[Project title in the heading](images/project-description/title-after.png) ·
+[Project title and description fields](images/project-details/project-fields.png) ·
+[Numbered beat fields](images/editor-views/beat-fields.png)
 
-[Before, build 4315](images/editor-views/ribbon-snap-on.png) · [Icon-only ribbon](images/editor-views/ribbon-icons.png) ·
-[Tracks help](images/editor-views/help-tracks.png) · [Snap help at maximum text size](images/editor-views/help-snap-large.png)
+On the iPhone SE (3rd generation) simulator with iOS 26.0, typing immediately after opening
+the sheet changed the field selected by the entry point. Cancel discarded the edits. Saving
+the title, description and three beat names together survived a relaunch. Clearing one beat’s
+title preserved the others. At maximum Dynamic Type, the field buttons reached the last
+beat and returned to the first. Save and Cancel stayed above the keyboard.
+[Numbered fields at maximum text size](images/editor-views/beat-fields-maximum.png) ·
+[Actions above the keyboard](images/project-details/largest-text.png)
 
-### Build 4315 ribbon checks
-
-In build 4315 on the iPhone SE (3rd generation) simulator running iOS 26.0, the ribbon stayed
-below the preview with a beat selected or unselected at default and maximum Dynamic Type.
-The view names fit under their icons, and each tab, Play and the magnet had a separate target
-of at least 44 × 44 pt. At maximum text size the time readout moved above the controls.
-Changing views kept playback running and kept a paused clip’s editing tools available.
-Switching the magnet changed its background and toggled the native **Snap to transitions**
-switch between checked and unchecked. The same drag from the start of the second beat stopped
-at 0:03.9 with snapping off and at the 0:04.0 cut with snapping on. Reopening the editor
-retained the view and snap setting.
-Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-
-[Before, build 4314](images/editor-views/cards.png) · [Snap on](images/editor-views/ribbon-snap-on.png) ·
-[Snap off](images/editor-views/ribbon-snap-off.png) · [Selected beat in Tracks](images/editor-views/ribbon-tracks.png) ·
-[Maximum text size](images/editor-views/ribbon-maximum.png)
-
-### Build 4314 view-switcher checks
-
-On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4314 exposed “Cards view”
-and “Tracks view” in the native accessibility tree with the active selection. Tapping either button selected
-the view and left playback paused. Switching views with “Butterfly alights” selected kept its
-editing tools open. Reopening the project restored Tracks. During playback the preview changed
-from “Butterfly alights” to “Beat 3” at the cut. At default text size the floating buttons
-measured 47 × 45 pt with their centers 335.5 pt down the 667 pt screen. Selecting a beat
-docked the controls below the picture with their centers 367 pt down. At maximum Dynamic Type,
-the two controls stayed centered in the playback row, with centers 384.5 pt down. Both labels
-fit under their icons, and the tabs stayed clear of Play and Snap. The narrow preview truncated
-the beat title at this size. The preview’s accessibility value contained its full title.
-Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-
-[Before, build 4313](images/beat-titles/labels-clips.png) ·
-[Cards](images/editor-views/cards.png) · [Selected card](images/editor-views/cards-docked.png) ·
-[Tracks](images/editor-views/tracks.png) · [Maximum text size](images/editor-views/maximum-text.png)
+The earlier description-editor check generated a description from recorded narration without
+a supplied transcript. Saving, editing and clearing the wording survived reopening the app.
+[Editor before descriptions](images/project-description/editor-before.png) ·
+[Generated description](images/project-description/editor-after.png) ·
+[Editing above the keyboard](images/project-description/description-keyboard.png)
 
 ## Naming a beat
 
-Tap a beat in **Cards** or **Tracks**, or move the playhead to the beat and tap **Edit**.
-Choose **Beat title** in the lower toolbar. The sheet identifies a named beat by its title and
-keeps **Cancel** and **Save** above the keyboard. Clearing the field and saving returns the
-beat to its number. To see the whole title on a narrow screen, open **Beat title** again.
+Tap a beat in **Cards** or **Tracks**, or move the playhead to it and tap **Edit**. Choose
+**Beat title** in the lower toolbar. Save a name or clear the field to return the beat to
+its number. Opening **Beat title** again shows the full name when space is tight.
+On the same simulator, a saved name followed its beat through reorder and Undo and survived
+relaunch. The recorder strip and edit history used the saved names. The recorder’s
+accessibility labels contained the full titles when the thumbnail text was truncated.
+[Beat before naming](images/beat-titles/before.png) ·
+[Named beat after saving](images/beat-titles/after.png) ·
+[Editing one title](images/beat-titles/labels-quick.png) ·
+[Named and untitled beats in the recorder](images/beat-titles/labels-recorder.png)
 
-### Build 4313 beat-title checks
+## Switching between Cards and Tracks
 
-On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4313 showed
-“Butterfly alights” on the Clips tile, above the selected beat’s tools, in **Beat title** and
-in **Project details**. Renaming updated the selected heading. Clearing the title and saving
-restored the “2” badge and “Beat 2 title” field heading. During playback, the Timeline
-preview changed from “Butterfly alights” to “Beat 3” at the cut. The second Timeline tile
-kept its number above its title throughout. The recorder’s lower strip showed the two
-names and the third beat’s number. Its narrow cards truncated the names visually, and
-their accessibility labels contained the full titles. Redo history identified the reorder
-destination as “Morning light”. At maximum Dynamic Type the quick editor kept **Cancel** and
-**Save** visible, and the title field scrolled horizontally. This fixture had no transcript.
-Spoken VoiceOver, physical reach with either hand, RTL and Android remain unverified.
+In the ribbon below the picture, tap the divided rectangle for **Cards** or the waveform for
+**Tracks**. Cards shows the stable beat number above its title. In Tracks, a named beat shows
+its title in the video track and preview as the playhead crosses into the beat. An untitled
+beat shows its number in both views. Tap the magnet to toggle snapping to nearby transitions.
+The editor remembers the view and snap setting when reopened.
+[Cards and playback ribbon](images/editor-views/ribbon-icons.png) ·
+[Named beat in Tracks](images/editor-views/ribbon-tracks.png) ·
+[Preview at an untitled beat](images/beat-titles/labels-unnamed-preview.png)
 
-[Build 4312 before](images/beat-titles/labels-before.png) · [Clips](images/beat-titles/labels-clips.png) ·
-[Beat title](images/beat-titles/labels-quick.png) · [Project details](images/beat-titles/labels-details.png) ·
-[Named Timeline beat](images/beat-titles/labels-timeline.png) · [Untitled Timeline beat](images/beat-titles/labels-unnamed-preview.png) ·
-[Recorder strip](images/beat-titles/labels-recorder.png) · [Maximum text size](images/beat-titles/labels-largest.png)
+Hold any of the three icons to open its explanation. After lifting your finger, tap **×**
+(**Close tip**) or elsewhere to dismiss it. The controls expose the same text as accessibility
+hints and support the **Show help** accessibility action.
+[Tracks help](images/editor-views/help-tracks.png) · [Snap help at maximum text size](images/editor-views/help-snap-large.png)
 
-### Earlier beat-title checks
+The iPhone SE simulator verified short taps, holding either inactive view and holding the
+magnet with snapping on and off. Holding opened help and preserved the selected view and
+snap setting. The three targets measured at least 44 × 44 pt. At maximum Dynamic Type all
+three explanations and their close buttons fit on screen. The same drag near a cut stopped
+at 3.9 s with snapping off and at the 4.0 s cut with snapping on.
 
-On an iPhone SE (3rd generation) simulator running iOS 26.0, adding, editing, canceling and
-clearing titles worked at the bottom of the editor. Titles persisted after relaunch and followed
-their beats across a reorder and its Undo. At maximum accessibility text size, the selected
-title wrapped and **Save** and **Cancel** stayed above the keyboard. The simulator accessibility
-tree exposed a named Timeline beat as a button with its number, title and duration. Physical
-thumb reach with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
-[Before](images/beat-titles/before.png) · [Named beats](images/beat-titles/after.png) ·
-[Title field](images/beat-titles/title-field.png) · [Timeline](images/beat-titles/timeline.png) ·
-[Maximum text size](images/beat-titles/largest-text.png)
-
-## Editing project details
-
-Tap the title or pencil above the preview to edit the project title. Tap **Description** in the
-lower main toolbar to start in the description field. If clip tools are open, tap **Done** to
-return to the main toolbar. **More** reveals offscreen tools. Both entries open **Project details**,
-where a numbered label such as **Beat 2** stays above each beat title field. The previous
-and next field buttons step through the form above the keyboard. **Save** applies the edits together and **Cancel** discards them.
-To edit only one beat, tap its thumbnail and choose **Beat title**.
-
-In build 4314 on the iPhone SE simulator, both the project title and **Description** opened
-the same numbered beat fields. “Beat 2” remained above the field while typing and after clearing
-its title. At maximum text size the field buttons reached the empty **Beat 3** field, with
-**Save** and **Cancel** visible below it.
-[Numbered fields](images/editor-views/beat-fields.png) · [Maximum text size](images/editor-views/beat-fields-maximum.png)
-
-In build 4312 on the iPhone SE (3rd generation) simulator running iOS 26.0, typing immediately after opening
-the sheet changed the project title from the pencil and the description from the lower toolbar.
-**Cancel** discarded the typing. A single **Save** updated the project title, description and all
-three beat titles. Reopening the app retained those values. Clearing the third beat title kept the
-other fields intact and returned that beat to its number alone. In Clips and Timeline, the cards
-showed titles beneath their numbers. During Timeline playback, the preview changed from
-“Beat 1, Morning light” to “Beat 2, Butterfly alights” as the playhead crossed the cut.
-At maximum Dynamic Type, the next and previous field buttons reached the last beat and back.
-**Cancel** and **Save** fit on one line and stayed above the keyboard at both text sizes.
-Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-
-[Editor before](images/project-details/editor-before.png) · [Clips](images/project-details/clips.png) ·
-[Project fields](images/project-details/project-fields.png) · [Build 4312 beat fields](images/project-details/beat-fields.png) ·
-[Timeline preview](images/project-details/timeline-preview.png) · [Maximum text size](images/project-details/largest-text.png)
-
-### Earlier description-editor checks
-
-On the iPhone SE (3rd generation) simulator with iOS 26.0, saving a new description left the
-title in place and the description persisted through an app relaunch. Cancel discarded edits.
-Changing from default to maximum accessibility text size while the editor was open kept both
-the title and the **Description** button legible.
-[Before the title change](images/project-description/title-before.png) ·
-[Project title above the preview](images/project-description/title-after.png) ·
-[Maximum text size](images/project-description/title-largest.png) ·
-[Description opened from the toolbar](images/project-description/description-from-toolbar.png)
-
-On the iPhone SE (3rd generation) simulator running iOS 26.0, a recorded test sentence
-produced a description with no transcript supplied.
-Cancelling, saving the generated wording, editing it, and clearing it were verified, including
-reopening the app after a save. On the 375 × 667 pt screen, Save and Cancel ended at y=422 and
-the keyboard began at y=451 at both default and maximum accessibility text sizes. Physical
-thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-[Editor before descriptions](images/project-description/editor-before.png) ·
-[Previous description header](images/project-description/editor-after.png) ·
-[Editing above the keyboard](images/project-description/description-keyboard.png)
+These checks cover default and maximum text sizes on the simulator. Physical thumb reach
+with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
 
 ## TimeHuddle native return (#347)
 
@@ -276,7 +208,7 @@ The first row is the next edit that arrow will apply. Tap a row with a timeline 
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
 For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
-If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
+If a later split or cut moved a caption or spotlight onto another beat, its history entry jumps to
 the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
 time, the entry says **Beat start**.
 
@@ -332,7 +264,7 @@ The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and 
 are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
 Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
 words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
-Undo, Video audio, and Narration audio while Start/Stop and Done remain available. After Undo,
+Undo and Video audio. Narration and Extend beat stay visible together above Hold, Start/Stop and Done. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
@@ -400,11 +332,11 @@ open. After the failure cleared, tapping **Delete transcript** again completed t
 
 ## Track buttons
 
-In **Tracks**, tap the arrow and plus to start placing a callout at the playhead. Tap the
+In **Tracks**, tap the target and plus to add a spotlight at the playhead. Tap the
 picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
 videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
 recording. In either view, the **+** menu at the other end of the video track follows the tracks
-from top to bottom. Dividers group the available video sources between **Add Callout** and **Voiceover**.
+from top to bottom. Dividers group the available video sources between **Add Spotlight** and **Voiceover**.
 **Capture** opens the camera for the current draft.
 
 The iOS menu keeps this top-to-bottom order when it opens above the button. The available video
@@ -962,8 +894,8 @@ in that order before the existing clip. One Undo removed all three and Redo rest
 At Accessibility Medium text size the editor’s menu opened, the media action was readable and
 canceling the picker preserved the timeline. At the same text size, one recorder import created
 a draft with the selected green and red videos in tap order. One Undo removed them together and
-Redo restored both. The original screenshots came from a development build that also showed an
-unrelated Add Callout command.
+Redo restored both. The original screenshots came from a development build that also showed a
+spotlight placement command.
 [Previous video picker](../screenshots/validation/ordered-media/before-picker.jpg) ·
 [Numbered selection](../screenshots/validation/ordered-media/after-picker.jpg) ·
 [Timeline after Add](../screenshots/validation/ordered-media/after-editor.jpg) ·
@@ -974,8 +906,25 @@ XCTest could read the system thumbnail labels but direct activation failed, so t
 tapped their reported frames. Retest spoken selection order with VoiceOver and thumb reach with
 either hand on an iPhone. Android picker behavior also needs a runtime check.
 
-## Callouts and caption burn-in
+## Spotlights and caption burn-in
 
-**+ → Add Callout** pauses the picture. Tap a target or use **Aim with buttons**, the four directional controls and the checkmark to place it. The same lower controls can move an existing callout. Selecting its timeline entry opens timing controls and the shape picker. To set either boundary without dragging, play the video, pause, and tap **Start here** or **End here**. Shape icons sit below the paused video. The X and checkmark stay together above the keyboard while editing a bubble. The caption burn-in checkbox is in the lower Captions tools and the project’s caption model sheet. Export also offers the setting.
+**+ → Add Spotlight** pauses the picture. Tap to follow a target, or choose **Stay fixed** to mark an area for the rest of the beat. **Aim with buttons** and the lower checkmark let you place the mark with one thumb. The same lower controls can move a fixed spotlight. Selecting its timeline entry opens timing controls and the shape picker. To set either boundary without dragging, play the video, pause, and tap **Start here** or **End here**. Shape icons sit below the paused video. The X and checkmark stay together above the keyboard while editing a bubble. The caption burn-in checkbox is in the lower Captions tools and the project’s caption model sheet. Export also offers the setting.
 
 On an iPhone 17 Pro simulator the picker supported the default and XXL text sizes, including bubble entry, and the button-based Move flow worked at XXL. Physical reach with either hand and spoken VoiceOver remain unverified. [Editor and export evidence](testing/callout-prototype.md)
+
+### Follow target
+
+Choose **+ → Add Spotlight** and tap a detail in the paused picture, or use **Aim with buttons**
+and the lower checkmark. Pulse follows from that frame and looks for the target through the
+end of the beat. For a static callout that's already on the picture, **Follow target** uses its mark
+directly. A manually chosen end time is kept. Placement and analysis both offer Cancel.
+If a tap lands on an area with too little detail to follow, **Keep here** saves it as fixed,
+**Tap again** returns to that frame, and **Cancel** discards the placement.
+The selected spotlight displays the current frame’s confidence. **Review loss** seeks to
+the next flagged interval, even when the spotlight is hidden. A temporary loss holds the mark for one second, then hides it until the
+target returns. The **Keep loss** checkbox in the lower timing controls keeps the mark visible
+throughout a temporary loss. If the target is still missing at the end of the beat, the automatic spotlight and
+its timeline bar end at the first frame of that final loss. **Retarget** picks a new reference,
+including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
+Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
+checks are recorded in [Follow target verification](testing/spotlights.md).

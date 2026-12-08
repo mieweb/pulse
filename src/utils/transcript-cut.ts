@@ -3,6 +3,7 @@ import {
   canonicalEdit,
   clipRender,
   editTimelineMs,
+  retainedBaseWindow,
   SPLIT_BOUNDARY_TOLERANCE_MS,
   type ClipRender,
   type ClipWindow,
@@ -60,10 +61,16 @@ export function cutSegmentAt(
     : segment.durationMs;
   const kept = (id: string, startMs: number, endMs: number): Segment => {
     const editState = canonicalEdit(
-      JSON.stringify({ ...settings, startMs, endMs, baseWindow: { startMs, endMs } }),
+      JSON.stringify({
+        ...settings,
+        startMs,
+        endMs,
+        baseWindow: retainedBaseWindow(segment, { startMs, endMs }),
+      }),
     )!;
     return {
       ...segment,
+      holdEndMs: endMs === outMs ? segment.holdEndMs : null,
       id,
       voiceoverLineage: segment.voiceoverLineage ?? segment.id,
       originalFilename: file,

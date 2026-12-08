@@ -124,6 +124,10 @@ describe('createFlowStore', () => {
     s.dispatch({ type: 'addClips', anchor: { before: 'c1' } });
     s.dispatch({ type: 'edit', at: { clipId: 'c2' } });
     expect(takeEditorReturn('d1')).toEqual({ before: 'c2' });
+    s.dispatch({ type: 'addClips' });
+    s.dispatch({ type: 'edit', at: { clipId: 'still', voiceover: true } });
+    expect(keys()[1]).toBe(editor);
+    expect(takeEditorReturn('d1')).toEqual({ before: 'still', narrateStillId: 'still' });
     // ✕ (back) leaves it no place: the playhead goes after the clips added, as before.
     s.dispatch({ type: 'addClips', anchor: { before: 'c1' } });
     s.dispatch({ type: 'back' });

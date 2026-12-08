@@ -9,6 +9,14 @@ import { editorBelow, editorParams } from './navigation';
 /* eslint-enable import/first */
 
 describe('editorParams', () => {
+  it('opens Voiceover on the still that the recorder finished saving', () => {
+    expect(editorParams('draft', { clipId: 'photo', voiceover: true })).toEqual({
+      draftId: 'draft',
+      clipId: 'photo',
+      narrateStillId: 'photo',
+    });
+  });
+
   it('opens a new editor on the clip tapped in the recorder', () => {
     expect(editorParams('d1', { clipId: 'c2' })).toEqual({ draftId: 'd1', clipId: 'c2' });
   });

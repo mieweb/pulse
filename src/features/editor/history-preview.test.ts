@@ -7,6 +7,7 @@ import { mergeWithNext, seedStarts, splitAt } from '@/features/transcription/cap
 import { composeCaptions } from '@/features/transcription/compose';
 import {
   canonicalEdit,
+  clipRender,
   effMs,
   parseEdit,
   segmentDefaults,
@@ -38,6 +39,10 @@ function context(segments: Segment[]): Context {
       label: s.label,
       edit: parseEdit(s.editState) ?? segmentDefaults(s),
       editKey: canonicalEdit(s.editState),
+      merge: {
+        endMs: clipRender(s).outMs,
+        holdEndMs: s.holdEndMs ?? undefined,
+      },
     })),
     captions: new Map(segments.map((s) => [s.id, s.captionEdit])),
     clipWords: new Map(),
@@ -189,7 +194,7 @@ it.each(['split', 'cut'] as const)(
     };
     const rows = historyPreviewRows('undo', { past: [callout, structural], future: [] }, current);
     expect(rows[1]).toMatchObject({
-      title: 'Add callout',
+      title: 'Add spotlight',
       location: keepLeft ? 'Beat 5 · 0:17.0' : 'Beat 5 · 0:12.0',
       atMs: keepLeft ? 17000 : 12000,
     });
@@ -216,6 +221,37 @@ it('resolves callout source timing against the current beat and reports a hidden
     current,
   );
   expect(result.map((r) => r.atMs)).toEqual([null, 10750]);
+  expect(result[1].title).toBe('Add spotlight');
+  const edited = { ...callout, x: 0.7 };
+  const future = [
+    { ...step, before: callout, after: edited },
+    { ...step, before: edited, after: null },
+  ];
+  expect(
+    historyPreviewRows('redo', { past: [], future }, current)
+      .map((row) => row.title)
+      .sort(),
+  ).toEqual(['Edit spotlight', 'Remove spotlight']);
+});
+
+it('locates an edit to a callout on the retained part of the final frame', () => {
+  const held = { ...beat('a', '1', 3000), holdEndMs: 2000 };
+  held.editState = JSON.stringify({ ...segmentDefaults(held), speed: 2 });
+  const after = {
+    id: 'arrow',
+    type: 'arrow' as const,
+    x: 0.3,
+    y: 0.4,
+    holdAtMs: 3000,
+    startMs: 3600,
+    endMs: 4500,
+  };
+  const step: Step = { kind: 'callout', clipId: 'a', before: null, after, index: 0 };
+  const history = { past: [step], future: [] };
+  expect(historyPreviewRows('undo', history, context([held]))[0].atMs).toBe(2100);
+  expect(
+    historyPreviewRows('undo', history, context([{ ...held, holdEndMs: 500 }]))[0].atMs,
+  ).toBeNull();
 });
 
 it('maps a narration caption to the surviving part that owns the changed source word', () => {
@@ -241,6 +277,27 @@ it('maps a narration caption to the surviving part that owns the changed source 
     title: 'Edit narration captions',
     atMs: 4650,
   });
+});
+
+it('jumps to the start of a changed narration word that crosses a playback-rate change', () => {
+  const ctx = context([beat('a', '1')]);
+  const word = { t0: 90, t1: 130, text: 'word' };
+  ctx.takes = [
+    {
+      id: 'voice',
+      filename: 'voice',
+      transcriptModel: 'model',
+      transcriptStatus: 'done',
+      transcriptWords: JSON.stringify([word]),
+      parts: [
+        { startMs: 0, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 },
+        { startMs: 1000, trimStartMs: 1000, trimEndMs: 2000, playbackRate: 2 },
+      ],
+    } as PlacedVoiceoverTake,
+  ];
+  const after = JSON.stringify({ file: 'voice', words: [{ ...word, text: 'changed' }] });
+  const step: Step = { kind: 'narrationCaption', takeId: 'voice', before: null, after };
+  expect(historyPreviewRows('undo', { past: [step], future: [] }, ctx)[0].atMs).toBe(900);
 });
 
 it('shows one cut at the matching seam and preserves a whole-beat cut in an empty draft', () => {

@@ -129,6 +129,31 @@ describe('mergeForSend', () => {
     });
   });
 
+  it('exports a held-frame callout at its real-time offset after the motion changes speed', async () => {
+    mockSegments.list = [
+      seg('held', {
+        durationMs: 3000,
+        editState: JSON.stringify({ startMs: 0, endMs: 3000, speed: 2, rotation: 0 }),
+        holdEndMs: 4000,
+        callouts: JSON.stringify([
+          {
+            id: 'target',
+            type: 'arrow',
+            x: 0.3,
+            y: 0.6,
+            startMs: 5000,
+            endMs: 6000,
+            holdAtMs: 3000,
+          },
+        ]),
+      }),
+    ];
+    await mergeForSend('d1');
+    expect(jest.mocked(mergeWithEditor).mock.calls[0]?.[5]?.callouts).toMatchObject([
+      { id: 'target', startMs: 3500, endMs: 4500 },
+    ]);
+  });
+
   it('probes a migrated trimmed callout once on a cold Send and renders the native source frame', async () => {
     mockSegments.list = [
       seg('legacy-rate', {

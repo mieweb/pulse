@@ -5,6 +5,8 @@ import { probe, thumbnail } from '@mieweb/pulse-editor';
 import { toFileUri } from './file-store';
 import { parseEdit } from './segment-window';
 
+export { extendStillVideo } from './extend-still-video';
+
 type Player = ReturnType<typeof createVideoPlayer>;
 
 /** Resolves once the player is ready to read metadata / frames (or errors / times out). */

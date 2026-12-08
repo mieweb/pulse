@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { useAnimatedReaction, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   Keyboard,
   Pressable,
@@ -12,6 +15,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { MaxTextScale } from '@/constants/theme';
 import { DEFAULT_CALLOUT_TEXT } from '@/core/media/callout';
 import { useTheme } from '@/hooks/use-theme';
+import { sampleAt } from '@/features/transcription/overlay-timing';
 import type { TimelineCallout } from './callout-timing';
 import { formatTime } from './timeline-geometry';
 
@@ -39,6 +43,8 @@ function Tool({
   onPress,
   id,
   accessibilityLabel,
+  accessibilityHint,
+  checkRole = 'radio',
   checked,
   destructive,
 }: {
@@ -47,6 +53,8 @@ function Tool({
   onPress: () => void;
   id?: string;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
+  checkRole?: 'radio' | 'checkbox';
   checked?: boolean;
   destructive?: boolean;
 }) {
@@ -54,8 +62,9 @@ function Tool({
   const color = checked ? theme.background : destructive ? theme.accent : theme.text;
   return (
     <Pressable
-      accessibilityRole={checked === undefined ? 'button' : 'radio'}
+      accessibilityRole={checked === undefined ? 'button' : checkRole}
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={checked === undefined ? undefined : { checked }}
       testID={id}
       onPress={onPress}
@@ -106,12 +115,105 @@ function Command({
   );
 }
 
+/** Both modes draw the same spotlight. Only its position over time changes. */
+function SpotlightMode({
+  follow,
+  canTrack,
+  onChange,
+}: {
+  follow: boolean;
+  canTrack: boolean;
+  onChange: (follow: boolean) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      style={styles.modeGroup}
+      accessibilityRole="radiogroup"
+      accessibilityLabel="Spotlight movement">
+      {(
+        [
+          { value: true, label: 'Follow target', icon: 'scope' },
+          { value: false, label: 'Stay fixed', icon: 'pause.fill' },
+        ] as const
+      ).map(({ value, label, icon }) => {
+        const checked = follow === value;
+        const disabled = value && !canTrack;
+        const color = checked ? theme.background : theme.text;
+        return (
+          <Pressable
+            key={label}
+            accessibilityRole="radio"
+            accessibilityLabel={label}
+            accessibilityHint={disabled ? 'Tracking is unavailable on this device.' : undefined}
+            accessibilityState={{ checked, disabled }}
+            disabled={disabled}
+            testID={value ? 'spotlight.mode.follow' : 'spotlight.mode.fixed'}
+            onPress={() => {
+              if (!checked) onChange(value);
+            }}
+            style={({ pressed }) => [
+              styles.modeButton,
+              { backgroundColor: checked ? theme.text : theme.backgroundElement },
+              (pressed || disabled) && styles.pressed,
+            ]}>
+            <Icon name={icon} size={16} tintColor={color} />
+            <Text maxFontSizeMultiplier={MaxTextScale} style={[styles.modeLabel, { color }]}>
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function PlacementRecovery({
+  message,
+  onKeep,
+  onRetry,
+  onCancel,
+}: {
+  message: string;
+  onKeep: () => void;
+  onRetry: () => void;
+  onCancel: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.panel} testID="spotlight.recovery" onAccessibilityEscape={onCancel}>
+      <Text
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        style={[styles.status, { color: theme.text }]}>
+        Couldn’t follow this target
+      </Text>
+      <Text
+        maxFontSizeMultiplier={MaxTextScale}
+        style={[styles.status, { color: theme.textSecondary }]}>
+        {message}
+      </Text>
+      <View style={styles.row}>
+        <Command label="Cancel placement" onPress={onCancel} id="callout.placement.cancel" />
+        <Tool label="Keep here" icon="pause.fill" onPress={onKeep} id="spotlight.keepHere" />
+        <Tool label="Tap again" icon="scope" onPress={onRetry} id="spotlight.tapAgain" />
+      </View>
+    </View>
+  );
+}
+
 export function PlacementControls({
+  follow,
+  canTrack,
+  onModeChange,
   aim,
   setAim,
   onPlace,
   onCancel,
 }: {
+  follow: boolean;
+  canTrack: boolean;
+  onModeChange?: (follow: boolean) => void;
   aim: Aim | null;
   setAim: (aim: Aim) => void;
   onPlace: (aim: Aim) => void;
@@ -124,8 +226,13 @@ export function PlacementControls({
         accessibilityLiveRegion="polite"
         maxFontSizeMultiplier={MaxTextScale}
         style={[styles.status, { color: theme.text }]}>
-        Tap the part of the video you want to highlight.
+        {follow
+          ? 'Tap the target to follow from this frame.'
+          : 'Tap the part of the video you want to highlight.'}
       </Text>
+      {onModeChange && (
+        <SpotlightMode follow={follow} canTrack={canTrack} onChange={onModeChange} />
+      )}
       {aim && (
         <View style={styles.row}>
           {DIRECTION.map(({ label, icon, dx, dy }) => (
@@ -149,7 +256,7 @@ export function PlacementControls({
         {aim ? (
           <Command
             done
-            label="Place callout"
+            label={follow ? 'Follow this target' : 'Place fixed spotlight'}
             onPress={() => onPlace(aim)}
             id="callout.placement.done"
           />
@@ -161,9 +268,57 @@ export function PlacementControls({
   );
 }
 
+/** Update the status label only when the displayed confidence or tracking state changes. */
+function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: SharedValue<number> }) {
+  const theme = useTheme();
+  const hint = 'Scrub inside the spotlight to inspect tracking';
+  const [label, setLabel] = useState(hint);
+  const { samples, motion, startMs, endMs, terminalLossMs } = arrow;
+  const reviewEndMs = arrow.reviewEndMs ?? endMs;
+  useAnimatedReaction(
+    () => {
+      const ms = timeMs.get();
+      const sample = samples && ms >= startMs && ms < reviewEndMs ? sampleAt(samples, ms) : null;
+      if (!sample) return hint;
+      const score = `${Math.round(sample.confidence * 100)}% confidence`;
+      if (sample.locked) return `Following target · ${score}`;
+      if (terminalLossMs !== undefined && ms >= terminalLossMs)
+        return `Lost target · ${score} · ${ms >= endMs ? 'spotlight ended' : 'spotlight hidden'}`;
+      if (!sample.visible) return `Lost target · ${score} · outside crop`;
+      const painted = motion && sampleAt(motion, ms)?.visible;
+      return `Lost target · ${score} · ${painted ? 'holding position' : 'spotlight hidden'}`;
+    },
+    (next, prev) => {
+      if (next !== prev) scheduleOnRN(setLabel, next);
+    },
+    [samples, motion, startMs, endMs, reviewEndMs, terminalLossMs, timeMs],
+  );
+  return (
+    <Text
+      testID="callout.follow.confidence"
+      maxFontSizeMultiplier={MaxTextScale}
+      style={[styles.status, { color: theme.text }]}>
+      {label}
+    </Text>
+  );
+}
+
+/** Show a tracked frame boundary to the nearest hundredth in the inspector. */
+function spotlightTime(ms: number) {
+  const hundredths = Math.round(ms / 10);
+  return formatTime(hundredths * 10) + (hundredths % 10);
+}
+
 export function CalloutControls({
   arrow,
-  analyzing,
+  timeMs,
+  tracking,
+  onFollow,
+  onFreeze,
+  onKeepLoss,
+  onReview,
+  onCancelTracking,
+  canTrack,
   appearance,
   onPreviewAppearance,
   onFinishAppearance,
@@ -173,7 +328,14 @@ export function CalloutControls({
   onDone,
 }: {
   arrow: TimelineCallout;
-  analyzing: boolean;
+  timeMs: SharedValue<number>;
+  tracking: boolean;
+  onFollow: () => void;
+  onFreeze: () => void;
+  onKeepLoss: (keep: boolean) => void;
+  onReview: () => void;
+  onCancelTracking: () => void;
+  canTrack: boolean;
   appearance: CalloutAppearance | null;
   onPreviewAppearance: (next: CalloutAppearance) => void;
   onFinishAppearance: (save: boolean) => void;
@@ -198,7 +360,7 @@ export function CalloutControls({
         <View
           style={[styles.shapeGroup, { backgroundColor: theme.backgroundElement }]}
           accessibilityRole="radiogroup"
-          accessibilityLabel="Callout shape">
+          accessibilityLabel="Spotlight shape">
           {SHAPES.map(({ type, label, icon }) => (
             <View key={type} style={wide ? styles.quarter : styles.half}>
               <Tool
@@ -245,28 +407,62 @@ export function CalloutControls({
     );
   }
 
+  if (tracking)
+    return (
+      <View style={styles.panel} onAccessibilityEscape={onCancelTracking}>
+        <Text accessibilityLiveRegion="polite" style={[styles.status, { color: theme.text }]}>
+          Following target across frames…
+        </Text>
+        <Command label="Cancel tracking" id="callout.follow.cancel" onPress={onCancelTracking} />
+      </View>
+    );
   return (
     <View style={styles.panel} testID="callout.controls">
       <Text
         accessibilityLiveRegion="polite"
         maxFontSizeMultiplier={MaxTextScale}
         style={[styles.status, { color: theme.textSecondary }]}>
-        {analyzing ? 'Finding the callout end…' : 'Callout'} · {formatTime(arrow.startMs)} –{' '}
-        {formatTime(arrow.endMs)}
+        Spotlight · {spotlightTime(arrow.startMs)} – {spotlightTime(arrow.endMs)}
       </Text>
+      {arrow.samples && <FollowStatus arrow={arrow} timeMs={timeMs} />}
+      <SpotlightMode
+        follow={!!arrow.samples}
+        canTrack={canTrack}
+        onChange={(follow) => (follow ? onFollow() : onFreeze())}
+      />
       <View style={styles.row}>
         <Tool
           label="Start here"
           icon="arrow.left.to.line"
-          accessibilityLabel="Start callout at playhead"
+          accessibilityLabel="Start spotlight at playhead"
           onPress={() => onTrim('startMs')}
         />
         <Tool
           label="End here"
           icon="arrow.right.to.line"
-          accessibilityLabel="End callout at playhead"
+          accessibilityLabel="End spotlight at playhead"
           onPress={() => onTrim('endMs')}
         />
+        {arrow.samples && (
+          <Tool
+            label="Keep loss"
+            icon={arrow.keepLoss ? 'checkmark.square.fill' : 'square'}
+            id="callout.follow.keepLoss"
+            checkRole="checkbox"
+            checked={arrow.keepLoss === true}
+            accessibilityHint="Keep the spotlight visible when its target is temporarily lost for longer than one second."
+            onPress={() => onKeepLoss(!arrow.keepLoss)}
+          />
+        )}
+        {!!arrow.review?.length && (
+          <Tool
+            label="Review loss"
+            accessibilityLabel={`Review next lost target interval, ${arrow.review.length} to review`}
+            icon="exclamationmark.triangle.fill"
+            id="callout.follow.review"
+            onPress={onReview}
+          />
+        )}
       </View>
       <View style={styles.row}>
         <Tool
@@ -275,8 +471,12 @@ export function CalloutControls({
           id="callout.shape"
           onPress={() => onPreviewAppearance({ type: arrow.type, text: arrow.text })}
         />
-        <Tool label="Move" icon="arrow.up.and.down.and.arrow.left.and.right" onPress={onMove} />
-        <Command done label="Done editing callout" onPress={onDone} id="callout.done" />
+        {arrow.samples ? (
+          canTrack && <Tool label="Retarget" icon="scope" id="callout.follow" onPress={onFollow} />
+        ) : (
+          <Tool label="Move" icon="arrow.up.and.down.and.arrow.left.and.right" onPress={onMove} />
+        )}
+        <Command done label="Done editing spotlight" onPress={onDone} id="callout.done" />
         <Tool label="Remove" icon="trash" destructive onPress={onRemove} />
       </View>
     </View>
@@ -306,6 +506,17 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   toolLabel: { fontSize: 11, fontWeight: '500', textAlign: 'center' },
+  modeGroup: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4 },
+  modeButton: {
+    minHeight: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  modeLabel: { fontSize: 13, fontWeight: '600' },
   commandRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

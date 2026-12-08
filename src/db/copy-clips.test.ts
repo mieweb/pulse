@@ -1,3 +1,4 @@
+import { makeFollowTrack } from '@/core/media/callout-follow';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   existsSync,
@@ -172,11 +173,42 @@ async function target(): Promise<{ draftId: string; x: string; y: string }> {
 }
 
 describe('copyClipsInto', () => {
+  it('copies the source photo into the destination draft for later narration', async () => {
+    const src = await source();
+    const dst = await target();
+    const photo = `drafts/${src.draftId}/segments/${src.a}.still.jpg`;
+    put(photo);
+    conn.runSync('UPDATE segments SET still_image = ? WHERE id = ?', photo, src.a);
+    const {
+      segmentIds: [copied],
+    } = await copyClipsInto(dst.draftId, src.draftId, [src.a], { at: 'end' });
+    const path = conn.getAllSync<{ path: string }>(
+      'SELECT still_image AS path FROM segments WHERE id = ?',
+      copied,
+    )[0].path;
+    expect(path).toBe(`drafts/${dst.draftId}/segments/${copied}.still.jpg`);
+    expect(read(path)).toBe(photo);
+  });
+
   it('gives each copied callout its own editable identity, and duplicates the project burn-in setting', async () => {
     const src = await source();
     const dst = await target();
     const arrow = {
       id: 'button',
+      follow: makeFollowTrack(
+        {
+          startMs: 600,
+          endMs: 2200,
+          referenceMs: 600,
+          referenceX: 0.1,
+          referenceY: 0.2,
+          video: { width: 320, height: 240, rotation: 0 },
+        },
+        [
+          [600, 0.1, 0.2, 1, true],
+          [1500, 0.25, 0.5, 0.9, true],
+        ],
+      ),
       sourceLineage: src.b,
       type: 'circle' as const,
       x: 0.1,

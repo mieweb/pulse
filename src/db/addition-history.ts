@@ -44,6 +44,7 @@ export function trimAdditionHistory(
 export function additionHistoryBefore(
   conn: SQLiteDatabase,
   draftId: string,
+  source: 'active' | 'persisted' = 'active',
 ): PersistedHistory | null {
   try {
     const row = drizzle(conn)
@@ -53,7 +54,7 @@ export function additionHistoryBefore(
       .get();
     const stored = parsePersistedHistory(row?.value, draftId);
     if (stored) assertHistoryOwnership(stored, draftId, historyOwners(conn));
-    const active = undoAdditionSnapshot(draftId);
+    const active = source === 'active' && undoAdditionSnapshot(draftId);
     const history = active
       ? { version: 1 as const, checkpoint: historyCheckpoint(conn, draftId), ...active }
       : stored;

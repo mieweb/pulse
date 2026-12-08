@@ -37,8 +37,9 @@ export function stepBoundary(k: number, delta: number, count: number): number {
  * Where an editor the recorder goes back to on its Edit puts its playhead (`returnEditorTo`): at the
  * clip tapped in the bar, else at the insert cursor.
  */
-export function editAnchor(at: RecorderEditAt): ClipAnchor {
-  return 'clipId' in at ? { before: at.clipId } : at.anchor;
+export function editAnchor(at: RecorderEditAt): ClipAnchor & { narrateStillId?: string } {
+  if ('anchor' in at) return at.anchor;
+  return at.voiceover ? { before: at.clipId, narrateStillId: at.clipId } : { before: at.clipId };
 }
 
 // --- Following the draft --------------------------------------------------------------------------

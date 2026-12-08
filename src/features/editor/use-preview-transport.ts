@@ -81,6 +81,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
   const mode = useSharedValue<number>(Mode.idle);
   const trimTarget = useSharedValue(0);
   const playingNow = useSharedValue(false);
+  const recordingEnd = useSharedValue<number | null>(null);
   const anchorMs = useSharedValue(0);
   const anchorAt = useSharedValue(0);
   const lastSent = useSharedValue(-1);
@@ -227,7 +228,27 @@ export function usePreviewTransport(recordingSession = false, active = true) {
           timeMs.set(ms);
         }
       },
+      // An extended take owns the playhead up to this cut. Moving frames correct its
+      // clock as usual. A stationary picture has no frame updates, so the same UI clock
+      // advances it from the microphone start without seeking or playing the next beat.
+      beginBeatRecording: (startMs: number, endMs: number) => {
+        c.target = null;
+        c.lastMs = startMs;
+        timeMs.set(startMs);
+        anchorMs.set(startMs);
+        anchorAt.set(Date.now());
+        recordingEnd.set(endMs);
+      },
+      endBeatRecording: () => {
+        if (recordingEnd.get() == null) return;
+        c.lastMs = timeMs.get();
+        c.setPlayingState(false);
+        recordingEnd.set(null);
+      },
       onTime: (ms: number, isPlaying: boolean) => {
+        // A held frame, including the last frame of moving picture, can keep reporting
+        // its paused position while input continues. Keep the cursor on the capture clock.
+        if (!isPlaying && recordingEnd.get() != null) return;
         // The first frame (0) of a preview about to seek to where the editor opened isn't news.
         if (c.placeMs != null) return;
         // Paused with a seek still on its way (or one waiting for a rebuild): an earlier seek's
@@ -409,8 +430,11 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         lastSent.set(t);
         scheduleOnRN(onTarget, t);
       }
-    } else if (playingNow.get()) {
-      timeMs.set(Math.min(totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get())));
+    } else {
+      const end = recordingEnd.get();
+      if (end != null || playingNow.get()) {
+        timeMs.set(Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get())));
+      }
     }
   });
 

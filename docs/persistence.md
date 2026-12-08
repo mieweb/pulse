@@ -9,6 +9,54 @@ of its own (a namespace), and adds three tables that never leave the phone: the 
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
 
+## Captured still beats
+
+New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
+MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
+voiceover and the new picture duration commit together. If the picture needs a longer movie,
+the replacement is written before the transaction. Shorter retakes use an earlier out-point
+in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
+photo as well as the clip. When narration changes a whole still’s duration, spatial edits in
+the open and saved Undo stacks follow its new out-point. Explicit trim endpoints stay fixed.
+A split or cut waiting in Redo was recorded against the previous still movie and its ranges.
+Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
+imports and video clips have a null `still_image`.
+
+Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
+file and its trim window stay intact. The hold and narration commit together. A take’s
+picture anchor identifies the source out-point where the hold begins, so a shorter retake
+or Undo can restore the previous cut. Preview and export render the same frame through
+the hold. Earlier recordings that span a video and a still retain their original anchors.
+
+A project cut that shortens a frozen ending limits the stored microphone windows at that frame.
+Its Undo receipt stores the affected frozen windows. Unrelated windows stay on the take. A
+later recording can extend the picture again while the words removed by the cut stay trimmed.
+An edited copy associates the retained narration with the copied frame’s new identity. Split
+replay recalculates the hold from the surviving narration and retains any independent picture
+hold. Adding a clip with **Other Pulse** or to a **Summary** copies its visible frozen ending
+as picture timing. The copied clip stores its duration and source out-point in the edit’s
+`baseWindow`. Recording across that frame and removing the recording preserves the copied
+duration. A later Extend take can lengthen it further. Trimming past that frame hides the
+hold, and returning to its out-point restores it.
+
+On a narration edit, older drafts can recover a missing limit from the retained picture and its
+saved cut history. The Undo receipt records the changed frozen windows. A visible portion of a
+hold can still bound the audio when that history has expired. If the receipt exceeds the
+existing picture-history limits, the narration write rolls back and preserves the saved cut,
+recording and Undo history. Older edited copies may lack ownership metadata. Before changing
+narration or trimming the copy, Pulse preserves its known picture hold at the original
+out-point. Removing the take or restoring the trimmed frame keeps that duration. If neither the
+saved picture nor history records an earlier hold, its length cannot be recovered. For older
+Other Pulse copies without a baseline, a visible freeze beyond the last surviving microphone
+sample identifies picture-owned time. If surviving audio already accounts for the entire
+freeze, the old row cannot distinguish copied timing from a narration-owned ending.
+
+For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
+microphone samples that belong to it. The current picture sets their playback duration.
+The take row retains its original audio trims and Fit to beat setting. Creating an edited
+project copy can add a `pictureRate` factor to the copied anchor to preserve a speed change
+already applied to that audio. Earlier anchors use a factor of 1.
+
 ## Saves
 
 `src/db/durability.ts` sets these pragmas when the database opens:
@@ -90,9 +138,10 @@ its authorship. The upload's video title continues to come from the project name
 ### Beat titles
 
 An optional title on each segment is independent of its stable badge number. Migration
-`0032` leaves existing beats untitled. The editor trims surrounding whitespace on save and
-stores a blank title as null. Renaming updates the project timestamp. It leaves the media,
-captions, and cached export intact.
+`0034` leaves existing beats untitled. Libraries and backups from the beat-title preview
+keep their titles while receiving the still-image and narration-hold columns. The editor trims
+surrounding whitespace on save and stores a blank title as null. Renaming updates the project
+timestamp and leaves the media, captions, and cached export intact.
 
 Reordering, duplicating a project, copying beats into a project or summary, and transferring
 a `.pulse` file carry authored titles. Splitting a titled beat gives both pieces its title.
@@ -254,7 +303,12 @@ the limit applies again when the batch closes. Addition Undo checks every record
 storage, so a delayed live-query update cannot discard or partly undo the operation.
 
 Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
-picture. Start and end times use the clip’s source clock. Placement saves the source frame duration
+picture. Moving-picture times use the clip’s source clock. A callout that continues onto a
+frozen ending also stores the source out-point as `holdAtMs`. Times beyond it count elapsed
+milliseconds on that frame, so a speed edit moves the start of the hold and keeps the callout
+at the same offset within it. Trimming to another final frame hides the frozen portion.
+Splits and edited copies keep only the visible portion of the callout on each retained beat.
+Placement saves the source frame duration
 so trims use the same frame as the native picture. For older callouts on trimmed clips, preview,
 export, Send and the host catalog recover that frame duration from the source file. The catalog
 checks the resolved times before offering a saved movie. Splitting a beat or saving an AI-edited
@@ -288,6 +342,48 @@ Placement and its automatically detected end share one Undo step. A manual timin
 shape, text or removal edit records its own before/after value. The overlay and its history
 commit in the same SQLite transaction. Undo or a later manual edit prevents a pending detector
 result from replacing the stored timing.
+
+A callout with **Follow target** also stores its analyzed source window, reference time and
+upright source point, video dimensions and rotation, and a timestamped path. Each sample
+holds until the next source presentation timestamp. A lost sample retains the last reliable
+position and records its confidence. Identical consecutive states share a record. Split
+clips keep the state on screen at the cut, including a frame held across it. Preview and
+export project these coordinates through the current crop, rotation, mirror, trim and speed.
+An automatic spotlight has two end times. The track records how far Pulse looked for the
+target. The callout ends at the first lost source timestamp if no later frame regains lock.
+During a temporary loss, the spotlight holds its last reliable position for one second of
+edited playback, then disappears until the target returns. When a trim or split starts
+inside that loss, the timer still runs from the first lost frame. The optional per-spotlight
+`keepLoss` boolean keeps that position visible throughout a temporary loss. A missing
+value uses the one-second default. Changing the preference preserves the saved analysis.
+The timeline bar and export use the callout end. The longer analyzed window
+keeps confidence, **Review loss** and **Retarget** available after that end. Reopening an
+older spotlight computes its automatic end from the saved track without running the
+detector again. **End here** keeps a manually chosen boundary.
+
+**Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
+preview enters the document with the completed path as one undoable placement.
+A static callout records whether its end came from placement or departure detection
+(`endMode: automatic`) or from **End here** (`manual`). **Follow target** uses the existing
+mark on its first visible frame. For an automatic callout, it scans to the current beat end
+and saves the end it detects.
+For older records, retained placement history can confirm an automatic end. A manually
+edited or untraceable static end keeps its stored time. **Retarget** can change the detected
+end of an automatic spotlight and preserves an explicit manual end.
+
+A manual **Start here** or **End here** edit within the analyzed window reuses the saved path.
+Extending beyond it tracks the requested source interval using the original reference picture
+and target point. Split copies can read that reference from elsewhere in the same source file.
+The new timing and trajectory commit together as one Undo step after analysis succeeds.
+Cancelling an extension or a read failure preserves the previous timing and path. For an older
+draft whose callout already extends past its saved path, setting that boundary again also
+analyzes the uncovered interval.
+
+The optional `follow` field fits the existing segment JSON. Each changed frame takes 14
+bytes before base64 encoding. A 36,000-frame request has at most 672,000 characters of
+sample data. The saved-history size limit still applies across the project. A shape change
+can therefore keep both sides of a maximum-length path in one Undo step. Tracking completes
+as one edit. Cancelling leaves the previous callout available. [Spotlight verification](testing/spotlights.md)
 
 Migration 0022 adds `drafts.undo_history`: version 1 JSON containing both stacks and a checkpoint
 of the current clip order, sources, edits, edited captions and draft caption position. A draft
@@ -500,6 +596,20 @@ cause videos to be deleted.
 
 **Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
 if a schema column is missing from the export.
+
+In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
+text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
+also carries its `follow` path, confidence samples and analyzed interval. New documents omit an
+unset overlay field. Portable Undo and Redo use the receipt kind `spotlight` and
+the same `spotlights` field on captured segment rows. The file-mode PulseKit project uses this
+format too.
+
+Import also reads the earlier `callouts` field and `callout` receipts. If a row contains both
+fields, import keeps `spotlights` order followed by IDs found only in `callouts`. It accepts
+identical definitions of an ID once and rejects conflicting definitions before copying any
+draft. Shape data, IDs, timing and packed paths carry through unchanged. Builds that only know
+the legacy names cannot open a document carrying the new field or receipt. Full-library backups
+carry the SQLite database with its existing `callouts` column and Undo format.
 
 **Integrity and safety**, checked before anything in the library is touched:
 - Each file's MD5 is computed natively (`File.info({ md5: true })`) and checked on import.

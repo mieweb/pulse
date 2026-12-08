@@ -200,6 +200,7 @@ type Props = {
   beatTitle: string | null;
   onTitle?: () => void;
   muted: boolean;
+  onNarrate?: () => void;
   speed: number;
   editable: boolean;
   edited: boolean;
@@ -221,6 +222,17 @@ type Props = {
 export function ClipToolbar(p: Props) {
   const theme = useTheme();
   const tools: Tool[] = [
+    ...(p.onNarrate
+      ? [
+          {
+            key: 'narrate',
+            label: 'Narrate',
+            accessibilityLabel: 'Narrate this still',
+            icon: 'mic.fill' as const,
+            onPress: p.onNarrate,
+          },
+        ]
+      : []),
     {
       key: 'title',
       label: 'Beat title',

@@ -64,10 +64,16 @@ jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri
   virtual: true,
 });
 
+const mockCapturePhoto = jest.fn<() => Promise<{ filePath: string }>>();
+const mockAddMediaClips = jest.fn<typeof import('./add-media-clips').addMediaClips>();
+jest.mock('./add-media-clips', () => ({
+  addMediaClips: (...args: Parameters<typeof mockAddMediaClips>) => mockAddMediaClips(...args),
+}));
 const mockCreateRecorder = jest.fn<() => Promise<unknown>>();
 jest.mock('react-native-vision-camera', () => ({
   CommonResolutions: { FHD_16_9: {} },
   VisionCamera: {
+    createPhotoOutput: () => ({ capturePhotoToFile: mockCapturePhoto }),
     createVideoOutput: () => ({
       createRecorder: mockCreateRecorder,
       setOutputSettings: async () => {},
@@ -508,4 +514,84 @@ describe('the camera output after a failed take (#314)', () => {
       expect(mockCreateRecorder.mock.contexts[1]).toBe(after.videoOutput);
     },
   );
+});
+
+describe('capturing stills', () => {
+  beforeEach(() => {
+    mockAddMediaClips.mockImplementation(async ([item], draft, { onAdded }) => {
+      const draftId = typeof draft === 'string' ? draft : await draft();
+      const id = item.uri.split('/').pop()!;
+      onAdded?.(id);
+      return { draftId, added: [id], skipped: [], cancelled: false };
+    });
+  });
+
+  it('exposes each frame at its tap and saves in order even when the last native file arrives first', async () => {
+    const recorder = readyRecorder();
+    const first = Promise.withResolvers<{ filePath: string }>();
+    mockCapturePhoto
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ filePath: '/two.jpg' })
+      .mockResolvedValueOnce({ filePath: '/three.jpg' });
+    const shots = [recorder.captureStill(), recorder.captureStill(), recorder.captureStill()];
+    expect(mockCapturePhoto).toHaveBeenCalledTimes(3);
+    expect(renderRecorder().savingStills).toBe(true);
+    const close = recorder.finalizeRecording();
+    recorder.toggleRecording();
+    expect(mockCreateRecorder).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(mockAddMediaClips).not.toHaveBeenCalled();
+    first.resolve({ filePath: '/one.jpg' });
+    await close;
+    expect((await Promise.all(shots)).map((s) => s?.clipId)).toEqual([
+      'one.jpg',
+      'two.jpg',
+      'three.jpg',
+    ]);
+    expect(mockAddMediaClips.mock.calls.map(([[item]]) => item.uri)).toEqual([
+      'file:///one.jpg',
+      'file:///two.jpg',
+      'file:///three.jpg',
+    ]);
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([
+      'file:///one.jpg',
+      'file:///two.jpg',
+      'file:///three.jpg',
+    ]);
+    expect(renderRecorder().savingStills).toBe(false);
+  });
+
+  it('saves a subsequent still after a native capture or disk write fails', async () => {
+    const recorder = readyRecorder();
+    mockCapturePhoto
+      .mockRejectedValueOnce(new Error('Camera unavailable'))
+      .mockResolvedValueOnce({ filePath: '/two.jpg' })
+      .mockResolvedValueOnce({ filePath: '/three.jpg' });
+    mockAddMediaClips.mockRejectedValueOnce(new Error('Write failed'));
+    const saved = await Promise.all([
+      recorder.captureStill(),
+      recorder.captureStill(),
+      recorder.captureStill(),
+    ]);
+    expect(saved).toEqual([null, null, { draftId: 'draft', clipId: 'three.jpg' }]);
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///two.jpg', 'file:///three.jpg']);
+    expect(mockShowToast).toHaveBeenCalledTimes(2);
+  });
+
+  it('captures the Android preview without rebinding the video session and releases its bitmap', async () => {
+    mockOS = 'android';
+    const recorder = readyRecorder();
+    const dispose = jest.fn();
+    const save = jest.fn(async () => '/android.jpg');
+    recorder.cameraRef.current = {
+      takeSnapshot: async () => ({ saveToTemporaryFileAsync: save, dispose }),
+    } as unknown as CameraRef;
+    expect(recorder.photoOutput).toBeNull();
+    await expect(recorder.captureStill()).resolves.toEqual({
+      draftId: 'draft',
+      clipId: 'android.jpg',
+    });
+    expect(save).toHaveBeenCalledWith('jpg', 90);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
 });

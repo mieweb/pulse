@@ -25,6 +25,7 @@ export function toMergeClip(s: Segment): MergeClip {
     uri: absolutize(r.file),
     startMs: r.inMs,
     endMs: r.outMs,
+    ...(s.holdEndMs && { holdEndMs: s.holdEndMs }),
     speed: r.speed,
     muted: r.muted,
     rotation: ((4 - r.rotation) % 4) * 90,
@@ -88,6 +89,7 @@ export async function mergeWithEditor(
       lines: overlays.lines,
       style: captionStyleFor(overlays.captionY),
       signal,
+      onProgress: (p) => onProgress(0.45 + p * 0.25),
     });
     try {
       if (!raster.frames.length) {
@@ -100,7 +102,7 @@ export async function mergeWithEditor(
         height,
         raster.frames,
         signal,
-        (p) => onProgress(0.45 + 0.55 * p),
+        (p) => onProgress(0.7 + 0.3 * p),
       );
       return { path, durationMs: result.durationMs };
     } finally {

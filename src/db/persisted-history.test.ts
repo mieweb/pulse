@@ -219,12 +219,47 @@ describe('saved Undo data validation', () => {
     expect(copy().past[0]).not.toHaveProperty('legacyAnchors');
     expect(copy().past[0]).toHaveProperty('splits');
 
+    // A held-frame cut can leave a different microphone window on each surviving take.
+    const shortened = [
+      { lineage: 'a', holdAtMs: 3000, startMs: 3000, inMs: 0, fromMs: 4000, toMs: 1000 },
+    ];
+    const perTake = parse(
+      history(
+        [
+          {
+            ...cut,
+            legacyAnchors: {
+              ...cut.legacyAnchors,
+              holds: { other: shortened, deleted: shortened },
+            },
+          },
+        ],
+        [],
+      ),
+    )!;
+    const remapped = remapPersistedHistory(perTake, {
+      draftId: 'copy',
+      mapId: (id) => 'copy-' + id,
+      mapPath: (p) => p.replace('drafts/d/', 'drafts/copy/'),
+      mapTakeId: (id) => (id === 'deleted' ? undefined : 'copy-' + id),
+    });
+    expect(remapped.past[0]).toMatchObject({
+      legacyAnchors: {
+        before: { 'copy-take': 'opaque old anchor', 'copy-other': null },
+        after,
+        holds: { 'copy-other': shortened },
+      },
+    });
+    expect(parsePersistedHistory(JSON.stringify(remapped), 'copy')).toEqual(remapped);
+
     for (const invalid of [
       { after: '{broken', before: { take: null } },
       { after, before: {} },
       { after, before: { constructor: null } },
       { after, before: { take: 99 } },
       { after, before: { take: after } },
+      { after, before: {}, holds: { constructor: shortened } },
+      { after, before: {}, holds: { take: [{ ...shortened[0], toMs: 9000 }] } },
     ]) {
       expect(() => parse({ ...saved, past: [{ ...cut, legacyAnchors: invalid }] })).toThrow();
     }

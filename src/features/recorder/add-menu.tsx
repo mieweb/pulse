@@ -1,5 +1,5 @@
 import { type AddMenuProps, addMenuActions } from './add-menu-actions';
-import { ImportButton } from './import-button';
+import { RecorderRoundButton } from './recorder-round-button';
 import { PlusMenu } from './plus-menu';
 
 /**
@@ -9,6 +9,7 @@ import { PlusMenu } from './plus-menu';
  */
 export function AddMenu({
   onImport,
+  onCaptureAndNarrate,
   onRecordScreen,
   screenAvailable,
   onFromAnotherPulse,
@@ -20,11 +21,20 @@ export function AddMenu({
 }: AddMenuProps) {
   return (
     <PlusMenu
-      sections={[addMenuActions({ onImport, onRecordScreen, screenAvailable, onFromAnotherPulse })]}
+      sections={[
+        addMenuActions({
+          onImport,
+          onCaptureAndNarrate,
+          onRecordScreen,
+          screenAvailable,
+          onFromAnotherPulse,
+        }),
+      ]}
       enabled={!disabled && !busy}
       label="Add a clip"
       renderButton={(onPress) => (
-        <ImportButton
+        <RecorderRoundButton
+          icon="plus"
           onPress={onPress}
           disabled={disabled}
           busy={busy}

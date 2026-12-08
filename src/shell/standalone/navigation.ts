@@ -39,6 +39,6 @@ export function openRecorderFromControl(pathname: string) {
  */
 export function editorParams(draftId: string, at: RecorderEditAt): Record<string, string> {
   return 'clipId' in at
-    ? { draftId, clipId: at.clipId }
+    ? { draftId, clipId: at.clipId, ...(at.voiceover ? { narrateStillId: at.clipId } : {}) }
     : { draftId, anchor: anchorToRouteParam(at.anchor) };
 }

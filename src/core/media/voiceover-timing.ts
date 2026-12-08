@@ -1,7 +1,7 @@
 export const MAX_VOICEOVER_RATE = 1.25;
 export const MAX_VOICEOVER_OVERRUN_MS = 2000;
 
-/** Fit this recording only. Subsequent video edits preserve its saved rate and draft position. */
+/** Fit the recording to its original beat. Placement also follows later picture-speed edits. */
 export function fitNarration(durationMs: number, availableMs: number) {
   if (
     !Number.isFinite(availableMs) ||

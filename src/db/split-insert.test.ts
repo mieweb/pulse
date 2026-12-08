@@ -74,6 +74,12 @@ import { composeCaptions } from '@/features/transcription/compose';
 import { removeWords, replaceWordText } from '@/features/transcription/caption-edits';
 // eslint-disable-next-line import/no-restricted-paths -- verify the real native export contract
 import { toMergeClip } from '@/features/export/editor-merge';
+// eslint-disable-next-line import/no-restricted-paths -- check what the native export paints after the split
+import { makeExportOverlays } from '@/features/export/export-overlays';
+// eslint-disable-next-line import/no-restricted-paths -- sample the painted state as the compositor does
+import { sampleAt } from '@/features/transcription/overlay-timing';
+import { makeFollowTrack } from '@/core/media/callout-follow';
+import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
 import { expoDb } from './client';
@@ -1236,6 +1242,82 @@ describe('standalone split at playhead', () => {
     },
   );
 
+  it.each([0.5, 1, 2])(
+    'preserves the loss timeout in the right half of the exported movie at %s×',
+    async (speed) => {
+      const { d, a, anchor } = await setup();
+      await setEditState(a, JSON.stringify({ startMs: 0, endMs: 4000, rotation: 0, speed }));
+      const follow = makeFollowTrack(
+        {
+          startMs: 0,
+          endMs: 4000,
+          referenceMs: 3000,
+          referenceX: 0.8,
+          referenceY: 0.4,
+          video: { width: 1080, height: 1920, rotation: 0 },
+        },
+        [
+          [0, 0.2, 0.4, 1, true],
+          [100, 0.2, 0.4, 0.2, false],
+          [1713.125, 0.2, 0.4, 0.1, false],
+          [3000, 0.8, 0.4, 1, true],
+        ],
+      );
+      await editCallout(
+        d,
+        a,
+        null,
+        {
+          id: 'star',
+          type: 'circle',
+          x: 0.2,
+          y: 0.4,
+          startMs: 0,
+          endMs: 4000,
+          frameMs: 40,
+          follow,
+        },
+        'place',
+      );
+      const before = await segmentsForDraft(d);
+      const [original] = makeExportOverlays(before).callouts;
+      const cutMs = 2000 / speed;
+      const receipt = await splitSegment(d, anchor(before[0], 2000));
+      retained.push(receipt.before);
+      const { callouts } = makeExportOverlays(await segmentsForDraft(d));
+      const right = callouts.find((mark) => mark.startMs === cutMs)!;
+      const hideMs = 100 / speed + 1000;
+      const expected =
+        cutMs < hideMs
+          ? [
+              [cutMs, true],
+              [hideMs, false],
+            ]
+          : [[cutMs, false]];
+      expect(right.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+        ...expected,
+        [3000 / speed, true],
+      ]);
+
+      const visibleAt = (mark: typeof right, ms: number) =>
+        ms >= mark.startMs && ms < mark.endMs && sampleAt(mark.motion!, ms)?.visible === true;
+      expect(right.endMs).toBe(original.endMs);
+      // At every output frame and on both sides of each exact boundary, the retained
+      // picture must paint the same mark it did in the unsplit movie.
+      const frameCount = Math.ceil(((right.endMs - cutMs) * 30) / 1000);
+      const times = Array.from({ length: frameCount }, (_, i) => cutMs + (i / 30) * 1000);
+      for (const edge of [cutMs, hideMs, 3000 / speed, right.endMs]) {
+        times.push(edge - 0.001, edge, edge + 0.001);
+      }
+      for (const ms of times.filter((time) => time >= cutMs && time <= right.endMs)) {
+        expect({ ms, visible: visibleAt(right, ms) }).toEqual({
+          ms,
+          visible: visibleAt(original, ms),
+        });
+      }
+    },
+  );
+
   it('creates adjacent metadata halves with preserved edits/captions and no media-addition event', async () => {
     const t = await setup();
     const receipt = await splitSegment(t.d, t.anchor());
@@ -1384,6 +1466,35 @@ describe('standalone split at playhead', () => {
       }
     },
   );
+
+  it('retains a crossing callout on both halves and the frozen interval only on its original last frame', async () => {
+    const t = await setup();
+    const arrow = {
+      id: 'arrow',
+      type: 'arrow',
+      x: 0.2,
+      y: 0.6,
+      startMs: 1000,
+      endMs: 4400,
+      holdAtMs: 3500,
+    };
+    conn.runSync(
+      'UPDATE segments SET hold_end_ms = ?, callouts = ? WHERE id = ?',
+      1500,
+      JSON.stringify([arrow]),
+      t.a,
+    );
+    const [original] = await segmentsForDraft(t.d);
+    const receipt = await splitSegment(t.d, t.anchor(original, 1500));
+    retained.push(receipt.before);
+    const [left, right] = await segmentsForDraft(t.d);
+    const [leftArrow] = JSON.parse(left.callouts!);
+    expect(leftArrow).toMatchObject({ id: 'arrow', startMs: 1000, endMs: 1500 });
+    expect(leftArrow).not.toHaveProperty('holdAtMs');
+    expect(JSON.parse(right.callouts!)).toMatchObject([
+      { startMs: 1500, endMs: 4400, holdAtMs: 3500 },
+    ]);
+  });
 
   it('keeps trim/reset within each standalone half and normalizes a legacy source', async () => {
     const t = await setup(true);

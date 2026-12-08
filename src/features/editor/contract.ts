@@ -11,6 +11,8 @@ export type EditorScreenProps = {
   draftId: string;
   /** Opens paused at this clip's start, the timeline fitted to it (a clip tapped in the recorder). */
   clipId?: string;
+  /** Open Voiceover for this captured still as soon as its picture is ready. */
+  narrateStillId?: string;
   /**
    * Opens paused at this clip boundary (`timeAtAnchor`: the start of the clip it names, or the end):
    * the recorder's insert cursor, on its Edit. `clipId` wins when both are given.

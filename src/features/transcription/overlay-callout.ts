@@ -60,6 +60,7 @@ export type PreparedCallout = {
   y: number;
   startMs: number;
   endMs: number;
+  motion: OverlayCallout['motion'];
   body: Body;
   hit: CalloutHitRegion;
   bounds: OverlayRect;
@@ -193,6 +194,7 @@ export function prepareCallouts(
         y: item.y,
         startMs: item.startMs,
         endMs: item.endMs,
+        motion: item.motion,
         body,
         hit,
         bounds: calloutBounds(hit),

@@ -19,15 +19,18 @@ import { Accent, SystemColors } from '@/constants/theme';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { EaseOut } from '@/constants/motion';
 import { haptics } from '@/utils/haptics';
+import { sourceAtTime } from '@/utils/segment-window';
 import type { VoiceoverTake } from '@/db/schema';
 import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
 import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
+import { lastFrameAt } from './clip-split';
 import {
   anyFrame,
   frameStep,
   frameTimes,
   framesOf,
+  nearHeldFrameMs,
   tileWidth,
   useFrames,
   type FrameWant,
@@ -53,7 +56,7 @@ import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 import { voiceoverTakeName } from './voiceover-take-name';
-import type { TimelineCallout } from './callout-timing';
+import { calloutLaneTime, REVIEW_MARKER_WIDTH, type TimelineCallout } from './callout-timing';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
@@ -147,6 +150,8 @@ export type CaptionDrag = {
 type Props = {
   clips: EditorClip[];
   beatTitles: ReadonlyMap<string, string | null>;
+  frameMs: readonly number[];
+  canvasFrameMs: number;
   covers: ReadonlyMap<string, string | null>;
   peaks: ReadonlyMap<string, Peaks | null>;
   layout: TimelineLayout;
@@ -298,12 +303,16 @@ export function TimelineStrip(props: Props) {
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
     tap: (ms: number) => latest.current.onTap?.(ms),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
-    calloutTap: (ms: number) => {
+    calloutTap: (ms: number, zoom: number) => {
       const props = latest.current;
-      const hits = props.callouts.filter((a) => a.startMs <= ms && ms < a.endMs);
+      const hits = props.callouts.flatMap((a) => {
+        const at = calloutLaneTime(a, ms, zoom);
+        return at === undefined ? [] : [{ id: a.id, at }];
+      });
       if (hits.length) {
         const i = hits.findIndex((a) => a.id === props.selectedCalloutId);
-        props.onCalloutTap(hits[(i + 1) % hits.length].id, ms);
+        const hit = hits[(i + 1) % hits.length];
+        props.onCalloutTap(hit.id, hit.at);
       }
     },
     voiceoverTap: (ms: number, z: number) => {
@@ -533,7 +542,7 @@ export function TimelineStrip(props: Props) {
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
         const y = e.y - RULER_HEIGHT - calloutLane.get();
         if (y < 0 && y >= -calloutLane.get()) {
-          scheduleOnRN(calloutTap, ms);
+          scheduleOnRN(calloutTap, ms, zoomNow.get());
           return;
         }
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
@@ -768,6 +777,18 @@ export function TimelineStrip(props: Props) {
   const centerMs = pageStart + pageMs / 2;
   // Each clip's tile width: its picture's shape as edited.
   const tileWs = clips.map((c, i) => tileWidth(anyFrame(c.uri), coverImages[i] ?? null, c.edit));
+  const heldFrames = useMemo(
+    () =>
+      clips.map((clip, i) => {
+        if (!clip.merge.holdEndMs || i === trimming) return undefined;
+        const sourceFrame = props.frameMs[i] > 0 ? props.frameMs[i] : 1000 / 30;
+        // A speed edit may skip source frames. Repeat the picture from the last canvas tick.
+        const lastTick = lastFrameAt(clip.edit, 0, sourceFrame, props.canvasFrameMs);
+        const sourceMs = sourceAtTime(clip.edit, 0, lastTick, sourceFrame);
+        return { sourceMs, durationMs: clip.merge.holdEndMs };
+      }),
+    [clips, props.frameMs, props.canvasFrameMs, trimming],
+  );
   const wants: (FrameWant & { distance: number })[] = [];
   clips.forEach((c, i) => {
     const start = layout.starts[i] ?? 0;
@@ -786,7 +807,15 @@ export function TimelineStrip(props: Props) {
       if (to > from) near = frameTimes(step, from, to, c.sourceMs);
       near.sort((a, b) => Math.abs(a - centerSrc) - Math.abs(b - centerSrc));
     }
-    wants.push({ id: c.id, uri: c.uri, near, nearStep: step, sourceMs: c.sourceMs, distance });
+    wants.push({
+      id: c.id,
+      uri: c.uri,
+      near,
+      nearStep: step,
+      heldMs: nearHeldFrameMs(heldFrames[i], end, nearFrom, nearTo),
+      sourceMs: c.sourceMs,
+      distance,
+    });
   });
   wants.sort((a, b) => a.distance - b.distance);
   const framesVersion = useFrames(wants);
@@ -803,6 +832,7 @@ export function TimelineStrip(props: Props) {
         return {
           inMs: c.edit.startMs,
           speed: c.edit.speed,
+          heldFrame: heldFrames[i],
           sourceMs: c.sourceMs,
           muted: c.edit.muted,
           peaks: peaks.get(c.uri) ?? null,
@@ -819,7 +849,7 @@ export function TimelineStrip(props: Props) {
     },
     // `framesVersion` is what says the frames changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [clips, peaks, coverImages, framesVersion],
+    [clips, peaks, coverImages, heldFrames, framesVersion],
   );
 
   return (
@@ -992,9 +1022,10 @@ function CalloutBlock({
   onSelect: (id: string, ms: number) => void;
 }) {
   const { startMs, endMs } = arrow;
+  const reviewOnly = startMs === endMs && arrow.terminalLossMs !== undefined;
   const position = useAnimatedStyle(() => ({
     left: startMs * zoom.get(),
-    width: Math.max(2, (endMs - startMs) * zoom.get()),
+    width: reviewOnly ? REVIEW_MARKER_WIDTH : Math.max(2, (endMs - startMs) * zoom.get()),
   }));
   const select = () => onSelect(arrow.id, startMs);
   return (
@@ -1002,17 +1033,49 @@ function CalloutBlock({
       pointerEvents="none"
       accessible
       accessibilityRole="button"
-      accessibilityLabel="Edit callout"
+      accessibilityLabel={
+        reviewOnly
+          ? 'Review spotlight with no locked frames'
+          : arrow.samples
+            ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
+            : 'Edit fixed spotlight'
+      }
       accessibilityState={{ selected }}
       onAccessibilityTap={select}
       accessibilityActions={Platform.OS === 'android' ? [{ name: 'activate' }] : undefined}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'activate') select();
       }}
-      style={[styles.callout, selected && styles.selectedVoiceover, position]}>
+      style={[
+        styles.callout,
+        reviewOnly && styles.reviewMarker,
+        selected && styles.selectedVoiceover,
+        position,
+      ]}>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
-        ↗ Callout
+        {reviewOnly
+          ? '!'
+          : arrow.samples
+            ? arrow.review?.length
+              ? '⚠ Spotlight'
+              : '◎ Spotlight'
+            : '◎ Fixed spotlight'}
       </Text>
+      {arrow.review
+        ?.filter((r) => r.startMs < endMs)
+        .map((r) => (
+          <View
+            key={r.startMs}
+            style={[
+              styles.calloutReview,
+              {
+                left: `${(100 * (r.startMs - startMs)) / (endMs - startMs)}%`,
+                width: `${(100 * (Math.min(r.endMs, endMs) - r.startMs)) / (endMs - startMs)}%`,
+              },
+            ]}
+          />
+        ))}
+      {!reviewOnly && arrow.terminalLossMs === endMs && <View style={styles.calloutEndReview} />}
     </Animated.View>
   );
 }
@@ -1038,12 +1101,14 @@ function VoiceoverBlock({
     width: voiceoverWidth(duration, zoom.get()),
   }));
   const name = voiceoverTakeName(bar.take);
+  const rate = (bar.playbackRate ?? 1).toFixed(2);
+  const label = rate === '1.00' ? name : `${name} · ${rate}×`;
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
+      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
       accessibilityHint={
         onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
       }
@@ -1055,8 +1120,7 @@ function VoiceoverBlock({
         numberOfLines={1}
         maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
         style={styles.voiceoverLabel}>
-        {name}
-        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
+        {label}
       </Text>
     </Animated.View>
   );
@@ -1075,6 +1139,21 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffd440',
     overflow: 'hidden',
     justifyContent: 'center',
+  },
+  calloutReview: { position: 'absolute', bottom: 0, height: 4, backgroundColor: '#932d12' },
+  calloutEndReview: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    backgroundColor: '#932d12',
+  },
+  reviewMarker: {
+    alignItems: 'center',
+    backgroundColor: '#ffd440',
+    borderWidth: 2,
+    borderColor: '#932d12',
   },
   calloutLabel: { fontSize: 12, fontWeight: '600', color: '#28200e', paddingHorizontal: 4 },
   voiceover: {

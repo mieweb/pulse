@@ -1,7 +1,7 @@
 import { readCalloutData, validCallout } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
-import { editedThumbRelPath, thumbRelPath } from '@/utils/media-paths';
+import { editedThumbRelPath, isStillImagePath, thumbRelPath } from '@/utils/media-paths';
 
 import { validVoiceoverAnchor } from '@/core/media/voiceover-placement';
 import type { AddedStep, LegacyCutAnchors, Snapshot, Step } from '@/core/types/editor-history';
@@ -81,12 +81,15 @@ function validCaption(value: unknown): boolean {
 }
 
 function validSnapshot(value: unknown): value is Snapshot {
-  if (!object(value) || !keys(value, ['order', 'edits', 'captions', 'captionY'])) return false;
+  if (!object(value) || !keys(value, ['order', 'edits', 'captions', 'captionY', 'fixedStillEnds']))
+    return false;
   if (!ids(value.order) || !object(value.edits) || !object(value.captions)) return false;
   const order = new Set(value.order);
   return (
     (value.captionY === null ||
       (finite(value.captionY) && value.captionY >= 0 && value.captionY <= 1)) &&
+    (value.fixedStillEnds === undefined ||
+      (ids(value.fixedStillEnds) && value.fixedStillEnds.every((id) => order.has(id)))) &&
     Object.keys(value.edits).length === order.size &&
     Object.keys(value.captions).length === order.size &&
     Object.entries(value.edits).every(([id, edit]) => order.has(id) && nullableString(edit)) &&
@@ -106,6 +109,8 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'label',
       'title',
       'originalFilename',
+      'stillImage',
+      'holdEndMs',
       'durationMs',
       'editedFilename',
       'editedDurationMs',
@@ -128,6 +133,8 @@ function validRow(value: unknown, draftId: string): value is Segment {
     nullableString(value.label) &&
     (value.title == null || typeof value.title === 'string') &&
     safePath(value.originalFilename) &&
+    (value.stillImage == null || isStillImagePath(value.stillImage)) &&
+    (value.holdEndMs == null || (integer(value.holdEndMs) && value.holdEndMs >= 0)) &&
     finite(value.durationMs) &&
     value.durationMs >= 0 &&
     (value.editedFilename === null || safePath(value.editedFilename)) &&
@@ -206,15 +213,44 @@ function validSplit(value: unknown, draftId: string): value is SplitReceipt {
 }
 
 function validLegacyCutAnchors(value: unknown): value is LegacyCutAnchors {
+  if (!object(value) || !keys(value, ['after', 'before', 'holds']) || !object(value.before))
+    return false;
+  const { before, after, holds } = value;
+  if (
+    typeof after !== 'string' ||
+    !validVoiceoverAnchor(after) ||
+    !Object.entries(before).every(
+      ([id, prior]) => isId(id) && nullableString(prior) && prior !== after,
+    )
+  )
+    return false;
+  if (holds === undefined) return Object.keys(before).length > 0;
   return (
-    object(value) &&
-    keys(value, ['after', 'before']) &&
-    typeof value.after === 'string' &&
-    validVoiceoverAnchor(value.after) &&
-    object(value.before) &&
-    Object.keys(value.before).length > 0 &&
-    Object.entries(value.before).every(
-      ([id, prior]) => isId(id) && nullableString(prior) && prior !== value.after,
+    object(holds) &&
+    Object.keys(holds).length > 0 &&
+    Object.entries(holds).every(
+      ([id, cuts]) =>
+        isId(id) &&
+        Array.isArray(cuts) &&
+        cuts.length > 0 &&
+        cuts.every(
+          (c) =>
+            object(c) &&
+            keys(c, ['lineage', 'holdAtMs', 'startMs', 'inMs', 'fromMs', 'toMs']) &&
+            typeof c.lineage === 'string' &&
+            c.lineage.length > 0 &&
+            finite(c.holdAtMs) &&
+            c.holdAtMs > 0 &&
+            finite(c.startMs) &&
+            c.startMs >= 0 &&
+            finite(c.inMs) &&
+            c.inMs >= 0 &&
+            finite(c.fromMs) &&
+            c.fromMs > c.inMs &&
+            finite(c.toMs) &&
+            c.toMs >= 0 &&
+            c.toMs < c.fromMs,
+        ),
     )
   );
 }
@@ -418,7 +454,10 @@ export function assertHistoryOwnership(
   }
   for (const step of [...history.past, ...history.future]) {
     if (step.kind === 'added' && step.legacyAnchors) {
-      for (const id of Object.keys(step.legacyAnchors.before)) {
+      for (const id of [
+        ...Object.keys(step.legacyAnchors.before),
+        ...Object.keys(step.legacyAnchors.holds ?? {}),
+      ]) {
         const owner = owners.takes.get(id);
         if (owner && owner.draftId !== draftId) throw new Error(BAD_HISTORY);
       }
@@ -444,6 +483,7 @@ function requiredPaths(step: Step): Set<string> {
   for (const taken of takenFrom(step)) {
     for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
       out.add(row.originalFilename);
+      if (row.stillImage) out.add(row.stillImage);
       if (row.editedFilename) out.add(row.editedFilename);
       caption(row.captionEdit);
     }
@@ -455,6 +495,16 @@ function requiredPaths(step: Step): Set<string> {
 /** Sources needed for replay, excluding optional thumbnails that can be regenerated. */
 export function requiredHistoryMediaPaths(history: PersistedHistory): Set<string> {
   return new Set([...history.past, ...history.future].flatMap((step) => [...requiredPaths(step)]));
+}
+
+/** Both project documents and SQLite backups must carry usable sources for dormant clips. */
+export function missingHistoryMedia(
+  history: PersistedHistory,
+  available: ReadonlyMap<string, number>,
+): boolean {
+  return [...requiredHistoryMediaPaths(history)].some(
+    (path) => !available.has(path) || (isStillImagePath(path) && available.get(path)! <= 0),
+  );
 }
 
 /** Every reference, also covering pristine/baked thumbnails of dormant clips. */
@@ -496,6 +546,7 @@ export function remapPersistedHistory(
     id: mapId(value.id),
     draftId: remap.draftId,
     originalFilename: mapPath(value.originalFilename),
+    stillImage: value.stillImage ? mapPath(value.stillImage) : null,
     editedFilename: value.editedFilename === null ? null : mapPath(value.editedFilename),
     thumbnail: value.thumbnail === null ? null : mapPath(value.thumbnail),
     captionEdit: caption(value.captionEdit),
@@ -513,13 +564,25 @@ export function remapPersistedHistory(
     ...(value.replaced ? { replaced: value.replaced.map(row) } : {}),
   });
   const cutAnchors = (anchors: LegacyCutAnchors) => {
-    const before: LegacyCutAnchors['before'] = {};
-    for (const [oldId, prior] of Object.entries(anchors.before)) {
-      const newId = remap.mapTakeId?.(oldId);
-      if (newId) before[newId] = prior;
-    }
+    const remapTakes = <T>(values: Record<string, T>) =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([oldId, value]) => {
+          const id = remap.mapTakeId?.(oldId);
+          return id ? [[id, value]] : [];
+        }),
+      );
+    const before = remapTakes(anchors.before);
+    const holds = remapTakes(anchors.holds ?? {});
     // A deleted take travels without its recording. Picture Undo still transfers in full.
-    return Object.keys(before).length ? { legacyAnchors: { after: anchors.after, before } } : {};
+    return Object.keys(before).length || Object.keys(holds).length
+      ? {
+          legacyAnchors: {
+            before,
+            after: anchors.after,
+            ...(Object.keys(holds).length && { holds }),
+          },
+        }
+      : {};
   };
   const step = (value: Step): Step[] => {
     if (value.kind === 'callout') return [{ ...value, clipId: mapId(value.clipId) }];
@@ -537,6 +600,9 @@ export function remapPersistedHistory(
             snapshot: {
               ...value.snapshot,
               order: value.snapshot.order.map(mapId),
+              ...(value.snapshot.fixedStillEnds && {
+                fixedStillEnds: value.snapshot.fixedStillEnds.map(mapId),
+              }),
               edits: Object.fromEntries(
                 Object.entries(value.snapshot.edits).map(([id, edit]) => [mapId(id), edit]),
               ),

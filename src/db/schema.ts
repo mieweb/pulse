@@ -110,7 +110,7 @@ export const drafts = sqliteTable(
  * plays and when the export's merge renders it, so re-editing never compounds loss; reset nulls
  * the edit columns. Older versions baked edits into a re-encoded `editedFilename`, still played
  * when present. The effective file is `editedFilename ?? originalFilename` and the effective
- * duration is `editedDurationMs ?? durationMs`.
+ * motion duration is `editedDurationMs ?? durationMs`. A last-frame hold adds `holdEndMs`.
  */
 export const segments = sqliteTable(
   'segments',
@@ -131,6 +131,10 @@ export const segments = sqliteTable(
     title: text('title'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
+    // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
+    stillImage: text('still_image'),
+    // Extra timeline time showing the last edited frame, after the motion and source audio end.
+    holdEndMs: integer('hold_end_ms'),
     durationMs: integer('duration_ms').notNull(),
     // A baked edit from an older version (relative path; null for edits stored as settings), and
     // the clip's edited timeline length (null when unedited).
@@ -380,12 +384,14 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
   burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };
-// Older Undo snapshots can predate lineage, callouts, and beat titles.
+// Older Undo snapshots can predate picture lineage, callouts, beat titles, and narration holds.
 export type Segment = Omit<
   typeof segments.$inferSelect,
-  'voiceoverLineage' | 'callouts' | 'title'
+  'voiceoverLineage' | 'callouts' | 'title' | 'stillImage' | 'holdEndMs'
 > & {
   title?: string | null;
+  stillImage?: string | null;
+  holdEndMs?: number | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;
 };

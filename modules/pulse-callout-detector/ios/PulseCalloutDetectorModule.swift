@@ -4,6 +4,7 @@ import Foundation
 private struct DepartureRegion: Record {
   @Field var startMs: Double = 0
   @Field var endMs: Double = 0
+  @Field var referenceMs: Double = 0
   @Field var x: Double = 0
   @Field var y: Double = 0
 }
@@ -12,6 +13,20 @@ public final class PulseCalloutDetectorModule: Module {
   private let queue = DispatchQueue(label: "pulse.callout.analysis", qos: .utility)
   private let lock = NSLock()
   private var request = 0
+  private var trackingRequest = 0
+
+  private func replaceTrackingRequest() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    trackingRequest += 1
+    return trackingRequest
+  }
+
+  private func isTracking(_ id: Int) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return trackingRequest == id
+  }
 
   private func replaceRequest() -> Int {
     lock.lock()
@@ -40,6 +55,23 @@ public final class PulseCalloutDetectorModule: Module {
         promise.resolve(self.isCurrent(id) ? end : nil)
       }
     }
-    OnDestroy { _ = self.replaceRequest() }
+    Function("replaceTrackingRequest") { self.replaceTrackingRequest() }
+    AsyncFunction("trackTarget") { (id: Int, uri: String, region: DepartureRegion, promise: Promise) in
+      self.queue.async {
+        do {
+          guard let url = URL(string: uri), url.isFileURL else { throw SpotlightError.invalid }
+          let samples = try SpotlightVideo.track(url, from: region.startMs, to: region.endMs,
+              reference: region.referenceMs, x: region.x, y: region.y, current: { self.isTracking(id) })
+          guard self.isTracking(id) else { throw SpotlightError.cancelled }
+          promise.resolve(samples)
+        } catch {
+          promise.reject("ERR_SPOTLIGHT", error.localizedDescription)
+        }
+      }
+    }
+    OnDestroy {
+      _ = self.replaceRequest()
+      _ = self.replaceTrackingRequest()
+    }
   }
 }

@@ -1,5 +1,7 @@
 # Wave 1 callouts
 
+This page records the original Callout prototype. The current editor opens both fixed marks and target tracking from **Add Spotlight**. [Current editor and transfer checks](spotlights.md)
+
 Use a screen recording with a transition. The [six-second Bookmarks fixture](../../assets/callouts/bookmarks.mp4) changes screens at three seconds. The star on the yellow Save button disappears, and the menu in the top right stays in place. The separate iOS test app (`com.mieweb.pulse.callouts`) seeds this recording in **Callout playground** with two editable captions. In a normal build, import the fixture or use your own recording with captions.
 
 ## Editor and movie checks

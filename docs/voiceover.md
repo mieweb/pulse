@@ -5,6 +5,47 @@ correct a take from the playhead, edit its transcript, or fit a short overrun to
 Narration records, plays in the editor and exports on iOS and Android (see [Android](#android)).
 See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github.com/mieweb/pulse/issues/345).
 
+## Narrating a camera still
+
+Tap the camera button beside Record once per shot. Each tap adds a separate still to the
+timeline. An unnarrated still plays for three seconds. To capture a shot and explain it
+right away, open the recorder’s **+** menu and choose **Capture still and narrate**. Both actions
+are also available under **Tools**.
+
+To narrate later, select a still in the editor and tap **Narrate**, or open **+ → Voiceover**
+and scrub to the shot. Both use the same controls. Press **Hold to record**, speak when
+**Recording…** appears, and release to save. You can also tap **Start** and **Stop**. Tap
+**Done** beside Start to return to the editor.
+
+**Extend beat** sits beside **Narration**. It starts on and Pulse remembers your choice.
+
+- **On** keeps the take on its starting beat. The playhead advances to the cut on both a still
+  and a video. At the cut, the playhead and the last picture hold while the microphone keeps
+  recording. Release or tap **Stop** to save.
+- **Off** records across cuts at their existing times. For example, when a video is followed by
+  two stills, a take started on the video stays on that video with Extend on. Switch Extend off
+  to narrate across all three beats.
+
+A whole camera still or newly imported photo starts narration at the beginning of the shot and
+resizes to the recorded audio. A video starts at the playhead. For example, recording for
+five seconds from the beginning of a three-second video plays the three seconds of motion and
+holds its final frame for two more seconds. A shorter retake can remove a previous hold.
+If you narrate across an existing freeze with Extend off, the cuts stay in place while you
+record. Later changes to that hold keep the picture through the last word still audible on
+the frozen frame, including words from a correction recorded with Extend off.
+The video's original motion and source audio play at their edited speed. Only narration plays
+during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
+A photo with a narrated final-frame hold also follows the video behavior after you reset its
+speed. Replacing or undoing the take that needs the hold removes the extra time when no other
+take uses it. A whole photo can then resize to its next narration again.
+
+When applying a project cut or creating an edited copy, a range that keeps part of a video hold
+must also include the end of its moving picture. Pulse asks you to adjust a range that starts
+and ends entirely inside the hold.
+
+The microphone stays ready when you switch Extend between takes. Later beats and their anchored
+narration move with the cut. Timed callouts appear in preview and export.
+
 ## Using it
 
 Open a draft in the editor and tap the microphone in **Tracks** or choose **+ → Voiceover** in
@@ -69,22 +110,23 @@ as video captions. The transcript can open the model picker and returns to the s
 after choosing a model or going back. When the download finishes, the editor queues saved takes
 automatically. During simultaneous speech the newest audible narration cue takes priority,
 with source-video captions in the gaps. If a newer take interrupts a phrase in an older one,
-the source captions return wherever the remaining narration cues leave room. Preview and
-Send use these same timings.
+the source captions return wherever the remaining narration cues leave room. Source-video captions
+and their trim handles stop at the end of the moving picture. Narration captions can continue
+over the frozen ending. Preview and Send use these same timings.
 
 When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous
 wording and **Redo** reapplies the edit. For example, if you mute a video clip and then delete a
 narration word, the first Undo restores the word. The second Undo restores the clip’s audio.
 In **Voiceover**, **Undo take** still operates on entire recordings.
 
-**Fit to beat** targets the end of the beat containing the playhead when recording starts.
+With **Extend beat** off, **Fit to beat** targets the end of the beat containing the playhead when recording starts.
 Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
 recorded duration by the time from the audio start to the beat end. An eleven-second take
 with ten seconds available plays at 1.10×. Fit preserves pitch and applies when the overrun
 is at most two seconds and the required speed is at most 1.25×. Shorter takes play at 1×.
 At the final beat, the picture can hold on its last frame while the microphone continues until release or Stop. If a take exceeds either limit, its full source is saved at original speed.
 Playback and export end with the video. Open **Transcript → Restore original speed** to
-reset a fitted take. Picture edits preserve the take’s chosen playback rate.
+remove the take’s fit. The narration still follows the speed of the underlying picture.
 
 **Editing picture with narration.** If a take starts one second into Beat 2, it stays one second
 into Beat 2 when you trim or delete Beat 1. Removing one second before the take moves the
@@ -92,6 +134,13 @@ narration and its captions one second earlier. A cut through a take omits the ma
 and words from preview and export. Both surviving pieces keep the same take number, name,
 and original recording. Removing all the picture under a take hides it. Undoing a transcript
 cut restores the picture, audio and words together.
+
+When you change a video beat’s speed, the words recorded over that footage change pace with
+it and keep their pitch. For example, if a take spans three beats recorded at 1×, setting
+the middle beat to 2× plays all its words in half the time. The words on the first and last
+beats keep their original pace. A take recorded over a video already playing at 2× plays
+at normal voice speed until that picture’s speed changes. A frozen ending keeps the pace
+it had when you narrated it. Preview, transcript word positions and export use these same timings.
 
 Older beats can play an edited video file with its own timeline. Splitting or copying one keeps
 its narration aligned. Resetting that beat to the original video hides the narration recorded
@@ -103,7 +152,7 @@ from a take’s timestamp alone.
 
 **Video audio** and **Narration** independently mute those tracks in preview and export.
 Unmuted video audio continues under narration and in gaps. Recording temporarily silences
-preview monitoring without changing either saved mute setting. Tap **✓** to leave the workflow,
+preview monitoring without changing either saved mute setting. Tap **Done** to leave Voiceover,
 then export normally. Takes and mute settings survive reopening the draft.
 
 ## Storage and rendering
@@ -129,7 +178,14 @@ take name. An unnamed take displays its existing recording sequence.
 
 Migration `0027` records the source windows of the beats a take covered. Split and cut pieces
 retain their original beat identity. Pulse intersects those saved windows with the current
-picture and maps the surviving intervals back to the immutable narration file. The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
+picture and maps the surviving intervals back to the immutable narration file. Each interval
+plays at the saved fit rate multiplied by the ratio between its current and recorded picture
+speeds. An edited project copy keeps a continuous recording as one take, including when a word
+crosses a speed change or the transition to a frozen frame. The take's anchor stores the picture
+time and ratio at each change, so its captions and transcript seek points follow the whole word
+after reopening or editing the picture again. Removing an interval of picture or microphone audio
+creates separate takes in the copy. Previously saved copies retain their existing take names and edits.
+The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
 editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,

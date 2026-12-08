@@ -1,4 +1,4 @@
-import { calloutLineage, matchesCalloutSource } from '@/core/media/callout';
+import { calloutLineage, matchesCalloutSource, retainedCalloutEnd } from '@/core/media/callout';
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { AddedStep, Present, SnapshotDiff, Step } from '@/core/types/editor-history';
 import type { CaptionWord } from '@/core/types/transcription';
@@ -13,7 +13,7 @@ import {
   seedCaptionWords,
   type CaptionLine,
   type NarrationCaptions,
-  voiceoverSpan,
+  voiceoverCaptionSpans,
   wordOnTimeline,
   type ClipSpan,
 } from '@/features/transcription/compose';
@@ -43,8 +43,11 @@ export type HistoryPreviewRow = {
   atMs: number | null;
 };
 type Entry = Omit<HistoryPreviewRow, 'key'>;
+type PreviewClip = Pick<EditorClip, 'id' | 'editKey' | 'edit' | 'label'> & {
+  merge: Pick<EditorClip['merge'], 'endMs' | 'holdEndMs'>;
+};
 type Context = {
-  clips: readonly Pick<EditorClip, 'id' | 'editKey' | 'edit' | 'label'>[];
+  clips: readonly PreviewClip[];
   segments: readonly Segment[];
   captions: Present['captions'];
   captionY: Present['captionY'];
@@ -524,7 +527,11 @@ export function historyPreviewRows(
         }
       }
     } else if (step.kind === 'callout') {
-      const title = !step.before ? 'Add callout' : !step.after ? 'Remove callout' : 'Edit callout';
+      const title = !step.before
+        ? 'Add spotlight'
+        : !step.after
+          ? 'Remove spotlight'
+          : 'Edit spotlight';
       const callout =
         (direction === 'undo' ? step.after : step.before) ?? step.before ?? step.after;
       const source = sources.get(step.clipId);
@@ -535,7 +542,7 @@ export function historyPreviewRows(
           // A native timeline slot can be padded to a frame. Only the retained source
           // interval owns the callout, including when it begins exactly on a split.
           const startMs = Math.max(inMs, callout.startMs);
-          const endMs = Math.min(outMs, callout.endMs);
+          const endMs = retainedCalloutEnd(callout, outMs, beat.holdEndMs);
           if (endMs <= startMs) continue;
           const [visible] = layoutCallouts(
             [{ ...callout, clipId: beat.id, startMs, endMs }],
@@ -565,7 +572,7 @@ export function historyPreviewRows(
           source?.words ?? null,
           (baseline) => seed(step.takeId, baseline),
         );
-        const spans = take.parts.map((part) => voiceoverSpan(part, ctx.layout.totalMs));
+        const spans = voiceoverCaptionSpans(take.parts, ctx.layout.totalMs);
         const at = words
           ? captionLocator(spans)(words)
           : spans.find((s) => s.lengthMs > 0)?.offsetMs;

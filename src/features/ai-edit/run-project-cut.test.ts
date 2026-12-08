@@ -26,6 +26,8 @@ const beat: Snapshot['segments'][number] = {
   voiceoverLineage: null,
   id: 'clip',
   originalFilename: 'video.mp4',
+  stillImage: null,
+  holdEndMs: null,
   durationMs: 10000,
   editedDurationMs: null,
   editState: null,

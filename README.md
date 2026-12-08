@@ -116,8 +116,8 @@ flowchart TB
   work and validation requirements.
 - Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
-- In **Tracks**, tap the arrow button to place a callout, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
-- The **+** at the right edge opens the full Add menu in both views. **Add Callout** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
+- In **Tracks**, tap the target button to add a spotlight, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
+- The **+** at the right edge opens the full Add menu in both views. **Add Spotlight** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
 - In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
 - To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Cards and Tracks views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
@@ -127,9 +127,11 @@ flowchart TB
 - Smart merge on export: clips with matching formats are concatenated losslessly (passthrough); mixed resolution/fps/codec/orientation drafts conform only the outlier clips, with a full re-encode fallback
 - Save to Photos or Files, share anywhere, or upload — with a live progress ring
 
-### Callouts
+### Spotlights
 
-In the editor, tap **+ → Add Callout**, then tap the detail you want to highlight. The arrow starts at the playhead. On iOS, Pulse shortens it when the detail moves away. On Android, or if detection is uncertain, it lasts to the end of the beat. Select the callout above the video track to adjust its timing, drag it on the picture, or preview the arrow, circle, rectangle and text bubble shapes. The finished MP4 includes the callouts. [Callout editor and movie checks](docs/testing/callout-prototype.md)
+Tap **+ → Add Spotlight**, then tap the detail you want to follow. The arrow starts at the playhead. A temporary loss holds its last position. If the target never returns, the spotlight ends at the first frame where it was lost. Choose **Stay fixed** to mark a screen position through the beat. If the tapped area has too little detail to track, **Keep here** saves a fixed mark and **Tap again** lets you pick a new target.
+
+Select the spotlight above the video track to switch modes, change its timing, or preview the arrow, circle, rectangle and text bubble shapes. The finished MP4 includes the spotlights. Existing `.pulse` projects with callouts reopen with their saved placement and timing. [Spotlight editor and movie checks](docs/testing/spotlights.md)
 
 ### Captions & transcription
 

@@ -46,12 +46,32 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));
+jest.mock('@/utils/video', () => ({
+  generateThumbnailFile: async () => false,
+  ...jest.requireActual<typeof import('@/utils/extend-still-video')>('@/utils/extend-still-video'),
+}));
 jest.mock('./secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
   let n = 0;
   return { randomUUID: () => `id${++n}` };
 });
+
+const mockRenderStill =
+  jest.fn<
+    (uri: string, options: { durationMs: number }) => Promise<{ uri: string; durationMs: number }>
+  >();
+const mockProbeStill = jest.fn<(uri: string) => Promise<{ video: { durationMs: number } }>>();
+const mockJoinStill =
+  jest.fn<(clips: { endMs: number }[]) => Promise<{ uri: string; durationMs: number }>>();
+jest.mock(
+  '@mieweb/pulse-editor',
+  () => ({
+    probe: (uri: string) => mockProbeStill(uri),
+    imageClip: (uri: string, options: { durationMs: number }) => mockRenderStill(uri, options),
+    merge: (clips: { endMs: number }[]) => mockJoinStill(clips),
+  }),
+  { virtual: true },
+);
 
 /* eslint-disable import/first -- register native stand-ins before the library loads */
 import { env } from '@/test-support/expo-fs-node';
@@ -71,13 +91,19 @@ import {
   deleteDraft,
   duplicateDraft,
   resetEdit,
+  setEditState,
   splitSegment,
   segmentsForDraft,
   takeOutSegments,
   restoreSegments,
 } from './drafts';
 import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
-import { renderKey, voiceoverPictureSignature } from '@/utils/segment-window';
+import {
+  canNarrateStill,
+  effMs,
+  renderKey,
+  voiceoverPictureSignature,
+} from '@/utils/segment-window';
 import { referencedMediaPaths } from './media-refs';
 import { buildProject, checkProject, commitCopy, planCopy, restoreProject } from './project';
 import {
@@ -105,6 +131,8 @@ afterAll(() => {
 let devices = 0;
 beforeEach(() => {
   conn.execSync('DELETE FROM drafts');
+  // Each test below starts on its own device, including its pending file-cleanup journal.
+  dropHeldFiles(null);
   env.docDir = join(ROOT, `device-${++devices}`);
   env.cacheDir = join(env.docDir, 'Caches');
   mkdirSync(env.cacheDir, { recursive: true });
@@ -142,6 +170,466 @@ async function draftWithVideo(existingDraftId?: string) {
   );
   return id;
 }
+
+describe('captured still narration', () => {
+  async function stillDraft() {
+    const draft = await createDraft();
+    const ids = ['first', 'middle', 'last'];
+    const folder = join(env.docDir, 'drafts', draft, 'segments');
+    mkdirSync(folder, { recursive: true });
+    const arrow = JSON.stringify([
+      { id: 'arrow', type: 'arrow', x: 0.5, y: 0.6, startMs: 500, endMs: 1500 },
+    ]);
+    for (const id of ids) {
+      const originalFilename = `drafts/${draft}/segments/${id}.mp4`;
+      const stillImage = `drafts/${draft}/segments/${id}.jpg`;
+      writeFileSync(join(folder, `${id}.mp4`), '3000');
+      writeFileSync(join(folder, `${id}.jpg`), id);
+      await addSegment(draft, {
+        id,
+        originalFilename,
+        durationMs: 3000,
+        stillImage,
+        callouts: id === 'middle' ? arrow : null,
+      });
+    }
+    mockProbeStill.mockReset().mockImplementation(async (uri) => ({
+      video: { durationMs: Number(readFileSync(new URL(uri), 'utf8')) },
+    }));
+    mockRenderStill.mockReset().mockImplementation(async (photo, { durationMs }) => {
+      expect(readFileSync(new URL(photo), 'utf8')).toBe('middle');
+      const uri = join(env.cacheDir, 'section.mp4');
+      writeFileSync(uri, String(durationMs));
+      return { uri, durationMs };
+    });
+    mockJoinStill.mockReset().mockImplementation(async (clips) => {
+      const durationMs = clips.reduce((sum, clip) => sum + clip.endMs, 0);
+      const uri = join(env.cacheDir, 'render.mp4');
+      writeFileSync(uri, String(durationMs));
+      return { uri, durationMs };
+    });
+
+    const following = await take(draft, 6000);
+    const narrate = async (ms: number) =>
+      addVoiceoverTake({
+        draftId: draft,
+        cacheUri: cache(),
+        stillSegmentId: 'middle',
+        durationMs: ms,
+        startMs: 3000,
+        recordStartMs: 3000,
+        pictureSignature: voiceoverPictureSignature(await segmentsForDraft(draft)),
+      });
+    const check = async (ms: number) => {
+      const picture = await segmentsForDraft(draft);
+      expect(picture.map((s) => s.durationMs)).toEqual([3000, ms, 3000]);
+      expect(picture[1].callouts).toBe(arrow);
+      const placed = placeVoiceoverTakes((await getVoiceover(draft)).takes, picture);
+      expect(placed.find((t) => t.id === following.id)?.parts[0].startMs).toBe(3000 + ms);
+      return picture[1];
+    };
+    return { draft, narrate, check, following };
+  }
+
+  it('keeps a later phrase on a held video when recording a separate phrase before it', async () => {
+    const draft = await draftWithVideo();
+    const videoId = `video-${draft}`;
+    conn.runSync('UPDATE segments SET duration_ms=3000 WHERE id=?', videoId);
+    const record = (startMs: number, durationMs: number, replaceTakeId?: string) =>
+      addVoiceoverTake({
+        draftId: draft,
+        extendVideoSegmentId: videoId,
+        cacheUri: cache(),
+        startMs,
+        recordStartMs: startMs,
+        durationMs,
+        replaceTakeId,
+      });
+    const later = await record(2500, 4500);
+    const earlier = await record(0, 1000);
+    const check = async (holdMs: number, expected: [string, number, number][]) => {
+      const picture = await segmentsForDraft(draft);
+      expect(picture[0].holdEndMs ?? 0).toBe(holdMs);
+      const placed = placeVoiceoverTakes((await getVoiceover(draft)).takes, picture);
+      expect(
+        placed.flatMap((t) => t.parts.map((p) => [t.id, p.startMs, p.trimEndMs - p.trimStartMs])),
+      ).toEqual(expected);
+    };
+    const laterPart: [string, number, number] = [later.id, 2500, 4500];
+    const earlierPart: [string, number, number] = [earlier.id, 0, 1000];
+    await check(4000, [laterPart, earlierPart]);
+    const undoEarlier = (await undoVoiceoverTake(draft, true, earlier.id))!;
+    await check(4000, [laterPart]);
+    await undoEarlier.redo();
+    await check(4000, [laterPart, earlierPart]);
+
+    const replacement = await record(2500, 1000, later.id);
+    await check(500, [earlierPart, [replacement.id, 2500, 1000]]);
+    const undoReplacement = (await undoVoiceoverTake(draft, true, replacement.id))!;
+    await check(4000, [laterPart, earlierPart]);
+    await undoReplacement.redo();
+    await check(500, [earlierPart, [replacement.id, 2500, 1000]]);
+  });
+
+  it.each<[string, number, number]>([
+    ['Reset', 2000, 3000],
+    ['1×', 4000, 4000],
+  ])(
+    'preserves a retimed photo’s narrated freeze after %s and a %i ms retake',
+    async (restore, retakeMs, expectedMs) => {
+      const { draft, narrate } = await stillDraft();
+      const setSpeed = (speed: number) =>
+        setEditState(
+          'middle',
+          JSON.stringify({
+            startMs: 0,
+            endMs: 3000,
+            speed,
+            rotation: 0,
+            flipped: false,
+            muted: false,
+          }),
+        );
+      const record = (durationMs: number, replaceTakeId?: string) =>
+        addVoiceoverTake({
+          draftId: draft,
+          cacheUri: cache(),
+          startMs: 3000,
+          recordStartMs: 3000,
+          durationMs,
+          extendVideoSegmentId: 'middle',
+          replaceTakeId,
+        });
+      await setSpeed(2);
+      const original = await record(3000);
+      if (restore === 'Reset') await resetEdit('middle');
+      else await setSpeed(1);
+      const photo = async () => (await segmentsForDraft(draft))[1];
+      expect((await photo()).holdEndMs).toBe(1500);
+      expect(canNarrateStill(await photo())).toBe(false);
+      // A stale still-mode save is rejected before it can shorten the underlying image.
+      await expect(narrate(retakeMs)).rejects.toThrow(/still changed/i);
+      const replacement = await record(retakeMs, original.id);
+      expect(effMs(await photo())).toBe(expectedMs);
+      expect(canNarrateStill(await photo())).toBe(expectedMs === 3000);
+      const receipt = (await undoVoiceoverTake(draft, true, replacement.id))!;
+      expect(effMs(await photo())).toBe(4500);
+      expect(canNarrateStill(await photo())).toBe(false);
+      await receipt.redo();
+      expect(effMs(await photo())).toBe(expectedMs);
+    },
+  );
+
+  it('freezes the edited video out-point, keeps the next beat anchored, and restores the tail on Undo/Redo and transfer', async () => {
+    const { draft } = await stillDraft();
+    const edit = { startMs: 500, endMs: 2500, speed: 2, rotation: 1, flipped: true, muted: false };
+    conn.runSync(
+      'UPDATE segments SET still_image=NULL, edit_state=?, edited_duration_ms=1000 WHERE id=?',
+      JSON.stringify(edit),
+      'middle',
+    );
+    // After the 3-second first beat, moving video is [3000,4000). The next still starts at 4000.
+    const following = await take(draft, 4000);
+    const input = {
+      draftId: draft,
+      extendVideoSegmentId: 'middle',
+      startMs: 3200,
+      recordStartMs: 3200,
+    };
+    const long = await addVoiceoverTake({
+      ...input,
+      cacheUri: cache(),
+      durationMs: 2500,
+      playbackRate: 1.25,
+    });
+    const check = async (holdMs: number) => {
+      const picture = await segmentsForDraft(draft);
+      const [, video] = picture;
+      expect(video.holdEndMs ?? 0).toBe(holdMs);
+      expect(effMs(video)).toBe(1000 + holdMs);
+      expect(JSON.parse(video.editState!)).toEqual(edit);
+      expect(read(video.originalFilename)).toBe('3000');
+      expect(video.durationMs).toBe(3000);
+      const placed = placeVoiceoverTakes((await getVoiceover(draft)).takes, picture);
+      expect(placed.find((t) => t.id === following.id)?.parts[0].startMs).toBe(4000 + holdMs);
+      return placed;
+    };
+    expect((await check(1200)).find((t) => t.id === long.id)?.parts).toEqual([
+      { startMs: 3200, trimStartMs: 0, trimEndMs: 2500, playbackRate: 1.25 },
+    ]);
+    await setVoiceoverPlaybackRate(draft, long.id, 1);
+    expect((await check(1700)).find((t) => t.id === long.id)?.parts).toEqual([
+      { startMs: 3200, trimStartMs: 0, trimEndMs: 2500, playbackRate: 1 },
+    ]);
+    const originalKey = renderKey((await segmentsForDraft(draft))[1]);
+    // A trim removes the held source frame. Restoring that exact out-point recovers the tail.
+    await setEditState('middle', JSON.stringify({ ...edit, endMs: 2000 }));
+    expect((await segmentsForDraft(draft))[1].holdEndMs).toBeNull();
+    await resetEdit('middle');
+    expect((await segmentsForDraft(draft))[1].holdEndMs).toBeNull();
+    await setEditState('middle', JSON.stringify(edit));
+    expect(renderKey((await segmentsForDraft(draft))[1])).toBe(originalKey);
+    await check(1700);
+    const copy = await duplicateDraft(draft);
+    expect((await segmentsForDraft(copy))[1].holdEndMs).toBe(1700);
+    const copyVideo = (await segmentsForDraft(copy))[1];
+    const copiedTake = (await getVoiceover(copy)).takes.find((t) => t.sequence === long.sequence)!;
+    await splitSegment(copy, {
+      before: copyVideo.id,
+      split: {
+        rightId: 'frozen-right',
+        sourceKey: renderKey(copyVideo),
+        sourceMs: 1500,
+        offsetMs: 500,
+      },
+    });
+    const split = await segmentsForDraft(copy);
+    expect(split.map((s) => s.holdEndMs ?? 0)).toEqual([0, 0, 1700, 0]);
+    expect(placeVoiceoverTakes([copiedTake], split)[0].parts).toEqual([
+      { startMs: 3200, trimStartMs: 0, trimEndMs: 2500, playbackRate: 1 },
+    ]);
+    const doc = checkProject(
+      buildProject(expoDb, {
+        draftIds: [draft],
+        now: 1,
+        byteLength: (path) => (exists(path) ? readFileSync(join(env.docDir, path)).length : null),
+      }),
+    );
+    expect(doc.tables.segments[1].holdEndMs).toBe(1700);
+    const short = await addVoiceoverTake({
+      ...input,
+      cacheUri: cache(),
+      durationMs: 300,
+      replaceTakeId: long.id,
+      replaceSourceMs: 0,
+    });
+    await check(0);
+    const receipt = await undoVoiceoverTake(draft, true, short.id);
+    await check(1700);
+    await receipt!.redo();
+    await check(0);
+    await undoVoiceoverTake(draft, true, short.id).then((r) => r?.discard());
+    await undoVoiceoverTake(draft, true, long.id).then((r) => r?.discard());
+    await check(0);
+  });
+
+  it('punches in at the original microphone sample after the middle of three shots is sped up', async () => {
+    const { draft } = await stillDraft();
+    conn.runSync('UPDATE segments SET still_image=NULL WHERE draft_id=?', draft);
+    const original = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 2000,
+      recordStartMs: 2000,
+      durationMs: 6100,
+      trimStartMs: 100,
+    });
+    await setEditState(
+      'middle',
+      JSON.stringify({
+        startMs: 0,
+        endMs: 3000,
+        speed: 2,
+        rotation: 0,
+        flipped: false,
+        muted: false,
+      }),
+    );
+    const parts = async () =>
+      placeVoiceoverTakes(
+        [(await getVoiceoverTake(original.id))!],
+        await segmentsForDraft(draft),
+      )[0].parts;
+    const before = [
+      { startMs: 2000, trimStartMs: 100, trimEndMs: 1100, playbackRate: 1 },
+      { startMs: 3000, trimStartMs: 1100, trimEndMs: 4100, playbackRate: 2 },
+      { startMs: 4500, trimStartMs: 4100, trimEndMs: 6100, playbackRate: 1 },
+    ];
+    expect(await parts()).toEqual(before);
+    const replacement = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 3500,
+      recordStartMs: 3500,
+      durationMs: 1000,
+      replaceTakeId: original.id,
+    });
+    const corrected = [before[0], { ...before[1], trimEndMs: 2100 }];
+    expect(await parts()).toEqual(corrected);
+    const undo = await undoVoiceoverTake(draft, true, replacement.id);
+    expect(await parts()).toEqual(before);
+    await undo!.redo();
+    expect(await parts()).toEqual(corrected);
+  });
+
+  it('resizes one beat with its take, retaining annotations, following audio and picture Undo', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const history = () =>
+      parsePersistedHistory(
+        String(
+          conn.getFirstSync('SELECT undo_history AS value FROM drafts WHERE id=?', draft)!.value,
+        ),
+        draft,
+      );
+    const past = history()!.past;
+    expect(past).toHaveLength(3);
+    const long = await narrate(7000);
+    const longMovie = await check(7000);
+    expect(Number(read(longMovie.originalFilename))).toBeGreaterThanOrEqual(7000);
+    expect(longMovie.stillImage && read(longMovie.stillImage)).toBe('middle');
+    expect(history()).toMatchObject({ past, checkpoint: historyCheckpoint(expoDb, draft) });
+    const short = await narrate(2000);
+    expect(short.replacedSequence).toBe(long.sequence);
+    const shortMovie = await check(2000);
+    expect(renderKey(shortMovie)).not.toEqual(renderKey(longMovie));
+    expect(mockRenderStill).toHaveBeenCalledTimes(1);
+    expect(mockJoinStill).not.toHaveBeenCalled();
+    await setVoiceoverPlaybackRate(draft, short.id, 1.25);
+    await check(1600);
+    await setVoiceoverPlaybackRate(draft, short.id, 1);
+    await check(2000);
+    const redo = await undoVoiceoverTake(draft, true, short.id);
+    await check(7000);
+    expect((await redo!.redo())?.id).toBe(short.id);
+    await check(2000);
+    await undoVoiceoverTake(draft, true, short.id).then((r) => r?.discard());
+    await undoVoiceoverTake(draft, true, long.id).then((r) => r?.discard());
+    await check(3000);
+  });
+
+  it('keeps the source and take independent across duplicate, split, Undo and retake', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const long = await narrate(7000);
+    const copyId = await duplicateDraft(draft);
+    const copy = await segmentsForDraft(copyId);
+    const copiedTake = (await getVoiceover(copyId)).takes.find(
+      (t) => t.sequence === long.sequence,
+    )!;
+    expect(copy[1].stillImage).toContain(`drafts/${copyId}/segments/`);
+    expect(placeVoiceoverTakes([copiedTake], copy)[0].parts).toEqual([
+      { startMs: 3000, trimStartMs: 0, trimEndMs: 7000, playbackRate: 1 },
+    ]);
+    const split = await splitSegment(copyId, {
+      before: copy[1].id,
+      split: {
+        rightId: 'still-right',
+        sourceKey: renderKey(copy[1]),
+        sourceMs: 2000,
+        offsetMs: 2000,
+      },
+    });
+    const halves = await segmentsForDraft(copyId);
+    expect(halves[1].stillImage).toBe(halves[2].stillImage);
+    expect(placeVoiceoverTakes([copiedTake], halves)[0].parts).toEqual(
+      placeVoiceoverTakes([copiedTake], copy)[0].parts,
+    );
+    await takeOutSegments([], [split]);
+    const copiedRetake = await addVoiceoverTake({
+      draftId: copyId,
+      stillSegmentId: copy[1].id,
+      cacheUri: cache(),
+      startMs: 3000,
+      recordStartMs: 3000,
+      durationMs: 1000,
+    });
+    expect(copiedRetake.replacedSequence).toBe(copiedTake.sequence);
+    expect((await segmentsForDraft(copyId))[1].durationMs).toBe(1000);
+    await check(7000);
+  });
+
+  it('sizes only the suffix of a continuous take, and retains its video prefix on a still retake and Undo/Redo', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    conn.runSync('UPDATE segments SET still_image=NULL WHERE id=?', 'first');
+    const crossing = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      stillSegmentId: 'middle',
+      startMs: 1000,
+      recordStartMs: 980,
+      trimStartMs: 60,
+      trimEndMs: 7070,
+      durationMs: 7090,
+      layout: { starts: [0, 3000, 6000], totalMs: 9000 },
+    });
+    const placed = async () =>
+      placeVoiceoverTakes((await getVoiceover(draft)).takes, await segmentsForDraft(draft));
+    await check(5033);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts).toEqual([
+      { startMs: 1000, trimStartMs: 60, trimEndMs: 7070, playbackRate: 1 },
+    ]);
+    const again = await narrate(1200);
+    await check(1200);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(2060);
+    const undo = await undoVoiceoverTake(draft, true, again.id);
+    await check(5033);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(7070);
+    await undo!.redo();
+    await check(1200);
+    expect((await placed()).find((t) => t.id === crossing.id)?.parts[0].trimEndMs).toBe(2060);
+  });
+
+  it('can punch into video and replace an existing still narration in one take', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const earlier = await take(draft, 0);
+    const previousStill = await narrate(2000);
+    const mixed = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      stillSegmentId: 'middle',
+      durationMs: 5400,
+      startMs: 200,
+      recordStartMs: 200,
+      replaceTakeId: earlier.id,
+      replaceSourceMs: 300,
+      layout: { starts: [0, 3000, 5000], totalMs: 8000 },
+    });
+    await check(2600);
+    const placed = async () =>
+      placeVoiceoverTakes((await getVoiceover(draft)).takes, await segmentsForDraft(draft));
+    expect((await placed()).some((t) => t.id === previousStill.id)).toBe(false);
+    expect((await placed()).find((t) => t.id === earlier.id)?.parts[0].trimEndMs).toBe(300);
+    const undo = await undoVoiceoverTake(draft, true, mixed.id);
+    await check(2000);
+    expect((await placed()).some((t) => t.id === previousStill.id)).toBe(true);
+    expect((await placed()).find((t) => t.id === earlier.id)?.parts[0].trimEndMs).toBe(900);
+    await undo?.discard();
+  });
+
+  it('covers off-frame and multi-minute recordings and preserves a failed take for Retry', async () => {
+    const { draft, narrate, check, following } = await stillDraft();
+    const offFrame = await narrate(2001);
+    await check(2033);
+    await undoVoiceoverTake(draft, true, offFrame.id).then((r) => r?.discard());
+    await check(3000);
+    const extended = await narrate(125000);
+    const longStill = await check(125000);
+    expect(Number(read(longStill.originalFilename))).toBeGreaterThanOrEqual(125000);
+    expect(mockRenderStill.mock.calls.at(-1)?.[1].durationMs).toBe(60000);
+    expect(mockJoinStill.mock.calls.at(-1)?.[0].map((c) => Math.round(c.endMs))).toEqual([
+      60000, 60000, 5000,
+    ]);
+    await undoVoiceoverTake(draft, true, extended.id).then((r) => r?.discard());
+    await check(3000);
+
+    const source = await segmentsForDraft(draft);
+    const cacheUri = cache();
+    mockProbeStill.mockRejectedValueOnce(new Error('Cannot read the movie'));
+    await expect(
+      addVoiceoverTake({
+        draftId: draft,
+        cacheUri,
+        stillSegmentId: 'middle',
+        durationMs: 20000,
+        startMs: 3000,
+        recordStartMs: 3000,
+        pictureSignature: voiceoverPictureSignature(source),
+      }),
+    ).rejects.toThrow('Cannot read the movie');
+    expect(existsSync(cacheUri)).toBe(true);
+    expect(await segmentsForDraft(draft)).toEqual(source);
+    expect((await getVoiceover(draft)).takes.map((t) => t.id)).toEqual([following.id]);
+  });
+});
 
 describe('voiceover take storage', () => {
   it('rolls back picture anchor changes on conflicts and skips deleted takes only during replay', async () => {
@@ -961,7 +1449,14 @@ describe('existing voiceover library upgrade', () => {
         })),
       );
       expect(videoRows(draft)).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          title: null,
+          still_image: null,
+          hold_end_ms: null,
+        })),
       );
       const takes = (await getVoiceover(draft)).takes;
       expect(takes.every((take) => exists(take.filename))).toBe(true);
@@ -1312,7 +1807,14 @@ describe('phone persistent-Undo library upgrade', () => {
           ?.undo;
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          title: null,
+          still_image: null,
+          hold_end_ms: null,
+        })),
       );
       expect(await getVoiceover('phone-draft')).toEqual({
         takes: [],
@@ -1339,7 +1841,14 @@ describe('phone persistent-Undo library upgrade', () => {
       });
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
+        beforeVideo.map((r) => ({
+          ...r,
+          voiceover_lineage: null,
+          callouts: null,
+          title: null,
+          still_image: null,
+          hold_end_ms: null,
+        })),
       );
       expect(exists(live)).toBe(true);
       expect(exists(retained)).toBe(true);
