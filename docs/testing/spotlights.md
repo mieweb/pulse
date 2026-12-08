@@ -31,8 +31,8 @@ The native checks request the frame at 1,530 ms. Both decoders returned the fram
 
 | Runtime                           | First result | Total analysis |
 | --------------------------------- | -----------: | -------------: |
-| iPhone 17 Pro simulator, iOS 26.0 |      44.6 ms |        52.3 ms |
-| Android API 36 arm64 emulator     |       143 ms |         174 ms |
+| iPhone 17 Pro simulator, iOS 26.0 |      43.6 ms |        58.3 ms |
+| Android API 36 arm64 emulator     |       154 ms |         187 ms |
 
 First result measures the first native sample. The editor receives the complete path when analysis finishes. These elapsed times cover decoding and tracking this three-second recording. The Apple check accepts a booted simulator UDID as its optional argument.
 
@@ -40,11 +40,17 @@ The six-second [Bookmarks recording](../../assets/callouts/bookmarks.mp4) also r
 
 ## How the matcher decides
 
-iOS uses AVAssetReader and Android uses MediaCodec to feed each presented luminance plane into the same C++ matcher at up to 320 pixels on its longest side. At the reference size it compares high-contrast edges near the tap, first in the last reliable neighborhood and then, if needed, across the frame. An unchanged picture reuses its prior result.
+iOS uses AVAssetReader and Android uses MediaCodec to feed each presented luminance plane into the same C++ matcher at up to 320 pixels on its longest side. At the reference size it compares high-contrast edges near the tap, first in the last reliable neighborhood and then, if needed, across the frame. The decoder keeps the final picture at each source presentation timestamp, including the picture already on screen at the start of a scan.
 
-For camera zooms, the tracker compares the marked detail and its surroundings against sparse copies of the original reference at sizes from 0.25× to 2×. It searches for a scale change near the last reliable position. The detail and its surroundings must both match, with a clear lead over competing positions. A distant candidate already present in the previous picture can be rejected. Each source frame stores confidence and lock state. A temporary loss holds the spotlight at the last reliable position until a later frame regains lock. An automatic spotlight ends at the first lost frame when the loss lasts through the analyzed interval. The picture, beat and captions continue on their own timelines. **Review loss** and confidence remain available in both cases.
+For camera zooms, the tracker compares the marked detail and its surroundings against sparse copies of the original reference at sizes from 0.25× to 2×. It searches for a scale change near the last reliable position. After loss, the tracker searches across the frame for the original detail and its surroundings. It compares the strongest candidates, checks for a lookalike that was already present when the target left, and requires consistent matches at two successive source presentation timestamps. Once confirmed, each picture gets its own measured position and confidence, starting at the first sighting. A single sighting at the end of a clip stays lost.
+
+Each source frame stores confidence and lock state. A temporary loss holds the spotlight at the last reliable position until a later frame regains lock. An automatic spotlight ends at the first lost frame when the loss lasts through the analyzed interval. The picture, beat and captions continue on their own timelines. **Review loss** and confidence remain available in both cases.
 
 The [labelled zoom clip](../../modules/pulse-callout-detector/tests/spotlight-zoom.mp4) shrinks a sign to 30% of its original size. It disappears for two frames while its surroundings and a similar sign remain, then returns. The [11 expected frames](../../modules/pulse-callout-detector/tests/spotlight-zoom-labels.json) cover position, loss and reacquisition. Warm macOS tests including decode took a median of 114 ms for the three-second scrolling fixture and 155 ms for the six-second Bookmarks departure, compared with 117 ms and 152 ms before adding scale matching.
+
+The [rotated re-entry recording](../../modules/pulse-callout-detector/tests/spotlight-jump.mp4) shows a target leave one edge and return across the frame. The [19 frame labels](../../modules/pulse-callout-detector/tests/spotlight-jump-labels.json) distinguish the stationary lookalike, the one-picture impostor at 2.00 s, the confirmed return at 2.40 s and the unconfirmed final sighting at 3.60 s. Stopping the scan between 2.40 and 2.60 s leaves the first sighting unconfirmed. A [shared-timestamp fixture](../../modules/pulse-callout-detector/tests/spotlight-duplicate-pts.mp4) has two different pictures at the same timestamp. A [stationary return at a smaller size](../../modules/pulse-callout-detector/tests/spotlight-held-zoom.mp4) exercises the scale search when consecutive source pictures look identical. Saved drafts retain their original analysis until an editor runs tracking again. To regenerate the three re-entry recordings and their labels, run `python3 modules/pulse-callout-detector/tests/generate-spotlight-recovery.py` with FFmpeg installed.
+
+A separate 321-picture, 1080 × 1920 camera recording was timed on an Apple M4 Pro. Median native decode and analysis took 0.52 s across five runs. While searching for the returning target, the matcher averaged 1.84 ms per picture. After the return, its mean distance from 15 independently labelled positions was 3.74 source pixels (maximum 7.22).
 
 ## Editor on iOS
 

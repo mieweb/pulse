@@ -28,28 +28,35 @@ import Foundation
         x: ref[1].doubleValue, y: ref[2].doubleValue, current: { true })
     precondition(stride(from: 0, to: held.count, by: 5).map { held[$0] } == [1280, 1920, 2000, 2080])
 
-    // Encoded at 320×240, displayed 90° clockwise. Target jumps more than the
-    // local search radius, disappears for two frames, and returns elsewhere.
-    let path = fixtures.appendingPathComponent("spotlight-jump.mp4")
-    let encoded: [(Double, Double, Bool)] = [(45,65,true), (204,148,true), (204,148,false),
-                                             (204,148,false), (72,160,true)]
-    let rotated: [[NSNumber]] = encoded.enumerated().map { index, item in
-      [NSNumber(value: index * 200), NSNumber(value: 1 - item.1 / 240),
-       NSNumber(value: item.0 / 320), NSNumber(value: item.2)]
+    // After leaving the left edge, the original returns on the opposite side. Its first
+    // picture (2400 ms) and its confirming picture (2600 ms) have different coordinates.
+    // The stationary lookalike, a one-picture impostor and the EOF impostor remain lost.
+    func labelledTrack(_ name: String) throws -> (URL, [[NSNumber]]) {
+      let labels = try JSONSerialization.jsonObject(with: Data(contentsOf:
+          fixtures.appendingPathComponent("\(name)-labels.json"))) as! [String: Any]
+      let positions = labels["frames"] as! [[NSNumber]]
+      let movie = fixtures.appendingPathComponent("\(name).mp4")
+      let result = try SpotlightVideo.track(movie, from: 0, to: labels["durationMs"] as! Double,
+          reference: 0, x: positions[0][1].doubleValue, y: positions[0][2].doubleValue, current: { true })
+      check(result, positions, width: labels["width"] as! Double, height: labels["height"] as! Double)
+      return (movie, positions)
     }
-    let jump = try SpotlightVideo.track(path, from: 0, to: 1000, reference: 0,
-        x: rotated[0][1].doubleValue, y: rotated[0][2].doubleValue, current: { true })
-    check(jump, rotated, width: 240, height: 320)
-
-    // The original sign shrinks to 30%, disappears with both its surroundings
-    // and a similar sign still visible, then returns as the camera zooms in.
-    let zoom = try JSONSerialization.jsonObject(
-        with: Data(contentsOf: fixtures.appendingPathComponent("spotlight-zoom-labels.json"))) as! [String: Any]
-    let positions = zoom["frames"] as! [[NSNumber]]
-    let zoomPath = try SpotlightVideo.track(fixtures.appendingPathComponent("spotlight-zoom.mp4"),
-        from: 0, to: zoom["durationMs"] as! Double, reference: 0,
-        x: positions[0][1].doubleValue, y: positions[0][2].doubleValue, current: { true })
-    check(zoomPath, positions, width: zoom["width"] as! Double, height: zoom["height"] as! Double)
+    let (jump, positions) = try labelledTrack("spotlight-jump")
+    func checkUnconfirmed(_ movie: URL, _ positions: [[NSNumber]], index: Int, end: Double) throws {
+      let partial = try SpotlightVideo.track(movie, from: 0, to: end, reference: 0,
+          x: positions[0][1].doubleValue, y: positions[0][2].doubleValue, current: { true })
+      var prefix = Array(positions.prefix(index + 1))
+      prefix[index] = [positions[index][0], positions[index - 1][1], positions[index - 1][2], false]
+      check(partial, prefix, width: 240, height: 320)
+    }
+    // Ending before confirmation must also leave the candidate's original PTS unconfirmed.
+    try checkUnconfirmed(jump, positions, index: 4, end: 1000)
+    try checkUnconfirmed(jump, positions, index: 12, end: 2500)
+    // Two differently positioned decoder pictures at 1000 ms are only one observation.
+    let (duplicate, distinct) = try labelledTrack("spotlight-duplicate-pts")
+    try checkUnconfirmed(duplicate, distinct, index: 4, end: 1100)
+    _ = try labelledTrack("spotlight-zoom")
+    _ = try labelledTrack("spotlight-held-zoom")
 
     let bookmarks = root.appendingPathComponent("assets/callouts/bookmarks.mp4")
     for (x, y, shouldDisappear) in [(0.186, 0.433, true), (0.86, 0.118, false)] {
@@ -75,10 +82,14 @@ import Foundation
     precondition(samples.count == frames.count * 5)
     for (i, label) in frames.enumerated() {
       let p = Array(samples[i*5..<i*5+5])
-      let locked = label[3].boolValue
+      // For an unfamiliar size, the first few visible frames may still hold the lost position.
+      let optionalHold = label.count == 5 && label[4].boolValue && p[4] == 0
+      let x = optionalHold ? samples[(i - 1) * 5 + 1] : label[1].doubleValue
+      let y = optionalHold ? samples[(i - 1) * 5 + 2] : label[2].doubleValue
+      let locked = label[3].boolValue && !optionalHold
       precondition(abs(p[0] - label[0].doubleValue) < 0.002
-        && abs(p[1] - label[1].doubleValue) * width < 2
-        && abs(p[2] - label[2].doubleValue) * height < 2
+        && abs(p[1] - x) * width < 2
+        && abs(p[2] - y) * height < 2
         && ((p[4] == 1) == locked)
         && (locked ? p[3] >= 0.5 : p[3] < 0.5), "label \(label), actual \(p)")
     }

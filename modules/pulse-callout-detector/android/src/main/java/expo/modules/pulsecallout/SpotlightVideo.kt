@@ -24,21 +24,7 @@ private fun rotated(x: Double, y: Double, degrees: Int) = when ((degrees % 360 +
 }
 
 private data class Frame(val pts: Long, val pixels: ByteBuffer, val offset: Int, val w: Int,
-                         val h: Int, val row: Int, val pixel: Int, val rotation: Int) {
-  /** Only seek preroll requires retaining a frame after its decoder buffer is released.
-   * Reuse a single backing buffer until we reach the sample displayed at the requested time. */
-  fun retain(old: ByteBuffer?): Frame {
-    val count = (h - 1) * row + (w - 1) * pixel + 1
-    val copy = old?.takeIf { it.capacity() >= count } ?: ByteBuffer.allocateDirect(count)
-    val view = pixels.duplicate()
-    view.position(offset)
-    view.limit(offset + count)
-    copy.clear()
-    copy.put(view)
-    copy.flip()
-    return copy(pixels = copy, offset = 0)
-  }
-}
+                         val h: Int, val row: Int, val pixel: Int, val rotation: Int)
 
 internal object SpotlightVideo {
   fun track(uri: Uri, startMs: Double, endMs: Double, referenceMs: Double, x: Double, y: Double,
@@ -66,6 +52,15 @@ internal object SpotlightVideo {
         check(result.size < 36_000 * 5) { "Shorten the spotlight to track fewer than 36,001 video frames." }
         val p = checkNotNull(SpotlightMatcher.locate(matcher, frame.pixels, frame.offset,
             frame.w, frame.h, frame.row, frame.pixel, referencePts == frame.pts))
+        if (p.size == 8 && result.size >= 5) {
+          // The next decoded picture confirmed the previous PTS at its own position.
+          val (prevX, prevY) = rotated(p[4], p[5], frame.rotation)
+          val i = result.size - 4
+          result[i] = prevX
+          result[i + 1] = prevY
+          result[i + 2] = p[6]
+          result[i + 3] = p[7]
+        }
         val (px, py) = rotated(p[0], p[1], frame.rotation)
         if (result.isEmpty()) firstResult()
         result.add(frame.pts / 1000.0)
@@ -108,7 +103,20 @@ internal object SpotlightVideo {
       decoder.start()
       val info = MediaCodec.BufferInfo()
       var inputDone = false
-      var held: Frame? = null
+      // Keep one decoder-owned output until the next PTS. At a shared timestamp
+      // only its last picture is displayed; it must not confirm its own return.
+      var heldIndex = -1
+      var heldPts = Long.MIN_VALUE
+      fun consumeHeld(): Boolean {
+        if (heldIndex < 0) return true
+        val image = checkNotNull(decoder.getOutputImage(heldIndex)) { "Decoder did not supply a luminance plane." }
+        return image.use {
+          val plane = it.planes.first()
+          val crop = it.cropRect
+          consume(Frame(heldPts, plane.buffer, plane.buffer.position() + crop.top * plane.rowStride + crop.left * plane.pixelStride,
+              crop.width(), crop.height(), plane.rowStride, plane.pixelStride, rotation))
+        }
+      }
       while (current()) {
         if (!inputDone) {
           val input = decoder.dequeueInputBuffer(5000)
@@ -129,32 +137,18 @@ internal object SpotlightVideo {
         try {
           if (info.size > 0) {
             val pts = info.presentationTimeUs - origin
-            if (pts >= toUs) {
-              held?.let(consume)
-              return
-            }
-            val image = checkNotNull(decoder.getOutputImage(out)) { "Decoder did not supply a luminance plane." }
-            image.use {
-              val plane = it.planes.first()
-              val crop = it.cropRect
-              val frame = Frame(pts, plane.buffer, plane.buffer.position() + crop.top * plane.rowStride + crop.left * plane.pixelStride,
-                  crop.width(), crop.height(), plane.rowStride, plane.pixelStride, rotation)
-              if (pts < fromUs) {
-                held = frame.retain(held?.pixels)
-              } else {
-                val previous = held
-                held = null
-                if (pts > fromUs && previous != null && !consume(previous)) return
-                if (!consume(frame)) return
-              }
-            }
+            if (pts > heldPts && pts > fromUs && !consumeHeld()) return
+            if (pts >= toUs) return
+            if (heldIndex >= 0) decoder.releaseOutputBuffer(heldIndex, false)
+            heldIndex = out
+            heldPts = pts
           }
           if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-            held?.let(consume)
+            consumeHeld()
             return
           }
         } finally {
-          decoder.releaseOutputBuffer(out, false)
+          if (out != heldIndex) decoder.releaseOutputBuffer(out, false)
         }
       }
       throw CancellationException("Tracking was cancelled.")

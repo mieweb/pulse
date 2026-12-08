@@ -42,17 +42,25 @@ enum SpotlightVideo {
     }
     guard let matcher else { throw SpotlightError.decode }
     var output = [Double]()
+    func displayValues(_ point: SpotlightPoint) -> [Double] {
+      let display = CGPoint(x: point.x * size.width, y: point.y * size.height).applying(transform)
+      return [min(1, max(0, (display.x - bounds.minX) / bounds.width)),
+              min(1, max(0, (display.y - bounds.minY) / bounds.height)),
+              point.confidence, point.locked == 1 ? 1 : 0]
+    }
     try frames(asset, track, from: start, to: end, current: current) { buffer, time in
       guard output.count < 36_000 * 5 else { throw SpotlightError.tooLong }
       let p = try withLuma(buffer) { base, w, h, row in
         spotlightLocate(matcher, base, w, h, row, 1, abs(time - referencePTS) < 0.000_1 ? 1 : 0)
       }
-      let display = CGPoint(x: p.x * size.width, y: p.y * size.height).applying(transform)
+      var previous = SpotlightPoint()
+      if output.count >= 5, spotlightConfirmedPrevious(matcher, &previous) != 0 {
+        // Keep the first sighting's PTS when the next decoded picture confirms it.
+        output.replaceSubrange((output.count - 4)..<output.count, with: displayValues(previous))
+      }
       if output.isEmpty { firstResult?() }
-      output.append(contentsOf: [time,
-        min(1, max(0, (display.x - bounds.minX) / bounds.width)),
-        min(1, max(0, (display.y - bounds.minY) / bounds.height)),
-        p.confidence, p.locked == 1 ? 1 : 0])
+      output.append(time)
+      output.append(contentsOf: displayValues(p))
       return true
     }
     guard !output.isEmpty else { throw SpotlightError.decode }
@@ -110,19 +118,15 @@ enum SpotlightVideo {
         guard let image = CMSampleBufferGetImageBuffer(sample) else { throw SpotlightError.decode }
         let time = (CMSampleBufferGetPresentationTimeStamp(sample) - origin).seconds * 1000
         guard time.isFinite else { throw SpotlightError.decode }
-        if time < start - 0.000_1 {
-          held = (image, time)
+        // Only the final picture at a shared presentation timestamp is displayed.
+        // Keep its native buffer until the next timestamp or end of stream.
+        if let preceding = held, time > preceding.1, time > start + 0.000_1,
+           try !consume(preceding.0, preceding.1) {
+          done = true
           return
         }
-        if let preceding = held {
-          held = nil
-          if time > start + 0.000_1, try !consume(preceding.0, preceding.1) {
-            done = true
-            return
-          }
-        }
         if time >= end { done = true; return }
-        done = !(try consume(image, time))
+        held = (image, time)
       }
       if done { return }
     }

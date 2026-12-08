@@ -110,10 +110,11 @@ struct ScaledMatch {
 
 struct Signature {
   float scale;
-  Patch context, core;
+  Patch context, core, coarseContext;
   Signature(const Image &im, int x, int y, float s, int radius)
       : scale(s), context(im, x, y, s, 3 * radius, 5),
-        core(im, x, y, s, radius, 4) {}
+        core(im, x, y, s, radius, 4),
+        coarseContext(im, x, y, s, 3 * radius, 2) {}
   ScaledMatch match(const Image &im, int x, int y) const {
     float c = context.correlation(im, x, y);
     return {x, y, scale, c >= .45f ? core.correlation(im, x, y) : -1.f, c};
@@ -122,7 +123,17 @@ struct Signature {
 } // namespace
 
 struct SpotlightTracker {
-  Image image, previous;
+  Image image, previous, beforeLoss;
+  struct Candidate {
+    ScaledMatch match;
+    double confidence;
+  };
+  std::optional<Candidate> pending;
+  // Interleave distant sizes across four source pictures; check a pending size
+  // and its neighbors every picture so its confirmation is consecutive.
+  static constexpr size_t recoveryPhases = 4;
+  size_t recoveryPhase = 0, unchangedSearches = 0;
+  std::optional<SpotlightPoint> confirmedPrevious;
   SpotlightPoint last{};
   std::vector<Feature> features;
   std::vector<Signature> signatures;
@@ -192,61 +203,67 @@ struct SpotlightTracker {
     return 1. - double(error) / (96 * count);
   }
 
-  SpotlightPoint accept(int px, int py, double confidence, float scale) {
+  SpotlightPoint point(int px, int py, double confidence) const {
     // Keep the original tap's subpixel offset rather than snapping to the luma
     // grid.
-    x = std::clamp(refX + (px - startX) / double(image.w - 1), 0., 1.);
-    y = std::clamp(refY + (py - startY) / double(image.h - 1), 0., 1.);
-    found = true;
-    currentScale = scale;
-    return {x, y, confidence, 1};
+    return {std::clamp(refX + (px - startX) / double(image.w - 1), 0., 1.),
+            std::clamp(refY + (py - startY) / double(image.h - 1), 0., 1.),
+            confidence, 1};
   }
 
-  std::optional<SpotlightPoint> findScaledTarget(int x, int y, int radius) {
-    // Camera zooms move adjacent frames continuously. Limit this more expensive
-    // search to the last known neighborhood and plausible frame-to-frame
-    // scales.
-    int left = std::max(0, x - radius),
-        right = std::min(image.w - 1, x + radius);
-    int top = std::max(0, y - radius),
-        bottom = std::min(image.h - 1, y + radius);
-    std::vector<ScaledMatch> peaks;
-    for (const auto &s : signatures) {
-      if (s.scale < currentScale * .45f || s.scale > currentScale * 1.8f ||
-          (currentScale == 1 && s.scale > .8f && s.scale < 1.2f))
-        continue;
-      std::vector<ScaledMatch> coarse;
-      for (int j = top; j <= bottom; j += 2) {
-        for (int i = left; i <= right; i += 2) {
-          auto m = s.match(image, i, j);
-          if (m.score() > .40f)
-            coarse.push_back(m);
-        }
-      }
-      // A stationary or gently moving target may fall between coarse grid
-      // points.
-      coarse.push_back(s.match(image, x, y));
-      for (int n = 0; n < 4 && !coarse.empty(); ++n) {
-        auto best =
-            std::max_element(coarse.begin(), coarse.end(), ScaledMatch::weaker);
-        ScaledMatch peak = *best, fine = peak;
-        for (int j = std::max(top, peak.y - 2);
-             j <= std::min(bottom, peak.y + 2); ++j) {
-          for (int i = std::max(left, peak.x - 2);
-               i <= std::min(right, peak.x + 2); ++i) {
-            auto m = s.match(image, i, j);
-            if (m.score() > fine.score())
-              fine = m;
-          }
-        }
-        peaks.push_back(fine);
-        coarse.erase(std::remove_if(coarse.begin(), coarse.end(),
-                                    [&](const auto &m) {
-                                      return m.distance(peak.x, peak.y) <= 4;
-                                    }),
-                     coarse.end());
+  SpotlightPoint accept(int px, int py, double confidence, float scale) {
+    auto p = point(px, py, confidence);
+    x = p.x;
+    y = p.y;
+    found = true;
+    currentScale = scale;
+    return p;
+  }
+
+  // Bound the number of expensive full-patch comparisons at each scale. A
+  // whole-frame search uses a sparse 5x5 context patch to propose candidates;
+  // both searches refine their best distinct peaks with the full signatures.
+  void collectPeaks(const Signature &s, int left, int top, int right,
+                    int bottom, bool global, int cx, int cy,
+                    std::vector<ScaledMatch> &peaks) const {
+    const int step = global ? 3 : 2;
+    std::vector<Match> coarse;
+    for (int j = top; j <= bottom; j += step) {
+      for (int i = left; i <= right; i += step) {
+        float quality = global ? s.coarseContext.correlation(image, i, j)
+                               : s.match(image, i, j).score();
+        if (quality > .40f)
+          coarse.push_back({i, j, quality});
       }
     }
+    if (!global)
+      coarse.push_back({cx, cy, s.match(image, cx, cy).score()});
+    for (int n = 0; n < (global ? 8 : 4) && !coarse.empty(); ++n) {
+      Match peak = *std::max_element(
+          coarse.begin(), coarse.end(),
+          [](const auto &a, const auto &b) { return a.score < b.score; });
+      auto fine = s.match(image, peak.x, peak.y);
+      for (int j = std::max(top, peak.y - step);
+           j <= std::min(bottom, peak.y + step); ++j) {
+        for (int i = std::max(left, peak.x - step);
+             i <= std::min(right, peak.x + step); ++i) {
+          auto m = s.match(image, i, j);
+          if (m.score() > fine.score())
+            fine = m;
+        }
+      }
+      peaks.push_back(fine);
+      coarse.erase(std::remove_if(coarse.begin(), coarse.end(),
+                                  [&](const auto &m) {
+                                    return std::abs(m.x - peak.x) <= 4 &&
+                                           std::abs(m.y - peak.y) <= 4;
+                                  }),
+                   coarse.end());
+    }
+  }
+
+  std::optional<Candidate>
+  strongest(const std::vector<ScaledMatch> &peaks) const {
     if (peaks.empty())
       return {};
     auto best =
@@ -262,6 +279,26 @@ struct SpotlightTracker {
     if (best.core < .55f || best.context < .66f || best.score() < minScore ||
         margin < minMargin)
       return {};
+    double confidence = std::min(
+        1., .5 + std::min(best.score() - minScore, margin - minMargin) / .4);
+    return Candidate{best, confidence};
+  }
+
+  std::optional<SpotlightPoint> findScaledTarget(int x, int y, int radius) {
+    // Camera zooms on adjacent locked frames have bounded motion and scale.
+    std::vector<ScaledMatch> peaks;
+    for (const auto &s : signatures) {
+      if (s.scale < currentScale * .45f || s.scale > currentScale * 1.8f ||
+          (currentScale == 1 && s.scale > .8f && s.scale < 1.2f))
+        continue;
+      collectPeaks(s, std::max(0, x - radius), std::max(0, y - radius),
+                   std::min(image.w - 1, x + radius),
+                   std::min(image.h - 1, y + radius), false, x, y, peaks);
+    }
+    auto candidate = strongest(peaks);
+    if (!candidate)
+      return {};
+    const auto &best = candidate->match;
     // Switching away from the ordinary matcher requires a visibly better fit
     // than the same patch at its reference size.
     if (currentScale == 1 &&
@@ -278,13 +315,89 @@ struct SpotlightTracker {
           return {};
       }
     }
-    double confidence = std::min(
-        1., .5 + std::min(best.score() - minScore, margin - minMargin) / .4);
-    return accept(best.x, best.y, confidence, best.scale);
+    return accept(best.x, best.y, candidate->confidence, best.scale);
   }
 
-  Match search(int left, int top, int right, int bottom,
-               double &runnerUp) const {
+  // After an actual loss, the target can return anywhere and at another size.
+  // Compare the original detail AND its surroundings, not just the raw edges.
+  std::optional<Candidate> findReturn(int lastX, int lastY) {
+    std::vector<ScaledMatch> peaks;
+    // Raw edges locate fine UI glyphs that can fall between samples in a
+    // coarse full-frame patch search. Verify their positions with the original
+    // normalized appearance before using them to recover.
+    for (const auto &raw : searchPeaks(0, 0, image.w - 1, image.h - 1)) {
+      ScaledMatch peak;
+      for (int y = std::max(0, raw.y - 2);
+           y <= std::min(image.h - 1, raw.y + 2); ++y)
+        for (int x = std::max(0, raw.x - 2);
+             x <= std::min(image.w - 1, raw.x + 2); ++x) {
+          auto m = signatures.front().match(image, x, y);
+          if (m.score() > peak.score())
+            peak = m;
+        }
+      peaks.push_back(peak);
+    }
+    const float followingScale = pending ? pending->match.scale : currentScale;
+    for (size_t i = 0; i < signatures.size(); ++i) {
+      const auto &s = signatures[i];
+      if (i == 0 || (i - 1) % recoveryPhases == recoveryPhase ||
+          (followingScale != 1 && s.scale >= followingScale * .55f &&
+           s.scale <= followingScale * 1.8f))
+        collectPeaks(s, 0, 0, image.w - 1, image.h - 1, true, 0, 0, peaks);
+    }
+    recoveryPhase = (recoveryPhase + 1) % recoveryPhases;
+    auto candidate = strongest(peaks);
+    if (!candidate)
+      return {};
+    const auto &best = candidate->match;
+    // A newly appearing size needs stronger evidence: a coarse patch shrunk
+    // onto unrelated texture can otherwise look alike for successive pictures.
+    if ((best.scale < currentScale * .8f ||
+         best.scale > currentScale * 1.25f) &&
+        (best.core < .76f || best.context < .78f))
+      return {};
+    if (best.distance(lastX, lastY) > 10 && beforeLoss.w == image.w &&
+        beforeLoss.h == image.h) {
+      // A lookalike present while the original was still locked cannot be its
+      // return. Checking consecutive lost frames here would veto a real return.
+      for (const auto &s : signatures) {
+        if (s.scale == best.scale &&
+            s.match(beforeLoss, best.x, best.y).score() >= .76f)
+          return {};
+      }
+    }
+    return candidate;
+  }
+
+  SpotlightPoint recover(int lastX, int lastY, bool unchanged) {
+    std::optional<Candidate> candidate;
+    if (!unchanged)
+      unchangedSearches = 0;
+    if (unchanged && pending)
+      candidate = pending;
+    else if (!unchanged || unchangedSearches < recoveryPhases) {
+      candidate = findReturn(lastX, lastY);
+      if (unchanged)
+        ++unchangedSearches;
+    }
+    if (candidate && pending) {
+      const auto &a = pending->match, &b = candidate->match;
+      // Require nearby observations on consecutive source pictures. A held
+      // picture with another presentation timestamp counts as another picture.
+      int maxMotion = std::max(12, std::min(image.w, image.h) / 8);
+      if (b.distance(a.x, a.y) <= maxMotion && b.scale >= .5f * a.scale &&
+          b.scale <= 2.f * a.scale) {
+        confirmedPrevious = point(a.x, a.y, pending->confidence);
+        pending.reset();
+        return accept(b.x, b.y, candidate->confidence, b.scale);
+      }
+    }
+    pending = candidate;
+    return {x, y, 0, 0};
+  }
+
+  std::vector<Match> searchPeaks(int left, int top, int right,
+                                 int bottom) const {
     // Keep several distinct coarse peaks; a 1px move can greatly alter glyph
     // edges. Fine-score each and use the next spatially distinct peak to reject
     // two similar icons. Short movements stay in a bounded local search.
@@ -315,6 +428,12 @@ struct SpotlightTracker {
                                  }),
                   peaks.end());
     }
+    return refined;
+  }
+
+  Match search(int left, int top, int right, int bottom,
+               double &runnerUp) const {
+    const auto refined = searchPeaks(left, top, right, bottom);
     auto best = *std::max_element(
         refined.begin(), refined.end(),
         [](const Match &a, const Match &b) { return a.score < b.score; });
@@ -341,15 +460,22 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
                                           const uint8_t *luma, int w, int h,
                                           int row, int pixel,
                                           int referenceFrame) {
-  if (!t || !luma || w < 2 || h < 2 || row < (w - 1) * int64_t(pixel) + 1 ||
-      pixel < 1)
+  if (!t)
     return {0, 0, 0, 0};
+  t->confirmedPrevious.reset();
+  if (!luma || w < 2 || h < 2 || row < (w - 1) * int64_t(pixel) + 1 ||
+      pixel < 1) {
+    t->pending.reset();
+    return {0, 0, 0, 0};
+  }
   std::swap(t->image, t->previous);
   t->image.sample(luma, w, h, row, pixel);
-  // A tap on a featureless reference cannot establish a lock, even on that frame.
+  // A tap on a featureless reference cannot establish a lock, even on that
+  // frame.
   if (t->features.size() < 24)
     return t->last = {t->x, t->y, 0, 0};
   if (referenceFrame) {
+    t->pending.reset();
     t->x = t->refX;
     t->y = t->refY;
     t->found = true;
@@ -358,10 +484,13 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
   }
   const auto &im = t->image;
   bool sameSize = t->previous.w == im.w && t->previous.h == im.h;
-  if (sameSize && t->previous.pixels == im.pixels)
-    return t->last;
+  bool unchanged = sameSize && t->previous.pixels == im.pixels;
   int x = int(std::round(t->x * (im.w - 1))),
       y = int(std::round(t->y * (im.h - 1)));
+  if (t->found && !t->last.locked)
+    return t->last = t->recover(x, y, unchanged);
+  if (unchanged)
+    return t->last;
   int radius = std::max(24, std::min(im.w, im.h) / 5);
   bool scaledFirst = t->found && t->currentScale != 1;
   if (scaledFirst) {
@@ -414,7 +543,19 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
                                        0., 1.);
   if (reliable)
     return t->last = t->accept(best.x, best.y, confidence, 1);
+  if (t->last.locked) {
+    t->beforeLoss = t->previous;
+    t->unchangedSearches = 0;
+  }
   return t->last = {t->x, t->y, confidence, 0};
+}
+
+extern "C" int spotlightConfirmedPrevious(SpotlightTracker *tracker,
+                                          SpotlightPoint *point) {
+  if (!tracker || !point || !tracker->confirmedPrevious)
+    return 0;
+  *point = *tracker->confirmedPrevious;
+  return 1;
 }
 
 extern "C" void spotlightDestroy(SpotlightTracker *tracker) { delete tracker; }

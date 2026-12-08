@@ -28,12 +28,17 @@ Java_expo_modules_pulsecallout_SpotlightMatcher_locate(
   auto *base = plane(env, buffer, offset, w, h, row, pixel);
   if (!base)
     return nullptr;
-  auto point = spotlightLocate(reinterpret_cast<SpotlightTracker *>(handle),
-                               base, w, h, row, pixel, reference);
-  double values[]{point.x, point.y, point.confidence, double(point.locked)};
-  auto result = env->NewDoubleArray(4);
+  auto *matcher = reinterpret_cast<SpotlightTracker *>(handle);
+  auto point = spotlightLocate(matcher, base, w, h, row, pixel, reference);
+  SpotlightPoint previous{};
+  bool confirmed = spotlightConfirmedPrevious(matcher, &previous);
+  const jdouble values[]{
+      point.x,    point.y,    point.confidence,    double(point.locked),
+      previous.x, previous.y, previous.confidence, double(previous.locked)};
+  const jsize count = confirmed ? 8 : 4;
+  auto result = env->NewDoubleArray(count);
   if (result)
-    env->SetDoubleArrayRegion(result, 0, 4, values);
+    env->SetDoubleArrayRegion(result, 0, count, values);
   return result;
 }
 

@@ -18,6 +18,10 @@ SpotlightTracker *spotlightCreate(const uint8_t *luma, int width, int height,
 SpotlightPoint spotlightLocate(SpotlightTracker *tracker, const uint8_t *luma,
                                int width, int height, int rowStride,
                                int pixelStride, int referenceFrame);
+// Immediately after a locate that confirms a return, supplies its preceding
+// source picture's validated point. Keep that picture's original timestamp.
+int spotlightConfirmedPrevious(SpotlightTracker *tracker,
+                               SpotlightPoint *point);
 void spotlightDestroy(SpotlightTracker *tracker);
 #ifdef __cplusplus
 }
