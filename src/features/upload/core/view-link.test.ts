@@ -44,6 +44,10 @@ describe('requestViewLink', () => {
     ['a refusal (403)', () => json({ ok: false, error: 'No view link' }, 403)],
     ['a redirect, never followed with the token', () => new Response(null, { status: 302 })],
     ['a body without a token', () => json({ expiresAt: 2_000_000_000 })],
+    [
+      'the upload credential echoed as a view token',
+      () => json({ token: 'pairing', expiresAt: 2_000_000_000 }),
+    ],
     ['a body without an expiry', () => json({ token: 't' })],
     ['a body that is not JSON', () => new Response('nope', { status: 200 })],
   ])('resolves null for %s', async (_, response) => {

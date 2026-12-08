@@ -34,7 +34,7 @@ export async function requestViewLink(opts: {
     });
     if (res.status !== 200) return null;
     const body = (await res.json()) as Partial<ViewLinkResponse>;
-    if (typeof body.token !== 'string' || body.token === '') return null;
+    if (typeof body.token !== 'string' || body.token === '' || body.token === token) return null;
     if (typeof body.expiresAt !== 'number' || !Number.isSafeInteger(body.expiresAt)) return null;
     return {
       url: `${server}/artifacts/${encodeURIComponent(artifactId)}?token=${encodeURIComponent(body.token)}`,
