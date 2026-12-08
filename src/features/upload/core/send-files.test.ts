@@ -165,6 +165,19 @@ describe('writeSendFiles', () => {
     ]);
   });
 
+  it('freezes the actual rendered file if the merge returned a cache path', async () => {
+    addDraft();
+    mkdirSync(env.cacheDir, { recursive: true });
+    const rendered = join(env.cacheDir, 'rendered.mp4');
+    writeFileSync(rendered, 'current cut');
+    const { parts, bytesTotal } = await writeSendFiles('d1', 12000, rendered);
+    const video = parts.find((p) => p.role === 'video')!;
+    expect(bytesTotal).toBe(11);
+    expect(video.file).toBe('drafts/d1/send/video.mp4');
+    expect(readFileSync(docPath(video.file), 'utf8')).toBe('current cut');
+    expect(readFileSync(docPath('drafts/d1/export.mp4'), 'utf8')).toHaveLength(1234);
+  });
+
   it('sends fitted narration at the same times as the caption preview, respects both mutes, and retains words in gaps', async () => {
     addDraft();
     const file = 'drafts/d1/voiceovers/v1.caf';
