@@ -55,7 +55,7 @@ import {
   TOOLBAR_HEIGHT,
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
-import { DescriptionSheet } from '@/features/editor/description-sheet';
+import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
 import { historyPreviewRows, type HistoryDirection } from './history-preview';
 import { HistoryButtons, HistoryPreviewSheet } from './history-preview-sheet';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
@@ -254,6 +254,11 @@ export function EditorScreen({
   const theme = useTheme();
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
+  // Titles are editor metadata. A rename must not replace the clips driving native playback.
+  const beatTitles = useMemo(
+    () => new Map(draft.segments.map((segment) => [segment.id, segment.title ?? null])),
+    [draft.segments],
+  );
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
   const callouts = useCallouts(draftId, draft.segments, draft.ready);
   const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
@@ -289,11 +294,7 @@ export function EditorScreen({
   } = useLiveQuery(editorDraftQuery(draftId), [draftId]);
   const project = draftRows[0]?.id === draftId ? draftRows[0] : undefined;
   const captionYValue = project?.captionY;
-  const [descriptionForm, setDescriptionForm] = useState<{
-    draftId: string;
-    initial: string | null;
-    generated: boolean;
-  } | null>(null);
+  const [textField, setTextField] = useState<EditorTextField | null>(null);
   const history = useEditorHistory(
     draftId,
     draft.ready && draftRowUpdatedAt !== undefined && draftRowError === undefined,
@@ -517,11 +518,15 @@ export function EditorScreen({
   const [editOn, setEditOn] = useState(-1);
   const current =
     mode !== 'edit' ? -1 : tracked >= 0 ? tracked : editOn < clips.length ? editOn : -1;
-  /** `label`: clip `i`'s, when `clips` is still in the order before a reorder. */
-  const enterEdit = (i: number, label = clips[i]?.label) => {
+  // After a reorder, the moved clip is still at its old index in this render.
+  const enterEdit = (i: number, clip = clips[i]) => {
     setEditOn(i);
     setMode('edit');
-    AccessibilityInfo.announceForAccessibility(Announce.editingClip(label || String(i + 1)));
+    const label = clip?.label || String(i + 1);
+    const title = clip && beatTitles.get(clip.id);
+    AccessibilityInfo.announceForAccessibility(
+      Announce.editingClip(title ? `${label}, ${title}` : label),
+    );
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
@@ -659,7 +664,10 @@ export function EditorScreen({
     haptics.drop();
     history.record(null);
     draft.reorder(ids);
-    enterEdit(ids.indexOf(held), clips.find((c) => c.id === held)?.label);
+    enterEdit(
+      ids.indexOf(held),
+      clips.find((c) => c.id === held),
+    );
     let at = 0;
     for (const id of ids) {
       if (id === held) break;
@@ -1419,7 +1427,24 @@ export function EditorScreen({
   const openDescription = () => {
     if (!canDescribe) return;
     ctl.pause();
-    setDescriptionForm({ draftId, initial: description, generated: captions.descriptionGenerated });
+    setTextField({
+      kind: 'description',
+      draftId,
+      initial: description,
+      generated: captions.descriptionGenerated,
+    });
+  };
+  const canEditBeatTitle = !!sel && !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const openBeatTitle = () => {
+    if (!sel || !canEditBeatTitle) return;
+    ctl.pause();
+    setTextField({
+      kind: 'beat-title',
+      draftId,
+      segmentId: sel.id,
+      label: sel.label || String(current + 1),
+      initial: beatTitles.get(sel.id) ?? null,
+    });
   };
   /** Opening Voiceover selects the take at the playhead. Recording needs a separate press. */
   const openVoiceover = (at?: number, takeId?: string) => {
@@ -1614,7 +1639,7 @@ export function EditorScreen({
           up the room). */}
       <KeyboardAvoidingView
         behavior="padding"
-        enabled={descriptionForm === null}
+        enabled={textField === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         {!voiceoverMode && !typing && !choosingShape && project && (
           <View importantForAccessibility={behindCrop} style={styles.titleRow}>
@@ -1784,6 +1809,7 @@ export function EditorScreen({
             <TimelineStrip
               clips={clips}
               covers={covers}
+              beatTitles={beatTitles}
               peaks={peaks}
               snapTargets={snapTargets}
               layout={layout}
@@ -1818,7 +1844,7 @@ export function EditorScreen({
                 ctl.endScrub(ms);
                 if (voiceoverMode) voiceover.selectAt(ms);
               }}
-              onTap={onTap}
+              onTap={placing || (voiceoverMode && voiceover.busy) ? undefined : onTap}
               onTrimStart={onTrimStart}
               onTrimEnd={onTrimEnd}
             />
@@ -1827,6 +1853,7 @@ export function EditorScreen({
               snapTargets={snapTargets}
               clips={clips}
               covers={covers}
+              beatTitles={beatTitles}
               layout={layout}
               selected={current}
               values={values}
@@ -2082,6 +2109,10 @@ export function EditorScreen({
                   />
                 ) : (
                   <ClipToolbar
+                    key={textSizeKey}
+                    beatLabel={sel.label || String(current + 1)}
+                    beatTitle={beatTitles.get(sel.id) ?? null}
+                    onTitle={canEditBeatTitle ? openBeatTitle : undefined}
                     muted={sel.edit.muted}
                     speed={sel.edit.speed}
                     editable={sel.editable}
@@ -2158,17 +2189,15 @@ export function EditorScreen({
           />
         )}
         {add.anotherPulseSheet}
-        {descriptionForm?.draftId === draftId && (
-          <DescriptionSheet
+        {textField?.draftId === draftId && (
+          <EditorTextSheet
             screenCapture={screenCapture}
-            draftId={draftId}
-            initial={descriptionForm.initial}
-            generated={descriptionForm.generated}
+            field={textField}
             needsSpeechModel={
               description === null &&
               (captionStatus === 'no-model' || captionStatus === 'needs-download')
             }
-            onClose={() => setDescriptionForm(null)}
+            onClose={() => setTextField(null)}
           />
         )}
         {transcriptSession && (

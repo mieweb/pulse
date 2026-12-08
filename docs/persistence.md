@@ -80,6 +80,20 @@ Automatic writes check authorship and upload state in SQLite and preserve the dr
 sort position. Whole-project copies, `.pulse` files and library backups carry the text and
 its authorship. The upload's video title continues to come from the project name.
 
+### Beat titles
+
+An optional title on each segment is independent of its stable badge number. Migration
+`0032` leaves existing beats untitled. The editor trims surrounding whitespace on save and
+stores a blank title as null. Renaming updates the project timestamp. It leaves the media,
+captions, and cached export intact.
+
+Reordering, duplicating a project, copying beats into a project or summary, and transferring
+a `.pulse` file carry authored titles. Splitting a titled beat gives both pieces its title.
+Undoing a split keeps the current title of the first piece on the rejoined beat. Redo restores
+the other piece's own title. Each Redo also saves the rejoined beat's latest title in the same
+transaction as its cut. A later Undo can recover that title even when the whole beat was cut
+or its first surviving piece has since been deleted.
+
 ## Editor operations and Undo
 
 Choosing a media action in the editor’s **+** menu captures the insertion target for the current

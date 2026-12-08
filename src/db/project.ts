@@ -14,6 +14,7 @@ import {
   type HistoryOwners,
   assertHistoryOwnership,
   parsePersistedHistory,
+  serializePersistedHistory,
   remapPersistedHistory,
   requiredHistoryMediaPaths,
   trimPersistedHistory,
@@ -221,7 +222,11 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, ...r }) => (callouts == null ? r : { ...r, callouts }));
+    return rows.map(({ callouts, title, ...r }) => ({
+      ...r,
+      ...(callouts == null ? {} : { callouts }),
+      ...(title == null ? {} : { title }),
+    }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -375,7 +380,9 @@ export function checkProject(value: unknown): ProjectDocument {
   const takeIds = idsOf(t.voiceover_takes);
   if (
     [...draftIds, ...segmentIds, ...takeIds].some((id) => typeof id !== 'string') ||
-    (t.segments ?? []).some((r) => !draftIds.has(r.draftId)) ||
+    (t.segments ?? []).some(
+      (r) => !draftIds.has(r.draftId) || (r.title != null && typeof r.title !== 'string'),
+    ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
     (t.voiceover_takes ?? []).some((r) => !draftIds.has(r.draftId))
@@ -664,7 +671,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     [...histories].map(([draft, history]) => [
       draft,
       history
-        ? JSON.stringify(
+        ? serializePersistedHistory(
             remapPersistedHistory(history, {
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
@@ -739,7 +746,10 @@ export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
       const id = row.id as string;
       const history = parsePersistedHistory(row.undoHistory as string | null | undefined, id);
       if (!history) continue;
-      const saved = JSON.stringify({ ...history, checkpoint: historyCheckpoint(conn, id) });
+      const saved = serializePersistedHistory({
+        ...history,
+        checkpoint: historyCheckpoint(conn, id),
+      });
       // Longer copied IDs/paths can enlarge an otherwise valid source envelope. Refuse the
       // whole copy transaction rather than importing history that cannot hydrate on reopening.
       parsePersistedHistory(saved, id);

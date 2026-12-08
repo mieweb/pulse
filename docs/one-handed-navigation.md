@@ -115,6 +115,23 @@ The tester confirmed that the upper-left Action button and the lower-right Camer
 supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
 needs a physical slide-and-record check, including thumb reach with each hand.
 
+## Naming a beat
+
+Tap a beat in **Clips** or **Timeline**, or move the playhead to the beat and tap **Edit**.
+Choose **Beat title** in the lower toolbar. The sheet identifies the beat by its number and
+places **Cancel** and **Save** above the keyboard. Clearing the field and saving returns the
+beat to its number alone. To see the whole title on a narrow screen, open **Beat title** again.
+
+On an iPhone SE (3rd generation) simulator running iOS 26.0, adding, editing, canceling and
+clearing titles worked at the bottom of the editor. Titles persisted after relaunch and followed
+their beats across a reorder and its Undo. At maximum accessibility text size, the selected
+title wrapped and **Save** and **Cancel** stayed above the keyboard. The simulator accessibility
+tree exposed a named Timeline beat as a button with its number, title and duration. Physical
+thumb reach with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
+[Before](images/beat-titles/before.png) · [Named beats](images/beat-titles/after.png) ·
+[Title field](images/beat-titles/title-field.png) · [Timeline](images/beat-titles/timeline.png) ·
+[Maximum text size](images/beat-titles/largest-text.png)
+
 ## Editing a project description
 
 The heading above the preview shows the project title. Tap **Description** in the lower main

@@ -225,6 +225,13 @@
       "when": 1796493477861,
       "tag": "0031_callout_overlays",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796706195567,
+      "tag": "0032_beat_titles",
+      "breakpoints": true
     }
   ]
 }

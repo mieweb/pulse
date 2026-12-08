@@ -228,6 +228,7 @@ function seedFixture(conn: SQLiteDatabase) {
         draftId: D,
         order: 0,
         label: '1',
+        title: 'Footbridge 🌉',
         originalFilename: P(S1, '.mp4'),
         durationMs: 3000,
         editedFilename: P(S1, '.edited.111.mp4'),
@@ -713,6 +714,28 @@ describe('schema-driven project document', () => {
         sentAt: null,
         createdVia: 'host', // where it was made stays
       }),
+    ]);
+  });
+
+  it('keeps beat titles and their numbers when importing a .pulse file as a copy', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const file = await exportDrafts(conn, [D], 1234);
+    const archive = unzipSync(readFileSync(new File(file).path));
+    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    expect(doc.tables.segments.find((beat) => beat.id === S1)?.title).toBe('Footbridge 🌉');
+    expect(doc.tables.segments.find((beat) => beat.id === S2)).not.toHaveProperty('title');
+
+    let next = 0;
+    const [copy] = await importProjectFile(conn, file, () => `beat-copy-${++next}`);
+    const beats = conn.getAllSync(
+      'SELECT label, title FROM segments WHERE draft_id = ? ORDER BY sort_order',
+      copy,
+    );
+    expect(beats).toEqual([
+      { label: '1', title: 'Footbridge 🌉' },
+      { label: '2', title: null },
+      { label: '3', title: null },
     ]);
   });
 

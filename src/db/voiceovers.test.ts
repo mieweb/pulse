@@ -961,7 +961,7 @@ describe('existing voiceover library upgrade', () => {
         })),
       );
       expect(videoRows(draft)).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
       );
       const takes = (await getVoiceover(draft)).takes;
       expect(takes.every((take) => exists(take.filename))).toBe(true);
@@ -1312,7 +1312,7 @@ describe('phone persistent-Undo library upgrade', () => {
           ?.undo;
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
       );
       expect(await getVoiceover('phone-draft')).toEqual({
         takes: [],
@@ -1339,7 +1339,7 @@ describe('phone persistent-Undo library upgrade', () => {
       });
       expect(savedHistory()).toBe(history);
       expect(videoRows('phone-draft')).toEqual(
-        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null })),
+        beforeVideo.map((r) => ({ ...r, voiceover_lineage: null, callouts: null, title: null })),
       );
       expect(exists(live)).toBe(true);
       expect(exists(retained)).toBe(true);

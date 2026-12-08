@@ -99,6 +99,7 @@ const now = sql`(unixepoch('subsec') * 1000)`;
  * draft (`copyClipsInto`) also brings its edit and captions. */
 export type NewSegment = {
   id: string;
+  title?: string | null;
   originalFilename: string;
   durationMs: number;
   thumbnail?: string | null;
@@ -237,6 +238,25 @@ export function draftDescriptionQuery(draftId: string, reader: Pick<typeof db, '
     })
     .from(drafts)
     .where(eq(drafts.id, draftId));
+}
+
+/** A beat's optional editorial title. A rename leaves its badge, media and export caches intact. */
+export async function setBeatTitle(
+  draftId: string,
+  segmentId: string,
+  input: string,
+): Promise<void> {
+  assertEditable();
+  const title = input.trim() || null;
+  const beat = and(eq(segments.id, segmentId), eq(segments.draftId, draftId));
+  db.transaction((tx) => {
+    const current = tx.select({ title: segments.title }).from(segments).where(beat).get();
+    if (!current) throw new LibraryError('not_found', 'The beat no longer exists.');
+    if (current.title === title) return;
+    readUploadLock(draftId, tx);
+    tx.update(segments).set({ title }).where(beat).run();
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+  });
 }
 
 /** Every segment in the library — drives the global background transcription engine. */
@@ -926,6 +946,7 @@ async function commitSegments(
             draftId,
             order: at.order + i,
             label: String(firstLabel + i),
+            title: segment.title ?? null,
             originalFilename: segment.originalFilename,
             durationMs: segment.durationMs,
             thumbnail: segment.thumbnail ?? null,
@@ -1415,6 +1436,11 @@ function restorableSplitReceipts(
   });
 }
 
+/** A bulk cut gives its first retained range a new id. A regular split keeps the original. */
+function firstPieceId(split: SplitReceipt, originalId: string): string | undefined {
+  return split.appliedIds ? split.appliedIds[0] : originalId;
+}
+
 /** Shared by real Undo and the cut's synchronous, rolled-back retention preflight. */
 function takeOutSegmentsInTransaction(
   tx: Tx,
@@ -1456,12 +1482,17 @@ function takeOutSegmentsInTransaction(
     ...splits.flatMap((split) => [split.rightId, ...(split.appliedIds ?? [])]),
   ]);
   const originals = new Map<string, Segment>();
+  const live = new Map(rows.map((row) => [row.id, row]));
   for (const split of restorable) {
     // Several additions can be taken together when returning from the recorder. Keep the
     // earliest original of each clip, and never resurrect a half/object created by this group.
-    const rows = split.before.rows.filter(
-      (row) => !generated.has(row.id) && !originals.has(row.id),
-    );
+    const rows = split.before.rows
+      .filter((row) => !generated.has(row.id) && !originals.has(row.id))
+      .map((row) => {
+        const pieceId = firstPieceId(split, row.id);
+        const piece = pieceId && live.get(pieceId);
+        return piece ? { ...row, title: piece.title } : row;
+      });
     if (rows.length === 0) continue;
     putSegmentsBack(tx, { ...split.before, rows });
     for (const row of rows) originals.set(row.id, row);
@@ -1504,8 +1535,9 @@ function takeOutSegmentsInTransaction(
  */
 export async function restoreSegments(
   taken: TakenOutClips,
-  checkpoint?: (tx: Tx) => void,
+  checkpoint?: (tx: Tx, splits: readonly SplitReceipt[]) => void,
   expectedDraftId?: string,
+  splits: readonly SplitReceipt[] = [],
 ): Promise<void> {
   const { draftId } = taken;
   if (
@@ -1523,7 +1555,7 @@ export async function restoreSegments(
     .limit(1);
   if (foreign.length) throw new Error('The clips to redo belong to different drafts.');
   await beginClipMutation(draftId);
-  db.transaction((tx) => {
+  const committedSplits = db.transaction((tx) => {
     if (
       tx
         .select({ id: segments.id })
@@ -1535,7 +1567,10 @@ export async function restoreSegments(
     }
     const draft = tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get();
     if (!draft) return;
+    let rows = taken.rows;
+    let replaySplits = splits;
     if (taken.replaced?.length) {
+      const titles = new Map<string, string | null>();
       for (const original of taken.replaced) {
         const current = tx
           .select()
@@ -1550,7 +1585,28 @@ export async function restoreSegments(
         ) {
           throw new Error('The clip changed since Undo. The insertion could not be redone.');
         }
+        titles.set(current.id, current.title);
       }
+      // Keep the current author's title even if the cut removes the entire beat or its first
+      // piece was deleted. In that case only the next Undo checkpoint will contain the title.
+      const pieceTitles = new Map(titles);
+      replaySplits = splits.map((split) => ({
+        ...split,
+        before: {
+          ...split.before,
+          rows: split.before.rows.map((row) => {
+            const title = titles.get(row.id);
+            if (title === undefined) return row;
+            const id = firstPieceId(split, row.id);
+            if (id) pieceTitles.set(id, title);
+            return { ...row, title };
+          }),
+        },
+      }));
+      rows = rows.map((row) => {
+        const title = pieceTitles.get(row.id);
+        return title === undefined ? row : { ...row, title };
+      });
       tx.delete(segments)
         .where(
           and(
@@ -1563,9 +1619,15 @@ export async function restoreSegments(
         )
         .run();
     }
-    putSegmentsBack(tx, taken);
+    putSegmentsBack(tx, { ...taken, rows });
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
-    checkpoint?.(tx);
+    checkpoint?.(tx, replaySplits);
+    return replaySplits;
+  });
+  // The session's media holds are keyed by each original receipt. Publish only the row updates
+  // once the transaction (including its reciprocal Undo checkpoint) has actually committed.
+  committedSplits?.forEach((split, index) => {
+    splits[index].before.rows = split.before.rows;
   });
   if (taken.replaced?.length) invalidateEditWrites(taken.replaced.map((row) => row.id));
   // Its rows point at its files again, which keeps them; or nothing can put them back.
@@ -2292,6 +2354,7 @@ export async function prepareClipsCopy(
         const id = newIds.get(seg.id)!;
         copies.push({
           id,
+          title: seg.title,
           originalFilename: remap(seg.originalFilename),
           durationMs: seg.durationMs,
           thumbnail,

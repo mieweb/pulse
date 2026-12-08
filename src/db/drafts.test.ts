@@ -422,6 +422,7 @@ describe('a library a newer Pulse migrated (AD34)', () => {
       ['deleteSegment', () => d.deleteSegment('s1')],
       ['reorderSegments', () => d.reorderSegments(['s1'])],
       ['renameDraft', () => d.renameDraft('d1', 'New name')],
+      ['setBeatTitle', () => d.setBeatTitle('d1', 's1', 'New beat title')],
       ['setDraftDescription', () => d.setDraftDescription('d1', 'New description')],
       ['setDraftCaptionsOff', () => d.setDraftCaptionsOff('d1', true)],
       ['duplicateDraft', () => d.duplicateDraft('d1')],

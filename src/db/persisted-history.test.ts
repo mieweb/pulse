@@ -12,6 +12,7 @@ import {
   historyClipIds,
   historyMediaPaths,
   parsePersistedHistory,
+  serializePersistedHistory,
   remapPersistedHistory,
   requiredHistoryMediaPaths,
   trimPersistedHistory,
@@ -25,6 +26,7 @@ const row = (id: string): Segment => ({
   addedAt: 1234,
   order: 0,
   label: id,
+  title: null,
   originalFilename: path(id),
   durationMs: 1000,
   editedFilename: null,
@@ -111,6 +113,9 @@ describe('saved Undo data validation', () => {
     expect(parsePersistedHistory(null, 'd')).toBeNull();
     expect(parsePersistedHistory(undefined, 'd')).toBeNull();
     expect(parse(compoundHistory())).toEqual(compoundHistory());
+    const wire = serializePersistedHistory(compoundHistory());
+    expect(wire).not.toContain('"title"');
+    expect(parsePersistedHistory(wire, 'd')).toEqual(compoundHistory());
   });
 
   it('keeps caption Undo text without retaining a deleted recording and validates the original take owner', () => {

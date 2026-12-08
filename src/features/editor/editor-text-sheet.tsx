@@ -11,31 +11,34 @@ import {
 } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
-import { setDraftDescription } from '@/db/drafts';
+import { setBeatTitle, setDraftDescription } from '@/db/drafts';
 import type { ScreenCapturePort } from '@/features/recorder/contract';
 import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { useTheme } from '@/hooks/use-theme';
 import { userMessage } from '@/utils/user-message';
 
-export function DescriptionSheet({
-  draftId,
-  initial,
-  generated,
+export type EditorTextField = { draftId: string; initial: string | null } & (
+  | { kind: 'description'; generated: boolean }
+  | { kind: 'beat-title'; segmentId: string; label: string }
+);
+
+export function EditorTextSheet({
+  field,
   needsSpeechModel,
   screenCapture,
   onClose,
 }: {
-  draftId: string;
-  initial: string | null;
-  generated: boolean;
+  field: EditorTextField;
   needsSpeechModel: boolean;
   screenCapture?: ScreenCapturePort;
   onClose: () => void;
 }) {
+  const title = field.kind === 'beat-title' ? `Beat ${field.label} title` : 'Project description';
+  const testID = `editor.${field.kind}`;
   const theme = useTheme();
   const { insets, stopBar } = useSheetStopBar(screenCapture);
   const input = useRef<TextInput>(null);
-  const [text, setText] = useState(initial ?? '');
+  const [text, setText] = useState(field.initial ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -52,10 +55,12 @@ export function DescriptionSheet({
     setBusy(true);
     setError('');
     try {
-      await setDraftDescription(draftId, text);
+      if (field.kind === 'beat-title') await setBeatTitle(field.draftId, field.segmentId, text);
+      else await setDraftDescription(field.draftId, text);
       close();
     } catch (cause) {
-      setError(userMessage(cause, 'Couldn’t save the description. Try again.', 'edit description'));
+      const subject = field.kind === 'beat-title' ? 'beat title' : 'description';
+      setError(userMessage(cause, `Couldn’t save the ${subject}. Try again.`, `edit ${subject}`));
       saving.current = false;
       setBusy(false);
     }
@@ -82,27 +87,29 @@ export function DescriptionSheet({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.fields}>
             <Text accessibilityRole="header" style={[styles.heading, { color: theme.text }]}>
-              Project description
+              {title}
             </Text>
             <TextInput
               ref={input}
-              testID="editor.description.input"
-              accessibilityLabel="Project description"
-              multiline
+              testID={`${testID}.input`}
+              accessibilityLabel={title}
+              multiline={field.kind === 'description'}
+              onSubmitEditing={field.kind === 'beat-title' ? save : undefined}
               value={text}
               onChangeText={setText}
               editable={!busy}
               style={[
                 styles.input,
+                field.kind === 'beat-title' && styles.titleInput,
                 { color: theme.text, backgroundColor: theme.backgroundElement },
               ]}
             />
-            {generated && (
+            {field.kind === 'description' && field.generated && (
               <Text style={{ color: theme.textSecondary }}>
                 This description follows your audio edits. Save to keep this wording.
               </Text>
             )}
-            {needsSpeechModel && !text.trim() && (
+            {field.kind === 'description' && needsSpeechModel && !text.trim() && (
               <Text style={{ color: theme.textSecondary }}>
                 For an automatic description, cancel and choose a speech model in Captions.
               </Text>
@@ -115,7 +122,7 @@ export function DescriptionSheet({
           </ScrollView>
           <View style={styles.actions}>
             <PrimaryButton
-              testID="editor.description.cancel"
+              testID={`${testID}.cancel`}
               variant="card"
               label="Cancel"
               disabled={busy}
@@ -123,7 +130,7 @@ export function DescriptionSheet({
               style={styles.action}
             />
             <PrimaryButton
-              testID="editor.description.save"
+              testID={`${testID}.save`}
               label="Save"
               disabled={busy}
               busy={busy}
@@ -159,6 +166,7 @@ const styles = StyleSheet.create({
     padding: 12,
     textAlignVertical: 'top',
   },
+  titleInput: { minHeight: 48, textAlignVertical: 'center' },
   actions: { flexDirection: 'row', gap: 8 },
   action: { flex: 1 },
 });

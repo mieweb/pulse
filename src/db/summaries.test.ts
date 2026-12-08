@@ -188,7 +188,8 @@ describe('createSummary', () => {
       muted: false,
     });
     conn.runSync(
-      'UPDATE segments SET edit_state = ?, edited_duration_ms = 800, caption_edit = ? WHERE id = ?',
+      'UPDATE segments SET title = ?, edit_state = ?, edited_duration_ms = 800, caption_edit = ? WHERE id = ?',
+      'Review changes',
       edit,
       JSON.stringify({ file, words: [{ text: 'done', t0: 30, t1: 60 }] }),
       editedId,
@@ -209,6 +210,7 @@ describe('createSummary', () => {
     expect(copies.map((s) => s.label)).toEqual(['1', '2', '3']);
     expect(summaries()).toEqual([{ id: result.draftId, is_summary: 1, summary_cutoff_at: 3000 }]);
     const copy = copies.find((s) => s.editState === edit)!;
+    expect(copy.title).toBe('Review changes');
     expect(copy.editedDurationMs).toBe(800);
     expect(copy.captionEdit).toContain('done');
     expect(JSON.parse(copy.captionEdit!).file).toBe(copy.originalFilename);

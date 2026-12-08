@@ -99,6 +99,10 @@ flowchart TB
   With a speech model selected in **Captions**, Pulse can fill an empty description from a
   short passage of narration, falling back to speech in the video clips. The generated wording
   follows audio edits until you save your own version. Clearing the text and saving keeps it blank.
+- To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
+  enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
+  and title stay with the beat when you move it. Clear the field and save to use just the number.
+  Beat titles are project metadata for organizing the edit.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet

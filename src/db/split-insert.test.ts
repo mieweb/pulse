@@ -91,6 +91,7 @@ import {
   resetEdit,
   restoreSegments,
   segmentsForDraft,
+  setBeatTitle,
   setClipEdit,
   setEditState,
   splitSegment,
@@ -230,7 +231,7 @@ function databaseHistory(
     initial,
     flush,
     takeOut,
-    restore: restoreSegments,
+    restore: (taken, splits) => restoreSegments(taken, undefined, taken.draftId, splits),
     drop: dropTakenOut,
     failed,
   });
@@ -1032,6 +1033,102 @@ describe('transcript-driven source cut', () => {
   });
 });
 
+describe('beat titles', () => {
+  it('saves the title on its beat, independently of order and media', async () => {
+    const t = await setup();
+    await expect(setBeatTitle('other', t.a, 'Wrong project')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await setBeatTitle(t.d, t.a, '  橋 Crossing  ');
+    await reorderSegments([t.b, t.a]);
+    const [other, beat] = await segmentsForDraft(t.d);
+    expect([other.title, beat.title]).toEqual([null, '橋 Crossing']);
+    expect(beat.label).toBe(t.before.label);
+    expect(renderKey(beat)).toBe(renderKey(t.before));
+    conn.runSync("UPDATE drafts SET upload_status='uploading' WHERE id=?", t.d);
+    await expect(setBeatTitle(t.d, t.a, 'While uploading')).rejects.toThrow(/uploading/);
+    conn.runSync('UPDATE drafts SET upload_status=NULL WHERE id=?', t.d);
+    await setBeatTitle(t.d, t.a, '   ');
+    expect((await segmentsForDraft(t.d))[1].title).toBeNull();
+  });
+
+  it.each(['split', 'bulk cut'] as const)(
+    'preserves later renames through %s Undo and Redo',
+    async (kind) => {
+      const t = await setup();
+      await setBeatTitle(t.d, t.a, 'Bridge');
+      const receipts =
+        kind === 'split'
+          ? [await splitSegment(t.d, t.anchor())]
+          : (
+              await cutTranscriptRanges(t.d, [
+                {
+                  clipId: t.a,
+                  sourceKey: renderKey(t.before),
+                  captionKey: t.before.captionEdit,
+                  fps: 30,
+                  ranges: [{ startMs: 1500, endMs: 2000 }],
+                },
+              ])
+            ).splits;
+      retained.push(...receipts.map((r) => r.before));
+      const [left, right] = await segmentsForDraft(t.d);
+      expect([left.title, right.title]).toEqual(['Bridge', 'Bridge']);
+      await setBeatTitle(t.d, left.id, 'Approach');
+      await setBeatTitle(t.d, right.id, 'Far bank');
+      const taken = (await takeOutSegments([], receipts, undefined, t.d))!;
+      retained.push(taken);
+      expect((await segmentsForDraft(t.d))[0].title).toBe('Approach');
+      await setBeatTitle(t.d, t.a, ' ');
+      await restoreSegments(taken, undefined, t.d, receipts);
+      const rows = await segmentsForDraft(t.d);
+      expect(rows.map((row) => row.title)).toEqual([null, 'Far bank', null]);
+    },
+  );
+
+  it('only publishes renamed cut receipts after the redo checkpoint commits', async () => {
+    const t = await setup();
+    const cut = await cutTranscriptRanges(t.d, [
+      {
+        clipId: t.a,
+        sourceKey: renderKey(t.before),
+        captionKey: t.before.captionEdit,
+        fps: 30,
+        ranges: [{ startMs: 500, endMs: 3500 }],
+      },
+    ]);
+    retained.push(...cut.splits.map((split) => split.before));
+    const taken = (await takeOutSegments(cut.ids, cut.splits, undefined, t.d))!;
+    retained.push(taken);
+    await setBeatTitle(t.d, t.a, 'Crossing');
+    await expect(
+      restoreSegments(
+        taken,
+        (_tx, staged) => {
+          expect(staged[0].before.rows[0].title).toBe('Crossing');
+          throw new Error('Checkpoint unavailable');
+        },
+        t.d,
+        cut.splits,
+      ),
+    ).rejects.toThrow('Checkpoint unavailable');
+    expect((await segmentsForDraft(t.d))[0].title).toBe('Crossing');
+    expect(cut.splits[0].before.rows[0].title).toBeNull();
+  });
+
+  it('omits empty titles from serialized history for earlier readers', async () => {
+    const t = await setup();
+    const receipt = await splitSegment(t.d, t.anchor());
+    retained.push(receipt.before);
+    const stored = conn.getFirstSync<{ value: string }>(
+      'SELECT undo_history AS value FROM drafts WHERE id = ?',
+      t.d,
+    )!;
+    const history = JSON.parse(stored.value);
+    expect(history.past.at(-1).splits[0].before.rows[0]).not.toHaveProperty('title');
+  });
+});
+
 describe('standalone split at playhead', () => {
   it.each(['split', 'speech cut'])(
     'skips a deleted %s after both applied halves are gone',
@@ -1490,7 +1587,7 @@ describe('exact split + insert', () => {
     const history = createEditorHistory({
       flush: async () => {},
       takeOut: takeOutSegments,
-      restore: restoreSegments,
+      restore: (taken, splits) => restoreSegments(taken, undefined, taken.draftId, splits),
       drop: dropTakenOut,
       failed,
     });

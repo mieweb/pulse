@@ -62,6 +62,7 @@ import {
   createDraft,
   duplicateDraft,
   otherDraftsQuery,
+  setBeatTitle,
 } from './drafts';
 import { editCallout, loadCallouts, setBurnCaptions, getBurnCaptions } from './callouts';
 /* eslint-enable import/first */
@@ -95,6 +96,7 @@ const filesOf = (draftId: string) => {
 type Row = {
   id: string;
   label: string;
+  title: string | null;
   original_filename: string;
   edited_filename: string | null;
   duration_ms: number;
@@ -105,7 +107,7 @@ type Row = {
 };
 const rows = (draftId: string) =>
   conn.getAllSync<Row>(
-    'SELECT id, label, original_filename, edited_filename, duration_ms, edited_duration_ms, ' +
+    'SELECT id, label, title, original_filename, edited_filename, duration_ms, edited_duration_ms, ' +
       'edit_state, thumbnail, caption_edit FROM segments WHERE draft_id = ? ORDER BY sort_order',
     draftId,
   );
@@ -199,6 +201,7 @@ describe('copyClipsInto', () => {
   it('copies the clips at the anchor, in the source’s order, with the target’s next labels', async () => {
     const src = await source();
     const dst = await target();
+    await setBeatTitle(src.draftId, src.a, 'Start');
     // Picked out of order: they still go in as a, c.
     const { segmentIds, skipped } = await copyClipsInto(dst.draftId, src.draftId, [src.c, src.a], {
       before: dst.y,
@@ -210,6 +213,10 @@ describe('copyClipsInto', () => {
     expect(got.map((r) => r.label)).toEqual(['1', '3', '4', '2']);
     // Each copy plays its own file, a copy of the source's.
     const [a, c] = segmentIds;
+    expect(got.find((r) => r.id === a)?.title).toBe('Start');
+    expect(rows(await duplicateDraft(dst.draftId)).map((r) => r.title)).toEqual(
+      got.map((r) => r.title),
+    );
     expect(got[1].original_filename).toBe(`drafts/${dst.draftId}/segments/${a}.mp4`);
     expect(read(got[1].original_filename)).toBe(`drafts/${src.draftId}/segments/${src.a}.mp4`);
     expect(read(got[2].original_filename)).toBe(`drafts/${src.draftId}/segments/${src.c}.mp4`);

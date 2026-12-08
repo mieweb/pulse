@@ -125,12 +125,10 @@ export const segments = sqliteTable(
     // Time this beat was added, unchanged by edits/reorders/splits. Insertion paths stamp it
     // explicitly; 0 is the SQL fallback for legacy rows without a known timestamp.
     addedAt: integer('added_at').notNull().default(0),
-    // Clip name shown on the thumb badge. Minted from the draft's `lastClipNumber` counter
-    // at insert and NEVER renumbered — reorder mutates `order`, delete leaves gaps — so the
-    // badge stays a stable identity for the draft's lifetime; a future rename feature just
-    // overwrites it. Cosmetic metadata only — never part of the segment-set signature, so
-    // renaming can't invalidate a merged transcript.
+    // The numbered badge is allocated at insertion and stays with its beat through reordering.
     label: text('label'),
+    // Optional editor metadata. Titles travel with beats and do not affect the rendered movie.
+    title: text('title'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
     durationMs: integer('duration_ms').notNull(),
@@ -382,8 +380,12 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
   burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };
-// Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
-export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage' | 'callouts'> & {
+// Older Undo snapshots can predate lineage, callouts, and beat titles.
+export type Segment = Omit<
+  typeof segments.$inferSelect,
+  'voiceoverLineage' | 'callouts' | 'title'
+> & {
+  title?: string | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;
 };
