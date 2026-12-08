@@ -21,7 +21,7 @@ import {
   requestPublishReservation,
   type PublishServer,
 } from './publish-reservation';
-import { writeSendFiles } from './send-files';
+import { packSendFile, writeSendFiles } from './send-files';
 import { cancelTusUpload, TusUploadError, uploadViaTus } from './tus-client';
 import type { Destination, MergedOutput, LiveUploadState, ReturnTo } from './types';
 import { formatBytes } from './upload-log';
@@ -71,6 +71,11 @@ function save(transfer: PublishTransfer): void {
     .run();
 }
 
+/** A negotiated single-file transfer uses the frozen packed MP4, including after a restart. */
+function outgoingFile(part: UploadPart) {
+  return part.publication?.mode === 'mp4-v1' ? part.publication : part;
+}
+
 /** With the draft locked, prepare everything before asking for the first reservation.
  * maxUploadSize applies to each artifact. Only the public Vault publishes a known aggregate cap. */
 export async function preparePublish(
@@ -80,18 +85,24 @@ export async function preparePublish(
   signal: AbortSignal,
   pairing?: { destination: Destination; returnTo?: ReturnTo | null },
 ): Promise<PublishTransfer> {
-  const { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
-  if (!parts.some((part) => part.role === 'thumbnail')) {
+  let { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
+  if (checked.singleFileMp4) {
+    const video = parts.find((part) => part.role === 'video');
+    if (!video)
+      throw new PublishFileError('Couldn’t prepare the video. Reopen the draft and retry.');
+    video.publication = await packSendFile(draftId, video.file, signal);
+    parts = [video];
+  } else if (!parts.some((part) => part.role === 'thumbnail')) {
     throw new PublishFileError('Couldn’t prepare the video thumbnail. Reopen the draft and retry.');
   }
-  const total = parts.reduce((sum, p) => sum + p.bytes, 0);
+  const total = parts.reduce((sum, part) => sum + outgoingFile(part).bytes, 0);
   if (checked.server === PUBLIC_VAULT_SERVER && total > PUBLIC_PULSE_MAX_BYTES) {
     throw new PublishFileError(
       `This Pulse and its related files are ${formatBytes(total)}. Trim it to 10 MiB or choose another Vault.`,
     );
   }
   const max = checked.capabilities.maxUploadSize;
-  if (max && parts.some((part) => part.bytes > max)) {
+  if (max && parts.some((part) => outgoingFile(part).bytes > max)) {
     throw new PublishFileError(
       `A file exceeds this Vault’s ${formatBytes(max)} limit. Trim the Pulse or choose another Vault.`,
     );
@@ -221,7 +232,7 @@ async function alreadyReceived(
   // anonymous reservation, a pre-existing video is only ours if we recorded its TUS Location.
   if (
     (transfer.paired && part.role === 'video' && !part.tusUrl) ||
-    (typeof status.size === 'number' && status.size !== part.bytes)
+    (typeof status.size === 'number' && status.size !== outgoingFile(part).bytes)
   ) {
     throw new PublishFileError(
       'This upload link already contains another file. Open a fresh link from this Vault.',
@@ -270,8 +281,9 @@ export async function transferPublish(
   for (const part of transfer.parts) {
     checkPublishCancelled(signal);
     if (part.done) continue;
-    const file = new File(absolutize(part.file));
-    if (!file.exists || file.size !== part.bytes) {
+    const outgoing = outgoingFile(part);
+    const file = new File(absolutize(outgoing.file));
+    if (!file.exists || file.size !== outgoing.bytes) {
       throw new PublishFileError(
         'The prepared files changed. Reopen the draft to prepare a new upload.',
       );
@@ -287,6 +299,7 @@ export async function transferPublish(
         artifactId: part.artifactId!,
         file,
         kind: meta.kind,
+        pulseFormat: part.publication?.mode === 'mp4-v1' ? 'mp4-v1' : undefined,
         filename: draftId + meta.suffix,
         relatedTo: video ? undefined : destination.artifactId,
         name: video ? await getDraftName(draftId) : undefined,

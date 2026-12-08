@@ -14,6 +14,7 @@ import { clipRender, effMs } from '@/utils/segment-window';
 import { needsVoiceoverTranscript, isNarrationWordList } from './voiceover-words';
 import { isModelReady } from './model';
 import type { WhisperModel } from './models';
+import { generateProjectDescription } from './project-description';
 import { clearTranscriptionStatus, setTranscriptionStatus } from './transcription-status';
 import { releaseWhisper, transcribeWords } from './whisper';
 
@@ -135,6 +136,15 @@ function pump(): void {
   if (!job) return;
   const abort = new AbortController();
   const done = run(job, abort.signal).finally(() => {
+    // Recognition may finish after the recorder or editor closes. Read the saved mix once
+    // the project's batch settles, including when its last clip had cached words.
+    if (!abort.signal.aborted && !pending.some((next) => next.draftId === job.draftId)) {
+      try {
+        generateProjectDescription(job.draftId);
+      } catch (error) {
+        console.warn('[description] could not update from the finished transcript', error);
+      }
+    }
     running = null;
     if (pending.length === 0 || pausedFor.size > 0) clearTranscriptionStatus('transcribing');
     pump();

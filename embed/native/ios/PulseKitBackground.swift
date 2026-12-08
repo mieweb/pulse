@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -22,6 +23,10 @@ import UIKit
 /// - Tasks are matched by `taskDescription` (`pulse1|<offset>|<staged file or ->|<upload URL>`).
 ///   `sweep` cancels, in the calling runtime's namespace only, the tasks of uploads that belong to
 ///   no live job; another namespace's tasks are left to its own runtime.
+/// - A task that followed a redirect (a background session always does) ends as `redirected`,
+///   even when it then failed, and leaves a marker for its upload: a later `patch` or `attach`
+///   for that upload answers `redirected` at once rather than sending the bytes there again, so a
+///   redirect that ends while no Pulse JS waits (after a relaunch) isn't lost.
 /// - The host's completion handler is kept until the session has delivered its events
 ///   (`urlSessionDidFinishEvents`), then called on the main queue.
 /// - `beginBackgroundTask` covers the scheduling of each PATCH (staging a resumed slice, creating
@@ -33,7 +38,7 @@ import UIKit
 ///
 ///     JS → PulseKit  {type:"pulse.upload", op:"hello"|"patch"|"attach"|"cancel"|"sweep", id, ...}
 ///     PulseKit → JS  {type:"pulse.upload.progress", id, sent}
-///                    {type:"pulse.upload.end", id, ok, status?, headers?, cancelled?, error?}
+///                    {type:"pulse.upload.end", id, ok, status?, headers?, redirected?, cancelled?, error?}
 extension PulseKit {
   /// Background sessions Pulse owns are named `com.mieweb.pulsekit.upload.<namespace>` (§4).
   static let backgroundSessionPrefix = PulseKitUploads.prefix
@@ -71,6 +76,10 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
   static let prefix = "com.mieweb.pulsekit.upload."
   /// Where a resumed PATCH's bytes are staged, under the namespace's caches root.
   static let stagingFolder = "upload-staging"
+  /// The uploads whose task was redirected, one empty file each (named by the SHA-256 of the
+  /// upload URL), under the namespace's library root: iOS may purge caches while the upload's job
+  /// lives on, and a lost marker would let a resumed upload PATCH the redirect target again.
+  static let redirectsFolder = "upload-redirects"
 
   /// A PATCH Pulse JS waits for: its message id, and the offset it asked to send from.
   private struct Waiter {
@@ -211,6 +220,10 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
           self.waiters[self.key(s, running), default: []].append(Waiter(id: id, offset: offset))
           return
         }
+        if self.wasRedirected(ns, url) {
+          self.log("PATCH \(id): the upload was redirected before; not sent")
+          return self.endRedirected(id)
+        }
         self.schedule(
           id, session: s, target: target, url: url, offset: offset, length: length,
           source: URL(fileURLWithPath: path), namespace: ns, headers: headers)
@@ -232,6 +245,8 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
       self.queue.addOperation {
         guard self.pending.remove(id) != nil else { return }
         guard let running = Self.running(tasks, url) else {
+          // A task that ended redirected while nobody waited: its answer, not "nothing ran".
+          if self.wasRedirected(ns, url) { return self.endRedirected(id) }
           return self.end(id, ["ok": true, "attached": false])
         }
         self.log("attach \(id): waiting for task \(running.taskIdentifier)")
@@ -348,9 +363,29 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
     }
     lastProgress[taskKey] = nil
     let list = waiters.removeValue(forKey: taskKey) ?? []
-    if let error = error as NSError? {
+    // A background session follows redirects on its own (the redirect delegate method isn't called
+    // for its tasks), so say when the task ended somewhere other than its upload URL: Pulse JS then
+    // fails the upload instead of trusting the other server's answer or retrying it. That holds
+    // when the task then failed too (a disconnect, a timeout); only an explicit cancel stays one.
+    let redirected = task.currentRequest?.url != task.originalRequest?.url
+    let nsError = error as NSError?
+    let canceled = nsError?.domain == NSURLErrorDomain && nsError?.code == NSURLErrorCancelled
+    // The marker is left even for a cancelled task (an account switched away, say): its job can
+    // resume later, and the next PATCH would go to the same URL that redirected.
+    if redirected, let ns = session.configuration.identifier.flatMap(namespace(ofSession:)),
+      let url = TaskInfo(task.taskDescription)?.url
+    {
+      markRedirected(ns, url)
+    }
+    if redirected && !canceled {
+      let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+      let how = nsError.map { "\($0.domain) \($0.code)" } ?? "HTTP \(status)"
+      log("task \(task.taskIdentifier) ended redirected: \(how)")
+      for waiter in list { endRedirected(waiter.id) }
+      return
+    }
+    if let error = nsError {
       log("task \(task.taskIdentifier) ended: \(error.domain) \(error.code)")
-      let canceled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
       for waiter in list {
         end(
           waiter.id,
@@ -381,6 +416,33 @@ final class PulseKitUploads: NSObject, URLSessionDataDelegate {
 
   private func key(_ session: URLSession, _ task: URLSessionTask) -> String {
     "\(session.configuration.identifier ?? "")#\(task.taskIdentifier)"
+  }
+
+  /// A redirected task's end: no status or headers, since they came from another server.
+  private func endRedirected(_ id: String) {
+    end(id, ["ok": true, "status": 0, "headers": [String: String](), "redirected": true])
+  }
+
+  private func redirectMarker(_ ns: String, _ url: String) throws -> URL {
+    let name = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+    return try PulseKitRoots(namespace: ns).documents
+      .appendingPathComponent(Self.redirectsFolder, isDirectory: true)
+      .appendingPathComponent(name)
+  }
+
+  /// Best effort: without the marker, a resumed upload's next PATCH is redirected (and fails) again.
+  private func markRedirected(_ ns: String, _ url: String) {
+    guard let marker = try? redirectMarker(ns, url) else { return }
+    try? FileManager.default.createDirectory(
+      at: marker.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.protectionKey: protection])
+    FileManager.default.createFile(
+      atPath: marker.path, contents: Data(), attributes: [.protectionKey: protection])
+  }
+
+  private func wasRedirected(_ ns: String, _ url: String) -> Bool {
+    guard let marker = try? redirectMarker(ns, url) else { return false }
+    return FileManager.default.fileExists(atPath: marker.path)
   }
 
   private func stagingDir(_ ns: String) throws -> URL {

@@ -39,5 +39,5 @@ export const uploadPublishChunk: UploadChunk = async ({
   response.headers.forEach((value, key) => {
     responseHeaders[key] = value;
   });
-  return { status: response.status, headers: responseHeaders };
+  return { status: response.status, headers: responseHeaders, redirected: response.redirected };
 };

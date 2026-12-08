@@ -12,7 +12,9 @@ export type Capabilities = Pick<
   CapabilitiesResponse,
   'protocolVersion' | 'minSupportedVersion' | 'maxSupportedVersion'
 > &
-  Partial<Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks' | 'maxUploadSize'>> & {
+  Partial<
+    Pick<CapabilitiesResponse, 'protocolRevision' | 'viewLinks' | 'maxUploadSize' | 'singleFileMp4'>
+  > & {
     /** Optional host extension in protocol 2.9. Older Vaults require a pairing. */
     anonymousReservations?: boolean;
   };
@@ -27,6 +29,11 @@ export type CapabilitiesResult =
       protocol: number;
     }
   | { ok: false; reason: CapabilitiesRejectionReason };
+
+/** Older servers and failed capability lookups use the original related-artifact upload. */
+export function acceptsSingleFileMp4(result: CapabilitiesResult): boolean {
+  return result.ok && result.protocol >= 2 && result.capabilities.singleFileMp4 === true;
+}
 
 async function fetchCapabilities(
   server: string,
@@ -66,6 +73,7 @@ async function fetchCapabilities(
     body.maxUploadSize > 0
       ? { maxUploadSize: body.maxUploadSize }
       : {}),
+    ...(body.singleFileMp4 === true ? { singleFileMp4: true } : {}),
   };
 }
 

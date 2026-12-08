@@ -6,11 +6,14 @@ import type { ComponentType } from 'react';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { DraftContext } from '@/db/drafts';
 import type { HostContext } from '@/db/host-context';
+import type { InsertionPickerConfiguration, InsertionSelection } from './insertion-picker';
 
 /** What a draft this recorder creates starts with (read once, on mount). */
 export type RecorderNewDraft = {
   /** The draft's name, e.g. a link's or a host place's label; null for the default name. */
   name: string | null;
+  /** Optional project description provided when the draft is created. */
+  description?: string;
   /** The place the draft is recorded for; null for none. */
   context: DraftContext | null;
   /**
@@ -35,7 +38,17 @@ export type RecorderCloseResult = {
  * Where the recorder's Edit opens the editor: on the clip tapped in the bar (`clipId`), else at the
  * insert cursor (`anchor`), so the editor is where the person was in the recorder (#308).
  */
-export type RecorderEditAt = { clipId: string } | { anchor: ClipAnchor };
+export type RecorderEditAt = { clipId: string; voiceover?: true } | { anchor: ClipAnchor };
+
+export type HardwareShutterProps = {
+  holdDurationMs: number;
+  cameraViewTag?: number;
+  insertionPicker?: InsertionPickerConfiguration;
+  onInsertionSelected?(event: { nativeEvent: InsertionSelection }): void;
+  onShutter(): void;
+  onHoldStart(): void;
+  onHoldEnd(): void;
+};
 
 export type RecorderScreenProps = {
   /** An existing draft to add clips to; without it the first take creates one from `newDraft`. */
@@ -58,6 +71,12 @@ export type RecorderScreenProps = {
    * its "+" is the plain import.
    */
   screenCapture?: ScreenCapturePort;
+  /** The standalone shell's hardware capture interaction while its shutter is available. */
+  HardwareShutter?: ComponentType<HardwareShutterProps>;
+  /** An explicitly chosen blank project is also the destination for captures from outside Pulse. */
+  reserveForCapture?: boolean;
+  /** The project available for system capture when this recorder is on screen. */
+  onProjectFocus?: (id: string) => void;
   /**
    * Where the recorder's clips go in the draft at first (its insert cursor, #308): the editor's
    * add position when the editor's "Record a clip here" opened it. Default: the end.
@@ -113,5 +132,17 @@ export type ScreenCapturePort = {
     onStop: () => void;
     /** False on a themed background; defaults to the recorder's over-video appearance. */
     overVideo?: boolean;
+  }>;
+  /**
+   * The take's Stop as a bar (how long it has run, the project it goes to, and Stop) at the foot of
+   * a full-screen sheet, which covers the app's own Stop; `useSheetStopBar` places it.
+   * `bottomInset`: the safe area it keeps below its content.
+   */
+  StopBar: ComponentType<{
+    began: number | null;
+    draftId: string | null;
+    stopping: boolean;
+    onStop: () => void;
+    bottomInset: number;
   }>;
 };

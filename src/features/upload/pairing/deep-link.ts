@@ -1,3 +1,4 @@
+import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
 import { decodeCapabilityClaims } from '@/features/upload/core/capability-token';
 import { cleanDisplayText, codePointLength, cutToFit } from '@/utils/display-text';
 import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
@@ -42,6 +43,8 @@ export type LinkPlace = {
    * characters), cut to what a draft's name takes. `null` = none.
    */
   name: string | null;
+  /** Optional starting description for a new project opened from this place link. */
+  description?: string;
   /** The host app's name ("TimeHuddle"), ≤ 30 characters. */
   app: string | null;
   /** The host page to go back to after the upload, as `readReturnUrl` accepts it. */
@@ -53,6 +56,7 @@ export type LinkPlace = {
 /** Caps on a link's hints (PROTOCOL.md §3.1), in characters: Unicode code points. */
 const MAX_LABEL_LENGTH = 60;
 const MAX_NAME_LENGTH = 80;
+const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_APP_LENGTH = 30;
 const MAX_RETURN_URL_LENGTH = 512;
 
@@ -109,6 +113,10 @@ export const PAIRING_LINK_PATH = '/pulse/open';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
+  // The guide's public links share the original pairing scheme. Reserve only its
+  // documented route and topic parameter so historical pairing links still work.
+  if (url === CAMERA_WIDGET_URL || /^pulsecam:\/\/\/ios-setup(?:\?topic=[a-z-]+)?$/.test(url))
+    return null;
   if (url.startsWith('pulsecam://')) {
     const queryIndex = url.indexOf('?');
     return queryIndex >= 0 ? url.slice(queryIndex + 1) : '';
@@ -173,6 +181,7 @@ export function parseUploadDeepLink(url: string, linkHost?: string | null): Deep
   if (!ref) return { ok: true, link: { artifactId, server, token } };
 
   const nativeParams = params.getAll('nativeReturn');
+  const description = cleanDisplayText(param('description'), MAX_DESCRIPTION_LENGTH);
   const nativeReturnUrl =
     nativeParams.length === 1 ? readNativeReturnUrl(nativeParams[0], server) : null;
   return {
@@ -185,6 +194,7 @@ export function parseUploadDeepLink(url: string, linkHost?: string | null): Deep
         ref,
         label: cleanLabel(param('label')),
         name: draftName(param('name')),
+        ...(description && { description }),
         app: cleanApp(param('app')),
         // An unusable return URL is ignored, not a reason to refuse the link.
         returnUrl: readReturnUrl(param('return'))?.url ?? null,

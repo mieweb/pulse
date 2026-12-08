@@ -20,13 +20,15 @@ _Capture knowledge before it walks out the door — training walkthroughs, proce
 
 Pulse is a React Native (Expo) app for capturing institutional knowledge as short-form video. Everything happens on the device: segmented recording, trimming, merging, and even speech-to-text captioning run locally. When you're ready to publish, Pulse uploads to a [**PulseVault**](#pulsevault--self-hosted-uploads) server _you_ run — your organization keeps the content on its own infrastructure and owns auth, retention, and quota decisions. No central Pulse service exists.
 
+**Published MP4 format.** Pulse can send one downloadable MP4 with named beat chapters, Pulse and beat UUIDs, and selectable WebVTT captions. PulseVault hosts opt in with `singleFileMp4: true`. Existing hosts continue to receive the video and its companion files. The public proposal also describes how replies and borrowed beats can credit their source. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
+
 ## Anatomy of a Pulse
 
 Two words show up throughout Pulse — here's what they mean.
 
 ### What is a Pulse?
 
-A **Pulse** is a single short-form video, assembled on-device from an ordered set of clips. Record a few, import a few, reorder them — on export they merge (losslessly where formats match) into one `.mp4`. Publishing a Pulse sends a small bundle: the merged video, its captions (WebVTT), a **beat manifest**, and a thumbnail. On-device each Pulse is a _draft_ in your library; drafts move between devices as `.pulse` bundles.
+A **Pulse** is a single short-form video, assembled on-device from an ordered set of clips. Record a few, import a few, reorder them — on export they merge (losslessly where formats match) into one `.mp4`. Publishing sends the finished video. A destination that advertises single-file support receives the chapters and timed captions inside that MP4. Other destinations receive the existing **beat manifest**, captions and thumbnail alongside the video when available. On-device each Pulse is a _draft_ in your library; drafts move between devices as `.pulse` bundles.
 
 ```mermaid
 flowchart LR
@@ -35,9 +37,8 @@ flowchart LR
         c0["Clip 0"] --> c1["Clip 1"] --> c2["Clip 2"]
     end
     pulse ==>|"merge on export"| merged["Merged .mp4"]
-    merged --> vtt["Captions · .vtt"]
-    merged --> man["Beat manifest"]
-    merged --> thumb["Thumbnail"]
+    merged -->|singleFileMp4| published["One MP4 with chapters, XMP and optional WebVTT"]
+    merged -->|legacy| files["Video + beat manifest, optional WebVTT and thumbnail"]
 ```
 
 ### What is a Beat?
@@ -72,32 +73,66 @@ flowchart TB
 
 ### Recording & camera
 
+- Open **About → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
+- On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, slide up or down to zoom, and release to add a beat to the bottom strip. Unlock and open Pulse to find the session’s beats in one new project.
+- To switch from Apple Camera to Pulse, add **Pulse Camera** to Control Center. With Apple Camera open, open Control Center and tap **Pulse Camera**. [iPhone Control Center guide](https://support.apple.com/guide/iphone/use-and-customize-control-center-iph59095ec58/27/ios/27)
+- To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget and unlock if prompted to open the standard recorder.
+- On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. The first hold opens the recorder. Release the button and wait for the live camera preview before starting a take.
+- On iPhones with a physical Camera Control, open **Settings → Camera → Camera Control** and select **Pulse**. Click the Camera Control using your configured single or double click to open the recorder. [Apple’s setup guide](https://support.apple.com/guide/iphone/iph3940f00d2/ios)
+- In the unlocked recorder, record at least one clip, then lightly press the lower-right Camera Control and slide to choose where the next take goes. The cursor in the clip strip follows your finger. You can also tap a gap in the strip. [Camera Control setup and gestures](docs/one-handed-navigation.md#ios-system-camera-controls)
+- With the camera live, hold the circular shutter or hardware shutter to record and release to finish. Quick taps or clicks start and stop a hands-free take.
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
-- Import existing videos from Photos instead of recording
+- In the recorder or editor, tap **+ → Videos and photos**. Select up to 20 videos and photos in the order you want them to play, then confirm once with **Add** (the checkmark on iPhone). Each video becomes a clip, and each photo becomes a three-second clip.
 - Tap **Undo** beside Record to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **Edit** in the bottom row to continue at the insert cursor. The recorder and editor share the draft’s history.
 
 ### Editing & export
 
+- On iPhone, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
   project**: **Blank project** opens the camera, while creating a new **Summary** opens its
   collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
+- Tap the project title or its pencil above the preview to open **Project details**. The lower
+  toolbar’s **Description** button opens the same sheet with the description ready to edit.
+  Each beat title field is labeled with its number, such as **Beat 2**. The fields appear in project order.
+  Tap **Save** to apply the edits together, or **Cancel** to discard them.
+  With a speech model selected in **Captions**, Pulse can fill an empty description from a
+  short passage of narration, falling back to speech in the video clips. The generated wording
+  follows audio edits until you save your own version or choose **Keep this wording when the audio changes**.
+  Clearing the text and saving keeps it blank.
+- To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
+  enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
+  and title stay with the beat when you move it. Clear the field and save to use just the number.
+- In the playback ribbon, tap the divided rectangle for **Cards** or the waveform for **Tracks**.
+  Tap the magnet to turn snapping to transitions on or off. Touch and hold any of these three
+  icons to read its explanation. Tap **×** to close it. Pulse remembers the last view.
+  In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
+  tiles and the preview at the playhead show the title when present, or the beat number when untitled.
+  The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
   work and validation requirements.
+- Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
-- The editor has **one sticky + at the right edge of the clip row**, visible in both views and while editing a clip. **Clips (beat list)** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Timeline** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
-- In Timeline, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
+- In **Tracks**, tap the target button to add a spotlight, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
+- The **+** at the right edge opens the full Add menu in both views. **Add Spotlight** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
+- In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
-- To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Clips and Timeline views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
-- An image batch registers one history step when its first clip commits and extends it as later images arrive. Edits remain available; Undo/Redo waits until the batch finishes or is canceled. A canceled partial batch keeps its committed clips in that step.
+- To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Cards and Tracks views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
+- One Undo removes the clips from one picker selection. The first clip starts the history step and later clips join it in selection order. Edits remain available; Undo/Redo waits until the batch finishes or is canceled. A canceled partial batch keeps its committed clips in that step.
 - Undoing an addition can remove the last remaining clips. The editor stays open for Redo, which restores those clips with their edits; export stays disabled while the draft is empty.
 - Undo/Redo survives reopening and app restarts, and travels with its retained media in `.pulse` files, including an empty draft with clips available for Redo. History has bounded step, media and JSON retention; see [persistence](docs/persistence.md#editor-operations-and-undo) for limits and interruption recovery.
 - Smart merge on export: clips with matching formats are concatenated losslessly (passthrough); mixed resolution/fps/codec/orientation drafts conform only the outlier clips, with a full re-encode fallback
 - Save to Photos or Files, share anywhere, or upload — with a live progress ring
+
+### Spotlights
+
+Tap **+ → Add Spotlight**, then tap the detail you want to follow. The arrow starts at the playhead. A temporary loss holds its last position. If the target never returns, the spotlight ends at the first frame where it was lost. Choose **Stay fixed** to mark a screen position through the beat. If the tapped area has too little detail to track, **Keep here** saves a fixed mark and **Tap again** lets you pick a new target.
+
+Select the spotlight above the video track to switch modes, change its timing, or preview the arrow, circle, rectangle and text bubble shapes. The finished MP4 includes the spotlights. Existing `.pulse` projects with callouts reopen with their saved placement and timing. [Spotlight editor and movie checks](docs/testing/spotlights.md)
 
 ### Captions & transcription
 
@@ -106,7 +141,8 @@ flowchart TB
 - Silero VAD pre-gate skips silent clips and suppresses Whisper's hallucinated filler on empty audio
 - Word-level timestamps reflowed into broadcast-style cues (line-length, duration, and sentence-boundary aware; Chinese, Japanese and Thai keep their per-character timing), never across a cut
 - Captions live in the editor: shown over the preview and on a lane under the clips; tap a word to edit or delete it, split or merge sentences at the playhead, drag the caption to move them all — edits are kept per clip and undoable
-- Captions upload as WebVTT with word-level cue timestamps (karaoke-ready) and their position, alongside the video
+- **Burn captions into video** in Captions or Export includes them permanently in the finished movie. New projects start with this off.
+- Captions upload as WebVTT with word-level cue timestamps and their position, embedded for single-file destinations and as a companion file for legacy destinations
 
 ### Drafts & library
 
@@ -122,13 +158,16 @@ On **Export**, tap **Publish**, confirm the Vault address, then tap **Publish** 
 
 - On a fresh install the picker offers the [public PulseVault](https://pulse.os.mieweb.org). It allows two upload starts per source IP address in a rolling 24 hours and 10 MiB per Pulse including its related files. It supports anonymous publishing directly from the app.
 - If a chosen private Vault is unavailable, retry there or explicitly choose another destination. Each Vault controls its own sign-in policy and allowance.
-
 - Pair with a server by scanning a QR / opening a `pulsecam://` deep link — trust-on-first-use confirmation, capability negotiation against the server's `/capabilities` endpoint
+- A link's server uses `https`, or plain `http` to a local address only: `localhost`, `127.0.0.1`, and the private (10/8, 172.16/12, 192.168/16), carrier-grade NAT (100.64/10) and link-local (169.254/16) ranges. The rule is the same in every build, store builds included, so a store build can be tested against a PulseVault on a laptop over Wi-Fi. Plain `http` to any other address is refused when the link is opened. The pairing sheet marks an `http` server "Local network · not encrypted": anyone on that network can read the video and the link's token. iOS allows these connections through Expo's default App Transport Security (`NSAllowsLocalNetworking`). Android can't limit plain `http` to address ranges, so its store build allows it for every address (`usesCleartextTraffic` in `app.json`) and Pulse's own check ([`allowed-url.ts`](src/features/upload/pairing/allowed-url.ts)) refuses the rest. Embedded Pulse (PulseKit) follows the host app's own setting
 - The TUS transport resumes from the server’s byte offset. **Retry upload** continues a paused publish under its existing reservation. **Cancel upload** releases the draft. [Publishing and recovery](docs/persistence.md#standalone-publishing)
-- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft
+- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. If a transfer is cancelled or its link expires, a new link for the same place reopens that draft. A project without its own place can use a plain paired link, a registered Vault or the public Vault. Choosing a different project’s ticket requires explicit selection.
 - Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. A web return opens only from the explicit browser action
 - A TimeHuddle project can register its originating app and workflow. After delivery, **Back to TimeHuddle** reopens the release or branch build that started the recording. [Native pairing contract and supported routes](docs/native-return.md)
-- A Pulse uploads as one video, plus its captions (WebVTT), beat manifest and thumbnail — each declaring `relatedTo` the video
+- A place link can supply an optional URL-encoded `description` for a new project, for example
+  `&description=Inspect%20the%20bridge%20deck`. Pulse accepts up to 500 Unicode code points
+  of plain text. Reopening a project from a link preserves its existing description.
+- Before publishing, Pulse checks the selected Vault’s capabilities. It sends one `kind=video` artifact marked `pulseFormat=mp4-v1` when the Vault advertises `singleFileMp4: true`. Otherwise it sends the video with related artifacts. If discovery fails, the picker keeps the destination available for retry.
 - Export offers **Watch** and **Share link** when a read-only playback link is available. The draft’s ⋯ menu on Home also offers its link.
 - Bearer tokens stored in the secure keychain, never in the database
 
@@ -155,7 +194,7 @@ Platform notes:
 └──────────────────────────────┬───────────────────────────────────┘
                                │  reserve on the phone or open a pairing link
                                ▼
-                 TUS v1 resumable upload (video + related files)
+                 TUS v1 resumable upload (published MP4 or video + related files)
                                │
                                ▼
                 ┌──────────────────────────────┐
@@ -197,6 +236,14 @@ Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev b
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;
 the plugin preserves the startup fix when regenerating `ios/` with a clean prebuild.
+
+Standalone iOS prebuild embeds the WidgetKit control and the locked capture extension from
+`plugins/ios-camera/`. The release workflow needs a separate App Store provisioning profile
+for each bundle ID, `com.mieweb.pulse.PulseCameraControl` and `com.mieweb.pulse.PulseLockedCamera`.
+Regenerate the native project with `npx expo prebuild --clean --platform ios` after updating the target wiring.
+The standard recorder and the locked shutter take their drag-to-zoom curve from
+[`scripts/gen-recorder-zoom.js`](scripts/gen-recorder-zoom.js). Run `node scripts/gen-recorder-zoom.js`
+after changing the curve to update the React Native worklet. Prebuild generates its Swift counterpart.
 
 The [iOS release workflow](.github/workflows/build-ios-from-expo.yml) uses GitHub's
 `xcode-27` runner and selects `/Applications/Xcode_27.2.app`. Before prebuild,

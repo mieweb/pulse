@@ -1,6 +1,8 @@
 import { expect, it, jest } from '@jest/globals';
 
-import { appStateInterrupts, VoiceoverSession, type CapturedVoiceover } from './voiceover-session';
+import type { VoiceoverTake } from '@mieweb/pulse-editor';
+
+import { appStateInterrupts, VoiceoverSession } from './voiceover-session';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -12,7 +14,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const take: CapturedVoiceover = {
+const take: VoiceoverTake = {
   uri: 'file:///take.caf',
   startMs: 12000,
   endMs: 14500,
@@ -31,7 +33,7 @@ function setup() {
     stop: jest.fn(async () => take),
     cancel: jest.fn(),
     discard: jest.fn(),
-    save: jest.fn(async (_take: CapturedVoiceover, _recordStartMs: number) => {}),
+    save: jest.fn(async (_take: VoiceoverTake, _recordStartMs: number) => {}),
     changed: jest.fn(),
   };
   return { ports, session: new VoiceoverSession(ports) };
@@ -69,6 +71,21 @@ it('stops and saves even when the finger lifts before native start answers', asy
   expect(ports.save).toHaveBeenCalledWith(take, 12000);
 });
 
+it('does not rearm a canceled still take after its panel closes', async () => {
+  const { ports, session } = setup();
+  const starting = deferred<number>();
+  ports.start.mockReturnValueOnce(starting.promise);
+  await session.prepare();
+  session.press(0);
+  const canceled = session.cancelTake();
+  session.dispose();
+  starting.resolve(0);
+  await canceled;
+  expect(ports.prepare).toHaveBeenCalledTimes(1);
+  expect(ports.stop).not.toHaveBeenCalled();
+  expect(ports.save).not.toHaveBeenCalled();
+});
+
 it.each([0, 4312.75])(
   'retains the visible Record position %s independently of native audio timing',
   async (recordStartMs) => {
@@ -96,7 +113,7 @@ it('gives each successive retake its own Record position', async () => {
 
 it('cancellation during a pending stop preserves all previously saved narration', async () => {
   const { ports, session } = setup();
-  const stopped = deferred<CapturedVoiceover>();
+  const stopped = deferred<VoiceoverTake>();
   ports.stop.mockReturnValueOnce(stopped.promise);
   await session.prepare();
   session.press(12000);

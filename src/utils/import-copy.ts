@@ -77,72 +77,42 @@ export function imageFailureCopy(why: string): string {
   return 'Pulse couldn’t make a clip from it. Try again, or pick another image.';
 }
 
-/** "Adding 2 of 5", for the busy "+" (screen readers; one image reads "Adding the image"). */
-export function imageStepText(index: number, total: number): string {
-  return total > 1 ? `Adding ${index + 1} of ${total}` : 'Adding the image';
+/** A write can fail after earlier clips have already joined the timeline. */
+export function mediaBatchFailureTitle(total: number, added: number): string {
+  if (added > 0) return `Added ${added} of ${total} clips`;
+  return total === 1 ? 'Couldn’t add the clip' : 'Couldn’t add clips';
 }
 
-/** "2/5", shown by the busy "+" while a batch of several images runs; null for one image. */
-export function imageStepCount(index: number, total: number): string | null {
-  return total > 1 ? `${index + 1}/${total}` : null;
-}
-
-/**
- * The title when a batch stops on an error (a full disk) after `added` of its `total` images went
- * in: those stay, so it says how many ("Added 2 of 5 images"), else that none were.
- */
-export function imageBatchFailureTitle(total: number, added: number): string {
-  if (added > 0) return `Added ${added} of ${total} images`;
-  return total === 1 ? 'Couldn’t add the image' : 'Couldn’t add the images';
-}
-
-/**
- * What the alert says when leaving Pulse stopped a batch: how many went in, how many couldn't be
- * (picking those again won't help), and that the rest (the last ones picked) can be picked again.
- */
-export function imageStoppedMessage({
-  total,
-  added,
-  skipped,
-}: {
-  total: number;
-  added: number;
-  skipped: number;
-}): string {
-  const left = Math.max(1, total - added - skipped);
-  const counts = `${added} of ${total} added` + (skipped > 0 ? `, ${skipped} couldn’t be` : '');
+export function mediaStoppedMessage(total: number, added: number, skipped: number): string {
+  const remaining = total - added - skipped;
+  const counts = `${added} of ${total} added` + (skipped ? `, ${skipped} skipped` : '');
   return (
-    `Pulse left the screen before all the images were added (${counts}). ` +
-    `Pick the last ${left === 1 ? 'one' : left} again and keep Pulse open until it’s done.`
+    `Pulse left the screen before the import finished (${counts}). ` +
+    `Pick the last ${remaining === 1 ? 'item' : `${remaining} items`} again and keep Pulse open until it’s done.`
   );
 }
 
-/**
- * What to say once a batch of images is done: nothing when every image was added; else which
- * weren't and why (the first reason: a batch fails for one reason far more often than for many).
- */
-export function imageBatchNotice({
-  total,
-  skipped,
-}: {
-  total: number;
-  skipped: readonly { why: string }[];
-}): { kind: 'error' | 'warning'; title: string; message: string } | null {
-  if (skipped.length === 0) return null;
-  const message = imageFailureCopy(skipped[0].why);
-  if (skipped.length >= total) {
-    return {
-      kind: 'error',
-      title: total === 1 ? 'Couldn’t add the image' : 'Couldn’t add the images',
-      message,
-    };
-  }
+export function mediaBatchNotice(
+  items: readonly { type: 'image' | 'video' | 'unknown' }[],
+  skipped: readonly { index: number; why: string }[],
+): { kind: 'error' | 'warning'; title: string; message: string } | null {
+  if (!skipped.length) return null;
+  const { index, why } = skipped[0];
+  const type = items[index].type;
+  const message =
+    type === 'image'
+      ? imageFailureCopy(why)
+      : type === 'video'
+        ? importFailureCopy(why)
+        : 'Pulse couldn’t identify this file as a video or photo.';
+  if (items.length === 1) return { kind: 'error', title: 'Couldn’t add the clip', message };
+  const others = skipped.slice(1).map((item) => item.index + 1);
+  const firstFailure = `Skipped item ${index + 1}. ${message}`;
   return {
-    kind: 'warning',
-    title:
-      skipped.length === 1
-        ? `1 of ${total} images wasn’t added`
-        : `${skipped.length} of ${total} images weren’t added`,
-    message,
+    kind: skipped.length === items.length ? 'error' : 'warning',
+    title: `Added ${items.length - skipped.length} of ${items.length} clips`,
+    message: others.length
+      ? `${firstFailure} Also skipped ${others.length === 1 ? 'item' : 'items'} ${others.join(', ')}.`
+      : firstFailure,
   };
 }

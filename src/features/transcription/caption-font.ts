@@ -1,4 +1,5 @@
 import {
+  loadData,
   matchFont,
   Skia,
   useTypeface,
@@ -21,6 +22,20 @@ const FONTS: Record<CaptionStyle['font'], number> = {
 
 /** Typefaces loaded so far (once per app run, so a caption shown again draws in it at once). */
 const typefaces = new Map<CaptionStyle['font'], SkTypeface>();
+
+/** Export may run without a mounted preview. Wait for the same bundled face before drawing. */
+export async function loadCaptionFont(name: CaptionStyle['font'], size: number): Promise<SkFont> {
+  let face = typefaces.get(name);
+  if (!face) {
+    const loaded = await loadData(FONTS[name], (bytes) =>
+      Skia.Typeface.MakeFreeTypeFaceFromData(bytes),
+    );
+    if (!loaded) throw new Error('Could not load the caption font.');
+    typefaces.set(name, loaded);
+    face = loaded;
+  }
+  return Skia.Font(face, size);
+}
 
 /** The caption's font at `size` (dp): the bundled one once loaded, the system's bold until then. */
 export function useCaptionFont(font: CaptionStyle['font'], size: number): SkFont {

@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useEffect } from 'react';
 
 import { isOnboardingComplete } from '@/db/settings';
@@ -14,12 +14,15 @@ const FORCE_ONBOARDING_IN_DEV = false;
  * Standalone only, like the welcome screen: it pushes a route, so only src/app (Home's route)
  * calls it, never a feature screen a host shell could mount.
  */
-export function useOnboardingRedirect(): void {
+export function useOnboardingRedirect(enabled = true): void {
+  const navigation = useNavigation();
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     (async () => {
       const complete = await isOnboardingComplete();
-      if (cancelled) return;
+      // A camera control may have already opened the recorder on this first launch.
+      if (cancelled || !navigation.isFocused()) return;
       if (!complete || (__DEV__ && FORCE_ONBOARDING_IN_DEV)) {
         router.push('/onboarding');
       }
@@ -27,5 +30,5 @@ export function useOnboardingRedirect(): void {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [navigation, enabled]);
 }

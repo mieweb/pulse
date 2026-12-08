@@ -11,6 +11,8 @@ export type EditorScreenProps = {
   draftId: string;
   /** Opens paused at this clip's start, the timeline fitted to it (a clip tapped in the recorder). */
   clipId?: string;
+  /** Open Voiceover for this captured still as soon as its picture is ready. */
+  narrateStillId?: string;
   /**
    * Opens paused at this clip boundary (`timeAtAnchor`: the start of the clip it names, or the end):
    * the recorder's insert cursor, on its Edit. `clipId` wins when both are given.
@@ -18,16 +20,19 @@ export type EditorScreenProps = {
   anchor?: ClipAnchor;
   /** The view to open in when none was remembered from an earlier session (default Clips). */
   view?: EditorView;
+  /** A newly applied project cut to review from the beginning, fitted to the resulting timeline. */
+  reviewCut?: { id: string; durationMs: number };
   /** Keep a persisted empty draft open so media can be added; otherwise it closes when empty. */
   allowEmpty?: boolean;
   /** Close, and the draft running out of clips when `allowEmpty` is false. */
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */
   onExport: (draftId: string) => void;
+  /** Optional developer experiment. Only the standalone developer shell supplies it. */
+  onAiEdit?: (draftId: string) => void;
   /**
-   * "Record a clip here" in the editor's "+": the recorder for this draft, its insert cursor at
-   * `anchor` (the exact playhead, including a pending metadata split). Without it the "+" offers only what the editor does
-   * itself (import, screen recording).
+   * Opens the recorder for this draft at `anchor`, including a pending metadata split.
+   * The editor offers Capture in its Add menu when the shell supplies this callback.
    */
   onAddClips?: (draftId: string, anchor: ClipAnchor) => void;
   /**
@@ -38,6 +43,6 @@ export type EditorScreenProps = {
   screenCapture?: ScreenCapturePort;
   /** Captions with no model, the model control and the "pick a model" status open the model sheet. */
   onOpenModelSheet: () => void;
-  /** What paired places are called, for drafts named after one ("From another Pulse"). */
+  /** Place labels for unnamed projects in the editor heading and “From another Pulse”. */
   placeLabels?: PlaceLabels;
 };

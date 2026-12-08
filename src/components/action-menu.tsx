@@ -1,4 +1,5 @@
 import type { SymbolViewProps } from 'expo-symbols';
+import { Fragment } from 'react';
 import { Icon } from '@/components/icon';
 import { Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +19,8 @@ export type MenuAction = {
   destructive?: boolean;
   /** A mutually exclusive choice; omitted for ordinary menu actions. */
   selected?: boolean;
+  /** Visually separates this action from the preceding section. */
+  separatorBefore?: boolean;
   onPress: () => void;
 };
 
@@ -33,6 +36,7 @@ const MENU_WIDTH = 220;
 const GAP = Spacing.one;
 /** Approximate row height — used only to decide whether the menu opens up or down. */
 const EST_ROW_HEIGHT = 48;
+const SECTION_DIVIDER_HEIGHT = Spacing.one;
 
 /**
  * A popover menu anchored to a control (e.g. a ⋯ button) rather than a bottom sheet. Pops
@@ -46,7 +50,9 @@ export function ActionMenu({ visible, anchor, actions, onClose }: ActionMenuProp
 
   if (!anchor) return null;
 
-  const estHeight = actions.length * EST_ROW_HEIGHT + Spacing.two;
+  const dividerCount = actions.filter((action, i) => i > 0 && action.separatorBefore).length;
+  const estHeight =
+    actions.length * EST_ROW_HEIGHT + dividerCount * SECTION_DIVIDER_HEIGHT + Spacing.two;
   const openUp = anchor.y + anchor.height + GAP + estHeight > screenH - insets.bottom;
   const top = openUp
     ? Math.max(insets.top, anchor.y - GAP - estHeight)
@@ -78,33 +84,44 @@ export function ActionMenu({ visible, anchor, actions, onClose }: ActionMenuProp
             ]}>
             {actions.map((action, i) => {
               const tint = action.destructive ? theme.accent : theme.text;
+              const divider = i > 0 && action.separatorBefore;
               return (
-                <Pressable
-                  key={action.key}
-                  onPress={action.onPress}
-                  accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
-                  accessibilityLabel={action.label}
-                  accessibilityState={
-                    action.selected === undefined ? undefined : { checked: action.selected }
-                  }
-                  style={({ pressed }) => [
-                    styles.row,
-                    i > 0 && {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.border,
-                    },
-                    pressed && { backgroundColor: theme.cardRaisedPressed },
-                  ]}>
-                  <ThemedText type="body" style={{ color: tint }}>
-                    {action.label}
-                  </ThemedText>
-                  <Icon
-                    name={action.selected ? 'checkmark' : action.icon}
-                    size={18}
-                    tintColor={tint}
-                    scalesWithText
-                  />
-                </Pressable>
+                <Fragment key={action.key}>
+                  {divider && (
+                    <View
+                      accessible={false}
+                      importantForAccessibility="no"
+                      pointerEvents="none"
+                      style={{ height: SECTION_DIVIDER_HEIGHT, backgroundColor: theme.border }}
+                    />
+                  )}
+                  <Pressable
+                    onPress={action.onPress}
+                    accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
+                    accessibilityLabel={action.label}
+                    accessibilityState={
+                      action.selected === undefined ? undefined : { checked: action.selected }
+                    }
+                    style={({ pressed }) => [
+                      styles.row,
+                      i > 0 &&
+                        !divider && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.border,
+                        },
+                      pressed && { backgroundColor: theme.cardRaisedPressed },
+                    ]}>
+                    <ThemedText type="body" style={{ color: tint, flexShrink: 1 }}>
+                      {action.label}
+                    </ThemedText>
+                    <Icon
+                      name={action.selected ? 'checkmark' : action.icon}
+                      size={18}
+                      tintColor={tint}
+                      scalesWithText
+                    />
+                  </Pressable>
+                </Fragment>
               );
             })}
           </View>

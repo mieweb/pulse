@@ -7,6 +7,8 @@ export function useEditorBack({
   busy,
   cropping,
   typing,
+  dismissHelp,
+  cancelShape,
   tools,
   mode,
   setCropping,
@@ -17,8 +19,10 @@ export function useEditorBack({
   busy: boolean;
   cropping: boolean;
   typing: boolean;
+  dismissHelp?: () => void;
+  cancelShape?: () => void;
   tools: 'clip' | 'speed';
-  mode: 'main' | 'edit' | 'captions' | 'voiceover';
+  mode: 'main' | 'edit' | 'captions' | 'voiceover' | 'callout';
   setCropping: (value: null) => void;
   setTyping: (value: null) => void;
   setTools: (value: 'clip') => void;
@@ -26,16 +30,34 @@ export function useEditorBack({
 }) {
   useScreenFocusEffect(
     useCallback(() => {
-      if (!busy && !cropping && !typing && tools === 'clip' && mode === 'main') return;
+      if (!dismissHelp && !busy && !cropping && !typing && tools === 'clip' && mode === 'main')
+        return;
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (dismissHelp) {
+          dismissHelp();
+          return true;
+        }
         if (busy) return true;
-        if (cropping) setCropping(null);
+        if (cancelShape) cancelShape();
+        else if (cropping) setCropping(null);
         else if (typing) setTyping(null);
         else if (tools !== 'clip') setTools('clip');
         else setMode('main');
         return true;
       });
       return () => sub.remove();
-    }, [busy, cropping, typing, tools, mode, setCropping, setTyping, setTools, setMode]),
+    }, [
+      busy,
+      cropping,
+      typing,
+      dismissHelp,
+      cancelShape,
+      tools,
+      mode,
+      setCropping,
+      setTyping,
+      setTools,
+      setMode,
+    ]),
   );
 }

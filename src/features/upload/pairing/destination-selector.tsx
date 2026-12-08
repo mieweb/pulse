@@ -3,6 +3,7 @@ import { AccessibilityInfo, ScrollView, StyleSheet, View } from 'react-native';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { CHOOSE_DESTINATION_LINE } from '@/features/export/primary-action';
 
 import { publishServerBase } from '@/features/upload/core/publish-reservation';
 
@@ -41,7 +42,7 @@ export function DestinationSelector({
               </ThemedText>
             </>
           ) : (
-            <ThemedText>Choose where to publish this Pulse.</ThemedText>
+            <ThemedText>{CHOOSE_DESTINATION_LINE}</ThemedText>
           )}
         </View>
         {error && (

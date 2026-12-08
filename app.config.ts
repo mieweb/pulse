@@ -63,6 +63,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     extra: {
       ...config.extra,
+      aiEditing: process.env.PULSE_AI_EDIT !== '0',
       linkHost: LINK_HOST,
       // Generated from this checkout, never fetched on the phone: notes match the build offline.
       releaseNotes: collectReleaseNotes({

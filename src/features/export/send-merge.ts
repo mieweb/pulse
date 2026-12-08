@@ -1,7 +1,14 @@
+import { getBurnCaptions } from '@/db/callouts';
+import { isCaptionsOff } from '@/db/captions';
 import { segmentsForDraft } from '@/db/drafts';
+import { voiceoverSettingsQuery } from '@/db/voiceovers';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
+import { getDraftCaptions } from '@/features/transcription/draft-captions';
+import { effMs } from '@/utils/segment-window';
 
 import { exportAudio, mergeWithEditor } from './editor-merge';
+import { loadCalloutFrameMs } from './callout-frame-rates';
+import { makeExportOverlays } from './export-overlays';
 import { loadMergedExport, resolveMergedExport } from './merged-export';
 
 /**
@@ -12,13 +19,47 @@ import { loadMergedExport, resolveMergedExport } from './merged-export';
  * those older bytes under this cut's key.
  */
 export async function mergeForSend(draftId: string): Promise<{ durationMs: number }> {
-  const segments = await segmentsForDraft(draftId);
+  async function snapshot() {
+    const clips = (await segmentsForDraft(draftId)).filter((s) => effMs(s) > 0);
+    const burn = getBurnCaptions(draftId) && !(await isCaptionsOff(draftId));
+    const captions = burn ? await getDraftCaptions(draftId) : null;
+    if (burn && !captions?.lines.length)
+      throw new Error('Add captions or turn caption burn-in off before sending.');
+    const layout = clips.some((clip) => clip.callouts)
+      ? (await voiceoverSettingsQuery(draftId))[0]?.voiceoverLayout
+      : null;
+    const frames = await loadCalloutFrameMs(clips);
+    return {
+      clips,
+      overlays: makeExportOverlays(clips, layout, captions?.lines, captions?.y, frames),
+    };
+  }
+  const { clips: segments, overlays } = await snapshot();
   const recorder = await getRecorderFormat();
   const audio = exportAudio(recorder);
-  await resolveMergedExport(draftId, segments, audio, (voiceover) =>
-    mergeWithEditor(segments, recorder, new AbortController().signal, () => {}, voiceover),
+  await resolveMergedExport(
+    draftId,
+    segments,
+    audio,
+    (voiceover) =>
+      mergeWithEditor(
+        segments,
+        recorder,
+        new AbortController().signal,
+        () => {},
+        voiceover,
+        overlays,
+      ),
+    overlays.key,
   );
-  const saved = await loadMergedExport(draftId, segments, audio);
+  const current = await snapshot();
+  const saved = await loadMergedExport(
+    draftId,
+    current.clips,
+    audio,
+    undefined,
+    current.overlays.key,
+  );
   if (!saved) throw new Error(`Draft ${draftId}: the merged video couldn't be saved for sending.`);
   return { durationMs: saved.durationMs };
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+jest.mock('./undo-history', () => ({ historyCheckpoint: jest.fn() }));
 jest.mock('./addition-history', () => ({
   additionHistoryBefore: () => null,
   checkpointInsertedClips: () => ({ stacks: { past: [], future: [] }, removed: [] }),
@@ -234,12 +235,13 @@ describe('draft names', () => {
 
   it('a draft from a link for a place takes the link’s name, or none, and remembers the place', async () => {
     const context = { server: 'https://vault.example.org', ref: 'u1:huddle:t1' };
-    await createDraft({ name: 'Huddle update', context });
+    await createDraft({ name: 'Huddle update', description: 'The weekly update', context });
     await createDraft({ name: null, context });
     expect(mockWrites.filter((w) => w.op === 'insert').map((w) => w.values)).toEqual([
       {
         id: 'uuid',
         name: 'Huddle update',
+        description: 'The weekly update',
         contextServer: context.server,
         contextRef: context.ref,
         nativeReturnUrl: null,
@@ -248,6 +250,7 @@ describe('draft names', () => {
       {
         id: 'uuid',
         name: null,
+        description: null,
         contextServer: context.server,
         contextRef: context.ref,
         nativeReturnUrl: null,
@@ -300,6 +303,7 @@ describe('host context', () => {
       {
         id: 'uuid',
         name: null,
+        description: null,
         contextServer: null,
         contextRef: null,
         contextKey: 'ticket:t-42',
@@ -354,6 +358,8 @@ describe('host context', () => {
     const source = {
       id: 'd1',
       name: 'Fix login video',
+      description: 'Steps to restore access',
+      descriptionGenerated: true,
       captionY: 0.4,
       lastClipNumber: 2,
       contextKey: 'clock:ev-7',
@@ -370,11 +376,25 @@ describe('host context', () => {
     expect(insert?.values).toEqual({
       id: 'uuid',
       name: 'Fix login video copy',
+      description: 'Steps to restore access',
+      descriptionGenerated: true,
       captionY: 0.4,
       lastClipNumber: 2,
       createdVia: 'host',
     });
   });
+
+  it.each([true, false])(
+    'duplicateDraft copies captions off (%s) and writes the legacy setting only when off',
+    async (off) => {
+      mockSelects.push([{ id: 'd1', name: 'Trip', lastClipNumber: 0, captionsOff: off }], []);
+      await duplicateDraft('d1');
+      const inserts = mockWrites.filter((w) => w.op === 'insert').map((w) => w.values);
+      expect(inserts[0]).toMatchObject({ id: 'uuid', captionsOff: off });
+      // An older PulseKit reads captions off only from `captions.off:<id>`.
+      expect(inserts.slice(1)).toEqual(off ? [{ key: 'captions.off:uuid', value: 'true' }] : []);
+    },
+  );
 });
 
 describe('a library a newer Pulse migrated (AD34)', () => {
@@ -404,9 +424,12 @@ describe('a library a newer Pulse migrated (AD34)', () => {
       ['deleteSegment', () => d.deleteSegment('s1')],
       ['reorderSegments', () => d.reorderSegments(['s1'])],
       ['renameDraft', () => d.renameDraft('d1', 'New name')],
+      ['setBeatTitle', () => d.setBeatTitle('d1', 's1', 'New beat title')],
+      ['setDraftDescription', () => d.setDraftDescription('d1', 'New description')],
       ['setDraftCaptionsOff', () => d.setDraftCaptionsOff('d1', true)],
       ['duplicateDraft', () => d.duplicateDraft('d1')],
     ];
+    expect(d.fillDraftDescription('d1', 'From speech')).toBe(false);
     for (const [name, write] of writes) {
       mockSelects.length = 0;
       mockSelects.push([SEG], [SEG], [SEG]); // the clip a mutation looks up first

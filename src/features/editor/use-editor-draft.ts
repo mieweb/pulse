@@ -2,8 +2,7 @@ import type { MergeClip, MergeOptions } from '@mieweb/pulse-editor';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { setCaptionEdits } from '@/db/captions';
-import { deleteSegment, segmentsForDraft } from '@/db/drafts';
+import { deleteSegment, segmentsForDraft, setDraftCaptionEdits } from '@/db/drafts';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import type { Segment } from '@/db/schema';
 import { mergeOptions, toMergeClip } from '@/features/export/editor-merge';
@@ -12,6 +11,7 @@ import { useToast } from '@/features/toast/toast-provider';
 import { absolutize } from '@/utils/file-store';
 import {
   canonicalEdit,
+  sameHoldFrame,
   editTimelineMs,
   effMs,
   parseEdit,
@@ -69,13 +69,15 @@ const sourceMsOf = (s: Segment) =>
 function withPending(s: Segment, value: EditValue | undefined): Segment {
   if (value === undefined) return s;
   const editState = segmentEditValue(s, value);
-  return {
+  const edited = {
     ...s,
     editState,
     editedFilename: null,
     voiceoverLineage: originalVoiceoverLineage(s),
     editedDurationMs: editState ? editTimelineMs(editState) : null,
   };
+  if (s.holdEndMs && !sameHoldFrame(s, edited)) return { ...edited, holdEndMs: null };
+  return edited;
 }
 
 /** Position of `id` in `order`; ids it doesn't name go last, in their own order. */
@@ -175,20 +177,25 @@ export function useEditorDraft(draftId: string) {
   ) {
     setPendingOrder(null);
   }
-  // The same array until the rows, the pending edits or the pending order change, so what's
-  // composed from it (captions, spans) isn't redone on every render.
-  const segments = useMemo(() => {
-    const ordered = pendingOrder
-      ? [...rows].sort((a, b) => rank(pendingOrder, a.id) - rank(pendingOrder, b.id))
-      : rows;
-    return ordered
-      .map((s) => {
-        const edited = withPending(s, pending.get(s.id));
-        const caption = pendingCaptions.get(s.id);
-        return caption === undefined ? edited : { ...edited, captionEdit: caption };
-      })
-      .filter((s) => effMs(s) > 0);
-  }, [rows, pending, pendingOrder, pendingCaptions]);
+  // Project details includes every saved beat, in the same optimistic order as the timeline.
+  const orderedRows = useMemo(
+    () =>
+      pendingOrder
+        ? [...rows].sort((a, b) => rank(pendingOrder, a.id) - rank(pendingOrder, b.id))
+        : rows,
+    [rows, pendingOrder],
+  );
+  const segments = useMemo(
+    () =>
+      orderedRows
+        .map((s) => {
+          const edited = withPending(s, pending.get(s.id));
+          const caption = pendingCaptions.get(s.id);
+          return caption === undefined ? edited : { ...edited, captionEdit: caption };
+        })
+        .filter((s) => effMs(s) > 0),
+    [orderedRows, pending, pendingCaptions],
+  );
 
   // Clips change identity only when what they render changes (a new array rebuilds the preview):
   // a cover landing later, or a label, keeps the same clips.
@@ -285,7 +292,7 @@ export function useEditorDraft(draftId: string) {
   const setCaptions = (values: ReadonlyMap<string, string | null>) => {
     setPendingCaptions((p) => new Map([...p, ...values]));
     countCaptionWrites(values.keys(), 1);
-    trackDraftWrite(draftId, setCaptionEdits(values))
+    trackDraftWrite(draftId, setDraftCaptionEdits(draftId, values))
       .catch((e: unknown) => {
         // The rows are the truth: what this write would have set drops (unless newer replaced it).
         setPendingCaptions((p) => {
@@ -324,6 +331,7 @@ export function useEditorDraft(draftId: string) {
     /** Saved stacks cannot be consumed until the initial clip rows have loaded successfully. */
     ready: updatedAt !== undefined && error === undefined,
     clips,
+    orderedRows,
     /** The clips' rows as they play now (pending edits applied), for the captions. */
     segments,
     covers,

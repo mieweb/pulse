@@ -1,5 +1,6 @@
-import type { Segment } from '@/db/schema';
+import type { Segment, VoiceoverTake } from '@/db/schema';
 import { clipRender } from '@/utils/segment-window';
+import { recordedPictureLayout } from './voiceover-placement';
 
 type PictureLayout = { starts: readonly number[]; totalMs: number };
 
@@ -9,7 +10,16 @@ function pictureWindows(segments: readonly Segment[]) {
   return segments.flatMap((s) => {
     const r = clipRender(s);
     return r.outMs > r.inMs
-      ? [[s.voiceoverLineage ?? s.id, !!s.editedFilename, r.inMs, r.outMs, r.speed]]
+      ? [
+          [
+            s.voiceoverLineage ?? s.id,
+            !!s.editedFilename,
+            r.inMs,
+            r.outMs,
+            r.speed,
+            ...(s.holdEndMs ? [s.holdEndMs] : []),
+          ],
+        ]
       : [];
   });
 }
@@ -49,4 +59,13 @@ export function readPictureLayout(
   } catch {
     return;
   }
+}
+
+/** Resolve the source picture clock identically while planning and saving a timeline cut. */
+export function projectEditLayout(
+  segments: readonly Segment[],
+  takes: readonly VoiceoverTake[],
+  voiceoverLayout?: string | null,
+): PictureLayout | undefined {
+  return readPictureLayout(segments, voiceoverLayout) ?? recordedPictureLayout(takes, segments);
 }

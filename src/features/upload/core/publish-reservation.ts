@@ -1,5 +1,6 @@
 import { parseAllowedUrl } from './allowed-url';
 import {
+  acceptsSingleFileMp4,
   CAPABILITIES_REJECTION_MESSAGE,
   checkCapabilities,
   type Capabilities,
@@ -69,7 +70,7 @@ function reservationFailure(response: Response): PublishReservationError {
   );
 }
 
-export type PublishServer = { server: string; capabilities: Capabilities };
+export type PublishServer = { server: string; capabilities: Capabilities; singleFileMp4: boolean };
 
 /** Discover on the selected server before preparing potentially large files for it. */
 export async function inspectPublishServer(
@@ -81,7 +82,11 @@ export async function inspectPublishServer(
   const discovery = await checkCapabilities(base, signal, publishFetch);
   if (!discovery.ok)
     throw new PublishReservationError(CAPABILITIES_REJECTION_MESSAGE[discovery.reason]);
-  return { server: base, capabilities: discovery.capabilities };
+  return {
+    server: base,
+    capabilities: discovery.capabilities,
+    singleFileMp4: acceptsSingleFileMp4(discovery),
+  };
 }
 
 /** An anonymous publish additionally requires a reservation and a read-only view link. */

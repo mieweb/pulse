@@ -1,0 +1,10 @@
+{
+  "version": "2.9.2",
+  "date": "2026-12-03",
+  "notes": [
+    "The Lock Screen recorder now supports drag-to-zoom. Open the Pulse recorder once while unlocked and allow camera and microphone access if asked.",
+    "Lock your iPhone, keep Face ID from recognizing you, and hold the Action button assigned to Pulse Camera. Hold the round shutter to start a beat. Keep holding and slide up to zoom in, then slide down to zoom out. Lift your finger to finish.",
+    "Tap the shutter to start a hands-free beat. Hold and drag to change its zoom, then lift. Recording should continue until you tap the shutter again.",
+    "Tap Open Pulse and unlock. Play the two beats in the new project and check the zoom changes in the saved video."
+  ]
+}

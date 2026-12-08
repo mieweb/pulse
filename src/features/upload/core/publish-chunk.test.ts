@@ -35,6 +35,7 @@ it('sends the requested byte range as binary and refuses native redirects', asyn
   await expect(uploadPublishChunk(input)).resolves.toEqual({
     status: 204,
     headers: { 'upload-offset': '3' },
+    redirected: false,
   });
   expect(mockFetch).toHaveBeenCalledWith(
     input.resourceUrl,
@@ -49,4 +50,9 @@ it('sends the requested byte range as binary and refuses native redirects', asyn
   await expect(uploadPublishChunk({ ...input, offset: 3 })).rejects.toThrow('saved export changed');
   expect(reader.close).toHaveBeenCalledTimes(2);
   expect(mockFetch).toHaveBeenCalledTimes(1);
+
+  const redirected = new Response(null, { status: 204 });
+  Object.defineProperty(redirected, 'redirected', { value: true });
+  mockFetch.mockResolvedValueOnce(redirected);
+  await expect(uploadPublishChunk(input)).resolves.toMatchObject({ redirected: true });
 });

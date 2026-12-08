@@ -1,10 +1,21 @@
+import type { VoiceoverHoldCut } from '@/core/media/voiceover-placement';
+import type { CalloutData } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 
 export type Snapshot = {
   order: string[];
   edits: Record<string, string | null>;
+  /** Explicit out-points that coincided with the end of a whole still after narration resized it. */
+  fixedStillEnds?: string[];
   captions: Record<string, string | null>;
   captionY: number | null;
+};
+
+/** A picture cut can bind legacy takes to the same anchor or shorten individual held-frame windows. */
+export type LegacyCutAnchors = {
+  before: Record<string, string | null>;
+  after: string;
+  holds?: Record<string, VoiceoverHoldCut[]>;
 };
 
 export type AddedStep = {
@@ -13,6 +24,8 @@ export type AddedStep = {
   taken: TakenOutClips | null;
   /** Original clips changed by this addition, restored together with taking its clips out. */
   splits?: readonly SplitReceipt[];
+  /** Restore each affected take's exact prior anchor when the picture cut is undone. */
+  legacyAnchors?: LegacyCutAnchors;
   /** An image batch extends this same chronological step while its remaining media prepares. */
   batchKey?: string;
 };
@@ -25,7 +38,17 @@ export type NarrationCaptionStep = {
   after: string | null;
 };
 
-export type Step = { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep;
+export type CalloutStep = {
+  kind: 'callout';
+  clipId: string;
+  before: CalloutData | null;
+  after: CalloutData | null;
+  index: number;
+  /** The matching creation can absorb its detector result until it is edited or replayed. */
+  refinable?: true;
+};
+export type Step =
+  { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep | CalloutStep;
 
 /** What the clips are now, as far as a step can change them. */
 export type Present = {

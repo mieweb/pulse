@@ -1,0 +1,9 @@
+{
+  "version": "2.10.0",
+  "date": "2026-12-04",
+  "notes": [
+    "Open a project in the editor, tap AI edit, then AI edit guide. Browse the illustrated steps for Narration only, Spoken cue and reviewing the cut. Back to AI edit returns to your settings.",
+    "Try Narration only with separately recorded voiceovers. The edit keeps the matching picture and uses the narration as the soundtrack. Check that Undo restores the original picture and audio.",
+    "For Spoken cue, start with beep, 10 ms before and 100 ms after. To compare different settings side by side, choose Create edited copy. Cue accuracy depends on the saved caption timings."
+  ]
+}

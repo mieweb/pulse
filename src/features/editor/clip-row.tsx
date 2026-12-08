@@ -13,11 +13,13 @@ import Sortable, { type SortableGridDragEndParams } from 'react-native-sortables
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { Icon } from '@/components/icon';
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Accent } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDuration } from '@/utils/format';
 import { haptics } from '@/utils/haptics';
 
+import { BeatBadge } from './beat-badge';
 import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
 import { RULER_HEIGHT, STRIP_HEIGHT } from './timeline-strip';
@@ -55,14 +57,16 @@ function offsetOfTime(starts: readonly number[], total: number, t: number): numb
 type ThumbProps = {
   clip: EditorClip;
   index: number;
+  title: string | null;
   cover: string | null;
   selected: boolean;
   onTap: () => void;
 };
 
 /** One clip as a thumbnail, in the recorder's look: number pill on top, length at the bottom. */
-const Thumb = memo(function Thumb({ clip, index, cover, selected, onTap }: ThumbProps) {
+const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }: ThumbProps) {
   const theme = useTheme();
+  const label = clip.label || String(index + 1);
   return (
     <View
       style={[
@@ -73,13 +77,17 @@ const Thumb = memo(function Thumb({ clip, index, cover, selected, onTap }: Thumb
       <Sortable.Touchable
         onTap={onTap}
         style={styles.inner}
-        accessibilityLabel="Clip (hold to move)">
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs)}
+        accessibilityHint="Edits this clip. Hold to move it."
+        accessibilityState={{ selected }}>
         {cover ? (
           <Image source={cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} />
         ) : (
           <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
         )}
-        <View style={styles.glyphs} pointerEvents="none">
+        <View style={[styles.glyphs, !!title && styles.titledGlyphs]} pointerEvents="none">
           <EditCues edit={clip.edit} layout="stack" showMute part="glyphs" />
         </View>
         <View style={styles.speedWrap} pointerEvents="none">
@@ -91,12 +99,8 @@ const Thumb = memo(function Thumb({ clip, index, cover, selected, onTap }: Thumb
           </Text>
         </View>
       </Sortable.Touchable>
-      <View style={styles.badgeWrap} pointerEvents="none">
-        <View style={styles.badge}>
-          <Text style={styles.badgeText} numberOfLines={1} maxFontSizeMultiplier={1}>
-            {clip.label || index + 1}
-          </Text>
-        </View>
+      <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
+        <BeatBadge label={label} title={title} cards />
       </View>
     </View>
   );
@@ -104,6 +108,7 @@ const Thumb = memo(function Thumb({ clip, index, cover, selected, onTap }: Thumb
 
 type Props = {
   clips: EditorClip[];
+  beatTitles: ReadonlyMap<string, string | null>;
   covers: ReadonlyMap<string, string | null>;
   layout: TimelineLayout;
   snapTargets: readonly number[];
@@ -122,7 +127,7 @@ type Props = {
 };
 
 /**
- * The Clips view: thumbnails under the same fixed centre playhead as the timeline. Playback
+ * The Cards view: thumbnails under the same fixed centre playhead as the timeline. Playback
  * scrolls the row; a swipe or a fling scrubs. Tap a thumbnail to select it; hold one to move it
  * (react-native-sortables; it scrolls the row near the edges).
  */
@@ -324,6 +329,7 @@ export function ClipRow(props: Props) {
             renderItem={({ item, index }) => (
               <Thumb
                 clip={item}
+                title={props.beatTitles.get(item.id) ?? null}
                 index={index}
                 cover={covers.get(item.id) ?? null}
                 selected={index === selected}
@@ -374,6 +380,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   glyphs: { position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center' },
+  titledGlyphs: { top: 32 },
   speedWrap: { position: 'absolute', bottom: 20, left: 0, right: 0, alignItems: 'center' },
   durationWrap: { position: 'absolute', bottom: 4, left: 0, right: 0, alignItems: 'center' },
   duration: {
@@ -387,16 +394,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   badgeWrap: { position: 'absolute', top: -BADGE / 2, left: 0, right: 0, alignItems: 'center' },
-  badge: {
-    height: BADGE,
-    minWidth: BADGE,
-    paddingHorizontal: 5,
-    borderRadius: BADGE / 2,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: { color: '#fff', fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  titledBadgeWrap: { top: -RULER_HEIGHT },
 });

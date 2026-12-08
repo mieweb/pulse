@@ -9,6 +9,54 @@ of its own (a namespace), and adds three tables that never leave the phone: the 
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
 
+## Captured still beats
+
+New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
+MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
+voiceover and the new picture duration commit together. If the picture needs a longer movie,
+the replacement is written before the transaction. Shorter retakes use an earlier out-point
+in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
+photo as well as the clip. When narration changes a whole still’s duration, spatial edits in
+the open and saved Undo stacks follow its new out-point. Explicit trim endpoints stay fixed.
+A split or cut waiting in Redo was recorded against the previous still movie and its ranges.
+Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
+imports and video clips have a null `still_image`.
+
+Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
+file and its trim window stay intact. The hold and narration commit together. A take’s
+picture anchor identifies the source out-point where the hold begins, so a shorter retake
+or Undo can restore the previous cut. Preview and export render the same frame through
+the hold. Earlier recordings that span a video and a still retain their original anchors.
+
+A project cut that shortens a frozen ending limits the stored microphone windows at that frame.
+Its Undo receipt stores the affected frozen windows. Unrelated windows stay on the take. A
+later recording can extend the picture again while the words removed by the cut stay trimmed.
+An edited copy associates the retained narration with the copied frame’s new identity. Split
+replay recalculates the hold from the surviving narration and retains any independent picture
+hold. Adding a clip with **Other Pulse** or to a **Summary** copies its visible frozen ending
+as picture timing. The copied clip stores its duration and source out-point in the edit’s
+`baseWindow`. Recording across that frame and removing the recording preserves the copied
+duration. A later Extend take can lengthen it further. Trimming past that frame hides the
+hold, and returning to its out-point restores it.
+
+On a narration edit, older drafts can recover a missing limit from the retained picture and its
+saved cut history. The Undo receipt records the changed frozen windows. A visible portion of a
+hold can still bound the audio when that history has expired. If the receipt exceeds the
+existing picture-history limits, the narration write rolls back and preserves the saved cut,
+recording and Undo history. Older edited copies may lack ownership metadata. Before changing
+narration or trimming the copy, Pulse preserves its known picture hold at the original
+out-point. Removing the take or restoring the trimmed frame keeps that duration. If neither the
+saved picture nor history records an earlier hold, its length cannot be recovered. For older
+Other Pulse copies without a baseline, a visible freeze beyond the last surviving microphone
+sample identifies picture-owned time. If surviving audio already accounts for the entire
+freeze, the old row cannot distinguish copied timing from a narration-owned ending.
+
+For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
+microphone samples that belong to it. The current picture sets their playback duration.
+The take row retains its original audio trims and Fit to beat setting. Creating an edited
+project copy can add a `pictureRate` factor to the copied anchor to preserve a speed change
+already applied to that audio. Earlier anchors use a factor of 1.
+
 ## Saves
 
 `src/db/durability.ts` sets these pragmas when the database opens:
@@ -22,20 +70,102 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 The app logs the values it reads back as `[db] durability`.
 
+### iOS screen beats
+
+Opening a Pulse project in its recorder or editor selects it for quick capture on this device.
+The standalone app and its ReplayKit extension share that selection in their app group.
+Choosing **New project → Blank project** clears the previous selection and reserves the new
+recorder’s project so its first beat can come from another app. Closing an empty recorder uses
+the usual empty-project cleanup. Opening the library leaves the last project selected. A shortcut checks that the project can still accept beats.
+
+A broadcast started from Control Center snapshots the selected project at the start of recording.
+Starting from the project's **+ → Screen** also supplies its insertion point. After the broadcast
+finishes, the extension publishes each movie to its own folder in the app group with its captured
+destination. Pulse checks for completed movies when it opens or returns to the foreground.
+Recordings waiting from the same day can therefore belong to different projects. If the project
+is missing, deleted, or locked for upload when the clip is imported, Pulse creates a new one.
+
+Each broadcast ID supplies a stable segment ID. Before conversion, Pulse records the ID and
+destination in this phone’s `local_settings`. A library backup carries beats already saved in
+projects. A pending broadcast and its import receipt stay on the recording phone. Restoring a
+library keeps that phone’s pending import. For receipts from an earlier build, Pulse resumes
+the import or cleanup when the broadcast ID matches a movie in this phone’s inbox.
+
+A retry checks for the committed segment before importing again. Once the
+segment is saved, Pulse acknowledges just that movie and proceeds to the next recording. A failed
+conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
+recoverable through the screen recorder's existing shared-file location.
+
+### Lock Screen recording sessions on iOS
+
+While the phone is locked, the capture extension writes each beat into its system-managed
+recording session on the device. Its strip shows only beats from that session. After unlock,
+Pulse imports the session into a new local project. The regular recorder keeps using its
+selected project when launched on an unlocked phone.
+
+Pulse checks for sessions when the app opens or returns to the foreground and listens for
+delivery after launch. Sessions from earlier builds use the same import path.
+[Apple’s capture session documentation](https://developer.apple.com/documentation/lockedcameracapture/lockedcameracapturemanager/sessioncontenturls)
+
+Pulse checks each movie against the recorder's media contract, copies the playable takes in
+recording order, then commits the draft, clip rows and a receipt in `local_settings` together.
+Pulse asks iOS to delete the session only after all its takes have been saved. If that request
+fails, the receipt lets Pulse retry even if the user has edited or deleted the draft.
+An interrupted take in the session's `Recording/` folder can be recovered if it contains
+playable video. If it becomes readable on a later attempt, Pulse puts it in a separate draft.
+
+### Project descriptions
+
+Migration `0029` adds `drafts.description` and `description_generated`. An old or new draft
+with a null description can acquire one from its audible transcript. Pulse prefers voiceover
+and uses clip speech when the narration has no audible words. It selects up to two sentences
+from the transcript, with a 180-character budget. A generated description can change as audio
+is edited. An incomplete transcript keeps the previous wording available.
+
+The editor’s **Project details** sheet saves the project name, description and changed beat titles
+together. It leaves untouched fields alone, including a description regenerated while the sheet
+is open. A changed name withdraws a waiting Send because it supplies the uploaded video title.
+Changing the description or a beat title also withdraws a waiting Send that captured those
+fields, even if its current destination uses separate files. A replacement destination can
+request a single MP4. Jobs created by older builds without a publication snapshot can still
+send their original parts after a description or beat-title edit.
+
+A description supplied at creation or edited by the author takes precedence over later audio edits.
+**Keep this wording when the audio changes** pins a generated description as written. Clearing the field stores an
+empty string. **Keep description blank** also allows the author to leave it empty before Pulse
+has generated a description.
+Automatic writes check authorship and upload state in SQLite and preserve the draft's library
+sort position. Whole-project copies, `.pulse` files and library backups carry the text and
+its authorship. The upload's video title continues to come from the project name.
+
+### Beat titles
+
+An optional title on each segment is independent of its stable badge number. Migration
+`0034` leaves existing beats untitled. Libraries and backups from the beat-title preview
+keep their titles while receiving the still-image and narration-hold columns. The editor trims
+surrounding whitespace on save and stores a blank title as null. Renaming updates the project
+timestamp and leaves the media, captions, and cached export intact.
+
+Reordering, duplicating a project, copying beats into a project or summary, and transferring
+a `.pulse` file carry authored titles. Splitting a titled beat gives both pieces its title.
+Undoing a split keeps the current title of the first piece on the rejoined beat. Redo restores
+the other piece's own title. Each Redo also saves the rejoined beat's latest title in the same
+transaction as its cut. A later Undo can recover that title even when the whole beat was cut
+or its first surviving piece has since been deleted.
+
 ## Editor operations and Undo
 
-The editor has **one sticky + at the right edge of the clip row**, visible in both editor views
-and while a clip is selected. Its target is captured when an action is chosen and depends on the
-current view:
+Choosing a media action in the editor’s **+** menu captures the insertion target for the current
+view. Opening the picker directly from the video track in **Tracks** captures the same target.
 
-- **Clips (beat list):** use the nearest clip boundary without splitting. A playhead in the first
+- **Cards** uses the nearest clip boundary without splitting. A playhead in the first
   half of a clip inserts before it; the second half inserts after it. An exact midpoint inserts
   after the clip.
-- **Timeline:** use the exact playhead position. Inside clip A, a successful addition of X commits
+- **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
 
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
-existing Pulse. In Timeline, A stays unsplit until the first new clip commits, so canceling or
+existing Pulse. In Tracks, A stays unsplit until the first new clip commits, so canceling or
 rejecting media before that leaves it unchanged. If A's source or edits change before that commit,
 the insertion is rejected instead of moving to another position. A canceled batch keeps clips
 already committed. The recorder retains its explicit insert cursor; opening it from the editor
@@ -59,8 +189,21 @@ the saved kept ranges, and one Undo/Redo restores/reapplies the cut across reope
 Narration follows the retained picture. A cut before a take moves it earlier. A cut through it
 removes the matching audio and captions from the mix. The original recording stays in the draft.
 
-**Transcript** opens a frozen review of the current source words. Select multiple words or use
-**Range** to select a passage, in **This beat** or **Whole Pulse**. **Clean up → Analyze** proposes
+**Transcript** opens in **Captions**. Select one word and tap **Edit word** to correct its
+spelling or replace it with a phrase over the same time interval. **Hide words** removes the
+selected words from preview, caption burn-in and timed captions. **Delete transcript**
+clears every caption word for the reviewed beat after confirmation. In multi-beat projects,
+**Tools → Whole Pulse** extends the review to all beats. Narration takes have their own
+[transcript editor](voiceover.md).
+
+Each caption action saves one undoable edit against the reviewed source and keeps the
+sheet open for the next correction. The audio and video keep their timing. An empty caption
+edit stays empty after reopening the project or switching speech models.
+
+**Cut video** starts a fresh selection. It shows the recording’s original timed recognition
+when available, including words hidden from captions. A beat without a matching recognition
+row uses the caption words available when the review opened. Select individual words or use
+**Tools → Range** to select a passage. **Clean up → Analyze** proposes
 conservative transcript fillers and actual low-energy audio pauses, with adjustable minimum pause
 length and retained breathing space. Transcription models may omit fillers; meaningful words such
 as “like” and “so” are not selected by default. Muted/no-audio beats are skipped, and entirely quiet
@@ -75,7 +218,8 @@ reversing or shrinking the gesture restores the pre-drag selection outside its c
 Each contiguous highlighted run is a passage, so pauses and intervening untimed beats are included
 without cutting unchecked gaps. Holding at the viewport edges scrolls while selecting; drags
 starting in blank margins scroll normally. Taps, two-endpoint Range and the lower Previous/Next
-controls remain available. Dragging changes only the review selection until **Apply cuts**.
+controls remain available in **Tools**. **Review cuts** shows how much picture and sound
+will be removed. Confirm with **Cut video** to apply the edits.
 
 Applying unions overlapping, frame-snapped source cuts and stores every retained range in one
 SQLite transaction and one persistent Undo step. Source/render, caption-edit and model-transcript
@@ -96,7 +240,7 @@ report a recovery error and keep their history/media rather than guessing which 
 Narration follows the surviving beat ranges as above. Quiet-audio detection is not a semantic speech
 classifier; review very quiet speech and music-backed recordings before applying its proposals.
 
-One Undo step owns a Timeline split and insertion together. Undo takes the inserted clips and
+One Undo step owns a split in Tracks and insertion together. Undo takes the inserted clips and
 halves out and restores the unsplit original in one transaction; Redo restores the applied rows,
 including their edits, captions and transcripts. Media needed by either form stays held while a
 live clip or retained Undo/Redo step references it. A batch uses one split and keeps its additions
@@ -154,12 +298,95 @@ end can show a frame either side of the export's.) The time is rounded up to a w
 the iOS preview seeks to the nearest µs and shows the frame at or before that time, so a frame start
 rounded down would show the frame before.
 
-An image batch creates its history step with the first committed clip and extends that same step
-beneath any intervening edits. Undo and Redo remain unavailable until the batch finishes or is
-canceled. A canceled partial batch keeps one history step for the clips already committed. The
+A selection of videos and photos creates one history step when the first clip commits. Later clips
+extend that step beneath any intervening edits. Undo and Redo remain unavailable until the batch
+finishes or is canceled. A canceled partial batch keeps one history step for the clips already committed. The
 active step stays retained even if intervening edits exceed the normal 100-step history limit;
 the limit applies again when the batch closes. Addition Undo checks every recorded clip ID against
 storage, so a delayed live-query update cannot discard or partly undo the operation.
+
+Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
+picture. Moving-picture times use the clip’s source clock. A callout that continues onto a
+frozen ending also stores the source out-point as `holdAtMs`. Times beyond it count elapsed
+milliseconds on that frame, so a speed edit moves the start of the hold and keeps the callout
+at the same offset within it. Trimming to another final frame hides the frozen portion.
+Splits and edited copies keep only the visible portion of the callout on each retained beat.
+Placement saves the source frame duration
+so trims use the same frame as the native picture. For older callouts on trimmed clips, preview,
+export, Send and the host catalog recover that frame duration from the source file. The catalog
+checks the resolved times before offering a saved movie. Splitting a beat or saving an AI-edited
+copy clips each overlay to its surviving source window. Copied beats receive independent
+callout IDs. Duplicate, project transfer and library recovery carry the overlays and the
+draft’s `burn_captions` export choice. Caption burn-in defaults to off.
+
+On an upgrade from main, 0031 also adopts the original prototype’s installation-local arrows.
+Build 5 of the side-by-side iPhone preview already had the overlay columns and a different 0030
+migration, timestamped `1796441323813`. It was missing main’s `captions_off` column. When
+upgrading that schema, 0031 runs main’s original caption-choice SQL and preserves the beta’s
+overlays, timing, edited captions, preferences and Undo history. Live databases and staged
+library-backup verification use the same [migration plan](../src/db/migrate-schema.ts).
+
+New callouts also store the picture lineage used at placement. A legacy baked clip and its
+restored original use different source clocks. Reset keeps callouts and their history in the
+project and hides baked-clock overlays on the original in preview and export. The legacy
+baked-file Reset itself has no Undo step. Undoing a structural edit that restores that
+picture also restores its matching callouts. Project duplication and `.pulse` transfer
+preserve picture lineages when files move. A copied beat or AI-edited copy binds the active
+callouts to its independent picture lineage.
+
+Earlier callouts without a lineage display on the initial picture. An already-reset legacy
+clip has no reliable timing conversion or record of which picture was visible at placement,
+so an unbound callout stays dormant on its restored original. The legacy cleanup retains every
+baked clip in a draft with a saved Undo checkpoint. Changing a sibling clip’s source would
+invalidate the whole stack, including callouts held in removed or split clip snapshots. In
+drafts without a checkpoint, cleanup still preserves clips with callouts or anchored narration.
+
+Placement and its automatically detected end share one Undo step. A manual timing, position,
+shape, text or removal edit records its own before/after value. The overlay and its history
+commit in the same SQLite transaction. Undo or a later manual edit prevents a pending detector
+result from replacing the stored timing.
+
+A callout with **Follow target** also stores its analyzed source window, reference time and
+upright source point, video dimensions and rotation, and a timestamped path. Each sample
+holds until the next source presentation timestamp. A lost sample retains the last reliable
+position and records its confidence. Identical consecutive states share a record. Split
+clips keep the state on screen at the cut, including a frame held across it. Preview and
+export project these coordinates through the current crop, rotation, mirror, trim and speed.
+An automatic spotlight has two end times. The track records how far Pulse looked for the
+target. The callout ends at the first lost source timestamp if no later frame regains lock.
+During a temporary loss, the spotlight holds its last reliable position for one second of
+edited playback, then disappears until the target returns. When a trim or split starts
+inside that loss, the timer still runs from the first lost frame. The optional per-spotlight
+`keepLoss` boolean keeps that position visible throughout a temporary loss. A missing
+value uses the one-second default. Changing the preference preserves the saved analysis.
+The timeline bar and export use the callout end. The longer analyzed window
+keeps confidence, **Review loss** and **Retarget** available after that end. Reopening an
+older spotlight computes its automatic end from the saved track without running the
+detector again. **End here** keeps a manually chosen boundary.
+
+**Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
+preview enters the document with the completed path as one undoable placement.
+A static callout records whether its end came from placement or departure detection
+(`endMode: automatic`) or from **End here** (`manual`). **Follow target** uses the existing
+mark on its first visible frame. For an automatic callout, it scans to the current beat end
+and saves the end it detects.
+For older records, retained placement history can confirm an automatic end. A manually
+edited or untraceable static end keeps its stored time. **Retarget** can change the detected
+end of an automatic spotlight and preserves an explicit manual end.
+
+A manual **Start here** or **End here** edit within the analyzed window reuses the saved path.
+Extending beyond it tracks the requested source interval using the original reference picture
+and target point. Split copies can read that reference from elsewhere in the same source file.
+The new timing and trajectory commit together as one Undo step after analysis succeeds.
+Cancelling an extension or a read failure preserves the previous timing and path. For an older
+draft whose callout already extends past its saved path, setting that boundary again also
+analyzes the uncovered interval.
+
+The optional `follow` field fits the existing segment JSON. Each changed frame takes 14
+bytes before base64 encoding. A 36,000-frame request has at most 672,000 characters of
+sample data. The saved-history size limit still applies across the project. A shape change
+can therefore keep both sides of a maximum-length path in one Undo step. Tracking completes
+as one edit. Cancelling leaves the previous callout available. [Spotlight verification](testing/spotlights.md)
 
 Migration 0022 adds `drafts.undo_history`: version 1 JSON containing both stacks and a checkpoint
 of the current clip order, sources, edits, edited captions and draft caption position. A draft
@@ -170,8 +397,8 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
 [`src/features/editor/persistent-editor-history.ts`](../src/features/editor/persistent-editor-history.ts).
 
 - **Close and reopen:** completed stacks survive editor close and app restart. An editor reopened
-  while its writes, an image batch or an addition Undo/Redo are still running reuses the same
-  per-draft store. Closing the screen does not abandon a partly committed image batch's Undo step.
+  while its writes, a media import or an addition Undo/Redo are still running reuses the same
+  per-draft store. Closing the screen does not abandon a partly committed media import’s Undo step.
   PulseKit waits for pending Undo/Redo checkpoints before returning a file-mode project or closing
   its namespace's database. A failed shutdown checkpoint leaves the library open for a retry.
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
@@ -230,7 +457,7 @@ Each draft retains at most **100 steps across both stacks**, **256 MiB of unique
 only by history**, and **2 MiB of UTF-8 JSON including its checkpoint**. Shared media is counted
 once, and a file still used by live rows does not consume the history-only media budget. Eviction
 removes the oldest Undo step first, then the farthest Redo step, until all limits hold. An open
-image batch can temporarily exceed the step limit in memory; saved checkpoints still enforce all
+media import can temporarily exceed the step limit in memory; saved checkpoints still enforce all
 limits, and the in-memory limit applies again when the batch closes. A single addition that
 exceeds the media budget can therefore lose its Redo.
 
@@ -287,6 +514,10 @@ These schema columns travel automatically in `.pulse` project transfers and libr
 Imported summary checkpoints participate in the restored library’s next collection.
 The first-pass request is tracked in [#331](https://github.com/mieweb/pulse/issues/331);
 native UI checks and screenshots are in the [Summary verification record](../screenshots/validation/summary/README.md).
+
+## AI timeline edits
+
+**Apply to this project** stores all the kept ranges in the active draft and records one persistent editor Undo step. A stale source or an edit too large to undo fails before committing. **Create edited copy** saves a separate draft with its own media and timeline. [AI edit workflow](ai-editing.md) · [Project cut writer](../src/db/project-cut.ts) · [Undo and Redo tests](../src/features/ai-edit/apply-project-cut.test.ts) · [Undo retention](#undo-retention)
 
 ## Voiceover takes
 
@@ -369,6 +600,20 @@ cause videos to be deleted.
 **Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
 if a schema column is missing from the export.
 
+In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
+text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
+also carries its `follow` path, confidence samples and analyzed interval. New documents omit an
+unset overlay field. Portable Undo and Redo use the receipt kind `spotlight` and
+the same `spotlights` field on captured segment rows. The file-mode PulseKit project uses this
+format too.
+
+Import also reads the earlier `callouts` field and `callout` receipts. If a row contains both
+fields, import keeps `spotlights` order followed by IDs found only in `callouts`. It accepts
+identical definitions of an ID once and rejects conflicting definitions before copying any
+draft. Shape data, IDs, timing and packed paths carry through unchanged. Builds that only know
+the legacy names cannot open a document carrying the new field or receipt. Full-library backups
+carry the SQLite database with its existing `callouts` column and Undo format.
+
 **Integrity and safety**, checked before anything in the library is touched:
 - Each file's MD5 is computed natively (`File.info({ md5: true })`) and checked on import.
 - A draft file's child rows must have their parent in the file.
@@ -383,6 +628,12 @@ if a schema column is missing from the export.
   `upload_ref`, server and completion status determine whether Export offers the native return.
   Draft copies, draft transfers and library backups clear this device-local permission. See
   [native return registration](native-return.md).
+- A draft's captions-off choice (the embed's Captions switch) is on its row, `drafts.captions_off`
+  (migration 0030 moved it there from the `captions.off:<id>` setting, which is still written for
+  an older PulseKit but no longer read). Duplicate, a `.pulse` copy and the embed's file-mode
+  project carry it, and write the setting beside it. A document names `captionsOff` only for a draft whose captions are off, so a
+  Pulse from before 0030 still imports drafts with captions on, and refuses one with them off as
+  newer instead of turning its captions back on. A draft row without it imports with captions on.
 - Only one restore waits at a time.
 
 **Exports:** a draft's `export.mp4` is the one file rewritten in place, so:
@@ -410,7 +661,9 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.
 - Each export builds its file in its own folder under `Caches/pulse-exports/`
   (`workspace.ts`), so a backup and a draft export never clear each other's files.
-- A backup from a newer schema is refused; an older one is migrated after the swap.
+- Pulse refuses backups from a newer schema. For backups that predate `local_settings`
+  (migration 0020), it stages the validated, migrated database so the receiving phone can
+  keep its pending receipts during the swap. Other older backups migrate after the swap.
 
 ## Namespaces (PulseKit)
 
@@ -477,11 +730,11 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 `upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
 `src/db/project.ts`):
 
-| Table             | Holds                                                                                       | Restore                        |
-| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------ |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.            | Goes with the replaced drafts. |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                     | Kept.                          |
-| `local_settings`  | Installation id, Wi-Fi-only choice, standalone publish reservations and playback link slot. | Kept.                          |
+| Table             | Holds                                                                                                          | Restore                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                               | Goes with the replaced drafts. |
+| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                        | Kept.                          |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, capture receipts, standalone publish reservations and playback link slot. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
@@ -491,7 +744,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 
 ## Standalone publishing
 
-Before the first TUS upload, Pulse prepares the rendered MP4, beat manifest, captions when available and poster frame. For the public Vault it checks their combined size against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
+Before reserving an anonymous upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
 
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
 
@@ -532,14 +785,21 @@ stateDiagram-v2
 ```
 
 - **Keys.** `draftKey` is `<installationId>:<draftId>`, the same for every Send of the draft.
-  `clientKey` adds the first 16 hex of SHA-256 over the merged signature, so an edit makes a new
-  one. The server cancels an older `clientKey` with the same `draftKey`.
-- **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit, Move to
-  and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
+  `clientKey` adds the first 16 hex of SHA-256 over the merged signature and the captions (clip
+  caption edits, position, the switch), plus the saved description and beat titles when present.
+  Changes to those published fields produce a new Send identity. Renaming the project retains its cut key.
+  The server cancels an older `clientKey` with the same `draftKey`.
+- **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit (caption
+  words and position included), Move to and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
   `queued`, `needs_credentials` or `failed` job they first take the job out (`cancelJob`): the
   host's target is released and the job's TUS uploads are deleted.
 - **What a Send freezes.** The merged signature, and the send files under `drafts/<id>/send/`
-  (captions, beat manifest, thumbnail), so a resumed upload sends the bytes the person sent.
+  (captions, beat manifest and thumbnail), plus the public metadata and caption cues as of Send.
+  The host supplies its endpoint after the Send is queued. Before its first TUS create, the
+  runner persists the negotiated format. For a single-file endpoint it packs a separate MP4
+  and records its path and size. Retrying the packing step removes abandoned working files and
+  reuses the completed MP4 if present. A resumed transfer sends the same bytes. A fresh artifact
+  or changed endpoint negotiates again. Jobs already queued by older builds retain their original parts.
 - **Tokens stay in memory.** A job stores the token's expiry, never the token. After a relaunch the
   loop asks the host again (`refreshUploadToken`).
 - **The launch rule** runs at boot and on `resumeOutbox`: a Send stopped while `preparing` never

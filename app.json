@@ -3,7 +3,7 @@
     "name": "Pulse",
     "slug": "pulse-camera",
     "owner": "mieweb",
-    "version": "2.9.2",
+    "version": "2.10.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "pulsecam",
@@ -37,7 +37,7 @@
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
       ],
       "package": "com.mieweb.pulse",
-      "versionCode": 20920
+      "versionCode": 21020
     },
     "web": {
       "output": "static",
@@ -62,6 +62,7 @@
       "expo-image",
       "expo-sharing",
       "./plugins/with-strip-legacy-storage",
+      "./plugins/with-android-config-changes",
       [
         "expo-media-library",
         {
@@ -91,6 +92,7 @@
         {
           "android": {
             "minSdkVersion": 29,
+            "usesCleartextTraffic": true,
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
             "extraProguardRules": "# whisper.rn — required by its README; JNI callbacks resolve these classes by name,\n# so minified release builds crash transcription without this keep rule.\n-keep class com.rnwhisper.** { *; }"
@@ -102,6 +104,7 @@
       "./plugins/with-ios-local-notifications-only",
       "expo-notifications",
       "./plugins/with-upload-foreground-service",
+      "./plugins/with-ios-camera-controls",
       "./plugins/with-broadcast-extension-name",
       [
         "react-native-nitro-screen-recorder",

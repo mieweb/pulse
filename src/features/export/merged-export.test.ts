@@ -11,6 +11,8 @@ const mockRow: {
 } = { signature: null, durationMs: null, uploadStatus: null };
 const mockFile: { exists: boolean; from: string | null } = { exists: false, from: null };
 
+const mockDelete = jest.fn();
+
 const mockVoiceover = {
   takes: [] as import('@/db/schema').VoiceoverTake[],
   sourceMuted: false,
@@ -27,6 +29,8 @@ jest.mock('@/db/drafts', () => ({
   getDraftUploadStatus: async () => mockRow.uploadStatus,
 }));
 jest.mock('@/utils/file-store', () => ({
+  toFileUri: (p: string) => (p.startsWith('file://') ? p : 'file://' + p),
+  deleteQuietly: (p: string) => mockDelete(p),
   absolutize: (p: string) => `file:///docs/${p}`,
   exportRelPath: (id: string) => `drafts/${id}/export.mp4`,
   exportFileExists: () => mockFile.exists,
@@ -61,6 +65,7 @@ beforeEach(() => {
   Object.assign(mockVoiceover, { takes: [], sourceMuted: false, voiceoverMuted: false });
   Object.assign(mockRow, { signature: null, durationMs: null, uploadStatus: null });
   Object.assign(mockFile, { exists: false, from: null });
+  mockDelete.mockClear();
 });
 
 describe('resolveMergedExport', () => {
@@ -167,5 +172,30 @@ describe('resolveMergedExport', () => {
     });
     expect(mockFile.from).toBeNull();
     expect(mockRow.signature).toBeNull();
+  });
+
+  it('reuses matching burned pixels and rebuilds when the overlay choice changes', async () => {
+    const merge = mergeTo('/cache/movie.mp4');
+    await resolveMergedExport('d1', clips, AUDIO, merge, '|arrow');
+    await resolveMergedExport('d1', clips, AUDIO, merge, '|arrow');
+    await resolveMergedExport('d1', clips, AUDIO, merge, '|arrow and captions');
+    await resolveMergedExport('d1', clips, AUDIO, merge, '|arrow');
+    expect(merge).toHaveBeenCalledTimes(3);
+    expect(mockRow.signature).toBe(exportSignature(clips, AUDIO) + '|arrow');
+  });
+
+  it('keeps the saved movie and removes output when an overlay edit cancels a returning encoder', async () => {
+    await resolveMergedExport('d1', clips, AUDIO, mergeTo('/cache/original.mp4'));
+    const abort = new AbortController();
+    const merge = async () => {
+      abort.abort();
+      return { path: '/cache/cancelled.mp4', durationMs: 2000 };
+    };
+    await expect(
+      resolveMergedExport('d1', clips, AUDIO, merge, '|arrow', abort.signal),
+    ).rejects.toThrow(/cancel/i);
+    expect(mockDelete).toHaveBeenCalledWith('file:///cache/cancelled.mp4');
+    expect(mockFile.from).toBe('/cache/original.mp4');
+    expect(mockRow.signature).toBe(exportSignature(clips, AUDIO));
   });
 });

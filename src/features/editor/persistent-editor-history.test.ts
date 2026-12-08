@@ -1,3 +1,4 @@
+import { followSamples, makeFollowTrack, sliceFollowTrack } from '@/core/media/callout-follow';
 import { afterAll, afterEach, describe, expect, it, jest } from '@jest/globals';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,7 +35,11 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({ __esModule: true, generateThumbnailFile: async () => false }));
+jest.mock('@/utils/video', () => ({
+  __esModule: true,
+  generateThumbnailFile: async () => false,
+  extendStillVideo: jest.fn(),
+}));
 jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: () => {} }));
 jest.mock('@/db/secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
@@ -54,7 +59,9 @@ import {
   parsePersistedHistory,
 } from '@/db/persisted-history';
 import { env } from '@/test-support/expo-fs-node';
+import { dropBakedEdits } from '@/db/baked-edits-migration';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
+import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { expoDb } from '@/db/client';
 import {
   addSegment,
@@ -66,12 +73,14 @@ import {
 import * as draftFunctions from '@/db/drafts';
 import * as fileStore from '@/utils/file-store';
 import * as video from '@/utils/video';
+import { makeExportOverlays } from '@/features/export/export-overlays';
 import { renderKey } from '@/utils/segment-window';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
 import { referencedMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint } from '@/db/undo-history';
 import { editorUndoSession, hasRetainedUndo } from './persistent-editor-history';
+import { addVoiceoverTake } from '@/db/voiceovers';
 /* eslint-enable import/first */
 
 const root = mkdtempSync(join(tmpdir(), 'pulse-persistent-undo-'));
@@ -171,6 +180,650 @@ afterEach(async () => {
 });
 
 describe('persistent editor Undo on a migrated library', () => {
+  it.each(['whole beat', 'first piece deleted'] as const)(
+    'keeps a restored title when Redo leaves no matching first piece (%s), including after reopening',
+    async (kind) => {
+      const draft = await createDraft();
+      const original = await add(draft, 'bridge');
+      await draftFunctions.setBeatTitle(draft, original.id, 'Bridge');
+      const [row] = await segmentsForDraft(draft);
+      const cut = await cutTranscriptRanges(draft, [
+        {
+          clipId: row.id,
+          sourceKey: renderKey(row),
+          captionKey: row.captionEdit,
+          fps: 30,
+          ranges:
+            kind === 'whole beat' ? [{ startMs: 0, endMs: 1000 }] : [{ startMs: 300, endMs: 500 }],
+        },
+      ]);
+      const first = open(draft);
+      if (kind === 'first piece deleted') {
+        await deleteSegment(cut.ids[0]);
+        await draftFunctions.setBeatTitle(draft, cut.ids[1], 'Other bank');
+      }
+      first.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0].id).toBe(original.id);
+      await draftFunctions.setBeatTitle(draft, original.id, 'Crossing');
+      first.store.redo(present(draft), (diff) => apply(draft, diff));
+      await first.close();
+      expect(first.failed).not.toHaveBeenCalled();
+      expect(saved(draft)?.past.at(-1)).toMatchObject({
+        kind: 'added',
+        splits: [{ before: { rows: [{ id: original.id, title: 'Crossing' }] } }],
+      });
+      expect((await segmentsForDraft(draft)).map((r) => r.title)).toEqual(
+        kind === 'whole beat' ? [] : ['Other bank'],
+      );
+      const second = open(draft);
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0]).toMatchObject({
+        id: original.id,
+        title: 'Crossing',
+      });
+      await draftFunctions.setBeatTitle(draft, original.id, '');
+      second.store.redo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0].title).toBeNull();
+      expect(second.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([null, '7'])(
+    'restores independent beat titles through a bulk cut with shared badge %p',
+    async (badge) => {
+      const draft = await createDraft();
+      const a = await add(draft, 'a');
+      const b = await add(draft, 'b');
+      conn.runSync(
+        'UPDATE segments SET label = ?, voiceover_lineage = ? WHERE draft_id = ?',
+        badge,
+        a.id,
+        draft,
+      );
+      const originals = await segmentsForDraft(draft);
+      const cut = await cutTranscriptRanges(
+        draft,
+        originals.map((row) => ({
+          clipId: row.id,
+          sourceKey: renderKey(row),
+          captionKey: row.captionEdit,
+          fps: 30,
+          ranges: [{ startMs: 300, endMs: 500 }],
+        })),
+      );
+      const [a1, a2, b1, b2] = cut.ids;
+      for (const [id, title] of [
+        [a1, 'Approach'],
+        [a2, 'East'],
+        [b1, 'Exit'],
+        [b2, 'West'],
+      ]) {
+        await draftFunctions.setBeatTitle(draft, id, title);
+      }
+      const session = open(draft);
+      session.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft)).map((r) => [r.id, r.title])).toEqual([
+        [a.id, 'Approach'],
+        [b.id, 'Exit'],
+      ]);
+      await draftFunctions.setBeatTitle(draft, a.id, 'North');
+      await draftFunctions.setBeatTitle(draft, b.id, 'South');
+      session.store.redo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft)).map((r) => r.title)).toEqual([
+        'North',
+        'East',
+        'South',
+        'West',
+      ]);
+      expect(session.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  async function recordedStill() {
+    const draft = await createDraft();
+    const id = `${draft}-still`;
+    const movie = file(draft, id);
+    const stillImage = movie.relative.replace('.mp4', '.jpg');
+    writeFileSync(join(env.docDir, stillImage), 'photo');
+    await addSegment(draft, { id, originalFilename: movie.relative, durationMs: 3000, stillImage });
+    jest
+      .spyOn(video, 'extendStillVideo')
+      .mockImplementation(
+        async (draft, _source, _still, _length, revision) => file(draft, revision).relative,
+      );
+    const narrate = (durationMs: number) => {
+      const cacheUri = join(env.cacheDir, 'still-narration.caf');
+      writeFileSync(cacheUri, 'recording');
+      return addVoiceoverTake({
+        draftId: draft,
+        stillSegmentId: id,
+        startMs: 0,
+        recordStartMs: 0,
+        durationMs,
+        cacheUri,
+      });
+    };
+    return { draft, id, narrate, movie };
+  }
+
+  it('keeps whole-still geometry Undo on the resized source and preserves an explicit trim across retakes', async () => {
+    const { draft, id, narrate } = await recordedStill();
+    const edits = (endMs: number, rotation: number, flipped = false) =>
+      JSON.stringify({ startMs: 0, endMs, rotation, flipped, speed: 1 });
+    const first = open(draft);
+    for (const edit of [edits(2000, 0), null, edits(3000, 1), edits(3000, 1, true)]) {
+      first.store.record(present(draft), null);
+      writeEdit(id, edit, draft);
+      await waitForUndoHistory();
+    }
+    const before = saved(draft);
+    conn.execSync(
+      "CREATE TRIGGER reject_undo_checkpoint BEFORE UPDATE OF undo_history ON drafts BEGIN SELECT RAISE(ABORT, 'checkpoint failed'); END",
+    );
+    try {
+      await expect(narrate(7000)).rejects.toThrow(/checkpoint failed/);
+      expect(saved(draft)).toEqual(before);
+      expect(first.store.getState().past).toEqual(before?.past);
+      expect((await segmentsForDraft(draft))[0].durationMs).toBe(3000);
+    } finally {
+      conn.execSync('DROP TRIGGER reject_undo_checkpoint');
+    }
+    // The old two-second trim now coincides with a retake, then the source grows again.
+    await narrate(2000);
+    await narrate(7000);
+    first.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(JSON.parse(clipRows(draft)[0].editState!)).toMatchObject({
+      rotation: 1,
+      endMs: 7000,
+      flipped: false,
+    });
+    await first.close();
+    const second = open(draft);
+    for (const expected of [null, { rotation: 0, endMs: 2000 }]) {
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      const value = clipRows(draft)[0].editState;
+      if (expected) expect(JSON.parse(value!)).toMatchObject(expected);
+      else expect(value).toBeNull();
+    }
+    for (const expected of [
+      null,
+      { endMs: 7000, flipped: false },
+      { endMs: 7000, flipped: true },
+    ]) {
+      second.store.redo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      const value = clipRows(draft)[0].editState;
+      if (expected) expect(JSON.parse(value!)).toMatchObject(expected);
+      else expect(value).toBeNull();
+    }
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
+  it('keeps a queued editor step out of the durable checkpoint when narration resizes its still', async () => {
+    const { draft, narrate } = await recordedStill();
+    const first = open(draft);
+    await waitForUndoHistory();
+    const written = saved(draft)!.past;
+    let release!: () => void;
+    const pending = trackDraftWrite(
+      draft,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    try {
+      first.store.record(present(draft), null);
+      await narrate(2000);
+      expect(first.store.getState().past).toHaveLength(written.length + 1);
+      expect(saved(draft)?.past).toEqual(written);
+      expect(saved(draft)?.checkpoint).toBe(historyCheckpoint(expoDb, draft));
+    } finally {
+      release();
+      await pending;
+      await waitForUndoHistory();
+    }
+  });
+
+  it.each([true, false])(
+    'retires a split redo authored for the former still movie (editor open %s)',
+    async (keepOpen) => {
+      const { draft, id, narrate, movie } = await recordedStill();
+      const first = open(draft);
+      const [row] = await segmentsForDraft(draft);
+      await draftFunctions.splitSegment(draft, {
+        before: id,
+        split: {
+          sourceMs: 1000,
+          offsetMs: 1000,
+          rightId: `${draft}-right`,
+          sourceKey: renderKey(row),
+        },
+      });
+      first.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      await first.store.settled();
+      await waitForUndoHistory();
+      expect(first.failed.mock.calls).toEqual([]);
+      expect(first.store.getState().future).toHaveLength(1);
+      expect(saved(draft)?.future).toHaveLength(1);
+      if (!keepOpen) await first.close();
+      await narrate(7000);
+      await waitForUndoHistory();
+      expect(saved(draft)?.future).toEqual([]);
+      const editor = keepOpen ? first : open(draft);
+      expect(editor.store.getState().future).toEqual([]);
+      expect(editor.store.getState().past).toEqual([{ kind: 'added', ids: [id], taken: null }]);
+      expect((await segmentsForDraft(draft))[0].durationMs).toBe(7000);
+      expect(existsSync(movie.absolute)).toBe(false);
+      expect(editor.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it('records detected timing with placement, preserves each manual edit and replays it after reopening', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const first = open(draft);
+    const placed = {
+      id: 'star',
+      type: 'arrow' as const,
+      x: 0.32,
+      y: 0.65,
+      startMs: 123,
+      endMs: 1000,
+      frameMs: 1000 / 30,
+    };
+    const detected = { ...placed, endMs: 750 };
+    const trimmed = { ...detected, endMs: 620 };
+    const labeled = { ...trimmed, type: 'text' as const, text: 'Look here', x: 0.75 };
+    expect(getBurnCaptions(draft)).toBe(false);
+    await setBurnCaptions(draft, true);
+    await editCallout(draft, clip.id, null, placed, 'place');
+    await editCallout(draft, clip.id, placed, detected, 'refine');
+    expect(saved(draft)?.past.map((s) => s.kind)).toEqual(['added', 'callout']);
+    await editCallout(draft, clip.id, detected, trimmed, 'edit');
+    await editCallout(draft, clip.id, trimmed, labeled, 'edit');
+    await editCallout(draft, clip.id, labeled, null, 'edit');
+    expect(await loadCallouts(draft)).toEqual([]);
+    await first.close();
+    const second = open(draft);
+    for (const expected of [labeled, trimmed, detected, null]) {
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect(await loadCallouts(draft)).toEqual(expected ? [{ ...expected, clipId: clip.id }] : []);
+    }
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...detected, clipId: clip.id }]);
+    expect(getBurnCaptions(draft)).toBe(true);
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
+  it('guards a direct spotlight against a changed beat and replays its completed path in one step', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'one-tap');
+    const session = open(draft);
+    const follow = makeFollowTrack(
+      {
+        startMs: 20,
+        endMs: 1000,
+        referenceMs: 20,
+        referenceX: 0.4,
+        referenceY: 0.3,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.4, 0.3, 1, true],
+        [150, 0.42, 0.3, 1, true],
+        [400, 0.42, 0.3, 0, false],
+      ],
+    );
+    const mark = {
+      id: 'new',
+      type: 'arrow' as const,
+      x: 0.4,
+      y: 0.3,
+      endMode: 'automatic' as const,
+      startMs: 20,
+      endMs: 400,
+      follow,
+    };
+    const place = () =>
+      editCallout(draft, clip.id, null, mark, 'edit', undefined, () => true, clip.relative);
+    conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', speedEdit, clip.id);
+    await expect(place()).rejects.toThrow('changed');
+    expect(await loadCallouts(draft)).toEqual([]);
+    conn.runSync('UPDATE segments SET edit_state = NULL WHERE id = ?', clip.id);
+    expect(await place()).toBe(true);
+    expect(session.store.getState().past.at(-1)).toMatchObject({
+      kind: 'callout',
+      before: null,
+      after: mark,
+    });
+    session.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([]);
+    session.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...mark, clipId: clip.id }]);
+  });
+
+  it('reopens a follow edit and replays both the original static callout and its path', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'target');
+    const first = open(draft);
+    const base = { id: 'target', type: 'circle' as const, x: 0.2, y: 0.3, startMs: 0, endMs: 900 };
+    const follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs: 900,
+        referenceMs: 300,
+        referenceX: 0.4,
+        referenceY: 0.3,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.2, 0.3, 0.8, true],
+        [300, 0.4, 0.3, 1, true],
+        [600, 0.4, 0.3, 0.1, false],
+      ],
+    );
+    const tracked = { ...base, follow };
+    await editCallout(draft, clip.id, null, base, 'place');
+    await editCallout(draft, clip.id, base, tracked, 'edit');
+    await first.close();
+    const second = open(draft);
+    expect(await loadCallouts(draft)).toEqual([{ ...tracked, clipId: clip.id }]);
+    second.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...base, clipId: clip.id }]);
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...tracked, clipId: clip.id }]);
+    await expect(editCallout(draft, clip.id, base, { ...base, x: 0.6 }, 'edit')).rejects.toThrow(
+      'changed',
+    );
+  });
+
+  it('keeps a shape edit on a maximum-length moving spotlight undoable after reopening', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'long-screen');
+    const endMs = 1_200_000;
+    conn.runSync('UPDATE segments SET duration_ms=? WHERE id=?', endMs, clip.id);
+    const follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs,
+        referenceMs: 0,
+        referenceX: 0,
+        referenceY: 0.5,
+        video: { width: 1080, height: 1920, rotation: 0 },
+      },
+      Array.from({ length: 36_000 }, (_, i) => [(i * 100) / 3, (i % 600) / 600, 0.5, 1, true]),
+    );
+    const arrow = { id: 'long', type: 'arrow' as const, startMs: 0, endMs, x: 0, y: 0.5, follow };
+    const circle = { ...arrow, type: 'circle' as const };
+    const first = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    await editCallout(draft, clip.id, arrow, circle, 'edit');
+    await first.close();
+    const stored = conn.getFirstSync<{ n: number }>(
+      'SELECT length(CAST(undo_history AS BLOB)) AS n FROM drafts WHERE id=?',
+      draft,
+    )!.n;
+    expect(stored).toBeGreaterThan(follow.samples.length * 2);
+    expect(stored).toBeLessThanOrEqual(HISTORY_MAX_JSON_BYTES);
+    const second = open(draft);
+    second.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
+  it('keeps old and bound baked-clock callouts dormant after Reset, including during Undo and Redo', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'legacy');
+    const baked = file(draft, clip.id + '.edited');
+    const unbound = { id: 'old', type: 'arrow' as const, x: 0.2, y: 0.7, startMs: 100, endMs: 800 };
+    const arrow = { ...unbound, id: 'new', sourceLineage: clip.id };
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=900, callouts=? WHERE id=?',
+      baked.relative,
+      JSON.stringify([unbound]),
+      clip.id,
+    );
+    const session = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    const visible = async () => {
+      const clips = await segmentsForDraft(draft);
+      return {
+        preview: (await loadCallouts(draft)).map((c) => c.id),
+        movie: makeExportOverlays(clips).callouts.map((c) => c.id),
+      };
+    };
+    expect(await visible()).toEqual({ preview: ['old', 'new'], movie: ['old', 'new'] });
+    await draftFunctions.resetEdit(clip.id);
+    session.session.changed();
+    await waitForUndoHistory();
+    expect(await visible()).toEqual({ preview: [], movie: [] });
+    expect(JSON.parse((await segmentsForDraft(draft))[0].callouts!)).toEqual([unbound, arrow]);
+    session.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(JSON.parse((await segmentsForDraft(draft))[0].callouts!)).toEqual([unbound]);
+    session.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await visible()).toEqual({ preview: [], movie: [] });
+    expect(await editCallout(draft, clip.id, arrow, { ...arrow, endMs: 500 }, 'refine')).toBe(
+      false,
+    );
+    await expect(
+      editCallout(draft, clip.id, null, { ...arrow, id: 'stale' }, 'place'),
+    ).rejects.toThrow('spotlight changed');
+    const onOriginal = { ...arrow, id: 'original', sourceLineage: `original:${clip.id}` };
+    await editCallout(draft, clip.id, null, onOriginal, 'place');
+    expect(await visible()).toEqual({ preview: ['original'], movie: ['original'] });
+    expect(session.failed).not.toHaveBeenCalled();
+  });
+
+  async function addBaked(draft: string, suffix: string, callouts?: string) {
+    const id = `${draft}-${suffix}`;
+    const baked = file(draft, id + '.edited');
+    await addSegment(draft, {
+      id,
+      originalFilename: file(draft, id).relative,
+      durationMs: 1000,
+      editedFilename: baked.relative,
+      editedDurationMs: 850,
+      editState: speedEdit,
+      callouts,
+    });
+    return { id, ...baked };
+  }
+
+  it.each(['undo', 'redo'] as const)(
+    'keeps the whole draft checkpoint so a callout can %s after baked cleanup and relaunch',
+    async (direction) => {
+      const draft = await createDraft();
+      const owner = await addBaked(draft, 'owner');
+      const sibling = await addBaked(draft, 'sibling');
+      const otherDraft = await createDraft();
+      const eligible = await addBaked(otherDraft, 'eligible');
+      // A library with legacy baked edits can predate persistent Undo.
+      conn.runSync('UPDATE drafts SET undo_history = NULL WHERE id = ?', otherDraft);
+      const arrow = {
+        id: 'star',
+        sourceLineage: owner.id,
+        type: 'circle' as const,
+        x: 0.1,
+        y: 0.6,
+        startMs: 0,
+        endMs: 500,
+      };
+      const first = open(draft);
+      await editCallout(draft, owner.id, null, arrow, 'place');
+      if (direction === 'redo') first.store.undo(present(draft), (diff) => apply(draft, diff));
+      await first.close();
+      const checkpoint = saved(draft)!.checkpoint;
+      await dropBakedEdits.run();
+      expect(historyCheckpoint(expoDb, draft)).toBe(checkpoint);
+      expect((await segmentsForDraft(draft)).map((row) => row.editedFilename)).toEqual([
+        owner.relative,
+        sibling.relative,
+      ]);
+      expect(existsSync(owner.absolute)).toBe(true);
+      expect(existsSync(sibling.absolute)).toBe(true);
+      expect((await segmentsForDraft(otherDraft))[0].editedFilename).toBeNull();
+      expect(existsSync(eligible.absolute)).toBe(false);
+      const second = open(draft);
+      second.store[direction](present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect(await loadCallouts(draft)).toEqual(
+        direction === 'redo' ? [{ ...arrow, clipId: owner.id }] : [],
+      );
+      expect(second.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it('restores a callout held only in the Redo snapshot of a removed clip after baked cleanup', async () => {
+    const draft = await createDraft();
+    await addBaked(draft, 'sibling');
+    const arrow = { id: 'star', type: 'arrow', x: 0.3, y: 0.6, startMs: 0, endMs: 500 };
+    const owner = await addBaked(draft, 'owner', JSON.stringify([arrow]));
+    const first = open(draft);
+    first.store.undo(present(draft), (diff) => apply(draft, diff));
+    await first.close();
+    const history = saved(draft)!;
+    expect(history.past.every((step) => step.kind === 'added')).toBe(true);
+    expect(history.future).toEqual([
+      expect.objectContaining({
+        kind: 'added',
+        taken: expect.objectContaining({
+          rows: [expect.objectContaining({ id: owner.id, callouts: JSON.stringify([arrow]) })],
+        }),
+      }),
+    ]);
+    await dropBakedEdits.run();
+    const second = open(draft);
+    second.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: owner.id }]);
+    expect(second.failed).not.toHaveBeenCalled();
+  });
+
+  it('clips a crossing overlay on a beat split and reunites its original ID and duration on Undo', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const baked = file(draft, clip.id + '.edited');
+    conn.runSync(
+      'UPDATE segments SET edited_filename=?, edited_duration_ms=1000 WHERE id=?',
+      baked.relative,
+      clip.id,
+    );
+    const follow = makeFollowTrack(
+      {
+        startMs: 100,
+        endMs: 800,
+        referenceMs: 100,
+        referenceX: 0.25,
+        referenceY: 0.4,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [100, 0.25, 0.4, 1, true],
+        [450, 0.5, 0.5, 0.95, true],
+        [700, 0.5, 0.5, 0.1, false],
+      ],
+    );
+    const arrow = {
+      follow,
+      id: 'star',
+      sourceLineage: clip.id,
+      type: 'arrow' as const,
+      x: 0.25,
+      y: 0.4,
+      startMs: 100,
+      endMs: 800,
+    };
+    const { store } = open(draft);
+    await editCallout(draft, clip.id, null, arrow, 'place');
+    const row = (await segmentsForDraft(draft))[0];
+    await draftFunctions.splitSegment(draft, {
+      before: clip.id,
+      split: {
+        rightId: 'split-screen',
+        sourceMs: 500,
+        sourceKey: renderKey(row),
+        offsetMs: 500,
+      },
+    });
+    const split = await loadCallouts(draft);
+    expect(split).toEqual(
+      expect.arrayContaining([
+        {
+          ...arrow,
+          follow: sliceFollowTrack(follow, 100, 500),
+          clipId: clip.id,
+          endMs: 500,
+          endMode: 'automatic',
+        },
+        {
+          ...arrow,
+          follow: sliceFollowTrack(follow, 500, 800),
+          id: expect.any(String),
+          clipId: 'split-screen',
+          startMs: 500,
+          endMs: 700,
+          endMode: 'automatic',
+        },
+      ]),
+    );
+    expect(split.map((c) => followSamples(c.follow!).map(([ms]) => ms))).toEqual(
+      expect.arrayContaining([
+        [100, 450],
+        [450, 700],
+      ]),
+    );
+    expect(new Set(split.map((c) => c.id)).size).toBe(2);
+    store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect((await segmentsForDraft(draft))[0].editedFilename).toBe(baked.relative);
+    expect(await loadCallouts(draft)).toEqual([{ ...arrow, clipId: clip.id }]);
+    store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual(split);
+  });
+
+  it('ignores a delayed detection after undo and redo or a manual trim', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'screen');
+    const { store } = open(draft);
+    const placed = { id: 'star', type: 'arrow' as const, x: 0.2, y: 0.7, startMs: 0, endMs: 1000 };
+    await editCallout(draft, clip.id, null, placed, 'place');
+    store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await editCallout(draft, clip.id, placed, { ...placed, endMs: 400 }, 'refine')).toBe(
+      false,
+    );
+    store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await editCallout(draft, clip.id, placed, { ...placed, endMs: 400 }, 'refine')).toBe(
+      false,
+    );
+    const next = { ...placed, id: 'other' };
+    await editCallout(draft, clip.id, null, next, 'place');
+    await editCallout(draft, clip.id, next, { ...next, endMs: 700 }, 'edit');
+    expect(await editCallout(draft, clip.id, next, { ...next, endMs: 400 }, 'refine')).toBe(false);
+    expect((await loadCallouts(draft)).map((c) => c.endMs)).toEqual([1000, 700]);
+  });
+
   it('keeps earlier edits and invalidates Redo when a recorder adds clips after the editor retires', async () => {
     const draftId = await createDraft();
     const a = await add(draftId, 'a');

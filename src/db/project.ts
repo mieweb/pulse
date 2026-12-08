@@ -1,6 +1,7 @@
+import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { bindLegacyPicture } from './voiceover-picture-migration';
-import { eq, getTableColumns, inArray, is, sql } from 'drizzle-orm';
+import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -13,14 +14,18 @@ import {
   type HistoryOwners,
   assertHistoryOwnership,
   parsePersistedHistory,
+  serializePersistedHistory,
   remapPersistedHistory,
-  requiredHistoryMediaPaths,
+  missingHistoryMedia,
   trimPersistedHistory,
 } from '@/db/persisted-history';
 import { exportRelPath } from '@/utils/media-paths';
-import { liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
+import { assertStillImageMedia, liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
 import * as schema from './schema';
+import { legacyCaptionsOffRow } from './legacy-captions-off';
+import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
+import { projectSpotlightTables } from './project-spotlights';
 
 // The `pulse-project` document (v2): every row of the chosen drafts — or of the whole library —
 // with every column, read from the Drizzle schema so a new column is carried without code here.
@@ -38,7 +43,7 @@ export type ProjectDocument = {
   /** The newest migration applied to the source library (`when` in drizzle's journal). */
   schemaVersion: number | null;
   exportedAt: number;
-  /** Rows by SQL table name, keyed by the schema's property names. */
+  /** Rows by SQL table name. Segment overlays travel under the portable name `spotlights`. */
   tables: Record<string, Row[]>;
   /**
    * Files (relative to the documents folder) the rows need, with their sizes and native MD5. In a
@@ -93,7 +98,15 @@ const KEPT_BY_RESTORE = TABLES.filter((t) => isLocal(t) && t !== schema.uploadJo
 /** The newest schema migration this build ships. */
 export const APP_SCHEMA_VERSION = journal.entries[journal.entries.length - 1].when;
 const pictureAnchorVersion = journal.entries[27].when;
-export const KNOWN_SCHEMA_VERSIONS = new Set(journal.entries.map((e) => e.when));
+// The side-by-side iPhone preview shipped the callout columns before it included captions_off.
+export const CALLOUT_PREVIEW_SCHEMA_VERSION = 1796441323813;
+// The beat-title preview shipped its own 0032 before adopting main’s still and hold migrations.
+export const BEAT_TITLES_PREVIEW_SCHEMA_VERSION = 1796706195567;
+export const KNOWN_SCHEMA_VERSIONS = new Set([
+  ...journal.entries.map((e) => e.when),
+  CALLOUT_PREVIEW_SCHEMA_VERSION,
+  BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
+]);
 
 /** The newest migration applied to `conn` (drizzle records each in `__drizzle_migrations`). */
 export function schemaVersion(conn: SQLiteDatabase): number | null {
@@ -197,11 +210,29 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
     .all();
 }
 
-// Host launch permissions belong to this install. Apply this on both sides of a transfer,
-// including when importing a document produced by another implementation.
-function withoutNativeReturns(table: SQLiteTable, rows: Row[]): Row[] {
+// Launch permissions and pending screen-recording receipts belong to the originating phone.
+// `captionsOff` is written only when set: a draft with its captions on stays a row that a Pulse
+// from before migration 0030 imports, and one turned off is refused there as newer (`checkProject`)
+// rather than imported with its captions back on. A row without it imports with them on.
+// Older readers can also open projects with no overlays or caption burn-in.
+function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
+  if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
   if (table === schema.drafts)
-    return rows.map((r) => ({ ...r, nativeReturnUrl: null, uploadRef: null }));
+    return rows.map(({ captionsOff, burnCaptions, ...r }) => ({
+      ...r,
+      ...(captionsOff ? { captionsOff } : {}),
+      ...(burnCaptions ? { burnCaptions } : {}),
+      nativeReturnUrl: null,
+      uploadRef: null,
+    }));
+  if (table === schema.segments)
+    return rows.map(({ callouts, stillImage, holdEndMs, title, ...r }) => ({
+      ...r,
+      ...(title != null && { title }),
+      ...(callouts != null && { callouts }),
+      ...(stillImage != null && { stillImage }),
+      ...(holdEndMs != null && { holdEndMs }),
+    }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -223,7 +254,7 @@ export function buildProject(
   for (const t of CARRIED) {
     const name = tableName(t);
     if (draftIds && !DRAFT_TABLES.has(name)) continue;
-    tables[name] = withoutNativeReturns(t, selectRows(conn, t, draftIds));
+    tables[name] = portableRows(t, selectRows(conn, t, draftIds));
   }
   const owners = historyOwners(conn);
   for (const row of tables.drafts ?? []) {
@@ -233,6 +264,15 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
+    } else if (history && /"(?:stillImage|holdEndMs|title)":null/.test(row.undoHistory as string)) {
+      // Older readers also validate dormant clip rows inside the history string.
+      row.undoHistory = JSON.stringify(history, function (key, value) {
+        return (key === 'stillImage' || key === 'holdEndMs' || key === 'title') &&
+          value === null &&
+          typeof this.durationMs === 'number'
+          ? undefined
+          : value;
+      });
     }
   }
   const exports = new Set(draftIds?.map(exportRelPath));
@@ -250,7 +290,7 @@ export function buildProject(
     scope: draftIds ? 'selection' : 'library',
     schemaVersion: schemaVersion(conn),
     exportedAt: opts.now,
-    tables,
+    tables: projectSpotlightTables(tables, 'export'),
     media,
   };
 }
@@ -294,13 +334,14 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  assertStillImageMedia(tables.segments ?? [], carried);
   checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
     const history = parsePersistedHistory(
       row.undoHistory as string | null | undefined,
       row.id as string,
     );
-    if (history && [...requiredHistoryMediaPaths(history)].some((path) => !carried.has(path))) {
+    if (history && missingHistoryMedia(history, carried)) {
       throw new Error('Undo history media is missing.');
     }
     if (!history) continue;
@@ -336,6 +377,7 @@ export function checkProject(value: unknown): ProjectDocument {
   const known = new Map(
     TABLES.map((t) => [tableName(t), new Set(Object.keys(getTableColumns(t)))]),
   );
+  known.get('segments')!.add('spotlights');
   for (const [name, rows] of Object.entries(doc.tables)) {
     // Never written into a document: one that carries them wasn't made by Pulse.
     if (LOCAL_TABLES.has(name)) throw new Error(DAMAGED_PROJECT);
@@ -348,14 +390,16 @@ export function checkProject(value: unknown): ProjectDocument {
   }
   // Every child row's parent is in the file: a copy remaps ids through its parent, and an orphan
   // would land under `drafts/undefined/`.
-  const t = doc.tables;
+  const t = projectSpotlightTables(doc.tables, 'import');
   const idsOf = (rows: Row[] | undefined) => new Set((rows ?? []).map((r) => r.id));
   const draftIds = idsOf(t.drafts);
   const segmentIds = idsOf(t.segments);
   const takeIds = idsOf(t.voiceover_takes);
   if (
     [...draftIds, ...segmentIds, ...takeIds].some((id) => typeof id !== 'string') ||
-    (t.segments ?? []).some((r) => !draftIds.has(r.draftId)) ||
+    (t.segments ?? []).some(
+      (r) => !draftIds.has(r.draftId) || (r.title != null && typeof r.title !== 'string'),
+    ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
     (t.voiceover_takes ?? []).some((r) => !draftIds.has(r.draftId))
@@ -363,8 +407,21 @@ export function checkProject(value: unknown): ProjectDocument {
     throw new Error(DAMAGED_PROJECT);
   }
   try {
+    if (
+      (t.segments ?? []).some(
+        (row) =>
+          row.holdEndMs != null &&
+          (typeof row.holdEndMs !== 'number' ||
+            !Number.isSafeInteger(row.holdEndMs) ||
+            row.holdEndMs < 0),
+      )
+    )
+      throw new Error(DAMAGED_PROJECT);
+    assertProjectCallouts(t.segments ?? []);
     const owners = projectHistoryOwners(t);
     for (const row of t.drafts ?? []) {
+      if (row.burnCaptions !== undefined && typeof row.burnCaptions !== 'boolean')
+        throw new Error(DAMAGED_PROJECT);
       const history = parsePersistedHistory(
         row.undoHistory as string | null | undefined,
         row.id as string,
@@ -399,7 +456,7 @@ export function checkProject(value: unknown): ProjectDocument {
     }
     if (m.entry !== undefined) entries.add(m.entry);
   }
-  return doc;
+  return { ...doc, tables: t };
 }
 
 /**
@@ -414,7 +471,7 @@ function insertAll(
     (rows.drafts ?? []).map((draft) => [draft.id, draft.lastModified ?? draft.createdAt ?? 0]),
   );
   for (const t of CARRIED) {
-    const source = withoutNativeReturns(t, rows[tableName(t)] ?? []);
+    const source = portableRows(t, rows[tableName(t)] ?? []);
     const list =
       t === schema.segments
         ? source.map((row) => ({
@@ -441,24 +498,31 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
   if (doc.scope !== 'library') throw new Error('Only a library backup can replace the library.');
   drizzle(conn).transaction((tx) => {
     tx.delete(schema.uploadJobs).run();
-    for (const t of [...CARRIED].reverse()) tx.delete(t).run();
-    insertAll(tx, doc.tables);
+    for (const t of [...CARRIED].reverse()) {
+      // Leave a pre-upgrade receipt on this phone for the screen recorder to reconcile.
+      const replacedRows =
+        t === schema.settings ? ne(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY) : undefined;
+      tx.delete(t).where(replacedRows).run();
+    }
+    insertAll(tx, projectSpotlightTables(doc.tables, 'import'));
     if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
       for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
     }
   });
 }
 
+function hasTable(conn: SQLiteDatabase, table: SQLiteTable): boolean {
+  return (
+    conn.getFirstSync(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      tableName(table),
+    ) != null
+  );
+}
+
 /** The LOCAL tables `conn` has (a library before migration 0020 has none). */
 function localTablesIn(conn: SQLiteDatabase): SQLiteTable[] {
-  return TABLES.filter(
-    (t) =>
-      isLocal(t) &&
-      conn.getFirstSync(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        tableName(t),
-      ) != null,
-  );
+  return TABLES.filter((t) => isLocal(t) && hasTable(conn, t));
 }
 
 /** Empty `conn`'s LOCAL tables: a library backup's copy of the database carries none of them. */
@@ -466,15 +530,18 @@ export function clearLocalTables(conn: SQLiteDatabase): void {
   const tables = localTablesIn(conn);
   drizzle(conn).transaction((tx) => {
     for (const t of tables) tx.delete(t).run();
+    if (hasTable(conn, schema.settings)) {
+      tx.delete(schema.settings).where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY)).run();
+    }
   });
 }
 
 /**
  * Before a library backup's database (`to`) replaces this phone's (`from`), as `restoreProject`
  * does for a document: `to` gets this phone's receipts and local settings instead of any it has,
- * and no outbox jobs (the restore replaces every draft). A table `to` lacks (a backup from before
- * migration 0020) can't take rows: they're dropped, as on a fresh install. If the rows can't be
- * carried, `to` is left with none rather than another phone's.
+ * and no outbox jobs (the restore replaces every draft). New restores stage a schema with LOCAL
+ * tables. Older staged files can predate those tables. On a read failure, strip the incoming
+ * phone's LOCAL rows and its pre-upgrade screen recording receipt.
  */
 export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void {
   const target = localTablesIn(to);
@@ -484,8 +551,23 @@ export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void
     const rows = KEPT_BY_RESTORE.filter((t) => target.includes(t) && source.has(t)).map(
       (t) => [t, read.select().from(t).all() as Row[]] as const,
     );
+    // An older build may still have this phone's receipt in settings. Keep it there for
+    // the recorder to verify against the native inbox, even when a local receipt also exists.
+    const legacyReceipt = hasTable(from, schema.settings)
+      ? read
+          .select()
+          .from(schema.settings)
+          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
+          .get()
+      : undefined;
     drizzle(to).transaction((tx) => {
       for (const t of target) tx.delete(t).run();
+      if (hasTable(to, schema.settings)) {
+        tx.delete(schema.settings)
+          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
+          .run();
+        if (legacyReceipt) tx.insert(schema.settings).values(legacyReceipt).run();
+      }
       for (const [t, list] of rows) {
         for (let i = 0; i < list.length; i += 100) {
           tx.insert(t)
@@ -515,7 +597,7 @@ export type CopyPlan = {
  * place (a link's or a host's), and the merged export (merged again). Pure; `commitCopy` writes it.
  */
 export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan {
-  const t = doc.tables;
+  const t = projectSpotlightTables(doc.tables, 'import');
   const draftIds = new Map((t.drafts ?? []).map((r) => [r.id as string, freshId()]));
   // Snapshot-only IDs (e.g. a deleted clip) and dormant redo rows also belong to this copy.
   // Maps are per draft: even a historical reference to another draft's old ID cannot link the
@@ -587,6 +669,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
       voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
       originalFilename: p(r.originalFilename),
+      stillImage: p(r.stillImage) ?? null,
       editedFilename: p(r.editedFilename),
       thumbnail: p(r.thumbnail),
       captionEdit: r.captionEdit == null ? null : remapCaption(r.captionEdit, draft),
@@ -616,7 +699,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     [...histories].map(([draft, history]) => [
       draft,
       history
-        ? JSON.stringify(
+        ? serializePersistedHistory(
             remapPersistedHistory(history, {
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
@@ -677,6 +760,13 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
 export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
   drizzle(conn).transaction((tx) => {
     insertAll(tx, plan.rows);
+    for (const row of plan.rows.drafts ?? []) {
+      if (!row.captionsOff) continue;
+      tx.insert(schema.settings)
+        .values(legacyCaptionsOffRow(row.id as string))
+        .onConflictDoNothing()
+        .run();
+    }
     if (plan.legacyPicture) for (const id of plan.draftIds) bindLegacyPicture(tx, id);
     // Copying changes IDs and paths, so the source checkpoint cannot describe the new rows.
     // Stamp it in the same transaction as the rows, after all children have been inserted.
@@ -684,7 +774,10 @@ export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
       const id = row.id as string;
       const history = parsePersistedHistory(row.undoHistory as string | null | undefined, id);
       if (!history) continue;
-      const saved = JSON.stringify({ ...history, checkpoint: historyCheckpoint(conn, id) });
+      const saved = serializePersistedHistory({
+        ...history,
+        checkpoint: historyCheckpoint(conn, id),
+      });
       // Longer copied IDs/paths can enlarge an otherwise valid source envelope. Refuse the
       // whole copy transaction rather than importing history that cannot hydrate on reopening.
       parsePersistedHistory(saved, id);

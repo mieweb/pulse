@@ -82,7 +82,10 @@ import {
   deleteDraft,
   renameDraft,
   reorderSegments,
+  saveProjectDetails,
+  setDraftCaptionEdits,
   setDraftCaptionsOff,
+  setDraftCaptionY,
   setDraftContext,
 } from '@/db/drafts';
 import { isCaptionsOff } from '@/db/captions';
@@ -281,9 +284,9 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
       replaces: true,
     });
     expect(nextJobState(job('queued'), send, ctx())).toMatchObject({ kind: 'ignore' });
+    // A waiting job answers with its own keys even when the Send's key is derived differently.
     expect(nextJobState(job('queued'), { ...send, clientKey: 'i:d1:bbbb' }, ctx())).toMatchObject({
-      kind: 'refuse',
-      code: 'draft.locked',
+      kind: 'ignore',
     });
     for (const state of ['preparing', 'uploading', 'delivering'] as const) {
       expect(nextJobState(job(state), send, ctx())).toMatchObject({
@@ -368,6 +371,37 @@ describe('nextJobState: pulse-schema.md §3.3', () => {
     const samePlace = nextJobState(was, { ...TARGET, endpoint: 'https://old.pv/other' }, ctx());
     if (samePlace.kind !== 'update') throw new Error('expected an update');
     expect(samePlace.set.partsJson).toBeUndefined();
+  });
+
+  it('renegotiates a new endpoint or artifact and keeps the original video available for legacy servers', () => {
+    const video = {
+      role: 'video',
+      artifactId: 'v-1',
+      file: 'render.mp4',
+      bytes: 100,
+      tusUrl: 'https://pv/upload/1',
+      done: false,
+      publication: { mode: 'mp4-v1', file: 'send/published.mp4', bytes: 150 },
+    };
+    const current = job('queued', {
+      endpoint: TARGET.endpoint,
+      artifactId: 'v-1',
+      bytesTotal: 150,
+      partsJson: JSON.stringify([video]),
+    });
+    for (const change of [{ endpoint: 'https://pv/other' }, { artifactId: 'v-2' }]) {
+      const answer = nextJobState(current, { ...TARGET, ...change }, ctx());
+      if (answer.kind !== 'update') throw new Error('expected an update');
+      expect(JSON.parse(answer.set.partsJson!)).toEqual([
+        {
+          ...video,
+          artifactId: 'artifactId' in change ? change.artifactId : 'v-1',
+          publication: { mode: 'pending' },
+          tusUrl: null,
+        },
+      ]);
+      expect(answer.set.bytesTotal).toBe(100);
+    }
   });
 
   it('backs off 5 s · 2^n, capped at 15 min', () => {
@@ -639,6 +673,22 @@ describe('sendDraft and cancelJob', () => {
     expect(await sendDraft('d1', merge)).toEqual(sent);
   });
 
+  it('sending a waiting draft again answers with its keys when they were derived another way', async () => {
+    addDraft('d1');
+    addDraft('d2');
+    const older = await sendDraft('d1', merge);
+    const adopted = await sendDraft('d2', merge);
+    // d1: queued by an older build, whose clientKey covered the cut only.
+    conn.runSync(`UPDATE upload_jobs SET client_key = 'older-key' WHERE draft_id = 'd1'`);
+    // d2: a caption edit adopted outside drafts.ts after the key was made (no edit took it out).
+    conn.runSync(`UPDATE segments SET caption_edit = '{"words":[]}' WHERE draft_id = 'd2'`);
+
+    expect(await sendDraft('d1', merge)).toEqual({ ...older, clientKey: 'older-key' });
+    expect(await sendDraft('d2', merge)).toEqual(adopted);
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: 'older-key' });
+    expect(getUploadJob('d2')).toMatchObject({ state: 'queued', clientKey: adopted.clientKey });
+  });
+
   it('an edit on a queued draft deletes its job; the next Send has a new clientKey, same draftKey', async () => {
     addDraft('d1');
     const first = await sendDraft('d1', merge);
@@ -649,6 +699,141 @@ describe('sendDraft and cancelJob', () => {
     expect(second.draftKey).toBe(first.draftKey);
     expect(second.clientKey).not.toBe(first.clientKey);
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: second.clientKey });
+  });
+
+  it('keeps a queued Send without a publication snapshot for local details and releases it on rename', async () => {
+    const sent = await queuedWithTarget('d1');
+    answer = () => ({ result: null });
+    asked.length = 0;
+    conn.runSync(
+      "UPDATE drafts SET merged_signature = 'cached', merged_duration_ms = 4000 WHERE id = 'd1'",
+    );
+    await saveProjectDetails('d1', {
+      name: null,
+      description: 'Edited locally.',
+      beatTitles: [{ segmentId: 'd1-s1', title: 'First beat' }],
+    });
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+    expect(releases()).toEqual([]);
+
+    await saveProjectDetails('d1', { name: 'Ready to share' });
+    expect(getUploadJob('d1')).toBeNull();
+    await settle();
+    expect(releases()).toEqual([{ uploadId: 'u1', clientKey: sent.clientKey, reason: 'edited' }]);
+    expect(
+      conn.getFirstSync(
+        'SELECT name, description, merged_signature, merged_duration_ms FROM drafts WHERE id = ?',
+        'd1',
+      ),
+    ).toEqual({
+      name: 'Ready to share',
+      description: 'Edited locally.',
+      merged_signature: 'cached',
+      merged_duration_ms: 4000,
+    });
+    expect(conn.getFirstSync('SELECT title FROM segments WHERE id = ?', 'd1-s1')).toEqual({
+      title: 'First beat',
+    });
+  });
+
+  it.each([
+    { mode: 'pending', field: 'description' },
+    { mode: 'legacy', field: 'description' },
+    { mode: 'legacy', field: 'beat title' },
+  ] as const)(
+    'withdraws a queued $mode publication when its $field is removed',
+    async ({ mode, field }) => {
+      addDraft('d1');
+      await saveProjectDetails('d1', {
+        description: 'Original description',
+        beatTitles: [{ segmentId: 'd1-s1', title: 'Original beat title' }],
+      });
+      const sent = await sendDraft('d1', merge);
+      applyTransition('d1', TARGET);
+      applyTransition('d1', {
+        type: 'partsProgress',
+        parts: [PARTS[0], { ...PARTS[1], artifactId: 'v-1', publication: { mode } }],
+      });
+      applyTransition('d1', { type: 'retryableError', code: 'upload.failed', message: 'reset' });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+
+      await saveProjectDetails(
+        'd1',
+        field === 'description'
+          ? { description: '' }
+          : { beatTitles: [{ segmentId: 'd1-s1', title: '' }] },
+      );
+      expect(getUploadJob('d1')).toBeNull();
+      await settle();
+      expect(releases()).toContainEqual({
+        uploadId: 'u1',
+        clientKey: sent.clientKey,
+        reason: 'edited',
+      });
+      const replacement = await sendDraft('d1', merge);
+      expect(replacement.clientKey).not.toBe(sent.clientKey);
+      expect(replacement.draftKey).toBe(sent.draftKey);
+    },
+  );
+
+  it.each(['deleted-beat', 'other-s1'])(
+    'keeps all details and the queued Send when beat %s is unavailable',
+    async (unavailable) => {
+      const sent = await queuedWithTarget('d1');
+      addDraft('other');
+      conn.runSync(
+        "UPDATE drafts SET description = 'From speech.', description_generated = 1, last_modified = 1234 WHERE id = 'd1'",
+      );
+      answer = () => ({ result: null });
+      asked.length = 0;
+      await expect(
+        saveProjectDetails('d1', {
+          name: 'Attempted rename',
+          description: 'Attempted description',
+          beatTitles: [
+            { segmentId: 'd1-s1', title: 'Attempted title' },
+            { segmentId: unavailable, title: 'Gone or in another project' },
+          ],
+        }),
+      ).rejects.toThrow();
+      expect(
+        conn.getFirstSync(
+          'SELECT name, description, description_generated, last_modified FROM drafts WHERE id = ?',
+          'd1',
+        ),
+      ).toEqual({
+        name: null,
+        description: 'From speech.',
+        description_generated: 1,
+        last_modified: 1234,
+      });
+      expect(conn.getFirstSync('SELECT count(title) AS named FROM segments')).toEqual({ named: 0 });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+      await settle();
+      expect(releases()).toEqual([]);
+      expect(cancelTusUpload).not.toHaveBeenCalled();
+    },
+  );
+
+  it('releases no upload resources if a project details commit fails after removing the job', async () => {
+    const sent = await queuedWithTarget('d1');
+    asked.length = 0;
+    // The DELETE succeeds, but the outer COMMIT fails until this deferred reference is gone.
+    conn.execSync(`CREATE TABLE test_job_guard (
+      job TEXT REFERENCES upload_jobs(draft_id) DEFERRABLE INITIALLY DEFERRED
+    ); INSERT INTO test_job_guard VALUES ('d1');`);
+    try {
+      await expect(saveProjectDetails('d1', { name: 'Attempted rename' })).rejects.toThrow();
+      expect(conn.getFirstSync('SELECT name FROM drafts WHERE id = ?', 'd1')).toEqual({
+        name: null,
+      });
+      expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: sent.clientKey });
+      await settle();
+      expect(releases()).toEqual([]);
+      expect(cancelTusUpload).not.toHaveBeenCalled();
+    } finally {
+      conn.execSync('DROP TABLE test_job_guard');
+    }
   });
 
   it('edits through drafts.ts take a queued job out and release its target', async () => {
@@ -693,7 +878,32 @@ describe('sendDraft and cancelJob', () => {
     const second = await sendDraft('d1', merge);
     expect(writeSendFiles).toHaveBeenCalledWith('d1', 4000);
     expect(second.draftKey).toBe(first.draftKey);
+    expect(second.clientKey).not.toBe(first.clientKey);
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued' });
+  });
+
+  it('a caption move or word edit takes a queued Send out; the next Send has a new clientKey', async () => {
+    const moved = await queuedWithTarget('d1');
+    const edited = await queuedWithTarget('d2');
+    answer = () => ({ result: null });
+    asked.length = 0;
+
+    // Moving the captions to where they already sit leaves the Send queued.
+    await setDraftCaptionY('d1', null);
+    expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: moved.clientKey });
+
+    await setDraftCaptionY('d1', 0.3);
+    await setDraftCaptionEdits('d2', new Map([['d2-s1', '{"file":"d2-s1.mp4","words":[]}']]));
+    for (const id of ['d1', 'd2']) expect(getUploadJob(id)).toBeNull();
+    await settle();
+    expect(releases()).toEqual([
+      { uploadId: 'u1', clientKey: moved.clientKey, reason: 'edited' },
+      { uploadId: 'u1', clientKey: edited.clientKey, reason: 'edited' },
+    ]);
+
+    // The cut is the same, the captions aren't: the host can't answer with the released upload.
+    expect((await sendDraft('d1', merge)).clientKey).not.toBe(moved.clientKey);
+    expect((await sendDraft('d2', merge)).clientKey).not.toBe(edited.clientKey);
   });
 
   it('the captions switch is refused while the Send uploads, and changes nothing', async () => {

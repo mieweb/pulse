@@ -51,8 +51,18 @@ describe('publish destination choices', () => {
 
   it('defaults to the newest plain link but never spends an unrelated Huddle ticket by default', () => {
     const ticket = option('unrelated', { ref: 'other-ticket' });
-    expect(choose({ pool: [ticket] }).selected).toBeNull();
-    expect(choose({ pool: [ticket, option('plain')] }).selected?.id).toBe('plain');
+    const onlyTickets = choose({ pool: [ticket] });
+    expect(onlyTickets.selected).toBeNull();
+    expect(choose({ pool: [ticket], picked: onlyTickets.options[0] }).selected?.id).toBe(
+      'unrelated',
+    );
+    const choice = choose({ pool: [ticket, option('plain'), option('older')] });
+    expect(choice.selected?.id).toBe('plain');
+    expect(choice.options.filter((o) => o.kind === 'link').map((o) => o.id)).toEqual([
+      'unrelated',
+      'plain',
+      'older',
+    ]);
   });
 
   it('selects the registered private Vault and allows an explicit public choice', () => {
@@ -87,12 +97,13 @@ describe('publish destination choices', () => {
   it('uses the exact place link when it arrives, including after the sheet was opened', () => {
     const missing = choose({ draft: draftFor() }).selected;
     const own = option('own', { ref: REF, label: 'Team' });
-    const { selected } = choose({
+    const { selected, options } = choose({
       draft: draftFor(),
-      pool: [own, option('plain')],
+      pool: [option('plain'), own],
       picked: missing,
     });
     expect(selected).toMatchObject({ kind: 'link', id: 'own', name: 'Team' });
+    expect(options[0]).toEqual(selected);
     expect(choose({ draft: draftFor(), pool: [own], picked: null }).selected).toEqual(selected);
   });
 

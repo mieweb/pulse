@@ -1,5 +1,5 @@
 {
-  "$comment": "Every native dependency of the root package.json, classified for PulseKit (the embed plan's §4.2 rule 7). `included` packages are listed in embed/package.json, so PulseKit links them; `excluded` ones are not, and the embed bundle must not contain them (Metro stubs the ones shared code still imports: embed/metro.config.js). `npm run check:embed` fails on an unclassified native dependency and on any disagreement with embed/package.json.",
+  "$comment": "PulseKit also autolinks the local pulse-overlay-export and pulse-callout-detector modules from ../modules for movie completion, static iOS timing, and iOS/Android target tracking. Every native dependency of the root package.json, classified for PulseKit (the embed plan's §4.2 rule 7). `included` packages are listed in embed/package.json, so PulseKit links them; `excluded` ones are not, and the embed bundle must not contain them (Metro stubs the ones shared code still imports: embed/metro.config.js). `npm run check:embed` fails on an unclassified native dependency and on any disagreement with embed/package.json.",
   "included": {
     "@expo/ui": "Native menus, sheets and tips in the recorder and editor.",
     "@shopify/react-native-skia": "The editor's timeline and waveform drawing.",

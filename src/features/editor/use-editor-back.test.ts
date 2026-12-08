@@ -77,6 +77,14 @@ describe('editor Android Back', () => {
     expect(mockRemove).toHaveBeenCalledTimes(3);
   });
 
+  it.each(['main', 'edit'] as const)('closes ribbon help and keeps %s open', (mode) => {
+    const dismissHelp = jest.fn();
+    render({ mode, dismissHelp });
+    expect(mockListener?.()).toBe(true);
+    expect(dismissHelp).toHaveBeenCalledTimes(1);
+    expect(setMode).not.toHaveBeenCalled();
+  });
+
   it('blocks dismissing an active tool while its commit is busy', () => {
     render({ busy: true, cropping: true, typing: true, tools: 'speed', mode: 'edit' });
     expect(mockListener?.()).toBe(true);
@@ -115,5 +123,16 @@ describe('editor Android Back', () => {
     render({ busy: true });
     expect(mockRemove).toHaveBeenCalledTimes(1);
     expect(mockListener).toBeUndefined();
+  });
+
+  it('discards a shape preview before leaving the selected callout', () => {
+    const cancelShape = jest.fn();
+    render({ mode: 'callout', cancelShape });
+    expect(mockListener?.()).toBe(true);
+    expect(cancelShape).toHaveBeenCalledTimes(1);
+    expect(setMode).not.toHaveBeenCalled();
+    render({ mode: 'callout' });
+    expect(mockListener?.()).toBe(true);
+    expect(setMode).toHaveBeenCalledWith('main');
   });
 });

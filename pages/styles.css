@@ -56,6 +56,8 @@ body {
 .hero h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
 .hero h1 .accent { color: var(--accent); }
 .hero p.tagline { font-size: clamp(1.05rem, 2.2vw, 1.25rem); color: var(--text-dim); max-width: 640px; margin: 18px auto 0; }
+.hero .format-proposal { margin: 18px auto 0; }
+.hero .format-proposal a { color: var(--text); font-weight: 650; text-decoration-color: var(--accent); text-underline-offset: 0.25em; }
 
 /* Store badges */
 .badges { display: flex; gap: 16px; justify-content: center; align-items: center; margin-top: 36px; flex-wrap: wrap; }
@@ -138,6 +140,7 @@ footer p { color: var(--text-dim); font-size: 0.88rem; }
 .footer-links a:hover { color: var(--text); }
 
 @media (max-width: 560px) {
+  .home-nav { flex-wrap: wrap; gap: 8px 14px; }
   .nav-links { gap: 14px; }
   .hero { padding: 48px 0 36px; }
   .badges img { height: 46px; }

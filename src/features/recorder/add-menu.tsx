@@ -1,15 +1,15 @@
 import { type AddMenuProps, addMenuActions } from './add-menu-actions';
-import { ImportButton } from './import-button';
+import { RecorderRoundButton } from './recorder-round-button';
 import { PlusMenu } from './plus-menu';
 
 /**
- * The recorder's "+": Record screen where it's offered, Import video, Import image or screenshot,
+ * The recorder's "+": Record screen where it's offered, Videos and photos,
  * and From another Pulse while another draft has clips (the shared `PlusMenu`: the iOS system
  * menu, an Android popover).
  */
 export function AddMenu({
   onImport,
-  onImportImages,
+  onCaptureAndNarrate,
   onRecordScreen,
   screenAvailable,
   onFromAnotherPulse,
@@ -21,17 +21,20 @@ export function AddMenu({
 }: AddMenuProps) {
   return (
     <PlusMenu
-      actions={addMenuActions({
-        onImport,
-        onImportImages,
-        onRecordScreen,
-        screenAvailable,
-        onFromAnotherPulse,
-      })}
+      sections={[
+        addMenuActions({
+          onImport,
+          onCaptureAndNarrate,
+          onRecordScreen,
+          screenAvailable,
+          onFromAnotherPulse,
+        }),
+      ]}
       enabled={!disabled && !busy}
       label="Add a clip"
       renderButton={(onPress) => (
-        <ImportButton
+        <RecorderRoundButton
+          icon="plus"
           onPress={onPress}
           disabled={disabled}
           busy={busy}

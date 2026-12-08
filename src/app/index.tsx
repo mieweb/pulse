@@ -1,6 +1,8 @@
 import { router, useIsFocused } from 'expo-router';
+import { useEffect } from 'react';
 
 import { ScreenFocusProvider } from '@/core/navigation/focus';
+import { isCalloutTestApp, prepareCalloutDemo } from '@/dev/callout-demo';
 import { DraftsScreen } from '@/features/drafts/drafts-screen';
 import { useOnboardingRedirect } from '@/features/onboarding/use-onboarding-redirect';
 
@@ -13,7 +15,10 @@ const openAbout = () => router.push('/about');
  * one on top. First run pushes the welcome over it (onboarding is standalone only).
  */
 export default function HomeRoute() {
-  useOnboardingRedirect();
+  useOnboardingRedirect(!isCalloutTestApp);
+  useEffect(() => {
+    void prepareCalloutDemo().catch((error) => console.error('[callout sample]', error));
+  }, []);
   const focused = useIsFocused();
   return (
     <ScreenFocusProvider focused={focused}>

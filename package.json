@@ -1,7 +1,7 @@
 {
   "name": "pulse",
   "main": "expo-router/entry",
-  "version": "2.9.2",
+  "version": "2.10.2",
   "engines": {
     "node": ">=24.3.0"
   },
@@ -11,11 +11,11 @@
     "@shopify/react-native-skia": "2.6.2",
     "buffer": "^6.0.3",
     "drizzle-orm": "^0.45.2",
-    "expo": "~57.0.31",
+    "expo": "~57.0.34",
     "expo-application": "~57.0.3",
     "expo-asset": "~57.0.16",
     "expo-audio": "~57.0.5",
-    "expo-build-properties": "~57.0.22",
+    "expo-build-properties": "~57.0.24",
     "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.17",
     "expo-crypto": "~57.0.4",
@@ -23,19 +23,19 @@
     "expo-document-picker": "~57.0.3",
     "expo-file-system": "~57.0.6",
     "expo-font": "~57.0.3",
-    "expo-glass-effect": "~57.0.3",
+    "expo-glass-effect": "~57.0.5",
     "expo-haptics": "~57.0.3",
     "expo-image": "~57.0.5",
-    "expo-image-picker": "~57.0.20",
-    "expo-linking": "~57.0.13",
+    "expo-image-picker": "~57.0.22",
+    "expo-linking": "~57.0.14",
     "expo-localization": "~57.0.2",
-    "expo-media-library": "~57.0.5",
-    "expo-notifications": "~57.0.24",
-    "expo-router": "~57.0.29",
+    "expo-media-library": "~57.0.6",
+    "expo-notifications": "~57.0.26",
+    "expo-router": "~57.0.32",
     "expo-secure-store": "~57.0.4",
-    "expo-sharing": "~57.0.24",
-    "expo-splash-screen": "~57.0.10",
-    "expo-sqlite": "~57.0.4",
+    "expo-sharing": "~57.0.27",
+    "expo-splash-screen": "~57.0.12",
+    "expo-sqlite": "~57.0.7",
     "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.3",
     "expo-system-ui": "~57.0.4",
@@ -72,7 +72,7 @@
     "eslint": "^9.39.5",
     "eslint-config-expo": "~57.0.2",
     "eslint-config-prettier": "^10.1.8",
-    "expo-brownfield": "~57.0.25",
+    "expo-brownfield": "~57.0.26",
     "jest": "~29.7.0",
     "json-schema-to-typescript": "^15.0.4",
     "patch-package": "^8.0.1",
@@ -85,6 +85,12 @@
     },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.12"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    },
+    "eslint-plugin-react-hooks": {
+      "zod": "^4.6.6"
     }
   },
   "expo": {
@@ -105,6 +111,11 @@
     },
     "autolinking": {
       "ios": {
+        "buildFromSource": [
+          "expo-file-system"
+        ]
+      },
+      "android": {
         "buildFromSource": [
           "expo-file-system"
         ]

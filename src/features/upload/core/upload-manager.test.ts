@@ -132,6 +132,20 @@ jest.mock('@/db/secure-token', () => {
     }),
   };
 });
+jest.mock('./published-metadata', () => ({
+  readPublishedMetadata: jest.fn(async (pulseId: string, publicationId: string) => ({
+    pulseId,
+    publicationId,
+    beats: [],
+    title: 'Published title',
+  })),
+}));
+jest.mock('@/features/export/published-mp4', () => ({
+  writePublishedMp4: jest.fn(
+    async ({ destination }: { destination: { write(text: string): void } }) =>
+      destination.write('packaged movie'),
+  ),
+}));
 jest.mock('@/features/transcription/draft-captions', () => ({
   getDraftCaptions: jest.fn(async () => ({ lines: [{ text: 'hi', t0: 0, t1: 100 }], y: null })),
 }));
@@ -242,15 +256,20 @@ jest.mock('./publish-reservation', () => ({
   discoverPublishServer: jest.fn(async (server: string) => ({
     server,
     capabilities: { viewLinks: true },
+    singleFileMp4: false,
   })),
-  inspectPublishServer: jest.fn(async (server: string) => ({ server, capabilities: {} })),
+  inspectPublishServer: jest.fn(async (server: string) => ({
+    server,
+    capabilities: {},
+    singleFileMp4: false,
+  })),
   requestPublishReservation: jest.fn(async ({ server }: { server: string }) => ({
     server,
     artifactId: 'video-reservation',
     token: 'owner-private-credential',
   })),
 }));
-jest.mock('./send-files', () => ({ writeSendFiles: jest.fn() }));
+jest.mock('./send-files', () => ({ writeSendFiles: jest.fn(), packSendFile: jest.fn() }));
 const mockPrepareFiles = jest.requireMock<typeof import('./send-files')>('./send-files')
   .writeSendFiles as jest.MockedFunction<typeof import('./send-files').writeSendFiles>;
 const { requestPublishReservation: mockReserve, PUBLIC_VAULT_SERVER } =
@@ -264,6 +283,8 @@ type TusCall = {
   kind: string;
   relatedTo?: string;
   checksum?: string;
+  pulseFormat?: string;
+  file: { uri: string };
   name?: string;
   token: string | null;
   signal: AbortSignal;
@@ -318,6 +339,11 @@ import { generateCoverFile } from '@/utils/video';
 import { TusUploadError } from './tus-client';
 // eslint-disable-next-line import/first
 import { uploads } from './upload-manager';
+
+// eslint-disable-next-line import/first
+import { writePublishedMp4 } from '@/features/export/published-mp4';
+// eslint-disable-next-line import/first
+import { getInfoAsync } from 'expo-file-system/legacy';
 
 type Status = 'uploading' | 'uploaded' | null;
 const db = (
@@ -607,6 +633,86 @@ describe('upload', () => {
     expect(files.deletedFiles).toEqual(
       expect.arrayContaining(['d1.vtt', 'd1-beats.pulse', 'd1.jpg']),
     );
+  });
+
+  function advertiseSingleFile() {
+    jest.mocked(checkCapabilities).mockResolvedValueOnce({
+      ok: true,
+      protocol: 2,
+      capabilities: {
+        protocolVersion: 2,
+        minSupportedVersion: 1,
+        maxSupportedVersion: 2,
+        singleFileMp4: true,
+      },
+    });
+  }
+
+  it('uploads only the packaged MP4 and computes its checksum from those bytes', async () => {
+    advertiseSingleFile();
+    tusWith();
+    await claim('single');
+    await eventually(() => db.status.get('single') === 'uploaded');
+
+    const [[video]] = mockUploadViaTus.mock.calls;
+    expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
+    expect(video).toMatchObject({
+      artifactId: 'art-dest-single',
+      kind: 'video',
+      filename: 'single.mp4',
+      pulseFormat: 'mp4-v1',
+      name: 'Published title',
+      checksum: 'md5:deadbeef',
+    });
+    expect(video.relatedTo).toBeUndefined();
+    expect(video.file.uri).toMatch(/^published-.+\.mp4$/);
+    expect(writePublishedMp4).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ uri: 'file:///drafts/single/export.mp4' }),
+        destination: video.file,
+        captions: { lines: [{ text: 'hi', t0: 0, t1: 100 }], y: null },
+        signal: video.signal,
+      }),
+    );
+    expect(getInfoAsync).toHaveBeenLastCalledWith(video.file.uri, { md5: true });
+    expect(files.deletedFiles).toEqual([video.file.uri]);
+  });
+
+  it('fails before creating anything when packaging fails and preserves the original export', async () => {
+    advertiseSingleFile();
+    jest.mocked(writePublishedMp4).mockImplementationOnce(async ({ destination }) => {
+      destination.write('incomplete');
+      throw new Error('Unable to package captions');
+    });
+    tusWith();
+    await claim('bad-package');
+    await eventually(() => db.log.includes('burn:bad-package'));
+
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+    expect(files.deletedFiles).toEqual([expect.stringMatching(/^published-.+\.mp4$/)]);
+    expect(mockCancelTus).not.toHaveBeenCalled();
+  });
+
+  it('discards only the single video after a transfer failure and never switches upload formats', async () => {
+    advertiseSingleFile();
+    tusWith(() => {
+      throw new TusUploadError('Transfer rejected', { retryable: false });
+    });
+    await claim('bad-single');
+    await eventually(() => db.log.includes('burn:bad-single'));
+    await eventually(() => mockCancelTus.mock.calls.length === 1);
+    expect(mockUploadViaTus.mock.calls.map(([o]) => o.kind)).toEqual(['video']);
+    expect(mockCancelTus).toHaveBeenCalledWith(`${SERVER}/upload/art-dest-bad-single`, 'tok');
+  });
+
+  it('uses the original upload when capability discovery fails', async () => {
+    jest.mocked(checkCapabilities).mockResolvedValueOnce({ ok: false, reason: 'unreachable' });
+    tusWith();
+    await claim('unreachable-capabilities');
+    await eventually(() => db.status.get('unreachable-capabilities') === 'uploaded');
+    const transfers = mockUploadViaTus.mock.calls.map(([o]) => o);
+    expect(transfers.map((o) => o.kind)).toEqual(['captions', 'project', 'thumbnail', 'video']);
+    expect(transfers.some((o) => o.pulseFormat)).toBe(false);
   });
 
   it('a terminal failure unpairs the draft, DELETEs what the run created, and says why', async () => {
@@ -1214,6 +1320,20 @@ describe('outbox jobs', () => {
     });
   }
 
+  it('keeps a paired ticket available when its Vault cannot be reached before claiming', async () => {
+    const id = 'offline-pair';
+    const { inspectPublishServer } =
+      jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
+    jest
+      .mocked(inspectPublishServer)
+      .mockRejectedValueOnce(new Error('Couldn’t reach that server.'));
+    await expect(claim(id)).rejects.toThrow(/reach that server/);
+    expect(pool.pool.has('dest-' + id)).toBe(true);
+    expect(uploads.getDraftState(id).status).toBe('idle');
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+    expect(db.log).toEqual([]);
+  });
+
   it('counts every prepared sidecar before reserving, keeping an oversized draft editable', async () => {
     const { manager, library } = launchWithLibrary();
     addDraft(library, 'large', null);
@@ -1225,6 +1345,80 @@ describe('outbox jobs', () => {
     expect(library.get("SELECT upload_status FROM drafts WHERE id='large'")).toEqual({
       upload_status: null,
     });
+  });
+
+  function acceptPackedMp4() {
+    const { discoverPublishServer } =
+      jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
+    jest.mocked(discoverPublishServer).mockResolvedValueOnce({
+      server: PUBLIC_VAULT_SERVER,
+      singleFileMp4: true,
+      capabilities: {
+        protocolVersion: 2,
+        minSupportedVersion: 2,
+        maxSupportedVersion: 2,
+        anonymousReservations: true,
+        viewLinks: true,
+        singleFileMp4: true,
+      },
+    });
+    return jest.mocked(
+      jest.requireMock<typeof import('./send-files')>('./send-files').packSendFile,
+    );
+  }
+
+  it('checks the packed MP4 size before reserving a single-file upload', async () => {
+    const { manager, library } = launchWithLibrary();
+    addDraft(library, 'packed-limit', null);
+    mockPrepareFiles.mockResolvedValueOnce(sendFiles('packed-limit'));
+    acceptPackedMp4().mockResolvedValueOnce({
+      mode: 'mp4-v1',
+      file: 'published.mp4',
+      bytes: 10 * 1024 * 1024 + 1,
+    });
+    jest.mocked(mockReserve).mockClear();
+    await expect(publish(manager, 'packed-limit')).rejects.toThrow(/Trim it to 10 MiB/);
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+  });
+
+  it('sends only the negotiated packed MP4 and resumes that same file after relaunch', async () => {
+    const { manager, library } = launchWithLibrary();
+    const id = 'packed-resume';
+    addDraft(library, id, null);
+    const prepared = sendFiles(id, 11 * 1024 * 1024);
+    prepared.parts = prepared.parts.filter((part) => part.role !== 'thumbnail');
+    mockPrepareFiles.mockResolvedValueOnce(prepared);
+    const file = 'drafts/' + id + '/send/published.mp4';
+    const pack = acceptPackedMp4();
+    pack.mockClear().mockResolvedValueOnce({ mode: 'mp4-v1', file, bytes: 1024 });
+    const resource = PUBLIC_VAULT_SERVER + '/upload/packed';
+    mockUploadViaTus.mockImplementationOnce(async (opts) => {
+      opts.onResourceCreated?.(resource);
+      throw new Error('Connection lost');
+    });
+    await publish(manager, id);
+    await eventually(() => manager.getDraftState(id).status === 'paused');
+    const resumed = launchWithLibrary(false).manager;
+    mockRequestViewLink.mockResolvedValue({
+      url: PUBLIC_VAULT_SERVER + '/watch',
+      expiresAt: Date.now() + 60000,
+    });
+    mockUploadViaTus.mockResolvedValueOnce({ resourceUrl: resource });
+    await resumed.prepareLaunch();
+    await eventually(() => resumed.getWatchLink(id)?.shareable === true);
+    expect(pack).toHaveBeenCalledTimes(1);
+    expect(
+      mockUploadViaTus.mock.calls.map(([opts]) => [
+        opts.kind,
+        opts.pulseFormat,
+        opts.file.uri,
+        opts.resumeUrl,
+      ]),
+    ).toEqual([
+      ['video', 'mp4-v1', '/abs/' + file, undefined],
+      ['video', 'mp4-v1', '/abs/' + file, resource],
+    ]);
   });
 
   it('restarts a publish on the same reservation, skips finished parts, and retries the read-only link without sending any bytes twice', async () => {
@@ -1362,6 +1556,7 @@ describe('outbox jobs', () => {
       jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
     jest.mocked(protocol.inspectPublishServer).mockResolvedValueOnce({
       server: SERVER,
+      singleFileMp4: false,
       capabilities: {
         protocolVersion: 2,
         minSupportedVersion: 2,

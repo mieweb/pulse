@@ -197,7 +197,10 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
+  beatTitle: string | null;
+  onTitle?: () => void;
   muted: boolean;
+  onNarrate?: () => void;
   speed: number;
   editable: boolean;
   edited: boolean;
@@ -217,12 +220,39 @@ type Props = {
 
 /** Frequent edits come first; ✓ and the tools scroll together across the full row. */
 export function ClipToolbar(p: Props) {
+  const theme = useTheme();
   const tools: Tool[] = [
-    { key: 'delete', label: 'Delete', icon: 'trash', onPress: p.onDelete, destructive: true },
+    ...(p.onNarrate
+      ? [
+          {
+            key: 'narrate',
+            label: 'Narrate',
+            accessibilityLabel: 'Narrate this still',
+            icon: 'mic.fill' as const,
+            onPress: p.onNarrate,
+          },
+        ]
+      : []),
+    {
+      key: 'title',
+      label: 'Beat title',
+      icon: 'pencil',
+      onPress: () => p.onTitle?.(),
+      disabled: !p.onTitle,
+    },
+    {
+      key: 'delete',
+      label: 'Delete',
+      accessibilityLabel: 'Delete clip',
+      icon: 'trash',
+      onPress: p.onDelete,
+      destructive: true,
+    },
     splitTool(p.canSplit, p.onSplit),
     {
       key: 'speed',
       label: 'Speed',
+      accessibilityLabel: `Speed, ${speedLabel(p.speed)}`,
       text: speedLabel(p.speed),
       onPress: p.onSpeed,
       disabled: !p.editable,
@@ -238,6 +268,7 @@ export function ClipToolbar(p: Props) {
     {
       key: 'mute',
       label: p.muted ? 'Unmute' : 'Mute',
+      accessibilityLabel: p.muted ? 'Unmute clip' : 'Mute clip',
       icon: p.muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
       onPress: p.onMute,
       disabled: !p.editable,
@@ -252,13 +283,24 @@ export function ClipToolbar(p: Props) {
     },
   ];
   return (
-    <View style={styles.row}>
-      <ScrollableTools>
-        <DoneButton label="Done editing" onPress={p.onDone} />
-        {tools.map((t) => (
-          <ToolButton key={t.key} tool={{ ...t, disabled: p.busy || t.disabled }} />
-        ))}
-      </ScrollableTools>
+    <View>
+      {!!p.beatTitle && (
+        <Text
+          testID="editor.beat-title.selected"
+          numberOfLines={2}
+          maxFontSizeMultiplier={MaxTextScale}
+          style={[styles.beatTitle, { color: theme.text }]}>
+          {p.beatTitle}
+        </Text>
+      )}
+      <View style={styles.row}>
+        <ScrollableTools>
+          <DoneButton label="Done editing" onPress={p.onDone} />
+          {tools.map((t) => (
+            <ToolButton key={t.key} tool={{ ...t, disabled: p.busy || t.disabled }} />
+          ))}
+        </ScrollableTools>
+      </View>
     </View>
   );
 }
@@ -335,6 +377,7 @@ export function MainToolbar({
   captionsBusy,
   onCaptions,
   onTranscript,
+  onDescription,
   tip,
 }: {
   /** Some clip can be edited (the draft has clips). */
@@ -348,10 +391,18 @@ export function MainToolbar({
   captionsBusy: boolean;
   onCaptions: () => void;
   onTranscript: () => void;
+  onDescription?: () => void;
   tip?: ReactNode;
 }) {
   const tools: Tool[] = [
     { key: 'edit', label: 'Edit', icon: 'pencil', onPress: onEdit, disabled: !canEdit },
+    {
+      key: 'description',
+      label: 'Description',
+      icon: 'doc.text',
+      onPress: () => onDescription?.(),
+      disabled: !onDescription,
+    },
     {
       key: 'transcript',
       label: 'Transcript',
@@ -371,15 +422,11 @@ export function MainToolbar({
   ];
   return (
     <View style={styles.row}>
-      <ScrollView
-        horizontal
-        style={styles.scroll}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.mainTools}>
+      <ScrollableTools contentContainerStyle={styles.mainTools}>
         {tools.map((t) => (
           <ToolButton key={t.key} tool={t} />
         ))}
-      </ScrollView>
+      </ScrollableTools>
     </View>
   );
 }
@@ -497,6 +544,7 @@ export function CaptionTextBar({
 }
 
 const styles = StyleSheet.create({
+  beatTitle: { paddingHorizontal: 12, textAlign: 'center', fontSize: 15, fontWeight: '600' },
   row: {
     minHeight: TOOLBAR_HEIGHT,
     flexDirection: 'row',

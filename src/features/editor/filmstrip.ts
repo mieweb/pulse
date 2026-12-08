@@ -51,18 +51,21 @@ const FRAME_BOX = Math.ceil((FILM_HEIGHT * PixelRatio.get() * 16) / 9);
 type Store = {
   uri: string;
   /** By the time asked for: the image, and the time it actually shows (ms). */
-  images: Map<number, { image: SkImage; at: number }>;
+  images: Map<number, { image: SkImage; at: number; exact: boolean }>;
   failed: Set<number>;
+  failedExact: Set<number>;
+  /** Background previews already generated. Eviction should only reload a frame needed nearby. */
+  coarseDone: Set<number>;
   /** By the time asked for: the cached JPEG and the time it shows; null until read. */
-  disk: Map<number, { file: File; at: number }> | null;
+  disk: Map<number, { file: File; at: number; exact: boolean }> | null;
   rejections: number;
   retryAt: number;
 };
 const stores = new Map<string, Store>();
 const lru = new Map<string, { uri: string; t: number }>();
 const inFlight = new Set<string>();
-type Want = { near: number[]; nearStep: number; coarse: number[] };
-const wanted = new Map<string, Want>();
+type Want = { held: number[]; near: number[]; nearStep: number; coarse: number[] };
+let wanted = new Map<string, Want>();
 /** The frames near the screen (`uri|t`): kept decoded ahead of all others. */
 let pinned = new Set<string>();
 let running = 0;
@@ -99,22 +102,33 @@ const folderOf = (uri: string) => new Directory(cacheRoot(), folderName(uri));
 function storeFor(uri: string): Store {
   let s = stores.get(uri);
   if (!s) {
-    s = { uri, images: new Map(), failed: new Set(), disk: null, rejections: 0, retryAt: 0 };
+    s = {
+      uri,
+      images: new Map(),
+      failed: new Set(),
+      failedExact: new Set(),
+      coarseDone: new Set(),
+      disk: null,
+      rejections: 0,
+      retryAt: 0,
+    };
     stores.set(uri, s);
   }
   return s;
 }
 
-/** What a file's cache folder holds: `<asked>@<shows>.jpg` files. */
-function readDisk(store: Store): Map<number, { file: File; at: number }> {
+/** An exact decode takes precedence over a nearby keyframe stored at the same requested time. */
+function readDisk(store: Store) {
   if (store.disk) return store.disk;
-  const disk = new Map<number, { file: File; at: number }>();
+  const disk: NonNullable<Store['disk']> = new Map();
   try {
     const dir = folderOf(store.uri);
     if (dir.exists) {
       for (const f of dir.list()) {
-        const m = f instanceof File ? /^([\d.]+)@([\d.]+)\.jpg$/.exec(f.name) : null;
-        if (m && f instanceof File) disk.set(Number(m[1]), { file: f, at: Number(m[2]) });
+        if (!(f instanceof File)) continue;
+        const m = /^([\d.]+)@([\d.]+)(-exact)?\.jpg$/.exec(f.name);
+        if (m && (m[3] || !disk.get(Number(m[1]))?.exact))
+          disk.set(Number(m[1]), { file: f, at: Number(m[2]), exact: !!m[3] });
       }
     }
   } catch {
@@ -124,11 +138,16 @@ function readDisk(store: Store): Map<number, { file: File; at: number }> {
   return disk;
 }
 
-function keep(store: Store, t: number, image: SkImage, at: number) {
-  store.images.set(t, { image, at });
+function keep(store: Store, t: number, image: SkImage, at: number, exact: boolean) {
+  store.images.set(t, { image, at, exact });
+  if (t % COARSE_MS === 0) store.coarseDone.add(t);
   const id = `${store.uri}|${t}`;
   lru.delete(id);
   lru.set(id, { uri: store.uri, t });
+  trimImages();
+}
+
+function trimImages() {
   if (lru.size <= MAX_IMAGES) return;
   // The least recently used first, except frames near the screen (which may run over the limit
   // for as long as they're wanted). Dropped, not disposed: the canvas may still draw one until its
@@ -138,6 +157,7 @@ function keep(store: Store, t: number, image: SkImage, at: number) {
     if (pinned.has(k)) continue;
     lru.delete(k);
     stores.get(v.uri)?.images.delete(v.t);
+    changed();
   }
 }
 
@@ -210,6 +230,16 @@ export function frameTimes(step: number, fromMs: number, toMs: number, sourceMs:
   return out;
 }
 
+/** Ask for the exact final picture only while the held interval overlaps the prefetch window. */
+export function nearHeldFrameMs(
+  hold: { sourceMs: number; durationMs: number } | undefined,
+  end: number,
+  nearFrom: number,
+  nearTo: number,
+): number | undefined {
+  return hold && end > nearFrom && end - hold.durationMs < nearTo ? hold.sourceMs : undefined;
+}
+
 /** Any one of a file's decoded frames (for its size), or null. */
 export function anyFrame(uri: string): SkImage | null {
   return stores.get(uri)?.images.values().next().value?.image ?? null;
@@ -227,22 +257,32 @@ export function framesOf(uri: string): { times: number[]; images: SkImage[] } {
 /** The next batch: one file's frames still wanted, near the screen first, then coarse ones, its
  * file claimed (in `inFlight`) until the batch is done. A frame on disk is decoded on the way
  * instead of fetched. */
-async function nextBatch(): Promise<{ store: Store; times: number[]; step: number } | null> {
-  for (const pass of ['near', 'coarse'] as const) {
-    for (const [uri, w] of [...wanted]) {
+async function nextBatch(
+  requests: ReadonlyMap<string, Want>,
+): Promise<{ store: Store; times: number[]; step: number } | null> {
+  for (const pass of ['held', 'near', 'coarse'] as const) {
+    for (const [uri, w] of requests) {
       const store = stores.get(uri);
       if (!store || inFlight.has(uri) || Date.now() < store.retryAt) continue;
       inFlight.add(uri);
       const disk = readDisk(store);
       const times: number[] = [];
+      const failed = pass === 'held' ? store.failedExact : store.failed;
       for (const t of w[pass]) {
-        if (store.images.has(t) || store.failed.has(t)) continue;
+        if (failed.has(t) || (pass === 'coarse' && store.coarseDone.has(t))) continue;
+        const current = store.images.get(t);
+        if (current && (pass !== 'held' || current.exact || current.at === t)) continue;
         const cached = disk.get(t);
-        if (cached) {
+        if (cached && (pass !== 'held' || cached.exact || cached.at === t)) {
           try {
-            const img = decode(await cached.file.bytes());
+            const bytes = await cached.file.bytes();
+            if (requests !== wanted) {
+              inFlight.delete(uri);
+              return null;
+            }
+            const img = decode(bytes);
             if (img) {
-              keep(store, t, img, cached.at);
+              keep(store, t, img, cached.at, cached.exact);
               changed();
               continue;
             }
@@ -254,7 +294,12 @@ async function nextBatch(): Promise<{ store: Store; times: number[]; step: numbe
         times.push(t);
         if (times.length >= BATCH) break;
       }
-      if (times.length) return { store, times, step: pass === 'near' ? w.nearStep : COARSE_MS };
+      if (times.length)
+        return {
+          store,
+          times,
+          step: pass === 'held' ? 0 : pass === 'near' ? w.nearStep : COARSE_MS,
+        };
       inFlight.delete(uri);
     }
   }
@@ -273,7 +318,12 @@ function pump() {
 
 async function work() {
   for (;;) {
-    const batch = await nextBatch();
+    const requests = wanted;
+    const batch = await nextBatch(requests);
+    if (requests !== wanted) {
+      if (batch) inFlight.delete(batch.store.uri);
+      continue;
+    }
     if (!batch) return;
     try {
       await fetchBatch(batch);
@@ -315,24 +365,31 @@ async function fetchBatch({ store, times, step }: { store: Store; times: number[
     dir = null; // Shown but not cached on disk: fetched again next session.
   }
   const disk = readDisk(store);
+  const exact = step === 0;
+  const decoded = new Set<number>();
   for (const f of got) {
     const bytes = new Uint8Array(f.data);
     const img = decode(bytes);
     if (!img) continue;
-    keep(store, f.timeMs, img, f.actualMs);
+    decoded.add(f.timeMs);
+    keep(store, f.timeMs, img, f.actualMs, exact);
     if (!dir) continue;
     try {
-      const file = new File(dir, `${f.timeMs}@${Math.round(f.actualMs * 1000) / 1000}.jpg`);
+      const file = new File(
+        dir,
+        `${f.timeMs}@${Math.round(f.actualMs * 1000) / 1000}${exact ? '-exact' : ''}.jpg`,
+      );
       file.create({ overwrite: true });
       file.write(bytes);
-      disk.set(f.timeMs, { file, at: f.actualMs });
+      disk.set(f.timeMs, { file, at: f.actualMs, exact });
     } catch {
       // Not cached on disk: fetched again next time.
     }
   }
   // Not fetched again this session (a frame the decoder couldn't give, or a file it gave up on):
   // their tiles keep the nearest frame or the cover.
-  for (const t of times) if (!store.images.has(t)) store.failed.add(t);
+  const failed = exact ? store.failedExact : store.failed;
+  for (const t of times) if (!decoded.has(t)) failed.add(t);
   changed();
 }
 
@@ -349,6 +406,7 @@ export type FrameWant = {
   id: string;
   uri: string;
   near: readonly number[];
+  heldMs?: number;
   nearStep: number;
   sourceMs: number;
 };
@@ -360,29 +418,38 @@ export type FrameWant = {
  */
 export function useFrames(wants: readonly FrameWant[]): number {
   const signature = wants
-    .map((w) => `${w.id}:${w.uri}:${w.nearStep}:${w.near.join(',')}:${w.sourceMs}`)
+    .map(
+      (w) => `${w.id}:${w.uri}:${w.nearStep}:${w.heldMs ?? ''}:${w.near.join(',')}:${w.sourceMs}`,
+    )
     .join('\n');
   useEffect(() => {
     // Per file (clips split from one file share it), in the order given (nearest the playhead
     // first): the order batches are taken in.
-    wanted.clear();
+    wanted = new Map();
     const near = new Set<string>();
     for (const w of wants) {
       storeFor(w.uri);
       const was = wanted.get(w.uri);
       const coarse = frameTimes(COARSE_MS, 0, w.sourceMs, w.sourceMs);
-      if (was) was.near.push(...w.near);
-      else wanted.set(w.uri, { near: [...w.near], nearStep: w.nearStep, coarse });
+      const held = w.heldMs == null ? [] : [w.heldMs];
+      if (was) {
+        was.held.push(...held);
+        was.near.push(...w.near);
+      } else wanted.set(w.uri, { held, near: [...w.near], nearStep: w.nearStep, coarse });
+      if (w.heldMs != null) near.add(`${w.uri}|${w.heldMs}`);
       for (const t of w.near) near.add(`${w.uri}|${t}`);
     }
     pinned = near;
+    trimImages();
     pump();
     // `wants` is read for the request; `signature` is what decides to ask again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
   useEffect(
     () => () => {
-      wanted.clear();
+      wanted = new Map();
+      pinned.clear();
+      trimImages();
     },
     [],
   );

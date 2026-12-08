@@ -18,6 +18,10 @@ const PRIVATE_ADDRESSES = [
  * link-local) plus loopback/localhost. Never extended to a public IP or
  * domain just because it "looks internal": the host has to be an address as the parser writes
  * one, so a name that only resembles one (`10.0.0.08`) isn't.
+ *
+ * The same in every build, store builds included, which are tested against a server on the local
+ * network (#65). Android can't limit plain http to these ranges, so its store build allows it for
+ * every host (`usesCleartextTraffic` in app.json): this check is what refuses the rest.
  */
 function isPrivateDevOrigin(url: URL): boolean {
   if (url.protocol !== 'http:') return false;

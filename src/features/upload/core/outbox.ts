@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
 import { mergedSignature } from '@/core/media/merge-signature';
+import { getCaptionY, isCaptionsOff } from '@/db/captions';
 import { db } from '@/db/client';
 import { segmentsForDraft } from '@/db/drafts';
 import { LibraryError } from '@/db/host-context';
@@ -15,11 +16,12 @@ import {
   serializeParts,
   setJobCancelHook,
   type JobState,
+  type Tx,
   type UploadJob,
   type UploadPart,
 } from '@/db/upload-jobs';
 
-import { jobKeys } from './client-key';
+import { jobKeys, sendIdentity } from './client-key';
 import {
   confirmSend,
   HostRequestError,
@@ -30,6 +32,7 @@ import {
   type HostUploadTarget,
 } from './host-services';
 import { writeSendFiles } from './send-files';
+import { readPublishedText } from './published-metadata';
 import { cancelTusUpload } from './tus-client';
 import { describeError, shortId, uploadLog } from './upload-log';
 
@@ -102,7 +105,7 @@ export type JobEvent =
   | { type: 'retryableError'; code: string; message: string; retryAfterMs?: number }
   | { type: 'permanentError'; code: PermanentCode; message: string }
   /** While uploading: a part was created or finished, or the video moved (not its end). */
-  | { type: 'partsProgress'; parts: UploadPart[]; bytesSent?: number }
+  | { type: 'partsProgress'; parts: UploadPart[]; bytesSent?: number; bytesTotal?: number }
   | { type: 'videoDone'; parts: UploadPart[] }
   /** The status route has the outcome: the draft retires (retire.ts). */
   | { type: 'outcome'; outcome: 'done' | 'kept' }
@@ -159,39 +162,40 @@ export function renewParts(
   }));
 }
 
-function originOf(url: string): string | null {
+function sameServer(a: string, b: string): boolean {
   try {
-    return new URL(url).origin;
+    return new URL(a).origin === new URL(b).origin;
   } catch {
-    return null;
+    return false;
   }
 }
 
-/**
- * The video part's id set to the target's; a different one than before renews every part. The
- * same artifact on another origin keeps its ids but none of its uploads: their URLs belong to the
- * old server, and HEAD/PATCH/DELETE there would carry this target's token.
- */
+/** Preserve an existing transfer for the same endpoint and artifact. A moved target starts
+ * fresh negotiation before it can create or resume a TUS resource with the new credentials. */
 function partsForTarget(
   job: UploadJob,
   artifactId: string,
   endpoint: string,
   newId: () => string,
-): string | undefined {
+): UploadPart[] | undefined {
   const parts = parseParts(job.partsJson);
-  if (parts.length === 0) return undefined;
-  const previous = parts.find((p) => p.role === 'video')?.artifactId ?? null;
-  if (previous === artifactId) {
-    const moved = job.endpoint !== null && originOf(job.endpoint) !== originOf(endpoint);
-    if (!moved || !parts.some((p) => p.tusUrl || p.done)) return undefined;
-    return serializeParts(parts.map((p) => ({ ...p, tusUrl: null, done: false })));
-  }
-  if (previous === null) {
-    return serializeParts(
-      parts.map((p) => (p.role === 'video' ? { ...p, artifactId, tusUrl: null, done: false } : p)),
-    );
-  }
-  return serializeParts(renewParts(parts, artifactId, newId));
+  const video = parts.find((p) => p.role === 'video');
+  if (!video) return undefined;
+  const moved =
+    job.endpoint !== null &&
+    job.endpoint !== endpoint &&
+    (video.publication !== undefined || !sameServer(job.endpoint, endpoint));
+  if (video.artifactId === artifactId && !moved) return undefined;
+  const fresh =
+    video.artifactId !== null && video.artifactId !== artifactId
+      ? renewParts(parts, artifactId, newId)
+      : parts.map((p) => ({
+          ...p,
+          artifactId: p.role === 'video' ? artifactId : p.artifactId,
+          tusUrl: null,
+          done: false,
+        }));
+  return fresh.map((p) => (p.publication ? { ...p, publication: { mode: 'pending' } } : p));
 }
 
 /**
@@ -218,11 +222,11 @@ export function nextJobState(
       if (!ctx.draft) return { kind: 'refuse', code: 'not_found', message: 'No such draft.' };
       if (job && job.state !== 'failed') {
         if (job.state === 'queued' || job.state === 'needs_credentials') {
-          // Sent already: the same cut is a no-op, another one needs the job cancelled first
-          // (an edit does that).
-          return job.clientKey === event.clientKey
-            ? { kind: 'ignore', message: 'Already sent.' }
-            : locked(job.state);
+          // Sent already, so a no-op that answers with the job's own keys. Every edit takes a
+          // waiting job back to a draft first, so the job is this draft's Send as it is, even when
+          // its clientKey was derived another way (queued by an older build, or captions adopted
+          // while its files were written).
+          return { kind: 'ignore', message: 'Already sent.' };
         }
         return locked(job.state);
       }
@@ -271,7 +275,7 @@ export function nextJobState(
       // The server has the video already (a resend after a kill): straight to its outcome.
       const landed =
         event.state === 'processing' || event.state === 'delivered' || event.state === 'kept';
-      const partsJson = partsForTarget(job, event.artifactId, event.endpoint, ctx.newId);
+      const parts = partsForTarget(job, event.artifactId, event.endpoint, ctx.newId);
       return update(landed ? 'delivering' : 'uploading', {
         uploadId: event.uploadId,
         artifactId: event.artifactId,
@@ -282,7 +286,13 @@ export function nextJobState(
         nextAttemptAt: null,
         lastErrorCode: null,
         lastErrorMessage: null,
-        ...(partsJson === undefined ? {} : { partsJson, bytesSent: 0 }),
+        ...(parts
+          ? {
+              partsJson: serializeParts(parts),
+              bytesTotal: parts.find((p) => p.role === 'video')!.bytes,
+              bytesSent: 0,
+            }
+          : {}),
       });
     }
 
@@ -327,6 +337,7 @@ export function nextJobState(
       return update('uploading', {
         partsJson: serializeParts(event.parts),
         ...(event.bytesSent === undefined ? {} : { bytesSent: event.bytesSent }),
+        ...(event.bytesTotal === undefined ? {} : { bytesTotal: event.bytesTotal }),
       });
 
     case 'videoDone':
@@ -365,6 +376,41 @@ export function nextJobState(
   }
 }
 
+function writeTransition(
+  tx: Tx,
+  draftId: string,
+  event: JobEvent,
+  options: { now?: number; newId?: () => string } = {},
+): Transition {
+  const now = options.now ?? Date.now();
+  const newId = options.newId ?? Crypto.randomUUID;
+  const job = readJob(tx, draftId);
+  const draft =
+    tx
+      .select({ sentAt: drafts.sentAt, hostConfirmedAt: drafts.hostConfirmedAt })
+      .from(drafts)
+      .where(eq(drafts.id, draftId))
+      .get() ?? null;
+  const t = nextJobState(job, event, { now, newId, draft });
+  switch (t.kind) {
+    case 'insert':
+      tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
+      if (t.replaces) tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
+      tx.insert(uploadJobs)
+        .values({ ...t.row, draftId })
+        .run();
+      break;
+    case 'update':
+      tx.update(uploadJobs).set(t.set).where(eq(uploadJobs.draftId, draftId)).run();
+      if (t.draft) tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
+      break;
+    case 'delete':
+      tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
+      break;
+  }
+  return t;
+}
+
 /**
  * Apply `event` to the draft's job: read the job and the draft, decide, and write the result, in
  * one synchronous transaction. Subscribers to the outbox (`subscribeUploadJobs`) hear of every
@@ -376,35 +422,7 @@ export function applyTransition(
   event: JobEvent,
   options: { now?: number; newId?: () => string } = {},
 ): Transition {
-  const now = options.now ?? Date.now();
-  const newId = options.newId ?? Crypto.randomUUID;
-  const transition = db.transaction((tx) => {
-    const job = readJob(tx, draftId);
-    const draft =
-      tx
-        .select({ sentAt: drafts.sentAt, hostConfirmedAt: drafts.hostConfirmedAt })
-        .from(drafts)
-        .where(eq(drafts.id, draftId))
-        .get() ?? null;
-    const t = nextJobState(job, event, { now, newId, draft });
-    switch (t.kind) {
-      case 'insert':
-        tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
-        if (t.replaces) tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
-        tx.insert(uploadJobs)
-          .values({ ...t.row, draftId })
-          .run();
-        break;
-      case 'update':
-        tx.update(uploadJobs).set(t.set).where(eq(uploadJobs.draftId, draftId)).run();
-        if (t.draft) tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
-        break;
-      case 'delete':
-        tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
-        break;
-    }
-    return t;
-  });
+  const transition = db.transaction((tx) => writeTransition(tx, draftId, event, options));
   if (
     transition.kind === 'insert' ||
     transition.kind === 'update' ||
@@ -515,7 +533,20 @@ export async function sendDraft(
   const segments = await segmentsForDraft(draftId);
   if (segments.length === 0) throw new LibraryError('not_found', `Draft ${draftId} has no clips.`);
   const signature = mergedSignature(segments);
-  const keys = await jobKeys(draftId, signature);
+  const captions = {
+    edits: segments.map((s) => s.captionEdit),
+    y: await getCaptionY(draftId),
+    off: await isCaptionsOff(draftId),
+  };
+  const text = await readPublishedText(draftId);
+  const titles = segments.map((s) => s.title);
+  const cut = sendIdentity(signature, captions);
+  // The host contract keeps the same cut key on rename (including clock-bound Sends).
+  const identity =
+    text.description || titles.some(Boolean)
+      ? JSON.stringify([cut, text.description ?? '', titles])
+      : cut;
+  const keys = await jobKeys(draftId, identity);
   const sent = applyTransition(draftId, { type: 'send', ...keys, mergedSignature: signature });
   if (sent.kind === 'refuse') throw refused(sent, draftId);
   if (sent.kind !== 'insert') {
@@ -617,13 +648,21 @@ async function prepareAndQueue(
  * Without a job, nothing happens.
  */
 export function cancelJob(draftId: string, reason: ReleaseRequest['reason']): void {
-  const t = applyTransition(draftId, { type: 'cancel', reason });
-  if (t.kind === 'refuse') throw refused(t, draftId);
-  if (t.kind === 'delete' && t.effects.length > 0) void runJobEffects(t.effects);
+  const afterCommit = db.transaction((tx) => cancelInTransaction(draftId, reason, tx));
+  afterCommit?.();
 }
 
-// drafts.ts's edits, Move to… and Delete take a draft's job out through `cancelJob`.
-setJobCancelHook(cancelJob);
+function cancelInTransaction(draftId: string, reason: ReleaseRequest['reason'], tx: Tx) {
+  const transition = writeTransition(tx, draftId, { type: 'cancel', reason });
+  if (transition.kind === 'refuse') throw refused(transition, draftId);
+  if (transition.kind !== 'delete') return;
+  return () => {
+    notifyUploadJobs([draftId]);
+    if (transition.effects.length) void runJobEffects(transition.effects);
+  };
+}
+
+setJobCancelHook(cancelInTransaction);
 
 /** Carry out a transition's effects: TUS deletes with the upload's token, then the release. */
 export async function runJobEffects(effects: readonly JobEffect[]): Promise<void> {

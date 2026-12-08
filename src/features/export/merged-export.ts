@@ -10,7 +10,14 @@ import type { VoiceoverMix } from '@/core/media/voiceover';
 import type { Segment } from '@/db/schema';
 import { getVoiceover } from '@/db/voiceovers';
 import type { MergedOutput } from '@/features/upload/core/types';
-import { absolutize, exportFileExists, exportRelPath, persistExportFile } from '@/utils/file-store';
+import {
+  absolutize,
+  deleteQuietly,
+  toFileUri,
+  exportFileExists,
+  exportRelPath,
+  persistExportFile,
+} from '@/utils/file-store';
 
 async function placedMix(draftId: string, segments: Segment[]): Promise<VoiceoverMix> {
   const mix = await getVoiceover(draftId);
@@ -33,6 +40,7 @@ export async function loadMergedExport(
   segments: Segment[],
   audio: ExportAudio,
   voiceover?: VoiceoverMix,
+  overlayKey = '',
 ): Promise<MergedOutput | null> {
   const mix = voiceover ?? (await placedMix(draftId, segments));
   const record = await getMergedExport(draftId);
@@ -42,6 +50,7 @@ export async function loadMergedExport(
     segments,
     audio,
     mix,
+    overlayKey,
   );
   return durationMs == null ? null : { path: absolutize(exportRelPath(draftId)), durationMs };
 }
@@ -55,23 +64,24 @@ let persistQueue: Promise<unknown> = Promise.resolve();
  * fresh `mergeClips()` made the persisted export for next time. Every merge is persisted; a
  * `MERGE_VERSION` bump forces a fresh merge after an app update.
  *
- * Persisted even if the caller has moved on (unmounted / clips changed) — the stored signature is
- * of the clips that were merged, so a stale one just won't match on the next read.
+ * A cancelled interactive export drops its temporary output before it can replace the saved file.
  */
 export async function resolveMergedExport(
   draftId: string,
   segments: Segment[],
   audio: ExportAudio,
   mergeClips: (voiceover: VoiceoverMix) => Promise<MergedOutput>,
+  overlayKey = '',
+  signal?: AbortSignal,
 ): Promise<MergedOutput> {
   // Snapshot audio once: the cache key and native merge must describe the same takes and mutes.
   const mix = await placedMix(draftId, segments);
-  const persisted = await loadMergedExport(draftId, segments, audio, mix);
+  const persisted = await loadMergedExport(draftId, segments, audio, mix, overlayKey);
   if (persisted) return persisted;
-  const signature = exportSignature(segments, audio, mix);
+  const signature = exportSignature(segments, audio, mix, overlayKey);
   const merged = await mergeClips(mix);
   return {
-    path: await persistMergedExport(draftId, signature, merged),
+    path: await persistMergedExport(draftId, signature, merged, signal),
     durationMs: merged.durationMs,
   };
 }
@@ -87,9 +97,15 @@ function persistMergedExport(
   draftId: string,
   signature: string,
   output: MergedOutput,
+  signal?: AbortSignal,
 ): Promise<string> {
   const run = persistQueue.then(async () => {
-    if ((await getDraftUploadStatus(draftId)) === 'uploading') return output.path;
+    const uploading = (await getDraftUploadStatus(draftId)) === 'uploading';
+    if (signal?.aborted) {
+      deleteQuietly(toFileUri(output.path));
+      throw new Error('Export cancelled.');
+    }
+    if (uploading) return output.path;
     let persisted: string | null = null;
     try {
       await setMergedExport(draftId, null);

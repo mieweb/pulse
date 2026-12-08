@@ -78,7 +78,10 @@ export function uploadChoice(args: {
   );
   let own: PublishOption | undefined;
   if (draft.server && draft.ref) {
-    own = options.find((option) => option.server === draft.server && option.ref === draft.ref);
+    const index = options.findIndex(
+      (option) => option.server === draft.server && option.ref === draft.ref,
+    );
+    if (index >= 0) [own] = options.splice(index, 1);
     if (!own) {
       const name = draft.name || args.placeLabel;
       own = checkedOption({
@@ -89,8 +92,8 @@ export function uploadChoice(args: {
         name: name ?? hostOf(draft.server),
         detail: openNewLink({ label: name, host: shortHost(hostOf(draft.server)) }),
       });
-      options.unshift(own);
     }
+    options.unshift(own);
   }
 
   // A registration and an active ticket for that server have different scopes. Prefer a live

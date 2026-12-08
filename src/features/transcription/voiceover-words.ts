@@ -16,9 +16,17 @@ export function isNarrationWordList(value: unknown): value is CaptionWord[] {
   );
 }
 
-/** Null means this source still needs recognition. A successful empty list means silence. */
+/**
+ * Null means this source still needs recognition. A successful empty list means silence.
+ *
+ * A take is recognised once. Its words stay when the selected model is another one: a take holds
+ * one transcript, so running the new model would replace them, and a take imported from another
+ * phone (a `.pulse`) may come with words from a model this platform doesn't run, or from a file
+ * it decodes differently. Clips keep a transcript per model (`clip_transcripts`), so theirs
+ * follow the selected model.
+ */
 function voiceoverModelWords(take: VoiceoverTake, modelId: string | null): CaptionWord[] | null {
-  if (!modelId || take.transcriptModel !== modelId || take.transcriptStatus !== 'done') return null;
+  if (!modelId || !take.transcriptModel || take.transcriptStatus !== 'done') return null;
   try {
     const words: unknown = JSON.parse(take.transcriptWords ?? 'null');
     return isNarrationWordList(words) ? words : null;

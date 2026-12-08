@@ -1,4 +1,4 @@
-import type { NarrationCaptionStep } from '@/core/types/editor-history';
+import type { CalloutStep, NarrationCaptionStep } from '@/core/types/editor-history';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import {
   closeCoalescing,
@@ -34,10 +34,11 @@ export type HistoryDeps = {
   ) => Promise<TakenOutClips | null>;
   restoreAndCheckpoint?: (
     taken: TakenOutClips,
-    next: () => History<Step>,
+    next: (splits?: readonly SplitReceipt[]) => History<Step>,
     step: AddedStep,
   ) => Promise<void>;
   /** Commits the caption and moves its step together, then publishes the resulting stacks. */
+  replayCallout?: (step: CalloutStep, direction: 'undo' | 'redo') => Promise<void>;
   replayNarrationCaption?: (
     step: NarrationCaptionStep,
     direction: 'undo' | 'redo',
@@ -47,7 +48,7 @@ export type HistoryDeps = {
   /** Take an addition's clips out (`takeOutSegments`, then their transcription jobs dropped). */
   takeOut: (ids: string[], splits?: readonly SplitReceipt[]) => Promise<TakenOutClips | null>;
   /** Put them back (`restoreSegments`). */
-  restore: (taken: TakenOutClips) => Promise<void>;
+  restore: (taken: TakenOutClips, splits?: readonly SplitReceipt[]) => Promise<void>;
   /** Their files, once nothing can put them back (`dropTakenOut`). */
   drop: (taken: TakenOutClips) => Promise<void>;
   /** An addition's undo or redo failed (the draft locked for upload, a write failing). */
@@ -76,7 +77,7 @@ export function createEditorHistory(deps: HistoryDeps) {
   let changes = 0;
   let running: Promise<void> | null = null;
   let pendingAddition = false;
-  let pendingNarration = false;
+  let pendingEdit = false;
   const openBatches = new Set<string>();
   let snapshot = {
     ...history,
@@ -94,7 +95,7 @@ export function createEditorHistory(deps: HistoryDeps) {
       ...history,
       keepEmptyOpen: pendingAddition || openBatches.size > 0 || hasRestorableClips(history),
       batchOpen: openBatches.size > 0,
-      busy: pendingAddition || pendingNarration,
+      busy: pendingAddition || pendingEdit,
     };
     for (const l of listeners) l();
   };
@@ -203,14 +204,19 @@ export function createEditorHistory(deps: HistoryDeps) {
         if (deps.restoreAndCheckpoint) {
           await deps.restoreAndCheckpoint(
             step.taken,
-            () => {
+            (splits) => {
               const past = [...history.past];
-              past.splice(below ? past.lastIndexOf(below) + 1 : 0, 0, { ...step, taken: null });
+              past.splice(below ? past.lastIndexOf(below) + 1 : 0, 0, {
+                ...step,
+                ...(splits?.length ? { splits } : {}),
+                taken: null,
+              });
               return { ...history, past };
             },
             step,
           );
-        } else await deps.restore(step.taken);
+        } else if (step.splits?.length) await deps.restore(step.taken, step.splits);
+        else await deps.restore(step.taken);
       } catch (e) {
         // Not back: still redoable, unless a change came in (then its files go).
         if (!discarded() && changes === at) {
@@ -247,13 +253,18 @@ export function createEditorHistory(deps: HistoryDeps) {
         apply(plan.diff);
         set(plan.history);
         return null;
+      case 'callout':
       case 'narrationCaption':
-        pendingNarration = true;
+        pendingEdit = true;
         // Skipped empty state steps must be gone before the transaction checks its stack top.
         set(plan.history);
         return deps
           .flush()
           .then(() => {
+            if (plan.kind === 'callout') {
+              if (!deps.replayCallout) throw new Error('Spotlight history is unavailable.');
+              return deps.replayCallout(plan.step, direction);
+            }
             if (!deps.replayNarrationCaption)
               throw new Error('Narration caption history is unavailable.');
             return deps.replayNarrationCaption(plan.step, direction);
@@ -271,13 +282,13 @@ export function createEditorHistory(deps: HistoryDeps) {
   };
 
   const step = (direction: 'undo' | 'redo', now: Present, apply: (diff: SnapshotDiff) => void) => {
-    if (running || pendingAddition || pendingNarration || disposed || openBatches.size > 0) return;
+    if (running || pendingAddition || pendingEdit || disposed || openBatches.size > 0) return;
     const run = runStep(direction, now, apply);
     if (run) {
       running = run.finally(() => {
         running = null;
         pendingAddition = false;
-        pendingNarration = false;
+        pendingEdit = false;
         set(history);
       });
     }

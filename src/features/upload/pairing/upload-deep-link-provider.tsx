@@ -257,6 +257,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
           server: link.server,
           ref: place.ref,
           name: place.name,
+          description: place.description,
           opened,
           failed: () => showToast({ kind: 'error', ...recorderFailedToast(host) }),
         };
@@ -267,6 +268,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         {
           context: { server: link.server, ref: place.ref },
           name: place.name,
+          description: place.description,
           onTaken: () => opened(null),
         },
         Math.min(expiresAtMs(link.token) ?? Infinity, Date.now() + WELCOME_OFFER_MS),

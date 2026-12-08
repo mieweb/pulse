@@ -13,7 +13,7 @@ import { canSplitAtPlayhead } from './clip-split';
 export function usePlayheadClip(
   starts: readonly number[],
   timeMs: SharedValue<number>,
-  /** Followed only while true (edit mode), so playing elsewhere doesn't re-render per clip. */
+  /** Followed while a tool or the Timeline preview needs the current beat. */
   active: boolean,
 ): number {
   const [index, setIndex] = useState(-1);

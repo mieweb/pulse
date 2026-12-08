@@ -1,6 +1,13 @@
 import type { Present, SnapshotDiff } from '@/core/types/editor-history';
-import { captionYQuery, setCaptionEdits, setCaptionY } from '@/db/captions';
-import { reorderSegments, resetEdit, segmentsForDraft, setEditState } from '@/db/drafts';
+import { captionYQuery } from '@/db/captions';
+import {
+  reorderSegments,
+  resetEdit,
+  segmentsForDraft,
+  setDraftCaptionEdits,
+  setDraftCaptionY,
+  setEditState,
+} from '@/db/drafts';
 import {
   hasPendingDraftWrites,
   trackAtomicDraftWrite,
@@ -53,8 +60,8 @@ export async function runRecorderHistory(
       for (const [id, edit] of diff.edits) {
         save(edit === null ? resetEdit(id) : setEditState(id, edit));
       }
-      if (diff.captions.size) save(setCaptionEdits(diff.captions));
-      if (diff.captionY !== undefined) save(setCaptionY(draftId, diff.captionY));
+      if (diff.captions.size) save(setDraftCaptionEdits(draftId, diff.captions));
+      if (diff.captionY !== undefined) save(setDraftCaptionY(draftId, diff.captionY));
       if (diff.order) save(reorderSegments(diff.order));
     };
     store[action](present, apply);

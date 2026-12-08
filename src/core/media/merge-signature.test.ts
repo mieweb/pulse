@@ -97,6 +97,7 @@ describe('narration export freshness', () => {
       { ...mix, takes: [{ ...take, trimEndMs: 5000 }] },
       { ...mix, takes: [{ ...take, filename: 'another.caf' }] },
       { ...mix, takes: [{ ...take, playbackRate: 1.2 }] },
+      { ...mix, takes: [{ ...take, playbackRate: 0.5 }] },
     ]) {
       expect(exportSignature(clips, audio, changed)).not.toBe(signature);
     }

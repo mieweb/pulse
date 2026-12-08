@@ -1,3 +1,4 @@
+import { makeFollowTrack } from '@/core/media/callout-follow';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
   existsSync,
@@ -60,8 +61,11 @@ import {
   anotherDraftClipQuery,
   copyClipsInto,
   createDraft,
+  duplicateDraft,
   otherDraftsQuery,
+  setBeatTitle,
 } from './drafts';
+import { editCallout, loadCallouts, setBurnCaptions, getBurnCaptions } from './callouts';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as {
@@ -93,6 +97,7 @@ const filesOf = (draftId: string) => {
 type Row = {
   id: string;
   label: string;
+  title: string | null;
   original_filename: string;
   edited_filename: string | null;
   duration_ms: number;
@@ -103,7 +108,7 @@ type Row = {
 };
 const rows = (draftId: string) =>
   conn.getAllSync<Row>(
-    'SELECT id, label, original_filename, edited_filename, duration_ms, edited_duration_ms, ' +
+    'SELECT id, label, title, original_filename, edited_filename, duration_ms, edited_duration_ms, ' +
       'edit_state, thumbnail, caption_edit FROM segments WHERE draft_id = ? ORDER BY sort_order',
     draftId,
   );
@@ -168,9 +173,67 @@ async function target(): Promise<{ draftId: string; x: string; y: string }> {
 }
 
 describe('copyClipsInto', () => {
+  it('copies the source photo into the destination draft for later narration', async () => {
+    const src = await source();
+    const dst = await target();
+    const photo = `drafts/${src.draftId}/segments/${src.a}.still.jpg`;
+    put(photo);
+    conn.runSync('UPDATE segments SET still_image = ? WHERE id = ?', photo, src.a);
+    const {
+      segmentIds: [copied],
+    } = await copyClipsInto(dst.draftId, src.draftId, [src.a], { at: 'end' });
+    const path = conn.getAllSync<{ path: string }>(
+      'SELECT still_image AS path FROM segments WHERE id = ?',
+      copied,
+    )[0].path;
+    expect(path).toBe(`drafts/${dst.draftId}/segments/${copied}.still.jpg`);
+    expect(read(path)).toBe(photo);
+  });
+
+  it('gives each copied callout its own editable identity, and duplicates the project burn-in setting', async () => {
+    const src = await source();
+    const dst = await target();
+    const arrow = {
+      id: 'button',
+      follow: makeFollowTrack(
+        {
+          startMs: 600,
+          endMs: 2200,
+          referenceMs: 600,
+          referenceX: 0.1,
+          referenceY: 0.2,
+          video: { width: 320, height: 240, rotation: 0 },
+        },
+        [
+          [600, 0.1, 0.2, 1, true],
+          [1500, 0.25, 0.5, 0.9, true],
+        ],
+      ),
+      sourceLineage: src.b,
+      type: 'circle' as const,
+      x: 0.1,
+      y: 0.2,
+      startMs: 600,
+      endMs: 2200,
+    };
+    await editCallout(src.draftId, src.b, null, arrow, 'place');
+    await setBurnCaptions(src.draftId, true);
+    for (let i = 0; i < 2; i++)
+      await copyClipsInto(dst.draftId, src.draftId, [src.b], { at: 'end' });
+    const copies = await loadCallouts(dst.draftId);
+    expect(new Set(copies.map((c) => c.id)).size).toBe(2);
+    expect(copies.map((c) => c.id)).not.toContain(arrow.id);
+    for (const copy of copies)
+      expect(copy).toMatchObject({ ...arrow, id: expect.any(String), sourceLineage: copy.clipId });
+    const duplicate = await duplicateDraft(src.draftId);
+    expect(getBurnCaptions(duplicate)).toBe(true);
+    expect(await loadCallouts(duplicate)).toEqual([{ ...arrow, clipId: expect.any(String) }]);
+  });
+
   it('copies the clips at the anchor, in the source’s order, with the target’s next labels', async () => {
     const src = await source();
     const dst = await target();
+    await setBeatTitle(src.draftId, src.a, 'Start');
     // Picked out of order: they still go in as a, c.
     const { segmentIds, skipped } = await copyClipsInto(dst.draftId, src.draftId, [src.c, src.a], {
       before: dst.y,
@@ -182,6 +245,10 @@ describe('copyClipsInto', () => {
     expect(got.map((r) => r.label)).toEqual(['1', '3', '4', '2']);
     // Each copy plays its own file, a copy of the source's.
     const [a, c] = segmentIds;
+    expect(got.find((r) => r.id === a)?.title).toBe('Start');
+    expect(rows(await duplicateDraft(dst.draftId)).map((r) => r.title)).toEqual(
+      got.map((r) => r.title),
+    );
     expect(got[1].original_filename).toBe(`drafts/${dst.draftId}/segments/${a}.mp4`);
     expect(read(got[1].original_filename)).toBe(`drafts/${src.draftId}/segments/${src.a}.mp4`);
     expect(read(got[2].original_filename)).toBe(`drafts/${src.draftId}/segments/${src.c}.mp4`);

@@ -37,6 +37,17 @@ export async function setSelectedModel(id: string | null): Promise<void> {
     .onConflictDoUpdate({ target: settings.key, set: { value: id } });
 }
 
+// Earlier builds stored 'viewed' or the home reminder's snooze timestamp here.
+export const IOS_SETUP_REMINDER_KEY = 'iosSetup.reminder';
+export const iosSetupReminderQuery = db
+  .select({ value: settings.value })
+  .from(settings)
+  .where(eq(settings.key, IOS_SETUP_REMINDER_KEY));
+
+export function markIOSSetupComplete(): Promise<void> {
+  return setSetting(IOS_SETUP_REMINDER_KEY, 'complete');
+}
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 /** Live-queryable: the stored appearance preference, if the user has set one. */
@@ -132,6 +143,16 @@ export function getPlayheadSnap(): boolean {
 
 export function setPlayheadSnap(enabled: boolean): Promise<void> {
   return setSetting(PLAYHEAD_SNAP_KEY, String(enabled));
+}
+
+const EXTEND_BEAT_KEY = 'editor.voiceoverExtendBeat';
+
+export function getVoiceoverExtendBeat(): boolean {
+  return readEditorSetting(EXTEND_BEAT_KEY) !== 'false';
+}
+
+export function setVoiceoverExtendBeat(enabled: boolean): Promise<void> {
+  return setSetting(EXTEND_BEAT_KEY, String(enabled));
 }
 
 export async function setEditorView(view: EditorView): Promise<void> {

@@ -212,7 +212,7 @@ describe('parseUploadDeepLink: a link for a place', () => {
     const result = parseUploadDeepLink(
       link(
         FOR_HUDDLE,
-        `&label=${encodeURIComponent('Team · Huddle')}&name=Huddle%20update&app=TimeHuddle&return=${RETURN}`,
+        `&label=${encodeURIComponent('Team · Huddle')}&name=Huddle%20update&description=Notes%0Afrom%20Montr%C3%A9al&app=TimeHuddle&return=${RETURN}`,
       ),
     );
     expect(result).toEqual({
@@ -225,6 +225,7 @@ describe('parseUploadDeepLink: a link for a place', () => {
           ref: 'u1:huddle:t1',
           label: 'Team · Huddle',
           name: 'Huddle update',
+          description: 'Notes from Montréal',
           app: 'TimeHuddle',
           returnUrl: 'https://timehuddle.example.org/app/huddle?team=t1',
         },

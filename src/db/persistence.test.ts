@@ -20,6 +20,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
+import { makeFollowTrack } from '@/core/media/callout-follow';
+import { calloutsFromSegment, copyCallouts, readCalloutData } from '@/core/media/callout';
 import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
@@ -39,6 +41,7 @@ import {
   type PersistedHistory,
 } from '@/db/persisted-history';
 import { assertSafeLibrary, referencedMediaPaths } from './media-refs';
+import { migrateSchema } from './migrate-schema';
 import { checkpointForRows, historyCheckpoint } from './undo-history';
 import {
   APP_SCHEMA_VERSION,
@@ -110,6 +113,18 @@ const REPLACED = () => [...carriedNames(), '__drizzle_migrations'];
 /** What a restore keeps of this phone's LOCAL rows (its jobs go with the drafts it replaces). */
 const KEPT = ['upload_receipts', 'local_settings'];
 
+// The key an older Pulse used in settings before screen recordings became device-local.
+const inboxKey = 'screenCapture.iosInbox';
+const inboxValue = (id: string) => JSON.stringify({ screenBeatId: id, segmentId: `screen-${id}` });
+type SettingsTable = 'settings' | 'local_settings';
+function writeInbox(conn: SQLiteDatabase, table: SettingsTable, id: string) {
+  conn.runSync(`INSERT INTO ${table} (key, value) VALUES (?, ?)`, inboxKey, inboxValue(id));
+}
+function readInbox(conn: SQLiteDatabase, table: SettingsTable) {
+  return conn.getFirstSync<{ value: string }>(`SELECT value FROM ${table} WHERE key = ?`, inboxKey)
+    ?.value;
+}
+
 /** Open the device's pulse.db and run drizzle's expo-sqlite migrator (optionally only up to `idx`). */
 async function openMigrated(idx?: number): Promise<SQLiteDatabase> {
   const conn = sqlite.openDatabaseSync('pulse.db') as unknown as SQLiteDatabase;
@@ -168,6 +183,8 @@ function seedFixture(conn: SQLiteDatabase) {
       {
         id: D,
         name: 'Trip',
+        description: 'A walk along the river.',
+        descriptionGenerated: true,
         uploadServer: 'https://vault.example.org',
         uploadArtifactId: 'art-1',
         uploadStatus: 'uploaded',
@@ -175,9 +192,11 @@ function seedFixture(conn: SQLiteDatabase) {
         contextRef: 'ref-9',
         mergedSignature: `${SIG}|audio 48000x2`,
         mergedDurationMs: 4321,
+        burnCaptions: true,
         captionY: 0.37,
         sourceAudioMuted: true,
         voiceoverMuted: true,
+        captionsOff: true,
         voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
         createdAt: 1790000000123.5, // unixepoch('subsec') * 1000 stores fractions
@@ -210,12 +229,24 @@ function seedFixture(conn: SQLiteDatabase) {
         draftId: D,
         order: 0,
         label: '1',
+        title: 'Footbridge 🌉',
         originalFilename: P(S1, '.mp4'),
         durationMs: 3000,
         editedFilename: P(S1, '.edited.111.mp4'),
         editedDurationMs: 900,
         editState: LEGACY_EDIT,
         thumbnail: P(S1, '.edited.111.thumb.jpg'),
+        callouts: JSON.stringify([
+          {
+            id: 'point',
+            sourceLineage: 'first-picture',
+            type: 'arrow',
+            x: 0.2,
+            y: 0.4,
+            startMs: 0,
+            endMs: 600,
+          },
+        ]),
         captionEdit: 'not json — older text', // unreadable, still carried
       },
       {
@@ -255,6 +286,7 @@ function seedFixture(conn: SQLiteDatabase) {
         order: 0,
         label: '1',
         originalFilename: P(S4, '.mp4', D2),
+        stillImage: P(S4, '.still.heic', D2),
         durationMs: 1000,
         thumbnail: P(S4, '.thumb.jpg', D2),
       },
@@ -434,6 +466,7 @@ const FIXTURE_MEDIA = [
   VOICEOVER,
   P(S4, '.mp4', D2),
   P(S4, '.thumb.jpg', D2),
+  P(S4, '.still.heic', D2),
   `drafts/${D2}/export.mp4`,
 ].sort();
 
@@ -481,6 +514,7 @@ describe('schema-driven project document', () => {
   it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
+    conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
     conn.runSync(
       'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
@@ -496,10 +530,11 @@ describe('schema-driven project document', () => {
     for (const t of TABLES.filter((t) => !LOCAL.includes(getTableConfig(t).name))) {
       const rows = doc.tables[getTableConfig(t).name];
       for (const key of Object.keys(getTableColumns(t))) {
+        const portableKey = t === schema.segments && key === 'callouts' ? 'spotlights' : key;
         const deviceOnly =
           (t === schema.drafts && (key === 'nativeReturnUrl' || key === 'uploadRef')) ||
           (t === schema.uploadDestinations && key === 'nativeReturnUrl');
-        expect([getTableConfig(t).name, key, rows.some((r) => r[key] != null)]).toEqual([
+        expect([getTableConfig(t).name, key, rows.some((r) => r[portableKey] != null)]).toEqual([
           getTableConfig(t).name,
           key,
           !deviceOnly,
@@ -546,6 +581,24 @@ describe('schema-driven project document', () => {
     restoreProject(dst, doc);
     expect(dump(dst, REPLACED())).toEqual(before);
     expect(dump(dst, LOCAL)).toEqual({ upload_jobs: [], upload_receipts: [], local_settings: [] });
+  });
+
+  it('excludes legacy screen recording receipts on both sides of a library document transfer', async () => {
+    const src = await openMigrated();
+    writeInbox(src, 'settings', 'foreign');
+    const doc = buildProject(src, { now: 1, byteLength });
+    expect(doc.tables.settings).toEqual([]);
+    expect(readInbox(src, 'settings')).toBe(inboxValue('foreign'));
+
+    // An archive from an older build still includes this key.
+    doc.tables.settings.push({ key: inboxKey, value: inboxValue('foreign') });
+    use(newDevice());
+    const dst = await openMigrated();
+    writeInbox(dst, 'settings', 'pending-upgrade');
+    writeInbox(dst, 'local_settings', 'pending-local');
+    restoreProject(dst, doc);
+    expect(readInbox(dst, 'settings')).toBe(inboxValue('pending-upgrade'));
+    expect(readInbox(dst, 'local_settings')).toBe(inboxValue('pending-local'));
   });
 
   it('discards launch permissions inserted into a project document before import', async () => {
@@ -669,6 +722,192 @@ describe('schema-driven project document', () => {
     ]);
   });
 
+  it('keeps beat titles and their numbers when importing a .pulse file as a copy', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const file = await exportDrafts(conn, [D], 1234);
+    const archive = unzipSync(readFileSync(new File(file).path));
+    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    expect(doc.tables.segments.find((beat) => beat.id === S1)?.title).toBe('Footbridge 🌉');
+    expect(doc.tables.segments.find((beat) => beat.id === S2)).not.toHaveProperty('title');
+
+    let next = 0;
+    const [copy] = await importProjectFile(conn, file, () => `beat-copy-${++next}`);
+    const beats = conn.getAllSync(
+      'SELECT label, title FROM segments WHERE draft_id = ? ORDER BY sort_order',
+      copy,
+    );
+    expect(beats).toEqual([
+      { label: '1', title: 'Footbridge 🌉' },
+      { label: '2', title: null },
+      { label: '3', title: null },
+    ]);
+  });
+
+  it.each([false, true])('round-trips spotlight archives and Undo (held: %s)', async (held) => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const [arrow] = JSON.parse(
+      conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id = ?', S1)!
+        .callouts,
+    );
+    if (held) Object.assign(arrow, { holdAtMs: 900, endMode: 'automatic', endMs: 500 });
+    arrow.follow = makeFollowTrack(
+      {
+        startMs: 0,
+        endMs: held ? 1600 : 600,
+        referenceMs: 0,
+        referenceX: 0.2,
+        referenceY: 0.4,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.2, 0.4, 1, true],
+        [200, 0.3, 0.4, 0.98, true],
+        [500, 0.3, 0.4, 0.05, false],
+      ],
+    );
+    const fixed = {
+      ...arrow,
+      id: 'fixed',
+      type: 'text',
+      text: 'Keep “callouts” in my text',
+      follow: undefined,
+      ...(held ? { startMs: 1150, endMs: 1600 } : {}),
+    };
+    if (held) arrow.keepLoss = true;
+    const overlays = JSON.stringify([fixed, arrow]);
+    conn.runSync(
+      'UPDATE segments SET callouts = ?, hold_end_ms = ? WHERE id = ?',
+      overlays,
+      held ? 700 : null,
+      S1,
+    );
+    const step = {
+      kind: 'callout',
+      clipId: S1,
+      before: fixed,
+      after: { ...fixed, x: 0.7 },
+      index: 0,
+    };
+    conn.runSync(
+      'UPDATE drafts SET undo_history = ? WHERE id = ?',
+      JSON.stringify({
+        version: 1,
+        checkpoint: historyCheckpoint(conn, D),
+        past: [{ kind: 'callout', clipId: S1, before: null, after: arrow, index: 1 }],
+        future: [step],
+      }),
+      D,
+    );
+    const file = await exportDrafts(conn, [D], 1234);
+    const archive = unzipSync(readFileSync(new File(file).path));
+    const wire = JSON.parse(strFromU8(archive['project.json'])) as ProjectDocument;
+    const ownerRow = wire.tables.segments.find((r) => r.id === S1)!;
+    expect(ownerRow.callouts).toBeUndefined();
+    expect(ownerRow.spotlights).toBe(overlays);
+    const wireDraft = wire.tables.drafts[0];
+    const undo = JSON.parse(wireDraft.undoHistory as string);
+    expect([undo.past[0].kind, undo.future[0].kind]).toEqual(['spotlight', 'spotlight']);
+    const placed = { kind: 'callout', clipId: S1, before: null, after: arrow, index: 1 };
+    // This is an original Wave 1/2 v2 archive, with legacy segment keys and receipt kinds.
+    ownerRow.callouts = ownerRow.spotlights;
+    delete ownerRow.spotlights;
+    undo.past[0].kind = undo.future[0].kind = 'callout';
+    wireDraft.undoHistory = JSON.stringify(undo);
+    const legacy = join(env.cacheDir, 'legacy-callouts.pulse');
+    writeFileSync(legacy, zipSync({ ...archive, 'project.json': strToU8(JSON.stringify(wire)) }));
+    let idx = 0;
+    for (const uri of [file, `file://${legacy}`]) {
+      const [copy] = await importProjectFile(conn, uri, () => `callout-copy-${++idx}`);
+      const owner = conn.getFirstSync<{ id: string }>(
+        'SELECT id FROM segments WHERE draft_id=? AND callouts IS NOT NULL',
+        copy,
+      )!.id;
+      expect(owner).not.toBe(S1);
+      const copied = drizzle(conn)
+        .select()
+        .from(schema.segments)
+        .where(eq(schema.segments.id, owner))
+        .get()!;
+      expect(copied.editedFilename).toContain(`drafts/${copy}/`);
+      if (held) {
+        // A shorter copy of the same frozen ending keeps the review tail after terminal loss.
+        const crop = (out: number, hold: number) =>
+          readCalloutData(copyCallouts(copied, null, { startMs: 0, endMs: out, holdEndMs: hold }));
+        expect(crop(900, 400)).toMatchObject([
+          { id: 'fixed', startMs: 1150, endMs: 1300, holdAtMs: 900 },
+          { endMs: 500, holdAtMs: 900, keepLoss: true, follow: { endMs: 1300 } },
+        ]);
+        const trimmed = crop(700, 400);
+        expect(trimmed).toHaveLength(1);
+        expect(trimmed[0]).toMatchObject({ endMs: 500, follow: { endMs: 700 } });
+        expect(trimmed[0]).not.toHaveProperty('holdAtMs');
+      }
+      expect(calloutsFromSegment(copied)).toEqual([
+        { ...fixed, clipId: owner },
+        { ...arrow, clipId: owner },
+      ]);
+      expect(savedUndo(conn, copy).past).toEqual([{ ...placed, clipId: owner }]);
+      expect(savedUndo(conn, copy).future).toEqual([{ ...step, clipId: owner }]);
+      const app = appLibrary();
+      try {
+        const receipt = savedUndo(conn, copy).future[0];
+        if (receipt.kind !== 'callout') throw new Error('Expected a Spotlight edit');
+        await app.callouts.replayCallout(copy, receipt, 'redo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual([
+          { ...step.after, clipId: owner },
+          { ...arrow, clipId: owner },
+        ]);
+        await app.callouts.replayCallout(copy, receipt, 'undo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual(calloutsFromSegment(copied));
+        const toggled = { ...arrow, keepLoss: !arrow.keepLoss };
+        expect(await app.callouts.editCallout(copy, owner, arrow, toggled, 'edit')).toBe(true);
+        // A concurrent edit from before the toggle must not overwrite the preference.
+        await expect(
+          app.callouts.editCallout(copy, owner, arrow, { ...arrow, x: 0.6 }, 'edit'),
+        ).rejects.toThrow('The spotlight changed');
+        const toggle = savedUndo(conn, copy).past.at(-1)!;
+        if (toggle.kind !== 'callout') throw new Error('Expected a Spotlight edit');
+        expect(toggle).toMatchObject({ before: arrow, after: toggled });
+        await app.callouts.replayCallout(copy, toggle, 'undo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual(calloutsFromSegment(copied));
+        await app.callouts.replayCallout(copy, toggle, 'redo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual([
+          { ...fixed, clipId: owner },
+          { ...toggled, clipId: owner },
+        ]);
+      } finally {
+        app.client.expoDb.closeSync();
+      }
+    }
+    expect(savedUndo(conn, D).past).toEqual([placed]);
+  });
+
+  it('combines disjoint aliases in paint order, keeps extension fields and rejects conflicting IDs', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const wire = buildProject(conn, { draftIds: [D], now: 1, byteLength });
+    const row = wire.tables.segments.find((s) => s.id === S1)!;
+    const [point] = JSON.parse(row.spotlights as string);
+    const common = { ...point, extension: { note: 'spotlights', keys: [1, 'callouts'] } };
+    const last = { ...point, id: 'legacy-only' };
+    const first = { ...point, id: 'new-only' };
+    row.spotlights = JSON.stringify([first, common]);
+    row.callouts = JSON.stringify([last, Object.fromEntries(Object.entries(common).reverse())]);
+    const read = () => checkProject(wire).tables.segments.find((s) => s.id === S1)!;
+    expect(JSON.parse(read().callouts as string)).toEqual([first, common, last]);
+    expect(read().spotlights).toBeUndefined();
+    expect(row.spotlights).toBe(JSON.stringify([first, common]));
+    row.callouts = JSON.stringify([{ ...common, extension: { replacement: true } }]);
+    expect(read).toThrow('Conflicting .pulse spotlight definitions for ID "point"');
+    row.callouts = JSON.stringify([last, last]);
+    expect(read).toThrow();
+    delete row.callouts;
+    row.futureColumn = 7;
+    expect(read).toThrow('newer version');
+  });
+
   it('copy import (.pulse v2 file) gives identical rows except remapped ids and paths', async () => {
     const source = newDevice();
     use(source);
@@ -686,6 +925,10 @@ describe('schema-driven project document', () => {
     expect(await pulseFileKind(uri)).toBe('project');
     const [newDraft] = await importProjectFile(dst, uri, fresh);
     expect(newDraft).toBe('new-D');
+    // An older PulseKit reads captions off from the legacy setting, so the copy gets one too.
+    expect(
+      dst.getFirstSync('SELECT value FROM settings WHERE key = ?', 'captions.off:new-D'),
+    ).toEqual({ value: 'true' });
 
     const swap = (v: unknown) =>
       JSON.parse(
@@ -1019,13 +1262,30 @@ describe('undo history in .pulse files', () => {
   it('round trips an empty draft with dormant Redo clips under fresh IDs, without touching the source', async () => {
     const conn = await openMigrated();
     const original = seedUndoFixture(conn);
+    const sourceStep = original.future[0];
+    if (sourceStep.kind !== 'added' || !sourceStep.taken)
+      throw new Error('Expected dormant addition');
+    sourceStep.taken.rows[0].callouts = JSON.stringify([
+      { id: 'saved-point', type: 'circle', x: 0.3, y: 0.4, startMs: 0, endMs: 1200 },
+    ]);
+    conn.runSync('UPDATE drafts SET undo_history = ? WHERE id = ?', JSON.stringify(original), D);
     const sourceSaved = JSON.stringify(original);
     const uri = await exportDrafts(conn, [D], 12345);
     const archive = unzipSync(readFileSync(new File(uri).path));
-    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    const wire = JSON.parse(strFromU8(archive['project.json']));
+    const dormant = JSON.parse(wire.tables.drafts[0].undoHistory).future[0].taken.rows[0];
+    expect(dormant.spotlights).toBe(sourceStep.taken.rows[0].callouts);
+    expect(dormant.callouts).toBeUndefined();
+    expect(dormant.title).toBeUndefined();
+    const doc = checkProject(wire);
     expect(doc.tables.segments).toEqual([]);
     const archived = parsePersistedHistory(doc.tables.drafts[0].undoHistory as string, D)!;
-    expect(archived).toEqual(original);
+    // A regular clip is also portable to readers predating still capture.
+    expect(archived).toEqual(
+      JSON.parse(sourceSaved, (key, value) =>
+        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
+      ),
+    );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(
       new Set([VOICEOVER, ...historyMediaPaths(original)].filter((p) => byteLength(p) !== null)),
     );
@@ -1069,6 +1329,10 @@ describe('undo history in .pulse files', () => {
     const app = appLibrary();
     try {
       await app.drafts.restoreSegments(addition.taken);
+      expect(
+        conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id=?', row.id)
+          ?.callouts,
+      ).toBe(sourceStep.taken.rows[0].callouts);
       expect(
         conn.getFirstSync<{ n: number }>(
           'SELECT count(*) AS n FROM segments WHERE draft_id = ?',
@@ -1571,10 +1835,19 @@ describe('undo history in .pulse files', () => {
     const step = history.future[0];
     if (step.kind !== 'added' || !step.taken) throw new Error('Expected addition');
     const before = { ...step.taken, rows: [{ ...step.taken.rows[0], id: S1 }], transcripts: [] };
+    const overlays = JSON.stringify([
+      { id: 'split-point', type: 'rectangle', x: 0.35, y: 0.8, startMs: 40, endMs: 400 },
+    ]);
+    before.rows[0].callouts = overlays;
     step.splits = [{ before, rightId: 'right-half', firstInsertedId: S2 }];
     step.taken.replaced = before.rows;
+    conn.runSync('UPDATE drafts SET undo_history = ? WHERE id = ?', JSON.stringify(history), D);
     const doc = buildProject(conn, { draftIds: [D], now: 0, byteLength });
-    doc.tables.drafts[0].undoHistory = JSON.stringify(history);
+    const archived = JSON.parse(doc.tables.drafts[0].undoHistory as string).future[0];
+    for (const row of [archived.taken.replaced[0], archived.splits[0].before.rows[0]]) {
+      expect(row.spotlights).toBe(overlays);
+      expect(row.callouts).toBeUndefined();
+    }
     let n = 0;
     const plan = planCopy(checkProject(doc), () => `split-copy-${++n}`);
     const copied = parsePersistedHistory(
@@ -1587,6 +1860,7 @@ describe('undo history in .pulse files', () => {
     const added = copied.future[0];
     if (added.kind !== 'added' || !added.taken) throw new Error('Expected addition');
     expect(added.taken.replaced?.[0]).toEqual(added.splits?.[0].before.rows[0]);
+    expect(added.taken.replaced?.[0].callouts).toBe(overlays);
   });
 
   it('rejects a malformed or stale archive history before minting IDs or touching the library', async () => {
@@ -1889,6 +2163,34 @@ describe('referencedMediaPaths and library safety', () => {
     expect([...referencedMediaPaths(conn)].sort()).toEqual(FIXTURE_MEDIA);
   });
 
+  it('retains and remaps the full photo, and refuses a transfer that omits it', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const original = P(S4, '.still.heic', D2);
+    const doc = buildProject(conn, { draftIds: [D2], now: 0, byteLength });
+    let id = 0;
+    const plan = planCopy(checkProject(doc), () => `still-copy-${++id}`);
+    const copied = plan.rows.segments[0].stillImage as string;
+    expect(copied).toMatch(`drafts/${plan.draftIds[0]}/segments/`);
+    expect(plan.files.get(copied)).toBe(original);
+    const ordinary = buildProject(conn, { draftIds: [D], now: 0, byteLength });
+    expect(ordinary.tables.segments.every((row) => !('stillImage' in row))).toBe(true);
+    const badPhoto = 'drafts/unknown/segments/not-a-photo.mp4';
+    expect(() =>
+      checkProject({
+        ...doc,
+        tables: {
+          ...doc.tables,
+          segments: doc.tables.segments.map((row) => ({ ...row, stillImage: badPhoto })),
+        },
+        media: [...doc.media, { path: badPhoto, byteLength: 10 }],
+      }),
+    ).toThrow();
+    expect(() =>
+      checkProject({ ...doc, media: doc.media.filter((m) => m.path !== original) }),
+    ).toThrow();
+  });
+
   it('refuses ids and paths that could reach outside drafts/', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -2074,6 +2376,138 @@ describe('snapshots and launch recovery', () => {
 });
 
 describe('library backup', () => {
+  it.each([
+    { base: 33, preview: false },
+    { base: 31, preview: true },
+    { base: 32, preview: true },
+    { base: 33, preview: true },
+  ])(
+    'upgrades a library and its backup from migration $base (title preview: $preview)',
+    async ({ base, preview }) => {
+      const src = await openMigrated(base);
+      src.runSync("INSERT INTO drafts(id,name) VALUES('bridge','Inspection')");
+      const file = 'drafts/bridge/segments/one.mp4';
+      src.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,label,original_filename,duration_ms) VALUES('one','bridge',0,'7',?,1000)",
+        file,
+      );
+      media(file);
+      const photo = 'drafts/bridge/segments/one.still.heic';
+      if (base >= 32) {
+        src.runSync("UPDATE segments SET still_image=? WHERE id='one'", photo);
+        media(photo);
+      }
+      if (base >= 33) src.runSync("UPDATE segments SET hold_end_ms=250 WHERE id='one'");
+      if (preview) {
+        // The installed trial's actual DDL and journal timestamp, independent of this build's.
+        src.execSync('ALTER TABLE segments ADD title text');
+        src.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',1796706195567)");
+        src.runSync("UPDATE segments SET title='Bridge 🌉' WHERE id='one'");
+      }
+      const backup = oldBackup(src, base >= 32 ? [file, photo] : [file]);
+      const verify = async (conn: SQLiteDatabase) => {
+        await migrateSchema(conn);
+        await migrateSchema(conn);
+        expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
+        expect(
+          conn.getFirstSync(
+            "SELECT label,title,original_filename,still_image,hold_end_ms FROM segments WHERE id='one'",
+          ),
+        ).toEqual({
+          label: '7',
+          title: preview ? 'Bridge 🌉' : null,
+          original_filename: file,
+          still_image: base >= 32 ? photo : null,
+          hold_end_ms: base >= 33 ? 250 : null,
+        });
+      };
+      await verify(src);
+      use(newDevice());
+      const dest = await openMigrated();
+      await restoreLibraryBackup(dest, backup, 100);
+      dest.closeSync();
+      const restored = openLibrary(200);
+      expect(restored.restored).toBe(true);
+      await verify(restored.conn);
+      expect(readMedia(file)).toBe(`bytes of ${file}`);
+      if (base >= 32) expect(readMedia(photo)).toBe(`bytes of ${photo}`);
+    },
+  );
+
+  it('upgrades the installed callout beta and its backup while preserving moved targets, manual ends, captions and Undo', async () => {
+    const src = await openMigrated(29);
+    // Build 5 shipped these columns but has never run main's captions_off migration.
+    const betaVersion = 1796441323813;
+    src.execSync(
+      'ALTER TABLE drafts ADD burn_captions integer DEFAULT false NOT NULL; ALTER TABLE segments ADD callouts text',
+    );
+    src.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',?)", betaVersion);
+    src.runSync("INSERT INTO drafts(id,burn_captions) VALUES('beta',1)");
+    const file = 'drafts/beta/segments/one.mp4';
+    const move = {
+      id: 'star',
+      type: 'text',
+      text: 'Save here',
+      startMs: 400,
+      endMs: 810,
+      x: 0.78,
+      y: 0.33,
+    };
+    const overlays = JSON.stringify([move]);
+    const caption = JSON.stringify({ file, words: [{ text: 'hello', t0: 1, t1: 80 }] });
+    src.runSync(
+      'INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,callouts,caption_edit) VALUES(?,?,?,?,?,?,?)',
+      'one',
+      'beta',
+      0,
+      file,
+      1000,
+      overlays,
+      caption,
+    );
+    const history = JSON.stringify({
+      version: 1,
+      checkpoint: historyCheckpoint(src, 'beta'),
+      past: [
+        {
+          kind: 'callout',
+          clipId: 'one',
+          before: { ...move, x: 0.5, y: 0.5 },
+          after: move,
+          index: 0,
+        },
+      ],
+      future: [],
+    });
+    src.runSync('UPDATE drafts SET undo_history=? WHERE id=?', history, 'beta');
+    src.runSync("INSERT INTO settings(key,value) VALUES('captions.off:beta','true')");
+    media(file);
+    const backup = oldBackup(src, [file]);
+    const verify = async (conn: SQLiteDatabase) => {
+      expect(schemaVersion(conn)).toBe(betaVersion);
+      await migrateSchema(conn);
+      await migrateSchema(conn); // a second launch is idempotent
+      expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
+      expect(
+        conn.getFirstSync(
+          "SELECT burn_captions,captions_off,undo_history FROM drafts WHERE id='beta'",
+        ),
+      ).toEqual({ burn_captions: 1, captions_off: 1, undo_history: history });
+      expect(
+        conn.getFirstSync("SELECT callouts,caption_edit FROM segments WHERE id='one'"),
+      ).toEqual({ callouts: overlays, caption_edit: caption });
+    };
+    await verify(src);
+    use(newDevice());
+    const dest = await openMigrated();
+    await restoreLibraryBackup(dest, backup, 100);
+    dest.closeSync();
+    const restored = openLibrary(200);
+    expect(restored.restored).toBe(true);
+    await verify(restored.conn);
+    expect(readMedia(file)).toBe(`bytes of ${file}`);
+  });
+
   it('round-trips the whole library, media included (exports merged again)', async () => {
     const source = newDevice();
     use(source);
@@ -2100,7 +2534,7 @@ describe('library backup', () => {
     expect(existsSync(join(env.docDir, 'drafts/gone-draft'))).toBe(false); // never carried
   });
 
-  it('restores a backup from an older schema, then migrates it', async () => {
+  it('restores an archive predating local tables and keeps this phone’s capture receipts', async () => {
     const source = newDevice();
     use(source);
     const src = await openMigrated(17); // before caption edits (0018) and link places (0019)
@@ -2109,15 +2543,19 @@ describe('library backup', () => {
       `INSERT INTO segments (id, draft_id, sort_order, label, original_filename, duration_ms) VALUES ('old-1', 'old', 0, '1', 'drafts/old/segments/old-1.mp4', 1000)`,
     );
     media('drafts/old/segments/old-1.mp4');
+    writeInbox(src, 'settings', 'foreign');
     const uri = oldBackup(src, ['drafts/old/segments/old-1.mp4']);
 
     const target = newDevice();
     use(target);
     const dst = await openMigrated();
+    writeInbox(dst, 'settings', 'pending-upgrade');
+    writeInbox(dst, 'local_settings', 'pending-local');
     await restoreLibraryBackup(dst, uri, 100);
     dst.closeSync();
     const relaunched = openLibrary(200);
-    expect(schemaVersion(relaunched.conn)).toBe(migrations.journal.entries[17].when);
+    expect(readInbox(relaunched.conn, 'settings')).toBe(inboxValue('pending-upgrade'));
+    expect(readInbox(relaunched.conn, 'local_settings')).toBe(inboxValue('pending-local'));
     await migrate(drizzle(relaunched.conn), migrations);
     expect(schemaVersion(relaunched.conn)).toBe(APP_SCHEMA_VERSION);
     const rows = drizzle(relaunched.conn, { schema }).select().from(schema.segments).all();
@@ -2356,11 +2794,14 @@ describe('library backup', () => {
     use(source);
     const src = await openMigrated();
     seedFixture(src); // with src's own job, receipt and installation id
+    writeInbox(src, 'settings', 'pending-upgrade');
     const uri = await createLibraryBackup(src, 42);
     const archive = unzipSync(readFileSync(new File(uri).path));
     const copy = join(source.cacheDir, 'backed-up.db');
     writeFileSync(copy, archive['pulse.db']);
     const backedUp = sqlite.openDatabaseSync('backed-up.db', {}, source.cacheDir);
+    expect(backedUp.getFirstSync('SELECT value FROM settings WHERE key = ?', inboxKey)).toBeNull();
+    expect(readInbox(src, 'settings')).toBe(inboxValue('pending-upgrade'));
     for (const t of LOCAL) {
       expect([t, backedUp.getAllSync(`SELECT * FROM ${t}`)]).toEqual([t, []]);
     }
@@ -2388,6 +2829,20 @@ describe('library backup', () => {
       expect.objectContaining({ id: D, contextKey: CONTEXT_KEY, createdVia: 'host' }),
       expect.objectContaining({ id: D2, contextKey: null, createdVia: 'app' }),
     ]);
+  });
+
+  it('drops a foreign screen recording receipt when restoring an older build’s backup to a fresh install', async () => {
+    const src = await openMigrated();
+    writeInbox(src, 'settings', 'foreign');
+    const uri = oldBackup(src, []);
+    use(newDevice());
+    const dst = await openMigrated();
+    await restoreLibraryBackup(dst, uri, 100);
+    dst.closeSync();
+    const relaunched = openLibrary(200);
+    expect(relaunched.restored).toBe(true);
+    expect(readInbox(relaunched.conn, 'settings')).toBeUndefined();
+    expect(readInbox(relaunched.conn, 'local_settings')).toBeUndefined();
   });
 
   it('never restores upload destinations (their tokens stay on this phone)', async () => {
@@ -2557,6 +3012,7 @@ function appLibrary(withUndo = false) {
   let mods!: {
     client: typeof import('./client');
     drafts: typeof import('./drafts');
+    callouts: typeof import('./callouts');
     voiceovers: typeof import('./voiceovers');
     host: typeof import('./host-context');
     settings: typeof import('./local-settings');
@@ -2573,6 +3029,7 @@ function appLibrary(withUndo = false) {
       gate: jest.requireActual<typeof import('./migrate')>('./migrate'),
       client: jest.requireActual<typeof import('./client')>('./client'),
       drafts: jest.requireActual<typeof import('./drafts')>('./drafts'),
+      callouts: jest.requireActual<typeof import('./callouts')>('./callouts'),
       voiceovers: jest.requireActual<typeof import('./voiceovers')>('./voiceovers'),
       host: jest.requireActual<typeof import('./host-context')>('./host-context'),
       settings: jest.requireActual<typeof import('./local-settings')>('./local-settings'),

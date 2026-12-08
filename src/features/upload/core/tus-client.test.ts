@@ -41,9 +41,14 @@ type ChunkCall = {
   headers: Record<string, string>;
 };
 
-/** Hand-rolled stand-in for the native per-chunk upload task: records calls, returns the next programmed result. Each programmed result may carry `ticks` — in-flight byte counts to report through `onProgress` before resolving. */
+/** Hand-rolled stand-in for the native per-chunk upload task: records calls, returns the next programmed result. Each programmed result may carry `ticks` — in-flight byte counts to report through `onProgress` before resolving — and `redirected`, as the native task reports a redirect it followed. */
 function createChunkStub(
-  results: { status: number; headers?: Record<string, string>; ticks?: number[] }[],
+  results: {
+    status: number;
+    headers?: Record<string, string>;
+    ticks?: number[];
+    redirected?: boolean;
+  }[],
 ) {
   const calls: ChunkCall[] = [];
   const queue = [...results];
@@ -58,7 +63,8 @@ function createChunkStub(
     const next = queue.shift();
     if (!next) throw new Error('No stubbed chunk result');
     for (const tick of next.ticks ?? []) onProgress?.(tick);
-    return { status: next.status, headers: next.headers ?? {} };
+    const result = { status: next.status, headers: next.headers ?? {} };
+    return next.redirected === undefined ? result : { ...result, redirected: next.redirected };
   };
   return { uploadChunk, calls };
 }
@@ -183,6 +189,7 @@ describe('uploadViaTus', () => {
     expect(headers.Authorization).toBe('Bearer tok');
     expect(headers['Upload-Metadata']).toContain(`artifactId ${btoa(ARTIFACT_ID)}`);
     expect(headers['Upload-Metadata']).toContain(`kind ${btoa('video')}`);
+    expect(headers['Upload-Metadata']).not.toContain('pulseFormat ');
 
     expect(chunkCalls).toHaveLength(1);
     expect(chunkCalls[0].offset).toBe(0);
@@ -720,6 +727,26 @@ describe('uploadViaTus', () => {
     expect(metadata).toContain(`checksum ${btoa('sha256:deadbeef')}`);
   });
 
+  it('marks a packaged video as mp4-v1 on its TUS creation request', async () => {
+    const { fetchImpl, calls } = createFetchStub({
+      POST: [new Response(null, { status: 201, headers: { location: '/pulsevault/upload/abc' } })],
+      HEAD: [new Response(null, { status: 200, headers: { 'upload-offset': '0' } })],
+    });
+    await uploadViaTus({
+      server: SERVER,
+      token: null,
+      artifactId: ARTIFACT_ID,
+      filename: 'published.mp4',
+      kind: 'video',
+      pulseFormat: 'mp4-v1',
+      file: fakeFile(0) as never,
+      fetchImpl,
+      uploadChunk: createChunkStub([]).uploadChunk,
+    });
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers['Upload-Metadata'].split(',')).toContain(`pulseFormat ${btoa('mp4-v1')}`);
+  });
+
   it('includes an ASCII name in Upload-Metadata, and omits it when unset', async () => {
     const run = async (name?: string) => {
       const { fetchImpl, calls } = createFetchStub({
@@ -904,6 +931,48 @@ describe('uploadViaTus', () => {
       ).rejects.toBeInstanceOf(TusUploadError);
 
       expect(leaked).toHaveLength(0);
+    });
+
+    // The PATCH runs in a native task, not `fetch`: on iOS its background session follows a
+    // redirect itself and reports `redirected`; on Android it doesn't follow, so the 3xx comes back.
+    it.each([
+      ['a followed redirect that answered 204', { ...chunkOk(20), redirected: true }, undefined],
+      ['a followed redirect that answered 401', { status: 401, redirected: true }, undefined],
+      ['a followed redirect that answered 404', { status: 404, redirected: true }, undefined],
+      ['a followed redirect whose task then failed', { status: 0, redirected: true }, undefined],
+      ['a 307', { status: 307, headers: { Location: 'https://evil.example/collect' } }, 307],
+      ['a 302', { status: 302, headers: { Location: 'https://evil.example/collect' } }, 302],
+    ])('fails a PATCH answered by %s once, without retrying', async (_, answer, statusCode) => {
+      const file = fakeFile(20);
+      const { fetchImpl, calls } = createFetchStub({
+        POST: [
+          new Response(null, { status: 201, headers: { location: '/pulsevault/upload/abc' } }),
+        ],
+        HEAD: [new Response(null, { status: 200, headers: { 'upload-offset': '0' } })],
+      });
+      const { uploadChunk, calls: chunkCalls } = createChunkStub([answer, chunkOk(20)]);
+
+      const error = await uploadViaTus({
+        server: SERVER,
+        token: 'tok',
+        artifactId: ARTIFACT_ID,
+        filename: 'clip.mp4',
+        kind: 'video',
+        file: file as never,
+        fetchImpl,
+        uploadChunk,
+      }).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(TusUploadError);
+      expect(error).toMatchObject({
+        message: 'Server returned a redirect instead of a direct response',
+        retryable: false,
+      });
+      // A followed redirect's status is the other server's: it can't ask for a token refresh
+      // (401) or a renewed upload (404).
+      expect((error as TusUploadError).statusCode).toBe(statusCode);
+      expect(chunkCalls).toHaveLength(1);
+      expect(calls.filter((c) => c.init?.method === 'HEAD')).toHaveLength(1);
     });
   });
 });

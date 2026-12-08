@@ -66,9 +66,11 @@ describe('boundaries and anchors', () => {
       { label: '2', durationMs: 2000 },
       { label: '3', durationMs: 500 },
     ];
-    expect(cursorA11yValue(boundaryOf(kept, ids), clips)).toBe('between clips 1 and 2, at 0:01');
+    expect(cursorA11yValue(boundaryOf(kept, ids), clips)).toBe(
+      'between Beat 1 and Beat 2, at 0:01',
+    );
     expect(insertChipText(boundaryOf(kept, ids), clips)).toBe(
-      'Adding at 0:01 · between clips 1 and 2',
+      'Adding at 0:01 · between Beat 1 and Beat 2',
     );
   });
 
@@ -107,12 +109,12 @@ describe('boundaries and anchors', () => {
   it('shows the pending point inside its thumbnail and announces its exact time', () => {
     const clips = [
       { label: '1', durationMs: 1000 },
-      { label: '2', durationMs: 2000 },
+      { label: '2', title: 'River crossing', durationMs: 2000 },
       { label: '3', durationMs: 500 },
     ];
     expect(cursorPosition(exact, ids, clips)).toBe(1.5);
-    expect(insertChipForAnchor(exact, ids, clips)).toBe('Adding at 0:02 · inside clip 2');
-    expect(cursorA11yForAnchor(exact, ids, clips)).toBe('inside clip 2, at 0:02');
+    expect(insertChipForAnchor(exact, ids, clips)).toBe('Adding at 0:02 · inside River crossing');
+    expect(cursorA11yForAnchor(exact, ids, clips)).toBe('inside River crossing, at 0:02');
     expect(cursorA11yForAnchor(exact, ['a', 'c'], [clips[0], clips[2]])).toBe(
       'Insertion target unavailable. Move the insert point.',
     );
@@ -209,9 +211,9 @@ describe('copy', () => {
   ];
 
   it('names places by the clips’ labels, or their place when unlabelled', () => {
-    expect(insertPlace(0, clips)).toBe('before clip 1');
-    expect(insertPlace(1, clips)).toBe('between clips 1 and 7');
-    expect(insertPlace(2, clips)).toBe('between clips 7 and 3');
+    expect(insertPlace(0, clips)).toBe('before Beat 1');
+    expect(insertPlace(1, clips)).toBe('between Beat 1 and Beat 7');
+    expect(insertPlace(2, clips)).toBe('between Beat 7 and Beat 3');
     expect(insertPlace(3, clips)).toBe('at the end');
   });
 
@@ -222,13 +224,13 @@ describe('copy', () => {
   });
 
   it('writes the chip, and none at the end', () => {
-    expect(insertChipText(1, clips)).toBe('Adding at 0:03 · between clips 1 and 7');
-    expect(insertChipText(0, clips)).toBe('Adding at 0:00 · before clip 1');
+    expect(insertChipText(1, clips)).toBe('Adding at 0:03 · between Beat 1 and Beat 7');
+    expect(insertChipText(0, clips)).toBe('Adding at 0:00 · before Beat 1');
     expect(insertChipText(3, clips)).toBeNull();
   });
 
   it('gives VoiceOver the place and the time', () => {
-    expect(cursorA11yValue(1, clips)).toBe('between clips 1 and 7, at 0:03');
+    expect(cursorA11yValue(1, clips)).toBe('between Beat 1 and Beat 7, at 0:03');
     expect(cursorA11yValue(3, clips)).toBe('at the end');
   });
 });
@@ -298,7 +300,7 @@ describe('the order on screen after a drop', () => {
         boundaryOf(anchor, shown),
         shown.map((label) => ({ label, durationMs: 1000 })),
       ),
-    ).toBe('Adding at 0:01 · between clips c and a');
+    ).toBe('Adding at 0:01 · between Beat c and Beat a');
     // Against the stored order, not caught up yet, it would be drawn a boundary off.
     expect(boundaryOf(anchor, stored)).toBe(0);
     // A tap maps against the order on screen too.

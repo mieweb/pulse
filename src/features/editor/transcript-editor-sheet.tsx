@@ -1,16 +1,30 @@
 import { probe } from '@mieweb/pulse-editor';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  I18nManager,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
-import type { TranscriptCutRequest } from '@/db/drafts';
+import { serializeCaptionEdit } from '@/db/captions';
+import type { BeatTranscriptEdit, ReviewedTranscript, TranscriptCutRequest } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
+import type { ScreenCapturePort } from '@/features/recorder/contract';
+import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { createQuietPauseAnalyzer } from '@/features/transcription/audio-pause-analysis';
-import type { CaptionWord } from '@/features/transcription/caption-edits';
+import {
+  removeWords,
+  replaceWordText,
+  type CaptionWord,
+} from '@/features/transcription/caption-edits';
 import {
   DEFAULT_FILLER_WORDS,
   findFillerCandidates,
@@ -21,6 +35,9 @@ import { planTranscriptCut } from '@/utils/bulk-transcript-cut';
 import { clipRender, type ClipWindow } from '@/utils/segment-window';
 import { userMessage } from '@/utils/user-message';
 import { CommandButton } from './editor-controls';
+import { TranscriptConfirmation } from './transcript-confirmation';
+import { TranscriptWordForm } from './transcript-word-form';
+import { TranscriptModeSwitch, TranscriptTool } from './transcript-toolbar';
 import { transcriptSelectionRanges } from './transcript-selection';
 import { useTranscriptDrag } from './use-transcript-drag';
 export type TranscriptSource = {
@@ -28,7 +45,9 @@ export type TranscriptSource = {
   sourceKey: string;
   uri: string;
   label: string;
-  words: CaptionWord[];
+  words: readonly CaptionWord[];
+  recordedWords?: readonly CaptionWord[];
+  hasTranscript: boolean;
   fps: number | null;
   sourceMuted?: boolean;
   transcript?: {
@@ -49,39 +68,52 @@ type Candidate = CleanupCandidate & {
 };
 const PAUSE_OPTIONS_MS = [400, 700, 1000, 1500, 2000];
 const seconds = (ms: number) =>
-  `${(Math.round(ms / 100) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s`;
+  ms > 0 && ms < 100
+    ? `${Math.round(ms).toLocaleString()} ms`
+    : `${(ms / 1000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s`;
 const wordId = (source: TranscriptSource, index: number) => `${source.segment.id}:word:${index}`;
-/** A frozen transcript review: selection and analysis propose source cuts; Apply commits once. */
+const reviewedTranscript = (source: TranscriptSource): ReviewedTranscript => ({
+  clipId: source.segment.id,
+  sourceKey: source.sourceKey,
+  captionKey: source.segment.captionEdit,
+  transcript: source.transcript,
+});
+/** Each save checks the reviewed source. Caption edits advance the review; a video cut ends it. */
 export function TranscriptEditorSheet({
   sources,
   initialClipId,
   onApply,
+  onEdit,
   onPreview,
   onStopPreview,
+  screenCapture,
   onClose,
 }: {
   sources: readonly TranscriptSource[];
   initialClipId: string | null;
   onApply: (requests: TranscriptCutRequest[]) => Promise<void>;
+  onEdit: (edits: BeatTranscriptEdit[]) => Promise<void>;
   onPreview: (clipId: string, startMs: number, endMs: number) => void;
   onStopPreview: () => void;
+  screenCapture?: ScreenCapturePort;
   onClose: () => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const [frozen] = useState(() =>
+  const { insets, stopBar } = useSheetStopBar(screenCapture);
+  const [frozen, setFrozen] = useState(() =>
     sources.map((source) => ({
       ...source,
-      segment: { ...source.segment },
-      words: source.words.map((word) => ({ ...word })),
-      transcript: source.transcript && { ...source.transcript },
+      recordedWords: source.recordedWords ?? source.words,
     })),
   );
   const currentId = frozen.some((source) => source.segment.id === initialClipId)
     ? initialClipId
     : (frozen[0]?.segment.id ?? null);
   const [scope, setScope] = useState<'beat' | 'pulse'>('beat');
-  const [mode, setMode] = useState<'words' | 'cleanup'>('words');
+  const [mode, setMode] = useState<'captions' | 'cut' | 'cleanup'>('captions');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [dialog, setDialog] = useState<'edit' | 'delete' | 'cut' | null>(null);
+  const [notice, setNotice] = useState('');
   const [rates, setRates] = useState(
     () => new Map(frozen.map((source) => [source.segment.id, source.fps])),
   );
@@ -98,7 +130,8 @@ export function TranscriptEditorSheet({
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<ReadonlySet<string>>(new Set());
   const [analysis, setAnalysis] = useState<{
-    done: number;
+    label: string;
+    position: number;
     total: number;
   } | null>(null);
   const [analyzed, setAnalyzed] = useState(false);
@@ -110,12 +143,12 @@ export function TranscriptEditorSheet({
     scope === 'pulse' ? frozen : frozen.filter((source) => source.segment.id === currentId);
   const words: Word[] = scoped.flatMap((source) => {
     const rendered = clipRender(source.segment);
-    return source.words.flatMap((word, index) => {
+    const shownWords = mode === 'captions' ? source.words : source.recordedWords;
+    return shownWords.flatMap((word, index) => {
       const mid = (word.t0 + word.t1) * 5;
-      return Number.isFinite(mid) &&
-        word.t1 > word.t0 &&
-        mid >= rendered.inMs &&
-        mid < rendered.outMs
+      // Splitting a short caption can round both word boundaries to the same centisecond.
+      const validTiming = mode === 'captions' ? word.t1 >= word.t0 : word.t1 > word.t0;
+      return Number.isFinite(mid) && validTiming && mid >= rendered.inMs && mid < rendered.outMs
         ? [{ id: wordId(source, index), source, index, word }]
         : [];
     });
@@ -123,8 +156,9 @@ export function TranscriptEditorSheet({
   const { scrollRef: transcriptScrollRef, ...drag } = useTranscriptDrag({
     words: words.map((entry) => ({ id: entry.id, group: entry.source.segment.id })),
     selected: selectedWords,
-    enabled: mode === 'words' && !applying && analysis === null,
+    enabled: mode !== 'cleanup' && !dialog && !applying && analysis === null,
     onStart: () => {
+      setNotice('');
       setRangeMode(false);
       setRangeAnchor(null);
       setDraggedSelection(true);
@@ -141,6 +175,7 @@ export function TranscriptEditorSheet({
     },
   });
   useEffect(() => {
+    if (mode === 'captions') return;
     let live = true;
     void (async () => {
       try {
@@ -167,7 +202,7 @@ export function TranscriptEditorSheet({
     return () => {
       live = false;
     };
-  }, [frozen, retry]);
+  }, [frozen, retry, mode]);
   useEffect(
     () => () => {
       abort.current?.abort();
@@ -181,6 +216,15 @@ export function TranscriptEditorSheet({
   };
   const close = () => {
     if (applyingRef.current) return;
+    if (dialog) {
+      setDialog(null);
+      setError(null);
+      return;
+    }
+    if (toolsOpen) {
+      setToolsOpen(false);
+      return;
+    }
     drag.cancel();
     stopAnalysis();
     onStopPreview();
@@ -193,17 +237,32 @@ export function TranscriptEditorSheet({
     setAnalyzed(false);
     setError(null);
   };
+  const clearSelection = () => {
+    setRangeMode(false);
+    setSelectedWords(new Set());
+    setDraggedSelection(false);
+    setRangeAnchor(null);
+    setNotice('');
+  };
+  const changeView = (next: typeof mode) => {
+    if (next === mode) return;
+    invalidateAnalysis();
+    onStopPreview();
+    clearSelection();
+    setMode(next);
+    setToolsOpen(false);
+    setCursor(0);
+  };
   const changeScope = (next: 'beat' | 'pulse') => {
     if (next === scope) return;
     invalidateAnalysis();
     onStopPreview();
+    clearSelection();
     setScope(next);
-    setSelectedWords(new Set());
-    setDraggedSelection(false);
-    setRangeAnchor(null);
     setCursor(0);
   };
   const toggleWord = (entry: Word) => {
+    setNotice('');
     setDraggedSelection(false);
     setCursor(words.findIndex((word) => word.id === entry.id));
     if (rangeMode) {
@@ -240,10 +299,10 @@ export function TranscriptEditorSheet({
     abort.current = controller;
     const scan = createQuietPauseAnalyzer(controller.signal);
     const proposed: Candidate[] = [];
-    setAnalysis({ done: 0, total: scoped.length });
     try {
       for (let i = 0; i < scoped.length; i++) {
         const source = scoped[i];
+        setAnalysis({ label: source.label, position: i + 1, total: scoped.length });
         const rendered = clipRender(source.segment);
         if (controller.signal.aborted) return;
         // Muted/no-audio material can be intentional B-roll. Automatic cleanup leaves it alone.
@@ -251,7 +310,9 @@ export function TranscriptEditorSheet({
         if (media?.audio) {
           const window = { startMs: rendered.inMs, endMs: rendered.outMs };
           const found = [
-            ...(fillers ? findFillerCandidates(source.words, DEFAULT_FILLER_WORDS, window) : []),
+            ...(fillers
+              ? findFillerCandidates(source.recordedWords, DEFAULT_FILLER_WORDS, window)
+              : []),
             ...(quiet
               ? await scan(source.uri, {
                   minPauseMs: pauseMs * rendered.speed,
@@ -269,7 +330,6 @@ export function TranscriptEditorSheet({
             });
         }
         if (controller.signal.aborted) return;
-        setAnalysis({ done: i + 1, total: scoped.length });
       }
       if (controller.signal.aborted) return;
       setCandidates(proposed);
@@ -291,7 +351,7 @@ export function TranscriptEditorSheet({
     }
   };
   const selectedRanges =
-    mode === 'words'
+    mode === 'cut'
       ? transcriptSelectionRanges(
           scoped.map((source) => ({ clipId: source.segment.id, ...clipRender(source.segment) })),
           words.map((entry) => ({
@@ -326,57 +386,44 @@ export function TranscriptEditorSheet({
     const plan = planTranscriptCut(source.segment, ranges, fps);
     if (!plan) continue;
     requests.push({
-      clipId: source.segment.id,
-      sourceKey: source.sourceKey,
-      captionKey: source.segment.captionEdit,
+      ...reviewedTranscript(source),
       ranges: plan.removed,
       fps,
-      transcript: source.transcript,
     });
     removedMs += plan.removedMs;
     cutCount += plan.removed.length;
   }
   const busy = applying || analysis !== null;
   const controlsBusy = busy || drag.dragging;
-  const apply = async () => {
-    if (
-      busy ||
-      drag.isActive() ||
-      abort.current ||
-      applyingRef.current ||
-      !requests.length ||
-      missingRate ||
-      (rangeMode && rangeAnchor !== null && mode === 'words')
-    )
-      return;
+  const commit = async (action: () => Promise<void>, fallback: string, context: string) => {
+    if (busy || drag.isActive() || abort.current || applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     setError(null);
     onStopPreview();
     try {
-      await onApply(requests);
-      onClose();
+      await action();
     } catch (failure) {
-      setError(
-        userMessage(
-          failure,
-          'Close and reopen this transcript, then review the cuts again.',
-          'apply transcript cuts',
-        ),
-      );
+      setError(userMessage(failure, fallback, context));
     } finally {
       applyingRef.current = false;
       setApplying(false);
     }
   };
-  const count = mode === 'words' ? words.length : candidates.length;
-  const activeWord = mode === 'words' ? words[Math.min(cursor, words.length - 1)] : null;
-  const activeCandidate =
-    mode === 'cleanup' ? candidates[Math.min(cursor, candidates.length - 1)] : null;
+  const canCut =
+    mode !== 'captions' &&
+    requests.length > 0 &&
+    !missingRate &&
+    !(rangeMode && rangeAnchor !== null && mode === 'cut');
+  const count = mode !== 'cleanup' ? words.length : candidates.length;
+  const lastIndex = Math.max(0, count - 1);
+  if (cursor > lastIndex) setCursor(lastIndex);
+  const activeWord = mode !== 'cleanup' ? words[cursor] : null;
+  const activeCandidate = mode === 'cleanup' ? candidates[cursor] : null;
   const currentLabel =
     activeWord?.word.text ??
     activeCandidate?.label ??
-    (mode === 'words' ? 'No transcript words' : 'Analyze to find cuts');
+    (mode !== 'cleanup' ? 'No transcript words' : 'Analyze to find cuts');
   const currentSelected = activeWord
     ? selectedWords.has(activeWord.id)
     : activeCandidate
@@ -384,16 +431,80 @@ export function TranscriptEditorSheet({
       : false;
   const preview = (source: TranscriptSource, startMs: number, endMs: number) =>
     onPreview(source.segment.id, startMs, endMs);
+  const selected = words.filter((entry) => selectedWords.has(entry.id));
+  const single = selected.length === 1 ? selected[0] : null;
+  const targets = [...new Set(words.map((entry) => entry.source))];
+  const subject = targets.length === 1 ? targets[0].label : `these ${targets.length} beats`;
+  const openDialog = (next: NonNullable<typeof dialog>) => {
+    if (controlsBusy || drag.isActive()) return;
+    onStopPreview();
+    setError(null);
+    setDialog(next);
+  };
+  const saveCaptions = (edits: BeatTranscriptEdit[], message: string) => {
+    if (mode !== 'captions' || !edits.length) return;
+    void commit(
+      async () => {
+        await onEdit(edits);
+        const byId = new Map(edits.map((edit) => [edit.clipId, edit.words]));
+        setFrozen((previous) =>
+          previous.map((source) => {
+            const saved = byId.get(source.segment.id);
+            if (!saved) return source;
+            const captionEdit = serializeCaptionEdit(clipRender(source.segment).file, saved);
+            return {
+              ...source,
+              segment: { ...source.segment, captionEdit },
+              words: saved,
+              hasTranscript: true,
+            };
+          }),
+        );
+        clearSelection();
+        setDialog(null);
+        setNotice(message);
+      },
+      'Couldn’t save these captions. Try again.',
+      'edit transcript captions',
+    );
+  };
+  const hideSelected = () => {
+    const indices = new Map<TranscriptSource, Set<number>>();
+    for (const { source, index } of selected) {
+      const group = indices.get(source) ?? new Set<number>();
+      group.add(index);
+      indices.set(source, group);
+    }
+    saveCaptions(
+      [...indices].map(([source, hidden]) => ({
+        ...reviewedTranscript(source),
+        words: removeWords(source.words, hidden),
+      })),
+      selected.length === 1
+        ? 'Word hidden from captions.'
+        : `${selected.length} words hidden from captions.`,
+    );
+  };
+  const selectionIncomplete = rangeMode && rangeAnchor !== null;
+  const hint =
+    mode === 'captions'
+      ? 'Select a word to correct it, or several to hide. Your edits appear in captions, including when burned into video.'
+      : mode === 'cut'
+        ? 'Select words from the recording to cut their picture and sound. Drag across a passage to include its pauses.'
+        : 'Listen to suggested cuts before removing fillers or quiet pauses. Very quiet speech can sound like silence.';
   return (
     <Modal
       visible
       animationType="slide"
       presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined}
-      allowSwipeDismissal={!applying && mode !== 'words'}
+      allowSwipeDismissal={mode === 'cleanup' && !applying && !toolsOpen && !dialog}
       onRequestClose={close}>
       <GestureHandlerRootView style={styles.flex}>
         <View
           onAccessibilityEscape={close}
+          accessibilityElementsHidden={dialog !== null}
+          importantForAccessibility={dialog ? 'no-hide-descendants' : 'auto'}
+          pointerEvents={dialog ? 'none' : 'auto'}
           style={[
             styles.sheet,
             {
@@ -402,7 +513,7 @@ export function TranscriptEditorSheet({
             },
           ]}>
           <ThemedText type="title3" accessibilityRole="header" style={styles.title}>
-            Edit transcript
+            Transcript
           </ThemedText>
           <GestureDetector gesture={drag.pan}>
             <View style={styles.flex} collapsable={false} onLayout={drag.viewportLayout}>
@@ -417,16 +528,15 @@ export function TranscriptEditorSheet({
                   keyboardShouldPersistTaps="handled"
                   testID="transcript.scroll">
                   <View style={styles.content}>
-                    {mode === 'words' ? (
+                    <ThemedText type="subheadline" themeColor="textSecondary">
+                      {hint}
+                    </ThemedText>
+                    {mode !== 'cleanup' ? (
                       <>
-                        <ThemedText type="footnote" themeColor="textSecondary">
-                          Drag across words to select a passage. Start on highlighted text to
-                          deselect. Swipe the margins to scroll. Range also works with two taps.
-                        </ThemedText>
                         {scoped.map((source) => (
                           <View
                             key={source.segment.id}
-                            style={styles.group}
+                            style={[styles.group, { backgroundColor: theme.card }]}
                             onLayout={(event) => drag.groupLayout(source.segment.id, event)}>
                             <ThemedText type="headline">{source.label}</ThemedText>
                             <View
@@ -454,7 +564,7 @@ export function TranscriptEditorSheet({
                                       {
                                         backgroundColor: selectedWords.has(entry.id)
                                           ? theme.accent
-                                          : theme.card,
+                                          : theme.backgroundElement,
                                         borderColor:
                                           entry.id === rangeAnchor ? theme.accent : 'transparent',
                                       },
@@ -475,8 +585,10 @@ export function TranscriptEditorSheet({
                               (entry) => entry.source.segment.id === source.segment.id,
                             ) && (
                               <ThemedText type="footnote" themeColor="textSecondary">
-                                No timed transcript yet. Use Captions in the editor to create one.
-                                Quiet-pause cleanup works without a transcript.
+                                {source.hasTranscript
+                                  ? 'No transcript words in this beat.'
+                                  : 'No timed transcript yet. Use Captions in the editor to create one.'}{' '}
+                                {mode === 'cut' && 'You can still analyze quiet pauses.'}
                               </ThemedText>
                             )}
                           </View>
@@ -485,21 +597,14 @@ export function TranscriptEditorSheet({
                     ) : (
                       <>
                         <ThemedText type="footnote" themeColor="textSecondary">
-                          Review detected fillers and measured quiet pauses before applying. Models
-                          may omit ums; very quiet speech can resemble silence. Muted and no-audio
-                          beats are skipped. Pauses use playback time, with 120 ms of breathing
-                          space kept at each side.
-                        </ThemedText>
-                        <ThemedText type="footnote" themeColor="textSecondary">
-                          Filler words: {DEFAULT_FILLER_WORDS.join(', ')}. Separate narration stays
-                          at its existing timeline position.
+                          Filler words include {DEFAULT_FILLER_WORDS.join(', ')}. Pauses keep 120 ms
+                          at either end.
                         </ThemedText>
                         {analysis && (
                           <View style={styles.progress}>
                             <ActivityIndicator />
                             <ThemedText type="subheadline">
-                              Analyzing beat {Math.min(analysis.done + 1, analysis.total)} of{' '}
-                              {analysis.total}…
+                              Analyzing {analysis.label} ({analysis.position} of {analysis.total})…
                             </ThemedText>
                           </View>
                         )}
@@ -573,7 +678,7 @@ export function TranscriptEditorSheet({
               styles.footer,
               { borderColor: theme.border, paddingBottom: Math.max(insets.bottom, 12) },
             ]}>
-            {error && (
+            {!dialog && error && (
               <ThemedText
                 type="footnote"
                 style={{ color: theme.warning }}
@@ -581,7 +686,7 @@ export function TranscriptEditorSheet({
                 {error}
               </ThemedText>
             )}
-            {prepareError && (
+            {mode !== 'captions' && prepareError && (
               <Pressable
                 onPress={() => {
                   setPrepareError(null);
@@ -595,233 +700,326 @@ export function TranscriptEditorSheet({
                 </ThemedText>
               </Pressable>
             )}
-            <ThemedText
-              type="footnote"
-              style={styles.summary}
-              accessibilityLiveRegion="polite"
-              testID="transcript.summary">
-              {missingRate
-                ? 'Reading source video…'
-                : `${cutCount} ${cutCount === 1 ? 'cut' : 'cuts'} · ${seconds(removedMs)} shorter`}
-            </ThemedText>
-            <View style={styles.row}>
-              <Choice
-                label={'This beat'}
-                selected={scope === 'beat'}
-                onPress={() => changeScope('beat')}
-                disabled={controlsBusy || !currentId}
-              />
-              <Choice
-                label={'Whole Pulse'}
-                selected={scope === 'pulse'}
-                onPress={() => changeScope('pulse')}
-                disabled={controlsBusy}
-              />
-              <Choice
-                label={'Words'}
-                selected={mode === 'words'}
-                onPress={() => {
-                  onStopPreview();
-                  setMode('words');
-                  setCursor(0);
-                }}
-                disabled={controlsBusy}
-              />
-              <Choice
-                label={'Clean up'}
-                selected={mode === 'cleanup'}
-                onPress={() => {
-                  onStopPreview();
-                  setMode('cleanup');
-                  setCursor(0);
-                }}
-                disabled={controlsBusy}
-              />
-            </View>
-            {mode === 'words' ? (
-              <View style={styles.row}>
-                <Choice
-                  label={rangeAnchor ? 'Choose last word' : 'Range'}
-                  selected={rangeMode}
-                  onPress={() => {
-                    setRangeMode(!rangeMode);
-                    setDraggedSelection(false);
-                    setRangeAnchor(null);
-                    setSelectedWords(new Set());
-                  }}
-                  disabled={controlsBusy}
-                />
-                <Choice
-                  label={'Select all words'}
-                  selected={false}
-                  onPress={() => {
-                    setRangeMode(false);
-                    setDraggedSelection(false);
-                    setRangeAnchor(null);
-                    setSelectedWords(new Set(words.map((word) => word.id)));
-                  }}
-                  disabled={controlsBusy}
-                />
-                <Choice
-                  label={'Clear'}
-                  selected={false}
-                  onPress={() => {
-                    setSelectedWords(new Set());
-                    setDraggedSelection(false);
-                    setRangeAnchor(null);
-                  }}
-                  disabled={controlsBusy}
-                />
-              </View>
-            ) : (
-              <View style={styles.row}>
-                <Choice
-                  label={'Fillers'}
-                  selected={fillers}
-                  onPress={() => {
-                    invalidateAnalysis();
-                    setFillers(!fillers);
-                  }}
-                  disabled={busy}
-                />
-                <Choice
-                  label={`Pauses ≥${seconds(pauseMs)}`}
-                  selected={quiet}
-                  onPress={() => {
-                    invalidateAnalysis();
-                    setQuiet(!quiet);
-                  }}
-                  disabled={busy}
-                />
-                <Choice
-                  label={`Pause length: ${seconds(pauseMs)}`}
-                  selected={false}
-                  onPress={() => {
-                    invalidateAnalysis();
-                    setPauseMs(
-                      PAUSE_OPTIONS_MS[
-                        (PAUSE_OPTIONS_MS.indexOf(pauseMs) + 1) % PAUSE_OPTIONS_MS.length
-                      ],
-                    );
-                  }}
-                  disabled={busy}
-                />
-                <Choice
-                  label={'Analyze'}
-                  selected={false}
-                  onPress={() => void analyze()}
-                  disabled={busy || (!fillers && !quiet)}
-                />
-              </View>
+            {(notice || selected.length > 0 || mode === 'cleanup' || rangeMode) && (
+              <ThemedText
+                type="footnote"
+                style={styles.summary}
+                accessibilityLiveRegion="polite"
+                testID="transcript.summary">
+                {notice ||
+                  (selectionIncomplete
+                    ? 'Select the last word of the range.'
+                    : rangeMode && !selected.length
+                      ? 'Select the first word of the range.'
+                      : mode === 'captions'
+                        ? `${selected.length} ${selected.length === 1 ? 'word' : 'words'} selected`
+                        : missingRate
+                          ? 'Reading source video…'
+                          : `${cutCount} ${cutCount === 1 ? 'cut' : 'cuts'} · ${seconds(removedMs)} shorter`)}
+              </ThemedText>
             )}
-            <View style={styles.row}>
-              {/* Balances Listen on the other side, so the label is centred. */}
-              <View style={styles.spacer} />
-              <CommandButton
-                icon="chevron.left"
-                label="Previous transcript item"
-                disabled={controlsBusy || cursor <= 0 || count === 0}
-                onPress={() => setCursor((n) => Math.max(0, n - 1))}
-              />
-              <Pressable
-                style={styles.cursor}
-                disabled={controlsBusy || count === 0}
-                accessibilityRole="checkbox"
-                accessibilityState={{
-                  checked: currentSelected,
-                  disabled: controlsBusy || count === 0,
-                }}
-                accessibilityLabel={`${currentLabel}${rangeAnchor ? ', choose the last word of the range' : ''}`}
-                onPress={() => {
-                  if (activeWord) toggleWord(activeWord);
-                  else if (activeCandidate) toggleCandidate(activeCandidate.id);
-                }}>
-                <ThemedText type="footnote" numberOfLines={2} style={styles.summary}>
-                  {count > 0 ? `${Math.min(cursor + 1, count)} of ${count}: ` : ''}
-                  {currentLabel}
-                  {currentSelected ? ' ✓' : ''}
-                </ThemedText>
-              </Pressable>
-              <CommandButton
-                icon="play.fill"
-                label="Listen to current transcript item"
-                disabled={controlsBusy || count === 0}
-                onPress={() => {
-                  if (activeWord)
-                    preview(activeWord.source, activeWord.word.t0 * 10, activeWord.word.t1 * 10);
-                  else if (activeCandidate)
-                    preview(activeCandidate.source, activeCandidate.startMs, activeCandidate.endMs);
-                }}
-              />
-              <CommandButton
-                icon="chevron.right"
-                label="Next transcript item"
-                disabled={controlsBusy || cursor >= count - 1 || count === 0}
-                onPress={() => setCursor((n) => Math.min(count - 1, n + 1))}
-              />
-            </View>
-            <View style={styles.row}>
-              <PrimaryButton
-                label="Cancel"
-                variant="card"
-                disabled={applying}
-                onPress={close}
-                style={styles.flex}
-              />
-              <PrimaryButton
-                label={applying ? 'Applying cuts…' : 'Apply cuts'}
-                busy={applying}
-                disabled={
-                  controlsBusy ||
-                  !requests.length ||
-                  missingRate ||
-                  (rangeMode && rangeAnchor !== null && mode === 'words')
-                }
-                onPress={() => void apply()}
-                style={styles.flex}
-                testID="transcript.apply"
-              />
-            </View>
+            {toolsOpen ? (
+              <>
+                {frozen.length > 1 && (
+                  <View style={styles.row}>
+                    <TranscriptTool
+                      label="This beat"
+                      icon="rectangle"
+                      selected={scope === 'beat'}
+                      disabled={controlsBusy || !currentId}
+                      onPress={() => changeScope('beat')}
+                    />
+                    <TranscriptTool
+                      label="Whole Pulse"
+                      icon="rectangle.stack"
+                      selected={scope === 'pulse'}
+                      disabled={controlsBusy}
+                      onPress={() => changeScope('pulse')}
+                    />
+                  </View>
+                )}
+                {mode !== 'cleanup' && (
+                  <View style={styles.row}>
+                    <TranscriptTool
+                      label="Range"
+                      icon="arrow.left.and.right"
+                      selected={rangeMode}
+                      disabled={controlsBusy || !words.length}
+                      onPress={() => {
+                        clearSelection();
+                        setRangeMode(!rangeMode);
+                      }}
+                    />
+                    <TranscriptTool
+                      label="Select all"
+                      icon="checkmark.circle.fill"
+                      disabled={controlsBusy || !words.length}
+                      onPress={() => {
+                        clearSelection();
+                        setSelectedWords(new Set(words.map((word) => word.id)));
+                      }}
+                    />
+                    <TranscriptTool
+                      label="Deselect"
+                      icon="xmark.circle.fill"
+                      disabled={controlsBusy || !selected.length}
+                      onPress={clearSelection}
+                    />
+                  </View>
+                )}
+                <View style={styles.row}>
+                  <CommandButton
+                    icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
+                    label="Previous transcript item"
+                    disabled={controlsBusy || cursor <= 0 || count === 0}
+                    onPress={() => setCursor((n) => Math.max(0, n - 1))}
+                  />
+                  <Pressable
+                    style={styles.cursor}
+                    disabled={controlsBusy || count === 0}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{
+                      checked: currentSelected,
+                      disabled: controlsBusy || count === 0,
+                    }}
+                    accessibilityLabel={`${currentLabel}${rangeAnchor ? ', choose the last word of the range' : ''}`}
+                    onPress={() => {
+                      if (activeWord) toggleWord(activeWord);
+                      else if (activeCandidate) toggleCandidate(activeCandidate.id);
+                    }}>
+                    <ThemedText type="footnote" numberOfLines={2} style={styles.summary}>
+                      {count > 0 ? `${cursor + 1} of ${count}: ` : ''}
+                      {currentLabel}
+                      {currentSelected ? ' ✓' : ''}
+                    </ThemedText>
+                  </Pressable>
+                  <CommandButton
+                    icon="play.fill"
+                    label="Listen to current transcript item"
+                    disabled={controlsBusy || count === 0}
+                    onPress={() => {
+                      if (activeWord)
+                        preview(
+                          activeWord.source,
+                          activeWord.word.t0 * 10,
+                          activeWord.word.t1 * 10,
+                        );
+                      else if (activeCandidate)
+                        preview(
+                          activeCandidate.source,
+                          activeCandidate.startMs,
+                          activeCandidate.endMs,
+                        );
+                    }}
+                  />
+                  <CommandButton
+                    icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+                    label="Next transcript item"
+                    disabled={controlsBusy || cursor >= count - 1 || count === 0}
+                    onPress={() => setCursor((n) => Math.min(count - 1, n + 1))}
+                  />
+                </View>
+                <PrimaryButton
+                  label="Back to transcript"
+                  icon="checkmark"
+                  variant="card"
+                  disabled={applying}
+                  onPress={close}
+                />
+              </>
+            ) : (
+              <>
+                <TranscriptModeSwitch
+                  mode={mode === 'captions' ? 'captions' : 'cut'}
+                  onChange={changeView}
+                  disabled={controlsBusy}
+                />
+                {mode === 'captions' ? (
+                  <View style={styles.row}>
+                    <TranscriptTool
+                      label="Edit word"
+                      icon="pencil"
+                      disabled={controlsBusy || !single || selectionIncomplete}
+                      onPress={() => openDialog('edit')}
+                    />
+                    <TranscriptTool
+                      label="Hide words"
+                      icon="eye.slash"
+                      disabled={controlsBusy || !selected.length || selectionIncomplete}
+                      accessibilityHint="Removes the selected words from captions and preserves the recording"
+                      onPress={hideSelected}
+                    />
+                    <TranscriptTool
+                      label="Delete transcript"
+                      icon="trash"
+                      disabled={controlsBusy || !words.length}
+                      onPress={() => openDialog('delete')}
+                    />
+                  </View>
+                ) : (
+                  <>
+                    {mode === 'cleanup' && (
+                      <View style={styles.row}>
+                        <TranscriptTool
+                          label="Fillers"
+                          icon="text.bubble"
+                          selected={fillers}
+                          disabled={busy}
+                          onPress={() => {
+                            invalidateAnalysis();
+                            setFillers(!fillers);
+                          }}
+                        />
+                        <TranscriptTool
+                          label="Pauses"
+                          icon="waveform"
+                          selected={quiet}
+                          disabled={busy}
+                          onPress={() => {
+                            invalidateAnalysis();
+                            setQuiet(!quiet);
+                          }}
+                        />
+                        <TranscriptTool
+                          label={seconds(pauseMs)}
+                          accessibilityLabel={`Minimum pause length: ${seconds(pauseMs)}`}
+                          icon="arrow.left.and.right"
+                          disabled={busy || !quiet}
+                          onPress={() => {
+                            invalidateAnalysis();
+                            setPauseMs(
+                              PAUSE_OPTIONS_MS[
+                                (PAUSE_OPTIONS_MS.indexOf(pauseMs) + 1) % PAUSE_OPTIONS_MS.length
+                              ],
+                            );
+                          }}
+                        />
+                      </View>
+                    )}
+                    <View style={styles.row}>
+                      <TranscriptTool
+                        label={mode === 'cleanup' ? 'Pick words' : 'Clean up'}
+                        icon={mode === 'cleanup' ? 'text.alignleft' : 'wand.and.stars'}
+                        disabled={controlsBusy}
+                        onPress={() => changeView(mode === 'cleanup' ? 'cut' : 'cleanup')}
+                      />
+                      {mode === 'cleanup' && (
+                        <TranscriptTool
+                          label="Analyze"
+                          icon="waveform"
+                          disabled={busy || (!fillers && !quiet)}
+                          onPress={() => void analyze()}
+                        />
+                      )}
+                      <TranscriptTool
+                        label="Review cuts"
+                        icon="scissors"
+                        disabled={controlsBusy || !canCut}
+                        onPress={() => openDialog('cut')}
+                      />
+                    </View>
+                  </>
+                )}
+                <View style={styles.row}>
+                  <PrimaryButton
+                    label="Tools"
+                    accessibilityLabel="Selection tools"
+                    icon="slider.horizontal.3"
+                    variant="card"
+                    disabled={controlsBusy}
+                    onPress={() => {
+                      onStopPreview();
+                      setToolsOpen(true);
+                    }}
+                    style={styles.flex}
+                  />
+                  <PrimaryButton
+                    label="Done"
+                    icon="checkmark"
+                    disabled={applying}
+                    onPress={close}
+                    style={styles.flex}
+                  />
+                </View>
+              </>
+            )}
           </View>
         </View>
+        {!dialog && stopBar}
+        {dialog && (
+          <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+            {dialog === 'edit' && single && (
+              <TranscriptWordForm
+                screenCapture={screenCapture}
+                word={single.word.text}
+                busy={applying}
+                error={error}
+                onCancel={close}
+                onSave={(text) =>
+                  saveCaptions(
+                    [
+                      {
+                        ...reviewedTranscript(single.source),
+                        words: replaceWordText(single.source.words, single.index, text),
+                      },
+                    ],
+                    'Caption updated.',
+                  )
+                }
+              />
+            )}
+            {dialog === 'delete' && (
+              <TranscriptConfirmation
+                screenCapture={screenCapture}
+                title="Delete transcript?"
+                message={`This removes all caption words for ${subject}. Your audio and video stay in the Pulse. Undo restores the words.`}
+                confirmLabel="Delete transcript"
+                icon="trash"
+                busy={applying}
+                error={error}
+                onCancel={close}
+                onConfirm={() =>
+                  saveCaptions(
+                    targets.map((source) => ({ ...reviewedTranscript(source), words: [] })),
+                    'Transcript deleted.',
+                  )
+                }
+              />
+            )}
+            {dialog === 'cut' && (
+              <TranscriptConfirmation
+                screenCapture={screenCapture}
+                title="Cut video?"
+                message={`${cutCount === 1 ? 'This cut removes' : `These ${cutCount} cuts remove`} ${seconds(removedMs)} of picture and sound. Undo restores the footage and captions.`}
+                confirmLabel="Cut video"
+                icon="scissors"
+                busy={applying}
+                error={error}
+                onCancel={close}
+                onConfirm={() => {
+                  if (canCut)
+                    void commit(
+                      async () => {
+                        await onApply(requests);
+                        onClose();
+                      },
+                      'Reopen the transcript and review the cuts again.',
+                      'apply transcript cuts',
+                    );
+                }}
+              />
+            )}
+          </View>
+        )}
       </GestureHandlerRootView>
     </Modal>
   );
 }
-function Choice({
-  label,
-  selected,
-  onPress,
-  disabled,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  disabled: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected, disabled }}
-      style={[styles.choice, { backgroundColor: selected ? theme.text : theme.card }]}>
-      <ThemedText
-        type="footnote"
-        style={{ color: selected ? theme.background : theme.text, textAlign: 'center' }}>
-        {label}
-      </ThemedText>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   sheet: { flex: 1 },
-  title: { padding: 16, textAlign: 'center' },
+  title: { paddingHorizontal: 16, paddingVertical: 12 },
   content: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
-  group: { gap: 8 },
+  group: { gap: 10, borderRadius: 14, padding: 12 },
   words: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   word: {
     minHeight: 44,
@@ -839,18 +1037,8 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   flex: { flex: 1 },
-  choice: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-    justifyContent: 'center',
-  },
   summary: { textAlign: 'center' },
   cursor: { flex: 1, minHeight: 44, justifyContent: 'center' },
-  // A command button's width (editor-controls).
-  spacer: { width: 44 },
   candidate: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 8 },
   candidateChoice: {
     flex: 1,
