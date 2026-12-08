@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
   description: { minHeight: 72, maxHeight: 144, textAlignVertical: 'top' },
   keepDescription: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   option: { flexShrink: 1 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  actions: { flexDirection: 'row', alignItems: 'stretch', gap: 4 },
   step: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  action: { flex: 1 },
+  action: { flex: 1, paddingHorizontal: 4 },
 });
