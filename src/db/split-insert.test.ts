@@ -76,6 +76,8 @@ import { removeWords, replaceWordText } from '@/features/transcription/caption-e
 import { toMergeClip } from '@/features/export/editor-merge';
 // eslint-disable-next-line import/no-restricted-paths -- check what the native export paints after the split
 import { makeExportOverlays } from '@/features/export/export-overlays';
+// eslint-disable-next-line import/no-restricted-paths -- sample the painted state as the compositor does
+import { sampleAt } from '@/features/transcription/overlay-timing';
 import { makeFollowTrack } from '@/core/media/callout-follow';
 import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
@@ -1180,9 +1182,10 @@ describe('standalone split at playhead', () => {
         },
         'place',
       );
-      const [source] = await segmentsForDraft(d);
+      const before = await segmentsForDraft(d);
+      const [original] = makeExportOverlays(before).callouts;
       const cutMs = 2000 / speed;
-      const receipt = await splitSegment(d, anchor(source, 2000));
+      const receipt = await splitSegment(d, anchor(before[0], 2000));
       retained.push(receipt.before);
       const { callouts } = makeExportOverlays(await segmentsForDraft(d));
       const right = callouts.find((mark) => mark.startMs === cutMs)!;
@@ -1198,6 +1201,23 @@ describe('standalone split at playhead', () => {
         ...expected,
         [3000 / speed, true],
       ]);
+
+      const visibleAt = (mark: typeof right, ms: number) =>
+        ms >= mark.startMs && ms < mark.endMs && sampleAt(mark.motion!, ms)?.visible === true;
+      expect(right.endMs).toBe(original.endMs);
+      // At every output frame and on both sides of each exact boundary, the retained
+      // picture must paint the same mark it did in the unsplit movie.
+      const frameCount = Math.ceil(((right.endMs - cutMs) * 30) / 1000);
+      const times = Array.from({ length: frameCount }, (_, i) => cutMs + (i / 30) * 1000);
+      for (const edge of [cutMs, hideMs, 3000 / speed, right.endMs]) {
+        times.push(edge - 0.001, edge, edge + 0.001);
+      }
+      for (const ms of times.filter((time) => time >= cutMs && time <= right.endMs)) {
+        expect({ ms, visible: visibleAt(right, ms) }).toEqual({
+          ms,
+          visible: visibleAt(original, ms),
+        });
+      }
     },
   );
 
