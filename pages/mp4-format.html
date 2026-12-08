@@ -126,9 +126,9 @@
               each by name.
             </p>
             <p>
-              The middle beat credits a passage from another publication. The names, identifiers,
-              and registry links are fictional. This is a format demonstration assembled with media
-              tools.
+              The middle beat credits a passage from another publication. The example registry is
+              <code>https://pulse.os.mieweb.org</code>. The creators, publications, and beats in
+              this demonstration are fictional.
             </p>
             <p>
               <a href="examples/pulse-beats/example.mp4" download>Download the example MP4</a> ·
@@ -348,9 +348,12 @@
             beats for YouTube while retaining every beat in the MP4. For Search, generate
             <code>VideoObject.hasPart</code> entries of type <code>Clip</code> on a watch page with
             working timestamp links. Use the same watch-page path with a time query such as
-            <code>/watch/123?t=12</code> for <code>Clip.url</code>. Keep the permanent beat URL for
-            citation. Videos must be at least 30 seconds to qualify for this feature. Neither guide
-            promises to use your embedded chapter track.
+            <code
+              >https://pulse.os.mieweb.org/pulses/1284fbe3-961d-410b-8b03-796e15d56712?t=12</code
+            >
+            for <code>Clip.url</code>. Keep the permanent beat URL for citation. Videos must be at
+            least 30 seconds to qualify for this feature. Neither guide promises to use your
+            embedded chapter track.
             <a href="https://support.google.com/youtube/answer/9884579?hl=en">YouTube chapters</a> ·
             <a
               href="https://developers.google.com/search/docs/appearance/structured-data/video#clip"
@@ -413,7 +416,7 @@
 exiftool -o published.mp4 '-XMP&lt;=pulse.xmp' chapters.mp4</code></pre>
         <p>
           The downloadable example’s SHA-256 is
-          <code>32bd080d21355a54a36df3140015cb0bf8efeeab97d4bd9e33004b85f2e7261f</code>. On macOS,
+          <code>e82c4c557eeab9b538761e693b37c616cd62849d1c85f07591359a0b376debec</code>. On macOS,
           AVFoundation recovered all three chapter names and times using the file’s advertised
           chapter locale (<code>und</code>, undetermined). A reader that requested only English
           missed them.
