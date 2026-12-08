@@ -95,6 +95,14 @@ export function calloutsFromSegment(row: CalloutRow): Callout[] {
     .map((c) => ({ ...c, clipId: row.id }));
 }
 
+export function retainedCalloutEnd(callout: CalloutData, outMs: number, holdEndMs?: number | null) {
+  const last =
+    callout.holdAtMs === outMs
+      ? outMs + (holdEndMs ?? 0)
+      : Math.min(outMs, callout.holdAtMs ?? outMs);
+  return Math.min(callout.endMs, last);
+}
+
 /** A cut copies only what played in the retained source window. Independently created clips
  * (an AI copy or an imported beat) own a fresh lineage even when their source bytes match. */
 export function copyCallouts(
@@ -107,14 +115,7 @@ export function copyCallouts(
   const copies = readCalloutData(row.callouts).flatMap((c) => {
     if (!matchesCalloutSource(c, lineage)) return [];
     const startMs = Math.max(c.startMs, window?.startMs ?? c.startMs);
-    let endMs = c.endMs;
-    if (window) {
-      const last =
-        c.holdAtMs === window.endMs
-          ? window.endMs + (window.holdEndMs ?? 0)
-          : Math.min(window.endMs, c.holdAtMs ?? window.endMs);
-      endMs = Math.min(endMs, last);
-    }
+    const endMs = window ? retainedCalloutEnd(c, window.endMs, window.holdEndMs) : c.endMs;
     if (endMs <= startMs) return [];
     const copy = { ...c, id: makeId?.() ?? c.id, startMs, endMs };
     if (copy.holdAtMs !== undefined && endMs <= copy.holdAtMs) delete copy.holdAtMs;

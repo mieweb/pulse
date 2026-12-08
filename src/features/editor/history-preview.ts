@@ -1,4 +1,4 @@
-import { calloutLineage, matchesCalloutSource } from '@/core/media/callout';
+import { calloutLineage, matchesCalloutSource, retainedCalloutEnd } from '@/core/media/callout';
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { AddedStep, Present, SnapshotDiff, Step } from '@/core/types/editor-history';
 import type { CaptionWord } from '@/core/types/transcription';
@@ -42,8 +42,11 @@ export type HistoryPreviewRow = {
   atMs: number | null;
 };
 type Entry = Omit<HistoryPreviewRow, 'key'>;
+type PreviewClip = Pick<EditorClip, 'id' | 'editKey' | 'edit' | 'label'> & {
+  merge: Pick<EditorClip['merge'], 'endMs' | 'holdEndMs'>;
+};
 type Context = {
-  clips: readonly Pick<EditorClip, 'id' | 'editKey' | 'edit' | 'label'>[];
+  clips: readonly PreviewClip[];
   segments: readonly Segment[];
   captions: Present['captions'];
   captionY: Present['captionY'];
@@ -530,7 +533,7 @@ export function historyPreviewRows(
           // A native timeline slot can be padded to a frame. Only the retained source
           // interval owns the callout, including when it begins exactly on a split.
           const startMs = Math.max(inMs, callout.startMs);
-          const endMs = Math.min(outMs, callout.endMs);
+          const endMs = retainedCalloutEnd(callout, outMs, beat.holdEndMs);
           if (endMs <= startMs) continue;
           const [visible] = layoutCallouts(
             [{ ...callout, clipId: beat.id, startMs, endMs }],

@@ -7,6 +7,7 @@ import { mergeWithNext, seedStarts, splitAt } from '@/features/transcription/cap
 import { composeCaptions } from '@/features/transcription/compose';
 import {
   canonicalEdit,
+  clipRender,
   effMs,
   parseEdit,
   segmentDefaults,
@@ -38,6 +39,10 @@ function context(segments: Segment[]): Context {
       label: s.label,
       edit: parseEdit(s.editState) ?? segmentDefaults(s),
       editKey: canonicalEdit(s.editState),
+      merge: {
+        endMs: clipRender(s).outMs,
+        holdEndMs: s.holdEndMs ?? undefined,
+      },
     })),
     captions: new Map(segments.map((s) => [s.id, s.captionEdit])),
     clipWords: new Map(),
@@ -216,6 +221,26 @@ it('resolves callout source timing against the current beat and reports a hidden
     current,
   );
   expect(result.map((r) => r.atMs)).toEqual([null, 10750]);
+});
+
+it('locates an edit to a callout on the retained part of the final frame', () => {
+  const held = { ...beat('a', '1', 3000), holdEndMs: 2000 };
+  held.editState = JSON.stringify({ ...segmentDefaults(held), speed: 2 });
+  const after = {
+    id: 'arrow',
+    type: 'arrow' as const,
+    x: 0.3,
+    y: 0.4,
+    holdAtMs: 3000,
+    startMs: 3600,
+    endMs: 4500,
+  };
+  const step: Step = { kind: 'callout', clipId: 'a', before: null, after, index: 0 };
+  const history = { past: [step], future: [] };
+  expect(historyPreviewRows('undo', history, context([held]))[0].atMs).toBe(2100);
+  expect(
+    historyPreviewRows('undo', history, context([{ ...held, holdEndMs: 500 }]))[0].atMs,
+  ).toBeNull();
 });
 
 it('maps a narration caption to the surviving part that owns the changed source word', () => {
