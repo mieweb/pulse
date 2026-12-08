@@ -30,6 +30,7 @@ import {
   frameStep,
   frameTimes,
   framesOf,
+  nearHeldFrameMs,
   tileWidth,
   useFrames,
   type FrameWant,
@@ -806,7 +807,7 @@ export function TimelineStrip(props: Props) {
       uri: c.uri,
       near,
       nearStep: step,
-      heldMs: heldFrames[i]?.sourceMs,
+      heldMs: nearHeldFrameMs(heldFrames[i], end, nearFrom, nearTo),
       sourceMs: c.sourceMs,
       distance,
     });
