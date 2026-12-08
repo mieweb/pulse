@@ -1,52 +1,104 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/icon';
+import type { EditorView } from '@/db/settings';
+import { CalloutAnchor } from '@/features/tips/tip-callout';
+import { RIBBON_HELP, type RibbonHelpId } from '@/features/tips/tips';
 import { useTheme } from '@/hooks/use-theme';
 import { haptics } from '@/utils/haptics';
+
+type RibbonHelp = {
+  open: RibbonHelpId | null;
+  show: (id: RibbonHelpId) => void;
+  dismiss: () => void;
+};
+
+/** A tap performs the command. A long press or the assistive action explains it. */
+export function RibbonButton({
+  id,
+  active,
+  onPress,
+  help,
+  testID,
+}: {
+  id: RibbonHelpId;
+  active: boolean;
+  onPress: () => void;
+  help: RibbonHelp;
+  testID: string;
+}) {
+  const theme = useTheme();
+  const tip = RIBBON_HELP[id];
+  const isSnap = id === 'snap';
+  const showHelp = () => {
+    haptics.tap();
+    help.show(id);
+  };
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole={isSnap ? 'switch' : 'tab'}
+      accessibilityLabel={isSnap ? 'Snap to transitions' : `${tip.title} view`}
+      accessibilityHint={tip.message}
+      accessibilityState={isSnap ? { checked: active } : { selected: active }}
+      accessibilityActions={[{ name: 'showHelp', label: 'Show help' }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === 'showHelp') showHelp();
+      }}
+      onPress={() => {
+        help.dismiss();
+        onPress();
+      }}
+      onLongPress={showHelp}
+      style={styles.ribbonTarget}>
+      <View
+        style={[
+          isSnap ? styles.snapIcon : styles.tabIcon,
+          { backgroundColor: active ? theme.text : theme.backgroundElement },
+        ]}>
+        <Icon
+          name={tip.symbol}
+          size={isSnap ? 20 : 16}
+          weight="semibold"
+          tintColor={active ? theme.background : theme.text}
+        />
+      </View>
+      {help.open === id && <CalloutAnchor id={id} shown onDismiss={help.dismiss} />}
+    </Pressable>
+  );
+}
 
 /** Two presentations of the same timeline. The stored view keys predate the display names. */
 export function ViewSwitcher({
   view,
   onChange,
+  help,
 }: {
-  view: 'clips' | 'timeline';
-  onChange: (view: 'clips' | 'timeline') => void;
+  view: EditorView;
+  onChange: (view: EditorView) => void;
+  help: RibbonHelp;
 }) {
   const theme = useTheme();
-  const options = [
-    { key: 'clips', label: 'Cards', icon: 'rectangle.split.3x1' },
-    { key: 'timeline', label: 'Tracks', icon: 'waveform' },
-  ] as const;
   return (
-    <View
-      style={[styles.switcher, { backgroundColor: theme.backgroundElement }]}
-      accessibilityRole="tablist">
-      {options.map((o) => {
-        const on = view === o.key;
-        const color = on ? theme.background : theme.text;
-        return (
-          <Pressable
-            key={o.key}
-            onPress={() => {
-              if (on) return;
-              haptics.tap();
-              onChange(o.key);
-            }}
-            testID={`editor.view.${o.key}`}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: on }}
-            accessibilityLabel={`${o.label} view`}
-            style={[styles.switchOption, on && { backgroundColor: theme.text }]}>
-            <Icon name={o.icon} size={16} weight="semibold" tintColor={color} />
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.35}
-              style={[styles.switchLabel, { color }]}>
-              {o.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+    <View style={styles.switcher} accessibilityRole="tablist">
+      <View
+        pointerEvents="none"
+        style={[styles.switcherFill, { backgroundColor: theme.backgroundElement }]}
+      />
+      {(['clips', 'timeline'] as const).map((key) => (
+        <RibbonButton
+          key={key}
+          id={key === 'clips' ? 'cards' : 'tracks'}
+          testID={`editor.view.${key}`}
+          active={view === key}
+          help={help}
+          onPress={() => {
+            if (view === key) return;
+            haptics.tap();
+            onChange(key);
+          }}
+        />
+      ))}
     </View>
   );
 }
@@ -88,21 +140,23 @@ export function CommandButton({
 }
 
 const styles = StyleSheet.create({
-  switcher: {
-    flexDirection: 'row',
-    padding: 2,
-    borderRadius: 15,
-  },
-  switchOption: {
+  switcher: { flexDirection: 'row' },
+  switcherFill: { position: 'absolute', start: 0, end: 0, top: 6, bottom: 6, borderRadius: 16 },
+  ribbonTarget: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  tabIcon: {
+    width: 40,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 46,
-    minHeight: 44,
-    paddingHorizontal: 4,
-    gap: 1,
-    borderRadius: 12,
   },
-  switchLabel: { fontSize: 11, fontWeight: '600' },
+  snapIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   commandButton: {
     width: 44,
     height: 44,

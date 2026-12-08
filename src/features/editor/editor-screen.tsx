@@ -41,7 +41,7 @@ import { CalloutPlacement } from './callout-placement';
 import { calloutAnchor, layoutCallouts, type CalloutAnchor } from './callout-timing';
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
-import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
+import { CommandButton, RibbonButton, ViewSwitcher } from '@/features/editor/editor-controls';
 import { useFrameRates } from '@/features/editor/use-frame-rates';
 import {
   flushDraftWrites,
@@ -129,6 +129,7 @@ import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
+import type { RibbonHelpId } from '@/features/tips/tips';
 import { useTip } from '@/features/tips/use-tip';
 import { useToast } from '@/features/toast/toast-provider';
 import { captionStyleFor } from '@/features/transcription/caption-style';
@@ -327,6 +328,8 @@ export function EditorScreen({
   // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
+  const [ribbonHelp, setRibbonHelp] = useState<RibbonHelpId | null>(null);
+  const dismissRibbonHelp = useCallback(() => setRibbonHelp(null), []);
   const { width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
   const textSizeKey = useTextSizeKey();
@@ -535,6 +538,23 @@ export function EditorScreen({
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
+  // Help belongs to the ribbon where it was opened. Close it when that editor context changes.
+  useEffect(
+    () => dismissRibbonHelp,
+    [
+      dismissRibbonHelp,
+      focused,
+      draftId,
+      mode,
+      cropping,
+      choosingShape,
+      historyDirection,
+      textField,
+      transcriptSession,
+      narrationTranscript,
+    ],
+  );
+
   // Android back leaves crop, typing, the speed row or a mode first, then the editor (only while
   // the editor is on screen: a screen pushed over it handles its own back).
   useEditorBack({
@@ -542,6 +562,7 @@ export function EditorScreen({
     cropping: cropping !== null,
     typing: typing !== null,
     cancelShape: choosingShape ? cancelShape : undefined,
+    dismissHelp: ribbonHelp ? dismissRibbonHelp : undefined,
     tools,
     mode,
     setCropping,
@@ -987,7 +1008,12 @@ export function EditorScreen({
 
   const captionsTip = useTip(
     'captions',
-    draft.loaded && clips.length > 0 && mode === 'main' && captionStatus === 'no-model',
+    focused &&
+      !ribbonHelp &&
+      draft.loaded &&
+      clips.length > 0 &&
+      mode === 'main' &&
+      captionStatus === 'no-model',
     { delayMs: 800 },
   );
 
@@ -1611,32 +1637,20 @@ export function EditorScreen({
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
     </Pressable>
   );
+  const help = { open: ribbonHelp, show: setRibbonHelp, dismiss: dismissRibbonHelp };
   const snap = (
-    <Pressable
-      testID="editor.snap"
-      accessibilityRole="switch"
-      accessibilityLabel="Snap to transitions"
-      accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
-      accessibilityState={{ checked: snapEnabled }}
+    <RibbonButton
+      id="snap"
+      active={snapEnabled}
       onPress={toggleSnap}
-      style={styles.snapTarget}>
-      <View
-        style={[
-          styles.snapIcon,
-          { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
-        ]}>
-        <Icon
-          name="magnet"
-          size={20}
-          weight="semibold"
-          tintColor={snapEnabled ? theme.background : theme.text}
-        />
-      </View>
-    </Pressable>
+      help={help}
+      testID="editor.snap"
+    />
   );
   const switcher = !voiceoverMode && !placing && !choosingShape && (
     <ViewSwitcher
       view={view}
+      help={help}
       onChange={(v) => {
         setView(v);
         void setEditorView(v).catch(() => {});
@@ -1652,6 +1666,11 @@ export function EditorScreen({
       <KeyboardAvoidingView
         behavior="padding"
         enabled={textField === null}
+        onAccessibilityEscape={ribbonHelp ? dismissRibbonHelp : undefined}
+        onStartShouldSetResponderCapture={() => {
+          if (ribbonHelp) dismissRibbonHelp();
+          return false;
+        }}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
         {!voiceoverMode && !typing && !choosingShape && project && (
           <View importantForAccessibility={behindCrop}>
@@ -2244,7 +2263,7 @@ export function EditorScreen({
             }}
           />
         )}
-        {/* Android draws its tips as callouts, over everything (iOS uses the system popover). */}
+        {/* Ribbon help on all platforms, and onboarding callouts on Android. */}
         <TipLayer />
       </KeyboardAvoidingView>
     </Sortable.PortalProvider>
@@ -2290,7 +2309,7 @@ const styles = StyleSheet.create({
   previewBeatTitle: { color: '#fff', fontSize: 15, fontWeight: '500' },
   error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
-    minHeight: 48,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
@@ -2302,14 +2321,6 @@ const styles = StyleSheet.create({
   wrappedCellStart: { alignItems: 'flex-start' },
   wrappedCellEnd: { alignItems: 'flex-end' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
-  snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  snapIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   time: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],

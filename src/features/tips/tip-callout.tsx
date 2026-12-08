@@ -23,7 +23,10 @@ import { FloatShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import { useScreenFocused } from '@/core/navigation/focus';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 
-import { TIPS, type TipId } from './tips';
+import { RIBBON_HELP, TIPS } from './tips';
+
+const calloutTips = { ...TIPS, ...RIBBON_HELP };
+type CalloutId = keyof typeof calloutTips;
 
 /**
  * Callout tips: drawn in React Native over the screen, pointing at their control, and not modal —
@@ -31,13 +34,13 @@ import { TIPS, type TipId } from './tips';
  * first tap with the record tip up (a system popover would take that tap just to close itself).
  *
  * The control's wrapper holds a `CalloutAnchor`, which measures where the control is; the screen's
- * `TipLayer` draws the callout there. Only one tip shows at a time (`useTip`), so one slot is
+ * `TipLayer` draws the callout there. Only one tip shows at a time, so one slot is
  * enough.
  */
 
 /** `clip`: the window area the control can be seen in, when a scroll view clips it. */
 type Callout = {
-  id: TipId;
+  id: CalloutId;
   rect: LayoutRectangle;
   clip: LayoutRectangle | null;
   onDismiss: () => void;
@@ -90,7 +93,7 @@ export function CalloutAnchor({
   shown,
   onDismiss,
 }: {
-  id: TipId;
+  id: CalloutId;
   shown: boolean;
   onDismiss: () => void;
 }) {
@@ -170,7 +173,9 @@ function CalloutBubble({ callout, frame }: { callout: Callout; frame: LayoutRect
   const theme = useTheme();
   const mode = useThemeMode();
   const insets = useSafeAreaInsets();
-  const tip = TIPS[callout.id];
+  const tip = calloutTips[callout.id];
+  const isRibbonHelp = callout.id in RIBBON_HELP;
+  const [bubbleHeight, setBubbleHeight] = useState(0);
 
   // The arrow points at the control's centre, so the callout shows only while that centre can be
   // seen: on screen, and inside the scroll view that clips the control, if any. Scrolled away
@@ -205,7 +210,9 @@ function CalloutBubble({ callout, frame }: { callout: Callout; frame: LayoutRect
   const roomAbove = rect.y - insets.top - GUTTER - gap - ARROW / 2;
   const roomBelow =
     frame.height - insets.bottom - GUTTER - (rect.y + rect.height) - gap - ARROW / 2;
-  const above = roomAbove > roomBelow;
+  // Keep ribbon help below the picture when there is room to read it.
+  const availableHeight = Math.max(roomAbove, roomBelow);
+  const above = roomAbove > roomBelow && (!isRibbonHelp || bubbleHeight > roomBelow);
   const width = Math.min(MAX_WIDTH, frame.width - GUTTER * 2);
   const left = Math.min(Math.max(centerX - width / 2, GUTTER), frame.width - GUTTER - width);
   const arrowLeft = Math.min(
@@ -235,16 +242,18 @@ function CalloutBubble({ callout, frame }: { callout: Callout; frame: LayoutRect
             : { top: -ARROW / 2, borderBottomColor: fill, borderBottomWidth: ARROW / 2 },
         ]}
       />
-      <View style={[styles.bubble, { backgroundColor: fill }]} pointerEvents="box-none">
+      <View
+        style={[styles.bubble, { backgroundColor: fill }]}
+        pointerEvents="box-none"
+        onLayout={
+          isRibbonHelp ? (event) => setBubbleHeight(event.nativeEvent.layout.height) : undefined
+        }>
         <View pointerEvents="none" style={styles.symbol}>
           <Icon name={tip.symbol} size={24} tintColor={theme.accent} scalesWithText />
         </View>
         <View
           pointerEvents="none"
-          style={[
-            styles.text,
-            { maxHeight: Math.max((above ? roomAbove : roomBelow) - BUBBLE_PAD * 2, CLOSE) },
-          ]}>
+          style={[styles.text, { maxHeight: Math.max(availableHeight - BUBBLE_PAD * 2, CLOSE) }]}>
           <ThemedText type="headline">{tip.title}</ThemedText>
           <ThemedText type="subheadline" themeColor="textSecondary">
             {tip.message}

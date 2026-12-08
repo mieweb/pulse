@@ -77,6 +77,14 @@ describe('editor Android Back', () => {
     expect(mockRemove).toHaveBeenCalledTimes(3);
   });
 
+  it.each(['main', 'edit'] as const)('closes ribbon help and keeps %s open', (mode) => {
+    const dismissHelp = jest.fn();
+    render({ mode, dismissHelp });
+    expect(mockListener?.()).toBe(true);
+    expect(dismissHelp).toHaveBeenCalledTimes(1);
+    expect(setMode).not.toHaveBeenCalled();
+  });
+
   it('blocks dismissing an active tool while its commit is busy', () => {
     render({ busy: true, cropping: true, typing: true, tools: 'speed', mode: 'edit' });
     expect(mockListener?.()).toBe(true);
