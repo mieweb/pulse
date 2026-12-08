@@ -79,14 +79,22 @@ export type ClipLayout = { starts: readonly number[]; totalMs: number };
 function placements(segments: readonly Segment[], layout?: ClipLayout) {
   const placed = segments.filter((s) => effMs(s) > 0);
   const engine = layout && layout.starts.length === placed.length ? layout : null;
-  let offsetMs = 0;
+  let endMs = 0;
   return placed.map((s, i) => {
-    const sum = { s, offsetMs, lengthMs: effMs(s) };
-    offsetMs += sum.lengthMs;
-    if (!engine) return sum;
-    const start = engine.starts[i];
-    const end = i + 1 < engine.starts.length ? engine.starts[i + 1] : engine.totalMs;
-    return { s, offsetMs: start, lengthMs: Math.max(0, end - start) };
+    const offsetMs = engine?.starts[i] ?? endMs;
+    endMs = engine ? (engine.starts[i + 1] ?? engine.totalMs) : offsetMs + effMs(s);
+    const { inMs, outMs, speed, muted } = clipRender(s);
+    // The hold advances the next beat and can carry narration, but has no source audio.
+    const movingMs = Math.max(0, endMs - offsetMs - (s.holdEndMs ?? 0));
+    const audibleOutMs = Math.min(outMs, inMs + movingMs * speed);
+    const span = {
+      offsetMs,
+      lengthMs: (audibleOutMs - inMs) / speed,
+      inMs,
+      outMs: audibleOutMs,
+      speed,
+    };
+    return { s, span, muted, endMs };
   });
 }
 
@@ -108,28 +116,17 @@ export function composeCaptions(
     readPictureLayout(segments, narration?.voiceoverLayout) ??
     recordedPictureLayout(narration?.takes ?? [], segments);
   const placed = placements(segments, layout);
-  const last = placed[placed.length - 1];
-  const totalMs = last ? last.offsetMs + last.lengthMs : 0;
+  const totalMs = placed.at(-1)?.endMs ?? 0;
   let lines: CaptionLine[] = [];
   const missing: string[] = [];
   const failed: string[] = [];
   if (!narration?.sourceMuted) {
-    for (const { s, offsetMs, lengthMs } of placed) {
-      const r = clipRender(s);
-      if (r.muted) continue;
+    for (const { s, span, muted } of placed) {
+      if (muted || span.lengthMs <= 0) continue;
       const own = clipWords(s, clips);
       if (!own) missing.push(s.id);
       else if (own.failed) failed.push(s.id);
-      else
-        lines.push(
-          ...sourceLines(s.id, own.words, {
-            offsetMs,
-            lengthMs,
-            inMs: r.inMs,
-            outMs: r.outMs,
-            speed: r.speed,
-          }),
-        );
+      else lines.push(...sourceLines(s.id, own.words, span));
     }
   }
   if (narration && !narration.voiceoverMuted) {
@@ -313,17 +310,12 @@ export type ClipSpan = {
   sections?: ClipSpan[];
 };
 
-/** Each clip's span, by id, as composeCaptions lays the clips out. */
+/** Where each clip's source audio can play, excluding its silent final-frame hold. */
 export function clipSpans(
   segments: readonly Segment[],
   layout?: ClipLayout,
 ): Map<string, ClipSpan> {
-  const out = new Map<string, ClipSpan>();
-  for (const { s, offsetMs, lengthMs } of placements(segments, layout)) {
-    const r = clipRender(s);
-    out.set(s.id, { offsetMs, lengthMs, inMs: r.inMs, outMs: r.outMs, speed: r.speed });
-  }
-  return out;
+  return new Map(placements(segments, layout).map(({ s, span }) => [s.id, span]));
 }
 
 /** Timeline ms → the clip's file time, centiseconds. */

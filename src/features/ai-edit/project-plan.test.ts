@@ -43,6 +43,15 @@ const narration = { mode: 'narration' } as const;
 const cue = { mode: 'cue' } as const;
 
 describe('project timeline cuts', () => {
+  it('includes the frozen ending in a narration cut without a native layout', () => {
+    const segments = [beat('screen', 3000, { holdEndMs: 1500 })];
+    const voice = take(3800, 700);
+    voice.pictureAnchor = captureVoiceoverAnchor(voice, segments);
+    const plan = planProjectEdit(source({ segments, takes: [voice] }), narration);
+    expect(plan.sourceDurationMs).toBe(4500);
+    expect(plan.windows).toEqual([{ startMs: 3800, endMs: 4500 }]);
+  });
+
   it('keeps each audible take at its actual trim and rate, combining overlaps and clamping at picture end', () => {
     const plan = planProjectEdit(
       source({
