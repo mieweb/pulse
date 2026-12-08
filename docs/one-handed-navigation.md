@@ -132,14 +132,31 @@ thumb reach with either hand, spoken VoiceOver, RTL and Android interaction rema
 [Title field](images/beat-titles/title-field.png) · [Timeline](images/beat-titles/timeline.png) ·
 [Maximum text size](images/beat-titles/largest-text.png)
 
-## Editing a project description
+## Editing project details
 
-The heading above the preview shows the project title. Tap **Description** in the lower main
-toolbar to edit the description. If clip tools are open, tap **Done** to return to the main
-toolbar. **More** brings additional buttons into view on narrow layouts. The multiline field
-has **Cancel** and **Save** above the keyboard. Cancel discards typing. Save keeps the displayed
-wording through subsequent audio edits. During a screen recording, the sheet also shows the
-recording’s Stop button beneath Save and Cancel.
+Tap the title or pencil above the preview to edit the project title. Tap **Description** in the
+lower main toolbar to start in the description field. If clip tools are open, tap **Done** to
+return to the main toolbar. **More** reveals offscreen tools. Both entries open **Project details**,
+where each beat has its own title field in project order. The previous and next field buttons step
+through the form above the keyboard. **Save** applies the edits together and **Cancel** discards them.
+To edit only one beat, tap its thumbnail and choose **Beat title**.
+
+On the iPhone SE (3rd generation) simulator running iOS 26.0, typing immediately after opening
+the sheet changed the project title from the pencil and the description from the lower toolbar.
+**Cancel** discarded the typing. A single **Save** updated the project title, description and all
+three beat titles. Reopening the app retained those values. Clearing the third beat title kept the
+other fields intact and returned that beat to its number alone. In Clips and Timeline, the cards
+showed titles beneath their numbers. During Timeline playback, the preview changed from
+“Beat 1, Morning light” to “Beat 2, Butterfly alights” as the playhead crossed the cut.
+At maximum Dynamic Type, the next and previous field buttons reached the last beat and back.
+**Cancel** and **Save** fit on one line and stayed above the keyboard at both text sizes.
+Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
+
+[Editor before](images/project-details/editor-before.png) · [Clips](images/project-details/clips.png) ·
+[Project fields](images/project-details/project-fields.png) · [Numbered beat fields](images/project-details/beat-fields.png) ·
+[Timeline preview](images/project-details/timeline-preview.png) · [Maximum text size](images/project-details/largest-text.png)
+
+### Earlier description-editor checks
 
 On the iPhone SE (3rd generation) simulator with iOS 26.0, saving a new description left the
 title in place and the description persisted through an app relaunch. Cancel discarded edits.
