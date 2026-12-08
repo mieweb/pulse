@@ -20,12 +20,7 @@ export function AddMenu({
 }: AddMenuProps) {
   return (
     <PlusMenu
-      actions={addMenuActions({
-        onImport,
-        onRecordScreen,
-        screenAvailable,
-        onFromAnotherPulse,
-      })}
+      sections={[addMenuActions({ onImport, onRecordScreen, screenAvailable, onFromAnotherPulse })]}
       enabled={!disabled && !busy}
       label="Add a clip"
       renderButton={(onPress) => (

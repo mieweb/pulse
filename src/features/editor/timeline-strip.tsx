@@ -66,11 +66,16 @@ const LANE_HEIGHT = 22;
 const LANE_TOP = TILE_HEIGHT + LANE_GAP;
 const VOICEOVER_TOP = LANE_TOP + LANE_HEIGHT + 4;
 const VOICEOVER_HEIGHT = 24;
+/** Relative to the top of the video tiles, like the narration blocks below. */
+const VOICEOVER_LANE_CENTER = VOICEOVER_TOP + VOICEOVER_HEIGHT / 2;
 /** The take's name grows with the text size only this far: the 24 pt bar doesn't grow, so a larger
  * name was cut at its foot (#375). Its full name is its accessibility label (as the recorder's thumb
  * labels stay their size). */
 const VOICEOVER_LABEL_SCALE = 1.3;
 export const STRIP_HEIGHT = RULER_HEIGHT + LANE_TOP + LANE_HEIGHT + STRIP_PAD;
+export function timelineStripHeight(calloutLaneHeight: number, showVoiceovers = false) {
+  return STRIP_HEIGHT + calloutLaneHeight + (showVoiceovers ? 30 : 0);
+}
 /** How far a pinch moves the scale before the strip re-renders for it (asks for the frames and
  * the scroll width of the new scale): a factor of √2, so the frame step (a power of two) is never
  * more than one level behind; the canvas follows the live scale in between. */
@@ -150,6 +155,7 @@ type Props = {
   values: PlayheadValues;
   /** The draft's captions, drawn on a lane under the clips. */
   captions: readonly CanvasCaption[];
+  showCallouts: boolean;
   callouts: readonly TimelineCallout[];
   selectedCalloutId: string | null;
   onCalloutTap: (id: string, ms: number) => void;
@@ -195,7 +201,9 @@ type Props = {
 export function TimelineStrip(props: Props) {
   const { clips, covers, peaks, layout, selected, trim, values, captions, captionSelected } = props;
   const { captionWord, captionDrag, snapTargets } = props;
-  const laneHeight = props.callouts.length ? CALLOUT_LANE_HEIGHT : 0;
+  const laneHeight = props.showCallouts ? CALLOUT_LANE_HEIGHT : 0;
+  const tilesTop = RULER_HEIGHT + laneHeight;
+  const stripHeight = timelineStripHeight(laneHeight, props.showVoiceovers);
   const calloutLane = useSharedValue(laneHeight);
   useEffect(() => {
     calloutLane.set(laneHeight);
@@ -819,8 +827,8 @@ export function TimelineStrip(props: Props) {
         style={[
           styles.strip,
           {
-            height: STRIP_HEIGHT + laneHeight + (props.showVoiceovers ? 30 : 0),
-            paddingTop: RULER_HEIGHT + laneHeight,
+            height: stripHeight,
+            paddingTop: tilesTop,
           },
         ]}
         onLayout={(e) => {
@@ -828,13 +836,31 @@ export function TimelineStrip(props: Props) {
           setWidth(w);
           half.set(w / 2);
         }}>
+        {props.showCallouts && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.laneLine,
+              { top: RULER_HEIGHT + laneHeight / 2, backgroundColor: theme.border },
+            ]}
+          />
+        )}
+        {props.showVoiceovers && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.laneLine,
+              { top: tilesTop + VOICEOVER_LANE_CENTER, backgroundColor: theme.border },
+            ]}
+          />
+        )}
         {width > 0 && (
           <TimelineCanvas
             width={width}
             rulerTop={0}
             rulerHeight={RULER_HEIGHT}
-            tilesTop={RULER_HEIGHT + laneHeight}
-            laneTop={RULER_HEIGHT + laneHeight + LANE_TOP}
+            tilesTop={tilesTop}
+            laneTop={tilesTop + LANE_TOP}
             laneHeight={LANE_HEIGHT}
             clips={canvasClips}
             captions={captions}
@@ -861,7 +887,7 @@ export function TimelineStrip(props: Props) {
             <View
               style={{
                 width: layout.totalMs * zoom + width,
-                height: STRIP_HEIGHT + laneHeight + (props.showVoiceovers ? 30 : 0),
+                height: stripHeight,
               }}
             />
           </Animated.ScrollView>
@@ -1025,6 +1051,7 @@ function VoiceoverBlock({
 
 const styles = StyleSheet.create({
   strip: { height: STRIP_HEIGHT, paddingTop: RULER_HEIGHT, overflow: 'hidden' },
+  laneLine: { position: 'absolute', start: 0, end: 0, height: StyleSheet.hairlineWidth },
   // Tall enough to hold the captions lane's touch areas (touches outside a view never reach it).
   content: { height: LANE_TOP + LANE_HEIGHT + 34 },
   callout: {

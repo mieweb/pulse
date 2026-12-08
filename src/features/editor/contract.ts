@@ -29,9 +29,8 @@ export type EditorScreenProps = {
   /** Optional developer experiment. Only the standalone developer shell supplies it. */
   onAiEdit?: (draftId: string) => void;
   /**
-   * "Record a clip here" in the editor's "+": the recorder for this draft, its insert cursor at
-   * `anchor` (the exact playhead, including a pending metadata split). Without it the "+" offers only what the editor does
-   * itself (import, screen recording).
+   * Opens the recorder for this draft at `anchor`, including a pending metadata split.
+   * The editor offers Capture in its Add menu when the shell supplies this callback.
    */
   onAddClips?: (draftId: string, anchor: ClipAnchor) => void;
   /**

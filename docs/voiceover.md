@@ -7,7 +7,8 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 ## Using it
 
-Open a draft in the editor, tap **+ → Voiceover**, and scrub the timeline to choose a position.
+Open a draft in the editor and tap the microphone in **Timeline** or choose **+ → Voiceover** in
+either view. Voiceover opens at the playhead. Scrub to change position.
 To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
 In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceover** panel.
