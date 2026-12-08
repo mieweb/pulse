@@ -329,8 +329,10 @@ clips keep the state on screen at the cut, including a frame held across it. Pre
 export project these coordinates through the current crop, rotation, mirror, trim and speed.
 An automatic spotlight has two end times. The track records how far Pulse looked for the
 target. The callout ends at the first lost source timestamp if no later frame regains lock.
-If the target returns, the callout holds its last reliable position across the gap and
-continues. The timeline bar and export use the callout end. The longer analyzed window
+During a temporary loss, the spotlight holds its last reliable position for one second of
+edited playback, then disappears until the target returns. The optional per-spotlight
+`keepLoss` boolean keeps that position visible throughout a temporary loss. A missing
+value uses the one-second default. Changing the preference preserves the saved analysis. The timeline bar and export use the callout end. The longer analyzed window
 keeps confidence, **Review loss** and **Retarget** available after that end. Reopening an
 older spotlight computes its automatic end from the saved track without running the
 detector again. **End here** keeps a manually chosen boundary.

@@ -872,8 +872,9 @@ directly. A manually chosen end time is kept. Placement and analysis both offer 
 If a tap lands on an area with too little detail to follow, **Keep here** saves it as fixed,
 **Tap again** returns to that frame, and **Cancel** discards the placement.
 The selected spotlight displays the current frame’s confidence. **Review loss** seeks to
-the next flagged interval, even when the spotlight is hidden. A temporary loss holds the mark
-in place until the target returns. If the target is still missing at the end of the beat, the automatic spotlight and
+the next flagged interval, even when the spotlight is hidden. A temporary loss holds the mark for one second, then hides it until the
+target returns. The **Keep loss** checkbox in the lower timing controls keeps the mark visible
+throughout a temporary loss. If the target is still missing at the end of the beat, the automatic spotlight and
 its timeline bar end at the first frame of that final loss. **Retarget** picks a new reference,
 including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach

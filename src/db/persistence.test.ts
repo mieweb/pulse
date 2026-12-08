@@ -752,6 +752,7 @@ describe('schema-driven project document', () => {
       follow: undefined,
       ...(held ? { startMs: 1150, endMs: 1600 } : {}),
     };
+    if (held) arrow.keepLoss = true;
     const overlays = JSON.stringify([fixed, arrow]);
     conn.runSync(
       'UPDATE segments SET callouts = ?, hold_end_ms = ? WHERE id = ?',
@@ -813,7 +814,7 @@ describe('schema-driven project document', () => {
           readCalloutData(copyCallouts(copied, null, { startMs: 0, endMs: out, holdEndMs: hold }));
         expect(crop(900, 400)).toMatchObject([
           { id: 'fixed', startMs: 1150, endMs: 1300, holdAtMs: 900 },
-          { endMs: 500, holdAtMs: 900, follow: { endMs: 1300 } },
+          { endMs: 500, holdAtMs: 900, keepLoss: true, follow: { endMs: 1300 } },
         ]);
         const trimmed = crop(700, 400);
         expect(trimmed).toHaveLength(1);
@@ -837,6 +838,22 @@ describe('schema-driven project document', () => {
         ]);
         await app.callouts.replayCallout(copy, receipt, 'undo');
         expect(await app.callouts.loadCallouts(copy)).toEqual(calloutsFromSegment(copied));
+        const toggled = { ...arrow, keepLoss: !arrow.keepLoss };
+        expect(await app.callouts.editCallout(copy, owner, arrow, toggled, 'edit')).toBe(true);
+        // A concurrent edit from before the toggle must not overwrite the preference.
+        await expect(
+          app.callouts.editCallout(copy, owner, arrow, { ...arrow, x: 0.6 }, 'edit'),
+        ).rejects.toThrow('The spotlight changed');
+        const toggle = savedUndo(conn, copy).past.at(-1)!;
+        if (toggle.kind !== 'callout') throw new Error('Expected a Spotlight edit');
+        expect(toggle).toMatchObject({ before: arrow, after: toggled });
+        await app.callouts.replayCallout(copy, toggle, 'undo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual(calloutsFromSegment(copied));
+        await app.callouts.replayCallout(copy, toggle, 'redo');
+        expect(await app.callouts.loadCallouts(copy)).toEqual([
+          { ...fixed, clipId: owner },
+          { ...toggled, clipId: owner },
+        ]);
       } finally {
         app.client.expoDb.closeSync();
       }

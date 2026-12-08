@@ -43,6 +43,8 @@ function Tool({
   onPress,
   id,
   accessibilityLabel,
+  accessibilityHint,
+  checkRole = 'radio',
   checked,
   destructive,
 }: {
@@ -51,6 +53,8 @@ function Tool({
   onPress: () => void;
   id?: string;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
+  checkRole?: 'radio' | 'checkbox';
   checked?: boolean;
   destructive?: boolean;
 }) {
@@ -58,8 +62,9 @@ function Tool({
   const color = checked ? theme.background : destructive ? theme.accent : theme.text;
   return (
     <Pressable
-      accessibilityRole={checked === undefined ? 'button' : 'radio'}
+      accessibilityRole={checked === undefined ? 'button' : checkRole}
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={checked === undefined ? undefined : { checked }}
       testID={id}
       onPress={onPress}
@@ -268,7 +273,7 @@ function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: Share
   const theme = useTheme();
   const hint = 'Scrub inside the spotlight to inspect tracking';
   const [label, setLabel] = useState(hint);
-  const { samples, startMs, endMs, terminalLossMs } = arrow;
+  const { samples, motion, startMs, endMs, terminalLossMs } = arrow;
   const reviewEndMs = arrow.reviewEndMs ?? endMs;
   useAnimatedReaction(
     () => {
@@ -279,12 +284,14 @@ function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: Share
       if (sample.locked) return `Following target · ${score}`;
       if (terminalLossMs !== undefined && ms >= terminalLossMs)
         return `Lost target · ${score} · ${ms >= endMs ? 'spotlight ended' : 'spotlight hidden'}`;
-      return `Lost target · ${score} · ${sample.visible ? 'holding position' : 'outside crop'}`;
+      if (!sample.visible) return `Lost target · ${score} · outside crop`;
+      const painted = motion && sampleAt(motion, ms)?.visible;
+      return `Lost target · ${score} · ${painted ? 'holding position' : 'spotlight hidden'}`;
     },
     (next, prev) => {
       if (next !== prev) scheduleOnRN(setLabel, next);
     },
-    [samples, startMs, endMs, reviewEndMs, terminalLossMs, timeMs],
+    [samples, motion, startMs, endMs, reviewEndMs, terminalLossMs, timeMs],
   );
   return (
     <Text
@@ -308,6 +315,7 @@ export function CalloutControls({
   tracking,
   onFollow,
   onFreeze,
+  onKeepLoss,
   onReview,
   onCancelTracking,
   canTrack,
@@ -324,6 +332,7 @@ export function CalloutControls({
   tracking: boolean;
   onFollow: () => void;
   onFreeze: () => void;
+  onKeepLoss: (keep: boolean) => void;
   onReview: () => void;
   onCancelTracking: () => void;
   canTrack: boolean;
@@ -434,6 +443,17 @@ export function CalloutControls({
           accessibilityLabel="End spotlight at playhead"
           onPress={() => onTrim('endMs')}
         />
+        {arrow.samples && (
+          <Tool
+            label="Keep loss"
+            icon={arrow.keepLoss ? 'checkmark.square.fill' : 'square'}
+            id="callout.follow.keepLoss"
+            checkRole="checkbox"
+            checked={arrow.keepLoss === true}
+            accessibilityHint="Keep the spotlight visible when its target is temporarily lost for longer than one second."
+            onPress={() => onKeepLoss(!arrow.keepLoss)}
+          />
+        )}
         {!!arrow.review?.length && (
           <Tool
             label="Review loss"

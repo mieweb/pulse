@@ -523,6 +523,12 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     stop(id);
     return !!commit(arrow, withDetectedFollowEnd({ ...arrow, ...patch }));
   }
+  function setKeepLoss(id: string, keep: boolean) {
+    const before = currentValue(id);
+    if (!before?.follow || (before.keepLoss ?? false) === keep) return false;
+    stop(id);
+    return !!commit(before, { ...before, keepLoss: keep });
+  }
   function remove(id: string) {
     const arrow = currentValue(id);
     if (!arrow) return;
@@ -564,6 +570,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     keepPlacementFixed,
     trim,
     update,
+    setKeepLoss,
     remove,
   };
 }

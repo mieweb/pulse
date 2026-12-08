@@ -19,6 +19,8 @@ export type CalloutData = {
   /** Whether the end follows the beat/detector or was set by the designer. Older rows omit this. */
   endMode?: 'automatic' | 'manual';
   follow?: FollowTrack;
+  /** Keep the mark at its last reliable position during a tracking gap. Defaults to false. */
+  keepLoss?: boolean;
   /** Source out-point of a held frame. Times beyond it count real milliseconds on this hold. */
   holdAtMs?: number;
   startMs: number;
@@ -64,6 +66,7 @@ export function validCallout(value: unknown): value is CalloutData {
     (c.frameMs === undefined || (Number.isFinite(c.frameMs) && c.frameMs > 0)) &&
     (c.endMode === undefined || c.endMode === 'automatic' || c.endMode === 'manual') &&
     (c.follow === undefined || validFollowTrack(c.follow)) &&
+    (c.keepLoss === undefined || typeof c.keepLoss === 'boolean') &&
     unit(c.x) &&
     unit(c.y) &&
     typeof c.startMs === 'number' &&

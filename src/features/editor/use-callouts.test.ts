@@ -135,6 +135,25 @@ it('retains sampled coverage for an immediate shorten and regrow inside the save
   expect(mockEdit.mock.calls.map(([, , , after]) => after?.follow)).toEqual([follow, follow]);
 });
 
+it('toggles loss visibility without retiming a legacy spotlight or running tracking', () => {
+  // Older projects stored the full beat as the end even when the final samples were lost.
+  const path = makeFollowTrack({ ...ref, startMs, endMs: 9000 }, [held, next, lost]);
+  const saved = { ...original, endMs: 9000, follow: path };
+  const editor = mount(saved);
+  expect(editor.setKeepLoss(saved.id, false)).toBe(false);
+  expect(editor.setKeepLoss(saved.id, true)).toBe(true);
+  expect(editor.setKeepLoss(saved.id, true)).toBe(false);
+  expect(editor.setKeepLoss(saved.id, false)).toBe(true);
+  const kept = { ...saved, keepLoss: true };
+  expect(mockEdit.mock.calls.map(([, , before, after, mode]) => [before, after, mode])).toEqual([
+    [saved, kept, 'edit'],
+    [kept, { ...saved, keepLoss: false }, 'edit'],
+  ]);
+  expect(mount({ ...original, follow: undefined }).setKeepLoss(original.id, true)).toBe(false);
+  expect(mockEdit).toHaveBeenCalledTimes(2);
+  expect(mockTrack).not.toHaveBeenCalled();
+});
+
 it.each([
   {
     referenceMs: 5000,

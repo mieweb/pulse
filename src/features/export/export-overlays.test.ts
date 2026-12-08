@@ -7,21 +7,28 @@ import { overlayBoundaries } from '@/features/transcription/overlay-timing';
 import { calloutClockFiles, makeExportOverlays } from './export-overlays';
 
 it('invalidates saved movies for changed motion while confidence alone leaves the painted frames reusable', () => {
-  function movie(x: number, score: number, more: FollowSample[] = [], locked = false) {
+  function movie(
+    x: number,
+    score: number,
+    more: FollowSample[] = [],
+    locked = false,
+    { durationMs = 1000, keepLoss = false } = {},
+  ) {
     const callout: CalloutData = {
       id: 'star',
       type: 'circle',
       x: 0.2,
       y: 0.4,
       startMs: 0,
-      endMs: 1000,
+      keepLoss,
+      endMs: durationMs,
       follow: makeFollowTrack(
         {
           referenceMs: 0,
           referenceX: 0.2,
           referenceY: 0.4,
           startMs: 0,
-          endMs: 1000,
+          endMs: durationMs,
           video: { width: 1080, height: 1920, rotation: 0 },
         },
         [[0, 0.2, 0.4, 1, true], [150, x, 0.8, 0.96, true], [600, x, 0.8, score, locked], ...more],
@@ -30,7 +37,7 @@ it('invalidates saved movies for changed motion while confidence alone leaves th
     const segment = {
       id: 'clip',
       originalFilename: 'one.mp4',
-      durationMs: 1000,
+      durationMs,
       callouts: JSON.stringify([callout]),
     } as Segment;
     return makeExportOverlays([segment], null, [{ text: 'Look', t0: 20, t1: 90 }]);
@@ -59,6 +66,16 @@ it('invalidates saved movies for changed motion while confidence alone leaves th
   expect(reacquired.callouts[0].endMs).toBe(1000);
   expect(reacquired.callouts[0].review).toEqual([{ startMs: 600, endMs: 950 }]);
   expect(reacquired.callouts[0].terminalLossMs).toBeUndefined();
+
+  const returns: FollowSample[] = [[2300, 0.7, 0.8, 0.95, true]];
+  const hidden = movie(0.3, 0.1, returns, false, { durationMs: 3000 });
+  const keep = movie(0.3, 0.1, returns, false, { durationMs: 3000, keepLoss: true });
+  expect(overlayBoundaries(hidden.callouts, hidden.lines)).toEqual([
+    0, 150, 200, 900, 1600, 2300, 3000,
+  ]);
+  expect(overlayBoundaries(keep.callouts, keep.lines)).toEqual([0, 150, 200, 900, 2300, 3000]);
+  expect(hidden.key).not.toBe(keep.key);
+  expect(movie(0.3, 0.1, [], false, { keepLoss: true }).key).toBe(original.key);
 });
 
 it('excludes a saved spotlight with no locked frames from the movie while leaving captions intact', () => {

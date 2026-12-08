@@ -15,7 +15,7 @@ import type { EditorClip } from './use-editor-draft';
 /** The time window visible on the current draft after trims, speed changes and reordering. */
 export type TimelineCallout = Pick<
   Callout,
-  'id' | 'type' | 'text' | 'x' | 'y' | 'startMs' | 'endMs'
+  'id' | 'type' | 'text' | 'x' | 'y' | 'startMs' | 'endMs' | 'keepLoss'
 > & {
   samples?: readonly TimelineSample[];
   motion?: readonly OverlayPosition[];
@@ -39,6 +39,7 @@ export function inCalloutReviewRange(arrow: TimelineCallout, ms: number) {
   return ms >= arrow.startMs && ms < (arrow.reviewEndMs ?? arrow.endMs);
 }
 
+const TEMPORARY_LOSS_HOLD_MS = 1000;
 export const REVIEW_MARKER_WIDTH = 16;
 
 /** A fully lost copy has a review marker at its start instead of a duration bar. */
@@ -60,6 +61,7 @@ function layoutFollow(
   endMs: number,
   time: (sourceMs: number) => number,
   heldSourceEnd: number | undefined,
+  keepLoss: boolean,
 ) {
   const project = calloutCanvasProjection(
     REELS_TARGET.targetWidth / REELS_TARGET.targetHeight,
@@ -98,15 +100,10 @@ function layoutFollow(
   }
   append(time(follow.endMs), last, false);
 
-  // A reacquisition beyond this copy's out-point cannot restore the target in this shot.
-  let terminalIndex = samples.length;
-  while (terminalIndex > 0 && !samples[terminalIndex - 1].locked) terminalIndex--;
-  const terminalLossMs = samples[terminalIndex]?.ms;
   const motion: OverlayPosition[] = [];
   const review: { startMs: number; endMs: number }[] = [];
-  for (let i = 0; i < samples.length; i++) {
-    const { ms, x, y, locked } = samples[i];
-    const visible = samples[i].visible && i < terminalIndex;
+  let terminalLossMs: number | undefined;
+  const paint = (ms: number, { x, y }: TimelineSample, visible: boolean) => {
     const previous = motion[motion.length - 1];
     if (
       !previous ||
@@ -114,11 +111,28 @@ function layoutFollow(
       (visible && (x !== previous.x || y !== previous.y))
     )
       motion.push({ ms, x, y, visible });
-    if (!locked) {
-      const end = samples[i + 1]?.ms ?? endMs;
-      const prior = review[review.length - 1];
-      if (prior?.endMs === ms) prior.endMs = end;
-      else review.push({ startMs: ms, endMs: end });
+  };
+  let i = 0;
+  while (i < samples.length) {
+    const point = samples[i++];
+    if (point.locked) {
+      paint(point.ms, point, point.visible);
+      continue;
+    }
+    // Confidence can change repeatedly within one loss. Its hold starts with the first
+    // lost picture, and can expire between two source PTS on the final playback clock.
+    while (i < samples.length && !samples[i].locked) i++;
+    const returnMs = samples[i]?.ms;
+    review.push({ startMs: point.ms, endMs: returnMs ?? endMs });
+    if (returnMs === undefined) {
+      // A return outside this edited shot cannot restore the target in this shot.
+      terminalLossMs = point.ms;
+      paint(point.ms, point, false);
+    } else {
+      paint(point.ms, point, point.visible);
+      const hideAt = point.ms + TEMPORARY_LOSS_HOLD_MS;
+      // Fractional source PTS exactly one second apart can differ by a rounding unit.
+      if (!keepLoss && returnMs - hideAt > Number.EPSILON * returnMs) paint(hideAt, point, false);
     }
   }
   return { samples, motion, review, terminalLossMs };
@@ -158,9 +172,9 @@ export function layoutCallouts(
     const authoredEnd = Math.min(end, time(callout.endMs));
     const reviewEndMs = Math.min(end, time(calloutReviewEnd(callout)));
     if (reviewEndMs <= startMs) return [];
-    const { id, x, y, type, text, follow } = callout;
+    const { id, x, y, type, text, follow, keepLoss } = callout;
     const tracking = follow
-      ? layoutFollow(follow, clip.edit, startMs, reviewEndMs, time, heldAt)
+      ? layoutFollow(follow, clip.edit, startMs, reviewEndMs, time, heldAt, keepLoss === true)
       : undefined;
     const endMs =
       hasAutomaticFollowEnd(callout) && tracking?.terminalLossMs !== undefined
@@ -176,7 +190,7 @@ export function layoutCallouts(
         startMs,
         endMs: Math.max(startMs, endMs),
         ...tracking,
-        ...(tracking && { reviewEndMs }),
+        ...(tracking && { reviewEndMs, keepLoss }),
       },
     ];
   });

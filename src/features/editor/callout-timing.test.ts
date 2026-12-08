@@ -325,3 +325,73 @@ it('uses the final moving source PTS for a matching held picture in preview and 
   expect(inside).toMatchObject({ startMs: 1900, endMs: 3300, review: [] });
   expect(inside.motion).toEqual([{ ms: 1900, x: 0.25, y: 0.4, visible: true }]);
 });
+
+it('hides one second into each temporary loss in playback time and shows the first returning picture', () => {
+  const meta = {
+    startMs: 0,
+    endMs: 2800,
+    referenceMs: 0,
+    referenceX: 0.25,
+    referenceY: 0.4,
+    video: { width: 1080, height: 1920, rotation: 0 },
+  };
+  const tracked = {
+    ...arrow,
+    clipId: other.id,
+    startMs: 0,
+    endMs: meta.endMs,
+    frameMs: 40,
+    follow: makeFollowTrack(meta, [
+      [0, 0.25, 0.4, 1, true],
+      [137.25, 0.25, 0.4, 0.19, false],
+      [891.125, 0.25, 0.4, 0.15, false],
+      [1400, 0.25, 0.4, 0.08, false],
+      [2100.75, 0.75, 0.6, 0.8, true],
+      [2571.25, 0.75, 0.6, 0.1, false],
+    ]),
+  };
+  const project = (speed: number, keepLoss?: boolean) =>
+    layoutCallouts([{ ...tracked, keepLoss }], [{ ...other, edit: { ...other.edit, speed } }], {
+      starts: [0],
+      totalMs: 3000 / speed,
+    })[0];
+  const normal = project(1);
+  expect(normal.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+    [0, true],
+    [1137.25, false],
+    [2100.75, true],
+    [2571.25, false],
+  ]);
+  expect(normal.review).toEqual([
+    { startMs: 137.25, endMs: 2100.75 },
+    { startMs: 2571.25, endMs: 2800 },
+  ]);
+  expect(timelineFollowSample(normal, 1400)).toMatchObject({
+    x: 0.25,
+    locked: false,
+    confidence: 0.08,
+  });
+  const kept = project(1, true);
+  expect(kept.keepLoss).toBe(true);
+  expect(kept.samples).toEqual(normal.samples);
+  expect(kept.review).toEqual(normal.review);
+  expect(kept.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+    [0, true],
+    [2100.75, true],
+    [2571.25, false],
+  ]);
+  expect(project(2).motion).toEqual(project(2, true).motion);
+  expect(project(0.5).motion?.[1]).toMatchObject({ ms: 1274.5, visible: false });
+
+  // Fractional PTS that are exactly one second apart must not produce a transparent frame.
+  const oneSecond = makeFollowTrack(meta, [
+    [0, 0.25, 0.4, 1, true],
+    [(34 / 30) * 1000, 0.25, 0.4, 0, false],
+    [(64 / 30) * 1000, 0.75, 0.6, 1, true],
+  ]);
+  const [exact] = layoutCallouts([{ ...tracked, follow: oneSecond }], [other], {
+    starts: [0],
+    totalMs: 3000,
+  });
+  expect(exact.motion?.map(({ visible }) => visible)).toEqual([true, true]);
+});

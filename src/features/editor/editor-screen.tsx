@@ -2289,6 +2289,7 @@ export function EditorScreen({
                 }
               }}
               canTrack={callouts.canTrack}
+              onKeepLoss={(keep) => callouts.setKeepLoss(arrow.id, keep)}
               onTrim={trimArrow}
               onRemove={() => {
                 callouts.remove(arrow.id);
