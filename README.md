@@ -101,6 +101,7 @@ flowchart TB
   Recorder Close/Export and export Close are lower too. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
   work and validation requirements.
+- Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
 - In **Timeline**, tap the arrow button to place a callout, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
 - The **+** at the right edge opens the full Add menu in both views. **Add Callout** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Clips (beat list)** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Timeline** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.

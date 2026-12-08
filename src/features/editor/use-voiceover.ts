@@ -342,6 +342,7 @@ export function useVoiceover(
   };
   return {
     takes,
+    recordings: rows,
     mix,
     fitEnabled,
     setFitEnabled,

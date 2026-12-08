@@ -142,6 +142,43 @@ has its own browser button. On the 402 × 874 pt iPhone 17 Pro simulator at maxi
 text size, the registration buttons began at y=649, 712 and 776. The return action began at y=724
 and Back at y=787. Physical thumb reach remains unverified. [Pairing and recovery screenshots](native-return.md#simulator-verification)
 
+## Inspecting editor Undo and Redo
+
+Tap **Edit history** between the editor’s Undo and Redo buttons, or hold either arrow to open its list.
+The first row is the next edit that arrow will apply. Tap a row with a timeline location to close
+the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
+tap on the arrow applies the first step, regardless of which entry you inspected.
+For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
+If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
+the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
+time, the entry says **Beat start**.
+
+Both history lists open in the lower half of the screen. Full-width rows can be tapped from either
+side. **Close** sits at the bottom, with page buttons beside it for longer lists. Draft-wide edits
+and absent beats still appear in the list.
+
+On the iPhone 16e simulator running iOS 26.0, selecting the older caption edit moved the playhead
+to 0:04.7 on beat 2. Selecting the newer split moved it to 0:13.4. Both edits were still present.
+Two taps on Undo reversed the split and the caption edit in order. Redo history then showed the
+caption first and the split second.
+[Before](../screenshots/validation/history-preview/before-timeline.jpg) ·
+[Undo history](../screenshots/validation/history-preview/undo-history.jpg) ·
+[Jump to the caption](../screenshots/validation/history-preview/caption-jump.jpg) ·
+[Redo history](../screenshots/validation/history-preview/redo-history.jpg)
+
+On the same simulator, a beat trimmed to source 0:02–0:06 had its first caption sentence split
+at source 0:04. The history row showed 0:02.0, and tapping it moved the playhead there. The saved
+caption and undo stack stayed intact.
+[Before the fix](../screenshots/validation/history-preview/sentence-split-before.jpg) ·
+[Corrected jump destination](../screenshots/validation/history-preview/sentence-split-after.jpg)
+
+At maximum Dynamic Type on the same 390 × 844 pt simulator, the lower page buttons reached all
+14 entries. The accessibility tree exposed each jump destination, both direction tabs and Close.
+With RTL enabled at default text size, the direction tabs mirrored and the caption jump landed
+at the same time. Actual thumb reach and spoken VoiceOver navigation still need a physical check.
+[Largest text](../screenshots/validation/history-preview/largest-history.jpg) ·
+[NASA speech fixture](../scripts/make-speech-fixtures.py)
+
 ## Recorder Undo and Redo
 
 Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow

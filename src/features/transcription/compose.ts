@@ -11,7 +11,7 @@ import type { Segment, VoiceoverTake } from '@/db/schema';
 import { clipRender, effMs } from '@/utils/segment-window';
 
 import { voiceoverWords } from './voiceover-words';
-import { MIN_WORD_CS, type CaptionWord } from './caption-edits';
+import { MIN_WORD_CS, seedStarts, type CaptionWord } from './caption-edits';
 import { joinWords, linesFromWords } from './group-lines';
 import type { TranscriptLine, TranscriptWord } from './whisper';
 
@@ -26,6 +26,21 @@ export type CaptionLine = TranscriptLine & {
   from: number;
   to: number;
 };
+
+/** The first edit freezes the sentences shown, in source-word order even when
+ * a picture reorder makes later words of a narration take appear first. */
+export function seedCaptionWords(
+  id: string,
+  words: readonly CaptionWord[],
+  lines: readonly CaptionLine[],
+) {
+  const shown = lines.filter((l) => l.clipId === id).sort((a, b) => a.from - b.from);
+  return seedStarts(
+    words,
+    shown.map((l) => l.from),
+    shown.at(-1)?.to ?? 0,
+  );
+}
 
 /** The draft's captions, composed from what its clips have so far. */
 export type Composed = {
@@ -164,15 +179,22 @@ export function voiceoverSpan(take: VoiceoverPart, totalMs: number): ClipSpan {
   };
 }
 
+/** Where a source word is drawn in this clip or narration part, including a word
+ * straddling a trim whose midpoint still belongs to the visible window. */
+export function wordOnTimeline(word: TranscriptWord, span: ClipSpan): TranscriptWord | null {
+  const mid = ((word.t0 + word.t1) / 2) * 10;
+  if (mid < span.inMs || mid >= span.outMs) return null;
+  return { text: word.text, t0: timelineCs(span, word.t0), t1: timelineCs(span, word.t1) };
+}
+
 function sourceLines(sourceId: string, sourceWords: CaptionWord[], span: ClipSpan): CaptionLine[] {
   const lines: CaptionLine[] = [];
   // Each timeline word, and the index of the clip word it came from.
   const index = new Map<TranscriptWord, number>();
   const words: TranscriptWord[] = [];
   sourceWords.forEach((w, i) => {
-    const mid = ((w.t0 + w.t1) / 2) * 10;
-    if (mid < span.inMs || mid >= span.outMs) return;
-    const mapped = { text: w.text, t0: timelineCs(span, w.t0), t1: timelineCs(span, w.t1) };
+    const mapped = wordOnTimeline(w, span);
+    if (!mapped) return;
     index.set(mapped, i);
     words.push(mapped);
   });
