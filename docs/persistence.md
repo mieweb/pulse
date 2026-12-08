@@ -9,6 +9,54 @@ of its own (a namespace), and adds three tables that never leave the phone: the 
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
 
+## Captured still beats
+
+New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
+MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
+voiceover and the new picture duration commit together. If the picture needs a longer movie,
+the replacement is written before the transaction. Shorter retakes use an earlier out-point
+in the same movie. Copies, draft transfers, library backups, and durable Undo retain the source
+photo as well as the clip. When narration changes a whole still’s duration, spatial edits in
+the open and saved Undo stacks follow its new out-point. Explicit trim endpoints stay fixed.
+A split or cut waiting in Redo was recorded against the previous still movie and its ranges.
+Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
+imports and video clips have a null `still_image`.
+
+Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
+file and its trim window stay intact. The hold and narration commit together. A take’s
+picture anchor identifies the source out-point where the hold begins, so a shorter retake
+or Undo can restore the previous cut. Preview and export render the same frame through
+the hold. Earlier recordings that span a video and a still retain their original anchors.
+
+A project cut that shortens a frozen ending limits the stored microphone windows at that frame.
+Its Undo receipt stores the affected frozen windows. Unrelated windows stay on the take. A
+later recording can extend the picture again while the words removed by the cut stay trimmed.
+An edited copy associates the retained narration with the copied frame’s new identity. Split
+replay recalculates the hold from the surviving narration and retains any independent picture
+hold. Adding a clip with **Other Pulse** or to a **Summary** copies its visible frozen ending
+as picture timing. The copied clip stores its duration and source out-point in the edit’s
+`baseWindow`. Recording across that frame and removing the recording preserves the copied
+duration. A later Extend take can lengthen it further. Trimming past that frame hides the
+hold, and returning to its out-point restores it.
+
+On a narration edit, older drafts can recover a missing limit from the retained picture and its
+saved cut history. The Undo receipt records the changed frozen windows. A visible portion of a
+hold can still bound the audio when that history has expired. If the receipt exceeds the
+existing picture-history limits, the narration write rolls back and preserves the saved cut,
+recording and Undo history. Older edited copies may lack ownership metadata. Before changing
+narration or trimming the copy, Pulse preserves its known picture hold at the original
+out-point. Removing the take or restoring the trimmed frame keeps that duration. If neither the
+saved picture nor history records an earlier hold, its length cannot be recovered. For older
+Other Pulse copies without a baseline, a visible freeze beyond the last surviving microphone
+sample identifies picture-owned time. If surviving audio already accounts for the entire
+freeze, the old row cannot distinguish copied timing from a narration-owned ending.
+
+For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
+microphone samples that belong to it. The current picture sets their playback duration.
+The take row retains its original audio trims and Fit to beat setting. Creating an edited
+project copy can add a `pictureRate` factor to the copied anchor to preserve a speed change
+already applied to that audio. Earlier anchors use a factor of 1.
+
 ## Saves
 
 `src/db/durability.ts` sets these pragmas when the database opens:
@@ -233,7 +281,12 @@ the limit applies again when the batch closes. Addition Undo checks every record
 storage, so a delayed live-query update cannot discard or partly undo the operation.
 
 Migration 0031 stores callouts in `segments.callouts`. Positions are fractions of the composed
-picture. Start and end times use the clip’s source clock. Placement saves the source frame duration
+picture. Moving-picture times use the clip’s source clock. A callout that continues onto a
+frozen ending also stores the source out-point as `holdAtMs`. Times beyond it count elapsed
+milliseconds on that frame, so a speed edit moves the start of the hold and keeps the callout
+at the same offset within it. Trimming to another final frame hides the frozen portion.
+Splits and edited copies keep only the visible portion of the callout on each retained beat.
+Placement saves the source frame duration
 so trims use the same frame as the native picture. For older callouts on trimmed clips, preview,
 export, Send and the host catalog recover that frame duration from the source file. The catalog
 checks the resolved times before offering a saved movie. Splitting a beat or saving an AI-edited

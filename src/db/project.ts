@@ -15,11 +15,11 @@ import {
   assertHistoryOwnership,
   parsePersistedHistory,
   remapPersistedHistory,
-  requiredHistoryMediaPaths,
+  missingHistoryMedia,
   trimPersistedHistory,
 } from '@/db/persisted-history';
 import { exportRelPath } from '@/utils/media-paths';
-import { liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
+import { assertStillImageMedia, liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
 import * as schema from './schema';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
@@ -221,7 +221,12 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, ...r }) => (callouts == null ? r : { ...r, callouts }));
+    return rows.map(({ callouts, stillImage, holdEndMs, ...r }) => ({
+      ...r,
+      ...(callouts != null && { callouts }),
+      ...(stillImage != null && { stillImage }),
+      ...(holdEndMs != null && { holdEndMs }),
+    }));
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -253,6 +258,11 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
+    } else if (history && /"(?:stillImage|holdEndMs)":null/.test(row.undoHistory as string)) {
+      // Older readers also validate dormant clip rows inside the history string.
+      row.undoHistory = JSON.stringify(history, (key, value) =>
+        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
+      );
     }
   }
   const exports = new Set(draftIds?.map(exportRelPath));
@@ -314,13 +324,14 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  assertStillImageMedia(tables.segments ?? [], carried);
   checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
     const history = parsePersistedHistory(
       row.undoHistory as string | null | undefined,
       row.id as string,
     );
-    if (history && [...requiredHistoryMediaPaths(history)].some((path) => !carried.has(path))) {
+    if (history && missingHistoryMedia(history, carried)) {
       throw new Error('Undo history media is missing.');
     }
     if (!history) continue;
@@ -383,6 +394,16 @@ export function checkProject(value: unknown): ProjectDocument {
     throw new Error(DAMAGED_PROJECT);
   }
   try {
+    if (
+      (t.segments ?? []).some(
+        (row) =>
+          row.holdEndMs != null &&
+          (typeof row.holdEndMs !== 'number' ||
+            !Number.isSafeInteger(row.holdEndMs) ||
+            row.holdEndMs < 0),
+      )
+    )
+      throw new Error(DAMAGED_PROJECT);
     assertProjectCallouts(t.segments ?? []);
     const owners = projectHistoryOwners(t);
     for (const row of t.drafts ?? []) {
@@ -635,6 +656,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
       voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
       originalFilename: p(r.originalFilename),
+      stillImage: p(r.stillImage) ?? null,
       editedFilename: p(r.editedFilename),
       thumbnail: p(r.thumbnail),
       captionEdit: r.captionEdit == null ? null : remapCaption(r.captionEdit, draft),

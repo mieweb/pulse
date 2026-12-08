@@ -6,6 +6,8 @@ import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { quickCheckOk } from '@/db/durability';
 import {
   assertSafeLibrary,
+  assertStillImageMedia,
+  hasStillImages,
   isSafeMediaPath,
   liveDraftMediaPaths,
   referencedMediaPaths,
@@ -36,7 +38,7 @@ import { finishVoiceoverPictureMigration } from '@/db/voiceover-picture-migratio
 import { assertLibraryHistoryOwnership, historyCheckpoint } from '@/db/undo-history';
 import {
   parsePersistedHistory,
-  requiredHistoryMediaPaths,
+  missingHistoryMedia,
   trimPersistedHistory,
 } from '@/db/persisted-history';
 
@@ -95,6 +97,14 @@ function checkUndoMedia(
   available: ReadonlyMap<string, number>,
   omitStale = false,
 ): void {
+  if (hasStillImages(conn)) {
+    assertStillImageMedia(
+      conn.getAllSync(
+        'SELECT still_image AS stillImage FROM segments WHERE still_image IS NOT NULL',
+      ),
+      available,
+    );
+  }
   checkLibraryVoiceoverCorrections(conn, available);
   if (
     !conn
@@ -111,7 +121,7 @@ function checkUndoMedia(
     if (history.checkpoint !== historyCheckpoint(conn, row.id)) {
       if (!omitStale) throw new Error('Undo history does not match its draft.');
       conn.runSync('UPDATE drafts SET undo_history = NULL WHERE id = ?', row.id);
-    } else if ([...requiredHistoryMediaPaths(history)].some((path) => !available.has(path))) {
+    } else if (missingHistoryMedia(history, available)) {
       throw new Error('Undo history media is missing.');
     } else {
       const retained = trimPersistedHistory(

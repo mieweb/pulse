@@ -117,7 +117,9 @@ export function SegmentBar(props: Props) {
   // Gate BEFORE the hooks mount: useScrollOffset warns on every empty-draft render
   // while its ref has no ScrollView attached, so the hooks live in Bar below.
   if (props.segments.length === 0) {
-    if (!props.keepEmptySpace) return null;
+    // Keep both shutters under the same thumb on the first and subsequent taps. The empty
+    // track only needs a visible surface when history has clips it can bring back.
+    if (!props.keepEmptySpace) return <View pointerEvents="none" style={styles.emptyBar} />;
     return (
       <GlassPill
         style={[styles.bar, styles.emptyBar]}

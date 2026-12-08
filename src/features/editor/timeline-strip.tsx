@@ -19,15 +19,18 @@ import { Accent, SystemColors } from '@/constants/theme';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { EaseOut } from '@/constants/motion';
 import { haptics } from '@/utils/haptics';
+import { sourceAtTime } from '@/utils/segment-window';
 import type { VoiceoverTake } from '@/db/schema';
 import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
 import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
+import { lastFrameAt } from './clip-split';
 import {
   anyFrame,
   frameStep,
   frameTimes,
   framesOf,
+  nearHeldFrameMs,
   tileWidth,
   useFrames,
   type FrameWant,
@@ -146,6 +149,8 @@ export type CaptionDrag = {
 
 type Props = {
   clips: EditorClip[];
+  frameMs: readonly number[];
+  canvasFrameMs: number;
   covers: ReadonlyMap<string, string | null>;
   peaks: ReadonlyMap<string, Peaks | null>;
   layout: TimelineLayout;
@@ -767,6 +772,18 @@ export function TimelineStrip(props: Props) {
   const centerMs = pageStart + pageMs / 2;
   // Each clip's tile width: its picture's shape as edited.
   const tileWs = clips.map((c, i) => tileWidth(anyFrame(c.uri), coverImages[i] ?? null, c.edit));
+  const heldFrames = useMemo(
+    () =>
+      clips.map((clip, i) => {
+        if (!clip.merge.holdEndMs || i === trimming) return undefined;
+        const sourceFrame = props.frameMs[i] > 0 ? props.frameMs[i] : 1000 / 30;
+        // A speed edit may skip source frames. Repeat the picture from the last canvas tick.
+        const lastTick = lastFrameAt(clip.edit, 0, sourceFrame, props.canvasFrameMs);
+        const sourceMs = sourceAtTime(clip.edit, 0, lastTick, sourceFrame);
+        return { sourceMs, durationMs: clip.merge.holdEndMs };
+      }),
+    [clips, props.frameMs, props.canvasFrameMs, trimming],
+  );
   const wants: (FrameWant & { distance: number })[] = [];
   clips.forEach((c, i) => {
     const start = layout.starts[i] ?? 0;
@@ -785,7 +802,15 @@ export function TimelineStrip(props: Props) {
       if (to > from) near = frameTimes(step, from, to, c.sourceMs);
       near.sort((a, b) => Math.abs(a - centerSrc) - Math.abs(b - centerSrc));
     }
-    wants.push({ id: c.id, uri: c.uri, near, nearStep: step, sourceMs: c.sourceMs, distance });
+    wants.push({
+      id: c.id,
+      uri: c.uri,
+      near,
+      nearStep: step,
+      heldMs: nearHeldFrameMs(heldFrames[i], end, nearFrom, nearTo),
+      sourceMs: c.sourceMs,
+      distance,
+    });
   });
   wants.sort((a, b) => a.distance - b.distance);
   const framesVersion = useFrames(wants);
@@ -802,6 +827,7 @@ export function TimelineStrip(props: Props) {
         return {
           inMs: c.edit.startMs,
           speed: c.edit.speed,
+          heldFrame: heldFrames[i],
           sourceMs: c.sourceMs,
           muted: c.edit.muted,
           peaks: peaks.get(c.uri) ?? null,
@@ -818,7 +844,7 @@ export function TimelineStrip(props: Props) {
     },
     // `framesVersion` is what says the frames changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [clips, peaks, coverImages, framesVersion],
+    [clips, peaks, coverImages, heldFrames, framesVersion],
   );
 
   return (
@@ -1025,12 +1051,14 @@ function VoiceoverBlock({
     width: voiceoverWidth(duration, zoom.get()),
   }));
   const name = voiceoverTakeName(bar.take);
+  const rate = (bar.playbackRate ?? 1).toFixed(2);
+  const label = rate === '1.00' ? name : `${name} · ${rate}×`;
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
+      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
       accessibilityHint={
         onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
       }
@@ -1042,8 +1070,7 @@ function VoiceoverBlock({
         numberOfLines={1}
         maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
         style={styles.voiceoverLabel}>
-        {name}
-        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
+        {label}
       </Text>
     </Animated.View>
   );

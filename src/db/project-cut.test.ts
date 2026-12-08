@@ -5,12 +5,12 @@ import { eq } from 'drizzle-orm';
 
 import { fileA, fileB, mic, words, edit } from '@/test-support/project-cut-fixture';
 import { env, File } from '@/test-support/expo-fs-node';
-import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { calloutsFromSegment } from '@/core/media/callout';
 import { clipRender } from '@/utils/segment-window';
 import { db } from './client';
 import { drafts, segments, settings, clipTranscripts, voiceoverTakes } from './schema';
-import { createProjectCut, readProjectCutSource } from './project-cut';
+import { applyProjectCut, createProjectCut, readProjectCutSource } from './project-cut';
 import { undoVoiceoverTake } from './voiceovers';
 
 const save = (
@@ -81,6 +81,109 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(file).toContain(`drafts/${result.draftId}/`);
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
+});
+it('keeps each source clock through a speed edit, a project copy and a second speed change', async () => {
+  const original = readProjectCutSource('test');
+  const take = original.takes[0];
+  db.update(voiceoverTakes)
+    .set({ pictureAnchor: captureVoiceoverAnchor(take, original.segments) })
+    .where(eq(voiceoverTakes.id, take.id))
+    .run();
+  db.update(segments)
+    .set({ editState: JSON.stringify({ ...edit, speed: 1 }), editedDurationMs: 2000 })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const copy = readProjectCutSource(
+    (await save('narration', [{ startMs: 0, endMs: 3500 }])).draftId,
+  );
+  expect(copy.takes.map((t) => t.playbackRate)).toEqual([1.25]);
+  const placed = (clips: typeof copy.segments) =>
+    placeVoiceoverTakes(copy.takes, clips).flatMap((t) => t.parts);
+  expect(placed(copy.segments)).toEqual([
+    { startMs: 1000, trimStartMs: 250, trimEndMs: 875, playbackRate: 0.625 },
+    { startMs: 2000, trimStartMs: 875, trimEndMs: 2750, playbackRate: 1.25 },
+  ]);
+  const [first, second] = copy.segments;
+  expect(
+    placed([
+      { ...first, editState: JSON.stringify({ ...JSON.parse(first.editState!), speed: 4 }) },
+      second,
+    ]),
+  ).toEqual([
+    { startMs: 250, trimStartMs: 250, trimEndMs: 875, playbackRate: 2.5 },
+    { startMs: 500, trimStartMs: 875, trimEndMs: 2750, playbackRate: 1.25 },
+  ]);
+});
+
+it('keeps only the reviewed portion of the held frame and rejects ranges with no source frame', async () => {
+  db.update(segments).set({ holdEndMs: 500 }).where(eq(segments.id, 'a')).run();
+  const { draftId, durationMs } = await save('cue', [
+    { startMs: 300, endMs: 500 },
+    { startMs: 800, endMs: 1200 },
+  ]);
+  expect(durationMs).toBe(600);
+  expect(readProjectCutSource(draftId).segments.map((segment) => segment.holdEndMs)).toEqual([
+    null,
+    200,
+  ]);
+  const source = readProjectCutSource('test');
+  const windows = [{ startMs: 1100, endMs: 1300 }];
+  await expect(save('cue', windows)).rejects.toThrow('held frame');
+  await expect(
+    applyProjectCut({
+      sourceDraftId: 'test',
+      expectedSourceSignature: source.signature,
+      mode: 'cue',
+      windows,
+    }),
+  ).rejects.toThrow('held frame');
+  expect(readProjectCutSource('test')).toEqual(source);
+});
+
+it('keeps the visible part of a held-frame callout on the copied side of a cut', async () => {
+  const arrow = {
+    id: 'arrow',
+    type: 'arrow',
+    x: 0.5,
+    y: 0.3,
+    holdAtMs: 3000,
+    startMs: 2850,
+    endMs: 3400,
+  };
+  db.update(segments)
+    .set({ holdEndMs: 500, callouts: JSON.stringify([arrow]) })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const copy = readProjectCutSource(
+    (
+      await save('cue', [
+        { startMs: 300, endMs: 500 },
+        { startMs: 800, endMs: 1200 },
+      ])
+    ).draftId,
+  );
+  const [before, held] = copy.segments;
+  expect(calloutsFromSegment(before)).toEqual([]);
+  expect(calloutsFromSegment(held)).toMatchObject([
+    {
+      sourceLineage: held.id,
+      startMs: 2850,
+      endMs: 3200,
+      holdAtMs: 3000,
+    },
+  ]);
+});
+
+it('keeps a private copy of the camera photo when cutting an edited project', async () => {
+  const photo = 'drafts/test/segments/camera.still.jpg';
+  writeFileSync(join(env.docDir, photo), 'camera original');
+  db.update(segments).set({ stillImage: photo }).where(eq(segments.id, 'b')).run();
+  const { draftId } = await save('cue');
+  const copies = readProjectCutSource(draftId).segments.filter((row) => row.stillImage);
+  expect(copies).toHaveLength(2);
+  expect(copies[1].stillImage).toBe(copies[0].stillImage);
+  expect(copies[0].stillImage).toContain(`drafts/${draftId}/segments/`);
+  expect(readFileSync(join(env.docDir, copies[0].stillImage!), 'utf8')).toBe('camera original');
 });
 it('carries independent source-timed callouts and the draft caption choices into a review copy', async () => {
   const callout = {

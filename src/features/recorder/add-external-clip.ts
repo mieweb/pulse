@@ -7,9 +7,11 @@ import {
   copyIntoSegments,
   deleteQuietly,
   deleteSegmentFile,
+  persistStillImage,
   thumbRelPath,
 } from '@/utils/file-store';
 import type { RecorderFormat } from '@/utils/import-normalization';
+import { STILL_FALLBACK_MS } from '@/utils/segment-window';
 import { generateThumbnailFile, getDurationMs } from '@/utils/video';
 
 import { importLog } from './import-log';
@@ -147,12 +149,15 @@ export async function storeClip(
     draftId,
     segmentId,
     owned,
+    stillUri,
     signal,
     anchor,
   }: {
     draftId: string;
     segmentId: string;
     owned: boolean;
+    /** Original photo, retained so its beat can be sized to narration. */
+    stillUri?: string;
     signal: AbortSignal;
     anchor: ClipAnchor | (() => ClipAnchor);
   },
@@ -166,12 +171,17 @@ export async function storeClip(
   // Until the row is in, nothing points at the copy or its cover: a cancel or a throw (the draft
   // deleted meanwhile, a full disk) takes them back out.
   const thumbRel = thumbRelPath(draftId, segmentId);
+  let stillImage: string | null = null;
   const discard = () => {
+    if (stillImage) deleteSegmentFile(stillImage);
     deleteSegmentFile(thumbRel);
     deleteSegmentFile(originalFilename);
   };
   try {
-    const durationMs = await getDurationMs(absolutize(originalFilename));
+    if (stillUri) stillImage = await persistStillImage(stillUri, draftId, segmentId);
+    const durationMs = stillImage
+      ? STILL_FALLBACK_MS
+      : await getDurationMs(absolutize(originalFilename));
     if (signal.aborted) {
       discard();
       return false;
@@ -185,7 +195,7 @@ export async function storeClip(
     }
     await addSegment(
       draftId,
-      { id: segmentId, originalFilename, durationMs, thumbnail: ok ? thumbRel : null },
+      { id: segmentId, originalFilename, stillImage, durationMs, thumbnail: ok ? thumbRel : null },
       () => {
         // Insertion can wait for queued editor writes. Recheck at the transaction boundary,
         // so canceling during that wait never leaves a split or a clip row behind.

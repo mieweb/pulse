@@ -24,6 +24,7 @@ export type PlusMenuProps = {
 
 export type AddMenuProps = {
   onImport: () => void;
+  onCaptureAndNarrate?: () => void;
   onRecordScreen: () => void;
   /** False without screen recording (the embed) or while a screen take runs: no Record screen. */
   screenAvailable: boolean;
@@ -64,12 +65,23 @@ export function addMenuActions({
   onImport,
   onRecordScreen,
   screenAvailable,
+  onCaptureAndNarrate,
   onFromAnotherPulse,
 }: Pick<
   AddMenuProps,
-  'onImport' | 'onRecordScreen' | 'screenAvailable' | 'onFromAnotherPulse'
+  'onImport' | 'onRecordScreen' | 'screenAvailable' | 'onCaptureAndNarrate' | 'onFromAnotherPulse'
 >): MenuAction[] {
   return [
+    ...(onCaptureAndNarrate
+      ? [
+          {
+            key: 'narrate-still',
+            label: 'Capture still and narrate',
+            icon: 'mic.fill' as const,
+            onPress: onCaptureAndNarrate,
+          },
+        ]
+      : []),
     ...(screenAvailable ? [recordScreenAction(onRecordScreen)] : []),
     importMediaAction(onImport),
     ...(onFromAnotherPulse ? [fromAnotherPulseAction(onFromAnotherPulse)] : []),

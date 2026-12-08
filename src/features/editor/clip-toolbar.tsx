@@ -198,6 +198,7 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
   muted: boolean;
+  onNarrate?: () => void;
   speed: number;
   editable: boolean;
   edited: boolean;
@@ -218,6 +219,17 @@ type Props = {
 /** Frequent edits come first; ✓ and the tools scroll together across the full row. */
 export function ClipToolbar(p: Props) {
   const tools: Tool[] = [
+    ...(p.onNarrate
+      ? [
+          {
+            key: 'narrate',
+            label: 'Narrate',
+            accessibilityLabel: 'Narrate this still',
+            icon: 'mic.fill' as const,
+            onPress: p.onNarrate,
+          },
+        ]
+      : []),
     {
       key: 'delete',
       label: 'Delete',

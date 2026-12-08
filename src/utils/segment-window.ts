@@ -1,4 +1,5 @@
 import type { Segment } from '@/db/schema';
+import { NORMALIZE_TARGET_FPS } from './import-normalization';
 import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 
 // Draft-global timeline math for the editor, export and upload. A clip's edit is stored as
@@ -9,7 +10,7 @@ import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
 //   - edited: the original, with `editState` applied;
 //   - legacy baked (edited before settings were stored): the baked `editedFilename`, whole.
 // Source time vs timeline time: a clip plays source [inMs, outMs] at `speed`, so it occupies
-// `(outMs - inMs) / speed` of the timeline. The SQL in src/db/drafts.ts (`draftListQuery`)
+// `(outMs - inMs) / speed` of the timeline, followed by any recorded frame hold. The SQL in src/db/drafts.ts (`draftListQuery`)
 // mirrors `effMs` through `edited_duration_ms`, which holds that timeline length for edits.
 
 /** Crop rect, normalized 0–1 to the displayed frame after rotation/flip. */
@@ -37,16 +38,25 @@ export type ClipRender = {
 export type ParsedEdit = Omit<ClipRender, 'file' | 'inMs' | 'outMs'> & {
   startMs: number;
   endMs: number;
-  baseWindow?: ClipWindow;
+  baseWindow?: ClipWindow & { holdEndMs?: number; holdAtMs?: number };
 };
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-function parseWindow(v: unknown): ClipWindow | undefined {
+function parseWindow(v: unknown): ParsedEdit['baseWindow'] {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { startMs, endMs } = v as Record<string, unknown>;
+  const { startMs, endMs, holdEndMs, holdAtMs } = v as Record<string, unknown>;
   return isNum(startMs) && isNum(endMs) && startMs >= 0 && endMs > startMs
-    ? { startMs, endMs }
+    ? {
+        startMs,
+        endMs,
+        ...(isNum(holdEndMs) &&
+          Number.isSafeInteger(holdEndMs) &&
+          holdEndMs >= 0 && {
+            holdEndMs,
+            ...(isNum(holdAtMs) && holdAtMs > startMs && holdAtMs <= endMs && { holdAtMs }),
+          }),
+      }
     : undefined;
 }
 
@@ -124,6 +134,28 @@ export function parseEdit(editState: string | null | undefined): ParsedEdit | nu
   return parsed;
 }
 
+/** Native picture windows end on a frame. Keep the final microphone sample inside the beat. */
+export function narratedStillMs(audioMs: number): number {
+  const frames = Math.ceil((audioMs * NORMALIZE_TARGET_FPS) / 1000);
+  return Math.round((frames * 1000) / NORMALIZE_TARGET_FPS);
+}
+
+export const STILL_FALLBACK_MS = 3000;
+
+/** A whole photo can resize. A saved final-frame hold has its own narration clock. */
+export function canNarrateStill(s: Segment): s is Segment & { stillImage: string } {
+  if (!s.stillImage || s.editedFilename || (s.holdEndMs ?? 0) > 0) return false;
+  const edit = parseEdit(s.editState);
+  return (
+    !s.editState ||
+    (!!edit &&
+      !edit.baseWindow &&
+      edit.speed === 1 &&
+      edit.startMs === 0 &&
+      edit.endMs === s.durationMs)
+  );
+}
+
 /** How to play / render this clip (see the header for the three kinds). */
 export function clipRender(s: Segment): ClipRender {
   const edit = s.editedFilename ? null : parseEdit(s.editState);
@@ -166,6 +198,41 @@ export function originalVoiceoverLineage(
     ? `original:${s.voiceoverLineage ?? s.id}`
     : s.voiceoverLineage;
 }
+/** A held frame belongs to the final sample of this particular source window. */
+export const sameHoldFrame = (before: Segment, after: Segment) =>
+  (before.voiceoverLineage ?? before.id) === (after.voiceoverLineage ?? after.id) &&
+  clipRender(before).outMs === clipRender(after).outMs;
+/** The part of the visible freeze that the picture owns independently of any recording. */
+export function retainedPictureHold(s: Segment): number {
+  const base = parseEdit(s.editState)?.baseWindow;
+  return base && (base.holdAtMs ?? base.endMs) === clipRender(s).outMs ? (base.holdEndMs ?? 0) : 0;
+}
+
+/** Store a freeze at the pictured out-point without restricting future trims to the current edit. */
+export function editWithPictureHold(s: Segment, holdEndMs: number): string {
+  const { outMs } = clipRender(s);
+  const defaults = segmentDefaults(s);
+  const base = defaults.baseWindow ?? defaults;
+  return JSON.stringify({
+    ...(!s.editedFilename && s.editState && parseEdit(s.editState)
+      ? JSON.parse(s.editState)
+      : { v: 1, ...defaults }),
+    baseWindow: {
+      startMs: base.startMs,
+      endMs: base.endMs,
+      holdEndMs,
+      ...(outMs !== base.endMs && { holdAtMs: outMs }),
+    },
+  });
+}
+
+/** A split or project cut keeps the picture-owned portion visible in this particular piece. */
+export function retainedBaseWindow(s: Segment, window: ClipWindow, holdMs = s.holdEndMs) {
+  const holdEndMs =
+    window.endMs === clipRender(s).outMs ? Math.min(retainedPictureHold(s), holdMs ?? 0) : 0;
+  return holdEndMs ? { ...window, holdEndMs } : window;
+}
+
 /** Source in-point, ms. */
 export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */
@@ -173,7 +240,7 @@ export const outMs = (s: Segment) => clipRender(s).outMs;
 /** What the clip contributes to the draft's timeline, ms: its window at its speed. */
 export const effMs = (s: Segment) => {
   const r = clipRender(s);
-  return Math.max(0, (r.outMs - r.inMs) / r.speed);
+  return Math.max(0, (r.outMs - r.inMs) / r.speed) + (s.holdEndMs ?? 0);
 };
 
 /** Timeline length of an edit, ms — what `edited_duration_ms` stores for an edited clip. */
@@ -328,11 +395,17 @@ export function splitSegmentAt(
   const durationMs = s.editedFilename ? (s.editedDurationMs ?? s.durationMs) : s.durationMs;
   const half = (id: string, startMs: number, endMs: number): Segment => {
     const editState = canonicalEdit(
-      JSON.stringify({ ...settings, startMs, endMs, baseWindow: { startMs, endMs } }),
+      JSON.stringify({
+        ...settings,
+        startMs,
+        endMs,
+        baseWindow: retainedBaseWindow(s, { startMs, endMs }),
+      }),
     )!;
     return {
       ...s,
       id,
+      holdEndMs: endMs === outMs ? s.holdEndMs : null,
       voiceoverLineage: s.voiceoverLineage ?? s.id,
       originalFilename: file,
       durationMs,
@@ -351,8 +424,10 @@ export function splitSegmentAt(
  */
 export function renderKey(s: Segment): string {
   const file = effFile(s);
+  const hold = s.holdEndMs ? `#hold=${s.holdEndMs}` : '';
   const edit = s.editedFilename ? null : canonicalEdit(s.editState);
-  return edit ? `${file}#${edit}` : file;
+  if (edit) return `${file}#${edit}${hold}`;
+  return (s.stillImage && !s.editedFilename ? `${file}#still=${s.durationMs}` : file) + hold;
 }
 
 /**
@@ -368,7 +443,19 @@ export function voiceoverPictureSignature(segments: readonly Segment[]): string 
   return JSON.stringify(
     segments.flatMap((s) => {
       const { file, inMs, outMs, speed } = clipRender(s);
-      return outMs > inMs ? [[s.id, s.voiceoverLineage ?? s.id, file, inMs, outMs, speed]] : [];
+      return outMs > inMs
+        ? [
+            [
+              s.id,
+              s.voiceoverLineage ?? s.id,
+              file,
+              inMs,
+              outMs,
+              speed,
+              ...(s.holdEndMs ? [s.holdEndMs] : []),
+            ],
+          ]
+        : [];
     }),
   );
 }

@@ -6,6 +6,12 @@ import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
 import {
   captureVoiceoverAnchor,
+  continuousVoiceoverParts,
+  narratedVideoEnd,
+  voiceoverHoldCuts,
+  EMPTY_VOICEOVER_ANCHOR,
+  type VoiceoverHoldCut,
+  type VoiceoverPart,
   placeVoiceoverTakes,
   validVoiceoverAnchor,
 } from '@/core/media/voiceover-placement';
@@ -13,7 +19,13 @@ import { takeDuration } from '@/core/media/voiceover-timing';
 import { compactCaptionWords, compactTranscriptWords } from '@/utils/bulk-transcript-cut';
 import { copyRelFile, deleteDraftDir, relFileExists } from '@/utils/file-store';
 import { voiceoverRelPath } from '@/utils/media-paths';
-import { canonicalEdit, clipRender, effMs, type ClipWindow } from '@/utils/segment-window';
+import {
+  retainedBaseWindow,
+  canonicalEdit,
+  clipRender,
+  effMs,
+  type ClipWindow,
+} from '@/utils/segment-window';
 import { parseCaptionEdit } from './captions';
 import { db } from './client';
 import { commitTimelineCuts, type TimelineCutPlan } from './drafts';
@@ -76,7 +88,13 @@ export function readProjectCutSource(draftId: string) {
 }
 
 type Source = ReturnType<typeof readProjectCutSource>;
-type Piece = { segment: Segment; source: ClipWindow; timeline: ClipWindow; outputMs: number };
+type Piece = {
+  segment: Segment;
+  source: ClipWindow;
+  timeline: ClipWindow;
+  outputMs: number;
+  holdEndMs: number;
+};
 type Layout = ReturnType<typeof projectEditLayout>;
 
 function picturePieces(source: Source, windows: readonly ClipWindow[], layout: Layout) {
@@ -109,6 +127,8 @@ function picturePieces(source: Source, windows: readonly ClipWindow[], layout: L
       const a = Math.max(start, windows[j].startMs);
       const b = Math.min(playableEnd, windows[j].endMs);
       if (b <= a) continue;
+      const motionEnd = start + (render.outMs - render.inMs) / render.speed;
+      const holdEndMs = segment.holdEndMs ? Math.round(Math.max(0, b - Math.max(a, motionEnd))) : 0;
       const sourceWindow = {
         startMs: render.inMs + (a - start) * render.speed,
         endMs: Math.min(render.outMs, render.inMs + (b - start) * render.speed),
@@ -116,9 +136,19 @@ function picturePieces(source: Source, windows: readonly ClipWindow[], layout: L
       // A boundary crossing can leave a sub-millisecond sliver in the adjacent beat. The
       // persisted timeline rounds to milliseconds; never publish a beat with zero duration.
       const length = (sourceWindow.endMs - sourceWindow.startMs) / render.speed;
-      if (Math.round(length) <= 0) continue;
-      pieces.push({ segment, source: sourceWindow, timeline: { startMs: a, endMs: b }, outputMs });
-      outputMs += length;
+      if (Math.round(length) <= 0) {
+        if (holdEndMs > 0)
+          throw new Error('Include the end of the moving picture when keeping its held frame.');
+        continue;
+      }
+      pieces.push({
+        segment,
+        source: sourceWindow,
+        timeline: { startMs: a, endMs: b },
+        outputMs,
+        holdEndMs,
+      });
+      outputMs += length + holdEndMs;
     }
   }
   if (!pieces.length) throw new Error('The edit contains no playable picture.');
@@ -144,7 +174,11 @@ function pictureRows(
     const id = Crypto.randomUUID();
     const destination = files.get(file)!;
     const editState = canonicalEdit(
-      JSON.stringify({ ...settings, ...source, baseWindow: source }),
+      JSON.stringify({
+        ...settings,
+        ...source,
+        baseWindow: retainedBaseWindow(segment, source, piece.holdEndMs),
+      }),
     )!;
     rows.push({
       ...segment,
@@ -153,7 +187,9 @@ function pictureRows(
       order: rows.length,
       label: String(rows.length + 1),
       voiceoverLineage: null,
+      holdEndMs: piece.holdEndMs || null,
       originalFilename: destination,
+      stillImage: segment.stillImage ? files.get(segment.stillImage)! : null,
       durationMs: segment.editedFilename
         ? (segment.editedDurationMs ?? segment.durationMs)
         : segment.durationMs,
@@ -161,7 +197,12 @@ function pictureRows(
       editedDurationMs: Math.round((source.endMs - source.startMs) / settings.speed),
       editState,
       thumbnail: null,
-      callouts: copyCallouts(segment, Crypto.randomUUID, source, id),
+      callouts: copyCallouts(
+        segment,
+        Crypto.randomUUID,
+        { ...source, holdEndMs: piece.holdEndMs },
+        id,
+      ),
       captionEdit: mapCaption(
         compactCaptionWords(segment.captionEdit, file, source),
         file,
@@ -198,8 +239,17 @@ function narrationRows(
   }
   const rows: VoiceoverTake[] = [];
   for (const { parts, ...take } of placeVoiceoverTakes(source.takes, source.segments, layout)) {
-    for (const part of parts) {
-      for (const run of runs) {
+    const owner = narratedVideoEnd(take.pictureAnchor);
+    let firstPart = 0;
+    for (const run of runs) {
+      const groups: VoiceoverPart[][] = [];
+      while (
+        firstPart < parts.length &&
+        parts[firstPart].startMs + takeDuration(parts[firstPart]) <= run.startMs
+      )
+        firstPart++;
+      for (let i = firstPart; i < parts.length && parts[i].startMs < run.endMs; i++) {
+        const part = parts[i];
         const a = Math.max(part.startMs, run.startMs);
         const b = Math.min(part.startMs + takeDuration(part), run.endMs);
         if (b <= a) continue;
@@ -209,28 +259,68 @@ function narrationRows(
           part.trimStartMs + (b - part.startMs) * part.playbackRate,
         );
         if (trimEndMs <= trimStartMs) continue;
+        const piece = {
+          startMs: run.outputMs + a - run.startMs,
+          trimStartMs,
+          trimEndMs,
+          playbackRate: part.playbackRate,
+        };
+        const group = groups.at(-1);
+        if (group && continuousVoiceoverParts(group[group.length - 1], piece)) group.push(piece);
+        else groups.push([piece]);
+      }
+      for (const group of groups) {
+        const first = group[0];
+        const last = group[group.length - 1];
         const id = Crypto.randomUUID();
         const filename =
           files.get(take.filename) ??
           voiceoverRelPath(draftId, id, /\.([a-z0-9]+)$/i.exec(take.filename)?.[1] ?? 'caf');
         files.set(take.filename, filename);
-        const startMs = run.outputMs + a - run.startMs;
         const row: VoiceoverTake = {
           ...take,
           id,
           draftId,
           filename,
-          startMs,
-          recordStartMs: startMs,
-          trimStartMs,
-          trimEndMs,
-          playbackRate: part.playbackRate,
+          startMs: first.startMs,
+          recordStartMs: first.startMs,
+          trimStartMs: first.trimStartMs,
+          trimEndMs: last.trimEndMs,
           sequence: rows.length + 1,
           replacedSequence: null,
           replacedTrimEndMs: null,
           captionEdit: mapCaption(take.captionEdit, take.filename, filename),
         };
-        row.pictureAnchor = captureVoiceoverAnchor(row, picture);
+        // Keep one editable take across rate changes. True gaps in the mic or picture
+        // remain separate, even when removing a picture range joins two cuts in the copy.
+        const a = run.startMs + first.startMs - run.outputMs;
+        const b = run.startMs + last.startMs + takeDuration(last) - run.outputMs;
+        const ownerIndex = owner
+          ? pieces.findIndex(
+              (piece) =>
+                (piece.segment.voiceoverLineage ?? piece.segment.id) === owner.lineage &&
+                piece.source.endMs === owner.outMs &&
+                piece.holdEndMs > 0 &&
+                a < piece.timeline.endMs &&
+                b > piece.timeline.endMs - piece.holdEndMs,
+            )
+          : -1;
+        row.pictureAnchor = captureVoiceoverAnchor(
+          row,
+          picture,
+          undefined,
+          {
+            pictureRate: first.playbackRate / take.playbackRate,
+            pictureRateChanges: group
+              .slice(1)
+              .flatMap((part, i) =>
+                part.playbackRate === group[i].playbackRate
+                  ? []
+                  : [{ atMs: part.startMs, rate: part.playbackRate / take.playbackRate }],
+              ),
+          },
+          picture[ownerIndex]?.id,
+        );
         if (!row.pictureAnchor) throw new Error('The narration could not be placed on this edit.');
         rows.push(row);
       }
@@ -253,22 +343,41 @@ function checkCutRequest(request: ProjectCutRequest, source: Source) {
     throw new Error('The source project changed. Preview the edit again.');
 }
 
-/** Attach fixed-clock legacy recordings to the original picture before it is shortened. */
-function legacyCutAnchors(source: Source, layout: Layout) {
-  const before = Object.fromEntries(
-    source.takes
-      .filter((take) => !take.pictureAnchor || !validVoiceoverAnchor(take.pictureAnchor))
-      .map((take) => [take.id, take.pictureAnchor]),
-  );
-  if (!Object.keys(before).length) return;
-  const total = layout?.totalMs ?? source.segments.reduce((sum, row) => sum + effMs(row), 0);
-  const after = captureVoiceoverAnchor(
-    { startMs: 0, recordStartMs: 0, durationMs: total, trimStartMs: 0 },
-    source.segments,
-    layout,
-  );
-  if (!after) throw new Error('The narration could not be placed on this edit.');
-  return { before, after };
+/** Keep immutable microphone windows for the picture before and after this cut. */
+function cutAnchors(source: Source, layout: Layout, pieces: readonly Piece[]) {
+  const limits = new Map<string, { outMs: number; holdMs: number }[]>();
+  for (const piece of pieces) {
+    const { segment } = piece;
+    const outMs = clipRender(segment).outMs;
+    if (piece.source.endMs !== outMs || piece.holdEndMs >= (segment.holdEndMs ?? 0)) continue;
+    const lineage = segment.voiceoverLineage ?? segment.id;
+    limits.set(lineage, [...(limits.get(lineage) ?? []), { outMs, holdMs: piece.holdEndMs }]);
+  }
+  const before: Record<string, string | null> = {};
+  const holds: Record<string, VoiceoverHoldCut[]> = {};
+  let legacy: string | null = null;
+  for (const take of source.takes) {
+    let anchor = take.pictureAnchor;
+    if (!anchor || !validVoiceoverAnchor(anchor)) {
+      const total = layout?.totalMs ?? source.segments.reduce((sum, row) => sum + effMs(row), 0);
+      legacy ??= captureVoiceoverAnchor(
+        { startMs: 0, recordStartMs: 0, durationMs: total, trimStartMs: 0 },
+        source.segments,
+        layout,
+      );
+      if (!legacy) throw new Error('The narration could not be placed on this edit.');
+      before[take.id] = anchor;
+      anchor = legacy;
+    }
+    const cuts = voiceoverHoldCuts(anchor, limits);
+    if (cuts.length) holds[take.id] = cuts;
+  }
+  if (!legacy && !Object.keys(holds).length) return;
+  return {
+    before,
+    after: legacy ?? EMPTY_VOICEOVER_ANCHOR,
+    ...(Object.keys(holds).length && { holds }),
+  };
 }
 
 /** Keep the original recordings and track settings. Each replaced beat and its captions are
@@ -280,12 +389,12 @@ export async function applyProjectCut(request: ProjectCutRequest) {
   checkCutRequest(request, source);
   const layout = projectEditLayout(source.segments, source.takes, source.draft.voiceoverLayout);
   const { pieces, durationMs } = picturePieces(source, windows, layout);
-  const keptById = new Map<string, ClipWindow[]>();
+  const keptById = new Map<string, (ClipWindow & { holdEndMs: number })[]>();
   const files = new Set<string>();
   for (const piece of pieces) {
     const id = piece.segment.id;
     if (!keptById.has(id)) keptById.set(id, []);
-    keptById.get(id)!.push(piece.source);
+    keptById.get(id)!.push({ ...piece.source, holdEndMs: piece.holdEndMs });
     files.add(clipRender(piece.segment).file);
   }
   const narration = placeVoiceoverTakes(source.takes, source.segments, layout).filter((take) =>
@@ -306,9 +415,18 @@ export async function applyProjectCut(request: ProjectCutRequest) {
     // Source-track mute is a project setting. Silence only retained beats when necessary so
     // future recordings are unaffected and Undo naturally restores the exact original mix.
     const muteSource = mode === 'narration' && !source.draft.sourceAudioMuted && !muted;
-    if (kept.length === 1 && kept[0].startMs === inMs && kept[0].endMs === outMs && !muteSource)
+    if (
+      kept.length === 1 &&
+      kept[0].startMs === inMs &&
+      kept[0].endMs === outMs &&
+      kept[0].holdEndMs === (segment.holdEndMs ?? 0) &&
+      !muteSource
+    )
       continue;
-    const retainedMs = kept.reduce((sum, w) => sum + (w.endMs - w.startMs) / speed, 0);
+    const retainedMs = kept.reduce(
+      (sum, w) => sum + (w.endMs - w.startMs) / speed + w.holdEndMs,
+      0,
+    );
     plans.set(segment.id, {
       plan: { kept, removedMs: effMs(segment) - retainedMs },
       transcripts: source.transcripts.filter((row) => row.segmentId === segment.id),
@@ -316,7 +434,7 @@ export async function applyProjectCut(request: ProjectCutRequest) {
     });
   }
   if (!plans.size) throw new Error('This project already matches the edit.');
-  const legacyAnchors = legacyCutAnchors(source, layout);
+  const legacyAnchors = cutAnchors(source, layout, pieces);
   await commitTimelineCuts(
     draftId,
     (tx) => {
@@ -346,8 +464,8 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
   const { pieces, durationMs } = picturePieces(source, windows, layout);
   const files = new Map<string, string>();
   for (const { segment } of pieces) {
-    const file = clipRender(segment).file;
-    if (!files.has(file)) {
+    for (const file of [clipRender(segment).file, segment.stillImage]) {
+      if (!file || files.has(file)) continue;
       const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1] ?? 'mp4';
       files.set(file, `drafts/${draftId}/segments/${Crypto.randomUUID()}.${ext}`);
     }

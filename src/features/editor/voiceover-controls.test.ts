@@ -1,9 +1,23 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { voiceoverRecordingActions } from './voiceover-controls';
+import { Children, isValidElement, type ReactNode } from 'react';
+
+import { VoiceoverControls, voiceoverRecordingActions } from './voiceover-controls';
 import type { VoiceoverPhase } from './voiceover-session';
 
+let mockFontScale = 1;
+jest.mock('react', () => ({
+  ...jest.requireActual<typeof import('react')>('react'),
+  useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, jest.fn()],
+  useEffect: () => {},
+}));
 jest.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
+  useWindowDimensions: () => ({ width: 390, fontScale: mockFontScale }),
+  Pressable: 'Pressable',
+  View: 'View',
+  Text: 'Text',
+  ScrollView: 'ScrollView',
   Platform: { OS: 'ios' },
   StyleSheet: { create: <T>(styles: T) => styles },
 }));
@@ -12,12 +26,12 @@ jest.mock('@/components/icon', () => ({ Icon: () => null }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
 jest.mock('@/constants/theme', () => ({ Accent: '#f00' }));
 
-function controls() {
+function controls(stillId?: string, extendBeat = !!stillId) {
   const press = jest.fn<() => undefined>();
-  const release = jest.fn<() => undefined>();
+  const release = jest.fn<(cancel?: boolean) => undefined>();
   const owner = voiceoverRecordingActions();
   const render = (phase: VoiceoverPhase, undoBusy = false) =>
-    owner.forVoiceover({ phase, undoBusy, press, release });
+    owner.forVoiceover({ phase, undoBusy, press, release, stillId }, extendBeat);
   return { press, release, resetHold: owner.resetHold, render };
 }
 
@@ -42,6 +56,14 @@ describe('voiceover recording controls', () => {
     toggle.onPress();
     expect(press).toHaveBeenCalledTimes(1);
     expect(release).not.toHaveBeenCalled();
+  });
+
+  it('can cancel an Extend video take while its end frame is being prepared', () => {
+    const { render, release } = controls(undefined, true);
+    const { toggle } = render('starting');
+    expect(toggle.accessibilityLabel).toBe('Cancel microphone startup');
+    toggle.onPress();
+    expect(release).toHaveBeenCalledWith(true);
   });
 
   it.each(['starting', 'recording'] as const)('keeps Stop reachable during %s', (phase) => {
@@ -155,4 +177,125 @@ describe('voiceover recording controls', () => {
     hold.onTouchEnd();
     expect(release).toHaveBeenCalledTimes(1);
   });
+});
+
+type ControlProps = {
+  children?: ReactNode;
+  testID?: string;
+  accessibilityRole?: string;
+  accessibilityState?: { checked?: boolean; disabled?: boolean };
+  disabled?: boolean;
+  onPress?: () => void;
+};
+
+function panel(phase: VoiceoverPhase, extendBeat: boolean) {
+  const onToggleExtendBeat = jest.fn();
+  const onDone = jest.fn();
+  const { press, release } = controls('picture');
+  const voiceover = {
+    phase,
+    stillId: extendBeat ? 'picture' : undefined,
+    takes: [],
+    press,
+    release,
+    busy: ['starting', 'recording', 'saving'].includes(phase),
+  } as unknown as Parameters<typeof VoiceoverControls>[0]['voiceover'];
+  const rows: string[][] = [];
+  const buttons = new Map<string, ControlProps>();
+  const labels: string[] = [];
+  function visit(node: ReactNode, row: string[]) {
+    if (typeof node === 'string') labels.push(node);
+    if (!isValidElement<ControlProps>(node)) return;
+    if (typeof node.type === 'function') {
+      visit((node.type as (props: ControlProps) => ReactNode)(node.props), row);
+      return;
+    }
+    if (node.type === 'View') {
+      row = [];
+      rows.push(row);
+    }
+    if (node.props.testID) {
+      row.push(node.props.testID);
+      buttons.set(node.props.testID, node.props);
+    }
+    Children.forEach(node.props.children, (child) => visit(child, row));
+  }
+  visit(
+    VoiceoverControls({
+      voiceover,
+      extendBeat,
+      onToggleExtendBeat,
+      onDone,
+      onTranscript: jest.fn(),
+    }),
+    [],
+  );
+  return { rows, buttons, labels, onDone, onToggleExtendBeat };
+}
+
+it.each([1, 2])('keeps Extend beside Narration and Done beside Start at font scale %s', (scale) => {
+  mockFontScale = scale;
+  for (const extend of [false, true]) {
+    const { rows, buttons, labels, onToggleExtendBeat, onDone } = panel('ready', extend);
+    expect(
+      rows.some(
+        (row) =>
+          row.indexOf('voiceover.extendBeat') > 0 &&
+          row[row.indexOf('voiceover.extendBeat') - 1] === 'voiceover.mute.voiceover',
+      ),
+    ).toBe(true);
+    expect(rows).toContainEqual(['voiceover.record', 'voiceover.toggle', 'voiceover.done']);
+    expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
+    expect(labels).toEqual(
+      expect.arrayContaining(['Start', 'Done', `Extend beat · ${extend ? 'On' : 'Off'}`]),
+    );
+    const toggle = buttons.get('voiceover.extendBeat');
+    expect(toggle).toMatchObject({
+      accessibilityRole: 'switch',
+      accessibilityState: { checked: extend, disabled: false },
+    });
+    toggle?.onPress?.();
+    expect(onToggleExtendBeat).toHaveBeenCalledTimes(1);
+    buttons.get('voiceover.done')?.onPress?.();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  }
+});
+
+it.each([1, 2])('only offers Fit to beat when recording across beats at font scale %s', (scale) => {
+  mockFontScale = scale;
+  expect(panel('ready', false).buttons.has('voiceover.fit')).toBe(true);
+  expect(panel('ready', true).buttons.has('voiceover.fit')).toBe(false);
+});
+
+it.each(['starting', 'recording', 'saving'] as const)(
+  'locks the current choice during %s',
+  (phase) => {
+    const { buttons } = panel(phase, true);
+    expect(buttons.get('voiceover.extendBeat')?.disabled).toBe(true);
+    expect(buttons.get('voiceover.done')?.disabled).toBe(true);
+  },
+);
+
+it('leaves Done accessible alongside Retry when the microphone fails', () => {
+  const { buttons, labels } = panel('failed', true);
+  expect(labels).toEqual(expect.arrayContaining(['Retry', 'Done']));
+  expect(buttons.get('voiceover.done')?.disabled).toBe(false);
+});
+
+it('cancels a pending still start on tap and finishes a live hold on release', () => {
+  const { render, press, release } = controls('picture');
+  render('ready').toggle.onPress();
+  const starting = render('starting');
+  expect(starting.toggle.accessibilityLabel).toBe('Cancel microphone startup');
+  starting.toggle.onPress();
+  expect(release).toHaveBeenLastCalledWith(true);
+  const hold = render('ready').hold;
+  hold.onPressIn();
+  const live = render('recording');
+  expect(live.toggle.accessibilityLabel).toBe('Stop recording voiceover');
+  hold.onTouchEnd();
+  hold.onTouchCancel();
+  expect(press).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenLastCalledWith();
 });

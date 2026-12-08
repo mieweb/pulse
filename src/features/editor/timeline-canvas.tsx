@@ -58,6 +58,7 @@ export type CanvasClip = {
   inMs: number;
   speed: number;
   sourceMs: number;
+  heldFrame?: { sourceMs: number; durationMs: number };
   muted: boolean;
   peaks: Peaks | null;
   /** The clip's cover, already drawn with its edit (or the last one, while a new one decodes). */
@@ -366,11 +367,11 @@ export function TimelineCanvas(props: Props) {
       let fi = 0;
       for (
         let ts = Math.max(0, Math.floor(srcFrom / tileMs) * tileMs);
-        ts < Math.min(srcTo, clip.sourceMs);
+        ts < (clip.heldFrame ? srcTo : Math.min(srcTo, clip.sourceMs));
         ts += tileMs
       ) {
         // Times only grow along the row, so the nearest frame's index only moves forward.
-        const mid = ts + tileMs / 2;
+        const mid = Math.min(ts + tileMs / 2, clip.heldFrame?.sourceMs ?? clip.sourceMs);
         while (fi + 1 < ft.length && Math.abs(ft[fi + 1] - mid) <= Math.abs(ft[fi] - mid)) fi++;
         const dx = xSrc(ts);
         if (!ft.length) {
@@ -414,11 +415,12 @@ export function TimelineCanvas(props: Props) {
         c.drawLine(visFrom, mid, visTo, mid, paints.center);
         const count = peaks.length / 2;
         const span = (WAVE_STEP / z) * clip.speed;
+        const audioTo = Math.min(visTo, xOf(endMs - (clip.heldFrame?.durationMs ?? 0)));
         const outer = Skia.PathBuilder.Make();
         const inner = Skia.PathBuilder.Make();
         for (
           let x = visFrom - ((visFrom - x0) % WAVE_STEP) + WAVE_STEP / 2;
-          x < visTo;
+          x < audioTo;
           x += WAVE_STEP
         ) {
           const s0 = srcAt0 + ((x - WAVE_STEP / 2 - x0) / z) * clip.speed;

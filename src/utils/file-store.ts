@@ -4,6 +4,7 @@ import {
   editedSegmentRelPath,
   exportRelPath,
   segmentRelPath,
+  stillImageExtension,
   voiceoverRelPath,
 } from './media-paths';
 import { documentDir } from '@/utils/storage-root';
@@ -69,6 +70,26 @@ export async function persistRecording(
 ): Promise<string> {
   await new File(cacheUri).move(segmentDest(draftId, segmentId));
   return segmentRelPath(draftId, segmentId);
+}
+
+/** Keep the original image independently of the picker/camera cache and timeline movie. */
+export async function persistStillImage(
+  cacheUri: string,
+  draftId: string,
+  segmentId: string,
+): Promise<string> {
+  const source = new File(toFileUri(cacheUri));
+  const dest = new File(
+    segmentsDir(draftId),
+    `${segmentId}.still.${stillImageExtension(source.name)}`,
+  );
+  try {
+    await source.copy(dest);
+  } catch (error) {
+    deleteQuietly(dest.uri);
+    throw error;
+  }
+  return `drafts/${draftId}/segments/${dest.name}`;
 }
 
 /** Stage a narration source, retaining the cache file until its row has committed. */

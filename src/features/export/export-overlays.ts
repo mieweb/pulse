@@ -39,6 +39,7 @@ export function makeExportOverlays(
         saved,
         clips.map((s, i) => ({
           id: s.id,
+          merge: { endMs: windows[i].outMs, holdEndMs: s.holdEndMs ?? undefined },
           edit: { startMs: windows[i].inMs, speed: windows[i].speed },
         })),
         readPictureLayout(clips, savedLayout) ?? timelineLayout(clips.map(effMs), null),

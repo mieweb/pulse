@@ -10,6 +10,7 @@ type ScrollHandlers = Record<
   'onBeginDrag' | 'onScroll' | 'onEndDrag' | 'onMomentumEnd',
   (sample: ScrollSample, context: { coasting?: boolean }) => void
 >;
+let mockFrame: () => void;
 const mockScrollHandlers = jest.fn<(handlers: ScrollHandlers) => void>();
 
 // Exercise the hook's real controller with controlled native completions. React rendering,
@@ -28,7 +29,7 @@ jest.mock('react-native-reanimated', () => ({
       },
     };
   },
-  useFrameCallback: () => {},
+  useFrameCallback: (frame: () => void) => (mockFrame = frame),
   useAnimatedScrollHandler: (handlers: ScrollHandlers) => mockScrollHandlers(handlers),
 }));
 // Android's seeks unless a test says otherwise (iOS lands on the exact time asked for).
@@ -177,6 +178,37 @@ describe('playhead drag and native seek', () => {
     },
   );
 });
+
+it.each([true, false])(
+  'advances narration to the beat cut and holds there with native playback %s',
+  (playing) => {
+    jest.useFakeTimers();
+    try {
+      const { ctl, values } = usePreviewTransport();
+      ctl.setTotal(9000);
+      ctl.beginBeatRecording(3100, 6000);
+      if (playing) ctl.onTime(3100, true);
+      jest.advanceTimersByTime(1000);
+      mockFrame();
+      expect(values.timeMs.get()).toBe(4100);
+      // The still, or the last decoded video frame, can report paused time throughout.
+      ctl.onTime(playing ? 5966 : 3100, false);
+      jest.advanceTimersByTime(2500);
+      mockFrame();
+      expect(values.timeMs.get()).toBe(6000);
+      jest.advanceTimersByTime(2000);
+      mockFrame();
+      expect(values.timeMs.get()).toBe(6000);
+      ctl.endBeatRecording();
+      ctl.onTime(6500, true);
+      jest.advanceTimersByTime(1000);
+      mockFrame();
+      expect(values.timeMs.get()).toBe(7500);
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
 
 describe('preview initial placement', () => {
   it('cannot replay the opening position over an append queued during its first seek', async () => {

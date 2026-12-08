@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+jest.mock('./undo-history', () => ({ historyCheckpoint: jest.fn() }));
 jest.mock('./addition-history', () => ({
   additionHistoryBefore: () => null,
   checkpointInsertedClips: () => ({ stacks: { past: [], future: [] }, removed: [] }),

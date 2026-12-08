@@ -79,14 +79,22 @@ export type ClipLayout = { starts: readonly number[]; totalMs: number };
 function placements(segments: readonly Segment[], layout?: ClipLayout) {
   const placed = segments.filter((s) => effMs(s) > 0);
   const engine = layout && layout.starts.length === placed.length ? layout : null;
-  let offsetMs = 0;
+  let endMs = 0;
   return placed.map((s, i) => {
-    const sum = { s, offsetMs, lengthMs: effMs(s) };
-    offsetMs += sum.lengthMs;
-    if (!engine) return sum;
-    const start = engine.starts[i];
-    const end = i + 1 < engine.starts.length ? engine.starts[i + 1] : engine.totalMs;
-    return { s, offsetMs: start, lengthMs: Math.max(0, end - start) };
+    const offsetMs = engine?.starts[i] ?? endMs;
+    endMs = engine ? (engine.starts[i + 1] ?? engine.totalMs) : offsetMs + effMs(s);
+    const { inMs, outMs, speed, muted } = clipRender(s);
+    // The hold advances the next beat and can carry narration, but has no source audio.
+    const movingMs = Math.max(0, endMs - offsetMs - (s.holdEndMs ?? 0));
+    const audibleOutMs = Math.min(outMs, inMs + movingMs * speed);
+    const span = {
+      offsetMs,
+      lengthMs: (audibleOutMs - inMs) / speed,
+      inMs,
+      outMs: audibleOutMs,
+      speed,
+    };
+    return { s, span, muted, endMs };
   });
 }
 
@@ -108,28 +116,17 @@ export function composeCaptions(
     readPictureLayout(segments, narration?.voiceoverLayout) ??
     recordedPictureLayout(narration?.takes ?? [], segments);
   const placed = placements(segments, layout);
-  const last = placed[placed.length - 1];
-  const totalMs = last ? last.offsetMs + last.lengthMs : 0;
+  const totalMs = placed.at(-1)?.endMs ?? 0;
   let lines: CaptionLine[] = [];
   const missing: string[] = [];
   const failed: string[] = [];
   if (!narration?.sourceMuted) {
-    for (const { s, offsetMs, lengthMs } of placed) {
-      const r = clipRender(s);
-      if (r.muted) continue;
+    for (const { s, span, muted } of placed) {
+      if (muted || span.lengthMs <= 0) continue;
       const own = clipWords(s, clips);
       if (!own) missing.push(s.id);
       else if (own.failed) failed.push(s.id);
-      else
-        lines.push(
-          ...sourceLines(s.id, own.words, {
-            offsetMs,
-            lengthMs,
-            inMs: r.inMs,
-            outMs: r.outMs,
-            speed: r.speed,
-          }),
-        );
+      else lines.push(...sourceLines(s.id, own.words, span));
     }
   }
   if (narration && !narration.voiceoverMuted) {
@@ -140,9 +137,7 @@ export function composeCaptions(
     );
     let narrationLines: CaptionLine[] = [];
     for (const take of takes) {
-      const spans = take.parts
-        .map((part) => voiceoverSpan(part, totalMs))
-        .filter((span) => span.lengthMs > 0);
+      const spans = voiceoverCaptionSpans(take.parts, totalMs);
       if (!spans.length) continue;
       const own = voiceoverWords(take, narration.modelId);
       if (!own) missing.push(take.id);
@@ -185,6 +180,30 @@ export function wordOnTimeline(word: TranscriptWord, span: ClipSpan): Transcript
   const mid = ((word.t0 + word.t1) / 2) * 10;
   if (mid < span.inMs || mid >= span.outMs) return null;
   return { text: word.text, t0: timelineCs(span, word.t0), t1: timelineCs(span, word.t1) };
+}
+
+/** Keep a spoken word whole across a speed change. A real cut in its audio still bounds the cue. */
+export function voiceoverCaptionSpans(
+  parts: readonly VoiceoverPart[],
+  totalMs: number,
+): ClipSpan[] {
+  const spans: ClipSpan[] = [];
+  for (const part of parts) {
+    const next = voiceoverSpan(part, totalMs);
+    if (next.lengthMs <= 0) continue;
+    const previous = spans.at(-1);
+    if (
+      previous &&
+      Math.abs(previous.outMs - next.inMs) < 1e-5 &&
+      Math.abs(previous.offsetMs + previous.lengthMs - next.offsetMs) < 1e-5
+    ) {
+      previous.sections ??= [{ ...previous }];
+      previous.sections.push(next);
+      previous.outMs = next.outMs;
+      previous.lengthMs = next.offsetMs + next.lengthMs - previous.offsetMs;
+    } else spans.push(next);
+  }
+  return spans;
 }
 
 function sourceLines(sourceId: string, sourceWords: CaptionWord[], span: ClipSpan): CaptionLine[] {
@@ -287,32 +306,37 @@ export type ClipSpan = {
   inMs: number;
   outMs: number;
   speed: number;
+  /** Consecutive portions of the same audio with different rates. */
+  sections?: ClipSpan[];
 };
 
-/** Each clip's span, by id, as composeCaptions lays the clips out. */
+/** Where each clip's source audio can play, excluding its silent final-frame hold. */
 export function clipSpans(
   segments: readonly Segment[],
   layout?: ClipLayout,
 ): Map<string, ClipSpan> {
-  const out = new Map<string, ClipSpan>();
-  for (const { s, offsetMs, lengthMs } of placements(segments, layout)) {
-    const r = clipRender(s);
-    out.set(s.id, { offsetMs, lengthMs, inMs: r.inMs, outMs: r.outMs, speed: r.speed });
-  }
-  return out;
+  return new Map(placements(segments, layout).map(({ s, span }) => [s.id, span]));
 }
 
 /** Timeline ms → the clip's file time, centiseconds. */
-export const toFileCs = (span: ClipSpan, tlMs: number) =>
-  (span.inMs + (tlMs - span.offsetMs) * span.speed) / 10;
+export function toFileCs(span: ClipSpan, tlMs: number): number {
+  const section =
+    span.sections?.find((s) => tlMs < s.offsetMs + s.lengthMs) ?? span.sections?.at(-1) ?? span;
+  return (section.inMs + (tlMs - section.offsetMs) * section.speed) / 10;
+}
+
+/** A source-word time on the current picture clock, including a rate change inside the word. */
+export function wordTimelineMs(span: ClipSpan, fileCs: number): number {
+  const sourceMs = fileCs * 10;
+  const section = span.sections?.find((s) => sourceMs < s.outMs) ?? span.sections?.at(-1) ?? span;
+  const ms = section.offsetMs + (sourceMs - section.inMs) / section.speed;
+  return Math.min(span.offsetMs + span.lengthMs, Math.max(span.offsetMs, ms));
+}
 
 /** The clip's file time (centiseconds) → timeline centiseconds, as captions are drawn: kept
  * within the clip, rounded to whole centiseconds. */
 export function timelineCs(span: ClipSpan, fileCs: number): number {
-  const cs = (span.offsetMs + (fileCs * 10 - span.inMs) / span.speed) / 10;
-  const lo = span.offsetMs / 10;
-  const hi = (span.offsetMs + span.lengthMs) / 10;
-  return Math.round(Math.min(hi, Math.max(lo, cs)));
+  return Math.round(wordTimelineMs(span, fileCs) / 10);
 }
 
 /** The line at timeline `posCs` (centiseconds): its index in `lines` (sorted), or -1. */
@@ -354,7 +378,8 @@ export function wordGripLimits(
   const hi = Math.min(span.offsetMs + span.lengthMs, next ? next.t0 * 10 : Infinity);
   // The shortest a word can be on the timeline: MIN_WORD_CS in its file's time (what setTimes
   // keeps), shorter when sped up and longer when slowed down.
-  const min = (MIN_WORD_CS * 10) / span.speed;
+  const latestStart = wordTimelineMs(span, toFileCs(span, w.t1 * 10) - MIN_WORD_CS);
+  const earliestEnd = wordTimelineMs(span, toFileCs(span, w.t0 * 10) + MIN_WORD_CS);
   const pw = ws[word - 1];
   const nw = ws[word + 1];
   const lo0 = pw ? pw.t1 * 10 : lo;
@@ -363,8 +388,8 @@ export function wordGripLimits(
     box: { t0: w.t0 * 10, t1: w.t1 * 10 },
     // Never a reversed range: a word already that short keeps the edge where it is.
     lo0,
-    hi0: Math.max(lo0, w.t0 * 10, w.t1 * 10 - min),
-    lo1: Math.min(hi1, w.t1 * 10, w.t0 * 10 + min),
+    hi0: Math.max(lo0, w.t0 * 10, latestStart),
+    lo1: Math.min(hi1, w.t1 * 10, earliestEnd),
     hi1,
   };
 }

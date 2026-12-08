@@ -37,4 +37,39 @@ describe('voiceover native mix', () => {
       voiceoverMuted: false,
     });
   });
+
+  it('sends consecutive slow and fast spans of one microphone file to preview and export', () => {
+    const take = {
+      filename: 'one.caf',
+      startMs: 0,
+      trimStartMs: 0,
+      trimEndMs: 2000,
+      durationMs: 2000,
+      playbackRate: 1,
+    } as VoiceoverTake;
+    const placed = {
+      ...take,
+      parts: [
+        { startMs: 0, trimStartMs: 0, trimEndMs: 1000, playbackRate: 0.5 },
+        { startMs: 2000, trimStartMs: 1000, trimEndMs: 2000, playbackRate: 2 },
+      ],
+    };
+    const mix = toVoiceoverMix({ ...EMPTY_VOICEOVER, takes: [placed] });
+    expect(mix.voiceover).toEqual([
+      {
+        uri: 'file:///docs/one.caf',
+        timelineStartMs: 0,
+        sourceStartMs: 0,
+        sourceEndMs: 1000,
+        playbackRate: 0.5,
+      },
+      {
+        uri: 'file:///docs/one.caf',
+        timelineStartMs: 2000,
+        sourceStartMs: 1000,
+        sourceEndMs: 2000,
+        playbackRate: 2,
+      },
+    ]);
+  });
 });
