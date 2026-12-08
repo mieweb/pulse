@@ -65,7 +65,7 @@ export type UploadPhase = 'preparing' | 'captions' | 'manifest' | 'thumbnail' | 
 
 /**
  * Live, per-draft upload state the UI subscribes to via `useSyncExternalStore`.
- * Progress ticks live in memory. A recoverable anonymous publish pauses on its selected Vault.
+ * Progress ticks live in memory. A recoverable publish pauses on its selected Vault.
  * A finished upload or a failed paired upload returns to idle.
  */
 export type LiveUploadState =

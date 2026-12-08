@@ -116,15 +116,20 @@ flowchart TB
 - Device-to-device draft sharing as `.pulse` bundles (zip + manifest, with unpack safety limits)
 - First-run onboarding tour
 
-### Upload & pairing
+### Publish & pairing
+
+On **Export**, tap **Publish**, confirm the Vault address, then tap **Publish** again. **Share link** opens the system share sheet with the read-only playback link. The editable project stays on your phone.
+
+- On a fresh install the picker offers the [public PulseVault](https://pulse.os.mieweb.org). It allows two upload starts per source IP address in a rolling 24 hours and 10 MiB per Pulse including its related files. It supports anonymous publishing directly from the app.
+- If a chosen private Vault is unavailable, retry there or explicitly choose another destination. Each Vault controls its own sign-in policy and allowance.
 
 - Pair with a server by scanning a QR / opening a `pulsecam://` deep link — trust-on-first-use confirmation, capability negotiation against the server's `/capabilities` endpoint
-- TUS v1 uploads that retry with exponential backoff, resuming from the server's true byte offset; they carry on in the background, and a link is used once — if an upload can't finish (or the app is killed), it's cleaned up and a new link is the retry
+- The TUS transport resumes from the server’s byte offset. **Retry upload** continues a paused publish under its existing reservation. **Cancel upload** releases the draft. [Publishing and recovery](docs/persistence.md#standalone-publishing)
 - A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft
 - Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. A web return opens only from the explicit browser action
 - A TimeHuddle project can register its originating app and workflow. After delivery, **Back to TimeHuddle** reopens the release or branch build that started the recording. [Native pairing contract and supported routes](docs/native-return.md)
 - A Pulse uploads as one video, plus its captions (WebVTT), beat manifest and thumbnail — each declaring `relatedTo` the video
-- A finished upload's Watch and Copy link live in the draft's ⋯ menu on Home. Copy link shares a read-only view link (servers on protocol 2.2+), never the upload token
+- Export offers **Watch** and **Share link** when a read-only playback link is available. The draft’s ⋯ menu on Home also offers its link.
 - Bearer tokens stored in the secure keychain, never in the database
 
 ## Platform support
@@ -148,9 +153,9 @@ Platform notes:
 │                    Whisper + VAD ─▶ captions (VTT)               │
 │                                                                  │
 └──────────────────────────────┬───────────────────────────────────┘
-                               │  pair via pulsecam:// QR / deep link
+                               │  reserve on the phone or open a pairing link
                                ▼
-                 TUS v1 resumable upload (video + VTT)
+                 TUS v1 resumable upload (video + related files)
                                │
                                ▼
                 ┌──────────────────────────────┐

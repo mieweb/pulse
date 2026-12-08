@@ -41,8 +41,6 @@ export type UploadTargets = {
   beginPicking(): void;
   /** The picked target's names for the Upload button, or null while none is picked. */
   readonly picked: { name: string; spokenName: string } | null;
-  /** A line saying the draft's own target is gone and how to get another, or null. */
-  readonly reopen: string | null;
   /** The picked target, read fresh for claiming; null when none is picked, or it's gone or spent. */
   resolvePicked(): Promise<UploadTarget | null>;
   /** The originating app for a draft successfully uploaded to its own place. */
@@ -61,7 +59,6 @@ export const NO_TARGETS: UploadTargets = {
   picker: null,
   beginPicking: () => {},
   picked: null,
-  reopen: null,
   resolvePicked: async () => null,
   nativeReturn: null,
   webReturn: () => null,

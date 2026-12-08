@@ -64,7 +64,6 @@ export function usePoolTargets(draftId: string): UploadTargets {
       selected && selected.kind !== 'missing'
         ? { name: selected.name, spokenName: `${selected.name}, ${selected.server}` }
         : null,
-    reopen: null,
     async resolvePicked() {
       if (!selected || selected.kind === 'missing') return null;
       if (selected.kind === 'server') {
