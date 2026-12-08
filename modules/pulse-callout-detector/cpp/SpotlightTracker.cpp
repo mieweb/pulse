@@ -139,15 +139,17 @@ struct SpotlightTracker {
   std::vector<Signature> signatures;
   float currentScale = 1;
   double refX, refY, x, y;
-  int startX, startY;
+  int startX, startY, lastX, lastY;
   bool found = false;
 
   SpotlightTracker(const uint8_t *base, int w, int h, int row, int pixel,
                    double nx, double ny)
       : refX(nx), refY(ny), x(nx), y(ny) {
     image.sample(base, w, h, row, pixel);
-    startX = int(std::round(nx * (image.w - 1)));
-    startY = int(std::round(ny * (image.h - 1)));
+    // Select a descriptor near the tap. Its cell can differ from the exact tap,
+    // whose sub-cell offset is preserved when reporting a displacement.
+    lastX = startX = int(std::round(nx * (image.w - 1)));
+    lastY = startY = int(std::round(ny * (image.h - 1)));
     // Use edge-rich cells near the target so a surrounding screen change does
     // not dominate the match. Expand once if the center is an empty button.
     for (int radius : {std::max(7, std::min(image.w, image.h) / 24),
@@ -204,10 +206,9 @@ struct SpotlightTracker {
   }
 
   SpotlightPoint point(int px, int py, double confidence) const {
-    // Keep the original tap's subpixel offset rather than snapping to the luma
-    // grid.
-    return {std::clamp(refX + (px - startX) / double(image.w - 1), 0., 1.),
-            std::clamp(refY + (py - startY) / double(image.h - 1), 0., 1.),
+    // sample() divides the source into w by h cells, each spanning 1/w or 1/h.
+    return {std::clamp(refX + (px - startX) / double(image.w), 0., 1.),
+            std::clamp(refY + (py - startY) / double(image.h), 0., 1.),
             confidence, 1};
   }
 
@@ -215,6 +216,8 @@ struct SpotlightTracker {
     auto p = point(px, py, confidence);
     x = p.x;
     y = p.y;
+    lastX = px;
+    lastY = py;
     found = true;
     currentScale = scale;
     return p;
@@ -478,6 +481,8 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
     t->pending.reset();
     t->x = t->refX;
     t->y = t->refY;
+    t->lastX = t->startX;
+    t->lastY = t->startY;
     t->found = true;
     t->currentScale = 1;
     return t->last = {t->x, t->y, 1, 1};
@@ -485,8 +490,9 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
   const auto &im = t->image;
   bool sameSize = t->previous.w == im.w && t->previous.h == im.h;
   bool unchanged = sameSize && t->previous.pixels == im.pixels;
-  int x = int(std::round(t->x * (im.w - 1))),
-      y = int(std::round(t->y * (im.h - 1)));
+  // Search from the matched cell, even when the displayed point was clamped
+  // at an edge. Keep the seed inside a decoder picture whose size changed.
+  int x = std::min(t->lastX, im.w - 1), y = std::min(t->lastY, im.h - 1);
   if (t->found && !t->last.locked)
     return t->last = t->recover(x, y, unchanged);
   if (unchanged)

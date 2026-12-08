@@ -2,6 +2,7 @@ import Foundation
 
 @main enum SpotlightCheck {
   static func main() throws {
+    checkGridTranslation()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let recording = root.appendingPathComponent("assets/callouts/spotlight.mp4")
     let fixtures = root.appendingPathComponent("modules/pulse-callout-detector/tests")
@@ -76,6 +77,41 @@ import Foundation
       preconditionFailure("A superseded request returned a partial trajectory")
     } catch SpotlightError.cancelled {}
     print("Verified VFR predecessor, rotated transition, stationary lookalike, camera zoom, loss, reacquisition and cancellation.")
+  }
+
+  static func checkGridTranslation() {
+    // At 4K one cell in the 320 × 180 luma grid spans 12 source pixels on both axes.
+    let width = 3840, height = 2160, cell = 12
+    func picture(_ centerX: Int, _ centerY: Int) -> [UInt8] {
+      var pixels = [UInt8](repeating: 192, count: width * height)
+      for dy in -16...16 {
+        for dx in -16...16 {
+          let value = UInt8(truncatingIfNeeded: (dx + 16) * 71 ^ (dy + 16) * 83)
+          let x = (centerX + dx) * cell, y = (centerY + dy) * cell
+          for row in y..<y + cell {
+            for col in x..<x + cell { pixels[row * width + col] = value }
+          }
+        }
+      }
+      return pixels
+    }
+    let first = picture(32, 144), moved = picture(272, 24)
+    // Tap away from the center of its sampled cell. The sub-cell offset must survive.
+    let x = 388.0 / Double(width), y = 1738.0 / Double(height)
+    let tracker = spotlightCreate(first, Int32(width), Int32(height), Int32(width), 1, x, y)!
+    defer { spotlightDestroy(tracker) }
+    func locate(_ frame: [UInt8], reference: Bool = false) -> SpotlightPoint {
+      spotlightLocate(tracker, frame, Int32(width), Int32(height), Int32(width), 1, reference ? 1 : 0)
+    }
+    let origin = locate(first, reference: true)
+    precondition(origin.locked == 1 && origin.x == x && origin.y == y)
+    let p = locate(moved)
+    let dx = (p.x - x) * Double(width), dy = (p.y - y) * Double(height)
+    precondition(p.locked == 1 && abs(dx - 2880) < 0.001 && abs(dy + 1440) < 0.001,
+        "4K target moved (2880, -1440) source pixels, measured (\(dx), \(dy)), locked \(p.locked)")
+    let back = locate(first)
+    precondition(back.locked == 1 && abs(back.x - x) < 1e-12 && abs(back.y - y) < 1e-12)
+    print(String(format: "4K translation: %.3f, %.3f source pixels; returned to the original tap.", dx, dy))
   }
 
   static func check(_ samples: [Double], _ frames: [[NSNumber]], width: Double, height: Double) {
