@@ -141,7 +141,9 @@ together. **Cancel** discards them.
 [Numbered beat fields](images/editor-views/beat-fields.png)
 
 On the iPhone SE (3rd generation) simulator with iOS 26.0, typing immediately after opening
-the sheet changed the field selected by the entry point. Cancel discarded the edits. Saving
+the sheet changed the field selected by the entry point. UIKit exposed the title as a heading
+and the 44 × 44 pt pencil as a separate **Edit project title** button. Tapping either opened
+the sheet with the title field focused. Cancel discarded the edits. Saving
 the title, description and three beat names together survived a relaunch. Clearing one beat’s
 title preserved the others. At maximum Dynamic Type, the field buttons reached the last
 beat and returned to the first. Save and Cancel stayed above the keyboard.
