@@ -256,10 +256,7 @@ export function ExportScreen({
   // cancelled: no caption edits here, and leaving skips the recorder underneath — an editable
   // timeline under a locked draft — for Home.
   const uploading = uState.status === 'uploading' || uState.status === 'paused';
-  // An upload that finishes while this screen is open turns the UPLOAD section into Watch / Share
-  // link (the toast still says it uploaded, and that the link was copied). Only announcements
-  // newer than the one current when the screen opened count, so leaving the screen puts the
-  // usual upload UI back.
+  // A new completion also offers the originating page when the upload finishes on this screen.
   const announcement = useUploadAnnouncement(draftId || null);
   const [seqAtOpen] = useState(() => (draftId ? (uploads.getAnnouncement(draftId)?.seq ?? 0) : 0));
   const justFinished = announcement && announcement.seq > seqAtOpen ? announcement : null;
@@ -278,29 +275,26 @@ export function ExportScreen({
     (justFinished || announcement.at > openedAt - RETURN_OFFER_MS)
       ? targets.webReturn(announcement.returnTo)
       : null;
+  const [showReturnActions, setShowReturnActions] = useState(false);
+  const returnActions = !!finished && !!(nativeReturn || web) && showReturnActions;
   const webButton = web && onOpenWebReturn && (
-    <>
-      <PrimaryButton
-        label={web.label}
-        icon="link"
-        variant={nativeReturn ? 'card' : 'filled'}
-        truncate="never"
-        onPress={() =>
-          void onOpenWebReturn(web.url).catch(() =>
-            showToast({
-              kind: 'error',
-              title: 'Couldn’t open the web page',
-              message: 'Your video was uploaded. You can try the web link again.',
-            }),
-          )
-        }
-      />
-      {web.unusualHost && (
-        <ThemedText type="footnote" themeColor="warning">
-          This address contains unusual characters. It may imitate another site’s name.
-        </ThemedText>
-      )}
-    </>
+    <PrimaryButton
+      label={web.label}
+      icon="link"
+      variant={nativeReturn ? 'card' : 'filled'}
+      truncate="middle"
+      style={styles.footerButton}
+      testID="export.webReturn"
+      onPress={() =>
+        void onOpenWebReturn(web.url).catch(() =>
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t open the web page',
+            message: 'Your video was uploaded. You can try the web link again.',
+          }),
+        )
+      }
+    />
   );
   // Send ('pulse' mode, send-flow.ts). While it runs (the merge, the host's confirm) the screen
   // stays: X and Android back wait, so a clock action can't succeed behind a flow that ended.
@@ -309,8 +303,12 @@ export function ExportScreen({
   const sendingRef = useRef(false);
   const close = useCallback(() => {
     if (sendingRef.current) return;
+    if (returnActions) {
+      setShowReturnActions(false);
+      return;
+    }
     onClose({ draftLocked: uploading });
-  }, [onClose, uploading]);
+  }, [onClose, returnActions, uploading]);
 
   const online = useSyncExternalStore(subscribeNetwork, isOnline, isOnline);
   const outputPath = state.status === 'done' ? state.outputPath : null;
@@ -338,13 +336,13 @@ export function ExportScreen({
   };
   // Android's back button would otherwise pop straight to the recorder.
   useEffect(() => {
-    if (!uploading && !sending) return;
+    if (!uploading && !sending && !returnActions) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       close();
       return true;
     });
     return () => sub.remove();
-  }, [uploading, sending, close]);
+  }, [uploading, sending, returnActions, close]);
 
   const copy = confirmCopy(uploadType);
   const startSend = async () => {
@@ -433,6 +431,7 @@ export function ExportScreen({
       onPress={() => {
         try {
           targets.beginPicking();
+          setShowReturnActions(false);
           setChoosingVault(true);
         } catch {
           showToast({
@@ -443,7 +442,7 @@ export function ExportScreen({
         }
       }}
       disabled={!uploadReady}
-      style={styles.nativeReturn}
+      style={styles.footerButton}
       accessibilityLabel={actions.primary.accessibilityLabel}
       testID="export.primary"
     />
@@ -752,74 +751,33 @@ export function ExportScreen({
             </View>
           )}
 
-          {pool && (uploading || finished || web) && (
+          {pool && (uploading || finished) && (
             <View style={styles.uploadSection}>
-              {(uploading || finished) && (
-                <SectionHeader
-                  title={finished ? 'Last published Pulse' : 'Publishing'}
-                  style={styles.uploadHeader}
-                />
-              )}
-              {uState.status === 'paused' ? (
-                <View style={styles.finishedStack}>
+              <SectionHeader
+                title={finished ? 'Last published Pulse' : 'Publishing'}
+                style={styles.uploadHeader}
+              />
+              {uState.status === 'paused' && (
+                <>
                   <ThemedText type="headline">Upload paused</ThemedText>
                   <ThemedText type="footnote">{uState.server}</ThemedText>
                   <ThemedText type="footnote" accessibilityRole="alert">
                     {uState.message}
                   </ThemedText>
-                  <PrimaryButton label="Retry upload" onPress={() => void uploads.retry(draftId)} />
-                  <PrimaryButton variant="card" label="Cancel upload" onPress={upload.cancel} />
-                </View>
-              ) : uState.status === 'uploading' ? (
+                </>
+              )}
+              {uState.status === 'uploading' && (
                 <View style={[styles.uploadingBar, elementSurface]}>
                   <ActivityIndicator color={theme.text} />
-                  {/* Phase-aware label — names the step in flight (preparing, captions,
-                    manifest, thumbnail, video) instead of sitting at a
-                    generic "Uploading… 0%" through all the pre-video work. It fills the row
-                    (one line, tabular digits), so the spinner stays left and the ✕ stays put
-                    as the percentage ticks. */}
-                  <ThemedText numberOfLines={1} style={styles.uploadingLabel}>
-                    {uploadPhaseLabel(uState)}
-                  </ThemedText>
-                  <Pressable
-                    onPress={() => void upload.cancel()}
-                    // 16pt glyph + 14 each side = a 44pt tap target.
-                    hitSlop={14}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cancel upload"
-                    style={({ pressed }) => pressed && styles.pressedIcon}>
-                    <Icon name="xmark" size={16} tintColor={theme.textSecondary} />
-                  </Pressable>
+                  <ThemedText style={styles.uploadingLabel}>{uploadPhaseLabel(uState)}</ThemedText>
                 </View>
-              ) : finished ? (
-                // Side by side in one 52pt row — the same space the Upload button took, so the
-                // preview doesn't shrink when the upload finishes. The "link copied" toast
-                // covers what the old note under these buttons said.
-                <View style={styles.finishedStack}>
-                  {webButton}
-                  <View style={styles.finishedRow}>
-                    <PrimaryButton
-                      variant={nativeReturn || web ? 'card' : 'filled'}
-                      label="Watch"
-                      icon="play.fill"
-                      onPress={() => void targets.watch(finished.url)}
-                      style={styles.rowButton}
-                    />
-                    <PrimaryButton
-                      variant="card"
-                      label="Share link"
-                      icon="square.and.arrow.up"
-                      busy={busy}
-                      disabled={busy}
-                      onPress={() => void runShareLink(finished.url)}
-                      style={styles.rowButton}
-                    />
-                  </View>
-                </View>
-              ) : (
-                webButton
               )}
             </View>
+          )}
+          {web?.unusualHost && (!finished || returnActions) && (
+            <ThemedText type="footnote" themeColor="warning">
+              This address contains unusual characters. It may imitate another site’s name.
+            </ThemedText>
           )}
         </View>
       </ScrollView>
@@ -832,13 +790,62 @@ export function ExportScreen({
         />
       )}
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.two }]}>
-        {pool && !uploading && selectorAndUpload}
-        {nativeReturn && (
+        {pool && uState.status === 'paused' && (
+          <PrimaryButton
+            label="Retry upload"
+            onPress={() => void uploads.retry(draftId)}
+            style={styles.footerButton}
+            testID="export.retryUpload"
+          />
+        )}
+        {pool && uploading && (
+          <PrimaryButton
+            variant="card"
+            label="Cancel upload"
+            onPress={upload.cancel}
+            style={styles.footerButton}
+            testID="export.cancelUpload"
+          />
+        )}
+        {finished && !returnActions && (
+          <>
+            <PrimaryButton
+              variant="card"
+              label="Watch"
+              icon="play.fill"
+              onPress={() => void targets.watch(finished.url)}
+              style={styles.footerButton}
+              testID="export.watch"
+            />
+            <PrimaryButton
+              label="Share link"
+              icon="square.and.arrow.up"
+              busy={busy}
+              disabled={busy}
+              onPress={() => void runShareLink(finished.url)}
+              style={styles.footerButton}
+              testID="export.shareLink"
+            />
+          </>
+        )}
+        {finished && (nativeReturn || web) && !returnActions ? (
+          <PrimaryButton
+            variant="card"
+            label="More actions"
+            onPress={() => setShowReturnActions(true)}
+            style={styles.footerButton}
+            testID="export.moreActions"
+          />
+        ) : (
+          pool && !uploading && selectorAndUpload
+        )}
+        {(!finished || returnActions) && !uploading && webButton}
+        {nativeReturn && (!finished || returnActions) && (
           <PrimaryButton
             label={`Back to ${nativeReturn.app}`}
             icon="arrow.uturn.backward"
             truncate="never"
-            style={styles.nativeReturn}
+            style={styles.footerButton}
             testID="export.nativeReturn"
             onPress={() =>
               void nativeReturn.open().catch(() =>
@@ -851,7 +858,11 @@ export function ExportScreen({
             }
           />
         )}
-        <CloseButton onClose={close} label="Back from export" testID="export.close" />
+        <CloseButton
+          onClose={close}
+          label={returnActions ? 'Back to published Pulse' : 'Back from export'}
+          testID="export.close"
+        />
       </View>
     </KeyboardAvoidingView>
   );
@@ -1025,7 +1036,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
-  nativeReturn: { alignSelf: 'stretch' },
+  footerButton: { alignSelf: 'stretch' },
   previewFrame: {
     alignSelf: 'stretch',
     alignItems: 'center',
@@ -1151,8 +1162,6 @@ const styles = StyleSheet.create({
   },
   sendNoteText: { textAlign: 'center' },
   trimLabel: { fontWeight: '600' },
-  pressedIcon: { opacity: Opacity.pressedGlyph },
-  finishedStack: { gap: Spacing.two },
   finishedRow: { flexDirection: 'row', gap: Spacing.two },
   rowButton: { flex: 1 },
   sendFailed: { alignSelf: 'stretch', gap: Spacing.two },
