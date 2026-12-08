@@ -1,0 +1,19 @@
+;FFMETADATA1
+title=Pulse chapter demonstration
+description=Three synthetic chapters demonstrate beat navigation and a credit for a borrowed excerpt.
+artist=Pulse Demo Studio
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=12000
+title=Introduction
+[CHAPTER]
+TIMEBASE=1/1000
+START=12000
+END=24000
+title=Demonstration
+[CHAPTER]
+TIMEBASE=1/1000
+START=24000
+END=36000
+title=Credits

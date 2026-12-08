@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Pulse MP4 format · Pulse</title>
+    <meta
+      name="description"
+      content="A proposed open format for replying with video. Explore a chaptered MP4 with beat credits, inspect the metadata, and see what players and publishing services support." />
+    <link rel="canonical" href="https://mieweb.github.io/pulse/mp4-format.html" />
+    <link rel="icon" href="assets/icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      .format p + p {
+        margin-top: 0.8rem;
+      }
+      .format .intro {
+        font-size: 1.2rem;
+        color: var(--text);
+      }
+      .format .status {
+        margin: 0.5rem 0 1.3rem;
+      }
+      .format a {
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+      }
+      .format pre {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        padding: 1rem;
+        border-radius: 10px;
+        overflow: auto;
+        margin: 0.8rem 0;
+      }
+      .format pre code {
+        background: transparent;
+        padding: 0;
+      }
+      .format dl {
+        margin: 1rem 0;
+      }
+      .format dt {
+        font-weight: 650;
+        margin-top: 0.85rem;
+      }
+      .format dd {
+        color: var(--text-dim);
+      }
+      .format figure {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        flex-wrap: wrap;
+        margin: 1rem 0;
+      }
+      .format video {
+        width: 10.5rem;
+        max-width: 100%;
+        height: auto;
+        aspect-ratio: 9 / 16;
+        background: var(--bg-card);
+        border-radius: 10px;
+      }
+      .format figcaption {
+        flex: 1 1 15rem;
+      }
+      .format .jump {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 1.2rem;
+        margin: 1rem 0;
+      }
+      .format details {
+        margin-top: 1.1rem;
+      }
+      .format summary {
+        cursor: pointer;
+        font-weight: 650;
+      }
+      .format details[open] summary {
+        margin-bottom: 0.65rem;
+      }
+      .format {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav class="nav" aria-label="Site">
+        <a class="nav-brand" href="./"><img src="assets/icon.png" alt="" />Pulse</a>
+        <div class="nav-links">
+          <a href="./">Home</a><a href="https://github.com/mieweb/pulse">GitHub</a>
+        </div>
+      </nav>
+      <main class="page format">
+        <h1>The Pulse MP4 format</h1>
+        <p class="status"><strong>Public proposal</strong> · December 8, 2026</p>
+        <p class="intro">
+          What if you could reply to six seconds of a video as easily as quoting a sentence? A
+          <strong>Pulse</strong> is a short video. A <strong>beat</strong> is a named passage you
+          can play, cite, or use in a new Pulse. This proposal gives each published beat an address
+          and a credit that travel with the video.
+        </p>
+        <nav class="jump" aria-label="On this page">
+          <a href="#example">Try the MP4</a><a href="#export">Current export</a
+          ><a href="#file">File format</a><a href="#replies">Replies and credits</a
+          ><a href="#players">Interoperability</a><a href="#inspect">Inspect the file</a>
+        </nav>
+
+        <h2 id="example">Try a chaptered MP4</h2>
+        <figure>
+          <video
+            controls
+            playsinline
+            preload="metadata"
+            aria-label="Three silent chapter cards"
+            aria-describedby="sample-description"
+            src="examples/pulse-beats/example.mp4"></video>
+          <figcaption>
+            <p id="sample-description">
+              The 36-second example shows three silent title cards.
+              <strong>Introduction</strong> starts at 0:00, <strong>Demonstration</strong> at 0:12,
+              and <strong>Credits</strong> at 0:24. A player with a chapter menu lets you jump to
+              each by name.
+            </p>
+            <p>
+              The middle beat credits a passage from another publication. The names, identifiers,
+              and registry links are fictional. This is a format demonstration assembled with media
+              tools.
+            </p>
+            <p>
+              <a href="examples/pulse-beats/example.mp4" download>Download the example MP4</a> ·
+              <a href="examples/pulse-beats/pulse.xmp">Inspect its XMP packet</a>
+            </p>
+          </figcaption>
+        </figure>
+
+        <h2 id="export">What Pulse exports today</h2>
+        <p>
+          The app renders the selected clips, edits, callouts, and audio mix into a playable MP4.
+          Captions can be burned into the picture. When you send a Pulse to PulseVault, the upload
+          also carries a separate JSON beat manifest, WebVTT captions when available, and a
+          thumbnail when available. The manifest records each local segment’s ID, order, and start
+          and end in milliseconds on the finished timeline. You can name beats in the editor. Those
+          titles currently stay in the project. A <code>.pulse</code> project archive transfers
+          editable drafts, original media, and retained undo history between devices.
+          <a href="https://github.com/mieweb/pulse/blob/main/README.md#anatomy-of-a-pulse"
+            >Pulse and beat definitions</a
+          >
+          ·
+          <a
+            href="https://github.com/mieweb/pulsevault/blob/15514db32148056bd186b811e0ea01e691e2bcc1/PROTOCOL.md#8-artifact-relationships-relatedto"
+            >Upload protocol</a
+          >
+          ·
+          <a href="https://github.com/mieweb/pulse/blob/main/docs/persistence.md"
+            >Project transfer</a
+          >
+        </p>
+        <p>
+          <strong>Proposed next step.</strong> Put player chapters and public credits inside the
+          shared MP4. Another device could download it, play it offline, and start a new edit using
+          its published beats. The app does not yet export or reimport the profile demonstrated
+          here. Registry lookup and reply threads are proposed host features.
+        </p>
+
+        <h2 id="file">What goes in the proposed file</h2>
+        <dl>
+          <dt>Picture, sound, and captions</dt>
+          <dd>
+            A normal MP4 with a finished picture and a complete default audio mix. The example uses
+            H.264 video and AAC audio. Overlays are baked into the picture. An author can choose to
+            publish a timed-text subtitle track (for example, MPEG-4 <code>tx3g</code>) with the
+            final caption text and language. If they want others to rebalance narration, they can
+            explicitly publish both isolated narration and a narration-free mix alongside the
+            default mix.
+          </dd>
+          <dt>One player chapter per beat</dt>
+          <dd>
+            Write a timed text chapter track referenced by <code>chap</code>. Use readable chapter
+            names from the published beat titles, with an ordered fallback such as “Beat 2” for an
+            untitled beat. Only include beats with playable material. On the final presentation
+            timeline, a beat includes its start and ends at the next beat’s start, which belongs to
+            that next beat. The first starts at zero and the last ends at the movie duration. Derive
+            every representation from these same boundaries after cuts and speed changes. FFmpeg can
+            also write a Nero <code>chpl</code> chapter list. Keep any compatibility copy in sync
+            with the chapter track.
+            <a href="https://developer.apple.com/library/archive/technotes/tn2174/_index.html"
+              >Apple’s MP4 chapter layout</a
+            >
+          </dd>
+          <dt>Work identity and public description</dt>
+          <dd>
+            Write the approved title and description as ordinary movie tags and in XMP. Include the
+            public creator credit, a stable Pulse UUID in <code>dc:identifier</code>, and a
+            publication ID for this particular cut. A new encoding can still refer to the same
+            publication.
+            <a
+              href="https://iptc.org/std/videometadatahub/recommendation/IPTC-VideoMetadataHub-mapping-exiftool-Rec_1.7.html"
+              >IPTC Video Metadata Hub</a
+            >
+          </dd>
+          <dt>Beat identity and credit</dt>
+          <dd>
+            XMP (Extensible Metadata Platform) is an XML document inside the MP4. Its top-level
+            <code>uuid</code> box uses a fixed ID to identify XMP. The actual Pulse and beat UUIDs
+            are values inside the packet. Use Adobe’s <code>xmpDM:Tracks</code> chapter markers for
+            names and timing. The example adds proposed <code>pulse:</code> fields for the beat
+            UUID, permanent HTTPS link, producer credit, and sources. At the example’s
+            <code>f1000</code> time scale, 12,000 ticks equals 12 seconds.
+            <a href="https://developer.adobe.com/xmp/docs/xmp-specifications/"
+              >XMP specifications</a
+            >
+            ·
+            <a href="https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-data-types/marker/"
+              >Adobe marker fields</a
+            >
+          </dd>
+        </dl>
+        <p>
+          <strong>The publication boundary applies to every track and tag.</strong> Render only the
+          author-approved ranges and words. A hidden track, a trim expressed only as a playback
+          instruction, or an original thumbnail could expose material the author cut. Generate
+          covers from the published picture. Omit unused takes, muted speech, hidden captions,
+          history, device paths, and upload credentials. Separate audio tracks are independently
+          recoverable by recipients.
+        </p>
+
+        <details>
+          <summary>Field names for readers and writers</summary>
+          <p>
+            The proposed namespace is <code>https://mieweb.github.io/pulse/ns/1.0/</code>. The
+            example uses UUID URNs for identity, HTTPS URLs for navigation, and integer milliseconds
+            for source ranges.
+          </p>
+          <ul>
+            <li>
+              On the whole file, <code>dc:identifier</code> identifies the Pulse,
+              <code>pulse:publicationID</code> identifies the published revision, and
+              <code>pulse:pulseURL</code> locates the work. A reply also carries
+              <code>pulse:inReplyTo</code>, an RDF set of permanent HTTPS links to the publications
+              or beats it answers. A reply can have this field even when it borrows no media.
+            </li>
+            <li>
+              Each item in the chapter track’s ordered <code>xmpDM:markers</code> list has a
+              <code>pulse:beatID</code> and <code>pulse:beatURL</code>. The sample stores the
+              approved credit in <code>pulse:producerName</code> and <code>pulse:producerURL</code>.
+            </li>
+            <li>
+              A derived beat’s <code>pulse:sources</code> is a set of source records. Each pins a
+              <code>sourceBeatID</code> to a <code>sourcePulseID</code> and
+              <code>sourcePublicationID</code>, records <code>sourceStartMs</code> and
+              <code>sourceEndMs</code>, and carries the <code>sourceBeatURL</code>,
+              <code>sourceProducerName</code>, and <code>sourceProducerURL</code> in the same
+              namespace.
+            </li>
+          </ul>
+          <p>
+            The sample replies to an earlier beat and quotes one excerpt at its original speed. The
+            proposed representation of source ranges for layered or retimed excerpts is still open
+            for review.
+          </p>
+        </details>
+        <h2 id="replies">How replies and credits would work</h2>
+        <p>
+          Suppose Mira publishes a repair demonstration. You take six seconds, add narration, and
+          publish your answer. Your beat gets a new UUID and credits you for the answer. It also
+          links to Mira’s beat, credits her, and identifies the exact published cut and range you
+          used. If someone quotes your answer later, they can follow both credits. Someone recording
+          a response entirely from scratch can link it as a reply without claiming to have used any
+          of Mira’s footage.
+        </p>
+        <ul>
+          <li>
+            <strong>Unchanged reuse.</strong> Carry the same published beat UUID and producer credit
+            into its new placement. Moving it or using it twice changes where it plays. Trimming it,
+            adding an overlay, or changing its sound creates a new beat with one or more source
+            references. A newly assembled Pulse gets its own UUID.
+          </li>
+          <li>
+            <strong>Exact source passage.</strong> Each source reference identifies the source
+            Pulse, publication, beat, producer, and half-open range on the source publication’s
+            timeline. In the sample, seconds 12–24 of the new Pulse cite seconds 18–30 of an earlier
+            Pulse. Credit text travels in the file for offline reading. Any published reuse terms
+            can travel with the credit. Attribution alone does not grant permission to reuse the
+            footage.
+          </li>
+          <li>
+            <strong>Follow the conversation.</strong> Hosts can give each beat a permanent HTTPS
+            page that seeks to the original passage. Indexing incoming source and reply links lets a
+            host show “used in” and “replies” without modifying an older file. These pages should
+            respect the publisher’s access controls. Upload tokens and expiring download URLs are
+            unsuitable as permanent credits.
+            <a href="https://www.w3.org/TR/prov-o/#wasDerivedFrom"
+              >W3C derivation and attribution</a
+            >
+            ·
+            <a href="https://www.w3.org/TR/activitystreams-vocabulary/#dfn-inreplyto"
+              >ActivityStreams replies</a
+            >
+            ·
+            <a href="https://www.w3.org/TR/media-frags/#naming-time"
+              >Time links into a specific media file</a
+            >
+          </li>
+        </ul>
+
+        <h2 id="players">What players and publishing services can use</h2>
+        <p>
+          Displaying chapter names, reading credits, and preserving them through a new encode are
+          three separate capabilities. The following describes vendor documentation. The file
+          measurements below come from local tests.
+        </p>
+        <dl>
+          <dt>PeerTube, Apple Podcasts, and Plex</dt>
+          <dd>
+            PeerTube documents importing chapters from the uploaded video container. Apple Podcasts
+            accepts chapter information in an MP4 header. Plex documents a player chapter menu for
+            embedded chapters. These are uses for the chapter track. Support for Pulse-specific
+            credit fields would require additional integration.
+            <a href="https://docs.joinpeertube.org/use/create-upload-video">PeerTube</a> ·
+            <a href="https://podcasters.apple.com/support/5482-using-chapters-on-apple-podcasts"
+              >Apple Podcasts</a
+            >
+            · <a href="https://support.plex.tv/articles/205671108-media-playback/">Plex</a>
+          </dd>
+          <dt>Adobe editing tools</dt>
+          <dd>
+            After Effects can turn timed XMP into layer markers. Premiere can export clip markers
+            for a clip, but exports sequence markers for a sequence. A new edit or export preset can
+            therefore lose markers or custom credits.
+            <a
+              href="https://helpx.adobe.com/after-effects/desktop/work-with-footage-items/work-with-xmp-metadata/xmp-metadata.html"
+              >After Effects XMP import</a
+            >
+            ·
+            <a
+              href="https://helpx.adobe.com/premiere/desktop/render-and-export/export-files/overview-of-export-settings.html"
+              >Premiere export settings</a
+            >
+          </dd>
+          <dt>YouTube and Google Search</dt>
+          <dd>
+            YouTube documents creator-supplied chapters as timestamped titles in the description.
+            Start at 00:00 with at least three entries, each at least ten seconds long. Group short
+            beats for YouTube while retaining every beat in the MP4. For Search, generate
+            <code>VideoObject.hasPart</code> entries of type <code>Clip</code> on a watch page with
+            working timestamp links. Use the same watch-page path with a time query such as
+            <code>/watch/123?t=12</code> for <code>Clip.url</code>. Keep the permanent beat URL for
+            citation. Videos must be at least 30 seconds to qualify for this feature. Neither guide
+            promises to use your embedded chapter track.
+            <a href="https://support.google.com/youtube/answer/9884579?hl=en">YouTube chapters</a> ·
+            <a
+              href="https://developers.google.com/search/docs/appearance/structured-data/video#clip"
+              >Google Key Moments</a
+            >
+          </dd>
+          <dt>Instagram and LinkedIn</dt>
+          <dd>
+            Supply the human-readable credit and registry address in the Instagram caption or
+            LinkedIn post. Neither platform documents importing Pulse beat links into its player.
+            LinkedIn separately recognizes signed C2PA Content Credentials. An ordinary XMP credit
+            is an author’s assertion and carries no signature by itself.
+            <a
+              href="https://www.postman.com/meta/instagram/request/5kkpkh6/upload-a-reel-to-an-ig-container"
+              >Meta’s Reel publishing example</a
+            >
+            ·
+            <a
+              href="https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api"
+              >LinkedIn posts</a
+            >
+            ·
+            <a href="https://www.linkedin.com/help/linkedin/answer/a6282984/"
+              >LinkedIn Content Credentials</a
+            >
+          </dd>
+          <dt>A registry or file host</dt>
+          <dd>
+            Offer the exact published MP4 for download, alongside any streaming renditions. Verify
+            the original by checksum and support HTTP byte-range requests so browsers can seek
+            through it. Google Drive’s blob-download API is one example of an original-file path. A
+            reader receiving a file with missing or unrecognized credit data can still play it and
+            use any surviving chapters. It should leave the author unknown wherever the credit
+            cannot be recovered.
+            <a
+              href="https://developers.google.com/workspace/drive/api/guides/manage-downloads#download_blob_file_content"
+              >Drive file downloads</a
+            >
+          </dd>
+        </dl>
+
+        <h2 id="inspect">Inspect or reproduce the example</h2>
+        <p>
+          FFmpeg 8.1.2 wrote the chapter track. ExifTool 13.50 wrote the XMP. To inspect both, run
+          this command on the downloaded example.
+        </p>
+        <pre><code>ffprobe -v error -export_xmp 1 -show_chapters \
+  -show_entries format_tags=title,description,xmp -of json example.mp4</code></pre>
+        <p>
+          Look for three chapters starting at 0, 12, and 24 seconds. The XML in the
+          <code>xmp</code> tag contains the corresponding beat IDs, producer credits, and the middle
+          beat’s source. For this three-card example, start with a rendered 36-second MP4 whose
+          first video and audio tracks contain the approved picture and mix. Save the
+          <a href="examples/pulse-beats/beats.ffmeta" download>FFmpeg chapter input</a> and
+          <a href="examples/pulse-beats/pulse.xmp" download>XMP input</a> alongside it.
+        </p>
+        <pre><code>ffmpeg -i finished.mp4 -f ffmetadata -i beats.ffmeta \
+  -map 0:v:0 -map '0:a:0?' -map_metadata 1 -map_chapters 1 \
+  -c copy -movflags +faststart chapters.mp4
+exiftool -o published.mp4 '-XMP&lt;=pulse.xmp' chapters.mp4</code></pre>
+        <p>
+          The downloadable example’s SHA-256 is
+          <code>32bd080d21355a54a36df3140015cb0bf8efeeab97d4bd9e33004b85f2e7261f</code>. On macOS,
+          AVFoundation recovered all three chapter names and times using the file’s advertised
+          chapter locale (<code>und</code>, undetermined). A reader that requested only English
+          missed them.
+        </p>
+        <p>
+          A local FFmpeg stream copy with <code>-map_metadata 0 -map_chapters 0</code> retained the
+          chapters and dropped the standard XMP box. Write XMP after the last media-processing step
+          and read back the final file. Compare the chapter boundaries, UUIDs, source ranges, and
+          credits before claiming a successful round trip. Testing with Pulse on a second device and
+          testing social-platform uploads remain open.
+          <a href="https://ffmpeg.org/ffmpeg-formats.html">FFmpeg formats</a> ·
+          <a href="https://github.com/exiftool/exiftool">ExifTool</a>
+        </p>
+        <p>
+          Implementing a reader or trying another player?
+          <a href="https://github.com/mieweb/pulse/issues"
+            >Share a compatibility result on GitHub</a
+          >
+          with the application version, the file you used, which chapters appeared, and which
+          credits survived re-export.
+        </p>
+      </main>
+    </div>
+  </body>
+</html>

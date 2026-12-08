@@ -7,6 +7,22 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Shared MP4 format guide
+
+In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.
+The link opens the guide in the system browser. On iOS, returning to Pulse keeps About open,
+with **Close** at the bottom.
+
+On an iPhone 17 Pro simulator running iOS 26.0, the link exposed its name and link role at
+default and maximum Dynamic Type. After scrolling, the default-size link sat in the lower
+half of the screen. Its tap target spanned 354 of the screen’s 402 points at both sizes.
+Activating the link opened Safari at both sizes.
+Safari recorded the expected public URL. After switching back, the bottom Close returned to
+the library. The library’s upper About entry remains in the existing navigation audit.
+Physical thumb reach, spoken VoiceOver, and Android browser return remain unverified.
+[Before](images/mp4-format/about-before.jpg) · [After](images/mp4-format/about-after.jpg) ·
+[Maximum text](images/mp4-format/about-large.jpg)
+
 ## Still capture and narration
 
 The recorder groups still capture with Record and + in its lower controls. Repeated taps
