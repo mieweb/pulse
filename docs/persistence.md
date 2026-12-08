@@ -477,11 +477,11 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 `upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
 `src/db/project.ts`):
 
-| Table             | Holds                                                                            | Restore                         |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation id, Wi-Fi-only choice, standalone publish reservations and playback link slot. | Kept.                           |
+| Table             | Holds                                                                                       | Restore                        |
+| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.            | Goes with the replaced drafts. |
+| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                     | Kept.                          |
+| `local_settings`  | Installation id, Wi-Fi-only choice, standalone publish reservations and playback link slot. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
