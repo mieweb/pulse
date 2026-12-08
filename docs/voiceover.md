@@ -22,7 +22,9 @@ and scrub to the shot. Both use the same controls. Press **Hold to record**, spe
 - **On** keeps the take on its starting beat. The playhead advances to the cut on both a still
   and a video. At the cut, the playhead and the last picture hold while the microphone keeps
   recording. Release or tap **Stop** to save.
-- **Off** records across cuts at their existing times.
+- **Off** records across cuts at their existing times. For example, when a video is followed by
+  two stills, a take started on the video stays on that video with Extend on. Switch Extend off
+  to narrate across all three beats.
 
 A whole camera still or newly imported photo starts narration at the beginning of the shot and
 resizes to the recorded audio. A video starts at the playhead. For example, recording for
@@ -30,6 +32,9 @@ five seconds from the beginning of a three-second video plays the three seconds 
 holds its final frame for two more seconds. A shorter retake can remove a previous hold.
 The video's original motion and source audio play at their edited speed. Only narration plays
 during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
+A photo with a narrated final-frame hold also follows the video behavior after you reset its
+speed. Replacing or undoing the take that needs the hold removes the extra time when no other
+take uses it. A whole photo can then resize to its next narration again.
 
 When applying a project cut or creating an edited copy, a range that keeps part of a video hold
 must also include the end of its moving picture. Pulse asks you to adjust a range that starts

@@ -6,7 +6,11 @@ import { AppState } from 'react-native';
 import { voiceoverSignature } from '@/core/media/merge-signature';
 import { fitNarration, takeDuration } from '@/core/media/voiceover-timing';
 import { savePictureLayout } from '@/core/media/voiceover-layout';
-import { narratedStillLineage, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import {
+  narratedStillLineage,
+  narratedStillStart,
+  placeVoiceoverTakes,
+} from '@/core/media/voiceover-placement';
 import type { Segment, VoiceoverTake } from '@/db/schema';
 import { setVoiceoverQueuePaused } from '@/features/transcription/clip-queue';
 import { toVoiceoverMix } from '@/core/media/voiceover';
@@ -313,12 +317,30 @@ export function useVoiceover(
     };
   }, [draftId, ctl, enabled, focused, previewWindow]);
 
-  const still = stillId ? segments.find((segment) => segment.id === stillId) : undefined;
-  const lineage = still?.voiceoverLineage ?? stillId;
-  const belongsToStill = (take?: VoiceoverTake) =>
-    !!take && !!lineage && narratedStillLineage(take.pictureAnchor) === lineage;
-  const stillTake = stillId ? takes.filter(belongsToStill).at(-1) : undefined;
-  const showRedo = !!redoTake && (!stillId || belongsToStill(redoTake));
+  const stillIndex = stillId ? segments.findIndex((segment) => segment.id === stillId) : -1;
+  const stillStart = layout.starts[stillIndex];
+  const stillEnd = layout.starts[stillIndex + 1] ?? layout.totalMs;
+  const lineage = segments[stillIndex]?.voiceoverLineage ?? stillId;
+  // A correction can keep a mixed take's video prefix while removing every sample on its still.
+  const stillTake =
+    stillStart == null
+      ? undefined
+      : takes
+          .filter(
+            (take) =>
+              narratedStillLineage(take.pictureAnchor) === lineage &&
+              take.parts.some(
+                (p) => p.startMs < stillEnd && p.startMs + takeDuration(p) > stillStart,
+              ),
+          )
+          .at(-1);
+  // Redo can grow a short still again. Check the receipt on its recording clock.
+  const showRedo =
+    !!redoTake &&
+    (!stillId ||
+      (narratedStillLineage(redoTake.pictureAnchor) === lineage &&
+        redoTake.startMs + takeDuration(redoTake) >
+          (narratedStillStart(redoTake.pictureAnchor) ?? Infinity)));
   const busy = undoBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
   const changeHistory = async (direction: 'undo' | 'redo') => {
     const mic = session.current;

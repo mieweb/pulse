@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
 import type { Segment, VoiceoverTake as SavedTake } from '@/db/schema';
-import { captureVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import { captureVoiceoverAnchor, stillVoiceoverAnchor } from '@/core/media/voiceover-placement';
 import { voiceoverPictureSignature } from '@/utils/segment-window';
 import type { NewVoiceoverTake, VoiceoverRedo } from '@/db/voiceovers';
 
@@ -924,6 +924,42 @@ function mixedPicture() {
 }
 
 const limitedStatus = { ready: true, durationMs: 3000, clipStartsMs: [0] };
+
+it('only offers still Undo for the part of a mixed recording audible on the selected photo', async () => {
+  const ctl = mixedPicture();
+  ctl.lastMs = 3000;
+  stillId = 'still';
+  const mixed = {
+    ...redoReceipt('mixed', 1000).removed,
+    sequence: 1,
+    durationMs: 5000,
+    trimEndMs: 5000,
+    pictureAnchor: stillVoiceoverAnchor(segments[1], 3000, segments, layout, 1000),
+  };
+  mockTakes = [mixed];
+  expect((await mount(ctl)).selectedTakeId).toBe('mixed');
+  // An across-beat punch-in kept only the prefix ending exactly at the still's cut.
+  mockTakes = [{ ...mixed, trimEndMs: 2000 }];
+  const onStill = render(ctl);
+  expect(onStill.selectedTakeId).toBeUndefined();
+  expect(onStill.canUndo).toBe(false);
+  onStill.undo();
+  await drain();
+  expect(mockUndoTake).not.toHaveBeenCalled();
+  extendBeat = false;
+  stillId = undefined;
+  ctl.lastMs = 1500;
+  const receipt = redoReceipt('mixed', 1000);
+  receipt.removed = { ...mixed, trimEndMs: 2000 };
+  mockUndoTake.mockResolvedValueOnce(receipt);
+  render(ctl).undo();
+  await drain();
+  expect(mockUndoTake).toHaveBeenCalledWith('draft', true, 'mixed');
+  expect(render(ctl).canRedo).toBe(true);
+  extendBeat = true;
+  stillId = 'still';
+  expect(render(ctl).canRedo).toBe(false);
+});
 
 it.each([2200, 3000, 4400, 9000])(
   'extends the starting video while its continuous native take ends at %s ms',

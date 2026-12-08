@@ -98,7 +98,12 @@ import {
   restoreSegments,
 } from './drafts';
 import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
-import { effMs, renderKey, voiceoverPictureSignature } from '@/utils/segment-window';
+import {
+  canNarrateStill,
+  effMs,
+  renderKey,
+  voiceoverPictureSignature,
+} from '@/utils/segment-window';
 import { referencedMediaPaths } from './media-refs';
 import { buildProject, checkProject, commitCopy, planCopy, restoreProject } from './project';
 import {
@@ -265,6 +270,55 @@ describe('captured still narration', () => {
     await undoReplacement.redo();
     await check(500, [earlierPart, [replacement.id, 2500, 1000]]);
   });
+
+  it.each<[string, number, number]>([
+    ['Reset', 2000, 3000],
+    ['1×', 4000, 4000],
+  ])(
+    'preserves a retimed photo’s narrated freeze after %s and a %i ms retake',
+    async (restore, retakeMs, expectedMs) => {
+      const { draft, narrate } = await stillDraft();
+      const setSpeed = (speed: number) =>
+        setEditState(
+          'middle',
+          JSON.stringify({
+            startMs: 0,
+            endMs: 3000,
+            speed,
+            rotation: 0,
+            flipped: false,
+            muted: false,
+          }),
+        );
+      const record = (durationMs: number, replaceTakeId?: string) =>
+        addVoiceoverTake({
+          draftId: draft,
+          cacheUri: cache(),
+          startMs: 3000,
+          recordStartMs: 3000,
+          durationMs,
+          extendVideoSegmentId: 'middle',
+          replaceTakeId,
+        });
+      await setSpeed(2);
+      const original = await record(3000);
+      if (restore === 'Reset') await resetEdit('middle');
+      else await setSpeed(1);
+      const photo = async () => (await segmentsForDraft(draft))[1];
+      expect((await photo()).holdEndMs).toBe(1500);
+      expect(canNarrateStill(await photo())).toBe(false);
+      // A stale still-mode save is rejected before it can shorten the underlying image.
+      await expect(narrate(retakeMs)).rejects.toThrow(/still changed/i);
+      const replacement = await record(retakeMs, original.id);
+      expect(effMs(await photo())).toBe(expectedMs);
+      expect(canNarrateStill(await photo())).toBe(expectedMs === 3000);
+      const receipt = (await undoVoiceoverTake(draft, true, replacement.id))!;
+      expect(effMs(await photo())).toBe(4500);
+      expect(canNarrateStill(await photo())).toBe(false);
+      await receipt.redo();
+      expect(effMs(await photo())).toBe(expectedMs);
+    },
+  );
 
   it('freezes the edited video out-point, keeps the next beat anchored, and restores the tail on Undo/Redo and transfer', async () => {
     const { draft } = await stillDraft();
