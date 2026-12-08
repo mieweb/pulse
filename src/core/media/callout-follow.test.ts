@@ -3,6 +3,7 @@ import {
   followLockEndMs,
   followSamples,
   makeFollowTrack,
+  sliceFollowTrack,
   validFollowTrack,
   type FollowSample,
 } from './callout-follow';
@@ -100,6 +101,28 @@ it('clips the saved analysis independently of the mark and omits duplicate repai
     endMode: 'manual',
     follow: { endMs: 800 },
   });
+});
+
+it('retains the first loss PTS and the held confidence across nested serialized slices', () => {
+  const track = makeFollowTrack(meta, [
+    [80, 0.3, 0.4, 1, true],
+    [125.5, 0.3, 0.4, 0.3, false],
+    [200.25, 0.3, 0.4, 0.2, false],
+    [360, 0.3, 0.4, 0.1, false],
+    [440, 0.3, 0.4, 0.05, false],
+    [600, 0.7, 0.2, 0.9, true],
+  ]);
+  const sliced = [250, 400, 500].reduce(
+    (f, start) => sliceFollowTrack(JSON.parse(JSON.stringify(f)), start, 750),
+    track,
+  );
+  expect(followSamples(sliced)).toEqual([
+    [125.5, 0.3, 0.4, 0.3, false],
+    [440, 0.3, 0.4, 0.05, false],
+    [600, 0.7, 0.2, 0.9, true],
+  ]);
+  expect(sliced).toEqual(sliceFollowTrack(track, 500, 750));
+  expect(followSamples(sliceFollowTrack(sliced, 600, 750))).toEqual([[600, 0.7, 0.2, 0.9, true]]);
 });
 
 it('rejects malformed native results and corrupted saved tracks', () => {

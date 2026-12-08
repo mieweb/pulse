@@ -845,7 +845,7 @@ in that order before the existing clip. One Undo removed all three and Redo rest
 At Accessibility Medium text size the editor’s menu opened, the media action was readable and
 canceling the picker preserved the timeline. At the same text size, one recorder import created
 a draft with the selected green and red videos in tap order. One Undo removed them together and
-Redo restored both. The original screenshots came from a development build that also showed an
+Redo restored both. The original screenshots came from a development build that also showed a
 spotlight placement command.
 [Previous video picker](../screenshots/validation/ordered-media/before-picker.jpg) ·
 [Numbered selection](../screenshots/validation/ordered-media/after-picker.jpg) ·

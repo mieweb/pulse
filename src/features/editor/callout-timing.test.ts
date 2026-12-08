@@ -1,5 +1,5 @@
 import { expect, it } from '@jest/globals';
-import { makeFollowTrack } from '@/core/media/callout-follow';
+import { makeFollowTrack, sliceFollowTrack } from '@/core/media/callout-follow';
 import type { Callout } from '@/db/callouts';
 import type { Segment } from '@/db/schema';
 import { makeExportOverlays } from '@/features/export/export-overlays';
@@ -394,4 +394,70 @@ it('hides one second into each temporary loss in playback time and shows the fir
     totalMs: 3000,
   });
   expect(exact.motion?.map(({ visible }) => visible)).toEqual([true, true]);
+});
+
+it('preserves the remaining visibility hold across trims and splits inside a temporary loss', () => {
+  const track = makeFollowTrack(
+    {
+      startMs: 0,
+      endMs: 4000,
+      referenceMs: 0,
+      referenceX: 0.25,
+      referenceY: 0.4,
+      video: { width: 1080, height: 1920, rotation: 0 },
+    },
+    [
+      [0, 0.25, 0.4, 1, true],
+      [100.5, 0.25, 0.4, 0.3, false],
+      [600, 0.25, 0.4, 0.2, false],
+      [1800, 0.25, 0.4, 0.1, false],
+      [3000, 0.75, 0.6, 1, true],
+    ],
+  );
+  const cuts = sliceFollowTrack(sliceFollowTrack(track, 400, 4000), 2000, 4000);
+  const project = (sourceIn: number, speed: number, follow = track, keepLoss = false) => {
+    const origin = 800;
+    const [item] = layoutCallouts(
+      [
+        {
+          ...arrow,
+          clipId: other.id,
+          startMs: follow.startMs,
+          endMs: follow.endMs,
+          frameMs: 40,
+          follow,
+          keepLoss,
+        },
+      ],
+      [{ ...other, edit: { startMs: sourceIn, speed } }],
+      { starts: [origin], totalMs: origin + (4000 - sourceIn) / speed },
+    );
+    return item;
+  };
+  expect(project(800, 1).motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+    [800, true],
+    [1100.5, false],
+    [3000, true],
+  ]);
+  const trimmed = project(2000, 1);
+  const split = project(2000, 1, cuts);
+  expect(split).toEqual(trimmed);
+  expect(split.motion).toEqual([
+    { ms: 800, x: 0.25, y: 0.4, visible: false },
+    { ms: 1800, x: 0.75, y: 0.6, visible: true },
+  ]);
+  expect(split.review).toEqual([{ startMs: 800, endMs: 1800 }]);
+  expect(timelineFollowSample(split, 801)).toMatchObject({
+    ms: 800,
+    x: 0.25,
+    confidence: 0.1,
+    locked: false,
+  });
+  expect(project(2000, 1, cuts, true).motion?.[0]).toMatchObject({ ms: 800, visible: true });
+  // At 2×, only 949.75ms of the original one-second display hold has elapsed at this cut.
+  expect(project(2000, 2, cuts).motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+    [800, true],
+    [850.25, false],
+    [1300, true],
+  ]);
 });

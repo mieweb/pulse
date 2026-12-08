@@ -90,13 +90,21 @@ function layoutFollow(
   const first = source[0];
   append(startMs, first, false);
   let last = first;
+  let leadingLossMs: number | undefined;
   // A narration hold repeats the picture immediately before the source out-point.
   // A longer saved path can contain real pictures from beyond a later trim.
   const sourceEnd = Math.min(follow.endMs, heldSourceEnd ?? Infinity);
   for (const sample of source) {
     if (sample[0] >= sourceEnd) break;
     last = sample;
-    append(time(Math.max(follow.startMs, sample[0])), sample, true);
+    const ms = time(Math.max(follow.startMs, sample[0]));
+    if (ms <= startMs) {
+      // Confidence uses the latest held sample at the in-point. The visibility deadline
+      // uses the first PTS of its uninterrupted loss, which can precede this clip.
+      if (sample[4]) leadingLossMs = undefined;
+      else leadingLossMs ??= time(sample[0]);
+    }
+    append(ms, sample, true);
   }
   append(time(follow.endMs), last, false);
 
@@ -129,10 +137,12 @@ function layoutFollow(
       terminalLossMs = point.ms;
       paint(point.ms, point, false);
     } else {
-      paint(point.ms, point, point.visible);
-      const hideAt = point.ms + TEMPORARY_LOSS_HOLD_MS;
+      const lossMs = point.ms === startMs ? (leadingLossMs ?? point.ms) : point.ms;
+      const hideAt = lossMs + TEMPORARY_LOSS_HOLD_MS;
       // Fractional source PTS exactly one second apart can differ by a rounding unit.
-      if (!keepLoss && returnMs - hideAt > Number.EPSILON * returnMs) paint(hideAt, point, false);
+      const hide = !keepLoss && returnMs - hideAt > Number.EPSILON * returnMs;
+      paint(point.ms, point, point.visible && (!hide || point.ms < hideAt));
+      if (hide && point.ms < hideAt) paint(hideAt, point, false);
     }
   }
   return { samples, motion, review, terminalLossMs };

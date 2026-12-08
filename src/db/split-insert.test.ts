@@ -74,6 +74,10 @@ import { composeCaptions } from '@/features/transcription/compose';
 import { removeWords, replaceWordText } from '@/features/transcription/caption-edits';
 // eslint-disable-next-line import/no-restricted-paths -- verify the real native export contract
 import { toMergeClip } from '@/features/export/editor-merge';
+// eslint-disable-next-line import/no-restricted-paths -- check what the native export paints after the split
+import { makeExportOverlays } from '@/features/export/export-overlays';
+import { makeFollowTrack } from '@/core/media/callout-follow';
+import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
 import { expoDb } from './client';
@@ -1136,6 +1140,64 @@ describe('standalone split at playhead', () => {
       const halves = (await segmentsForDraft(t.d)).slice(0, 2);
       expect(halves.every((row) => effMs(row) > 1 && row.editedDurationMs! > 0)).toBe(true);
       expect(effMs(halves[0]) + effMs(halves[1])).toBeCloseTo(effMs(before[0]));
+    },
+  );
+
+  it.each([0.5, 1, 2])(
+    'preserves the loss timeout in the right half of the exported movie at %s×',
+    async (speed) => {
+      const { d, a, anchor } = await setup();
+      await setEditState(a, JSON.stringify({ startMs: 0, endMs: 4000, rotation: 0, speed }));
+      const follow = makeFollowTrack(
+        {
+          startMs: 0,
+          endMs: 4000,
+          referenceMs: 3000,
+          referenceX: 0.8,
+          referenceY: 0.4,
+          video: { width: 1080, height: 1920, rotation: 0 },
+        },
+        [
+          [0, 0.2, 0.4, 1, true],
+          [100, 0.2, 0.4, 0.2, false],
+          [1713.125, 0.2, 0.4, 0.1, false],
+          [3000, 0.8, 0.4, 1, true],
+        ],
+      );
+      await editCallout(
+        d,
+        a,
+        null,
+        {
+          id: 'star',
+          type: 'circle',
+          x: 0.2,
+          y: 0.4,
+          startMs: 0,
+          endMs: 4000,
+          frameMs: 40,
+          follow,
+        },
+        'place',
+      );
+      const [source] = await segmentsForDraft(d);
+      const cutMs = 2000 / speed;
+      const receipt = await splitSegment(d, anchor(source, 2000));
+      retained.push(receipt.before);
+      const { callouts } = makeExportOverlays(await segmentsForDraft(d));
+      const right = callouts.find((mark) => mark.startMs === cutMs)!;
+      const hideMs = 100 / speed + 1000;
+      const expected =
+        cutMs < hideMs
+          ? [
+              [cutMs, true],
+              [hideMs, false],
+            ]
+          : [[cutMs, false]];
+      expect(right.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+        ...expected,
+        [3000 / speed, true],
+      ]);
     },
   );
 

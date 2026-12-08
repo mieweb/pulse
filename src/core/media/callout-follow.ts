@@ -162,7 +162,8 @@ export function makeFollowTrack(
   return result;
 }
 
-/** Keep the sample already on screen at a cut and the subsequent changes in its window. */
+/** Keep the picture and confidence at the cut. An ongoing loss also needs its original PTS
+ * so a second cut, or a reopened copy, preserves how long that picture has already been lost. */
 export function sliceFollowTrack(f: FollowTrack, start: number, end: number): FollowTrack {
   const startMs = Math.max(f.startMs, start);
   const endMs = Math.min(f.endMs, end);
@@ -172,6 +173,11 @@ export function sliceFollowTrack(f: FollowTrack, start: number, end: number): Fo
   const from = firstAfter < 0 ? source.length - 1 : Math.max(0, firstAfter - 1);
   const samples = source.slice(from).filter(([ms]) => ms < endMs);
   if (!samples.length) return f;
+  if (!samples[0][4]) {
+    let onset = from;
+    while (onset > 0 && !source[onset - 1][4]) onset--;
+    if (onset < from) samples.unshift(source[onset]);
+  }
   const result = { ...f, startMs, endMs, samples: pack(samples) };
   decoded.set(result, samples);
   return result;
