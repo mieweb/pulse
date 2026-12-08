@@ -33,7 +33,11 @@ Its Undo receipt stores the affected frozen windows. Unrelated windows stay on t
 later recording can extend the picture again while the words removed by the cut stay trimmed.
 An edited copy associates the retained narration with the copied frame’s new identity. Split
 replay recalculates the hold from the surviving narration and retains any independent picture
-hold.
+hold. Adding a clip with **Other Pulse** or to a **Summary** copies its visible frozen ending
+as picture timing. The copied clip stores its duration and source out-point in the edit’s
+`baseWindow`. Recording across that frame and removing the recording preserves the copied
+duration. A later Extend take can lengthen it further. Trimming past that frame hides the
+hold, and returning to its out-point restores it.
 
 On a narration edit, older drafts can recover a missing limit from the retained picture and its
 saved cut history. The Undo receipt records the changed frozen windows. A visible portion of a
@@ -42,7 +46,10 @@ existing picture-history limits, the narration write rolls back and preserves th
 recording and Undo history. Older edited copies may lack ownership metadata. Before changing
 narration or trimming the copy, Pulse preserves its known picture hold at the original
 out-point. Removing the take or restoring the trimmed frame keeps that duration. If neither the
-saved picture nor history records an earlier hold, its length cannot be recovered.
+saved picture nor history records an earlier hold, its length cannot be recovered. For older
+Other Pulse copies without a baseline, a visible freeze beyond the last surviving microphone
+sample identifies picture-owned time. If surviving audio already accounts for the entire
+freeze, the old row cannot distinguish copied timing from a narration-owned ending.
 
 For a take spanning speed-edited clips, each beat’s recorded picture window identifies the
 microphone samples that belong to it. The current picture sets their playback duration.

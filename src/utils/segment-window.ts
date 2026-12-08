@@ -38,19 +38,24 @@ export type ClipRender = {
 export type ParsedEdit = Omit<ClipRender, 'file' | 'inMs' | 'outMs'> & {
   startMs: number;
   endMs: number;
-  baseWindow?: ClipWindow & { holdEndMs?: number };
+  baseWindow?: ClipWindow & { holdEndMs?: number; holdAtMs?: number };
 };
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function parseWindow(v: unknown): ParsedEdit['baseWindow'] {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { startMs, endMs, holdEndMs } = v as Record<string, unknown>;
+  const { startMs, endMs, holdEndMs, holdAtMs } = v as Record<string, unknown>;
   return isNum(startMs) && isNum(endMs) && startMs >= 0 && endMs > startMs
     ? {
         startMs,
         endMs,
-        ...(isNum(holdEndMs) && Number.isSafeInteger(holdEndMs) && holdEndMs >= 0 && { holdEndMs }),
+        ...(isNum(holdEndMs) &&
+          Number.isSafeInteger(holdEndMs) &&
+          holdEndMs >= 0 && {
+            holdEndMs,
+            ...(isNum(holdAtMs) && holdAtMs > startMs && holdAtMs <= endMs && { holdAtMs }),
+          }),
       }
     : undefined;
 }
@@ -197,6 +202,37 @@ export function originalVoiceoverLineage(
 export const sameHoldFrame = (before: Segment, after: Segment) =>
   (before.voiceoverLineage ?? before.id) === (after.voiceoverLineage ?? after.id) &&
   clipRender(before).outMs === clipRender(after).outMs;
+/** The part of the visible freeze that the picture owns independently of any recording. */
+export function retainedPictureHold(s: Segment): number {
+  const base = parseEdit(s.editState)?.baseWindow;
+  return base && (base.holdAtMs ?? base.endMs) === clipRender(s).outMs ? (base.holdEndMs ?? 0) : 0;
+}
+
+/** Store a freeze at the pictured out-point without restricting future trims to the current edit. */
+export function editWithPictureHold(s: Segment, holdEndMs: number): string {
+  const { outMs } = clipRender(s);
+  const defaults = segmentDefaults(s);
+  const base = defaults.baseWindow ?? defaults;
+  return JSON.stringify({
+    ...(!s.editedFilename && s.editState && parseEdit(s.editState)
+      ? JSON.parse(s.editState)
+      : { v: 1, ...defaults }),
+    baseWindow: {
+      startMs: base.startMs,
+      endMs: base.endMs,
+      holdEndMs,
+      ...(outMs !== base.endMs && { holdAtMs: outMs }),
+    },
+  });
+}
+
+/** A split or project cut keeps the picture-owned portion visible in this particular piece. */
+export function retainedBaseWindow(s: Segment, window: ClipWindow, holdMs = s.holdEndMs) {
+  const holdEndMs =
+    window.endMs === clipRender(s).outMs ? Math.min(retainedPictureHold(s), holdMs ?? 0) : 0;
+  return holdEndMs ? { ...window, holdEndMs } : window;
+}
+
 /** Source in-point, ms. */
 export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */
@@ -359,7 +395,12 @@ export function splitSegmentAt(
   const durationMs = s.editedFilename ? (s.editedDurationMs ?? s.durationMs) : s.durationMs;
   const half = (id: string, startMs: number, endMs: number): Segment => {
     const editState = canonicalEdit(
-      JSON.stringify({ ...settings, startMs, endMs, baseWindow: { startMs, endMs } }),
+      JSON.stringify({
+        ...settings,
+        startMs,
+        endMs,
+        baseWindow: retainedBaseWindow(s, { startMs, endMs }),
+      }),
     )!;
     return {
       ...s,

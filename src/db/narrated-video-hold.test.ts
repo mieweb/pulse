@@ -7,8 +7,16 @@ import '@/test-support/project-cut-fixture';
 import { env } from '@/test-support/expo-fs-node';
 import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { clipRender, renderKey } from '@/utils/segment-window';
-import { db } from './client';
-import { restoreSegments, setEditState, splitSegment, takeOutSegments } from './drafts';
+import { db, expoDb } from './client';
+import { historyCheckpoint } from './undo-history';
+import {
+  copyClipsInto,
+  resetEdit,
+  restoreSegments,
+  setEditState,
+  splitSegment,
+  takeOutSegments,
+} from './drafts';
 import { parsePersistedHistory } from './persisted-history';
 import { applyProjectCut, createProjectCut, readProjectCutSource } from './project-cut';
 import { drafts, segments, voiceoverTakes } from './schema';
@@ -223,6 +231,125 @@ it('recovers a pre-fix retained hold and the uncut anchor in its existing pictur
   expect(holds()).toEqual([4000]);
   await restoreSegments(taken!, (tx) => setCutAnchors(tx, 'test', anchors, 'redo'));
   expect(holds()).toEqual([1000]);
+});
+
+it.each([false, true])(
+  'preserves a whole Other Pulse freeze through recording, Undo, Redo and trim (pre-fix copy %s)',
+  async (legacy) => {
+    const owner = await record('a', 0, 7000);
+    db.insert(drafts).values({ id: 'target' }).run();
+    const {
+      segmentIds: [id],
+    } = await copyClipsInto('target', 'test', ['a'], { at: 'end' });
+    const picture = () => readProjectCutSource('target');
+    const hold = () => picture().segments[0].holdEndMs;
+    expect(picture().takes).toHaveLength(0);
+    expect(hold()).toBe(4000);
+    if (legacy) {
+      // Earlier Other Pulse copies carried only the rendered freeze, with an ordinary null edit.
+      db.update(segments).set({ editState: null }).where(eq(segments.id, id)).run();
+      const saved = JSON.parse(picture().draft.undoHistory!);
+      saved.checkpoint = historyCheckpoint(expoDb, 'target');
+      db.update(drafts)
+        .set({ undoHistory: JSON.stringify(saved) })
+        .where(eq(drafts.id, 'target'))
+        .run();
+    }
+    const across = await record(undefined, 4000, 1000, undefined, 'target');
+    const receipt = await undoVoiceoverTake('target', true, across.id);
+    expect(hold()).toBe(4000);
+    const history = parsePersistedHistory(picture().draft.undoHistory, 'target');
+    expect(history?.checkpoint).toBe(historyCheckpoint(expoDb, 'target'));
+    expect(history?.past[0]).toMatchObject({ kind: 'added', ids: [id] });
+    expect((await receipt!.redo())?.id).toBe(across.id);
+    expect(hold()).toBe(4000);
+    expect(parts('target')[0].parts).toEqual([
+      { startMs: 4000, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 },
+    ]);
+    const extend = await record(id, 6000, 2500, undefined, 'target');
+    expect(hold()).toBe(5500);
+    await undoVoiceoverTake('target', true, extend.id);
+    expect(hold()).toBe(4000);
+    await setEditState(id, JSON.stringify({ startMs: 0, endMs: 2000, rotation: 0, speed: 1 }));
+    expect(hold()).toBeNull();
+    await resetEdit(id);
+    expect(hold()).toBe(4000);
+    await undoVoiceoverTake('test', true, owner.id);
+    expect(holds()).toEqual([0]);
+  },
+);
+
+it('retains a copied freeze at the original trimmed out-point while Reset can still use the whole video', async () => {
+  const trim = JSON.stringify({ startMs: 500, endMs: 2500, rotation: 0, speed: 1 });
+  await setEditState('a', trim);
+  await record('a', 0, 5000);
+  db.insert(drafts).values({ id: 'target' }).run();
+  const {
+    segmentIds: [id],
+  } = await copyClipsInto('target', 'test', ['a'], { at: 'end' });
+  const picture = () => readProjectCutSource('target').segments[0];
+  expect(picture().holdEndMs).toBe(3000);
+  await resetEdit(id);
+  expect(clipRender(picture())).toMatchObject({ inMs: 0, outMs: 3000 });
+  expect(picture().holdEndMs).toBeNull();
+  await setEditState(id, trim);
+  expect(picture().holdEndMs).toBe(3000);
+});
+
+it('carries the picture portion of a mixed hold through a split and a shorter project cut', async () => {
+  await record('a', 0, 7000);
+  db.insert(drafts).values({ id: 'target' }).run();
+  const {
+    segmentIds: [id],
+  } = await copyClipsInto('target', 'test', ['a'], { at: 'end' });
+  const picture = () => readProjectCutSource('target');
+  const holds = () => picture().segments.map((s) => s.holdEndMs ?? 0);
+  const owner = await record(id, 0, 8000, undefined, 'target');
+  await splitSegment('target', {
+    before: id,
+    split: {
+      rightId: 'right',
+      sourceKey: renderKey(picture().segments[0]),
+      sourceMs: 1000,
+      offsetMs: 1000,
+    },
+  });
+  expect(holds()).toEqual([0, 5000]);
+  await applyProjectCut({
+    sourceDraftId: 'target',
+    expectedSourceSignature: picture().signature,
+    mode: 'cue',
+    windows: [{ startMs: 0, endMs: 6000 }],
+  });
+  expect(holds()).toEqual([0, 3000]);
+  await undoVoiceoverTake('target', true, owner.id);
+  expect(holds()).toEqual([0, 3000]);
+  const step = parsePersistedHistory(picture().draft.undoHistory, 'target')!.past.at(-1)!;
+  if (step.kind !== 'added') throw new Error('Missing cut history');
+  const anchors = step.legacyAnchors;
+  const removed = await takeOutSegments(step.ids, step.splits, (tx) => {
+    if (anchors) setCutAnchors(tx, 'target', anchors, 'undo');
+  });
+  expect(holds()).toEqual([0, 4000]);
+  await restoreSegments(removed!, (tx) => {
+    if (anchors) setCutAnchors(tx, 'target', anchors, 'redo');
+  });
+  expect(holds()).toEqual([0, 3000]);
+});
+
+it('releases a whole original freeze when its remaining Across take is removed', async () => {
+  const owner = await record('a', 0, 7000);
+  // An Across correction can hide the whole original mic while leaving its cut in place.
+  const correction = await record(undefined, 0, 4000, owner.id);
+  expect(holds()).toEqual([4000]);
+  await undoVoiceoverTake('test', true, correction.id);
+  const across = await record(undefined, 4000, 1000);
+  await undoVoiceoverTake('test', true, owner.id);
+  expect(holds()).toEqual([2000]);
+  const receipt = await undoVoiceoverTake('test', true, across.id);
+  expect(holds()).toEqual([0]);
+  expect((await receipt!.redo())?.id).toBe(across.id);
+  expect(holds()).toEqual([2000]);
 });
 
 it('releases a copied narration-owned frame after its last Across recording is removed', async () => {

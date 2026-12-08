@@ -17,7 +17,13 @@ import { takeDuration } from '@/core/media/voiceover-timing';
 import { compactCaptionWords, compactTranscriptWords } from '@/utils/bulk-transcript-cut';
 import { copyRelFile, deleteDraftDir, relFileExists } from '@/utils/file-store';
 import { voiceoverRelPath } from '@/utils/media-paths';
-import { canonicalEdit, clipRender, effMs, type ClipWindow } from '@/utils/segment-window';
+import {
+  retainedBaseWindow,
+  canonicalEdit,
+  clipRender,
+  effMs,
+  type ClipWindow,
+} from '@/utils/segment-window';
 import { parseCaptionEdit } from './captions';
 import { db } from './client';
 import { commitTimelineCuts, type TimelineCutPlan } from './drafts';
@@ -166,7 +172,11 @@ function pictureRows(
     const id = Crypto.randomUUID();
     const destination = files.get(file)!;
     const editState = canonicalEdit(
-      JSON.stringify({ ...settings, ...source, baseWindow: source }),
+      JSON.stringify({
+        ...settings,
+        ...source,
+        baseWindow: retainedBaseWindow(segment, source, piece.holdEndMs),
+      }),
     )!;
     rows.push({
       ...segment,

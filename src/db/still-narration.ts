@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 
 import {
   voiceoverHoldCuts,
@@ -12,8 +12,11 @@ import {
 import { extendStillVideo } from '@/utils/video';
 import {
   canNarrateStill,
+  retainedPictureHold,
+  editWithPictureHold,
   parseEdit,
   sameHoldFrame,
+  segmentEditValue,
   clipRender,
   STILL_FALLBACK_MS,
   narratedStillMs,
@@ -86,7 +89,7 @@ export async function prepareNarratedStill(
 
 type Prepared = Awaited<ReturnType<typeof prepareNarratedStill>>;
 
-function activeTakes(tx: Tx | typeof db, draftId: string) {
+function draftTakes(tx: Tx | typeof db, draftId: string) {
   return tx
     .select({
       id: voiceoverTakes.id,
@@ -97,19 +100,17 @@ function activeTakes(tx: Tx | typeof db, draftId: string) {
       pictureAnchor: voiceoverTakes.pictureAnchor,
     })
     .from(voiceoverTakes)
-    .where(
-      and(
-        eq(voiceoverTakes.draftId, draftId),
-        gt(voiceoverTakes.trimEndMs, voiceoverTakes.trimStartMs),
-      ),
-    )
+    .where(eq(voiceoverTakes.draftId, draftId))
     .orderBy(desc(voiceoverTakes.sequence))
     .all();
 }
 
 function latestStillTake(tx: Tx | typeof db, draftId: string, lineage: string) {
-  return activeTakes(tx, draftId).find(
-    (take) => narratedStillLineage(take.pictureAnchor) === lineage && stillTailMs(take) > 0,
+  return draftTakes(tx, draftId).find(
+    (take) =>
+      take.trimEndMs > take.trimStartMs &&
+      narratedStillLineage(take.pictureAnchor) === lineage &&
+      stillTailMs(take) > 0,
   );
 }
 
@@ -246,26 +247,32 @@ export function applyNarratedStill(
 function bindRetainedVideoHolds(tx: Tx, draftId: string) {
   const picture = tx.select().from(segments).where(eq(segments.draftId, draftId)).all();
   const structural = picture.filter((s) => parseEdit(s.editState)?.baseWindow);
-  if (!structural.length) return;
-  const holds = videoHolds(tx, draftId).owned;
-  // Older edited copies did not distinguish the retained picture from its narration.
-  // Capture that baseline before a take is changed or removed. Zero records a known
-  // narration-owned frame, even if a later Undo leaves only Across takes on it.
-  for (const row of structural) {
-    if (row.voiceoverLineage || !row.holdEndMs || !row.editState) continue;
-    const base = parseEdit(row.editState)?.baseWindow;
-    if (base?.endMs !== clipRender(row).outMs || base.holdEndMs !== undefined) continue;
-    const holdEndMs = holds.has(heldFrame(row)) ? 0 : row.holdEndMs;
-    const editState = JSON.stringify({
-      ...JSON.parse(row.editState),
-      baseWindow: { ...base, holdEndMs },
-    });
-    tx.update(segments).set({ editState }).where(eq(segments.id, row.id)).run();
-  }
-  const mismatches = structural.filter((s) => (holds.get(heldFrame(s)) ?? 0) > (s.holdEndMs ?? 0));
-  if (!mismatches.length) return;
+  if (!structural.length && !picture.some((s) => s.holdEndMs)) return;
+  const holds = videoHolds(tx, draftId);
+  const baselines = picture.flatMap((row) => {
+    const holdMs = legacyPictureHold(row, holds);
+    return holdMs === undefined ? [] : [{ row, holdMs }];
+  });
+  const mismatches = structural.filter(
+    (s) => (holds.owned.get(heldFrame(s)) ?? 0) > (s.holdEndMs ?? 0),
+  );
+  if (!baselines.length && !mismatches.length) return;
+  // The legacy baseline is carried in edit_state, part of the picture Undo checkpoint.
+  // Validate the stored stacks before writing it, then checkpoint the unchanged stacks with the edit.
   const history = additionHistoryBefore(expoDb, draftId, 'persisted');
+  for (const { row, holdMs } of baselines) {
+    tx.update(segments)
+      .set({ editState: editWithPictureHold(row, holdMs) })
+      .where(eq(segments.id, row.id))
+      .run();
+  }
   const session = undoAdditionSnapshot(draftId);
+  const baselineRepair = {
+    history,
+    stacks: history && { past: history.past, future: history.future },
+    active: session,
+  };
+  if (!mismatches.length) return baselineRepair;
   const priorPast = history?.past ?? session?.past ?? [];
   const past = [...priorPast];
   const takes = tx
@@ -346,6 +353,7 @@ function bindRetainedVideoHolds(tx: Tx, draftId: string) {
       },
     };
   }
+  if (baselines.length) return baselineRepair;
 }
 
 /** Each independent phrase may use this frame. A project cut can retain just the
@@ -353,44 +361,46 @@ function bindRetainedVideoHolds(tx: Tx, draftId: string) {
 function videoHolds(tx: Tx, draftId: string) {
   const required = new Map<string, number>();
   const owned = new Map<string, number>();
-  for (const take of activeTakes(tx, draftId)) {
+  const recordedOwners = new Set<string>();
+  for (const take of draftTakes(tx, draftId)) {
     for (const frame of narrationHoldFrames(take)) {
       const key = JSON.stringify([frame.lineage, frame.outMs]);
+      // A correction may silence the whole owning take while its visible picture cut survives.
+      if (frame.owner) recordedOwners.add(key);
+      if (take.trimEndMs <= take.trimStartMs) continue;
       required.set(key, Math.max(required.get(key) ?? 0, frame.holdMs));
       if (frame.owner) owned.set(key, Math.max(owned.get(key) ?? 0, frame.holdMs));
     }
   }
-  return { required, owned };
+  return { required, owned, recordedOwners };
 }
 
 const heldFrame = (s: Segment) => JSON.stringify([s.voiceoverLineage ?? s.id, clipRender(s).outMs]);
 
-/** Some earlier edited copies have a retained frozen picture and no narration-owner
- * metadata. Preserve that known picture duration as a property of its structural out-point. */
-const retainedHold = (s: Segment) => {
+/** A pre-fix copy has no explicit picture baseline. With no Extend owner, any pictured
+ * time beyond the last Across sample proves a picture hold. Earlier edited project copies
+ * also identify their structural out-point, even when all the pictured time has audio. */
+function legacyPictureHold(s: Segment, holds: ReturnType<typeof videoHolds>): number | undefined {
+  if (!s.holdEndMs) return;
   const base = parseEdit(s.editState)?.baseWindow;
-  return base?.endMs === clipRender(s).outMs ? (base?.holdEndMs ?? 0) : 0;
-};
+  if (base?.holdEndMs !== undefined) return;
+  const key = heldFrame(s);
+  const editedCopy = !s.voiceoverLineage && base?.endMs === clipRender(s).outMs;
+  if (holds.recordedOwners.has(key)) return editedCopy ? 0 : undefined;
+  if (editedCopy || s.holdEndMs > (holds.required.get(key) ?? 0)) return s.holdEndMs;
+}
 
 export function pictureHoldEdits(tx: Tx, before: Segment, after: Segment) {
   if (sameHoldFrame(before, after)) return {};
-  const { required, owned } = videoHolds(tx, after.draftId);
-  const base = parseEdit(before.editState)?.baseWindow;
+  const holds = videoHolds(tx, after.draftId);
   const changes: Partial<Pick<Segment, 'editState' | 'holdEndMs'>> = {};
-  if (
-    after.editState &&
-    before.holdEndMs &&
-    base &&
-    base.holdEndMs === undefined &&
-    base.endMs === clipRender(before).outMs &&
-    !owned.has(heldFrame(before))
-  ) {
-    changes.editState = JSON.stringify({
-      ...JSON.parse(after.editState),
-      baseWindow: { ...base, holdEndMs: before.holdEndMs },
-    });
+  const holdMs = legacyPictureHold(before, holds);
+  if (holdMs !== undefined && clipRender(before).file === clipRender(after).file) {
+    const preserved = { ...before, editState: editWithPictureHold(before, holdMs) };
+    changes.editState = segmentEditValue(preserved, after.editState);
   }
-  changes.holdEndMs = Math.max(retainedHold(after), required.get(heldFrame(after)) ?? 0) || null;
+  changes.holdEndMs =
+    Math.max(retainedPictureHold(after), holds.required.get(heldFrame(after)) ?? 0) || null;
   return changes;
 }
 
@@ -403,7 +413,7 @@ export function savedReplayRows(tx: Tx, draftId: string, rows: Segment[]): Segme
     row.holdEndMs &&
     owned.has(heldFrame(row)) &&
     (required.get(heldFrame(row)) ?? 0) >= row.holdEndMs
-      ? { ...row, holdEndMs: retainedHold(row) || null }
+      ? { ...row, holdEndMs: retainedPictureHold(row) || null }
       : row,
   );
 }
@@ -416,7 +426,7 @@ export function holdsForReplay(tx: Tx, draftId: string, liveSplitFrames: readonl
   return (s: Segment) => {
     const key = heldFrame(s);
     const saved = owned.has(key) ? 0 : (splitFrames.get(key) ?? s.holdEndMs ?? 0);
-    return Math.max(retainedHold(s), required.get(key) ?? 0, saved) || null;
+    return Math.max(retainedPictureHold(s), required.get(key) ?? 0, saved) || null;
   };
 }
 
@@ -434,7 +444,7 @@ export function refreshVideoHolds(
   for (const s of tx.select().from(segments).where(eq(segments.draftId, draftId)).all()) {
     const key = heldFrame(s);
     if (!keys.has(key)) continue;
-    const holdEndMs = Math.max(required.get(key) ?? 0, retainedHold(s)) || null;
+    const holdEndMs = Math.max(required.get(key) ?? 0, retainedPictureHold(s)) || null;
     if (s.holdEndMs !== holdEndMs)
       tx.update(segments).set({ holdEndMs }).where(eq(segments.id, s.id)).run();
   }

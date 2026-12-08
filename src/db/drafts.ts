@@ -26,6 +26,8 @@ import {
   canonicalEdit,
   clipRender,
   editTimelineMs,
+  editWithPictureHold,
+  retainedBaseWindow,
   parseEdit,
   originalVoiceoverLineage,
   renderKey,
@@ -715,7 +717,7 @@ export async function commitTimelineCuts(
             muted: entry.muteSource || settings.muted,
             startMs: window.startMs,
             endMs: window.endMs,
-            baseWindow: window,
+            baseWindow: retainedBaseWindow(original, window, holdEndMs),
           }),
         )!;
         const keptHoldMs =
@@ -2324,7 +2326,7 @@ export async function prepareClipsCopy(
           thumbnail,
           editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
           editedDurationMs: seg.editedDurationMs,
-          editState: seg.editState,
+          editState: seg.holdEndMs ? editWithPictureHold(seg, seg.holdEndMs) : seg.editState,
           callouts: copyCallouts(seg, Crypto.randomUUID, undefined, id),
           captionEdit: caption ? JSON.stringify({ ...caption, file: remap(caption.file) }) : null,
         });
