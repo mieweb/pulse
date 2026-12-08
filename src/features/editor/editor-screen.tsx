@@ -1626,7 +1626,7 @@ export function EditorScreen({
       fallback: draftDisplayName(null, placeLabel),
       description,
       generated: captions.descriptionGenerated,
-      beats: draft.segments.map((beat, i) => ({
+      beats: draft.orderedRows.map((beat, i) => ({
         segmentId: beat.id,
         label: beat.label || String(i + 1),
         title: beat.title ?? null,
