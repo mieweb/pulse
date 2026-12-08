@@ -93,7 +93,9 @@ flowchart TB
   project**: **Blank project** opens the camera, while creating a new **Summary** opens its
   collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
-- Tap the description above the preview, or **Description** in the lower toolbar, to edit it.
+- The title above the preview is the project name. To edit its description, tap **Description**
+  in the main toolbar at the bottom, edit the text, and tap **Save**. Tap **More** if the button
+  is offscreen.
   With a speech model selected in **Captions**, Pulse can fill an empty description from a
   short passage of narration, falling back to speech in the video clips. The generated wording
   follows audio edits until you save your own version. Clearing the text and saving keeps it blank.

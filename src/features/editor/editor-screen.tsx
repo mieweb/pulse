@@ -83,12 +83,13 @@ import {
   playheadSnapTargets,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
-import { captionYQuery } from '@/db/captions';
 import {
   allSegments,
   cutSegmentRange,
   cutTranscriptRanges,
+  draftDisplayName,
   editBeatTranscripts,
+  editorDraftQuery,
   setDraftCaptionY,
   splitSegment,
   type BeatTranscriptEdit,
@@ -282,11 +283,12 @@ export function EditorScreen({
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
-    data: captionRows,
+    data: draftRows,
     updatedAt: draftRowUpdatedAt,
-    error: captionError,
-  } = useLiveQuery(captionYQuery(draftId), [draftId]);
-  const captionYValue = captionRows[0]?.captionY;
+    error: draftRowError,
+  } = useLiveQuery(editorDraftQuery(draftId), [draftId]);
+  const project = draftRows[0]?.id === draftId ? draftRows[0] : undefined;
+  const captionYValue = project?.captionY;
   const [descriptionForm, setDescriptionForm] = useState<{
     draftId: string;
     initial: string | null;
@@ -294,7 +296,7 @@ export function EditorScreen({
   } | null>(null);
   const history = useEditorHistory(
     draftId,
-    draft.ready && draftRowUpdatedAt !== undefined && captionError === undefined,
+    draft.ready && draftRowUpdatedAt !== undefined && draftRowError === undefined,
     clips,
     draft.setValue,
     draft.reorder,
@@ -558,7 +560,7 @@ export function EditorScreen({
       history.keepEmptyOpen,
     );
     // Drizzle can retain an earlier error after a successful read; updatedAt marks usable rows.
-    const draftExists = draftRowUpdatedAt === undefined ? undefined : captionRows.length > 0;
+    const draftExists = draftRowUpdatedAt === undefined ? undefined : draftRows.length > 0;
     if (
       left.current ||
       !focused ||
@@ -574,7 +576,7 @@ export function EditorScreen({
     clips.length,
     history.keepEmptyOpen,
     allowEmpty,
-    captionRows.length,
+    draftRows.length,
     draftRowUpdatedAt,
     onClose,
   ]);
@@ -1614,24 +1616,20 @@ export function EditorScreen({
         behavior="padding"
         enabled={descriptionForm === null}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
-        {!voiceoverMode && !typing && !choosingShape && description !== undefined && (
-          <Pressable
-            testID="editor.description"
-            importantForAccessibility={behindCrop}
-            accessibilityRole="button"
-            accessibilityLabel={
-              description ? 'Edit project description' : 'Add project description'
-            }
-            accessibilityValue={description ? { text: description } : undefined}
-            accessibilityState={{ disabled: !canDescribe }}
-            disabled={!canDescribe}
-            onPress={openDescription}
-            style={({ pressed }) => [styles.description, pressed && styles.descriptionPressed]}>
-            <Text numberOfLines={1} style={[styles.descriptionText, { color: theme.text }]}>
-              {description || 'Add project description'}
+        {!voiceoverMode && !typing && !choosingShape && project && (
+          <View importantForAccessibility={behindCrop} style={styles.titleRow}>
+            <Text
+              key={textSizeKey}
+              testID="editor.title"
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[styles.title, { color: theme.text }]}>
+              {draftDisplayName(
+                project.name,
+                placeLabels?.(project.contextServer, project.contextRef) ?? project.contextLabel,
+              )}
             </Text>
-            <Icon name="pencil" size={14} tintColor={theme.textSecondary} />
-          </Pressable>
+          </View>
         )}
         <Pressable
           importantForAccessibility={behindCrop}
@@ -2051,6 +2049,7 @@ export function EditorScreen({
                   />
                 ) : !sel ? (
                   <MainToolbar
+                    key={textSizeKey}
                     canEdit={clips.length > 0 && !splitBusy && !history.busy}
                     canSplit={canSplit && !add.busy && !splitBusy && !history.busy}
                     onSplit={split}
@@ -2197,16 +2196,12 @@ export function EditorScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   hidden: { display: 'none' },
-  description: {
+  titleRow: {
     minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
     paddingHorizontal: 16,
   },
-  descriptionText: { flexShrink: 1, fontSize: 15 },
-  descriptionPressed: { opacity: 0.65 },
+  title: { textAlign: 'center', fontSize: 17, fontWeight: '600' },
   toolbar: {
     minHeight: TOOLBAR_HEIGHT,
     paddingHorizontal: 4,

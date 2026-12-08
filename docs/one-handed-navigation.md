@@ -117,20 +117,30 @@ needs a physical slide-and-record check, including thumb reach with each hand.
 
 ## Editing a project description
 
-Tap the one-line description above the preview or tap **Description** in the lower editor
-toolbar. **More** brings additional toolbar buttons into view on narrow layouts. Both entries
-open the same multiline field, with **Cancel** and **Save** above the keyboard. Cancel discards
-typing. Save keeps the displayed wording through subsequent audio edits. During a screen
-recording, the sheet also shows the recording's Stop button beneath Save and Cancel.
+The heading above the preview shows the project title. Tap **Description** in the lower main
+toolbar to edit the description. If clip tools are open, tap **Done** to return to the main
+toolbar. **More** brings additional buttons into view on narrow layouts. The multiline field
+has **Cancel** and **Save** above the keyboard. Cancel discards typing. Save keeps the displayed
+wording through subsequent audio edits. During a screen recording, the sheet also shows the
+recording’s Stop button beneath Save and Cancel.
+
+On the iPhone SE (3rd generation) simulator with iOS 26.0, saving a new description left the
+title in place and the description persisted through an app relaunch. Cancel discarded edits.
+Changing from default to maximum accessibility text size while the editor was open kept both
+the title and the **Description** button legible.
+[Before the title change](images/project-description/title-before.png) ·
+[Project title above the preview](images/project-description/title-after.png) ·
+[Maximum text size](images/project-description/title-largest.png) ·
+[Description opened from the toolbar](images/project-description/description-from-toolbar.png)
 
 On the iPhone SE (3rd generation) simulator running iOS 26.0, a recorded test sentence
-produced a description with no transcript supplied. Both editor buttons opened the field.
+produced a description with no transcript supplied.
 Cancelling, saving the generated wording, editing it, and clearing it were verified, including
 reopening the app after a save. On the 375 × 667 pt screen, Save and Cancel ended at y=422 and
 the keyboard began at y=451 at both default and maximum accessibility text sizes. Physical
 thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-[Editor before](images/project-description/editor-before.png) ·
-[Editor after](images/project-description/editor-after.png) ·
+[Editor before descriptions](images/project-description/editor-before.png) ·
+[Previous description header](images/project-description/editor-after.png) ·
 [Editing above the keyboard](images/project-description/description-keyboard.png)
 
 ## TimeHuddle native return (#347)

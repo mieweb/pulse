@@ -41,6 +41,6 @@ export type EditorScreenProps = {
   screenCapture?: ScreenCapturePort;
   /** Captions with no model, the model control and the "pick a model" status open the model sheet. */
   onOpenModelSheet: () => void;
-  /** What paired places are called, for drafts named after one ("From another Pulse"). */
+  /** Place labels for unnamed projects in the editor heading and “From another Pulse”. */
   placeLabels?: PlaceLabels;
 };

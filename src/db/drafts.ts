@@ -213,6 +213,21 @@ export async function getDraftName(draftId: string): Promise<string | undefined>
   return row?.name ?? undefined;
 }
 
+/** The live draft row used by the editor for its heading and caption position. */
+export function editorDraftQuery(draftId: string) {
+  return db
+    .select({
+      id: drafts.id,
+      name: drafts.name,
+      contextServer: drafts.contextServer,
+      contextRef: drafts.contextRef,
+      contextLabel: drafts.contextLabel,
+      captionY: drafts.captionY,
+    })
+    .from(drafts)
+    .where(eq(drafts.id, draftId));
+}
+
 export function draftDescriptionQuery(draftId: string, reader: Pick<typeof db, 'select'> = db) {
   return reader
     .select({
