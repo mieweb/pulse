@@ -41,6 +41,7 @@ import {
   Layers,
   Link,
   Lock,
+  Magnet,
   type LucideIcon,
   Merge,
   MessageSquareText,
@@ -82,7 +83,7 @@ import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTextScale } from '@/hooks/use-text-scale';
 
-export type IconName = SymbolViewProps['name'];
+export type IconName = SymbolViewProps['name'] | 'magnet';
 type SymbolWeight = SymbolViewProps['weight'];
 
 /**
@@ -139,6 +140,7 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'line.3.horizontal': GripHorizontal,
   link: Link,
   'lock.fill': Lock,
+  magnet: Magnet,
   'mic.fill': Mic,
   'mic.slash.fill': MicOff,
   minus: Minus,
@@ -230,7 +232,8 @@ export function Icon({
 }: IconProps) {
   const textScale = useTextScale(typeof scalesWithText === 'number' ? scalesWithText : undefined);
   const size = scalesWithText ? Math.round(baseSize * textScale) : baseSize;
-  if (Platform.OS === 'ios') {
+  // The supported iOS symbol catalog has no horseshoe magnet.
+  if (Platform.OS === 'ios' && name !== 'magnet') {
     return (
       <SymbolView name={name} size={size} weight={weight} tintColor={tintColor} style={style} />
     );

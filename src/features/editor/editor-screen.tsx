@@ -327,7 +327,7 @@ export function EditorScreen({
   // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
-  const { height, width, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
   const textSizeKey = useTextSizeKey();
   const toggleSnap = () => {
@@ -376,7 +376,7 @@ export function EditorScreen({
   const [customSpeeds, setCustomSpeeds] = useState<readonly number[]>([]);
   // The preview area, and the picture fitted in it at the canvas's aspect: the player is sized to
   // the picture, so what's around it is the theme's background (not the player's black bars).
-  const [stage, setStage] = useState({ y: 0, w: 0, h: 0 });
+  const [stage, setStage] = useState({ w: 0, h: 0 });
   useEffect(() => {
     void loadCustomSpeeds().then(setCustomSpeeds);
   }, []);
@@ -1622,35 +1622,18 @@ export function EditorScreen({
       style={styles.snapTarget}>
       <View
         style={[
-          styles.snapPill,
+          styles.snapIcon,
           { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
         ]}>
         <Icon
-          name={snapEnabled ? 'checkmark' : 'circle'}
-          size={13}
+          name="magnet"
+          size={20}
           weight="semibold"
           tintColor={snapEnabled ? theme.background : theme.text}
         />
-        <Text
-          style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.3}>
-          Snap
-        </Text>
       </View>
     </Pressable>
   );
-  // Keep both tabs reachable below the picture when letterboxing or the keyboard takes its space.
-  // The transport also leaves the picture clear for caption/callout editing and preview errors.
-  const pictureBottom = stage.y + (stage.h + picture.height) / 2;
-  const floatSwitcher =
-    showPreview &&
-    (mode === 'main' || mode === 'edit') &&
-    !status?.error &&
-    picture.width >= 116 &&
-    picture.height >= 100 &&
-    // Half a 44 pt tab plus its capsule padding and gap to the picture edge.
-    pictureBottom - 26 >= height / 2;
   const switcher = !voiceoverMode && !placing && !choosingShape && (
     <ViewSwitcher
       view={view}
@@ -1660,8 +1643,6 @@ export function EditorScreen({
       }}
     />
   );
-
-  const dockedSwitcher = floatSwitcher ? null : switcher;
 
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
@@ -1695,122 +1676,114 @@ export function EditorScreen({
             </Pressable>
           </View>
         )}
-        <View
+        <Pressable
           importantForAccessibility={behindCrop}
           style={[styles.preview, { backgroundColor: theme.background }]}
-          onLayout={({ nativeEvent: { layout } }) =>
-            setStage({ y: layout.y, w: layout.width, h: layout.height })
-          }>
-          <Pressable
-            style={[StyleSheet.absoluteFill, styles.previewContent]}
-            // Plays or pauses, in any mode (watch an edit without leaving edit mode).
-            onPress={placing ? undefined : togglePreview}
-            // Inert while the preview failed to build (#365), so screen readers don't offer a Play
-            // that does nothing. Captions inside keep their own touches.
-            disabled={playBlocked || choosingShape}
-            accessible={!choosingShape}
-            accessibilityRole="button"
-            accessibilityLabel={playing ? 'Pause' : 'Play'}
-            accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
-            accessibilityState={{ disabled: playBlocked || choosingShape }}>
-            {/* Created once the area is measured, at the picture's size. */}
-            {showPreview && (
-              <PulsePreview
-                style={picture}
-                clips={previewClips}
-                options={previewOptions!}
-                onTime={voiceover.onTime}
-                onStatus={voiceover.onStatus}
-                onReady={ctl.onReady}
-              />
-            )}
-            <Animated.View
-              // Over the player (absolute, centred like it), not stacked under it.
-              style={[styles.cover, picture, { backgroundColor: theme.background }, coverStyle]}
-              pointerEvents="none"
+          onLayout={(e) =>
+            setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
+          }
+          // Plays or pauses, in any mode (watch an edit without leaving edit mode).
+          onPress={placing ? undefined : togglePreview}
+          // Inert while the preview failed to build (#365), so screen readers don't offer a Play
+          // that does nothing. Captions inside keep their own touches.
+          disabled={playBlocked || choosingShape}
+          accessible={!choosingShape}
+          accessibilityRole="button"
+          accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
+          accessibilityState={{ disabled: playBlocked || choosingShape }}>
+          {/* Created once the area is measured, at the picture's size. */}
+          {showPreview && (
+            <PulsePreview
+              style={picture}
+              clips={previewClips}
+              options={previewOptions!}
+              onTime={voiceover.onTime}
+              onStatus={voiceover.onStatus}
+              onReady={ctl.onReady}
             />
-            {fitW > 0 && (captions.lines.length > 0 || visibleArrows.length > 0) && (
-              <View
-                style={[styles.cover, picture]}
-                pointerEvents={voiceoverMode || placing || choosingShape ? 'none' : 'box-none'}
-                accessibilityElementsHidden={choosingShape}
-                importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
-                <SkiaCaption
-                  lines={captions.lines}
-                  callouts={visibleArrows}
-                  calloutInteraction={
-                    callouts.ready &&
-                    !voiceoverMode &&
-                    !placing &&
-                    !choosingShape &&
-                    !history.busy &&
-                    !playBlocked
-                      ? {
-                          selectedId: arrow?.id,
-                          pickUp: ctl.pause,
-                          move: (id, x, y) => callouts.update(id, { x, y }),
-                          select: selectCallout,
-                          tapPicture: togglePreview,
-                        }
-                      : undefined
-                  }
-                  timeMs={values.timeMs}
-                  style={captionStyle}
-                  width={picture.width}
-                  height={picture.height}
-                  onPickUp={ctl.pause}
-                  onMove={moveCaptions}
-                  onTap={() => onCaptionTap(values.timeMs.get())}
-                />
-              </View>
-            )}
-            {showPreview && previewBeatName && (
-              <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
-                <View testID="editor.preview-beat" style={styles.previewBeat}>
-                  <Text style={styles.previewBeatTitle} numberOfLines={2}>
-                    {previewBeatName}
-                  </Text>
-                </View>
-              </View>
-            )}
-            {placing && showPreview && (
-              <Pressable
-                testID="callout.placement"
-                style={[styles.cover, picture]}
-                accessible={false}
-                onPress={(event) => {
-                  const { locationX, locationY } = event.nativeEvent;
-                  placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
-                }}
+          )}
+          <Animated.View
+            // Over the player (absolute, centred like it), not stacked under it.
+            style={[styles.cover, picture, { backgroundColor: theme.background }, coverStyle]}
+            pointerEvents="none"
+          />
+          {fitW > 0 && (captions.lines.length > 0 || visibleArrows.length > 0) && (
+            <View
+              style={[styles.cover, picture]}
+              pointerEvents={voiceoverMode || placing || choosingShape ? 'none' : 'box-none'}
+              accessibilityElementsHidden={choosingShape}
+              importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
+              <SkiaCaption
+                lines={captions.lines}
+                callouts={visibleArrows}
+                calloutInteraction={
+                  callouts.ready &&
+                  !voiceoverMode &&
+                  !placing &&
+                  !choosingShape &&
+                  !history.busy &&
+                  !playBlocked
+                    ? {
+                        selectedId: arrow?.id,
+                        pickUp: ctl.pause,
+                        move: (id, x, y) => callouts.update(id, { x, y }),
+                        select: selectCallout,
+                        tapPicture: togglePreview,
+                      }
+                    : undefined
+                }
+                timeMs={values.timeMs}
+                style={captionStyle}
+                width={picture.width}
+                height={picture.height}
+                onPickUp={ctl.pause}
+                onMove={moveCaptions}
+                onTap={() => onCaptionTap(values.timeMs.get())}
               />
-            )}
-            {!voiceoverMode && !placing && !choosingShape && (
-              <CaptionStatus
-                captions={captions}
-                open={captionTools}
-                onOpenModelSheet={onOpenModelSheet}
-              />
-            )}
-            {/* Over the foot of the preview, not under it: the picture fills the area, so text
-              stacked below it ran over the time and Play row (#375). In Voiceover the panel
-              already shows the message that stopped the take. */}
-            {status?.error && !(voiceoverMode && voiceover.error) && (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[
-                  styles.error,
-                  { color: theme.textSecondary, backgroundColor: theme.background },
-                ]}>
-                {status.error}
-              </Text>
-            )}
-          </Pressable>
-          {floatSwitcher && (
-            <View pointerEvents="box-none" style={[styles.cover, picture, styles.viewOverlay]}>
-              {switcher}
             </View>
           )}
-        </View>
+          {showPreview && previewBeatName && (
+            <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
+              <View testID="editor.preview-beat" style={styles.previewBeat}>
+                <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                  {previewBeatName}
+                </Text>
+              </View>
+            </View>
+          )}
+          {placing && showPreview && (
+            <Pressable
+              testID="callout.placement"
+              style={[styles.cover, picture]}
+              accessible={false}
+              onPress={(event) => {
+                const { locationX, locationY } = event.nativeEvent;
+                placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
+              }}
+            />
+          )}
+          {!voiceoverMode && !placing && !choosingShape && (
+            <CaptionStatus
+              captions={captions}
+              open={captionTools}
+              onOpenModelSheet={onOpenModelSheet}
+            />
+          )}
+          {/* Over the foot of the preview, not under it: the picture fills the area, so text
+              stacked below it ran over the time and Play row (#375). In Voiceover the panel
+              already shows the message that stopped the take. */}
+          {status?.error && !(voiceoverMode && voiceover.error) && (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.error,
+                { color: theme.textSecondary, backgroundColor: theme.background },
+              ]}>
+              {status.error}
+            </Text>
+          )}
+        </Pressable>
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
         <Pressable
@@ -1839,22 +1812,19 @@ export function EditorScreen({
             </Text>
           </View>
           {wrapTransport ? (
-            // Equal cells keep the docked tabs centered under the timecode. With the tabs over
-            // the picture, Play occupies the center cell instead.
+            // Its own row of three equal cells under the timecode, so Play sits under it at any
+            // text size. A row of its own, not `flexWrap`: flex cells measure zero width when
+            // Yoga decides where to wrap, so they'd stay beside the timecode and run off screen.
             <View style={styles.wrappedRow}>
               <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
-              <View style={styles.wrappedCell}>{dockedSwitcher || play}</View>
-              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>
-                {dockedSwitcher && play}
-              </View>
+              <View style={styles.wrappedCell}>{play}</View>
+              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>{switcher}</View>
             </View>
           ) : (
             <>
-              {dockedSwitcher || play}
-              <View style={styles.transportEnd}>
-                {dockedSwitcher && play}
-                {snap}
-              </View>
+              {play}
+              {snap}
+              <View style={styles.switchSlot}>{switcher}</View>
             </>
           )}
         </Pressable>
@@ -2303,14 +2273,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   contextTools: { minWidth: 0 },
-  transportEnd: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  switchSlot: { flex: 1, alignItems: 'flex-end' },
   // Centred on the clip tiles, which both views draw under the ruler.
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  previewContent: { alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
-  viewOverlay: { justifyContent: 'flex-end', paddingBottom: 1 },
   previewBeatInset: { alignItems: 'flex-start', padding: 8 },
   previewBeat: {
     maxWidth: '100%',
@@ -2322,28 +2290,26 @@ const styles = StyleSheet.create({
   previewBeatTitle: { color: '#fff', fontSize: 15, fontWeight: '500' },
   error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
-    height: 48,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  wrappedTransport: { height: 'auto', flexDirection: 'column', alignItems: 'stretch' },
+  wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
   wrappedTimes: { flex: 0, justifyContent: 'center' },
   wrappedCell: { flex: 1, alignItems: 'center' },
   wrappedCellStart: { alignItems: 'flex-start' },
   wrappedCellEnd: { alignItems: 'flex-end' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
   snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  snapPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+  snapIcon: {
+    width: 32,
+    height: 32,
     borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  snapText: { fontSize: 13, fontWeight: '600' },
   time: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],

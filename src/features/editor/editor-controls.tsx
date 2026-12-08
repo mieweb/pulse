@@ -12,15 +12,18 @@ export function ViewSwitcher({
   view: 'clips' | 'timeline';
   onChange: (view: 'clips' | 'timeline') => void;
 }) {
+  const theme = useTheme();
   const options = [
     { key: 'clips', label: 'Cards', icon: 'rectangle.split.3x1' },
     { key: 'timeline', label: 'Tracks', icon: 'waveform' },
   ] as const;
   return (
-    <View style={styles.switcher} accessibilityRole="tablist">
+    <View
+      style={[styles.switcher, { backgroundColor: theme.backgroundElement }]}
+      accessibilityRole="tablist">
       {options.map((o) => {
         const on = view === o.key;
-        const color = on ? '#17171a' : '#fff';
+        const color = on ? theme.background : theme.text;
         return (
           <Pressable
             key={o.key}
@@ -33,7 +36,7 @@ export function ViewSwitcher({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             accessibilityLabel={`${o.label} view`}
-            style={[styles.switchOption, on && styles.selectedOption]}>
+            style={[styles.switchOption, on && { backgroundColor: theme.text }]}>
             <Icon name={o.icon} size={16} weight="semibold" tintColor={color} />
             <Text
               numberOfLines={1}
@@ -88,11 +91,7 @@ const styles = StyleSheet.create({
   switcher: {
     flexDirection: 'row',
     padding: 2,
-    alignSelf: 'center',
     borderRadius: 15,
-    backgroundColor: 'rgba(24,24,27,0.84)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.45)',
   },
   switchOption: {
     alignItems: 'center',
@@ -103,7 +102,6 @@ const styles = StyleSheet.create({
     gap: 1,
     borderRadius: 12,
   },
-  selectedOption: { backgroundColor: '#fff' },
   switchLabel: { fontSize: 11, fontWeight: '600' },
   commandButton: {
     width: 44,

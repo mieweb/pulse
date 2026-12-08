@@ -1,14 +1,29 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { readdirSync, readFileSync } from 'fs';
 import { join, relative } from 'path';
+import { Platform } from 'react-native';
 
-import { hasAndroidGlyph } from './icon';
+import { hasAndroidGlyph, Icon } from './icon';
 
 jest.mock('expo-symbols', () => ({ SymbolView: 'SymbolView' }));
 // Every Lucide export as a stand-in component: the map's keys are what's under test.
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_, key) => String(key) }));
 jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('@/hooks/use-text-scale', () => ({ useTextScale: () => 1 }));
+
+it.each(['ios', 'android', 'web'] as const)('renders Snap as a horseshoe magnet on %s', (os) => {
+  const platform = jest.replaceProperty(Platform, 'OS', os);
+  try {
+    expect(Icon({ name: 'magnet', size: 16, weight: 'semibold', tintColor: '#fff' })).toMatchObject(
+      {
+        type: 'Magnet',
+        props: { size: 16, strokeWidth: 2.5, color: '#fff' },
+      },
+    );
+  } finally {
+    platform.restore();
+  }
+});
 
 const SRC = join(__dirname, '..');
 
