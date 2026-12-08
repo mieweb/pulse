@@ -127,9 +127,22 @@ type PublicationSnapshot = {
   captions: { lines: TranscriptLine[]; y: number | null };
 };
 
+// A killed process leaves its file but releases this in-memory ownership. Use absolute URIs so
+// another draft or account packing at the same time has an independent working file.
+const activePackingFiles = new Set<string>();
+
 /** Materialize the frozen publication only for a destination that explicitly accepts it. */
 export async function packSendFile(draftId: string, sourcePath: string, signal: AbortSignal) {
   const dir = sendDir(draftId);
+  for (const entry of dir.list()) {
+    if (
+      entry instanceof File &&
+      /^packing-.*\.tmp$/.test(entry.name) &&
+      !activePackingFiles.has(entry.uri)
+    ) {
+      entry.delete();
+    }
+  }
   const { metadata, captions } = JSON.parse(
     new File(dir, 'publication.json').textSync(),
   ) as PublicationSnapshot;
@@ -139,6 +152,8 @@ export async function packSendFile(draftId: string, sourcePath: string, signal: 
     // A final name means the complete file was closed and renamed. A kill during packing leaves
     // only a temporary file. Never resume a TUS upload from partially written publication bytes.
     const temporary = new File(dir, `packing-${Crypto.randomUUID()}.tmp`);
+    const temporaryUri = temporary.uri; // Expo updates the File's URI when moveSync succeeds.
+    activePackingFiles.add(temporaryUri);
     try {
       await writePublishedMp4({
         ...metadata,
@@ -148,10 +163,13 @@ export async function packSendFile(draftId: string, sourcePath: string, signal: 
         signal,
       });
       if (signal.aborted) throw new Error('MP4 publication was cancelled.');
-      temporary.moveSync(destination);
+      if (destination.exists) temporary.delete();
+      else temporary.moveSync(destination);
     } catch (error) {
       if (temporary.exists) temporary.delete();
       throw error;
+    } finally {
+      activePackingFiles.delete(temporaryUri);
     }
   }
   return {

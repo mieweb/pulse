@@ -303,7 +303,8 @@ export async function saveProjectDetails(
       .run();
     if (job) {
       const parts = parseParts(readJob(tx, draftId)?.partsJson);
-      if (rename || parts.some((p) => p.publication && p.publication.mode !== 'legacy')) {
+      // A new target can negotiate the frozen publication even after an earlier target chose legacy.
+      if (rename || parts.some((p) => p.publication !== undefined)) {
         return cancelJobForChangeInTransaction(tx, draftId, 'edited');
       }
     }
@@ -1179,7 +1180,7 @@ export async function getDraftUploadStatus(draftId: string): Promise<Draft['uplo
  * Two upload states, one per shell, read in one query (AD33): the Pulse app's `upload_status`
  * ('uploading' locks), and an embedded draft's outbox job, which locks while it prepares, uploads
  * or delivers and refuses with `draft.locked`. Changes to what is sent take a waiting job out
- * through `takeOutForChange`. Edits to a local project description keep that job.
+ * through `takeOutForChange` or the project details transaction.
  */
 export async function assertNotUploading(draftId: string): Promise<void> {
   readUploadLock(draftId);

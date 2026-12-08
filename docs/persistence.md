@@ -125,7 +125,10 @@ is edited. An incomplete transcript keeps the previous wording available.
 The editor’s **Project details** sheet saves the project name, description and changed beat titles
 together. It leaves untouched fields alone, including a description regenerated while the sheet
 is open. A changed name withdraws a waiting Send because it supplies the uploaded video title.
-Changing only the local description or beat titles leaves that Send queued.
+Changing the description or a beat title also withdraws a waiting Send that captured those
+fields, even if its current destination uses separate files. A replacement destination can
+request a single MP4. Jobs created by older builds without a publication snapshot can still
+send their original parts after a description or beat-title edit.
 
 A description supplied at creation or edited by the author takes precedence over later audio edits.
 **Keep this wording when the audio changes** pins a generated description as written. Clearing the field stores an
@@ -784,8 +787,9 @@ stateDiagram-v2
   (captions, beat manifest and thumbnail), plus the public metadata and caption cues as of Send.
   The host supplies its endpoint after the Send is queued. Before its first TUS create, the
   runner persists the negotiated format. For a single-file endpoint it packs a separate MP4
-  and records its path and size. A restart resumes the same bytes. A fresh artifact or changed
-  endpoint negotiates again. Jobs already queued by older builds retain their original parts.
+  and records its path and size. Retrying the packing step removes abandoned working files and
+  reuses the completed MP4 if present. A resumed transfer sends the same bytes. A fresh artifact
+  or changed endpoint negotiates again. Jobs already queued by older builds retain their original parts.
 - **Tokens stay in memory.** A job stores the token's expiry, never the token. After a relaunch the
   loop asks the host again (`refreshUploadToken`).
 - **The launch rule** runs at boot and on `resumeOutbox`: a Send stopped while `preparing` never
