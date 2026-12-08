@@ -130,7 +130,8 @@ export function TranscriptEditorSheet({
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<ReadonlySet<string>>(new Set());
   const [analysis, setAnalysis] = useState<{
-    done: number;
+    label: string;
+    position: number;
     total: number;
   } | null>(null);
   const [analyzed, setAnalyzed] = useState(false);
@@ -298,10 +299,10 @@ export function TranscriptEditorSheet({
     abort.current = controller;
     const scan = createQuietPauseAnalyzer(controller.signal);
     const proposed: Candidate[] = [];
-    setAnalysis({ done: 0, total: scoped.length });
     try {
       for (let i = 0; i < scoped.length; i++) {
         const source = scoped[i];
+        setAnalysis({ label: source.label, position: i + 1, total: scoped.length });
         const rendered = clipRender(source.segment);
         if (controller.signal.aborted) return;
         // Muted/no-audio material can be intentional B-roll. Automatic cleanup leaves it alone.
@@ -329,7 +330,6 @@ export function TranscriptEditorSheet({
             });
         }
         if (controller.signal.aborted) return;
-        setAnalysis({ done: i + 1, total: scoped.length });
       }
       if (controller.signal.aborted) return;
       setCandidates(proposed);
@@ -604,8 +604,7 @@ export function TranscriptEditorSheet({
                           <View style={styles.progress}>
                             <ActivityIndicator />
                             <ThemedText type="subheadline">
-                              Analyzing beat {Math.min(analysis.done + 1, analysis.total)} of{' '}
-                              {analysis.total}…
+                              Analyzing {analysis.label} ({analysis.position} of {analysis.total})…
                             </ThemedText>
                           </View>
                         )}
