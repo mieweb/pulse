@@ -263,10 +263,9 @@ export function ExportScreen({
   const announcement = useUploadAnnouncement(draftId || null);
   const [seqAtOpen] = useState(() => (draftId ? (uploads.getAnnouncement(draftId)?.seq ?? 0) : 0));
   const justFinished = announcement && announcement.seq > seqAtOpen ? announcement : null;
-  // A read-only playback link remains available when Export is reopened, including after a
-  // restart. A legacy private Watch link is offered only for the upload that just finished.
-  const finishedLink = useWatchLink(pool && !uploading ? draftId || null : null);
-  const finished = finishedLink && (justFinished || finishedLink.shareable) ? finishedLink : null;
+  // Keep the read-only link available when Export is reopened, including after a restart.
+  const watchLink = useWatchLink(pool && !uploading ? draftId || null : null);
+  const finished = watchLink?.shareable ? watchLink : null;
   // The host page a place's link came from, to go back to once the upload is in. It rides the
   // upload's announcement, so it is still here after this screen was left and opened again while
   // the upload ran — and for a while after it finished, which `finished` alone (an upload that
@@ -806,18 +805,15 @@ export function ExportScreen({
                       onPress={() => void targets.watch(finished.url)}
                       style={styles.rowButton}
                     />
-                    {/* Only a link that's safe to share — never one carrying the upload token. */}
-                    {finished.shareable && (
-                      <PrimaryButton
-                        variant="card"
-                        label="Share link"
-                        icon="square.and.arrow.up"
-                        busy={busy}
-                        disabled={busy}
-                        onPress={() => void runShareLink(finished.url)}
-                        style={styles.rowButton}
-                      />
-                    )}
+                    <PrimaryButton
+                      variant="card"
+                      label="Share link"
+                      icon="square.and.arrow.up"
+                      busy={busy}
+                      disabled={busy}
+                      onPress={() => void runShareLink(finished.url)}
+                      style={styles.rowButton}
+                    />
                   </View>
                 </View>
               ) : (

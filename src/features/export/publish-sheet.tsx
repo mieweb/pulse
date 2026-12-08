@@ -21,7 +21,7 @@ export function PublishSheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const active = useRef(false);
+  const phase = useRef<'idle' | 'resolving' | 'claiming' | 'dismissed'>('idle');
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ destination?: string; message: string } | null>(null);
@@ -32,35 +32,45 @@ export function PublishSheet({
     };
   }, []);
 
+  const dismissed = () => !mounted.current || phase.current === 'dismissed';
   const cancel = () => {
-    if (active.current) cancelClaim();
-    active.current = false;
+    if (dismissed()) return;
+    const claiming = phase.current === 'claiming';
+    phase.current = 'dismissed';
+    // Resolving a link only reads the selection. A recovered upload may own the draft.
+    if (claiming) cancelClaim();
     close();
   };
   const publish = async () => {
-    if (active.current || !targets.picked) return;
-    active.current = true;
+    if (phase.current !== 'idle' || !targets.picked) return;
+    phase.current = 'resolving';
     setBusy(true);
     setError(null);
     try {
       const target = await targets.resolvePicked();
-      if (!active.current || !mounted.current) return;
+      if (dismissed()) return;
       if (!target)
         throw new Error(
           'This destination is unavailable. Reconnect it or choose another destination.',
         );
+      phase.current = 'claiming';
       await claim(target);
-      if (active.current && mounted.current) close();
+      if (!dismissed()) {
+        phase.current = 'dismissed';
+        close();
+      }
     } catch (cause) {
-      if (active.current && mounted.current) {
+      if (!dismissed()) {
         const message =
           cause instanceof Error ? cause.message : 'Couldn’t start publishing. Try again.';
         setError({ destination: targets.picked?.spokenName, message });
         AccessibilityInfo.announceForAccessibility(message);
       }
     } finally {
-      active.current = false;
-      if (mounted.current) setBusy(false);
+      if (!dismissed()) {
+        phase.current = 'idle';
+        setBusy(false);
+      }
     }
   };
   return (
