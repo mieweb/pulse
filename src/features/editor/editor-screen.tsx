@@ -134,13 +134,13 @@ import {
   mergeWithNext,
   removeWord,
   replaceWordText,
-  seedStarts,
   setTimes,
   splitAt,
   type CaptionWord,
 } from '@/features/transcription/caption-edits';
 import {
   clipSpans,
+  seedCaptionWords,
   clipWords,
   lineAt,
   timelineCs,
@@ -471,6 +471,11 @@ export function EditorScreen({
             clipWords: captions.clipRows,
             modelId,
             takes: voiceover.takes,
+            narration: {
+              takes: voiceover.recordings,
+              sourceMuted: voiceover.sourceMuted,
+              voiceoverMuted: voiceover.voiceoverMuted,
+            },
           })
         : [],
     [
@@ -485,6 +490,9 @@ export function EditorScreen({
       captions.clipRows,
       modelId,
       voiceover.takes,
+      voiceover.recordings,
+      voiceover.sourceMuted,
+      voiceover.voiceoverMuted,
     ],
   );
   const snapTargets = useMemo(
@@ -1087,13 +1095,7 @@ export function EditorScreen({
     const take = narrationOf(clipId);
     const own = take ? voiceoverWords(take, modelId) : seg && clipWords(seg, captions.clipRows);
     if (!own) return [];
-    // Beat reorders can put a recording's later source words first on the timeline.
-    const shown = lines.filter((l) => l.clipId === clipId).sort((a, b) => a.from - b.from);
-    return seedStarts(
-      own.words,
-      shown.map((l) => l.from),
-      shown.length ? shown[shown.length - 1].to : 0,
-    );
+    return seedCaptionWords(clipId, own.words, lines);
   };
 
   // Use the selected word's source timing, never its composed (trimmed/speed-adjusted)

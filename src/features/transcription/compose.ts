@@ -11,7 +11,7 @@ import type { Segment, VoiceoverTake } from '@/db/schema';
 import { clipRender, effMs } from '@/utils/segment-window';
 
 import { voiceoverWords } from './voiceover-words';
-import { MIN_WORD_CS, type CaptionWord } from './caption-edits';
+import { MIN_WORD_CS, seedStarts, type CaptionWord } from './caption-edits';
 import { joinWords, linesFromWords } from './group-lines';
 import type { TranscriptLine, TranscriptWord } from './whisper';
 
@@ -26,6 +26,21 @@ export type CaptionLine = TranscriptLine & {
   from: number;
   to: number;
 };
+
+/** The first edit freezes the sentences shown, in source-word order even when
+ * a picture reorder makes later words of a narration take appear first. */
+export function seedCaptionWords(
+  id: string,
+  words: readonly CaptionWord[],
+  lines: readonly CaptionLine[],
+) {
+  const shown = lines.filter((l) => l.clipId === id).sort((a, b) => a.from - b.from);
+  return seedStarts(
+    words,
+    shown.map((l) => l.from),
+    shown.at(-1)?.to ?? 0,
+  );
+}
 
 /** The draft's captions, composed from what its clips have so far. */
 export type Composed = {

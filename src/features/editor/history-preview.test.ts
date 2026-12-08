@@ -3,6 +3,8 @@ import { expect, it, jest } from '@jest/globals';
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { Step } from '@/core/types/editor-history';
 import type { ClipTranscript, Segment } from '@/db/schema';
+import { mergeWithNext, seedStarts, splitAt } from '@/features/transcription/caption-edits';
+import { composeCaptions } from '@/features/transcription/compose';
 import {
   canonicalEdit,
   effMs,
@@ -481,4 +483,119 @@ it('finds the actual visible correction on another beat in a grouped reset', () 
     location: 'Beat 3 · 0:17.0',
     atMs: 17000,
   });
+});
+
+it.each([
+  { source: 'Beat', edit: 'split', expectedMs: 5000 },
+  { source: 'Beat', edit: 'merge', expectedMs: 5500 },
+  { source: 'Narration', edit: 'split', expectedMs: 10200 },
+  { source: 'Narration', edit: 'merge', expectedMs: 11000 },
+])(
+  '$source first sentence $edit jumps to the edited word in both directions',
+  ({ source, edit, expectedMs }) => {
+    const lead = beat('lead', '1', 1000);
+    const b = beat('b', '2', 12000);
+    b.editState = JSON.stringify({ ...segmentDefaults(b), startMs: 2000, speed: 2 });
+    const tail = beat('tail', '3');
+    const ctx = context([lead, b, tail]);
+    const model = [0, 200, 400, 600, 1000, 1100].map((t0, i) => ({
+      text: ['Hidden', 'We', 'can', 'see', 'it.', 'Again'][i],
+      t0,
+      t1: t0 + 10,
+    }));
+    const isBeat = source === 'Beat';
+    const id = isBeat ? 'b' : 'voice';
+    if (isBeat)
+      ctx.clipWords = new Map([['b', { segmentId: 'b', file: 'b', failed: false, words: model }]]);
+    else
+      ctx.takes = [
+        {
+          id,
+          filename: id,
+          transcriptModel: ctx.modelId,
+          transcriptStatus: 'done',
+          transcriptWords: JSON.stringify(model),
+          trimStartMs: 0,
+          trimEndMs: 12000,
+          parts: [
+            { startMs: 1000, trimStartMs: 2000, trimEndMs: 5000, playbackRate: 1.25 },
+            { startMs: 7000, trimStartMs: 6000, trimEndMs: 12000, playbackRate: 1.25 },
+          ],
+        } as PlacedVoiceoverTake,
+      ];
+    const shown = composeCaptions(ctx.segments, ctx.clipWords, ctx.layout, {
+      takes: ctx.takes,
+      modelId: ctx.modelId,
+      sourceMuted: false,
+      voiceoverMuted: false,
+    }).lines.filter((line) => line.clipId === id);
+    const froms = shown.map((line) => line.from);
+    expect(froms).toEqual(isBeat ? [1, 5] : [1, 3, 5]);
+    const seeded = seedStarts(model, froms, shown[shown.length - 1].to);
+
+    // The 2s trim edge and the first word of each narration part are automatic starts.
+    // The split adds a start at source 10s; the merge removes one at source 11s.
+    const edited = edit === 'split' ? splitAt(seeded, 4) : mergeWithNext(seeded, 5);
+    const raw = JSON.stringify({ file: id, words: edited });
+    const after = isBeat
+      ? { ...context([lead, { ...b, captionEdit: raw }, tail]), clipWords: ctx.clipWords }
+      : { ...ctx, takes: ctx.takes.map((take) => ({ ...take, captionEdit: raw })) };
+    const narration: Step = { kind: 'narrationCaption', takeId: id, before: null, after: raw };
+    expect(
+      historyPreviewRows('undo', { past: [isBeat ? state(ctx) : narration], future: [] }, after)[0]
+        .atMs,
+    ).toBe(expectedMs);
+    expect(
+      historyPreviewRows('redo', { past: [], future: [isBeat ? state(after) : narration] }, ctx)[0]
+        .atMs,
+    ).toBe(expectedMs);
+
+    if (isBeat) {
+      // Undoing a later trim restores the edit-time grouping; the preview uses today's timeline.
+      const wider = {
+        ...b,
+        captionEdit: raw,
+        editState: JSON.stringify({ ...segmentDefaults(b), speed: 2 }),
+      };
+      const today = { ...context([lead, wider, tail]), clipWords: ctx.clipWords };
+      const rows = historyPreviewRows(
+        'undo',
+        { past: [state(ctx), state(after)], future: [] },
+        today,
+      );
+      expect(rows[1].atMs).toBe(expectedMs + 1000);
+    }
+  },
+);
+
+it('excludes the sentence start seeded when narration interrupts a beat', () => {
+  const b = beat('b', '2');
+  const ctx = context([b]);
+  const words = [0, 100, 200, 400].map((t0, i) => ({ text: String(i), t0, t1: t0 + 10 }));
+  ctx.clipWords = new Map([['b', { segmentId: 'b', file: 'b', failed: false, words }]]);
+  const part = { startMs: 1000, trimStartMs: 0, trimEndMs: 1000, playbackRate: 1 };
+  ctx.takes = [
+    {
+      ...part,
+      id: 'voice',
+      filename: 'voice',
+      parts: [part],
+      transcriptStatus: 'done',
+      transcriptModel: ctx.modelId,
+      transcriptWords: JSON.stringify([{ text: 'aside', t0: 0, t1: 100 }]),
+    } as PlacedVoiceoverTake,
+  ];
+  const lines = composeCaptions(ctx.segments, ctx.clipWords, ctx.layout, {
+    takes: ctx.takes,
+    modelId: ctx.modelId,
+    sourceMuted: false,
+    voiceoverMuted: false,
+  }).lines.filter((line) => line.clipId === 'b');
+  const starts = lines.map((line) => line.from);
+  expect(starts).toEqual([0, 2]); // Source captions resume at 2s after the aside.
+  const seeded = seedStarts(words, starts, lines[1].to);
+  const edited = { ...b, captionEdit: JSON.stringify({ file: 'b', words: splitAt(seeded, 3) }) };
+  const after = { ...context([edited]), clipWords: ctx.clipWords, takes: ctx.takes };
+  expect(historyPreviewRows('undo', { past: [state(ctx)], future: [] }, after)[0].atMs).toBe(4000);
+  expect(historyPreviewRows('redo', { past: [], future: [state(after)] }, ctx)[0].atMs).toBe(4000);
 });

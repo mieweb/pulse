@@ -148,6 +148,7 @@ Tap **Edit history** between the editor’s Undo and Redo buttons, or hold eithe
 The first row is the next edit that arrow will apply. Tap a row with a timeline location to close
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
+For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
 If a later split or cut moved a caption or callout onto another beat, its history entry jumps to
 the surviving footage. When Pulse can locate the beat but cannot recover the changed word’s exact
 time, the entry says **Beat start**.
@@ -164,6 +165,12 @@ caption first and the split second.
 [Undo history](../screenshots/validation/history-preview/undo-history.jpg) ·
 [Jump to the caption](../screenshots/validation/history-preview/caption-jump.jpg) ·
 [Redo history](../screenshots/validation/history-preview/redo-history.jpg)
+
+On the same simulator, a beat trimmed to source 0:02–0:06 had its first caption sentence split
+at source 0:04. The history row showed 0:02.0, and tapping it moved the playhead there. The saved
+caption and undo stack stayed intact.
+[Before the fix](../screenshots/validation/history-preview/sentence-split-before.jpg) ·
+[Corrected jump destination](../screenshots/validation/history-preview/sentence-split-after.jpg)
 
 At maximum Dynamic Type on the same 390 × 844 pt simulator, the lower page buttons reached all
 14 entries. The accessibility tree exposed each jump destination, both direction tabs and Close.

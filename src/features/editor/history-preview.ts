@@ -6,9 +6,12 @@ import { parseCaptionEdit } from '@/db/captions';
 import { clipWordsOf, type ClipWords } from '@/db/clip-transcripts';
 import type { TakenOutClips } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
-import { withStarts } from '@/features/transcription/caption-edits';
 import {
   clipSpans,
+  composeCaptions,
+  seedCaptionWords,
+  type CaptionLine,
+  type NarrationCaptions,
   voiceoverSpan,
   wordOnTimeline,
   type ClipSpan,
@@ -18,6 +21,9 @@ import { isNarrationWordList, voiceoverWords } from '@/features/transcription/vo
 import {
   canonicalEdit,
   clipRender,
+  effMs,
+  originalVoiceoverLineage,
+  renderKey,
   parseEdit,
   segmentDefaults,
   timeAtSource,
@@ -25,7 +31,7 @@ import {
 
 import { layoutCallouts } from './callout-timing';
 import { diffSnapshot } from './editor-history';
-import { clipIndexAt, formatTime, type TimelineLayout } from './timeline-geometry';
+import { clipIndexAt, formatTime, timelineLayout, type TimelineLayout } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
 
 export type HistoryDirection = 'undo' | 'redo';
@@ -46,6 +52,7 @@ type Context = {
   clipWords: ReadonlyMap<string, ClipWords>;
   modelId: string | null;
   takes: readonly PlacedVoiceoverTake[];
+  narration?: Omit<NarrationCaptions, 'modelId'>;
 };
 
 /** All pieces of one source as they play today. A separately imported copy can share
@@ -97,6 +104,7 @@ function changedWords(
   to: string | null,
   file: string,
   original: readonly CaptionWord[] | null,
+  seed: (words: readonly CaptionWord[]) => CaptionWord[],
 ) {
   const words = (raw: string | null) => {
     if (raw == null) return original;
@@ -127,8 +135,8 @@ function changedWords(
   if (compareStarts) return null;
   // The first edit freezes the model's automatic sentence starts. Compare those
   // only for a sentence-only edit so they do not mask concrete word changes.
-  const oldStarts = from == null ? withStarts(a) : a;
-  const newStarts = to == null ? withStarts(b) : b;
+  const oldStarts = from == null ? seed(a) : a;
+  const newStarts = to == null ? seed(b) : b;
   const boundaries = oldStarts.filter((w, i) => !!w.start !== !!newStarts[i]?.start);
   return boundaries.length ? boundaries : null;
 }
@@ -175,6 +183,7 @@ function stateEntry(
   sources: ReadonlyMap<string, Segment>,
   baselines: ReadonlyMap<string, ClipWords>,
   liveFamily: ReturnType<typeof indexLiveFamilies>,
+  seed: (id: string, words: readonly CaptionWord[]) => CaptionWord[],
 ): Entry | null {
   if (diff.captions.size) {
     // Prefer a visible edit anywhere in the group over the start of a beat whose
@@ -199,6 +208,7 @@ function stateEntry(
         original?.file === file && !original.failed && isNarrationWordList(original.words)
           ? original.words
           : null,
+        (baseline) => seed(id, baseline),
       );
       if (!words) {
         fallback ??= anchor;
@@ -409,6 +419,57 @@ export function historyPreviewRows(
       else if (compacted) baselines.delete(row.id);
     }
   };
+  const recordings = new Map((ctx.narration?.takes ?? ctx.takes).map((t) => [t.id, t]));
+  const measured = new Map(
+    ctx.segments.map((row, i) => [
+      row.id,
+      {
+        render: renderKey(row),
+        lengthMs: (ctx.layout.starts[i + 1] ?? ctx.layout.totalMs) - ctx.layout.starts[i],
+      },
+    ]),
+  );
+  // Reconstruct the unedited side only for a sentence-only first edit/reset. Use
+  // the same trim, speed, narration placement, overlays and seed rules as Captions.
+  // The group shares one composition even when it resets many beats.
+  const seedBaseline = (now: Present, unedited: (id: string) => boolean) => {
+    let lines: CaptionLine[] | undefined;
+    return (id: string, words: readonly CaptionWord[]) => {
+      if (!lines) {
+        const segments = now.clips.flatMap((clip) => {
+          const source = sources.get(clip.id);
+          if (!source) return [];
+          const row =
+            source.editedFilename && clip.editKey === null
+              ? source
+              : {
+                  ...source,
+                  editState: clip.editKey,
+                  editedFilename: null,
+                  voiceoverLineage: originalVoiceoverLineage(source),
+                };
+          return [
+            { ...row, captionEdit: unedited(row.id) ? null : (now.captions.get(row.id) ?? null) },
+          ];
+        });
+        // Keep native timings for matching clips, including after a reorder. A
+        // historical trim that is no longer loaded uses its edited duration.
+        const lengths = segments.map((row) => {
+          const live = measured.get(row.id);
+          return live?.render === renderKey(row) ? live.lengthMs : effMs(row);
+        });
+        lines = composeCaptions(segments, baselines, timelineLayout(lengths, null), {
+          takes: [...recordings.values()].map((t) =>
+            unedited(t.id) ? { ...t, captionEdit: null } : t,
+          ),
+          sourceMuted: ctx.narration?.sourceMuted ?? false,
+          voiceoverMuted: ctx.narration?.voiceoverMuted ?? false,
+          modelId: ctx.modelId,
+        }).lines;
+      }
+      return seedCaptionWords(id, words, lines);
+    };
+  };
   const liveFamily = indexLiveFamilies(ctx);
   let now: Present = ctx;
   for (let i = stack.length - 1; i >= 0; i--) {
@@ -416,7 +477,15 @@ export function historyPreviewRows(
     let entry: Entry | null;
     if (step.kind === 'state') {
       const diff = diffSnapshot(step.snapshot, now);
-      entry = stateEntry(diff, now, ctx, sources, baselines, liveFamily);
+      entry = stateEntry(
+        diff,
+        now,
+        ctx,
+        sources,
+        baselines,
+        liveFamily,
+        seedBaseline(now, (id) => diff.captions.has(id)),
+      );
       if (!entry) continue; // Replay skips the same no-op snapshot.
       const edits = new Map(diff.edits);
       const current = new Map(now.clips.map((c) => [c.id, c]));
@@ -438,6 +507,16 @@ export function historyPreviewRows(
           restoreSources(split.before, split.appliedIds !== undefined);
       } else if (step.taken) {
         restoreSources(step.taken, true);
+      }
+      if (step.legacyAnchors) {
+        for (const [id, before] of Object.entries(step.legacyAnchors.before)) {
+          const take = recordings.get(id);
+          if (take)
+            recordings.set(id, {
+              ...take,
+              pictureAnchor: direction === 'undo' ? before : step.legacyAnchors.after,
+            });
+        }
       }
     } else if (step.kind === 'callout') {
       const title = !step.before ? 'Add callout' : !step.after ? 'Remove callout' : 'Edit callout';
@@ -473,11 +552,13 @@ export function historyPreviewRows(
       } else {
         const source = voiceoverWords({ ...take, captionEdit: null }, take.transcriptModel);
         const undo = direction === 'undo';
+        const seed = seedBaseline(now, (id) => id === step.takeId);
         const words = changedWords(
           undo ? step.after : step.before,
           undo ? step.before : step.after,
           take.filename,
           source?.words ?? null,
+          (baseline) => seed(step.takeId, baseline),
         );
         const spans = take.parts.map((part) => voiceoverSpan(part, ctx.layout.totalMs));
         const at = words
@@ -488,6 +569,12 @@ export function historyPreviewRows(
           ? beatEntry(title, ctx, id, at, words ? undefined : 'Narration start')
           : { title, location: 'Narration location unavailable', atMs: null };
       }
+      const recording = recordings.get(step.takeId);
+      if (recording)
+        recordings.set(step.takeId, {
+          ...recording,
+          captionEdit: direction === 'undo' ? step.before : step.after,
+        });
     }
     rows.push({ key: `${direction}-${i}`, ...entry });
   }
