@@ -104,8 +104,8 @@ flowchart TB
 - To name an individual beat, tap its thumbnail, choose **Beat title** in the lower toolbar,
   enter a name, and tap **Save**. For example, **Beat 2** can be **Bridge crossing**. The number
   and title stay with the beat when you move it. Clear the field and save to use just the number.
-- Use **Cards** and **Tracks** at the bottom of the picture to switch views. When space is tight or
-  you’re editing the picture, the controls move to the row with **Play**. Pulse remembers the last view.
+- Tap **Cards** or **Tracks** in the playback ribbon below the picture. Pulse remembers the last view.
+  Tap the magnet in the same ribbon to turn snapping to transitions on or off.
   In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
   tiles and the preview at the playhead show the title when present, or the beat number when untitled.
   The preview follows the playhead as you scrub or play. Beat titles stay out of the exported video.

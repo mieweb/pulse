@@ -117,10 +117,27 @@ needs a physical slide-and-record check, including thumb reach with each hand.
 
 ## Switching between Cards and Tracks
 
-The two buttons at the bottom center of the video picture switch the edit view. **Cards** shows
+The **Cards** and **Tracks** buttons sit in the playback ribbon below the picture. **Cards** shows
 each beat’s number above its title. **Tracks** shows the title on the video track and over the
-preview as the playhead moves. An untitled beat uses its number in both views. With limited
-preview space, the buttons move below the picture beside the playback controls.
+preview as the playhead moves. An untitled beat uses its number in both views. Tap the magnet
+in the same ribbon to turn snapping to transitions on or off.
+
+In build 4315 on the iPhone SE (3rd generation) simulator running iOS 26.0, the ribbon stayed
+below the preview with a beat selected or unselected at default and maximum Dynamic Type.
+The view names fit under their icons, and each tab, Play and the magnet had a separate target
+of at least 44 × 44 pt. At maximum text size the time readout moved above the controls.
+Changing views kept playback running and kept a paused clip’s editing tools available.
+Switching the magnet changed its background and toggled the native **Snap to transitions**
+switch between checked and unchecked. The same drag from the start of the second beat stopped
+at 0:03.9 with snapping off and at the 0:04.0 cut with snapping on. Reopening the editor
+retained the view and snap setting.
+Physical thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
+
+[Before, build 4314](images/editor-views/cards.png) · [Snap on](images/editor-views/ribbon-snap-on.png) ·
+[Snap off](images/editor-views/ribbon-snap-off.png) · [Selected beat in Tracks](images/editor-views/ribbon-tracks.png) ·
+[Maximum text size](images/editor-views/ribbon-maximum.png)
+
+### Build 4314 view-switcher checks
 
 On the iPhone SE (3rd generation) simulator running iOS 26.0, build 4314 exposed “Cards view”
 and “Tracks view” in the native accessibility tree with the active selection. Tapping either button selected
@@ -311,13 +328,12 @@ In the editor, tapping a frame in the video strip opens the tools for that clip.
 **Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
 frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
 remain part of the editor audit below.
-The **Snap** switch beside Play is available in both views and in Voiceover. With larger
+The **Snap** magnet in the playback ribbon is available in both views and in Voiceover. With larger
 text or a narrow screen, the time readout moves to its own row above the buttons. On the
-667-point iPhone SE at maximum Dynamic Type, the idle Voiceover panel puts Snap
-above the lower half of the screen (y 239–303). **Done** at the bottom (y 613–657)
-returns to the editor, where Snap spans y 315–379 and its center is in the lower
-half. The simulator verified this path. Thumb reach from either hand remains a
-physical check. [Simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
+667-point iPhone SE simulator, build 4315 placed the magnet above the midpoint when the
+idle Voiceover panel was open. **Done** returned to the main editor, where the center of the
+magnet was 385 pt down the screen at both default and maximum text size. Physical thumb
+reach with either hand remains unverified. [Earlier simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
 
 On the Crop screen, Cancel and Done are still at the top (the deferred P1 item in the audit
 below). At large text sizes the title moves under them and the aspect presets wrap onto a
