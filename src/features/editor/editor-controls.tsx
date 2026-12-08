@@ -53,12 +53,16 @@ export function CommandButton({
   icon,
   label,
   onPress,
+  onLongPress,
+  accessibilityHint,
   disabled,
   testID,
 }: {
   icon: IconName;
   label: string;
   onPress: () => void;
+  onLongPress?: () => void;
+  accessibilityHint?: string;
   disabled?: boolean;
   /** For UI automation. */
   testID?: string;
@@ -67,9 +71,11 @@ export function CommandButton({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: !!disabled }}
       testID={testID}
       style={({ pressed }) => [styles.commandButton, (disabled || pressed) && styles.dim]}>

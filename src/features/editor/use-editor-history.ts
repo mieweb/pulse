@@ -100,6 +100,7 @@ export function useEditorHistory(
     redo: () => {
       if (ready) store.redo(present(), apply);
     },
+    stacks: history,
     canUndo: ready && history.past.length > 0 && !history.batchOpen && !history.busy,
     canRedo: ready && history.future.length > 0 && !history.batchOpen && !history.busy,
     busy: history.busy,

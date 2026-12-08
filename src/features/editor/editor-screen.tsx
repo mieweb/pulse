@@ -56,6 +56,8 @@ import {
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
 import { DescriptionSheet } from '@/features/editor/description-sheet';
+import { historyPreviewRows, type HistoryDirection } from './history-preview';
+import { HistoryButtons, HistoryPreviewSheet } from './history-preview-sheet';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
@@ -132,13 +134,13 @@ import {
   mergeWithNext,
   removeWord,
   replaceWordText,
-  seedStarts,
   setTimes,
   splitAt,
   type CaptionWord,
 } from '@/features/transcription/caption-edits';
 import {
   clipSpans,
+  seedCaptionWords,
   clipWords,
   lineAt,
   timelineCs,
@@ -443,6 +445,7 @@ export function EditorScreen({
   // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
   const captions = useDraftCaptions(draftId, draft.segments, layout);
   const { description } = captions;
+  const modelId = captions.model?.id ?? null;
 
   const voiceover = useVoiceover(
     draftId,
@@ -453,6 +456,44 @@ export function EditorScreen({
     draft.segments,
     measuredPicture,
     !!(arrows.length || captions.lines.length),
+  );
+  const [historyDirection, setHistoryDirection] = useState<HistoryDirection | null>(null);
+  const historyRows = useMemo(
+    () =>
+      historyDirection
+        ? historyPreviewRows(historyDirection, history.stacks, {
+            clips,
+            layout,
+            captions: draft.captionEdits,
+            captionY: captionYValue ?? null,
+            segments: draft.segments,
+            frameMs,
+            clipWords: captions.clipRows,
+            modelId,
+            takes: voiceover.takes,
+            narration: {
+              takes: voiceover.recordings,
+              sourceMuted: voiceover.sourceMuted,
+              voiceoverMuted: voiceover.voiceoverMuted,
+            },
+          })
+        : [],
+    [
+      historyDirection,
+      history.stacks,
+      clips,
+      layout,
+      draft.captionEdits,
+      captionYValue,
+      draft.segments,
+      frameMs,
+      captions.clipRows,
+      modelId,
+      voiceover.takes,
+      voiceover.recordings,
+      voiceover.sourceMuted,
+      voiceover.voiceoverMuted,
+    ],
   );
   const snapTargets = useMemo(
     () => (snapEnabled ? playheadSnapTargets(layout, voiceover.takes) : []),
@@ -988,12 +1029,22 @@ export function EditorScreen({
     setPicked(null);
     setTyping(null);
   };
-  const modelId = captions.model?.id ?? null;
   const [pickedModel, setPickedModel] = useState(modelId);
   if (pickedModel !== modelId) {
     setPickedModel(modelId);
     letGo();
   }
+  const openHistory = (direction: HistoryDirection) => {
+    ctl.pause();
+    setHistoryDirection(direction);
+  };
+  const jumpToHistoryEntry = (ms: number) => {
+    setHistoryDirection(null);
+    keepOn.current = null;
+    letGo();
+    setView('timeline');
+    ctl.seekTo(ms);
+  };
   const undo = () => {
     if (!history.canUndo) return;
     letGo();
@@ -1044,13 +1095,7 @@ export function EditorScreen({
     const take = narrationOf(clipId);
     const own = take ? voiceoverWords(take, modelId) : seg && clipWords(seg, captions.clipRows);
     if (!own) return [];
-    // Beat reorders can put a recording's later source words first on the timeline.
-    const shown = lines.filter((l) => l.clipId === clipId).sort((a, b) => a.from - b.from);
-    return seedStarts(
-      own.words,
-      shown.map((l) => l.from),
-      shown.length ? shown[shown.length - 1].to : 0,
-    );
+    return seedCaptionWords(clipId, own.words, lines);
   };
 
   // Use the selected word's source timing, never its composed (trimmed/speed-adjusted)
@@ -2065,19 +2110,12 @@ export function EditorScreen({
                   testID="editor.close"
                 />
                 {/* Keep command slots fixed when disabled, including an empty draft awaiting Redo. */}
-                <CommandButton
-                  icon="arrow.uturn.backward"
-                  label="Undo"
-                  onPress={undo}
-                  disabled={!history.canUndo}
-                  testID="editor.undo"
-                />
-                <CommandButton
-                  icon="arrow.uturn.forward"
-                  label="Redo"
-                  onPress={redo}
-                  disabled={!history.canRedo}
-                  testID="editor.redo"
+                <HistoryButtons
+                  canUndo={history.canUndo}
+                  canRedo={history.canRedo}
+                  onUndo={undo}
+                  onRedo={redo}
+                  onOpen={openHistory}
                 />
                 {onAiEdit && (
                   <CommandButton
@@ -2108,6 +2146,16 @@ export function EditorScreen({
             crop={cropClip.edit.crop}
             onCancel={() => setCropping(null)}
             onDone={finishCrop}
+          />
+        )}
+        {historyDirection && (
+          <HistoryPreviewSheet
+            direction={historyDirection}
+            onDirection={setHistoryDirection}
+            rows={historyRows}
+            onJump={jumpToHistoryEntry}
+            onClose={() => setHistoryDirection(null)}
+            screenCapture={screenCapture}
           />
         )}
         {add.anotherPulseSheet}
