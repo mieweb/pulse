@@ -11,7 +11,7 @@ import {
   type ClipSpan,
 } from '@/features/transcription/compose';
 import { normalizeFillerText } from '@/features/transcription/speech-cleanup';
-import { clipRender } from '@/utils/segment-window';
+import { clipRender, effMs } from '@/utils/segment-window';
 
 export const DEFAULT_CUE_WORD = 'beep';
 export const DEFAULT_CUE_BEFORE_MS = 10;
@@ -103,8 +103,7 @@ export function planProjectEdit(
 ): ProjectEditPlan {
   const layout = projectEditLayout(source.segments, source.takes, source.voiceoverLayout);
   const spans = clipSpans(source.segments, layout);
-  const sourceDurationMs =
-    layout?.totalMs ?? Array.from(spans.values()).reduce((t, s) => t + s.lengthMs, 0);
+  const sourceDurationMs = layout?.totalMs ?? source.segments.reduce((t, s) => t + effMs(s), 0);
   if (!(sourceDurationMs > 0)) throw new Error('Add a video beat before creating a cut.');
   const takes = source.voiceoverMuted
     ? []
@@ -123,7 +122,7 @@ export function planProjectEdit(
   if (cue && !source.sourceMuted) {
     for (const segment of source.segments) {
       const span = spans.get(segment.id);
-      if (!span || clipRender(segment).muted) continue;
+      if (!span || span.lengthMs <= 0 || clipRender(segment).muted) continue;
       const words = requireWords(clipWords(segment, source.transcripts));
       addCueWindows(ranges, words, span, cue, sourceDurationMs);
     }

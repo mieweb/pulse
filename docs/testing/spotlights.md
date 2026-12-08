@@ -13,6 +13,8 @@ The [three-second recording](../../assets/callouts/spotlight.mp4) shows a star b
 5. To check a timing extension, shorten the spotlight, play past its end, and choose **End here**. Scrub the added interval to check its motion and confidence. Undo should restore the prior end and path together. **Start here** works the same way when extending the other end.
 6. Burn in a caption across the transition. Inspect the finished movie at 1.0 s during the scroll, 1.6 s during the source hold and 2.6 s after loss. Check that the caption remains visible and the arrow agrees with the preview. Reopen the project and check the saved trajectory.
 
+On a beat extended by narration, place a spotlight on the frozen ending. The reference and confidence come from the last source picture before the cut. Scrub or export the hold to check its position. A target lost before the cut stays hidden throughout a terminal loss. **Review loss** can still reach that interval.
+
 On macOS with Xcode, run the production tracker and decoder against the labelled recording with `bash modules/pulse-callout-detector/tests/check-spotlight.sh`. In a generated Android project with an emulator, run `./gradlew :pulse-callout-detector:connectedDebugAndroidTest`.
 
 ## Tracking the labelled recording

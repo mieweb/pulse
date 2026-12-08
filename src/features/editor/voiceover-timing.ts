@@ -1,10 +1,25 @@
 import { voiceoverParts } from '@/core/media/voiceover-placement';
 import { takeDuration } from '@/core/media/voiceover-timing';
-import type { VoiceoverTake } from '@/db/schema';
+import type { Segment, VoiceoverTake } from '@/db/schema';
+import { canNarrateStill } from '@/utils/segment-window';
 
 import { clipIndexAt } from './timeline-geometry';
 
 export type BeatLayout = { starts: readonly number[]; totalMs: number };
+
+// Native seeks can land on the preceding frame at a cut. Show a frame inside the still while
+// the microphone records from its logical start, even for a very short retake.
+export const stillPreviewTime = (startMs: number, durationMs: number) =>
+  startMs + Math.min(100, durationMs / 2);
+
+export function stillForVoiceover(
+  segments: readonly Segment[],
+  layout: BeatLayout,
+  position: number,
+) {
+  const target = segments[clipIndexAt(layout.starts, position)];
+  return target && canNarrateStill(target) ? target.id : undefined;
+}
 
 export function recordingBeat(layout: BeatLayout, position: number) {
   if (!Number.isFinite(position) || position < 0 || position >= layout.totalMs) return null;

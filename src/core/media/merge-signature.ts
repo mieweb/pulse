@@ -61,7 +61,7 @@ export function voiceoverSignature(mix?: VoiceoverMix): string {
         part.startMs,
         part.trimStartMs,
         part.trimEndMs,
-        ...(part.playbackRate > 1 ? [part.playbackRate] : []),
+        ...((part.playbackRate ?? 1) !== 1 ? [part.playbackRate] : []),
       ]),
     ),
   ])}`;

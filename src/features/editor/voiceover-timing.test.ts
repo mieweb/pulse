@@ -1,7 +1,12 @@
 import { expect, it } from '@jest/globals';
 import { fitNarration } from '@/core/media/voiceover-timing';
-import type { VoiceoverTake } from '@/db/schema';
-import { correctionTarget, recordingBeat, takeAtPlayhead } from './voiceover-timing';
+import type { Segment, VoiceoverTake } from '@/db/schema';
+import {
+  correctionTarget,
+  recordingBeat,
+  stillForVoiceover,
+  takeAtPlayhead,
+} from './voiceover-timing';
 
 it.each([
   [11000, 10000, 1.1],
@@ -69,4 +74,22 @@ it('uses the painted bar for playhead selection when a later take was pressed be
   expect(takeAtPlayhead([under, top], 205)?.id).toBe('top');
   expect(takeAtPlayhead([top], 180)).toBeUndefined();
   expect(correctionTarget([under, top], 180)?.take.id).toBe('top');
+});
+
+it('chooses the picture at the current playhead, including the leading edge of a still', () => {
+  const still = {
+    id: 'still',
+    voiceoverLineage: 'origin',
+    stillImage: 'shot.jpg',
+    durationMs: 3000,
+  } as Segment;
+  const video = { id: 'video' } as Segment;
+  const layout = { starts: [0, 2000], totalMs: 5000 };
+  const rows = [video, still];
+  expect(stillForVoiceover(rows, layout, 1999)).toBeUndefined();
+  expect(stillForVoiceover(rows, layout, 2500)).toBe('still');
+  expect(stillForVoiceover(rows, layout, 2000)).toBe('still');
+  expect(
+    stillForVoiceover([video, { ...still, editedFilename: 'baked.mp4' }], layout, 2500),
+  ).toBeUndefined();
 });

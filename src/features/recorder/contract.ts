@@ -38,7 +38,7 @@ export type RecorderCloseResult = {
  * Where the recorder's Edit opens the editor: on the clip tapped in the bar (`clipId`), else at the
  * insert cursor (`anchor`), so the editor is where the person was in the recorder (#308).
  */
-export type RecorderEditAt = { clipId: string } | { anchor: ClipAnchor };
+export type RecorderEditAt = { clipId: string; voiceover?: true } | { anchor: ClipAnchor };
 
 export type HardwareShutterProps = {
   holdDurationMs: number;

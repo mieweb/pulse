@@ -22,7 +22,11 @@ import {
 import type { ScreenCapturePort } from '@/features/recorder/contract';
 import { useSheetStopBar } from '@/features/recorder/sheet-stop-bar';
 import { replaceWordText } from '@/features/transcription/caption-edits';
-import { voiceoverSpan, voiceoverWords } from '@/features/transcription/compose';
+import {
+  voiceoverCaptionSpans,
+  voiceoverWords,
+  wordTimelineMs,
+} from '@/features/transcription/compose';
 import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
 import type { DraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTheme } from '@/hooks/use-theme';
@@ -102,8 +106,7 @@ export function VoiceoverTranscriptSheet({
   const own = take && voiceoverWords(take, captions.model?.id ?? null);
   const words =
     take && own
-      ? voiceoverParts(take).flatMap((part) => {
-          const span = voiceoverSpan(part, totalMs);
+      ? voiceoverCaptionSpans(voiceoverParts(take), totalMs).flatMap((span) => {
           return own.words.flatMap((w, i) => {
             const mid = (w.t0 + w.t1) * 5;
             if (mid < span.inMs || mid >= span.outMs) return [];
@@ -111,7 +114,7 @@ export function VoiceoverTranscriptSheet({
               {
                 text: w.text,
                 i,
-                at: span.offsetMs + Math.max(0, w.t0 * 10 - span.inMs) / span.speed,
+                at: wordTimelineMs(span, w.t0),
               },
             ];
           });

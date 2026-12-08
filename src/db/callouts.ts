@@ -71,6 +71,7 @@ const same = (a: CalloutData | null, b: CalloutData | null) =>
     a.text === b.text &&
     a.frameMs === b.frameMs &&
     a.endMode === b.endMode &&
+    a.holdAtMs === b.holdAtMs &&
     a.sourceLineage === b.sourceLineage &&
     a.x === b.x &&
     a.y === b.y &&

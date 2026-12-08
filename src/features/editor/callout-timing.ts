@@ -1,4 +1,9 @@
-import { calloutReviewEnd, hasAutomaticFollowEnd, type Callout } from '@/core/media/callout';
+import {
+  calloutReviewEnd,
+  hasAutomaticFollowEnd,
+  type Callout,
+  type CalloutTime,
+} from '@/core/media/callout';
 import { followSamples, type FollowSample, type FollowTrack } from '@/core/media/callout-follow';
 import { calloutCanvasProjection } from '@/core/media/callout-point';
 import { REELS_TARGET } from '@/core/media/merge-signature';
@@ -54,6 +59,7 @@ function layoutFollow(
   startMs: number,
   endMs: number,
   time: (sourceMs: number) => number,
+  heldSourceEnd: number | undefined,
 ) {
   const project = calloutCanvasProjection(
     REELS_TARGET.targetWidth / REELS_TARGET.targetHeight,
@@ -82,8 +88,11 @@ function layoutFollow(
   const first = source[0];
   append(startMs, first, false);
   let last = first;
+  // A narration hold repeats the picture immediately before the source out-point.
+  // A longer saved path can contain real pictures from beyond a later trim.
+  const sourceEnd = Math.min(follow.endMs, heldSourceEnd ?? Infinity);
   for (const sample of source) {
-    if (sample[0] >= follow.endMs) break;
+    if (sample[0] >= sourceEnd) break;
     last = sample;
     append(time(Math.max(follow.startMs, sample[0])), sample, true);
   }
@@ -117,7 +126,11 @@ function layoutFollow(
 
 export function layoutCallouts(
   saved: readonly Callout[],
-  clips: readonly { id: string; edit: LayoutEdit }[],
+  clips: readonly {
+    id: string;
+    edit: LayoutEdit;
+    merge?: { endMs?: number; holdEndMs?: number };
+  }[],
   layout: { starts: readonly number[]; totalMs: number },
   frameMs: readonly number[] = [],
 ): TimelineCallout[] {
@@ -130,14 +143,24 @@ export function layoutCallouts(
     // A nonzero window starts on the native source frame. Wait for an old callout's
     // source rate instead of briefly showing it against the unsnapped trim.
     if (clips[i].edit.startMs > 0 && !(frame > 0)) return [];
-    const time = (ms: number) => timeAtSource(clips[i].edit, origin, ms, frame);
+    const clip = clips[i];
+    const motionEnd = end - (clip.merge?.holdEndMs ?? 0);
+    const heldAt = callout.holdAtMs;
+    const time = (ms: number) => {
+      if (heldAt !== undefined && ms >= heldAt) {
+        if (heldAt === clip.merge?.endMs) return motionEnd + ms - heldAt;
+        // A different out-point can still display the motion preceding this saved hold.
+        ms = heldAt;
+      }
+      return Math.min(motionEnd, timeAtSource(clip.edit, origin, ms, frame));
+    };
     const startMs = Math.max(origin, time(callout.startMs));
     const authoredEnd = Math.min(end, time(callout.endMs));
     const reviewEndMs = Math.min(end, time(calloutReviewEnd(callout)));
     if (reviewEndMs <= startMs) return [];
     const { id, x, y, type, text, follow } = callout;
     const tracking = follow
-      ? layoutFollow(follow, clips[i].edit, startMs, reviewEndMs, time)
+      ? layoutFollow(follow, clip.edit, startMs, reviewEndMs, time, heldAt)
       : undefined;
     const endMs =
       hasAutomaticFollowEnd(callout) && tracking?.terminalLossMs !== undefined
@@ -169,10 +192,25 @@ export function calloutAnchor(ms: number, clips: readonly EditorClip[], layout: 
 
 export type CalloutAnchor = NonNullable<ReturnType<typeof calloutAnchor>>;
 
+/** Map a playhead or trim handle to the moving source or to an offset on its held frame. */
+export function calloutTimeAtOffset(
+  { clip, offsetMs, beatMs }: CalloutAnchor,
+  frameMs: number,
+): CalloutTime {
+  const hold = clip.merge?.holdEndMs ?? 0;
+  const motionMs = beatMs - hold;
+  const out = clip.merge?.endMs ?? clip.sourceMs;
+  if (hold > 0 && offsetMs >= motionMs) return { ms: out + (offsetMs - motionMs), holdAtMs: out };
+  const source = sourceAtTime(clip.edit, 0, offsetMs, frameMs);
+  return { ms: Math.max(0, Math.min(hold > 0 ? out : clip.sourceMs, source)) };
+}
+
 /** Capture the timeline position immediately; convert it only once the source grid is known. */
 export function calloutSourceWindow({ clip, offsetMs, beatMs }: CalloutAnchor, frameMs: number) {
   if (!(frameMs > 0) || !Number.isFinite(frameMs)) return null;
-  const startMs = Math.max(0, sourceAtTime(clip.edit, 0, offsetMs, frameMs));
-  const endMs = Math.min(clip.sourceMs, sourceAtTime(clip.edit, 0, beatMs, frameMs));
-  return endMs > startMs ? { clip, startMs, endMs, frameMs } : null;
+  const { ms: startMs } = calloutTimeAtOffset({ clip, offsetMs, beatMs }, frameMs);
+  const { ms: endMs, holdAtMs } = calloutTimeAtOffset({ clip, offsetMs: beatMs, beatMs }, frameMs);
+  return endMs > startMs
+    ? { clip, startMs, endMs, frameMs, ...(holdAtMs !== undefined && { holdAtMs }) }
+    : null;
 }

@@ -19,6 +19,8 @@ export type CalloutData = {
   /** Whether the end follows the beat/detector or was set by the designer. Older rows omit this. */
   endMode?: 'automatic' | 'manual';
   follow?: FollowTrack;
+  /** Source out-point of a held frame. Times beyond it count real milliseconds on this hold. */
+  holdAtMs?: number;
   startMs: number;
   endMs: number;
 };
@@ -68,7 +70,12 @@ export function validCallout(value: unknown): value is CalloutData {
     c.startMs >= 0 &&
     typeof c.endMs === 'number' &&
     Number.isFinite(c.endMs) &&
-    c.endMs > c.startMs
+    c.endMs > c.startMs &&
+    (c.holdAtMs === undefined ||
+      (Number.isFinite(c.holdAtMs) &&
+        c.holdAtMs > 0 &&
+        (c.endMs > c.holdAtMs ||
+          (c.endMode === 'automatic' && c.follow !== undefined && c.follow.endMs > c.holdAtMs))))
   );
 }
 export function readCalloutData(raw: string | null | undefined): CalloutData[] {
@@ -82,6 +89,28 @@ export function readCalloutData(raw: string | null | undefined): CalloutData[] {
     throw new Error('Could not read the saved spotlights.');
   return values;
 }
+export type CalloutTime = { ms: number; holdAtMs?: number };
+
+/** Moving an edge onto or off the final frame changes which clock owns it. */
+export function trimCallout(
+  c: Callout,
+  side: 'startMs' | 'endMs',
+  point: CalloutTime,
+): Callout | null {
+  if (side === 'startMs') {
+    if (point.ms >= c.endMs || (point.holdAtMs !== undefined && point.holdAtMs !== c.holdAtMs))
+      return null;
+    if (point.holdAtMs === undefined && c.holdAtMs !== undefined && point.ms >= c.holdAtMs)
+      return null;
+    return { ...c, startMs: point.ms };
+  }
+  if (point.ms <= c.startMs) return null;
+  const next = { ...c, endMs: point.ms };
+  if (point.holdAtMs !== undefined && point.ms > point.holdAtMs) next.holdAtMs = point.holdAtMs;
+  else delete next.holdAtMs;
+  return next;
+}
+
 export type CalloutRow = { id: string; voiceoverLineage?: string | null; callouts?: string | null };
 
 /** Resetting a legacy baked clip changes its established picture lineage to original:<lineage>.
@@ -104,12 +133,26 @@ export function calloutsFromSegment(row: CalloutRow): Callout[] {
     .map((c) => ({ ...c, clipId: row.id }));
 }
 
+/** Both active and review time are bound to the original held source frame. */
+export function retainedCalloutEnd(
+  callout: CalloutData,
+  outMs: number,
+  holdEndMs?: number | null,
+  endMs = callout.endMs,
+) {
+  const last =
+    callout.holdAtMs === outMs
+      ? outMs + (holdEndMs ?? 0)
+      : Math.min(outMs, callout.holdAtMs ?? outMs);
+  return Math.min(endMs, last);
+}
+
 /** A cut copies only what played in the retained source window. Independently created clips
  * (an AI copy or an imported beat) own a fresh lineage even when their source bytes match. */
 export function copyCallouts(
   row: CalloutRow,
   makeId: (() => string) | null,
-  window?: { startMs: number; endMs: number },
+  window?: { startMs: number; endMs: number; holdEndMs?: number | null },
   destinationLineage?: string,
 ): string | null {
   const lineage = calloutLineage(row);
@@ -118,7 +161,7 @@ export function copyCallouts(
     const automatic = hasAutomaticFollowEnd(c);
     const horizon = calloutReviewEnd(c);
     const startMs = Math.max(c.startMs, window?.startMs ?? c.startMs);
-    const endMs = Math.min(horizon, window?.endMs ?? horizon);
+    const endMs = window ? retainedCalloutEnd(c, window.endMs, window.holdEndMs, horizon) : horizon;
     if (endMs <= startMs) return [];
     // Beyond the mark's automatic end, a split must not create a second review-only callout.
     // An entirely lost legacy mark belongs to the half containing its original in-point.
@@ -132,9 +175,11 @@ export function copyCallouts(
       return [];
     const copy = { ...c, id: makeId?.() ?? c.id, startMs, endMs };
     if (copy.follow && window) {
-      copy.follow = sliceFollowTrack(copy.follow, window.startMs, window.endMs);
+      const reviewEnd = retainedCalloutEnd(c, window.endMs, window.holdEndMs, copy.follow.endMs);
+      copy.follow = sliceFollowTrack(copy.follow, window.startMs, reviewEnd);
       copy.endMode = automatic ? 'automatic' : 'manual';
     }
+    if (copy.holdAtMs !== undefined && endMs <= copy.holdAtMs) delete copy.holdAtMs;
     if (destinationLineage !== undefined) copy.sourceLineage = destinationLineage;
     return [withDetectedFollowEnd(copy)];
   });

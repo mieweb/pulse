@@ -21,7 +21,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import migrations from '../../drizzle/migrations';
 import { makeFollowTrack } from '@/core/media/callout-follow';
-import { calloutsFromSegment } from '@/core/media/callout';
+import { calloutsFromSegment, copyCallouts, readCalloutData } from '@/core/media/callout';
 import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { env, File, md5Calls } from '@/test-support/expo-fs-node';
 import { zipCalls } from '@/test-support/zip-archive-node';
@@ -285,6 +285,7 @@ function seedFixture(conn: SQLiteDatabase) {
         order: 0,
         label: '1',
         originalFilename: P(S4, '.mp4', D2),
+        stillImage: P(S4, '.still.heic', D2),
         durationMs: 1000,
         thumbnail: P(S4, '.thumb.jpg', D2),
       },
@@ -464,6 +465,7 @@ const FIXTURE_MEDIA = [
   VOICEOVER,
   P(S4, '.mp4', D2),
   P(S4, '.thumb.jpg', D2),
+  P(S4, '.still.heic', D2),
   `drafts/${D2}/export.mp4`,
 ].sort();
 
@@ -511,6 +513,7 @@ describe('schema-driven project document', () => {
   it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
+    conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
     conn.runSync(
       'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
@@ -718,17 +721,18 @@ describe('schema-driven project document', () => {
     ]);
   });
 
-  it('writes fixed and followed spotlights and imports both new and legacy project documents with Undo', async () => {
+  it.each([false, true])('round-trips spotlight archives and Undo (held: %s)', async (held) => {
     const conn = await openMigrated();
     seedFixture(conn);
     const [arrow] = JSON.parse(
       conn.getFirstSync<{ callouts: string }>('SELECT callouts FROM segments WHERE id = ?', S1)!
         .callouts,
     );
+    if (held) Object.assign(arrow, { holdAtMs: 900, endMode: 'automatic', endMs: 500 });
     arrow.follow = makeFollowTrack(
       {
         startMs: 0,
-        endMs: 600,
+        endMs: held ? 1600 : 600,
         referenceMs: 0,
         referenceX: 0.2,
         referenceY: 0.4,
@@ -746,9 +750,15 @@ describe('schema-driven project document', () => {
       type: 'text',
       text: 'Keep “callouts” in my text',
       follow: undefined,
+      ...(held ? { startMs: 1150, endMs: 1600 } : {}),
     };
     const overlays = JSON.stringify([fixed, arrow]);
-    conn.runSync('UPDATE segments SET callouts = ? WHERE id = ?', overlays, S1);
+    conn.runSync(
+      'UPDATE segments SET callouts = ?, hold_end_ms = ? WHERE id = ?',
+      overlays,
+      held ? 700 : null,
+      S1,
+    );
     const step = {
       kind: 'callout',
       clipId: S1,
@@ -797,6 +807,19 @@ describe('schema-driven project document', () => {
         .where(eq(schema.segments.id, owner))
         .get()!;
       expect(copied.editedFilename).toContain(`drafts/${copy}/`);
+      if (held) {
+        // A shorter copy of the same frozen ending keeps the review tail after terminal loss.
+        const crop = (out: number, hold: number) =>
+          readCalloutData(copyCallouts(copied, null, { startMs: 0, endMs: out, holdEndMs: hold }));
+        expect(crop(900, 400)).toMatchObject([
+          { id: 'fixed', startMs: 1150, endMs: 1300, holdAtMs: 900 },
+          { endMs: 500, holdAtMs: 900, follow: { endMs: 1300 } },
+        ]);
+        const trimmed = crop(700, 400);
+        expect(trimmed).toHaveLength(1);
+        expect(trimmed[0]).toMatchObject({ endMs: 500, follow: { endMs: 700 } });
+        expect(trimmed[0]).not.toHaveProperty('holdAtMs');
+      }
       expect(calloutsFromSegment(copied)).toEqual([
         { ...fixed, clipId: owner },
         { ...arrow, clipId: owner },
@@ -1216,7 +1239,12 @@ describe('undo history in .pulse files', () => {
     const doc = checkProject(wire);
     expect(doc.tables.segments).toEqual([]);
     const archived = parsePersistedHistory(doc.tables.drafts[0].undoHistory as string, D)!;
-    expect(archived).toEqual(original);
+    // A regular clip is also portable to readers predating still capture.
+    expect(archived).toEqual(
+      JSON.parse(sourceSaved, (key, value) =>
+        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
+      ),
+    );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(
       new Set([VOICEOVER, ...historyMediaPaths(original)].filter((p) => byteLength(p) !== null)),
     );
@@ -2092,6 +2120,34 @@ describe('referencedMediaPaths and library safety', () => {
     const conn = await openMigrated();
     seedFixture(conn);
     expect([...referencedMediaPaths(conn)].sort()).toEqual(FIXTURE_MEDIA);
+  });
+
+  it('retains and remaps the full photo, and refuses a transfer that omits it', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const original = P(S4, '.still.heic', D2);
+    const doc = buildProject(conn, { draftIds: [D2], now: 0, byteLength });
+    let id = 0;
+    const plan = planCopy(checkProject(doc), () => `still-copy-${++id}`);
+    const copied = plan.rows.segments[0].stillImage as string;
+    expect(copied).toMatch(`drafts/${plan.draftIds[0]}/segments/`);
+    expect(plan.files.get(copied)).toBe(original);
+    const ordinary = buildProject(conn, { draftIds: [D], now: 0, byteLength });
+    expect(ordinary.tables.segments.every((row) => !('stillImage' in row))).toBe(true);
+    const badPhoto = 'drafts/unknown/segments/not-a-photo.mp4';
+    expect(() =>
+      checkProject({
+        ...doc,
+        tables: {
+          ...doc.tables,
+          segments: doc.tables.segments.map((row) => ({ ...row, stillImage: badPhoto })),
+        },
+        media: [...doc.media, { path: badPhoto, byteLength: 10 }],
+      }),
+    ).toThrow();
+    expect(() =>
+      checkProject({ ...doc, media: doc.media.filter((m) => m.path !== original) }),
+    ).toThrow();
   });
 
   it('refuses ids and paths that could reach outside drafts/', async () => {

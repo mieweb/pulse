@@ -1,0 +1,1 @@
+ALTER TABLE `segments` ADD `hold_end_ms` integer;

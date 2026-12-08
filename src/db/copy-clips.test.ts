@@ -171,6 +171,23 @@ async function target(): Promise<{ draftId: string; x: string; y: string }> {
 }
 
 describe('copyClipsInto', () => {
+  it('copies the source photo into the destination draft for later narration', async () => {
+    const src = await source();
+    const dst = await target();
+    const photo = `drafts/${src.draftId}/segments/${src.a}.still.jpg`;
+    put(photo);
+    conn.runSync('UPDATE segments SET still_image = ? WHERE id = ?', photo, src.a);
+    const {
+      segmentIds: [copied],
+    } = await copyClipsInto(dst.draftId, src.draftId, [src.a], { at: 'end' });
+    const path = conn.getAllSync<{ path: string }>(
+      'SELECT still_image AS path FROM segments WHERE id = ?',
+      copied,
+    )[0].path;
+    expect(path).toBe(`drafts/${dst.draftId}/segments/${copied}.still.jpg`);
+    expect(read(path)).toBe(photo);
+  });
+
   it('gives each copied callout its own editable identity, and duplicates the project burn-in setting', async () => {
     const src = await source();
     const dst = await target();

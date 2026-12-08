@@ -28,6 +28,7 @@ export function useRecorderGestures({
   onFocus,
   recordingShown,
   enabled,
+  shutterEnabled,
   neutralZoom,
   minZoom,
   maxZoom,
@@ -40,6 +41,7 @@ export function useRecorderGestures({
    * JS has acted; the recorder then sets it to what it actually did (see recorder.tsx). */
   recordingShown: SharedValue<boolean>;
   enabled: boolean;
+  shutterEnabled: boolean;
   /** The default/neutral zoom factor (the 1x wide lens) — opening value and flip reset target. */
   neutralZoom: number;
   /** Device's minimum zoom factor (the widest lens; 1 on devices without an ultra-wide). */
@@ -108,7 +110,7 @@ export function useRecorderGestures({
     // long-press threshold activates it, then translationY drives zoom until release — no
     // cross-component touch coordination to race against the button.
     const holdPan = Gesture.Pan()
-      .enabled(enabled)
+      .enabled(shutterEnabled)
       .activateAfterLongPress(RECORD_HOLD_MS)
       // Touch-down on the button, before tap or hold has been decided.
       .onBegin(() => {
@@ -138,7 +140,7 @@ export function useRecorderGestures({
       });
 
     const recordTap = Gesture.Tap()
-      .enabled(enabled)
+      .enabled(shutterEnabled)
       .maxDuration(RECORD_HOLD_MS) // a completed hold can never also fire the toggle
       .onEnd((_e, success) => {
         if (!success) return;
@@ -174,6 +176,7 @@ export function useRecorderGestures({
     };
   }, [
     enabled,
+    shutterEnabled,
     fireToggle,
     fireHoldStart,
     fireHoldEnd,

@@ -31,6 +31,7 @@ import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { ExportButton } from '@/components/export-button';
 import { AddMenu } from '@/features/recorder/add-menu';
+import { RecorderRoundButton } from './recorder-round-button';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { CloseAction, CloseButton } from '@/features/recorder/close-button';
 import { commandRowLayout, EXPORT_SLOT } from '@/features/recorder/command-row-fit';
@@ -74,7 +75,7 @@ import { useToast, useToastClearance } from '@/features/toast/toast-provider';
 import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
 import { useTip } from '@/features/tips/use-tip';
-import { muteHaptics } from '@/utils/haptics';
+import { haptics, muteHaptics } from '@/utils/haptics';
 
 /**
  * Lens chips from each lens's focal length, for Android, where CameraX names every lens
@@ -185,6 +186,10 @@ export function RecorderScreen({
   const {
     cameraRef,
     videoOutput,
+    photoOutput,
+    captureStill,
+    savingStills,
+    getDraftId,
     draftId,
     segments,
     isRecording,
@@ -301,6 +306,7 @@ export function RecorderScreen({
   // True while a clip is being dragged (reorder / drag-to-trash) — hides the record button so
   // the floating trash above the bar has clear space.
   const [dragging, setDragging] = useState(false);
+  const [preparingVoiceover, setPreparingVoiceover] = useState(false);
   const [showCameraTools, setShowCameraTools] = useState(false);
 
   // A screen take (module state, so in any recorder) owns the mic: the camera records silent and
@@ -314,7 +320,7 @@ export function RecorderScreen({
   const takeBusy = isRecording || screenLive;
   const ScreenStopPill = screenCapture?.StopPill;
   const recordScreen = () => {
-    if (isRecording || isImporting || screenLive || screen.importing) return;
+    if (isRecording || isImporting || savingStills || screenLive || screen.importing) return;
     void screenCapture?.start(ensureDraft, !muted, getInsertAnchor());
   };
 
@@ -335,7 +341,10 @@ export function RecorderScreen({
     useCallback(() => {
       opening.current = false;
       setFocused(true);
-      return () => setFocused(false);
+      return () => {
+        opening.current = true;
+        setFocused(false);
+      };
     }, []),
   );
   // Light over the live camera whatever the theme: only once the camera shows (not over the
@@ -358,7 +367,7 @@ export function RecorderScreen({
     mounted.current = {
       finalize: finalizeRecording,
       place: () => newDraft.context,
-      draftId: () => draftId,
+      draftId: getDraftId,
       ensureDraft,
       insertAnchor: getInsertAnchor,
       focused: () => focused,
@@ -613,7 +622,10 @@ export function RecorderScreen({
     () => [{ videoStabilizationMode: facing === 'front' ? 'off' : stabilization }, { fps: 30 }],
     [facing, stabilization],
   );
-  const outputs = useMemo(() => [videoOutput], [videoOutput]);
+  const outputs = useMemo(
+    () => (photoOutput ? [videoOutput, photoOutput] : [videoOutput]),
+    [videoOutput, photoOutput],
+  );
 
   // Tap-to-focus: meters 3A (AF/AE/AWB) to the tapped point and shows a reticle there. Honors
   // VisionCamera's focus guidance (supportsFocusMetering guard; steady while filming, snappy
@@ -646,7 +658,7 @@ export function RecorderScreen({
 
   const onToggle = useCallback(async () => {
     const starting = !recordingShownNow();
-    if (starting && !diskAllowsTake()) {
+    if (starting && (opening.current || savingStills || !diskAllowsTake())) {
       recordingShown.set(recordingShownNow());
       return;
     }
@@ -664,13 +676,14 @@ export function RecorderScreen({
     callActive,
     acquireForShutter,
     diskAllowsTake,
+    savingStills,
   ]);
 
   // The first shutter held owns the take, including while waiting for audio focus.
   const [hold] = useState(() => new RecordingHold());
   const onHoldStart = useCallback(
     async (source: ShutterSource = 'touch') => {
-      if (!recordingShownNow() && !diskAllowsTake()) {
+      if (!recordingShownNow() && (opening.current || savingStills || !diskAllowsTake())) {
         recordingShown.set(recordingShownNow());
         return;
       }
@@ -690,6 +703,7 @@ export function RecorderScreen({
       recordingShownNow,
       recordingShown,
       diskAllowsTake,
+      savingStills,
     ],
   );
   const onHoldEnd = useCallback(
@@ -719,6 +733,7 @@ export function RecorderScreen({
     onHoldEnd,
     onFocus,
     enabled: recordEnabled,
+    shutterEnabled: recordEnabled && !savingStills,
     neutralZoom,
     minZoom: device?.minZoom ?? 1,
     maxZoom: device ? Math.min(device.maxZoom, MAX_ZOOM_FACTOR) : 1,
@@ -821,11 +836,16 @@ export function RecorderScreen({
   // Close: finalize any in-flight clip (saving it into the draft) before the shell leaves, so the
   // segment isn't lost when the camera unmounts. (Hooks above the early returns register the same
   // finalize for navigation from outside, see `registerRecorder`.)
-  const handleClose = () => void finalizeRecording().then(() => onClose({ draftId }));
+  const handleClose = () => {
+    if (opening.current) return;
+    opening.current = true;
+    void finalizeRecording().then(() => onClose({ draftId: getDraftId() }));
+  };
   const historyDisabled =
     history.busy ||
     takeBusy ||
     startQueued ||
+    savingStills ||
     screen.starting ||
     screen.importing ||
     isImporting ||
@@ -837,6 +857,39 @@ export function RecorderScreen({
     shutterStarting.current === 0 &&
     !recordingShownNow() &&
     !recordingShown.get();
+
+  const canCaptureStill =
+    Boolean(device) &&
+    recordEnabled &&
+    cameraActive &&
+    appActive &&
+    !takeBusy &&
+    !preparingVoiceover &&
+    !isImporting &&
+    !screen.importing &&
+    !screen.starting &&
+    !startQueued;
+  const takeStill = (narrate: boolean) => {
+    if (
+      !canCaptureStill ||
+      opening.current ||
+      recordingShownNow() ||
+      shutterStarting.current > 0 ||
+      !diskAllowsTake()
+    )
+      return;
+    haptics.tap();
+    const saved = captureStill();
+    if (narrate) {
+      setPreparingVoiceover(true);
+      void saved.then((beat) => {
+        setPreparingVoiceover(false);
+        if (beat && mounted.current?.focused()) {
+          open(() => onEdit(beat.draftId, { clipId: beat.clipId, voiceover: true }));
+        }
+      });
+    }
+  };
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -1052,7 +1105,7 @@ export function RecorderScreen({
               isRecording={(isRecording && recordStoppedAt == null) || startQueued}
               cameraReady={cameraReady}
               dragging={dragging}
-              enabled={recordEnabled}
+              enabled={recordEnabled && !savingStills}
               onToggle={onToggle}
               testID="recorder.record"
             />
@@ -1064,13 +1117,22 @@ export function RecorderScreen({
             {/* Faded out with the record button during a drag so the trash has clear space. */}
             <Animated.View
               style={[styles.importWrap, CONTROLS_FADE, { opacity: dragging ? 0 : 1 }]}>
+              <RecorderRoundButton
+                icon="camera.fill"
+                label="Capture still"
+                testID="recorder.captureStill"
+                busy={preparingVoiceover}
+                disabled={!canCaptureStill && !preparingVoiceover}
+                onPress={() => takeStill(false)}
+              />
               <AddMenu
+                onCaptureAndNarrate={canCaptureStill ? () => takeStill(true) : undefined}
                 onImport={importMedia}
                 onRecordScreen={recordScreen}
                 onFromAnotherPulse={anotherPulse.action?.onPress}
                 // Importing works during a screen take; only a second screen take can't start.
                 screenAvailable={screenCapture != null && !screenLive}
-                disabled={isRecording || dragging || history.replaying}
+                disabled={isRecording || savingStills || dragging || history.replaying}
                 // A screen recording converting into a draft shows here too, as a Photos import.
                 busy={isImporting || screen.importing}
                 progress={isImporting ? importProgress : screen.progress}
@@ -1104,14 +1166,14 @@ export function RecorderScreen({
               }
             }}
             // Held still while a take records: it's where the take goes.
-            cursorEnabled={!isRecording && !history.replaying}
-            sortEnabled={!history.busy}
+            cursorEnabled={!isRecording && !savingStills && !history.replaying}
+            sortEnabled={!history.busy && !savingStills}
             // Drag-to-trash deletes at once.
             onDelete={deleteSegment}
             onDragActiveChange={setDragging}
             // A tapped clip opens the editor on it (in the view last used there).
             onSelect={(id) => {
-              if (!isRecording && draftId) {
+              if (!isRecording && !savingStills && draftId) {
                 open(() => onEdit(draftId, { clipId: id }));
               }
             }}
@@ -1137,6 +1199,24 @@ export function RecorderScreen({
                 onCycleStabilization={cycleStabilization}
                 onToggleMute={onToggleMute}
               />
+              <View style={styles.stillActions}>
+                <RecorderCommandButton
+                  title="Capture still"
+                  label="Capture still"
+                  icon="camera.fill"
+                  disabled={!canCaptureStill}
+                  onPress={() => takeStill(false)}
+                  testID="recorder.tools.captureStill"
+                />
+                <RecorderCommandButton
+                  title="Still + voiceover"
+                  label="Capture still and narrate"
+                  icon="mic.fill"
+                  disabled={!canCaptureStill}
+                  onPress={() => takeStill(true)}
+                  testID="recorder.tools.narrateStill"
+                />
+              </View>
             </View>
           )}
           {ScreenStopPill && (screenHere || screenStartingHere) && (
@@ -1187,7 +1267,9 @@ export function RecorderScreen({
                     editTip.retire();
                     open(() => onEdit(draftId, { anchor: getInsertAnchor() }));
                   }}
-                  disabled={!canOpenEdit || isRecording || dragging || history.replaying}
+                  disabled={
+                    !canOpenEdit || isRecording || savingStills || dragging || history.replaying
+                  }
                   testID="recorder.edit"
                 />
                 {canOpenEdit && editTip.mounted && (
@@ -1212,7 +1294,7 @@ export function RecorderScreen({
                 <ExportButton
                   narrow={narrowCommands}
                   onPress={() => open(() => onExport(draftId))}
-                  disabled={isRecording || dragging || history.replaying}
+                  disabled={isRecording || savingStills || dragging || history.replaying}
                   testID="recorder.export"
                 />
               )}
@@ -1269,6 +1351,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   bottom: { alignItems: 'center', gap: Spacing.three },
+  // Both actions meet at the middle of the phone as an alternative to crossing the shutter row.
+  stillActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: Spacing.one,
+    marginTop: Spacing.two,
+  },
   commands: {
     alignSelf: 'stretch',
     flexDirection: 'row',
@@ -1287,9 +1377,6 @@ const styles = StyleSheet.create({
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
   buttonRow: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
-  // The + sits at the midpoint of the gap between the record button's right edge and the
-  // screen edge: 75% marks the center of the right half, +19 shifts past the button's
-  // half-width (38/2), -22 centers the 44pt circle on that point.
   // Over the record button (centred in the row), for the record tip's arrow.
   recordTip: {
     position: 'absolute',
@@ -1301,10 +1388,12 @@ const styles = StyleSheet.create({
   },
   importWrap: {
     position: 'absolute',
-    left: '75%',
-    marginLeft: RECORD_BUTTON_SIZE / 4 - 22,
-    top: '50%',
-    marginTop: -22,
+    left: '50%',
+    right: 0,
+    marginLeft: RECORD_BUTTON_SIZE / 2,
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    alignItems: 'center',
   },
   // Centre the history pair in the gap opposite Add, independent of the shutter.
   historySlot: {

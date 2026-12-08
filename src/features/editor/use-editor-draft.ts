@@ -11,6 +11,7 @@ import { useToast } from '@/features/toast/toast-provider';
 import { absolutize } from '@/utils/file-store';
 import {
   canonicalEdit,
+  sameHoldFrame,
   editTimelineMs,
   effMs,
   parseEdit,
@@ -68,13 +69,15 @@ const sourceMsOf = (s: Segment) =>
 function withPending(s: Segment, value: EditValue | undefined): Segment {
   if (value === undefined) return s;
   const editState = segmentEditValue(s, value);
-  return {
+  const edited = {
     ...s,
     editState,
     editedFilename: null,
     voiceoverLineage: originalVoiceoverLineage(s),
     editedDurationMs: editState ? editTimelineMs(editState) : null,
   };
+  if (s.holdEndMs && !sameHoldFrame(s, edited)) return { ...edited, holdEndMs: null };
+  return edited;
 }
 
 /** Position of `id` in `order`; ids it doesn't name go last, in their own order. */

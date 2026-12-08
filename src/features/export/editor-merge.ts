@@ -25,6 +25,7 @@ export function toMergeClip(s: Segment): MergeClip {
     uri: absolutize(r.file),
     startMs: r.inMs,
     endMs: r.outMs,
+    ...(s.holdEndMs && { holdEndMs: s.holdEndMs }),
     speed: r.speed,
     muted: r.muted,
     rotation: ((4 - r.rotation) % 4) * 90,

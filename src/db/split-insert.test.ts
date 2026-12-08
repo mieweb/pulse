@@ -1288,6 +1288,35 @@ describe('standalone split at playhead', () => {
     },
   );
 
+  it('retains a crossing callout on both halves and the frozen interval only on its original last frame', async () => {
+    const t = await setup();
+    const arrow = {
+      id: 'arrow',
+      type: 'arrow',
+      x: 0.2,
+      y: 0.6,
+      startMs: 1000,
+      endMs: 4400,
+      holdAtMs: 3500,
+    };
+    conn.runSync(
+      'UPDATE segments SET hold_end_ms = ?, callouts = ? WHERE id = ?',
+      1500,
+      JSON.stringify([arrow]),
+      t.a,
+    );
+    const [original] = await segmentsForDraft(t.d);
+    const receipt = await splitSegment(t.d, t.anchor(original, 1500));
+    retained.push(receipt.before);
+    const [left, right] = await segmentsForDraft(t.d);
+    const [leftArrow] = JSON.parse(left.callouts!);
+    expect(leftArrow).toMatchObject({ id: 'arrow', startMs: 1000, endMs: 1500 });
+    expect(leftArrow).not.toHaveProperty('holdAtMs');
+    expect(JSON.parse(right.callouts!)).toMatchObject([
+      { startMs: 1500, endMs: 4400, holdAtMs: 3500 },
+    ]);
+  });
+
   it('keeps trim/reset within each standalone half and normalizes a legacy source', async () => {
     const t = await setup(true);
     const receipt = await splitSegment(t.d, t.anchor());

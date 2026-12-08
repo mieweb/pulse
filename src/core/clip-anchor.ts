@@ -38,6 +38,8 @@ export type ClipSplit = {
 
 export type ClipAnchor = { before: string; next?: string; split?: ClipSplit } | { at: 'end' };
 
+type EditorReturn = ClipAnchor & { narrateStillId?: string };
+
 export const END: ClipAnchor = { at: 'end' };
 
 export function isEnd(anchor: ClipAnchor): anchor is { at: 'end' } {
@@ -285,7 +287,7 @@ const expected = new Map<
     arms: number;
     ids: string[];
     splits: SplitReceipt[];
-    returnTo: ClipAnchor | null;
+    returnTo: EditorReturn | null;
     onDiscard?: (split: SplitReceipt) => void;
   }
 >();
@@ -378,13 +380,13 @@ export function takeClipSplits(draftId: string): SplitReceipt[] {
  * instead of after the clips added meanwhile. Kept only while an editor is armed on the draft; a
  * later call replaces it.
  */
-export function returnEditorTo(draftId: string, anchor: ClipAnchor): void {
+export function returnEditorTo(draftId: string, anchor: EditorReturn): void {
   const entry = expected.get(draftId);
   if (entry) entry.returnTo = anchor;
 }
 
 /** The place `returnEditorTo` left for the draft's editor (null if none), and forget it. */
-export function takeEditorReturn(draftId: string): ClipAnchor | null {
+export function takeEditorReturn(draftId: string): EditorReturn | null {
   const entry = expected.get(draftId);
   if (!entry) return null;
   const { returnTo } = entry;

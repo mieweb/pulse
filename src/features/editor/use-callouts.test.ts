@@ -106,7 +106,7 @@ it.each([endMs, 9254.478])(
     // Also repairs a reopened draft whose earlier timing edits reached outside the saved path.
     const prior = { ...original, endMs: previousEnd };
     const editor = mount(prior);
-    editor.trim('target', 'endMs', 9254.478);
+    editor.trim('target', 'endMs', { ms: 9254.478 });
     expect(mockTrack).toHaveBeenCalledWith(
       'file:///baked.mp4',
       { startMs, endMs: 9254.478, referenceMs, x: ref.referenceX, y: ref.referenceY },
@@ -129,8 +129,8 @@ it.each([endMs, 9254.478])(
 
 it('retains sampled coverage for an immediate shorten and regrow inside the saved path', () => {
   const editor = mount({ ...original, startMs: referenceMs });
-  editor.trim('target', 'startMs', startMs);
-  editor.trim('target', 'endMs', referenceMs + 1);
+  editor.trim('target', 'startMs', { ms: startMs });
+  editor.trim('target', 'endMs', { ms: referenceMs + 1 });
   expect(mockTrack).not.toHaveBeenCalled();
   expect(mockEdit.mock.calls.map(([, , , after]) => after?.follow)).toEqual([follow, follow]);
 });
@@ -165,7 +165,7 @@ it.each([
       rows.filter(([ms], i) => ms < c.scan[1] && (ms >= c.scan[0] || rows[i + 1]?.[0] > c.scan[0])),
     );
     const editor = mount(split);
-    editor.trim('target', c.side, c.edge);
+    editor.trim('target', c.side, { ms: c.edge });
     await editor.waitForDetection();
     expect(mockTrack.mock.calls[0][1]).toEqual({
       x: ref.referenceX,
@@ -184,7 +184,7 @@ it('preserves the previous timing and path when tracking is cancelled or fails',
   const editor = mount();
   const gate = Promise.withResolvers<FollowSample[]>();
   mockTrack.mockReturnValueOnce(gate.promise);
-  editor.trim('target', 'endMs', 9254.478);
+  editor.trim('target', 'endMs', { ms: 9254.478 });
   editor.cancelTracking();
   expect(mockTrack.mock.calls[0][2].aborted).toBe(true);
   gate.resolve([held, next]);
@@ -193,7 +193,7 @@ it('preserves the previous timing and path when tracking is cancelled or fails',
   expect(mockToast).not.toHaveBeenCalled();
 
   mockTrack.mockRejectedValueOnce(new Error('Source unavailable'));
-  editor.trim('target', 'endMs', 9254.478);
+  editor.trim('target', 'endMs', { ms: 9254.478 });
   await editor.waitForDetection();
   expect(mockEdit).not.toHaveBeenCalled();
   expect(mockToast).toHaveBeenCalledWith(
@@ -429,7 +429,7 @@ it.each([
 
 it('sets explicit end provenance even when the designer chooses the detected end again', () => {
   const editor = mount({ ...staticMark, endMode: 'automatic' });
-  editor.trim(staticMark.id, 'endMs', staticMark.endMs);
+  editor.trim(staticMark.id, 'endMs', { ms: staticMark.endMs });
   expect(mockEdit.mock.calls[0][3]).toMatchObject({ endMode: 'manual', endMs: staticMark.endMs });
 });
 
@@ -493,7 +493,62 @@ it('keeps the detected end when stopping follow and preserves explicit End here 
     follow: undefined,
   });
   const placed = { ...legacy, endMs: 6180, endMode: 'automatic' as const };
-  mount(placed).trim(placed.id, 'endMs', 8900);
+  mount(placed).trim(placed.id, 'endMs', { ms: 8900 });
   expect(mockTrack).not.toHaveBeenCalled();
   expect(mockEdit.mock.calls[1][3]).toEqual({ ...placed, endMode: 'manual', endMs: 8900 });
 });
+
+it('tracks a tap on a narrated hold using its last real source picture', async () => {
+  const editor = mount(staticMark);
+  const { clip } = trimmedBeat();
+  const heldFrame: FollowSample = [8960, 0.24, 0.36, 1, true];
+  mockTrack.mockResolvedValue([heldFrame]);
+  editor.placeSpotlight(
+    { clip, startMs: 9500, endMs: 11000, frameMs: 40, holdAtMs: 9000 },
+    0.24,
+    0.36,
+    canvasAspect,
+  );
+  await editor.waitForDetection();
+  expect(mockTrack.mock.calls[0][1]).toMatchObject({
+    startMs: 8999.999,
+    referenceMs: 8999.999,
+    endMs: 9000,
+  });
+  const after = mockEdit.mock.calls[0][3]!;
+  expect(after).toMatchObject({
+    startMs: 9500,
+    endMs: 11000,
+    holdAtMs: 9000,
+    follow: { startMs: 9500, endMs: 11000, referenceMs: 8960 },
+  });
+  expect(followSamples(after.follow!)).toEqual([heldFrame]);
+});
+
+it.each([
+  { locked: true, expectedEnd: 11000 },
+  { locked: false, expectedEnd: 8960 },
+])(
+  'uses the final source lock ($locked) for the spotlight end on a narrated hold',
+  async ({ locked, expectedEnd }) => {
+    const editor = mount(staticMark);
+    const { clip } = trimmedBeat();
+    mockTrack.mockResolvedValue([
+      [5800, 0.24, 0.36, 1, true],
+      [8960, 0.3, 0.4, locked ? 0.8 : 0, locked],
+    ]);
+    editor.placeSpotlight(
+      { clip, startMs: 5800, endMs: 11000, frameMs: 40, holdAtMs: 9000 },
+      0.24,
+      0.36,
+      canvasAspect,
+    );
+    await editor.waitForDetection();
+    expect(mockTrack.mock.calls[0][1]).toMatchObject({ startMs: 5800, endMs: 9000 });
+    expect(mockEdit.mock.calls[0][3]).toMatchObject({
+      endMs: expectedEnd,
+      holdAtMs: 9000,
+      follow: { endMs: 11000 },
+    });
+  },
+);

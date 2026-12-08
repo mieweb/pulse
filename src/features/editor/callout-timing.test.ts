@@ -1,11 +1,15 @@
 import { expect, it } from '@jest/globals';
 import { makeFollowTrack } from '@/core/media/callout-follow';
 import type { Callout } from '@/db/callouts';
+import type { Segment } from '@/db/schema';
+import { makeExportOverlays } from '@/features/export/export-overlays';
+import { trimCallout } from '@/core/media/callout';
 import {
   calloutAnchor,
   calloutLaneTime,
-  inCalloutReviewRange,
   calloutSourceWindow,
+  calloutTimeAtOffset,
+  inCalloutReviewRange,
   layoutCallouts,
   timelineFollowSample,
 } from './callout-timing';
@@ -195,4 +199,129 @@ it('maps VFR positions and per-frame confidence through speed and trim and flags
   expect(shortCallout.terminalLossMs).toBe(3570);
   expect(shortCallout.motion?.at(-1)).toMatchObject({ ms: 3570, visible: false });
   expect(shortCallout.endMs).toBe(3770);
+});
+
+it('places and trims on the held frame and keeps the arrow with that frame through speed edits', () => {
+  const clip = { ...other, merge: { ...other.merge, endMs: 3000, holdEndMs: 4000 } };
+  const at = { clip, offsetMs: 5000, beatMs: 7000 };
+  const placed = calloutSourceWindow(at, 40);
+  expect(placed).toMatchObject({ startMs: 5000, endMs: 7000, holdAtMs: 3000 });
+  const saved = { ...arrow, clipId: clip.id, ...placed! };
+  const trimmedEnd = calloutTimeAtOffset({ ...at, offsetMs: 6000 }, 40);
+  const shortened = trimCallout(saved, 'endMs', trimmedEnd)!;
+  const sped = { ...clip, edit: { ...clip.edit, speed: 2 } };
+  const timing = layoutCallouts([shortened], [sped], { starts: [0], totalMs: 5500 });
+  expect(timing).toMatchObject([{ startMs: 3500, endMs: 4500 }]);
+  const previousFrame = { ...sped, merge: { ...sped.merge, endMs: 2000, holdEndMs: 2000 } };
+  expect(layoutCallouts([shortened], [previousFrame], { starts: [0], totalMs: 3000 })).toEqual([]);
+});
+
+it('moves across the motion/hold boundary and hides dormant source callouts during the hold', () => {
+  const clip = { ...trimmed, merge: { ...trimmed.merge, endMs: 5000, holdEndMs: 3000 } };
+  const at = { clip, offsetMs: 500, beatMs: 5000 };
+  const placed = calloutSourceWindow(at, 40)!;
+  expect(placed).toMatchObject({ startMs: 2000, endMs: 8000, holdAtMs: 5000 });
+  const crossing = { ...arrow, ...placed };
+  const timeline = { starts: [0], totalMs: 5000 };
+  expect(layoutCallouts([crossing], [clip], timeline)).toMatchObject([
+    { startMs: 500, endMs: 5000 },
+  ]);
+  // Extending the motion to a different source frame hides only the saved frozen portion.
+  // Undoing the edit shows it again, with no write to the callout row.
+  const differentEnd = {
+    ...clip,
+    edit: { ...clip.edit, endMs: 7000 },
+    merge: { ...clip.merge, endMs: 7000, holdEndMs: 0 },
+  };
+  expect(layoutCallouts([crossing], [differentEnd], { starts: [0], totalMs: 3000 })).toMatchObject([
+    { startMs: 500, endMs: 2000 },
+  ]);
+  expect(layoutCallouts([crossing], [clip], timeline)).toMatchObject([
+    { startMs: 500, endMs: 5000 },
+  ]);
+  const motionEnd = calloutTimeAtOffset({ ...at, offsetMs: 1500 }, 40);
+  const motion = trimCallout(crossing, 'endMs', motionEnd)!;
+  expect(motion).not.toHaveProperty('holdAtMs');
+  expect(motion.endMs).toBe(4000);
+  const holdEnd = calloutTimeAtOffset({ ...at, offsetMs: 3000 }, 40);
+  expect(trimCallout(motion, 'endMs', holdEnd)).toMatchObject({ endMs: 6000, holdAtMs: 5000 });
+  expect(trimCallout(motion, 'startMs', holdEnd)).toBeNull();
+  expect(
+    layoutCallouts([{ ...arrow, startMs: 5500, endMs: 7500 }], [clip], timeline, [40]),
+  ).toEqual([]);
+});
+
+it('uses the final moving source PTS for a matching held picture in preview and export', () => {
+  const edit = { ...other.edit, speed: 2, flipped: true, rotation: 0 };
+  const clip = { ...other, edit, merge: { ...other.merge, endMs: 3000, holdEndMs: 2000 } };
+  const layout = { starts: [0], totalMs: 3500 };
+  const meta = {
+    startMs: 1000,
+    endMs: 4800,
+    referenceMs: 1000,
+    referenceX: 0.5,
+    referenceY: 0.4,
+    video: { width: 1080, height: 1920, rotation: 0 },
+  };
+  const lastPTS = 2973.25; // VFR: no frame at the source out-point.
+  const track = (lockedAtEnd: boolean): Callout => ({
+    ...arrow,
+    clipId: clip.id,
+    sourceLineage: clip.id,
+    startMs: meta.startMs,
+    endMs: meta.endMs,
+    endMode: 'manual',
+    holdAtMs: 3000,
+    frameMs: 40,
+    follow: makeFollowTrack(meta, [
+      [1000, 0.5, 0.4, 1, true],
+      [lastPTS, 0.75, 0.4, 0.9, lockedAtEnd],
+      // A path saved before trimming the source can contain actual frames beyond its new out-point.
+      [3000, 0.9, 0.6, 1, true],
+    ]),
+  });
+  for (const lockedAtEnd of [true, false]) {
+    const item = track(lockedAtEnd);
+    const [preview] = layoutCallouts([item], [clip], layout);
+    const row = {
+      id: clip.id,
+      originalFilename: 'moving.mp4',
+      durationMs: 5000,
+      holdEndMs: 2000,
+      editState: JSON.stringify(edit),
+      callouts: JSON.stringify([item]),
+    } as Segment;
+    expect(makeExportOverlays([row]).callouts).toEqual([preview]);
+    expect(preview.endMs).toBe(3300); // 1500ms of motion at 2× plus 1800ms on the frozen picture.
+    expect(timelineFollowSample(preview, 3299)).toMatchObject({
+      x: lockedAtEnd ? 0.25 : 0.5, // mirrored in both render paths
+      y: 0.4,
+      confidence: 0.9,
+      locked: lockedAtEnd,
+    });
+    expect(preview.motion?.at(-1)).toMatchObject({ ms: lastPTS / 2, visible: lockedAtEnd });
+    expect(preview.review).toEqual(lockedAtEnd ? [] : [{ startMs: lastPTS / 2, endMs: 3300 }]);
+  }
+  const [automatic] = layoutCallouts(
+    [{ ...track(false), endMode: 'automatic', endMs: lastPTS }],
+    [clip],
+    layout,
+  );
+  expect(automatic).toMatchObject({
+    endMs: lastPTS / 2,
+    terminalLossMs: lastPTS / 2,
+    reviewEndMs: 3300,
+  });
+
+  // A hold-only tap stores real source coordinates and PTS with a real-time placement offset.
+  const held = {
+    ...track(true),
+    startMs: 3400,
+    follow: makeFollowTrack({ ...meta, startMs: 3400, referenceMs: lastPTS }, [
+      [lastPTS, 0.75, 0.4, 1, true],
+    ]),
+  };
+  const [inside] = layoutCallouts([held], [clip], layout);
+  expect(inside).toMatchObject({ startMs: 1900, endMs: 3300, review: [] });
+  expect(inside.motion).toEqual([{ ms: 1900, x: 0.25, y: 0.4, visible: true }]);
 });

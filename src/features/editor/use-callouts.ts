@@ -15,6 +15,8 @@ import {
   hasAutomaticFollowEnd,
   matchesCalloutSource,
   withDetectedFollowEnd,
+  trimCallout,
+  type CalloutTime,
   type Callout,
   type CalloutData,
   type CalloutRow,
@@ -44,11 +46,22 @@ function primitive(c: Callout | null): CalloutData | null {
 
 /** A split copy can play the same source file while its original reference sits outside the
  * visible interval. Include that reference in the native read, then keep only the copy's path. */
-async function trackWindow(uri: string, window: Omit<FollowTrack, 'samples'>, signal: AbortSignal) {
-  const { startMs, endMs, referenceMs, referenceX: x, referenceY: y } = window;
-  const readStart = Math.min(startMs, referenceMs);
-  // endMs is exclusive. Leave room for the reference on the native microsecond clock.
-  const readEnd = referenceMs >= endMs ? referenceMs + 1 : endMs;
+async function trackWindow(
+  uri: string,
+  window: Omit<FollowTrack, 'samples'>,
+  signal: AbortSignal,
+  holdAtMs?: number,
+  referenceOnHold = false,
+) {
+  const { startMs, endMs, referenceX: x, referenceY: y } = window;
+  // A narrated hold repeats the last source picture before the exclusive out-point.
+  // Its authored times can exceed the media duration, even for a trimmed recording.
+  const lastPicture = holdAtMs === undefined ? Infinity : Math.max(0, holdAtMs - 0.001);
+  const sourceStart = Math.min(startMs, lastPicture);
+  const sourceEnd = Math.min(endMs, holdAtMs ?? endMs);
+  const referenceMs = referenceOnHold ? lastPicture : window.referenceMs;
+  const readStart = Math.min(sourceStart, referenceMs);
+  const readEnd = referenceMs >= sourceEnd ? referenceMs + 1 : sourceEnd;
   const frames = await trackTarget(
     uri,
     { startMs: readStart, endMs: readEnd, referenceMs, x, y },
@@ -56,8 +69,19 @@ async function trackWindow(uri: string, window: Omit<FollowTrack, 'samples'>, si
   );
   if (signal.aborted)
     throw Object.assign(new Error('Tracking was cancelled.'), { name: 'AbortError' });
-  const track = makeFollowTrack({ ...window, startMs: readStart, endMs: readEnd }, frames);
-  return sliceFollowTrack(track, startMs, endMs);
+  const track = makeFollowTrack(
+    {
+      ...window,
+      startMs: readStart,
+      endMs: readEnd,
+      referenceMs: referenceOnHold ? (frames[frames.length - 1]?.[0] ?? referenceMs) : referenceMs,
+    },
+    frames,
+  );
+  const visible = sliceFollowTrack(track, sourceStart, sourceEnd);
+  return visible.startMs === startMs && visible.endMs === endMs
+    ? visible
+    : { ...visible, startMs, endMs };
 }
 
 /** Wave 1 folded departure detection into placement. With no explicit provenance, only
@@ -117,6 +141,8 @@ async function trackPoint(
       video: { width: video.width, height: video.height, rotation: video.rotation },
     },
     signal,
+    arrow.holdAtMs,
+    arrow.holdAtMs !== undefined && referenceMs >= arrow.holdAtMs,
   );
   const lockEnd = followLockEndMs(follow, startMs, endMs);
   if (lockEnd <= startMs)
@@ -289,6 +315,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       endMs,
       frameMs: anchor.frameMs,
       endMode: 'automatic',
+      ...(anchor.holdAtMs !== undefined && { holdAtMs: anchor.holdAtMs }),
     };
     return arrow;
   }
@@ -397,6 +424,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
         ...before,
         endMode: useBeatEnd ? 'automatic' : 'manual',
         endMs: useBeatEnd ? anchor.endMs : before.endMs,
+        holdAtMs: useBeatEnd ? anchor.holdAtMs : before.holdAtMs,
       };
       return trackPoint(arrow, anchor, canvasAspect, signal);
     });
@@ -431,12 +459,13 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       const end = followLockEndMs(before.follow, before.startMs, horizon);
       after.endMs = end > before.startMs ? end : horizon;
       after.endMode = 'automatic';
+      if (after.holdAtMs !== undefined && after.endMs <= after.holdAtMs) delete after.holdAtMs;
     }
     delete after.follow;
     commit(before, after);
   }
 
-  function trim(id: string, side: 'startMs' | 'endMs', ms: number) {
+  function trim(id: string, side: 'startMs' | 'endMs', point: CalloutTime) {
     const arrow = currentValue(id);
     const automatic = arrow && hasAutomaticFollowEnd(arrow);
     const horizon = arrow ? calloutReviewEnd(arrow) : 0;
@@ -444,7 +473,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       arrow?.follow && automatic
         ? followLockEndMs(arrow.follow, arrow.startMs, horizon)
         : (arrow?.endMs ?? 0);
-    if (!arrow || (side === 'startMs' ? ms >= priorEnd : ms <= arrow.startMs)) {
+    const after = arrow && trimCallout(arrow, side, point);
+    if (!arrow || !after || (side === 'startMs' && point.ms >= priorEnd)) {
       showToast({
         kind: 'info',
         title:
@@ -452,14 +482,18 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       });
       return;
     }
-    const after = { ...arrow, [side]: ms };
     const saved = arrow.follow;
     if (side === 'endMs') after.endMode = 'manual';
     else if (saved) {
       after.endMode = automatic ? 'automatic' : 'manual';
       if (automatic) after.endMs = horizon;
     }
-    if (saved && (after.startMs < saved.startMs || after.endMs > saved.endMs)) {
+    if (
+      saved &&
+      (after.startMs < saved.startMs ||
+        after.endMs > saved.endMs ||
+        after.holdAtMs !== arrow.holdAtMs)
+    ) {
       const row = rows.find((s) => s.id === arrow.clipId);
       if (!row || !matchesCalloutSource(arrow, calloutLineage(row))) {
         showToast({ kind: 'info', title: 'The beat changed. Choose the spotlight again.' });
@@ -474,6 +508,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
             endMs: after.endMs,
           },
           signal,
+          after.holdAtMs,
         );
         return withDetectedFollowEnd({ ...after, follow });
       });

@@ -145,6 +145,16 @@ export function setPlayheadSnap(enabled: boolean): Promise<void> {
   return setSetting(PLAYHEAD_SNAP_KEY, String(enabled));
 }
 
+const EXTEND_BEAT_KEY = 'editor.voiceoverExtendBeat';
+
+export function getVoiceoverExtendBeat(): boolean {
+  return readEditorSetting(EXTEND_BEAT_KEY) !== 'false';
+}
+
+export function setVoiceoverExtendBeat(enabled: boolean): Promise<void> {
+  return setSetting(EXTEND_BEAT_KEY, String(enabled));
+}
+
 export async function setEditorView(view: EditorView): Promise<void> {
   await setSetting(EDITOR_VIEW_KEY, view);
 }
