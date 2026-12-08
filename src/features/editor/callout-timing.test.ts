@@ -101,7 +101,13 @@ it('maps VFR positions and per-frame confidence through speed and trim and flags
     { startMs: 3570, endMs: 3850 },
     { startMs: 4000, endMs: 4200 },
   ]);
-  expect(laid.motion?.map(({ ms }) => ms)).toEqual([3000, 3300, 3850]);
+  expect(laid.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+    [3000, true],
+    [3300, true],
+    [3850, true],
+    [4000, false],
+  ]);
+  expect(laid.terminalLossMs).toBe(4000);
   expect(timelineFollowSample(laid, 3049)).toMatchObject({ x: 0.2, confidence: 0, locked: false });
   expect(timelineFollowSample(laid, 3299)).toMatchObject({ x: 0.2, confidence: 1, locked: true });
   expect(timelineFollowSample(laid, 3670)).toMatchObject({
@@ -114,6 +120,24 @@ it('maps VFR positions and per-frame confidence through speed and trim and flags
 
   const shortened = { ...clip, edit: { ...clip.edit, startMs: 2200 } };
   const later = layoutCallouts([tracked], [shortened], { starts: [0], totalMs: 600 }, frames)[0];
-  expect(later.motion?.[0]).toMatchObject({ ms: 0, x: 0.6, y: 0.5 });
+  expect(later.motion?.[0]).toMatchObject({ ms: 0, x: 0.6, y: 0.5, visible: true });
   expect(later.review?.[0]).toEqual({ startMs: 0, endMs: 250 });
+
+  // The same held picture starts a terminal loss if the beat ends on the reacquisition.
+  const cut = layoutCallouts([tracked], [shortened], { starts: [0], totalMs: 250 }, frames)[0];
+  expect(cut.motion).toEqual([{ ms: 0, x: 0.6, y: 0.5, visible: false }]);
+  expect(cut.terminalLossMs).toBe(0);
+  expect(cut.review).toEqual([{ startMs: 0, endMs: 250 }]);
+  expect(timelineFollowSample(cut, 249.99)).toMatchObject({
+    confidence: 0.15,
+    x: 0.6,
+    y: 0.5,
+    visible: true, // The in-crop position remains available to Stop following.
+  });
+
+  // An authored end inside that same gap also hides at its first source PTS, at 2× speed.
+  const [shortCallout] = layoutCallouts([{ ...tracked, endMs: 2540 }], clipOrder, layout, frames);
+  expect(shortCallout.terminalLossMs).toBe(3570);
+  expect(shortCallout.motion?.at(-1)).toMatchObject({ ms: 3570, visible: false });
+  expect(shortCallout.endMs).toBe(3770);
 });

@@ -261,6 +261,10 @@ holds until the next source presentation timestamp. A lost sample retains the la
 position and records its confidence. Identical consecutive states share a record. Split
 clips keep the state on screen at the cut, including a frame held across it. Preview and
 export project these coordinates through the current crop, rotation, mirror, trim and speed.
+Both use the lock states in the visible callout interval to decide when to draw. During a
+temporary loss, the mark stays at its last reliable position. When no later frame in the
+interval regains lock, the mark disappears from the first lost frame. The authored end,
+confidence and review interval remain available when reopening a saved project.
 
 **Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
 preview enters the document with the completed path as one undoable placement.

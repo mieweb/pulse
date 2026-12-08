@@ -44,3 +44,16 @@ it('selects the moving circle and its held position, and skips a target outside 
   expect(at(214, 20, 40)).toBe(item);
   expect(at(215, 20, -20)).toBeUndefined();
 });
+
+it('passes a tap through a terminally hidden spotlight to a static callout beneath it', () => {
+  const spotlight = {
+    ...top,
+    motion: [
+      { ms: 80, x: 0.5, y: 0.5, visible: true },
+      { ms: 197.5, x: 0.5, y: 0.5, visible: false },
+    ],
+  };
+  const pick = (ms: number) => calloutAt([bottom, spotlight], ms, 50, 100, 0, top.id, 100, 200);
+  expect(pick(197.499)).toBe(spotlight);
+  expect(pick(197.5)).toBe(bottom);
+});

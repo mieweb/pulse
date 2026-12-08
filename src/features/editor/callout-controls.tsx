@@ -169,28 +169,28 @@ export function PlacementControls({
   );
 }
 
-/** Only publish a React update when the frame's displayed confidence or lock state changes. */
+/** Update the status label only when the displayed confidence or tracking state changes. */
 function FollowStatus({ arrow, timeMs }: { arrow: TimelineCallout; timeMs: SharedValue<number> }) {
   const theme = useTheme();
-  const [value, setValue] = useState(-1);
-  const { samples, startMs, endMs } = arrow;
+  const hint = 'Scrub inside the spotlight to inspect tracking';
+  const [label, setLabel] = useState(hint);
+  const { samples, startMs, endMs, terminalLossMs } = arrow;
   useAnimatedReaction(
     () => {
       const ms = timeMs.get();
       const sample = samples && ms >= startMs && ms < endMs ? sampleAt(samples, ms) : null;
-      return sample ? Math.round(sample.confidence * 100) + (sample.locked ? 0 : 101) : -1;
+      if (!sample) return hint;
+      const score = `${Math.round(sample.confidence * 100)}% confidence`;
+      if (sample.locked) return `Following target · ${score}`;
+      if (terminalLossMs !== undefined && ms >= terminalLossMs)
+        return `Lost target · ${score} · spotlight hidden`;
+      return `Lost target · ${score} · ${sample.visible ? 'holding position' : 'outside crop'}`;
     },
     (next, prev) => {
-      if (next !== prev) scheduleOnRN(setValue, next);
+      if (next !== prev) scheduleOnRN(setLabel, next);
     },
-    [samples, startMs, endMs, timeMs],
+    [samples, startMs, endMs, terminalLossMs, timeMs],
   );
-  const label =
-    value < 0
-      ? 'Scrub inside the spotlight to inspect tracking'
-      : value > 100
-        ? `Lost target · ${value - 101}% confidence · holding position`
-        : `Following target · ${value}% confidence`;
   return (
     <Text
       testID="callout.follow.confidence"

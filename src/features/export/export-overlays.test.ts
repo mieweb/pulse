@@ -7,7 +7,7 @@ import { overlayBoundaries } from '@/features/transcription/overlay-timing';
 import { calloutClockFiles, makeExportOverlays } from './export-overlays';
 
 it('invalidates saved movies for changed motion while confidence alone leaves the painted frames reusable', () => {
-  function movie(x: number, score: number, more: FollowSample[] = []) {
+  function movie(x: number, score: number, more: FollowSample[] = [], locked = false) {
     const callout: CalloutData = {
       id: 'star',
       type: 'circle',
@@ -24,7 +24,7 @@ it('invalidates saved movies for changed motion while confidence alone leaves th
           endMs: 1000,
           video: { width: 1080, height: 1920, rotation: 0 },
         },
-        [[0, 0.2, 0.4, 1, true], [150, x, 0.8, 0.96, true], [600, x, 0.8, score, false], ...more],
+        [[0, 0.2, 0.4, 1, true], [150, x, 0.8, 0.96, true], [600, x, 0.8, score, locked], ...more],
       ),
     };
     const segment = {
@@ -48,8 +48,17 @@ it('invalidates saved movies for changed motion while confidence alone leaves th
   expect(longKey).not.toBe(original.key);
   expect(longKey.length).toBe(original.key.length);
   expect(movie(0.3, 0.2).key).toBe(original.key);
-  expect(overlayBoundaries(original.callouts, original.lines)).toEqual([0, 150, 200, 900, 1000]);
+  expect(overlayBoundaries(original.callouts, original.lines)).toEqual([
+    0, 150, 200, 600, 900, 1000,
+  ]);
   expect(original.callouts[0].review).toEqual([{ startMs: 600, endMs: 1000 }]);
+  // Former exports of this row painted through the end exactly like a continuously locked mark.
+  const previousPaint = movie(0.3, 0.1, [], true);
+  expect(original.key).not.toBe(previousPaint.key);
+  const reacquired = movie(0.3, 0.1, [[950, 0.3, 0.8, 1, true]]);
+  expect(reacquired.key).toBe(previousPaint.key);
+  expect(reacquired.callouts[0].review).toEqual([{ startMs: 600, endMs: 950 }]);
+  expect(reacquired.callouts[0].terminalLossMs).toBeUndefined();
 });
 
 it('reuses the decoded row between cold frame-clock lookup and export and observes replacements', () => {

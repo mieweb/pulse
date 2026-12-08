@@ -15,7 +15,9 @@ export type TimelineCallout = Pick<
   samples?: readonly TimelineSample[];
   motion?: readonly OverlayPosition[];
   review?: { startMs: number; endMs: number }[];
+  terminalLossMs?: number;
 };
+// Sample visibility describes the point's crop for editing. Motion describes what is painted.
 type TimelineSample = OverlayPosition & { confidence: number; locked: boolean };
 type LayoutEdit = Pick<ParsedEdit, 'startMs' | 'speed'> &
   Partial<Pick<ParsedEdit, 'rotation' | 'flipped' | 'crop'>>;
@@ -26,7 +28,7 @@ export function timelineFollowSample(arrow: TimelineCallout, ms: number) {
 }
 
 /** Project the source PTS onto this copy's visible trim. Preserve which picture was already
- * displayed at the in-point. An extension beyond either analyzed edge holds and needs review. */
+ * displayed at the in-point. Unanalyzed extensions are unlocked and need review. */
 function layoutFollow(
   follow: FollowTrack,
   edit: LayoutEdit,
@@ -68,10 +70,15 @@ function layoutFollow(
   }
   append(time(follow.endMs), last, false);
 
+  // A reacquisition beyond this copy's out-point cannot restore the target in this shot.
+  let terminalIndex = samples.length;
+  while (terminalIndex > 0 && !samples[terminalIndex - 1].locked) terminalIndex--;
+  const terminalLossMs = samples[terminalIndex]?.ms;
   const motion: OverlayPosition[] = [];
   const review: { startMs: number; endMs: number }[] = [];
   for (let i = 0; i < samples.length; i++) {
-    const { ms, x, y, visible, locked } = samples[i];
+    const { ms, x, y, locked } = samples[i];
+    const visible = samples[i].visible && i < terminalIndex;
     const previous = motion[motion.length - 1];
     if (
       !previous ||
@@ -86,7 +93,7 @@ function layoutFollow(
       else review.push({ startMs: ms, endMs: end });
     }
   }
-  return { samples, motion, review };
+  return { samples, motion, review, terminalLossMs };
 }
 
 export function layoutCallouts(
