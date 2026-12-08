@@ -149,6 +149,7 @@ export type CaptionDrag = {
 
 type Props = {
   clips: EditorClip[];
+  beatTitles: ReadonlyMap<string, string | null>;
   frameMs: readonly number[];
   canvasFrameMs: number;
   covers: ReadonlyMap<string, string | null>;
@@ -189,7 +190,7 @@ type Props = {
   /** A scrub (and its fling) ended at `ms`. */
   onScrubEnd: (ms: number) => void;
   /** A tap at timeline `ms` (outside the timeline: below 0 or past the end). */
-  onTap: (ms: number) => void;
+  onTap?: (ms: number) => void;
   onTrimStart: (side: TrimSide) => void;
   /** A handle was let go at source `ms` (snapped). Returns the clip's new place on the strip. */
   onTrimEnd: (side: TrimSide, ms: number) => { leftMs: number; lengthMs: number };
@@ -300,7 +301,7 @@ export function TimelineStrip(props: Props) {
   const [handlers] = useState(() => ({
     dragStart: () => latest.current.onDragStart(),
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
-    tap: (ms: number) => latest.current.onTap(ms),
+    tap: (ms: number) => latest.current.onTap?.(ms),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
     calloutTap: (ms: number, zoom: number) => {
       const props = latest.current;
@@ -936,7 +937,19 @@ export function TimelineStrip(props: Props) {
             />
           ))}
           {clips.map((c, i) => (
-            <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
+            <ClipTile
+              key={c.id}
+              index={i}
+              label={c.label || String(i + 1)}
+              title={props.beatTitles.get(c.id) ?? null}
+              durationMs={c.lengthMs}
+              selected={selected === i}
+              startMs={layout.starts[i]}
+              onTap={props.onTap ? handlers.tap : undefined}
+              edit={c.edit}
+              motion={motion}
+              palette={palette}
+            />
           ))}
           {props.showVoiceovers &&
             voiceoverBars.map((bar) => (

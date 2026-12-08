@@ -18,6 +18,7 @@ import {
   historyMediaPaths,
   assertHistoryOwnership,
   parsePersistedHistory,
+  serializePersistedHistory,
   trimPersistedHistory,
   type PersistedHistory,
 } from '@/db/persisted-history';
@@ -121,7 +122,8 @@ function createSession(draftId: string) {
     if (removed.length) noteHeldFiles(tx, removed);
     tx.update(drafts)
       .set({
-        undoHistory: next && (next.past.length || next.future.length) ? JSON.stringify(next) : null,
+        undoHistory:
+          next && (next.past.length || next.future.length) ? serializePersistedHistory(next) : null,
       })
       .where(eq(drafts.id, draftId))
       .run();
@@ -191,7 +193,7 @@ function createSession(draftId: string) {
         throw new Error('An edit could not be saved.');
     },
     takeOut: (ids, splits) => takeOutSegments(ids, splits, undefined, draftId),
-    restore: (taken) => restoreSegments(taken, undefined, draftId),
+    restore: (taken, splits) => restoreSegments(taken, undefined, draftId, splits),
     takeOutAndCheckpoint: async (ids, splits, next, step) => {
       const taken = await takeOutSegments(
         ids,
@@ -212,10 +214,11 @@ function createSession(draftId: string) {
     restoreAndCheckpoint: (taken, next, step) =>
       restoreSegments(
         taken,
-        (tx) => {
-          checkpointAddition(next(), tx, step, 'past');
+        (tx, splits) => {
+          checkpointAddition(next(splits), tx, step, 'past');
         },
         draftId,
+        step.splits,
       ),
     drop: async (taken) => {
       drops.add(taken);

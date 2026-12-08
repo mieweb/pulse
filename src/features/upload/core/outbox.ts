@@ -16,6 +16,7 @@ import {
   serializeParts,
   setJobCancelHook,
   type JobState,
+  type Tx,
   type UploadJob,
   type UploadPart,
 } from '@/db/upload-jobs';
@@ -366,6 +367,41 @@ export function nextJobState(
   }
 }
 
+function writeTransition(
+  tx: Tx,
+  draftId: string,
+  event: JobEvent,
+  options: { now?: number; newId?: () => string } = {},
+): Transition {
+  const now = options.now ?? Date.now();
+  const newId = options.newId ?? Crypto.randomUUID;
+  const job = readJob(tx, draftId);
+  const draft =
+    tx
+      .select({ sentAt: drafts.sentAt, hostConfirmedAt: drafts.hostConfirmedAt })
+      .from(drafts)
+      .where(eq(drafts.id, draftId))
+      .get() ?? null;
+  const t = nextJobState(job, event, { now, newId, draft });
+  switch (t.kind) {
+    case 'insert':
+      tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
+      if (t.replaces) tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
+      tx.insert(uploadJobs)
+        .values({ ...t.row, draftId })
+        .run();
+      break;
+    case 'update':
+      tx.update(uploadJobs).set(t.set).where(eq(uploadJobs.draftId, draftId)).run();
+      if (t.draft) tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
+      break;
+    case 'delete':
+      tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
+      break;
+  }
+  return t;
+}
+
 /**
  * Apply `event` to the draft's job: read the job and the draft, decide, and write the result, in
  * one synchronous transaction. Subscribers to the outbox (`subscribeUploadJobs`) hear of every
@@ -377,35 +413,7 @@ export function applyTransition(
   event: JobEvent,
   options: { now?: number; newId?: () => string } = {},
 ): Transition {
-  const now = options.now ?? Date.now();
-  const newId = options.newId ?? Crypto.randomUUID;
-  const transition = db.transaction((tx) => {
-    const job = readJob(tx, draftId);
-    const draft =
-      tx
-        .select({ sentAt: drafts.sentAt, hostConfirmedAt: drafts.hostConfirmedAt })
-        .from(drafts)
-        .where(eq(drafts.id, draftId))
-        .get() ?? null;
-    const t = nextJobState(job, event, { now, newId, draft });
-    switch (t.kind) {
-      case 'insert':
-        tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
-        if (t.replaces) tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
-        tx.insert(uploadJobs)
-          .values({ ...t.row, draftId })
-          .run();
-        break;
-      case 'update':
-        tx.update(uploadJobs).set(t.set).where(eq(uploadJobs.draftId, draftId)).run();
-        if (t.draft) tx.update(drafts).set(t.draft).where(eq(drafts.id, draftId)).run();
-        break;
-      case 'delete':
-        tx.delete(uploadJobs).where(eq(uploadJobs.draftId, draftId)).run();
-        break;
-    }
-    return t;
-  });
+  const transition = db.transaction((tx) => writeTransition(tx, draftId, event, options));
   if (
     transition.kind === 'insert' ||
     transition.kind === 'update' ||
@@ -623,13 +631,21 @@ async function prepareAndQueue(
  * Without a job, nothing happens.
  */
 export function cancelJob(draftId: string, reason: ReleaseRequest['reason']): void {
-  const t = applyTransition(draftId, { type: 'cancel', reason });
-  if (t.kind === 'refuse') throw refused(t, draftId);
-  if (t.kind === 'delete' && t.effects.length > 0) void runJobEffects(t.effects);
+  const afterCommit = db.transaction((tx) => cancelInTransaction(draftId, reason, tx));
+  afterCommit?.();
 }
 
-// drafts.ts's edits, Move to… and Delete take a draft's job out through `cancelJob`.
-setJobCancelHook(cancelJob);
+function cancelInTransaction(draftId: string, reason: ReleaseRequest['reason'], tx: Tx) {
+  const transition = writeTransition(tx, draftId, { type: 'cancel', reason });
+  if (transition.kind === 'refuse') throw refused(transition, draftId);
+  if (transition.kind !== 'delete') return;
+  return () => {
+    notifyUploadJobs([draftId]);
+    if (transition.effects.length) void runJobEffects(transition.effects);
+  };
+}
+
+setJobCancelHook(cancelInTransaction);
 
 /** Carry out a transition's effects: TUS deletes with the upload's token, then the release. */
 export async function runJobEffects(effects: readonly JobEffect[]): Promise<void> {

@@ -40,6 +40,15 @@ const safePath = (value: unknown): value is string =>
   !value.includes('\\') &&
   value.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 
+/** Omit absent beat titles so older readers can still open history for untitled clips. */
+export function serializePersistedHistory(history: PersistedHistory): string {
+  return JSON.stringify(history, function (key, value) {
+    return key === 'title' && value === null && typeof this.durationMs === 'number'
+      ? undefined
+      : value;
+  });
+}
+
 /** UTF-8 size without relying on a browser-only TextEncoder in React Native. */
 function byteLength(value: string): number {
   let bytes = 0;
@@ -98,6 +107,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'addedAt',
       'voiceoverLineage',
       'label',
+      'title',
       'originalFilename',
       'stillImage',
       'holdEndMs',
@@ -121,6 +131,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
       (typeof value.voiceoverLineage === 'string' &&
         isId(value.voiceoverLineage.replace(/^original:/, '')))) &&
     nullableString(value.label) &&
+    (value.title == null || typeof value.title === 'string') &&
     safePath(value.originalFilename) &&
     (value.stillImage == null || isStillImagePath(value.stillImage)) &&
     (value.holdEndMs == null || (integer(value.holdEndMs) && value.holdEndMs >= 0)) &&
@@ -358,6 +369,7 @@ export function parsePersistedHistory(
     for (const taken of takenFrom(step)) {
       for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
         row.addedAt ??= 0;
+        row.title ??= null;
         const lineage = lineages.get(row.id);
         if (lineage && row.voiceoverLineage == null) row.voiceoverLineage = lineage;
       }
@@ -670,7 +682,7 @@ export function trimPersistedHistory(
   };
   const tooLarge = () => {
     if (out.past.length + out.future.length > HISTORY_MAX_STEPS) return true;
-    if (byteLength(JSON.stringify(out)) > HISTORY_MAX_JSON_BYTES) return true;
+    if (byteLength(serializePersistedHistory(out)) > HISTORY_MAX_JSON_BYTES) return true;
     let total = 0;
     for (const path of historyMediaPaths(out)) {
       if (livePaths.has(path)) continue;

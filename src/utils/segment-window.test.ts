@@ -136,6 +136,13 @@ describe('segmentSignature', () => {
     expect(segmentSignature(reEdited)).not.toBe(segmentSignature(edited));
   });
 
+  it('keeps the same preview and media cache keys when a beat is titled or cleared', () => {
+    const clip = seg({ id: 'a', label: '3', editState: edit() });
+    const signature = segmentSignature([clip]);
+    expect(segmentSignature([{ ...clip, title: 'Trailhead' }])).toBe(signature);
+    expect(segmentSignature([{ ...clip, title: null }])).toBe(signature);
+  });
+
   it('is stable when nothing changed', () => {
     const a = [seg({ id: 'a', editedFilename: 'a.edited.100.mp4' })];
     const b = [seg({ id: 'a', editedFilename: 'a.edited.100.mp4' })];

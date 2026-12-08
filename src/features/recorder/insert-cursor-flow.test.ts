@@ -102,9 +102,11 @@ describe('the recorder’s insert cursor over real inserts', () => {
   it.each([0, 1, 2, 3])('records at wheel boundary %i of a three-clip draft', async (index) => {
     const draft = await abc();
     const before = ids(draft);
-    const picker = insertionPicker(before, await segmentsForDraft(draft), END)!;
+    const beats = await segmentsForDraft(draft);
+    beats[1].title = 'Crossing';
+    const picker = insertionPicker(before, beats, END)!;
     expect(picker.config).toMatchObject({
-      titles: ['Start', 'Before beat 2', 'Before beat 3', 'End'],
+      titles: ['Start', 'Before Crossing', 'Before Beat 3', 'End'],
       selectedIndex: 3,
     });
     const cursor =
@@ -123,7 +125,7 @@ describe('the recorder’s insert cursor over real inserts', () => {
     const touch = anchorAtBoundary(1, order);
     const afterDrop = insertionPicker(order, rows, touch)!;
     expect(afterDrop.config.selectedIndex).toBe(1);
-    expect(afterDrop.config.titles).toEqual(['Start', 'Before beat 2', 'Before beat 1', 'End']);
+    expect(afterDrop.config.titles).toEqual(['Start', 'Before Beat 2', 'Before Beat 1', 'End']);
     expect(
       afterDrop.selection(
         { index: 0, revision: beforeDrop.config.revision, selectionId: 1 },

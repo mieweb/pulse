@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
+import { beatDisplayName } from '@/utils/beat-name';
 import { END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
@@ -49,7 +50,7 @@ import {
 } from './callout-timing';
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
-import { CommandButton, ViewSwitcher } from '@/features/editor/editor-controls';
+import { CommandButton, RibbonButton, ViewSwitcher } from '@/features/editor/editor-controls';
 import { useFrameRates } from '@/features/editor/use-frame-rates';
 import {
   flushDraftWrites,
@@ -64,7 +65,7 @@ import {
   TOOLBAR_HEIGHT,
 } from '@/features/editor/clip-toolbar';
 import { CropEditor } from '@/features/editor/crop-editor';
-import { DescriptionSheet } from '@/features/editor/description-sheet';
+import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
 import { historyPreviewRows, type HistoryDirection } from './history-preview';
 import { HistoryButtons, HistoryPreviewSheet } from './history-preview-sheet';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
@@ -92,12 +93,13 @@ import {
   playheadSnapTargets,
   timelineLayout,
 } from '@/features/editor/timeline-geometry';
-import { captionYQuery } from '@/db/captions';
 import {
   allSegments,
   cutSegmentRange,
   cutTranscriptRanges,
+  draftDisplayName,
   editBeatTranscripts,
+  editorDraftQuery,
   segmentsForDraft,
   setDraftCaptionY,
   splitSegment,
@@ -140,6 +142,7 @@ import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
+import type { RibbonHelpId } from '@/features/tips/tips';
 import { useTip } from '@/features/tips/use-tip';
 import { useToast } from '@/features/toast/toast-provider';
 import { captionStyleFor } from '@/features/transcription/caption-style';
@@ -239,8 +242,8 @@ function usePlaybackSessionOnReturn(enabled = true) {
  * merged at the playhead. Captions show over the preview (drag one to move them all) and on a
  * lane under the clips; their edits are kept per clip, so trims and reorders carry them along.
  *
- * The sticky right-edge "+" inserts at the nearest beat boundary in Clips view (a midpoint goes
- * after), or at the exact playhead in Timeline view, splitting metadata when inside a clip.
+ * The sticky right-edge "+" inserts at the nearest beat boundary in Cards view (a midpoint goes
+ * after), or at the exact playhead in Tracks view, splitting metadata when inside a clip.
  * At the end it appends. It offers recordings, imports and screen takes;
  * the playhead then sits after the addition. One undo reverses the split and insertion together.
  * Split, on the main toolbar and in Edit, cuts at the exact playhead in either view without
@@ -273,6 +276,11 @@ export function EditorScreen({
   const theme = useTheme();
   const draft = useEditorDraft(draftId);
   const { clips, covers, options } = draft;
+  // Titles are editor metadata. A rename must not replace the clips driving native playback.
+  const beatTitles = useMemo(
+    () => new Map(draft.segments.map((segment) => [segment.id, segment.title?.trim() || null])),
+    [draft.segments],
+  );
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
   const callouts = useCallouts(draftId, draft.segments, draft.ready);
   const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
@@ -309,19 +317,16 @@ export function EditorScreen({
   const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
-    data: captionRows,
+    data: draftRows,
     updatedAt: draftRowUpdatedAt,
-    error: captionError,
-  } = useLiveQuery(captionYQuery(draftId), [draftId]);
-  const captionYValue = captionRows[0]?.captionY;
-  const [descriptionForm, setDescriptionForm] = useState<{
-    draftId: string;
-    initial: string | null;
-    generated: boolean;
-  } | null>(null);
+    error: draftRowError,
+  } = useLiveQuery(editorDraftQuery(draftId), [draftId]);
+  const project = draftRows[0]?.id === draftId ? draftRows[0] : undefined;
+  const captionYValue = project?.captionY;
+  const [textField, setTextField] = useState<EditorTextField | null>(null);
   const history = useEditorHistory(
     draftId,
-    draft.ready && draftRowUpdatedAt !== undefined && captionError === undefined,
+    draft.ready && draftRowUpdatedAt !== undefined && draftRowError === undefined,
     clips,
     draft.setValue,
     draft.reorder,
@@ -346,10 +351,12 @@ export function EditorScreen({
     !!status?.ready,
   );
 
-  // Clips (thumbnails, for picking and reordering) or Timeline (lengths, scrub, trim): the one
-  // last switched to, remembered across sessions (Clips the first time).
+  // Cards (thumbnails, for picking and reordering) or Tracks (lengths, scrub, trim): the one
+  // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
+  const [ribbonHelp, setRibbonHelp] = useState<RibbonHelpId | null>(null);
+  const dismissRibbonHelp = useCallback(() => setRibbonHelp(null), []);
   const { width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
   const textSizeKey = useTextSizeKey();
@@ -569,11 +576,16 @@ export function EditorScreen({
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
   // In edit mode the clip being edited is the one under the playhead: scrubbing, flinging or
   // playing onto another clip moves the selection (and its red frame) with it.
+  const showBeatOverlay = view === 'timeline' && !placing && !choosingShape && !cropping;
   const tracked = usePlayheadClip(
     layout.starts,
     values.timeMs,
-    mode === 'edit' || (voiceoverMode && extendBeat && !playing),
+    mode === 'edit' || showBeatOverlay || (voiceoverMode && extendBeat && !playing),
   );
+  const previewBeat = showBeatOverlay ? clips[tracked] : undefined;
+  const previewBeatName =
+    previewBeat &&
+    beatDisplayName(previewBeat.label || String(tracked + 1), beatTitles.get(previewBeat.id));
   const candidate = draft.segments[tracked];
   const candidateId = candidate && canNarrateStill(candidate) ? candidate.id : undefined;
   // Follow the scrubber between takes. Keep the target of a recording or failed save
@@ -612,13 +624,33 @@ export function EditorScreen({
   const [editOn, setEditOn] = useState(-1);
   const current =
     mode !== 'edit' ? -1 : tracked >= 0 ? tracked : editOn < clips.length ? editOn : -1;
-  /** `label`: clip `i`'s, when `clips` is still in the order before a reorder. */
-  const enterEdit = (i: number, label = clips[i]?.label) => {
+  // After a reorder, the moved clip is still at its old index in this render.
+  const enterEdit = (i: number, clip = clips[i]) => {
     setEditOn(i);
     setMode('edit');
-    AccessibilityInfo.announceForAccessibility(Announce.editingClip(label || String(i + 1)));
+    const label = clip?.label || String(i + 1);
+    const title = clip && beatTitles.get(clip.id);
+    const name = view === 'clips' && title ? `${label}, ${title}` : title || label;
+    AccessibilityInfo.announceForAccessibility(Announce.editingClip(name));
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
+
+  // Help belongs to the ribbon where it was opened. Close it when that editor context changes.
+  useEffect(
+    () => dismissRibbonHelp,
+    [
+      dismissRibbonHelp,
+      focused,
+      draftId,
+      mode,
+      cropping,
+      choosingShape,
+      historyDirection,
+      textField,
+      transcriptSession,
+      narrationTranscript,
+    ],
+  );
 
   // Android back leaves crop, typing, the speed row or a mode first, then the editor (only while
   // the editor is on screen: a screen pushed over it handles its own back).
@@ -627,6 +659,7 @@ export function EditorScreen({
     cropping: cropping !== null,
     typing: typing !== null,
     cancelShape: choosingShape ? cancelShape : undefined,
+    dismissHelp: ribbonHelp ? dismissRibbonHelp : undefined,
     tools,
     mode,
     setCropping,
@@ -655,7 +688,7 @@ export function EditorScreen({
       history.keepEmptyOpen,
     );
     // Drizzle can retain an earlier error after a successful read; updatedAt marks usable rows.
-    const draftExists = draftRowUpdatedAt === undefined ? undefined : captionRows.length > 0;
+    const draftExists = draftRowUpdatedAt === undefined ? undefined : draftRows.length > 0;
     if (
       left.current ||
       !focused ||
@@ -671,7 +704,7 @@ export function EditorScreen({
     clips.length,
     history.keepEmptyOpen,
     allowEmpty,
-    captionRows.length,
+    draftRows.length,
     draftRowUpdatedAt,
     onClose,
   ]);
@@ -809,7 +842,10 @@ export function EditorScreen({
     haptics.drop();
     history.record(null);
     draft.reorder(ids);
-    enterEdit(ids.indexOf(held), clips.find((c) => c.id === held)?.label);
+    enterEdit(
+      ids.indexOf(held),
+      clips.find((c) => c.id === held),
+    );
     let at = 0;
     for (const id of ids) {
       if (id === held) break;
@@ -1125,7 +1161,12 @@ export function EditorScreen({
 
   const captionsTip = useTip(
     'captions',
-    draft.loaded && clips.length > 0 && mode === 'main' && captionStatus === 'no-model',
+    focused &&
+      !ribbonHelp &&
+      draft.loaded &&
+      clips.length > 0 &&
+      mode === 'main' &&
+      captionStatus === 'no-model',
     { delayMs: 800 },
   );
 
@@ -1323,7 +1364,7 @@ export function EditorScreen({
   const openTranscript = () => {
     if (splitting.current || history.busy || add.busy || voiceover.busy) return;
     ctl.pause();
-    const sources: TranscriptSource[] = clips.flatMap((clip) => {
+    const sources: TranscriptSource[] = clips.flatMap((clip, index) => {
       const segment = segmentOf(clip.id);
       if (!segment) return [];
       const own = clipWords(segment, captions.clipRows);
@@ -1336,7 +1377,7 @@ export function EditorScreen({
           sourceKey: clip.sourceKey,
           uri: clip.uri,
           sourceMuted: voiceover.sourceMuted,
-          label: `Beat ${clip.label ?? clips.indexOf(clip) + 1}`,
+          label: beatDisplayName(clip.label || String(index + 1), segment.title),
           hasTranscript: !!own && !own.failed,
           words: wordsOf(clip.id),
           recordedWords: recording?.words,
@@ -1568,11 +1609,41 @@ export function EditorScreen({
   const voiceoverEntryDisabled = addBusy || voiceover.busy;
   const showVoiceovers = voiceoverMode || voiceover.takes.length > 0;
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
-  const canDescribe = description !== undefined && !libraryNewerSchema() && !voiceoverEntryDisabled;
-  const openDescription = () => {
-    if (!canDescribe) return;
+  const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
+  const placeLabel = project
+    ? (placeLabels?.(project.contextServer, project.contextRef) ?? project.contextLabel)
+    : null;
+  const projectTitle = draftDisplayName(project?.name ?? null, placeLabel);
+  const openDetails = (focus: 'title' | 'description') => {
+    if (!canEditDetails || !project || description === undefined) return;
     ctl.pause();
-    setDescriptionForm({ draftId, initial: description, generated: captions.descriptionGenerated });
+    setTextField({
+      kind: 'project-details',
+      draftId,
+      focus,
+      name: project.name,
+      fallback: draftDisplayName(null, placeLabel),
+      description,
+      generated: captions.descriptionGenerated,
+      beats: draft.orderedRows.map((beat, i) => ({
+        segmentId: beat.id,
+        label: beat.label || String(i + 1),
+        title: beat.title ?? null,
+      })),
+    });
+  };
+  const canEditBeatTitle = !!sel && metadataEditable;
+  const openBeatTitle = () => {
+    if (!sel || !canEditBeatTitle) return;
+    ctl.pause();
+    setTextField({
+      kind: 'beat-title',
+      draftId,
+      segmentId: sel.id,
+      label: sel.label || String(current + 1),
+      initial: beatTitles.get(sel.id) ?? null,
+    });
   };
   /** Opening Voiceover selects the take at the playhead. Recording needs a separate press. */
   const openVoiceover = (at?: number, takeId?: string) => {
@@ -1780,38 +1851,20 @@ export function EditorScreen({
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
     </Pressable>
   );
+  const help = { open: ribbonHelp, show: setRibbonHelp, dismiss: dismissRibbonHelp };
   const snap = (
-    <Pressable
-      testID="editor.snap"
-      accessibilityRole="switch"
-      accessibilityLabel="Snap to transitions"
-      accessibilityHint="Aligns the playhead with video cuts and narration edges while dragging."
-      accessibilityState={{ checked: snapEnabled }}
+    <RibbonButton
+      id="snap"
+      active={snapEnabled}
       onPress={toggleSnap}
-      style={styles.snapTarget}>
-      <View
-        style={[
-          styles.snapPill,
-          { backgroundColor: snapEnabled ? theme.text : theme.backgroundElement },
-        ]}>
-        <Icon
-          name={snapEnabled ? 'checkmark' : 'circle'}
-          size={13}
-          weight="semibold"
-          tintColor={snapEnabled ? theme.background : theme.text}
-        />
-        <Text
-          style={[styles.snapText, { color: snapEnabled ? theme.background : theme.text }]}
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.3}>
-          Snap
-        </Text>
-      </View>
-    </Pressable>
+      help={help}
+      testID="editor.snap"
+    />
   );
-  const switcher = !voiceoverMode && (
+  const switcher = !voiceoverMode && !placing && !choosingShape && (
     <ViewSwitcher
       view={view}
+      help={help}
       onChange={(v) => {
         setView(v);
         void setEditorView(v).catch(() => {});
@@ -1826,26 +1879,44 @@ export function EditorScreen({
           up the room). */}
       <KeyboardAvoidingView
         behavior="padding"
-        enabled={descriptionForm === null}
+        enabled={textField === null}
+        onAccessibilityEscape={ribbonHelp ? dismissRibbonHelp : undefined}
+        onStartShouldSetResponderCapture={() => {
+          if (ribbonHelp) dismissRibbonHelp();
+          return false;
+        }}
         style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
-        {!voiceoverMode && !typing && !choosingShape && description !== undefined && (
-          <Pressable
-            testID="editor.description"
-            importantForAccessibility={behindCrop}
-            accessibilityRole="button"
-            accessibilityLabel={
-              description ? 'Edit project description' : 'Add project description'
-            }
-            accessibilityValue={description ? { text: description } : undefined}
-            accessibilityState={{ disabled: !canDescribe }}
-            disabled={!canDescribe}
-            onPress={openDescription}
-            style={({ pressed }) => [styles.description, pressed && styles.descriptionPressed]}>
-            <Text numberOfLines={1} style={[styles.descriptionText, { color: theme.text }]}>
-              {description || 'Add project description'}
-            </Text>
-            <Icon name="pencil" size={14} tintColor={theme.textSecondary} />
-          </Pressable>
+        {!voiceoverMode && !typing && !choosingShape && project && (
+          <View importantForAccessibility={behindCrop}>
+            <Pressable
+              accessible={false}
+              importantForAccessibility="no"
+              focusable={false}
+              disabled={!canEditDetails || placing}
+              onPress={() => openDetails('title')}
+              style={({ pressed }) => [styles.titleRow, pressed && styles.titlePressed]}>
+              <Text
+                key={textSizeKey}
+                testID="editor.title.heading"
+                accessible
+                accessibilityRole="header"
+                numberOfLines={1}
+                style={[styles.title, { color: theme.text }]}>
+                {projectTitle}
+              </Text>
+              {canEditDetails && !placing && (
+                <Pressable
+                  testID="editor.title"
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit project title"
+                  accessibilityValue={{ text: projectTitle }}
+                  onPress={() => openDetails('title')}
+                  style={styles.editTitle}>
+                  <Icon name="pencil" size={15} tintColor={theme.textSecondary} scalesWithText />
+                </Pressable>
+              )}
+            </Pressable>
+          </View>
         )}
         <Pressable
           importantForAccessibility={behindCrop}
@@ -1861,6 +1932,7 @@ export function EditorScreen({
           accessible={!choosingShape}
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
           accessibilityState={{ disabled: playBlocked || choosingShape }}>
           {/* Created once the area is measured, at the picture's size. */}
           {showPreview && (
@@ -1912,6 +1984,15 @@ export function EditorScreen({
                 onMove={moveCaptions}
                 onTap={() => onCaptionTap(values.timeMs.get())}
               />
+            </View>
+          )}
+          {showPreview && previewBeatName && (
+            <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
+              <View testID="editor.preview-beat" style={styles.previewBeat}>
+                <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                  {previewBeatName}
+                </Text>
+              </View>
             </View>
           )}
           {placing && showPreview && (
@@ -2006,6 +2087,7 @@ export function EditorScreen({
               frameMs={frameMs}
               canvasFrameMs={canvasFrameMs}
               covers={covers}
+              beatTitles={beatTitles}
               peaks={peaks}
               snapTargets={snapTargets}
               layout={layout}
@@ -2040,7 +2122,7 @@ export function EditorScreen({
                 ctl.endScrub(ms);
                 if (voiceoverMode) voiceover.selectAt(ms);
               }}
-              onTap={onTap}
+              onTap={placing || (voiceoverMode && voiceover.busy) ? undefined : onTap}
               onTrimStart={onTrimStart}
               onTrimEnd={onTrimEnd}
             />
@@ -2049,6 +2131,7 @@ export function EditorScreen({
               snapTargets={snapTargets}
               clips={clips}
               covers={covers}
+              beatTitles={beatTitles}
               layout={layout}
               selected={current}
               values={values}
@@ -2095,7 +2178,7 @@ export function EditorScreen({
               />
             </>
           )}
-          {/* The full Add menu stays opposite the track shortcuts and also serves Clips view. */}
+          {/* The full Add menu stays opposite the track shortcuts and also serves Cards view. */}
           {!voiceoverMode && !placing && (
             <View
               style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
@@ -2359,6 +2442,7 @@ export function EditorScreen({
                   />
                 ) : !sel ? (
                   <MainToolbar
+                    key={textSizeKey}
                     canEdit={clips.length > 0 && !splitBusy && !history.busy}
                     canSplit={canSplit && !add.busy && !splitBusy && !history.busy}
                     onSplit={split}
@@ -2371,7 +2455,7 @@ export function EditorScreen({
                     captionsBusy={captionsBusy}
                     onCaptions={openCaptions}
                     onTranscript={openTranscript}
-                    onDescription={canDescribe ? openDescription : undefined}
+                    onDescription={canEditDetails ? () => openDetails('description') : undefined}
                     tip={
                       captionsTip.mounted && (
                         <TipAnchor
@@ -2391,6 +2475,9 @@ export function EditorScreen({
                   />
                 ) : (
                   <ClipToolbar
+                    key={textSizeKey}
+                    beatTitle={beatTitles.get(sel.id) ?? null}
+                    onTitle={canEditBeatTitle ? openBeatTitle : undefined}
                     muted={sel.edit.muted}
                     speed={sel.edit.speed}
                     editable={sel.editable}
@@ -2472,17 +2559,15 @@ export function EditorScreen({
           />
         )}
         {add.anotherPulseSheet}
-        {descriptionForm?.draftId === draftId && (
-          <DescriptionSheet
+        {textField?.draftId === draftId && (
+          <EditorTextSheet
             screenCapture={screenCapture}
-            draftId={draftId}
-            initial={descriptionForm.initial}
-            generated={descriptionForm.generated}
+            field={textField}
             needsSpeechModel={
               description === null &&
               (captionStatus === 'no-model' || captionStatus === 'needs-download')
             }
-            onClose={() => setDescriptionForm(null)}
+            onClose={() => setTextField(null)}
           />
         )}
         {transcriptSession && (
@@ -2500,7 +2585,7 @@ export function EditorScreen({
             }}
           />
         )}
-        {/* Android draws its tips as callouts, over everything (iOS uses the system popover). */}
+        {/* Ribbon help on all platforms, and onboarding callouts on Android. */}
         <TipLayer />
       </KeyboardAvoidingView>
     </Sortable.PortalProvider>
@@ -2510,16 +2595,16 @@ export function EditorScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   hidden: { display: 'none' },
-  description: {
+  titleRow: {
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
     paddingHorizontal: 16,
   },
-  descriptionText: { flexShrink: 1, fontSize: 15 },
-  descriptionPressed: { opacity: 0.65 },
+  editTitle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  titlePressed: { opacity: 0.65 },
+  title: { flexShrink: 1, textAlign: 'center', fontSize: 17, fontWeight: '600' },
   toolbar: {
     minHeight: TOOLBAR_HEIGHT,
     paddingHorizontal: 4,
@@ -2535,30 +2620,29 @@ const styles = StyleSheet.create({
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
+  previewBeatInset: { alignItems: 'flex-start', padding: 8 },
+  previewBeat: {
+    maxWidth: '100%',
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  previewBeatTitle: { color: '#fff', fontSize: 15, fontWeight: '500' },
   error: { position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center', padding: 16 },
   transport: {
-    height: 48,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
   },
   times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  wrappedTransport: { height: 'auto', flexDirection: 'column', alignItems: 'stretch' },
+  wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
   wrappedTimes: { flex: 0, justifyContent: 'center' },
   wrappedCell: { flex: 1, alignItems: 'center' },
   wrappedCellStart: { alignItems: 'flex-start' },
   wrappedCellEnd: { alignItems: 'flex-end' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
-  snapTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  snapPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 16,
-  },
-  snapText: { fontSize: 13, fontWeight: '600' },
   time: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],

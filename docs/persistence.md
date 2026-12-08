@@ -122,25 +122,47 @@ and uses clip speech when the narration has no audible words. It selects up to t
 from the transcript, with a 180-character budget. A generated description can change as audio
 is edited. An incomplete transcript keeps the previous wording available.
 
-A description supplied at creation or saved in the editor belongs to the author. This includes
-saving generated wording as written and clearing the field. The latter stores an empty string.
+The editor’s **Project details** sheet saves the project name, description and changed beat titles
+together. It leaves untouched fields alone, including a description regenerated while the sheet
+is open. A changed name withdraws a waiting Send because it supplies the uploaded video title.
+Changing only the local description or beat titles leaves that Send queued.
+
+A description supplied at creation or edited by the author takes precedence over later audio edits.
+**Keep this wording when the audio changes** pins a generated description as written. Clearing the field stores an
+empty string. **Keep description blank** also allows the author to leave it empty before Pulse
+has generated a description.
 Automatic writes check authorship and upload state in SQLite and preserve the draft's library
 sort position. Whole-project copies, `.pulse` files and library backups carry the text and
 its authorship. The upload's video title continues to come from the project name.
 
+### Beat titles
+
+An optional title on each segment is independent of its stable badge number. Migration
+`0034` leaves existing beats untitled. Libraries and backups from the beat-title preview
+keep their titles while receiving the still-image and narration-hold columns. The editor trims
+surrounding whitespace on save and stores a blank title as null. Renaming updates the project
+timestamp and leaves the media, captions, and cached export intact.
+
+Reordering, duplicating a project, copying beats into a project or summary, and transferring
+a `.pulse` file carry authored titles. Splitting a titled beat gives both pieces its title.
+Undoing a split keeps the current title of the first piece on the rejoined beat. Redo restores
+the other piece's own title. Each Redo also saves the rejoined beat's latest title in the same
+transaction as its cut. A later Undo can recover that title even when the whole beat was cut
+or its first surviving piece has since been deleted.
+
 ## Editor operations and Undo
 
 Choosing a media action in the editor’s **+** menu captures the insertion target for the current
-view. Opening the picker directly from the Timeline’s video track captures the same target.
+view. Opening the picker directly from the video track in **Tracks** captures the same target.
 
-- **Clips (beat list):** use the nearest clip boundary without splitting. A playhead in the first
+- **Cards** uses the nearest clip boundary without splitting. A playhead in the first
   half of a clip inserts before it; the second half inserts after it. An exact midpoint inserts
   after the clip.
-- **Timeline:** use the exact playhead position. Inside clip A, a successful addition of X commits
+- **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
 
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
-existing Pulse. In Timeline, A stays unsplit until the first new clip commits, so canceling or
+existing Pulse. In Tracks, A stays unsplit until the first new clip commits, so canceling or
 rejecting media before that leaves it unchanged. If A's source or edits change before that commit,
 the insertion is rejected instead of moving to another position. A canceled batch keeps clips
 already committed. The recorder retains its explicit insert cursor; opening it from the editor
@@ -215,7 +237,7 @@ report a recovery error and keep their history/media rather than guessing which 
 Narration follows the surviving beat ranges as above. Quiet-audio detection is not a semantic speech
 classifier; review very quiet speech and music-backed recordings before applying its proposals.
 
-One Undo step owns a Timeline split and insertion together. Undo takes the inserted clips and
+One Undo step owns a split in Tracks and insertion together. Undo takes the inserted clips and
 halves out and restores the unsplit original in one transaction; Redo restores the applied rows,
 including their edits, captions and transcripts. Media needed by either form stays held while a
 live clip or retained Undo/Redo step references it. A batch uses one split and keeps its additions

@@ -62,8 +62,8 @@ In the **unlocked recorder**, open a project with clips or record your first bea
 the lower-right Camera Control to show **Insert Position**. If another adjustment is selected,
 lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
 Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
-For example, to add a take between clips 1 and 2, slide to **Before beat 2**, then fully press
-and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
+For example, to add a take before a clip named **Crossing**, slide to **Before Crossing**, then
+fully press and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
 below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
 
 On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
@@ -124,23 +124,75 @@ The tester confirmed that the upper-left Action button and the lower-right Camer
 supported hold-to-record in the live recorder on their iPhone. The new insertion picker still
 needs a physical slide-and-record check, including thumb reach with each hand.
 
-## Editing a project description
+## Editing project details
 
-Tap the one-line description above the preview or tap **Description** in the lower editor
-toolbar. **More** brings additional toolbar buttons into view on narrow layouts. Both entries
-open the same multiline field, with **Cancel** and **Save** above the keyboard. Cancel discards
-typing. Save keeps the displayed wording through subsequent audio edits. During a screen
-recording, the sheet also shows the recording's Stop button beneath Save and Cancel.
+The heading above the preview shows the project title used in the library. Tap it or its pencil
+to edit the title. The **Description** button in the lower toolbar opens the same **Project details**
+sheet with the description ready to edit. From the clip tools, tap **Done** to return to the
+main toolbar. **More** brings offscreen tools into view.
 
-On the iPhone SE (3rd generation) simulator running iOS 26.0, a recorded test sentence
-produced a description with no transcript supplied. Both editor buttons opened the field.
-Cancelling, saving the generated wording, editing it, and clearing it were verified, including
-reopening the app after a save. On the 375 × 667 pt screen, Save and Cancel ended at y=422 and
-the keyboard began at y=451 at both default and maximum accessibility text sizes. Physical
-thumb reach with either hand, spoken VoiceOver, RTL and Android remain unverified.
-[Editor before](images/project-description/editor-before.png) ·
-[Editor after](images/project-description/editor-after.png) ·
+The sheet lists the project title, description and each beat’s title in project order. A stable
+label such as **Beat 2** identifies each beat even while its title is blank. Use the previous and
+next field buttons to move through the sheet above the keyboard. **Save** applies the edits
+together. **Cancel** discards them.
+[Description in the former heading](images/project-description/title-before.png) ·
+[Project title in the heading](images/project-description/title-after.png) ·
+[Project title and description fields](images/project-details/project-fields.png) ·
+[Numbered beat fields](images/editor-views/beat-fields.png)
+
+On the iPhone SE (3rd generation) simulator with iOS 26.0, typing immediately after opening
+the sheet changed the field selected by the entry point. UIKit exposed the title as a heading
+and the 44 × 44 pt pencil as a separate **Edit project title** button. Tapping either opened
+the sheet with the title field focused. Cancel discarded the edits. Saving
+the title, description and three beat names together survived a relaunch. Clearing one beat’s
+title preserved the others. At maximum Dynamic Type, the field buttons reached the last
+beat and returned to the first. Save and Cancel stayed above the keyboard.
+[Numbered fields at maximum text size](images/editor-views/beat-fields-maximum.png) ·
+[Actions above the keyboard](images/project-details/largest-text.png)
+
+The earlier description-editor check generated a description from recorded narration without
+a supplied transcript. Saving, editing and clearing the wording survived reopening the app.
+[Editor before descriptions](images/project-description/editor-before.png) ·
+[Generated description](images/project-description/editor-after.png) ·
 [Editing above the keyboard](images/project-description/description-keyboard.png)
+
+## Naming a beat
+
+Tap a beat in **Cards** or **Tracks**, or move the playhead to it and tap **Edit**. Choose
+**Beat title** in the lower toolbar. Save a name or clear the field to return the beat to
+its number. Opening **Beat title** again shows the full name when space is tight.
+On the same simulator, a saved name followed its beat through reorder and Undo and survived
+relaunch. The recorder strip and edit history used the saved names. The recorder’s
+accessibility labels contained the full titles when the thumbnail text was truncated.
+[Beat before naming](images/beat-titles/before.png) ·
+[Named beat after saving](images/beat-titles/after.png) ·
+[Editing one title](images/beat-titles/labels-quick.png) ·
+[Named and untitled beats in the recorder](images/beat-titles/labels-recorder.png)
+
+## Switching between Cards and Tracks
+
+In the ribbon below the picture, tap the divided rectangle for **Cards** or the waveform for
+**Tracks**. Cards shows the stable beat number above its title. In Tracks, a named beat shows
+its title in the video track and preview as the playhead crosses into the beat. An untitled
+beat shows its number in both views. Tap the magnet to toggle snapping to nearby transitions.
+The editor remembers the view and snap setting when reopened.
+[Cards and playback ribbon](images/editor-views/ribbon-icons.png) ·
+[Named beat in Tracks](images/editor-views/ribbon-tracks.png) ·
+[Preview at an untitled beat](images/beat-titles/labels-unnamed-preview.png)
+
+Hold any of the three icons to open its explanation. After lifting your finger, tap **×**
+(**Close tip**) or elsewhere to dismiss it. The controls expose the same text as accessibility
+hints and support the **Show help** accessibility action.
+[Tracks help](images/editor-views/help-tracks.png) · [Snap help at maximum text size](images/editor-views/help-snap-large.png)
+
+The iPhone SE simulator verified short taps, holding either inactive view and holding the
+magnet with snapping on and off. Holding opened help and preserved the selected view and
+snap setting. The three targets measured at least 44 × 44 pt. At maximum Dynamic Type all
+three explanations and their close buttons fit on screen. The same drag near a cut stopped
+at 3.9 s with snapping off and at the 4.0 s cut with snapping on.
+
+These checks cover default and maximum text sizes on the simulator. Physical thumb reach
+with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
 
 ## TimeHuddle native return (#347)
 
@@ -226,13 +278,12 @@ In the editor, tapping a frame in the video strip opens the tools for that clip.
 **Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
 frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
 remain part of the editor audit below.
-The **Snap** switch beside Play is available in both views and in Voiceover. With larger
+The **Snap** magnet in the playback ribbon is available in both views and in Voiceover. With larger
 text or a narrow screen, the time readout moves to its own row above the buttons. On the
-667-point iPhone SE at maximum Dynamic Type, the idle Voiceover panel puts Snap
-above the lower half of the screen (y 239–303). **Done** at the bottom (y 613–657)
-returns to the editor, where Snap spans y 315–379 and its center is in the lower
-half. The simulator verified this path. Thumb reach from either hand remains a
-physical check. [Simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
+667-point iPhone SE simulator, build 4315 placed the magnet above the midpoint when the
+idle Voiceover panel was open. **Done** returned to the main editor, where the center of the
+magnet was 385 pt down the screen at both default and maximum text size. Physical thumb
+reach with either hand remains unverified. [Earlier simulator measurements](../screenshots/validation/voiceover-corrections/snap-simulator-report.json)
 
 On the Crop screen, Cancel and Done are still at the top (the deferred P1 item in the audit
 below). At large text sizes the title moves under them and the aspect presets wrap onto a
@@ -281,9 +332,9 @@ For narration, a simulated storage failure kept the original words and the confi
 open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
 [Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
 
-## Timeline track buttons
+## Track buttons
 
-In **Timeline**, tap the target and plus to add a spotlight at the playhead. Tap the
+In **Tracks**, tap the target and plus to add a spotlight at the playhead. Tap the
 picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
 videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
 recording. In either view, the **+** menu at the other end of the video track follows the tracks

@@ -34,7 +34,7 @@ export type HistoryDeps = {
   ) => Promise<TakenOutClips | null>;
   restoreAndCheckpoint?: (
     taken: TakenOutClips,
-    next: () => History<Step>,
+    next: (splits?: readonly SplitReceipt[]) => History<Step>,
     step: AddedStep,
   ) => Promise<void>;
   /** Commits the caption and moves its step together, then publishes the resulting stacks. */
@@ -48,7 +48,7 @@ export type HistoryDeps = {
   /** Take an addition's clips out (`takeOutSegments`, then their transcription jobs dropped). */
   takeOut: (ids: string[], splits?: readonly SplitReceipt[]) => Promise<TakenOutClips | null>;
   /** Put them back (`restoreSegments`). */
-  restore: (taken: TakenOutClips) => Promise<void>;
+  restore: (taken: TakenOutClips, splits?: readonly SplitReceipt[]) => Promise<void>;
   /** Their files, once nothing can put them back (`dropTakenOut`). */
   drop: (taken: TakenOutClips) => Promise<void>;
   /** An addition's undo or redo failed (the draft locked for upload, a write failing). */
@@ -204,14 +204,19 @@ export function createEditorHistory(deps: HistoryDeps) {
         if (deps.restoreAndCheckpoint) {
           await deps.restoreAndCheckpoint(
             step.taken,
-            () => {
+            (splits) => {
               const past = [...history.past];
-              past.splice(below ? past.lastIndexOf(below) + 1 : 0, 0, { ...step, taken: null });
+              past.splice(below ? past.lastIndexOf(below) + 1 : 0, 0, {
+                ...step,
+                ...(splits?.length ? { splits } : {}),
+                taken: null,
+              });
               return { ...history, past };
             },
             step,
           );
-        } else await deps.restore(step.taken);
+        } else if (step.splits?.length) await deps.restore(step.taken, step.splits);
+        else await deps.restore(step.taken);
       } catch (e) {
         // Not back: still redoable, unless a change came in (then its files go).
         if (!discarded() && changes === at) {

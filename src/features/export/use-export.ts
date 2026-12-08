@@ -7,6 +7,7 @@ import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { voiceoverSettingsQuery, voiceoverTakesQuery } from '@/db/voiceovers';
 import type { Segment } from '@/db/schema';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
+import { beatDisplayName } from '@/utils/beat-name';
 import { describeError } from '@/features/upload/core/upload-log';
 
 import { exportAudio, mergeWithEditor } from './editor-merge';
@@ -24,7 +25,7 @@ export type ExportState =
 /**
  * What the export screen says when the merge fails. The native text ("Clip 3 (<file>.mp4): …",
  * sometimes with encoder fallbacks appended) goes to the log, not the screen. A failing clip is
- * named by its badge (the number on its thumb), not its position in the merge: badges are kept
+ * named by its title or badge, even when its place in the merge differs: badges are kept
  * across deletes and reorders, and zero-length clips are left out of the merge.
  */
 export function exportFailureCopy(why: string, segments: Segment[]): string {
@@ -32,7 +33,7 @@ export function exportFailureCopy(why: string, segments: Segment[]): string {
   const position = Number(/\bClip (\d+)\b/.exec(why)?.[1]);
   const seg = Number.isInteger(position) ? segments[position - 1] : undefined;
   if (seg) {
-    const clip = seg.label ? `clip ${seg.label}` : 'one of the clips';
+    const clip = beatDisplayName(seg.label || String(seg.order + 1), seg.title);
     return `Pulse couldn’t add ${clip} to the video. Try again; if it fails again, replace or remove that clip.`;
   }
   return 'Pulse couldn’t put your clips together. Try again.';

@@ -18,7 +18,14 @@ describe('exportFailureCopy', () => {
   it('names the failing clip by its badge', () => {
     const why = describeError(new Error('Clip 2 (b.mp4): decoder failed.'));
     expect(exportFailureCopy(why, segments)).toBe(
-      'Pulse couldn’t add clip 2 to the video. Try again; if it fails again, replace or remove that clip.',
+      'Pulse couldn’t add Beat 2 to the video. Try again; if it fails again, replace or remove that clip.',
+    );
+  });
+
+  it('identifies a titled beat independently of its number in the native merge error', () => {
+    const titled = [{ ...segments[1], label: '7', title: 'Crossing' }];
+    expect(exportFailureCopy('Clip 1 rendered in the wrong format.', titled)).toContain(
+      'Pulse couldn’t add Crossing to the video.',
     );
   });
 

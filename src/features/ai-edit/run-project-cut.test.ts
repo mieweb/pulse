@@ -21,6 +21,7 @@ const beat: Snapshot['segments'][number] = {
   order: 0,
   addedAt: 1,
   label: null,
+  title: null,
   thumbnail: null,
   voiceoverLineage: null,
   id: 'clip',

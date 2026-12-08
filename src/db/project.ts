@@ -14,6 +14,7 @@ import {
   type HistoryOwners,
   assertHistoryOwnership,
   parsePersistedHistory,
+  serializePersistedHistory,
   remapPersistedHistory,
   missingHistoryMedia,
   trimPersistedHistory,
@@ -99,9 +100,12 @@ export const APP_SCHEMA_VERSION = journal.entries[journal.entries.length - 1].wh
 const pictureAnchorVersion = journal.entries[27].when;
 // The side-by-side iPhone preview shipped the callout columns before it included captions_off.
 export const CALLOUT_PREVIEW_SCHEMA_VERSION = 1796441323813;
+// The beat-title preview shipped its own 0032 before adopting main’s still and hold migrations.
+export const BEAT_TITLES_PREVIEW_SCHEMA_VERSION = 1796706195567;
 export const KNOWN_SCHEMA_VERSIONS = new Set([
   ...journal.entries.map((e) => e.when),
   CALLOUT_PREVIEW_SCHEMA_VERSION,
+  BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
 ]);
 
 /** The newest migration applied to `conn` (drizzle records each in `__drizzle_migrations`). */
@@ -222,8 +226,9 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, stillImage, holdEndMs, ...r }) => ({
+    return rows.map(({ callouts, stillImage, holdEndMs, title, ...r }) => ({
       ...r,
+      ...(title != null && { title }),
       ...(callouts != null && { callouts }),
       ...(stillImage != null && { stillImage }),
       ...(holdEndMs != null && { holdEndMs }),
@@ -259,11 +264,15 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
-    } else if (history && /"(?:stillImage|holdEndMs)":null/.test(row.undoHistory as string)) {
+    } else if (history && /"(?:stillImage|holdEndMs|title)":null/.test(row.undoHistory as string)) {
       // Older readers also validate dormant clip rows inside the history string.
-      row.undoHistory = JSON.stringify(history, (key, value) =>
-        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
-      );
+      row.undoHistory = JSON.stringify(history, function (key, value) {
+        return (key === 'stillImage' || key === 'holdEndMs' || key === 'title') &&
+          value === null &&
+          typeof this.durationMs === 'number'
+          ? undefined
+          : value;
+      });
     }
   }
   const exports = new Set(draftIds?.map(exportRelPath));
@@ -388,7 +397,9 @@ export function checkProject(value: unknown): ProjectDocument {
   const takeIds = idsOf(t.voiceover_takes);
   if (
     [...draftIds, ...segmentIds, ...takeIds].some((id) => typeof id !== 'string') ||
-    (t.segments ?? []).some((r) => !draftIds.has(r.draftId)) ||
+    (t.segments ?? []).some(
+      (r) => !draftIds.has(r.draftId) || (r.title != null && typeof r.title !== 'string'),
+    ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
     (t.voiceover_takes ?? []).some((r) => !draftIds.has(r.draftId))
@@ -688,7 +699,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     [...histories].map(([draft, history]) => [
       draft,
       history
-        ? JSON.stringify(
+        ? serializePersistedHistory(
             remapPersistedHistory(history, {
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
@@ -763,7 +774,10 @@ export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
       const id = row.id as string;
       const history = parsePersistedHistory(row.undoHistory as string | null | undefined, id);
       if (!history) continue;
-      const saved = JSON.stringify({ ...history, checkpoint: historyCheckpoint(conn, id) });
+      const saved = serializePersistedHistory({
+        ...history,
+        checkpoint: historyCheckpoint(conn, id),
+      });
       // Longer copied IDs/paths can enlarge an otherwise valid source envelope. Refuse the
       // whole copy transaction rather than importing history that cannot hydrate on reopening.
       parsePersistedHistory(saved, id);

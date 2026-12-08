@@ -3,18 +3,27 @@ import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import migrations from '../../drizzle/migrations';
-import { CALLOUT_PREVIEW_SCHEMA_VERSION, schemaVersion } from './project';
+import {
+  BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
+  CALLOUT_PREVIEW_SCHEMA_VERSION,
+  schemaVersion,
+} from './project';
 
 /** The same migration plan verifies staged backups and upgrades live libraries. */
 export async function migrateSchema(conn: SQLiteDatabase): Promise<void> {
-  // Drizzle selects pending migrations by timestamp. The iPhone preview's callout migration
-  // falls between main's 0030 and 0031, so it already has the 0031 columns and missed 0030.
-  const plan =
-    schemaVersion(conn) === CALLOUT_PREVIEW_SCHEMA_VERSION
-      ? {
-          ...migrations,
-          migrations: { ...migrations.migrations, m0031: migrations.migrations.m0030 },
-        }
-      : migrations;
-  await migrate(drizzle(conn), plan);
+  const version = schemaVersion(conn);
+  const sql = { ...migrations.migrations };
+  if (version === CALLOUT_PREVIEW_SCHEMA_VERSION) {
+    // The callout preview falls between main's 0030 and 0031. It already has 0031 and missed 0030.
+    sql.m0031 = sql.m0030;
+  } else if (version === BEAT_TITLES_PREVIEW_SCHEMA_VERSION) {
+    // The title preview timestamp is later than main's 0032/0033. Drizzle will only run 0034.
+    // A library opened by the preview may already have either column from its previous build.
+    const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(segments)');
+    const repair = ['SELECT title FROM segments LIMIT 0'];
+    if (!columns.some((c) => c.name === 'still_image')) repair.push(sql.m0032);
+    if (!columns.some((c) => c.name === 'hold_end_ms')) repair.push(sql.m0033);
+    sql.m0034 = repair.join('\n--> statement-breakpoint\n');
+  }
+  await migrate(drizzle(conn), { ...migrations, migrations: sql });
 }

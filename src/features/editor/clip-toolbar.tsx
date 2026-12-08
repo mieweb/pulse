@@ -197,6 +197,8 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
+  beatTitle: string | null;
+  onTitle?: () => void;
   muted: boolean;
   onNarrate?: () => void;
   speed: number;
@@ -218,6 +220,7 @@ type Props = {
 
 /** Frequent edits come first; ✓ and the tools scroll together across the full row. */
 export function ClipToolbar(p: Props) {
+  const theme = useTheme();
   const tools: Tool[] = [
     ...(p.onNarrate
       ? [
@@ -230,6 +233,13 @@ export function ClipToolbar(p: Props) {
           },
         ]
       : []),
+    {
+      key: 'title',
+      label: 'Beat title',
+      icon: 'pencil',
+      onPress: () => p.onTitle?.(),
+      disabled: !p.onTitle,
+    },
     {
       key: 'delete',
       label: 'Delete',
@@ -273,13 +283,24 @@ export function ClipToolbar(p: Props) {
     },
   ];
   return (
-    <View style={styles.row}>
-      <ScrollableTools>
-        <DoneButton label="Done editing" onPress={p.onDone} />
-        {tools.map((t) => (
-          <ToolButton key={t.key} tool={{ ...t, disabled: p.busy || t.disabled }} />
-        ))}
-      </ScrollableTools>
+    <View>
+      {!!p.beatTitle && (
+        <Text
+          testID="editor.beat-title.selected"
+          numberOfLines={2}
+          maxFontSizeMultiplier={MaxTextScale}
+          style={[styles.beatTitle, { color: theme.text }]}>
+          {p.beatTitle}
+        </Text>
+      )}
+      <View style={styles.row}>
+        <ScrollableTools>
+          <DoneButton label="Done editing" onPress={p.onDone} />
+          {tools.map((t) => (
+            <ToolButton key={t.key} tool={{ ...t, disabled: p.busy || t.disabled }} />
+          ))}
+        </ScrollableTools>
+      </View>
     </View>
   );
 }
@@ -523,6 +544,7 @@ export function CaptionTextBar({
 }
 
 const styles = StyleSheet.create({
+  beatTitle: { paddingHorizontal: 12, textAlign: 'center', fontSize: 15, fontWeight: '600' },
   row: {
     minHeight: TOOLBAR_HEIGHT,
     flexDirection: 'row',

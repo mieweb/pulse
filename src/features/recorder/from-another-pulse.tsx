@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
@@ -430,6 +431,7 @@ function ClipCell({
     clip.editedFilename ? null : clip.editState,
   );
   const ms = effMs(clip);
+  const label = clip.label || String(clip.order + 1);
   const length = ms > 0 ? formatDuration(Math.max(ms, 1000)) : null;
   return (
     <Pressable
@@ -437,7 +439,7 @@ function ClipCell({
       disabled={!onPress}
       accessibilityRole="checkbox"
       accessibilityState={{ checked, disabled: !onPress }}
-      accessibilityLabel={`Clip ${clip.label ?? ''}${length ? `, ${length}` : ''}`}
+      accessibilityLabel={clipA11yLabel(label, ms, clip.title)}
       testID="anotherPulse.clip"
       style={({ pressed }) => [
         styles.cell,
@@ -454,13 +456,11 @@ function ClipCell({
       ) : (
         <Icon name="video.fill" size={22} tintColor={theme.textSecondary} />
       )}
-      {clip.label ? (
-        <View style={[styles.chip, styles.labelChip]} pointerEvents="none">
-          <Text style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
-            {clip.label}
-          </Text>
-        </View>
-      ) : null}
+      <View style={[styles.chip, styles.labelChip]} pointerEvents="none">
+        <Text numberOfLines={2} style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
+          {clip.title?.trim() || label}
+        </Text>
+      </View>
       {length ? (
         <View style={[styles.chip, styles.lengthChip]} pointerEvents="none">
           <Text style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
@@ -536,13 +536,13 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  labelChip: { top: Spacing.one, left: Spacing.one },
+  labelChip: { top: Spacing.one, start: Spacing.one, maxWidth: '72%' },
   lengthChip: { bottom: Spacing.one, right: Spacing.one },
   chipText: { color: '#fff', fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
   check: {
     position: 'absolute',
     top: Spacing.one,
-    right: Spacing.one,
+    end: Spacing.one,
     shadowColor: '#000',
     shadowOpacity: 0.35,
     shadowRadius: 2,

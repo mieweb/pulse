@@ -177,20 +177,25 @@ export function useEditorDraft(draftId: string) {
   ) {
     setPendingOrder(null);
   }
-  // The same array until the rows, the pending edits or the pending order change, so what's
-  // composed from it (captions, spans) isn't redone on every render.
-  const segments = useMemo(() => {
-    const ordered = pendingOrder
-      ? [...rows].sort((a, b) => rank(pendingOrder, a.id) - rank(pendingOrder, b.id))
-      : rows;
-    return ordered
-      .map((s) => {
-        const edited = withPending(s, pending.get(s.id));
-        const caption = pendingCaptions.get(s.id);
-        return caption === undefined ? edited : { ...edited, captionEdit: caption };
-      })
-      .filter((s) => effMs(s) > 0);
-  }, [rows, pending, pendingOrder, pendingCaptions]);
+  // Project details includes every saved beat, in the same optimistic order as the timeline.
+  const orderedRows = useMemo(
+    () =>
+      pendingOrder
+        ? [...rows].sort((a, b) => rank(pendingOrder, a.id) - rank(pendingOrder, b.id))
+        : rows,
+    [rows, pendingOrder],
+  );
+  const segments = useMemo(
+    () =>
+      orderedRows
+        .map((s) => {
+          const edited = withPending(s, pending.get(s.id));
+          const caption = pendingCaptions.get(s.id);
+          return caption === undefined ? edited : { ...edited, captionEdit: caption };
+        })
+        .filter((s) => effMs(s) > 0),
+    [orderedRows, pending, pendingCaptions],
+  );
 
   // Clips change identity only when what they render changes (a new array rebuilds the preview):
   // a cover landing later, or a label, keeps the same clips.
@@ -326,6 +331,7 @@ export function useEditorDraft(draftId: string) {
     /** Saved stacks cannot be consumed until the initial clip rows have loaded successfully. */
     ready: updatedAt !== undefined && error === undefined,
     clips,
+    orderedRows,
     /** The clips' rows as they play now (pending edits applied), for the captions. */
     segments,
     covers,

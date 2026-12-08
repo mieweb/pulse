@@ -2,6 +2,7 @@ import { calloutLineage, matchesCalloutSource, retainedCalloutEnd } from '@/core
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { AddedStep, Present, SnapshotDiff, Step } from '@/core/types/editor-history';
 import type { CaptionWord } from '@/core/types/transcription';
+import { beatDisplayName } from '@/utils/beat-name';
 import { parseCaptionEdit } from '@/db/captions';
 import { clipWordsOf, type ClipWords } from '@/db/clip-transcripts';
 import type { TakenOutClips } from '@/db/drafts';
@@ -88,7 +89,10 @@ function beatEntry(
 ): Entry {
   const i = ctx.clips.findIndex((c) => c.id === id);
   if (i < 0) return { title, location: 'Beat absent from this timeline', atMs: null };
-  const beat = `Beat ${ctx.clips[i].label ?? i + 1}`;
+  const beat = beatDisplayName(
+    ctx.clips[i].label || String(i + 1),
+    ctx.segments.find((row) => row.id === id)?.title,
+  );
   const start = ctx.layout.starts[i];
   const end = ctx.layout.starts[i + 1] ?? ctx.layout.totalMs;
   const at = atMs === undefined ? start : atMs;
@@ -263,8 +267,8 @@ function stateEntry(
       }
     }
     const entry = beatEntry(title, ctx, id);
-    if (entry.atMs === null && row.label && !ctx.clips.some((c) => c.id === id))
-      entry.location = `Beat ${row.label} absent from this timeline`;
+    if (entry.atMs === null && !ctx.clips.some((c) => c.id === id))
+      entry.location = `${beatDisplayName(row.label || String(row.order + 1), row.title)} absent from this timeline`;
     return entry;
   }
   if (diff.order) {
@@ -293,12 +297,13 @@ function additionEntry(
 ): Entry {
   if (!step.splits?.length) {
     const count = step.ids.length;
-    const labels = step.taken?.rows.flatMap((r) => (r.label ? [r.label] : []));
+    const names = step.taken?.rows.map((r) =>
+      beatDisplayName(r.label || String(r.order + 1), r.title),
+    );
     const live = ctx.clips.find((c) => step.ids.includes(c.id));
     const entry = beatEntry(count === 1 ? 'Add beat' : `Add ${count} beats`, ctx, live?.id);
-    if (!live && labels?.length) {
-      const names = labels.length === 1 ? `Beat ${labels[0]}` : `Beats ${labels.join(', ')}`;
-      entry.location = `${names} absent from this timeline`;
+    if (!live && names?.length) {
+      entry.location = `${names.join(', ')} absent from this timeline`;
     }
     return entry;
   }

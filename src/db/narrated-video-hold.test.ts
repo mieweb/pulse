@@ -13,6 +13,7 @@ import {
   copyClipsInto,
   resetEdit,
   restoreSegments,
+  setBeatTitle,
   setEditState,
   splitSegment,
   takeOutSegments,
@@ -173,10 +174,15 @@ it('replays split rows against their current owning take, including when the tak
   const receipt = await split();
   const owner = await record('right', 1000, 6000);
   expect(holds()).toEqual([0, 4000]);
+  await setBeatTitle('test', 'a', 'Approach');
+  await setBeatTitle('test', 'right', 'Arrival');
   const taken = await takeOutSegments(['right'], [receipt]);
+  expect(source().segments[0].title).toBe('Approach');
   expect(holds()).toEqual([4000]);
   expect(parts('test')[0].parts[0].trimEndMs).toBe(6000);
-  await restoreSegments(taken!);
+  await setBeatTitle('test', 'a', 'Crossing');
+  await restoreSegments(taken!, undefined, 'test', [receipt]);
+  expect(source().segments.map((s) => s.title)).toEqual(['Crossing', 'Arrival']);
   expect(holds()).toEqual([0, 4000]);
   const again = await takeOutSegments(['right'], [receipt]);
   const undoOwner = await undoVoiceoverTake('test', true, owner.id);

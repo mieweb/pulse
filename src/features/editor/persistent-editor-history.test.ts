@@ -180,6 +180,112 @@ afterEach(async () => {
 });
 
 describe('persistent editor Undo on a migrated library', () => {
+  it.each(['whole beat', 'first piece deleted'] as const)(
+    'keeps a restored title when Redo leaves no matching first piece (%s), including after reopening',
+    async (kind) => {
+      const draft = await createDraft();
+      const original = await add(draft, 'bridge');
+      await draftFunctions.setBeatTitle(draft, original.id, 'Bridge');
+      const [row] = await segmentsForDraft(draft);
+      const cut = await cutTranscriptRanges(draft, [
+        {
+          clipId: row.id,
+          sourceKey: renderKey(row),
+          captionKey: row.captionEdit,
+          fps: 30,
+          ranges:
+            kind === 'whole beat' ? [{ startMs: 0, endMs: 1000 }] : [{ startMs: 300, endMs: 500 }],
+        },
+      ]);
+      const first = open(draft);
+      if (kind === 'first piece deleted') {
+        await deleteSegment(cut.ids[0]);
+        await draftFunctions.setBeatTitle(draft, cut.ids[1], 'Other bank');
+      }
+      first.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0].id).toBe(original.id);
+      await draftFunctions.setBeatTitle(draft, original.id, 'Crossing');
+      first.store.redo(present(draft), (diff) => apply(draft, diff));
+      await first.close();
+      expect(first.failed).not.toHaveBeenCalled();
+      expect(saved(draft)?.past.at(-1)).toMatchObject({
+        kind: 'added',
+        splits: [{ before: { rows: [{ id: original.id, title: 'Crossing' }] } }],
+      });
+      expect((await segmentsForDraft(draft)).map((r) => r.title)).toEqual(
+        kind === 'whole beat' ? [] : ['Other bank'],
+      );
+      const second = open(draft);
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0]).toMatchObject({
+        id: original.id,
+        title: 'Crossing',
+      });
+      await draftFunctions.setBeatTitle(draft, original.id, '');
+      second.store.redo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      second.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft))[0].title).toBeNull();
+      expect(second.failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([null, '7'])(
+    'restores independent beat titles through a bulk cut with shared badge %p',
+    async (badge) => {
+      const draft = await createDraft();
+      const a = await add(draft, 'a');
+      const b = await add(draft, 'b');
+      conn.runSync(
+        'UPDATE segments SET label = ?, voiceover_lineage = ? WHERE draft_id = ?',
+        badge,
+        a.id,
+        draft,
+      );
+      const originals = await segmentsForDraft(draft);
+      const cut = await cutTranscriptRanges(
+        draft,
+        originals.map((row) => ({
+          clipId: row.id,
+          sourceKey: renderKey(row),
+          captionKey: row.captionEdit,
+          fps: 30,
+          ranges: [{ startMs: 300, endMs: 500 }],
+        })),
+      );
+      const [a1, a2, b1, b2] = cut.ids;
+      for (const [id, title] of [
+        [a1, 'Approach'],
+        [a2, 'East'],
+        [b1, 'Exit'],
+        [b2, 'West'],
+      ]) {
+        await draftFunctions.setBeatTitle(draft, id, title);
+      }
+      const session = open(draft);
+      session.store.undo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft)).map((r) => [r.id, r.title])).toEqual([
+        [a.id, 'Approach'],
+        [b.id, 'Exit'],
+      ]);
+      await draftFunctions.setBeatTitle(draft, a.id, 'North');
+      await draftFunctions.setBeatTitle(draft, b.id, 'South');
+      session.store.redo(present(draft), (diff) => apply(draft, diff));
+      await waitForUndoHistory();
+      expect((await segmentsForDraft(draft)).map((r) => r.title)).toEqual([
+        'North',
+        'East',
+        'South',
+        'West',
+      ]);
+      expect(session.failed).not.toHaveBeenCalled();
+    },
+  );
+
   async function recordedStill() {
     const draft = await createDraft();
     const id = `${draft}-still`;

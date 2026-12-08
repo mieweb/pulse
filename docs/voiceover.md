@@ -48,7 +48,7 @@ narration move with the cut. Timed callouts appear in preview and export.
 
 ## Using it
 
-Open a draft in the editor and tap the microphone in **Timeline** or choose **+ → Voiceover** in
+Open a draft in the editor and tap the microphone in **Tracks** or choose **+ → Voiceover** in
 either view. Voiceover opens at the playhead. Scrub to change position.
 To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
@@ -56,10 +56,10 @@ In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceo
 The editor pauses on the tapped picture and shows that clip’s tools. This also works after
 **Retake from word**. To move along the timeline while staying in Voiceover, drag the strip.
 
-**Snap** beside Play places the playhead on a nearby video cut or the start or end of a
+The **Snap** magnet in the playback ribbon places the playhead on a nearby video cut or the start or end of a
 narration take as you drag. Drag farther to leave that edge. A take split by a picture edit
-has an edge at each surviving piece. Tap **Snap** to scrub freely. Snapping starts on in both
-**Timeline** and **Clips**, and Pulse remembers your choice the next time you open the editor.
+has an edge at each surviving piece. Tap the magnet to turn snapping off and scrub freely. Snapping starts on in both
+**Tracks** and **Cards**, and Pulse remembers your choice the next time you open the editor.
 
 After the microphone is ready, hold **Hold to record** to narrate while the picture plays.
 Release to pause the picture and save one take. The playhead stays at that take's end. Repeat

@@ -6,8 +6,9 @@ import { formatDuration } from '@/utils/format';
  * their toasts.
  */
 
-/** A clip in the recorder's strip or the editor's Clips view: "Clip 2, 0:05". */
-export function clipA11yLabel(name: string, durationMs: number): string {
+/** A clip in the recorder or editor, e.g. “Clip Trailhead, 0:05”. */
+export function clipA11yLabel(label: string, durationMs: number, title?: string | null): string {
+  const name = title?.trim() || label;
   // As the thumbnail shows it: no length for a clip whose duration couldn't be read (0), and at
   // least one second for any other.
   if (durationMs <= 0) return `Clip ${name}`;

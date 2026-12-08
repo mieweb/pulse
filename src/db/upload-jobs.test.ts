@@ -150,7 +150,9 @@ describe('upload_jobs', () => {
     addDraft('d1');
     addJob('d1', 'queued', 1);
     const calls: [string, string][] = [];
-    setJobCancelHook((draftId, reason) => calls.push([draftId, reason]));
+    setJobCancelHook((draftId, reason) => {
+      calls.push([draftId, reason]);
+    });
     try {
       cancelJobForChange('d1', 'deleted');
     } finally {

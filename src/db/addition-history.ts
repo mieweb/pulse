@@ -14,6 +14,7 @@ import {
   assertHistoryOwnership,
   historyMediaPaths,
   parsePersistedHistory,
+  serializePersistedHistory,
   trimPersistedHistory,
   type PersistedHistory,
 } from './persisted-history';
@@ -118,7 +119,9 @@ export function checkpointHistoryStacks(
     : [];
   if (removed.length) noteHeldFiles(tx, removed);
   tx.update(drafts)
-    .set({ undoHistory: next.past.length || next.future.length ? JSON.stringify(next) : null })
+    .set({
+      undoHistory: next.past.length || next.future.length ? serializePersistedHistory(next) : null,
+    })
     .where(eq(drafts.id, draftId))
     .run();
   return {

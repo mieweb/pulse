@@ -167,7 +167,7 @@ export function availableSetupGuides(): SetupGuide[] {
         {
           title: 'Choose where the next beat goes',
           instruction:
-            'With Pulse unlocked and clips in the recorder, lightly press Camera Control to show Insert Position. Slide to Start, a beat, or End. For example, Before beat 2 puts your next take between beats 1 and 2. Fully press and hold to record there. You can also tap a gap in the clip strip.',
+            'With Pulse unlocked and clips in the recorder, lightly press Camera Control to show Insert Position. Slide to Start, a beat, or End. For example, Before Crossing puts your next take immediately before the beat named Crossing. Fully press and hold to record there. You can also tap a gap in the clip strip.',
         },
         {
           title: 'Find your locked recordings',

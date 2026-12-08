@@ -17,6 +17,7 @@ jest.mock('react-native', () => ({
   Platform: { select: () => ({}) },
   StyleSheet: { create: (styles: unknown) => styles },
 }));
+jest.mock('@/features/tips/tip-callout', () => ({ CalloutAnchor: 'CalloutAnchor' }));
 jest.mock('@/components/icon', () => ({ Icon: 'Icon' }));
 jest.mock('@/components/primary-button', () => ({ PrimaryButton: 'PrimaryButton' }));
 jest.mock('@/components/themed-text', () => ({ ThemedText: 'ThemedText' }));

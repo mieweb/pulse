@@ -66,6 +66,8 @@ import {
   fillDraftDescription,
   getUploadingDraftIds,
   markUploaded,
+  saveProjectDetails,
+  segmentsForDraft,
   setUploadDestination,
   setDraftDescription,
 } from './drafts';
@@ -184,6 +186,67 @@ describe('project descriptions', () => {
     await setDraftDescription(queued, 'Manual');
     expect(stateQuery.get(queued)).toEqual({ state: 'queued' });
     expect(draftDescriptionQuery(queued).get()?.description).toBe('Manual');
+  });
+});
+
+describe('saving project details', () => {
+  it('saves titles by beat ID and keeps an untouched description following the narration', async () => {
+    const id = await recorded(null, 'Original');
+    const first = `${id}-clip`;
+    const second = `${id}-second`;
+    sqlite
+      .prepare(
+        'INSERT INTO segments (id, draft_id, sort_order, original_filename, duration_ms) VALUES (?, ?, 1, ?, 1000)',
+      )
+      .run(second, id, `drafts/${id}/segments/second.mp4`);
+    fillDraftDescription(id, 'From narration.');
+    await saveProjectDetails(id, {
+      name: 'Weekend trip',
+      beatTitles: [
+        { segmentId: second, title: '橋 crossing' },
+        { segmentId: first, title: 'Arrival' },
+      ],
+    });
+    expect(sqlite.prepare('SELECT name FROM drafts WHERE id = ?').get(id)?.name).toBe(
+      'Weekend trip',
+    );
+    expect((await segmentsForDraft(id)).map((beat) => beat.title)).toEqual([
+      'Arrival',
+      '橋 crossing',
+    ]);
+    expect(draftDescriptionQuery(id).get()).toMatchObject({
+      description: 'From narration.',
+      descriptionGenerated: true,
+    });
+    expect(fillDraftDescription(id, 'Revised narration.')).toBe(true);
+
+    await saveProjectDetails(id, {
+      name: null,
+      description: 'Handwritten description.',
+      beatTitles: [{ segmentId: first, title: '' }],
+    });
+    expect(sqlite.prepare('SELECT name FROM drafts WHERE id = ?').get(id)?.name).toBeNull();
+    expect((await segmentsForDraft(id)).map((beat) => beat.title)).toEqual([null, '橋 crossing']);
+    expect(draftDescriptionQuery(id).get()).toMatchObject({
+      description: 'Handwritten description.',
+      descriptionGenerated: false,
+    });
+    expect(fillDraftDescription(id, 'Later narration.')).toBe(false);
+  });
+
+  it('leaves the project timestamp alone when the submitted values already match', async () => {
+    const id = await recorded(null, 'Trail');
+    await setDraftDescription(id, 'Authored.');
+    touch(id, 1234);
+    await saveProjectDetails(id, {});
+    await saveProjectDetails(id, {
+      name: 'Trail',
+      description: 'Authored.',
+      beatTitles: [{ segmentId: `${id}-clip`, title: '' }],
+    });
+    expect(
+      sqlite.prepare('SELECT last_modified FROM drafts WHERE id = ?').get(id)?.last_modified,
+    ).toBe(1234);
   });
 });
 

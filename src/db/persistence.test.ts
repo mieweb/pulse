@@ -229,6 +229,7 @@ function seedFixture(conn: SQLiteDatabase) {
         draftId: D,
         order: 0,
         label: '1',
+        title: 'Footbridge 🌉',
         originalFilename: P(S1, '.mp4'),
         durationMs: 3000,
         editedFilename: P(S1, '.edited.111.mp4'),
@@ -718,6 +719,28 @@ describe('schema-driven project document', () => {
         sentAt: null,
         createdVia: 'host', // where it was made stays
       }),
+    ]);
+  });
+
+  it('keeps beat titles and their numbers when importing a .pulse file as a copy', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const file = await exportDrafts(conn, [D], 1234);
+    const archive = unzipSync(readFileSync(new File(file).path));
+    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    expect(doc.tables.segments.find((beat) => beat.id === S1)?.title).toBe('Footbridge 🌉');
+    expect(doc.tables.segments.find((beat) => beat.id === S2)).not.toHaveProperty('title');
+
+    let next = 0;
+    const [copy] = await importProjectFile(conn, file, () => `beat-copy-${++next}`);
+    const beats = conn.getAllSync(
+      'SELECT label, title FROM segments WHERE draft_id = ? ORDER BY sort_order',
+      copy,
+    );
+    expect(beats).toEqual([
+      { label: '1', title: 'Footbridge 🌉' },
+      { label: '2', title: null },
+      { label: '3', title: null },
     ]);
   });
 
@@ -1253,6 +1276,7 @@ describe('undo history in .pulse files', () => {
     const dormant = JSON.parse(wire.tables.drafts[0].undoHistory).future[0].taken.rows[0];
     expect(dormant.spotlights).toBe(sourceStep.taken.rows[0].callouts);
     expect(dormant.callouts).toBeUndefined();
+    expect(dormant.title).toBeUndefined();
     const doc = checkProject(wire);
     expect(doc.tables.segments).toEqual([]);
     const archived = parsePersistedHistory(doc.tables.drafts[0].undoHistory as string, D)!;
@@ -2352,6 +2376,64 @@ describe('snapshots and launch recovery', () => {
 });
 
 describe('library backup', () => {
+  it.each([
+    { base: 33, preview: false },
+    { base: 31, preview: true },
+    { base: 32, preview: true },
+    { base: 33, preview: true },
+  ])(
+    'upgrades a library and its backup from migration $base (title preview: $preview)',
+    async ({ base, preview }) => {
+      const src = await openMigrated(base);
+      src.runSync("INSERT INTO drafts(id,name) VALUES('bridge','Inspection')");
+      const file = 'drafts/bridge/segments/one.mp4';
+      src.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,label,original_filename,duration_ms) VALUES('one','bridge',0,'7',?,1000)",
+        file,
+      );
+      media(file);
+      const photo = 'drafts/bridge/segments/one.still.heic';
+      if (base >= 32) {
+        src.runSync("UPDATE segments SET still_image=? WHERE id='one'", photo);
+        media(photo);
+      }
+      if (base >= 33) src.runSync("UPDATE segments SET hold_end_ms=250 WHERE id='one'");
+      if (preview) {
+        // The installed trial's actual DDL and journal timestamp, independent of this build's.
+        src.execSync('ALTER TABLE segments ADD title text');
+        src.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',1796706195567)");
+        src.runSync("UPDATE segments SET title='Bridge 🌉' WHERE id='one'");
+      }
+      const backup = oldBackup(src, base >= 32 ? [file, photo] : [file]);
+      const verify = async (conn: SQLiteDatabase) => {
+        await migrateSchema(conn);
+        await migrateSchema(conn);
+        expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
+        expect(
+          conn.getFirstSync(
+            "SELECT label,title,original_filename,still_image,hold_end_ms FROM segments WHERE id='one'",
+          ),
+        ).toEqual({
+          label: '7',
+          title: preview ? 'Bridge 🌉' : null,
+          original_filename: file,
+          still_image: base >= 32 ? photo : null,
+          hold_end_ms: base >= 33 ? 250 : null,
+        });
+      };
+      await verify(src);
+      use(newDevice());
+      const dest = await openMigrated();
+      await restoreLibraryBackup(dest, backup, 100);
+      dest.closeSync();
+      const restored = openLibrary(200);
+      expect(restored.restored).toBe(true);
+      await verify(restored.conn);
+      expect(readMedia(file)).toBe(`bytes of ${file}`);
+      if (base >= 32) expect(readMedia(photo)).toBe(`bytes of ${photo}`);
+    },
+  );
+
   it('upgrades the installed callout beta and its backup while preserving moved targets, manual ends, captions and Undo', async () => {
     const src = await openMigrated(29);
     // Build 5 shipped these columns but has never run main's captions_off migration.
