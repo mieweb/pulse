@@ -154,10 +154,9 @@ enum SpotlightVideo {
     while current() {
       guard let sample = output.copyNextSampleBuffer() else {
         guard reader.status == .completed else { throw reader.error ?? SpotlightError.decode }
-        guard !seen.isEmpty else { throw SpotlightError.decode }
+        guard heldReference.isNumeric else { throw SpotlightError.decode }
         let first = heldStart.isNumeric ? heldStart : seen.min()!
-        return SourcePictures(start: first, reference: heldReference.isNumeric ? heldReference : first,
-            times: seen, ties: ties)
+        return SourcePictures(start: first, reference: heldReference, times: seen, ties: ties)
       }
       guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
       let pts = CMSampleBufferGetOutputPresentationTimeStamp(sample)
