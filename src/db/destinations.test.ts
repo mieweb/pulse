@@ -65,6 +65,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as client from './client';
 import {
   addDestination,
+  claimPublishDestination,
   deleteDestination,
   deleteDestinationIfExpired,
   destinationsQuery,
@@ -108,6 +109,23 @@ beforeEach(() => {
   mockTokens.clear();
   mockWrites.length = 0;
   mockFailure.nextTokenWrite = false;
+});
+
+describe('claiming a paired publish', () => {
+  it('leaves both a replacement link and a cancelled draft alone', async () => {
+    const original = { ...upload('original'), ref: 'place' };
+    const changed = { ...upload('changed'), ref: 'place' };
+    insertDraft('d', 'place', 'uploading', 'preparation');
+    const id = await addDestination(original, place('place'));
+    await addDestination(changed, place('place'));
+    expect(await claimPublishDestination('d', 'preparation', id, original)).toBe(false);
+    expect(await getDestination(id)).toMatchObject(changed);
+    expect(await claimPublishDestination('d', 'cancelled-preparation', id, changed)).toBe(false);
+    expect(await getDestination(id)).toMatchObject(changed);
+    expect(
+      sqlite.prepare('SELECT upload_artifact_id FROM drafts WHERE id=?').get('d'),
+    ).toMatchObject({ upload_artifact_id: 'preparation' });
+  });
 });
 
 describe('a plain link’s destination', () => {

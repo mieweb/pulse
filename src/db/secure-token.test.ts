@@ -15,6 +15,15 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 describe('saved links', () => {
+  it('keeps a completed Huddle publish’s web return with the read-only link', async () => {
+    const link = {
+      url: 'https://vault.test/view',
+      expiresAt: 12345,
+      hostReturn: { at: 1234, url: 'https://huddle.test/ticket/2', app: 'TimeHuddle' },
+    };
+    await setSavedLink('huddle', link);
+    expect(await getSavedLink('huddle')).toEqual(link);
+  });
   it('round-trips a view link and a plain link, which has no expiry', async () => {
     await setSavedLink('view', { url: 'https://v/view?token=ro', expiresAt: 1_800_000_000_000 });
     await setSavedLink('plain', { url: 'https://v/artifacts/a', expiresAt: null });

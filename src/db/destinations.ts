@@ -322,12 +322,63 @@ async function readDestination(id: string): Promise<StoredDestination | null> {
 export function deleteDestination(id: string, link?: PairedDestination): Promise<boolean> {
   if (!link) return oneAtATime(() => removeDestination(id));
   return oneAtATime(async () => {
-    const stored = await readDestination(id);
-    const holds =
-      stored?.server === link.server &&
-      stored.artifactId === link.artifactId &&
-      stored.token === link.token;
-    return holds && removeDestination(id);
+    return (await holdsLink(id, link)) && removeDestination(id);
+  });
+}
+
+async function holdsLink(id: string, link: PairedDestination): Promise<boolean> {
+  const stored = await readDestination(id);
+  return (
+    stored?.server === link.server &&
+    stored.artifactId === link.artifactId &&
+    stored.token === link.token
+  );
+}
+
+/** The prepared publish and the pool row change hands in one transaction. Before commit the
+ * link is still available. After commit only this draft can resume the saved reservation. */
+export function claimPublishDestination(
+  draftId: string,
+  preparationId: string,
+  id: string,
+  link: PairedDestination,
+): Promise<boolean> {
+  return oneAtATime(async () => {
+    if (!(await holdsLink(id, link))) return false;
+    const claimed = db.transaction((tx) => {
+      const locked = tx
+        .update(drafts)
+        .set({
+          uploadArtifactId: link.artifactId,
+          uploadServer: link.server,
+          uploadRef: link.ref ?? null,
+        })
+        .where(
+          and(
+            eq(drafts.id, draftId),
+            eq(drafts.uploadArtifactId, preparationId),
+            eq(drafts.uploadStatus, 'uploading'),
+          ),
+        )
+        .returning({ id: drafts.id })
+        .all();
+      if (!locked.length) return false;
+      const removed = tx
+        .delete(uploadDestinations)
+        .where(
+          and(
+            eq(uploadDestinations.id, id),
+            eq(uploadDestinations.artifactId, link.artifactId),
+            eq(uploadDestinations.server, link.server),
+          ),
+        )
+        .returning({ id: uploadDestinations.id })
+        .all();
+      if (!removed.length) throw new Error('The upload link changed while publishing.');
+      return true;
+    });
+    if (claimed) await deleteDestinationToken(id).catch(() => {});
+    return claimed;
   });
 }
 

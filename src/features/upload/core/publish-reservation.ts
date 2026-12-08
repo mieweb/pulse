@@ -69,10 +69,10 @@ function reservationFailure(response: Response): PublishReservationError {
   );
 }
 
-type PublishServer = { server: string; capabilities: Capabilities };
+export type PublishServer = { server: string; capabilities: Capabilities };
 
 /** Discover on the selected server before preparing potentially large files for it. */
-export async function discoverPublishServer(
+export async function inspectPublishServer(
   server: string,
   signal?: AbortSignal,
 ): Promise<PublishServer> {
@@ -81,14 +81,23 @@ export async function discoverPublishServer(
   const discovery = await checkCapabilities(base, signal, publishFetch);
   if (!discovery.ok)
     throw new PublishReservationError(CAPABILITIES_REJECTION_MESSAGE[discovery.reason]);
-  if (!discovery.capabilities.anonymousReservations)
+  return { server: base, capabilities: discovery.capabilities };
+}
+
+/** An anonymous publish additionally requires a reservation and a read-only view link. */
+export async function discoverPublishServer(
+  server: string,
+  signal?: AbortSignal,
+): Promise<PublishServer> {
+  const checked = await inspectPublishServer(server, signal);
+  if (!checked.capabilities.anonymousReservations)
     throw new PublishReservationError(PAIRING_REQUIRED);
-  if (!discovery.capabilities.viewLinks) {
+  if (!checked.capabilities.viewLinks) {
     throw new PublishReservationError(
       'This Vault cannot create a playback link. Choose another Vault.',
     );
   }
-  return { server: base, capabilities: discovery.capabilities };
+  return checked;
 }
 
 /** One HTTP reservation for a new artifact. A caller that prepared files with discovery can reuse it. */

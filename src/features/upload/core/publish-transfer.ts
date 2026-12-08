@@ -19,11 +19,11 @@ import {
   PUBLIC_PULSE_MAX_BYTES,
   PUBLIC_VAULT_SERVER,
   requestPublishReservation,
-  discoverPublishServer,
+  type PublishServer,
 } from './publish-reservation';
 import { writeSendFiles } from './send-files';
 import { cancelTusUpload, TusUploadError, uploadViaTus } from './tus-client';
-import type { Destination, MergedOutput, LiveUploadState } from './types';
+import type { Destination, MergedOutput, LiveUploadState, ReturnTo } from './types';
 import { formatBytes } from './upload-log';
 import { requestViewLink, type ViewLink } from './view-link';
 
@@ -36,9 +36,17 @@ export type PublishTransfer = {
   draftId: string;
   destination: Destination;
   parts: UploadPart[];
+  returnTo?: ReturnTo | null;
+  tokenless?: boolean;
+  paired?: boolean;
 };
 
-type SavedTransfer = { draftId: string; server: string; parts: UploadPart[] };
+type SavedTransfer = Pick<
+  PublishTransfer,
+  'draftId' | 'parts' | 'returnTo' | 'tokenless' | 'paired'
+> & {
+  server: string;
+};
 
 const files = {
   captions: { kind: 'captions', suffix: '.vtt' },
@@ -53,6 +61,9 @@ function save(transfer: PublishTransfer): void {
     draftId,
     server: destination.server,
     parts,
+    returnTo: transfer.returnTo,
+    tokenless: transfer.tokenless,
+    paired: transfer.paired,
   } satisfies SavedTransfer);
   db.insert(localSettings)
     .values({ key: key(draftId, destination.artifactId), value })
@@ -64,11 +75,11 @@ function save(transfer: PublishTransfer): void {
  * maxUploadSize applies to each artifact. Only the public Vault publishes a known aggregate cap. */
 export async function preparePublish(
   draftId: string,
-  server: string,
+  checked: PublishServer,
   merged: MergedOutput,
   signal: AbortSignal,
+  pairing?: { destination: Destination; returnTo?: ReturnTo | null },
 ): Promise<PublishTransfer> {
-  const checked = await discoverPublishServer(server, signal);
   const { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
   if (!parts.some((part) => part.role === 'thumbnail')) {
     throw new PublishFileError('Couldn’t prepare the video thumbnail. Reopen the draft and retry.');
@@ -86,9 +97,16 @@ export async function preparePublish(
     );
   }
   checkPublishCancelled(signal);
-  const destination = await requestPublishReservation(checked, signal);
+  const destination = pairing?.destination ?? (await requestPublishReservation(checked, signal));
   for (const p of parts) if (p.role === 'video') p.artifactId = destination.artifactId;
-  const transfer = { draftId, destination, parts };
+  const transfer = {
+    draftId,
+    destination,
+    parts,
+    returnTo: pairing?.returnTo,
+    tokenless: destination.token === null,
+    paired: !!pairing,
+  };
   // Write the non-secret journal first so even a kill during a keychain write leaves an entry
   // the launch sweep can clean. No upload is created until the draft claims this artifact id.
   save(transfer);
@@ -111,6 +129,7 @@ export async function recoverPublishes(): Promise<Map<string, PublishTransfer>> 
       value: localSettings.value,
       draftId: drafts.id,
       server: drafts.uploadServer,
+      ref: drafts.uploadRef,
       status: drafts.uploadStatus,
     })
     .from(localSettings)
@@ -135,7 +154,10 @@ export async function recoverPublishes(): Promise<Map<string, PublishTransfer>> 
           pending.set(row.draftId, {
             draftId: row.draftId,
             parts,
-            destination: { server: row.server, artifactId: id, token: null },
+            returnTo: saved.returnTo,
+            tokenless: saved.tokenless === true,
+            paired: saved.paired === true,
+            destination: { server: row.server, ref: row.ref, artifactId: id, token: null },
           });
           continue;
         }
@@ -159,7 +181,7 @@ async function forgetKey(storageKey: string): Promise<void> {
 
 export async function discardPublish(transfer: PublishTransfer): Promise<void> {
   const { destination, parts } = transfer;
-  if (!destination.token) return;
+  if (!destination.token && !transfer.tokenless) return;
   await Promise.all(
     parts
       .filter((p) => p.tusUrl && sameVault(p.tusUrl, destination.server))
@@ -180,18 +202,32 @@ async function alreadyReceived(
     `${destination.server}/artifacts/${encodeURIComponent(part.artifactId!)}/status`,
     {
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      headers: { ...clientHeaders(), Authorization: `Bearer ${destination.token}` },
+      headers: {
+        ...clientHeaders(),
+        ...(destination.token ? { Authorization: `Bearer ${destination.token}` } : {}),
+      },
       redirect: 'error',
     },
   );
   if (!res.ok) return false;
   const status = await res.json();
-  return (
+  const finished =
     status.artifactId === part.artifactId &&
     status.kind === files[part.role].kind &&
     (part.role === 'video' || status.relatedTo === destination.artifactId) &&
-    (status.state === 'ready' || status.state === 'processing')
-  );
+    (status.state === 'ready' || status.state === 'processing');
+  if (!finished) return false;
+  // The same paired link can have been opened on a second phone. Unlike a freshly issued
+  // anonymous reservation, a pre-existing video is only ours if we recorded its TUS Location.
+  if (
+    (transfer.paired && part.role === 'video' && !part.tusUrl) ||
+    (typeof status.size === 'number' && status.size !== part.bytes)
+  ) {
+    throw new PublishFileError(
+      'This upload link already contains another file. Open a fresh link from this Vault.',
+    );
+  }
+  return true;
 }
 
 function sameVault(url: string, server: string): boolean {
@@ -202,13 +238,16 @@ function sameVault(url: string, server: string): boolean {
   }
 }
 
-export async function loadPublishToken(transfer: PublishTransfer): Promise<string> {
+export async function loadPublishToken(transfer: PublishTransfer): Promise<string | null> {
+  if (transfer.tokenless) return null;
   const { draftId, destination } = transfer;
   const token =
     destination.token ?? (await getDestinationToken(key(draftId, destination.artifactId)));
   if (!token)
     throw new PublishFileError(
-      'The upload reservation is unavailable. Tap Publish to request a new upload.',
+      transfer.paired
+        ? 'This upload link is unavailable. Open a fresh link from this Vault.'
+        : 'The upload reservation is unavailable. Tap Publish to request a new upload.',
     );
   return token;
 }

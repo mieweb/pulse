@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
 import { getInfoAsync } from 'expo-file-system/legacy';
 
-import { deleteDestination } from '@/db/destinations';
+import { claimPublishDestination, deleteDestination } from '@/db/destinations';
 import {
   burnUploadPairing,
   getDraftName,
@@ -20,7 +20,7 @@ import { userMessage } from '@/utils/user-message';
 import { generateCoverFile } from '@/utils/video';
 
 import { buildBeatManifest } from './beat-manifest';
-import { expiresAtMs, isTokenExpired } from './capability-token';
+import { isTokenExpired } from './capability-token';
 import { checkCapabilities } from './capabilities';
 import { keepAlive } from './keep-alive';
 import {
@@ -59,7 +59,12 @@ import {
   transferPublish,
   type PublishTransfer,
 } from './publish-transfer';
-import { PublishReservationError } from './publish-reservation';
+import {
+  discoverPublishServer,
+  inspectPublishServer,
+  PublishReservationError,
+  type PublishServer,
+} from './publish-reservation';
 import { cacheDir } from '@/utils/storage-root';
 
 /** Every failure spends the link, so the way to try again is a new one. */
@@ -104,8 +109,7 @@ const IDLE: LiveUploadState = { status: 'idle' };
 /**
  * A finished upload's watch link. A shareable one is kept across restarts: a read-only view link
  * (protocol 2.2) until it expires, or the plain link from a server without tokens, which carries
- * no secret. Otherwise the link carries the pairing token, which can also delete the video — so
- * it's only for watching on this device, held for this session and never offered for sharing.
+ * no secret. A Vault with no public link can still complete a paired upload.
  */
 export type WatchLink = {
   url: string;
@@ -132,12 +136,6 @@ export type UploadAnnouncement = {
 /** Whether `link` still opens at `now` (ms since the epoch). */
 export function isLinkLive(link: WatchLink | null, now: number): link is WatchLink {
   return link !== null && (link.expiresAt === null || link.expiresAt > now);
-}
-
-/** The uploaded video's link, tokened so it opens without signing in. */
-function watchUrlOf(destination: Destination): string {
-  const url = `${destination.server}/artifacts/${destination.artifactId}`;
-  return destination.token ? `${url}?token=${encodeURIComponent(destination.token)}` : url;
 }
 
 /**
@@ -288,8 +286,10 @@ class BackgroundUploadManager {
   readonly getDraftState = (draftId: string): LiveUploadState => this.live.get(draftId) ?? IDLE;
 
   /** The draft's last finished upload's link this session, whether or not it still works. */
-  readonly getWatchLink = (draftId: string): WatchLink | null =>
-    this.watchLinks.get(draftId) ?? null;
+  readonly getWatchLink = (draftId: string): WatchLink | null => {
+    const link = this.watchLinks.get(draftId);
+    return link?.shareable ? link : null;
+  };
 
   /** The draft's last finished upload the user was told about this session, if any. */
   readonly getAnnouncement = (draftId: string): UploadAnnouncement | null =>
@@ -392,7 +392,15 @@ class BackgroundUploadManager {
         }
         // An upload this session already set a newer one.
         if (!this.watchLinks.has(draftId)) {
-          this.watchLinks.set(draftId, { ...link, shareable: true });
+          this.watchLinks.set(draftId, {
+            url: link.url,
+            expiresAt: link.expiresAt,
+            shareable: true,
+          });
+          if (link.hostReturn && !this.announcements.has(draftId)) {
+            const { at, url, app } = link.hostReturn;
+            this.announcements.set(draftId, { seq: 0, copied: false, at, returnTo: { url, app } });
+          }
         }
       }
     } catch {
@@ -409,14 +417,38 @@ class BackgroundUploadManager {
    * same draft is ignored.
    */
   async claim(params: UploadClaim): Promise<void> {
-    const { draftId, destinationId, destination, segments, merged, returnTo = null } = params;
+    const { draftId, destinationId, destination } = params;
     if (this.claiming.has(draftId) || this.getDraftState(draftId).status !== 'idle') return;
-    if (destinationId === null) {
-      await this.claimPublish(draftId, destination.server, merged);
-      return;
-    }
-    const pending = { cancelled: false };
+    const controller = new AbortController();
+    const pending = { cancelled: false, controller };
     this.claiming.set(draftId, pending);
+    try {
+      await this.launch;
+      if (this.getDraftState(draftId).status !== 'idle' || pending.cancelled) return;
+      const checked =
+        destinationId === null
+          ? await discoverPublishServer(destination.server, controller.signal)
+          : await inspectPublishServer(destination.server, controller.signal);
+      if (pending.cancelled) return;
+      if (destinationId !== null && !checked.capabilities.viewLinks) {
+        await this.claimLegacy(params, destinationId, pending);
+      } else {
+        await this.claimPublish(params, checked, controller);
+      }
+    } catch (error) {
+      if (!pending.cancelled) throw error;
+    } finally {
+      this.claiming.delete(draftId);
+    }
+  }
+
+  /** A Vault predating read-only links retains the original single-use upload transport. */
+  private async claimLegacy(
+    params: UploadClaim,
+    destinationId: string,
+    pending: { cancelled: boolean },
+  ): Promise<void> {
+    const { draftId, destination, segments, merged, returnTo = null } = params;
     // The captions now, as the export screen shows them (see UploadSession.captions).
     const captions = await getDraftCaptions(draftId).catch((e: unknown) => {
       uploadLog.warn(`${draftLabel(draftId)}: couldn’t read the captions yet: ${describeError(e)}`);
@@ -452,19 +484,16 @@ class BackgroundUploadManager {
       uploadLog.warn(`${draftLabel(draftId)}: couldn’t start: ${describeError(err)}`);
       await burnUploadPairing(draftId, destination.artifactId).catch(() => false);
       this.showToast?.('Couldn’t start the upload — try again.', 'error');
-    } finally {
-      this.claiming.delete(draftId);
     }
   }
 
   private async claimPublish(
-    draftId: string,
-    server: string,
-    merged: UploadSession['merged'],
+    params: UploadClaim,
+    checked: PublishServer,
+    controller: AbortController,
   ): Promise<void> {
-    const controller = new AbortController();
-    const pending = { cancelled: false, controller };
-    this.claiming.set(draftId, pending);
+    const { draftId, destinationId, destination, merged, returnTo } = params;
+    const server = checked.server;
     const lockId = Crypto.randomUUID();
     let publish: PublishTransfer | undefined;
     try {
@@ -475,9 +504,28 @@ class BackgroundUploadManager {
       // releases this temporary claim at launch without spending a publishing slot.
       await setUploadDestination(draftId, { server, artifactId: lockId });
       this.setLive(draftId, { status: 'uploading', phase: 'preparing', progress: 0 });
-      publish = await preparePublish(draftId, server, merged, controller.signal);
+      publish = await preparePublish(
+        draftId,
+        checked,
+        merged,
+        controller.signal,
+        destinationId === null ? undefined : { destination, returnTo },
+      );
       checkPublishCancelled(controller.signal);
-      await setUploadDestination(draftId, publish.destination);
+      if (isTokenExpired(publish.destination.token, Date.now())) {
+        throw new PublishFileError(
+          destinationId
+            ? 'This upload link expired. Open a fresh link from this Vault.'
+            : 'The reservation expired. Tap Publish for a new reservation.',
+        );
+      }
+      if (destinationId === null) {
+        await setUploadDestination(draftId, publish.destination);
+      } else if (!(await claimPublishDestination(draftId, lockId, destinationId, destination))) {
+        throw new PublishFileError(
+          'This upload link changed or was already used. Open a fresh link from this Vault.',
+        );
+      }
       checkPublishCancelled(controller.signal);
       this.queuePublish(publish);
     } catch (error) {
@@ -494,8 +542,6 @@ class BackgroundUploadManager {
           'Couldn’t prepare this Pulse for publishing. Check the selected Vault and retry.',
         );
       }
-    } finally {
-      this.claiming.delete(draftId);
     }
   }
 
@@ -673,8 +719,8 @@ class BackgroundUploadManager {
       }
       // Watch / Share link: the draft's Share button on Home, while the link works.
       const direct: WatchLink = {
-        url: watchUrlOf(destination),
-        expiresAt: expiresAtMs(destination.token),
+        url: `${destination.server}/artifacts/${encodeURIComponent(destination.artifactId)}`,
+        expiresAt: null,
         shareable: destination.token === null,
       };
       this.watchLinks.set(draftId, direct);
@@ -721,7 +767,9 @@ class BackgroundUploadManager {
       checkPublishCancelled(signal);
       if (isTokenExpired(destination.token, Date.now())) {
         throw new PublishFileError(
-          'The upload reservation expired. Tap Publish to start a new upload.',
+          publish.paired
+            ? 'This upload link expired. Open a fresh link from this Vault.'
+            : 'The upload reservation expired. Tap Publish to start a new upload.',
         );
       }
       const view = await transferPublish(publish, signal, (state) => {
@@ -730,22 +778,28 @@ class BackgroundUploadManager {
       checkPublishCancelled(signal);
       // The read-only link is saved before marking completion. A kill during this window
       // retries only the view-link request. The owner credential never becomes a watch URL.
-      await setSavedLink(draftId, view);
+      const at = Date.now();
+      const returnTo = publish.returnTo ?? null;
+      await setSavedLink(draftId, {
+        ...view,
+        ...(returnTo ? { hostReturn: { ...returnTo, at } } : {}),
+      });
       checkPublishCancelled(signal);
       if (!(await markUploaded(draftId, destination.artifactId))) return;
       const link = { ...view, shareable: true };
       this.watchLinks.set(draftId, link);
       this.setLive(draftId, IDLE);
       void this.announceFinish(draftId, destination, link, false, {
-        at: Date.now(),
-        returnTo: null,
+        at,
+        returnTo,
       });
       await forgetPublish(publish).catch(() => {});
     } catch (e) {
       if (signal.aborted) return;
       const status = e instanceof TusUploadError ? e.statusCode : undefined;
-      const refused =
-        'The Vault refused this reservation. Tap Publish for a new reservation or choose another Vault.';
+      const refused = publish.paired
+        ? 'The Vault refused this upload link. Open a fresh link from this Vault or choose another Vault.'
+        : 'The Vault refused this reservation. Tap Publish for a new reservation or choose another Vault.';
       const terminal: Record<number, string> = {
         401: refused,
         403: refused,
