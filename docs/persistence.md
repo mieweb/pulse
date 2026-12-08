@@ -481,7 +481,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation id, Wi-Fi-only choice and active standalone publish reservations.               | Kept.                           |
+| `local_settings`  | Installation id, Wi-Fi-only choice, standalone publish reservations and playback link slot. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
@@ -494,6 +494,8 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 Before the first TUS upload, Pulse prepares the rendered MP4, beat manifest, captions when available and poster frame. For the public Vault it checks their combined size against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
 
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
+
+Pulse keeps the last successful read-only playback URL in SecureStore. When publishing again, it saves the new URL in a second slot and selects that slot in the same SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous link available after relaunch.
 
 Cancel releases the local draft. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
 

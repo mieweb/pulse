@@ -48,9 +48,13 @@ jest.mock('@/db/drafts', () => {
     getUploadingDraftIds: jest.fn(async () =>
       [...state.status].filter(([, s]) => s === 'uploading').map(([id]) => id),
     ),
-    getUploadedDraftIds: jest.fn(async () =>
-      [...state.status].filter(([, s]) => s === 'uploaded').map(([id]) => id),
+    publishedLinkCandidates: jest.fn(async () =>
+      [...state.status]
+        .filter(([, s]) => s === 'uploaded')
+        .map(([id]) => ({ id, slot: id, status: 'uploaded', server: null, artifactId: null })),
     ),
+    publishedLinkSlot: (id: string) => id,
+    nextPublishedLinkSlot: (id: string) => 'next.' + id,
     getDraftName: jest.fn(async () => 'My Draft'),
   };
 });
@@ -979,7 +983,7 @@ describe('view links', () => {
     }
   });
 
-  it('a new upload of the draft replaces its previous link', async () => {
+  it('an unfinished new upload keeps the last shareable link', async () => {
     withViewLinks();
     mockRequestViewLink.mockResolvedValueOnce({
       url: 'https://v/old',
@@ -993,8 +997,8 @@ describe('view links', () => {
     await claim('v4', 'v4-second-link');
     await eventually(() => videoCalls().length > 0);
 
-    expect(uploads.getWatchLink('v4')).toBeNull();
-    expect(secure.links.has('v4')).toBe(false);
+    expect(uploads.getWatchLink('v4')?.url).toBe('https://v/old');
+    expect(secure.links.has('v4')).toBe(true);
     await uploads.cancel('v4');
   });
 });
@@ -1131,7 +1135,9 @@ describe('outbox jobs', () => {
   const LAUNCH_QUERIES = [
     'getUploadingDraftIds',
     'burnUploadPairing',
-    'getUploadedDraftIds',
+    'publishedLinkCandidates',
+    'publishedLinkSlot',
+    'nextPublishedLinkSlot',
     'markUploaded',
     'setUploadDestination',
   ];
@@ -1354,17 +1360,15 @@ describe('outbox jobs', () => {
     await secureStore.setDestinationToken('paired-row', token);
     const protocol =
       jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
-    jest
-      .mocked(protocol.inspectPublishServer)
-      .mockResolvedValueOnce({
-        server: SERVER,
-        capabilities: {
-          protocolVersion: 2,
-          minSupportedVersion: 2,
-          maxSupportedVersion: 2,
-          viewLinks: true,
-        },
-      });
+    jest.mocked(protocol.inspectPublishServer).mockResolvedValueOnce({
+      server: SERVER,
+      capabilities: {
+        protocolVersion: 2,
+        minSupportedVersion: 2,
+        maxSupportedVersion: 2,
+        viewLinks: true,
+      },
+    });
     mockPrepareFiles.mockImplementationOnce(async () => {
       expect(
         library.get('SELECT artifact_id FROM upload_destinations WHERE id=?', 'paired-row'),
@@ -1425,6 +1429,89 @@ describe('outbox jobs', () => {
     await reopened.prepareLaunch();
     await eventually(() => reopened.getWatchLink(draftId) !== null);
     expect(reopened.getAnnouncement(draftId)?.returnTo).toEqual(returnTo);
+    // A later attempt aimed at another Vault cannot claim to have delivered to Huddle.
+    mockPrepareFiles.mockRejectedValueOnce(new Error('preparation failed'));
+    await expect(publish(reopened, draftId)).rejects.toThrow();
+    expect(reopened.getWatchLink(draftId)?.url).toBe(viewUrl);
+    expect(reopened.getAnnouncement(draftId)?.returnTo).toBeNull();
+    const afterFailure = launchWithLibrary(false).manager;
+    await afterFailure.prepareLaunch();
+    expect(afterFailure.getWatchLink(draftId)?.url).toBe(viewUrl);
+    expect(afterFailure.getAnnouncement(draftId)).toBeNull();
+  });
+
+  it('keeps the last successful read-only URL after a failed republish and after cancellation during the next Keychain write', async () => {
+    const { manager, library } = launchWithLibrary();
+    const draftId = 'republished',
+      priorUrl = SERVER + '/artifacts/first?token=read-only';
+    addDraft(library, draftId, null);
+    mockPrepareFiles.mockImplementation(async () => sendFiles(draftId));
+    mockUploadViaTus.mockImplementation(async (opts) => ({
+      resourceUrl: opts.server + '/upload/' + opts.artifactId,
+    }));
+    mockRequestViewLink.mockResolvedValue({ url: priorUrl, expiresAt: Date.now() + 60000 });
+    await publish(manager, draftId, SERVER);
+    await eventually(() => manager.getWatchLink(draftId)?.url === priorUrl);
+    await eventually(
+      () => !library.get("SELECT value FROM local_settings WHERE key LIKE 'anonymousPublish.%'"),
+    );
+
+    mockPrepareFiles.mockRejectedValueOnce(new Error('disk full'));
+    await expect(publish(manager, draftId)).rejects.toThrow();
+    expect(manager.getWatchLink(draftId)?.url).toBe(priorUrl);
+    const reopened = launchWithLibrary(false).manager;
+    await reopened.prepareLaunch();
+    await eventually(() => reopened.getWatchLink(draftId)?.url === priorUrl);
+    expect(reopened.getAnnouncement(draftId)).toBeNull();
+
+    const { setSavedLink } =
+      jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
+    const store = jest.mocked(setSavedLink).getMockImplementation()!;
+    // The new server has returned a usable link, but the new draft claim has not committed.
+    // Cancelling during the asynchronous keychain write must not point the index at that slot.
+    let writing = false;
+    let release!: () => void;
+    jest.mocked(setSavedLink).mockImplementationOnce(async (id, link) => {
+      writing = true;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await store(id, link);
+    });
+    mockRequestViewLink.mockResolvedValue({
+      url: PUBLIC_VAULT_SERVER + '/read?token=cancelled',
+      expiresAt: Date.now() + 60000,
+    });
+    await publish(reopened, draftId);
+    await eventually(() => writing);
+    await reopened.cancel(draftId);
+    release();
+    await eventually(() => secure.links.has(draftId));
+    expect(reopened.getWatchLink(draftId)?.url).toBe(priorUrl);
+    const afterCancel = launchWithLibrary(false).manager;
+    await afterCancel.prepareLaunch();
+    await eventually(() => afterCancel.getWatchLink(draftId)?.url === priorUrl);
+    expect(afterCancel.getAnnouncement(draftId)).toBeNull();
+    expect(library.get('SELECT upload_status FROM drafts WHERE id=?', draftId)).toEqual({
+      upload_status: null,
+    });
+  });
+
+  it('discovers an older unindexed link after a failed first republish without reading unrelated drafts', async () => {
+    const { manager, library } = launchWithLibrary();
+    addDraft(library, 'upgraded', 'uploaded');
+    addDraft(library, 'never-sent', null);
+    secure.links.set('upgraded', { url: SERVER + '/read', expiresAt: null });
+    mockPrepareFiles.mockRejectedValueOnce(new Error('preparation failed'));
+    await expect(publish(manager, 'upgraded')).rejects.toThrow();
+    const { getSavedLink } =
+      jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
+    jest.mocked(getSavedLink).mockClear();
+    const fresh = launchWithLibrary(false).manager;
+    await fresh.prepareLaunch();
+    expect(fresh.getWatchLink('upgraded')?.url).toBe(SERVER + '/read');
+    expect(getSavedLink).toHaveBeenCalledTimes(1);
+    expect(getSavedLink).toHaveBeenCalledWith('upgraded');
   });
 
   it('an embedded job survives the launch check; a standalone upload a kill left is failed', async () => {

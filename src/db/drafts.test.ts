@@ -163,6 +163,7 @@ describe('persisted export', () => {
     await deleteDraft('d1');
     expect(deleteDraftDir).toHaveBeenCalledWith('d1');
     expect(deleteSavedLink).toHaveBeenCalledWith('d1');
+    expect(deleteSavedLink).toHaveBeenCalledWith('next.d1');
   });
 });
 
@@ -421,7 +422,7 @@ describe('a library a newer Pulse migrated (AD34)', () => {
     const { d, files } = newerSchemaDrafts();
     mockSelects.push([{ status: null }]); // not uploading
     await d.deleteDraft('d1');
-    expect(mockWrites.map((w) => w.op)).toEqual(['delete']);
+    expect(mockWrites.map((w) => w.op)).toEqual(['transaction', 'delete', 'delete']);
     expect(files.deleteDraftDir).toHaveBeenCalledWith('d1');
 
     mockWrites.length = 0;

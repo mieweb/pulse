@@ -59,7 +59,14 @@ import {
   type HostContextColumns,
 } from './host-context';
 import type { ClipTranscript, Draft, Segment } from './schema';
-import { clipTranscripts, drafts, segments, uploadJobs, voiceoverTakes } from './schema';
+import {
+  clipTranscripts,
+  drafts,
+  localSettings,
+  segments,
+  uploadJobs,
+  voiceoverTakes,
+} from './schema';
 import { noteHeldFiles } from './held-files';
 import { parsePersistedHistory } from './persisted-history';
 import { deleteSavedLink } from './secure-token';
@@ -2076,9 +2083,14 @@ export async function deleteDraft(draftId: string): Promise<void> {
   // first, through the outbox, so the host releases its target and the TUS uploads are deleted
   // (the FK cascade would drop the row without either).
   await takeOutForChange(draftId, 'deleted');
-  await db.delete(drafts).where(eq(drafts.id, draftId));
+  db.transaction((tx) => {
+    tx.delete(drafts).where(eq(drafts.id, draftId)).run();
+    tx.delete(localSettings)
+      .where(eq(localSettings.key, publishedLinkKey(draftId)))
+      .run();
+  });
   deleteDraftMedia(draftId);
-  await deleteSavedLink(draftId);
+  await Promise.all([deleteSavedLink(draftId), deleteSavedLink(alternateLinkSlot(draftId))]);
 }
 
 /** Delete only this explicitly removed draft's unreferenced files, preserving shared sources. */
@@ -2102,6 +2114,25 @@ export function deleteDraftMedia(draftId: string): boolean {
 
 // Upload pairing -------------------------------------------------------------------------------
 
+const PUBLISHED_LINK_PREFIX = 'publishedLink.';
+const publishedLinkKey = (draftId: string) => PUBLISHED_LINK_PREFIX + draftId;
+const alternateLinkSlot = (draftId: string) => 'next.' + draftId;
+
+/** Two Keychain slots keep the previous URL readable until the new link and its completion
+ * commit. The device-local setting contains only the name of the active slot. */
+export function publishedLinkSlot(draftId: string): string {
+  const row = db
+    .select({ slot: localSettings.value })
+    .from(localSettings)
+    .where(eq(localSettings.key, publishedLinkKey(draftId)))
+    .get();
+  return row?.slot === alternateLinkSlot(draftId) ? row.slot : draftId;
+}
+
+export function nextPublishedLinkSlot(draftId: string): string {
+  return publishedLinkSlot(draftId) === draftId ? alternateLinkSlot(draftId) : draftId;
+}
+
 /**
  * Claim a pool destination for a draft: the draft is `uploading` (and locked, see
  * `assertNotUploading`) from this write on. Written BEFORE the pool row is removed, so a kill
@@ -2113,16 +2144,23 @@ export async function setUploadDestination(
   draftId: string,
   destination: Pick<PairedDestination, 'server' | 'artifactId' | 'ref'>,
 ): Promise<void> {
-  await db
-    .update(drafts)
-    .set({
-      uploadServer: destination.server,
-      uploadRef: destination.ref ?? null,
-      uploadArtifactId: destination.artifactId,
-      uploadStatus: 'uploading',
-      lastModified: now,
-    })
-    .where(eq(drafts.id, draftId));
+  db.transaction((tx) => {
+    // Versions before the index put their link in the draft-id slot. Remember it before a
+    // new attempt can replace the only indication that this draft was previously published.
+    tx.run(sql`insert into ${localSettings} (key,value) select ${publishedLinkKey(draftId)}, ${draftId}
+      from ${drafts} where ${drafts.id} = ${draftId} and ${drafts.uploadStatus} = 'uploaded'
+      on conflict(key) do nothing`);
+    tx.update(drafts)
+      .set({
+        uploadServer: destination.server,
+        uploadRef: destination.ref ?? null,
+        uploadArtifactId: destination.artifactId,
+        uploadStatus: 'uploading',
+        lastModified: now,
+      })
+      .where(eq(drafts.id, draftId))
+      .run();
+  });
 }
 
 /**
@@ -2130,19 +2168,33 @@ export async function setUploadDestination(
  * Returns whether it did — `false` means a cancel or failure cleared the pairing first, and that
  * outcome stands.
  */
-export async function markUploaded(draftId: string, artifactId: string): Promise<boolean> {
-  const rows = await db
-    .update(drafts)
-    .set({ uploadStatus: 'uploaded', lastModified: now })
-    .where(
-      and(
-        eq(drafts.id, draftId),
-        eq(drafts.uploadStatus, 'uploading'),
-        eq(drafts.uploadArtifactId, artifactId),
-      ),
-    )
-    .returning({ id: drafts.id });
-  return rows.length > 0;
+export async function markUploaded(
+  draftId: string,
+  artifactId: string,
+  linkSlot?: string,
+): Promise<boolean> {
+  return db.transaction((tx) => {
+    const rows = tx
+      .update(drafts)
+      .set({ uploadStatus: 'uploaded', lastModified: now })
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.uploadStatus, 'uploading'),
+          eq(drafts.uploadArtifactId, artifactId),
+        ),
+      )
+      .returning({ id: drafts.id })
+      .all();
+    if (!rows.length) return false;
+    if (linkSlot) {
+      tx.insert(localSettings)
+        .values({ key: publishedLinkKey(draftId), value: linkSlot })
+        .onConflictDoUpdate({ target: localSettings.key, set: { value: linkSlot } })
+        .run();
+    }
+    return true;
+  });
 }
 
 /**
@@ -2172,13 +2224,21 @@ export async function burnUploadPairing(draftId: string, artifactId?: string): P
   return rows.length > 0;
 }
 
-/** Drafts whose upload finished — at launch, the ones whose view link may still work. */
-export async function getUploadedDraftIds(): Promise<string[]> {
-  const rows = await db
-    .select({ id: drafts.id })
+/** Read Keychain only for drafts with a prior delivery. Older releases used the draft-id slot.
+ * The current delivery is separate so a previous watch URL never grants a newer host return. */
+export async function publishedLinkCandidates() {
+  return db
+    .select({
+      id: drafts.id,
+      slot: localSettings.value,
+      status: drafts.uploadStatus,
+      server: drafts.uploadServer,
+      artifactId: drafts.uploadArtifactId,
+    })
     .from(drafts)
-    .where(eq(drafts.uploadStatus, 'uploaded'));
-  return rows.map((r) => r.id);
+    .leftJoin(localSettings, eq(localSettings.key, sql`${PUBLISHED_LINK_PREFIX} || ${drafts.id}`))
+    .where(sql`${drafts.uploadStatus} = 'uploaded' or ${localSettings.key} is not null`)
+    .all();
 }
 
 /**

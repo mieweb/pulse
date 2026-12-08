@@ -6,7 +6,9 @@ import { claimPublishDestination, deleteDestination } from '@/db/destinations';
 import {
   burnUploadPairing,
   getDraftName,
-  getUploadedDraftIds,
+  publishedLinkCandidates,
+  publishedLinkSlot,
+  nextPublishedLinkSlot,
   getUploadingDraftIds,
   markUploaded,
   setUploadDestination,
@@ -221,14 +223,10 @@ type Run = {
  * sessions and drives them to completion regardless of which screen is mounted
  * or whether the app is foregrounded.
  *
- * A paired link is single-use: claiming a destination spends it. Within an upload only
- * TUS retries (`withRetry` in tus-client, resuming from the server's offset). When
- * TUS can't continue — retries exhausted, a terminal response, an expired token —
- * the upload fails and leaves nothing behind: the draft is unpaired, what the run
- * created on the server DELETEd, and the user told why. The
- * upload lives as long as the app does; sessions are held only in memory, and a
- * kill fails a paired upload on the next launch (`prepareLaunch`). An anonymous publish
- * retains its reservation and exact send files across process restarts (publish-transfer.ts).
+ * Anonymous reservations and paired Vaults with read-only view links use the durable
+ * publish journal. It retains the exact files and TUS locations for retry or relaunch.
+ * Older paired Vaults use the in-memory upload session. A failure or process stop spends
+ * that link, and the draft is available for a new one.
  *
  * Races between a cancel and a finish are decided by the database: `markUploaded`
  * and `burnUploadPairing` only act on a draft that is still `uploading`, and
@@ -242,6 +240,7 @@ class BackgroundUploadManager {
   private readonly controllers = new Map<string, AbortController>();
   private readonly created = new Map<string, string[]>();
   private readonly watchLinks = new Map<string, WatchLink>();
+  private readonly announcing = new Map<string, WatchLink>();
   private readonly announcements = new Map<string, UploadAnnouncement>();
   private announcementSeq = 0;
   /** Drafts with a claim in flight, so a double tap uploads once — and a cancel mid-claim sticks. */
@@ -330,9 +329,9 @@ class BackgroundUploadManager {
 
   /**
    * Once per launch, before anything uploads: cancel transfers an earlier process
-   * left in the iOS background session and clear upload temp files. A standalone anonymous
-   * publish resumes from its journal. Other standalone uploads fail and their partial files
-   * are left to server retention (their URLs died with the process).
+   * left in the iOS background session and clear upload temp files. Resume each anonymous
+   * or paired publish with a matching journal. A preparation interrupted before it claimed
+   * its target and an interrupted legacy upload are both released for another attempt.
    * A draft with an outbox job (`upload_jobs`, the embed's) is never failed here: that
    * job is its only upload state, and the outbox's launch rule resumes it (AD33;
    * `getUploadingDraftIds` leaves it out).
@@ -376,18 +375,24 @@ class BackgroundUploadManager {
       // Best-effort: a draft left `uploading` stays locked until the next launch settles it.
       uploadLog.warn(`launch check failed: ${describeError(err)}`);
     }
-    // Not part of the check claims wait for: nothing uploads with these.
-    void this.restoreLinks();
+    // Finish restoring prior receipts before a new claim can supersede their host returns.
+    await this.restoreLinks();
   }
 
   /** Bring back the saved links of uploaded drafts that still work, and forget expired ones. */
   private async restoreLinks(): Promise<void> {
     try {
-      for (const draftId of await getUploadedDraftIds()) {
-        const link = await getSavedLink(draftId);
+      for (const {
+        id: draftId,
+        slot,
+        status,
+        server,
+        artifactId,
+      } of await publishedLinkCandidates()) {
+        const link = await getSavedLink(slot ?? draftId);
         if (!link) continue;
         if (link.expiresAt !== null && link.expiresAt <= Date.now()) {
-          await deleteSavedLink(draftId);
+          await deleteSavedLink(slot ?? draftId);
           continue;
         }
         // An upload this session already set a newer one.
@@ -397,7 +402,13 @@ class BackgroundUploadManager {
             expiresAt: link.expiresAt,
             shareable: true,
           });
-          if (link.hostReturn && !this.announcements.has(draftId)) {
+          if (
+            link.hostReturn &&
+            status === 'uploaded' &&
+            link.hostReturn.server === server &&
+            link.hostReturn.artifactId === artifactId &&
+            !this.announcements.has(draftId)
+          ) {
             const { at, url, app } = link.hostReturn;
             this.announcements.set(draftId, { seq: 0, copied: false, at, returnTo: { url, app } });
           }
@@ -425,6 +436,11 @@ class BackgroundUploadManager {
     try {
       await this.launch;
       if (this.getDraftState(draftId).status !== 'idle' || pending.cancelled) return;
+      // The previous read-only URL remains usable until a new publish succeeds. A pending
+      // announcement, including its host return and clipboard action, belongs to its own attempt.
+      this.announcing.delete(draftId);
+      const previous = this.announcements.get(draftId);
+      if (previous?.returnTo) this.announcements.set(draftId, { ...previous, returnTo: null });
       const checked =
         destinationId === null
           ? await discoverPublishServer(destination.server, controller.signal)
@@ -566,11 +582,6 @@ class BackgroundUploadManager {
       return;
     }
     this.sessions.set(draftId, session);
-    // A new upload replaces the draft's previous one: its link, and its way back to the host.
-    this.watchLinks.delete(draftId);
-    const previous = this.announcements.get(draftId);
-    if (previous?.returnTo) this.announcements.set(draftId, { ...previous, returnTo: null });
-    if (!session.publish) void deleteSavedLink(draftId).catch(() => {});
     // Ask for notification permission now — a foreground moment (the user just tapped Upload) — so
     // the background completion/failure banner can fire later without prompting mid-upload.
     void uploadNotify.ensurePermission();
@@ -723,10 +734,12 @@ class BackgroundUploadManager {
         expiresAt: null,
         shareable: destination.token === null,
       };
-      this.watchLinks.set(draftId, direct);
+      if (direct.shareable) this.watchLinks.set(draftId, direct);
       // A plain link carries no secret, so it's kept across restarts too.
       if (direct.shareable)
-        void setSavedLink(draftId, { url: direct.url, expiresAt: null }).catch(() => {});
+        void setSavedLink(publishedLinkSlot(draftId), { url: direct.url, expiresAt: null }).catch(
+          () => {},
+        );
       this.setLive(draftId, IDLE);
       uploadLog.info(`${draftLabel(draftId)}: uploaded in ${formatSeconds(Date.now() - started)}`);
       // Off the drain, so a slow server holds up nothing.
@@ -780,12 +793,22 @@ class BackgroundUploadManager {
       // retries only the view-link request. The owner credential never becomes a watch URL.
       const at = Date.now();
       const returnTo = publish.returnTo ?? null;
-      await setSavedLink(draftId, {
+      const slot = nextPublishedLinkSlot(draftId);
+      await setSavedLink(slot, {
         ...view,
-        ...(returnTo ? { hostReturn: { ...returnTo, at } } : {}),
+        ...(returnTo
+          ? {
+              hostReturn: {
+                ...returnTo,
+                at,
+                server: destination.server,
+                artifactId: destination.artifactId,
+              },
+            }
+          : {}),
       });
       checkPublishCancelled(signal);
-      if (!(await markUploaded(draftId, destination.artifactId))) return;
+      if (!(await markUploaded(draftId, destination.artifactId, slot))) return;
       const link = { ...view, shareable: true };
       this.watchLinks.set(draftId, link);
       this.setLive(draftId, IDLE);
@@ -850,10 +873,11 @@ class BackgroundUploadManager {
     viewLinks: boolean,
     finished: Pick<UploadAnnouncement, 'at' | 'returnTo'>,
   ): Promise<void> {
+    this.announcing.set(draftId, direct);
     const link = (viewLinks && (await this.shareableLink(draftId, destination, direct))) || direct;
     // A newer upload of the draft took over meanwhile: still say this one landed, but copy
     // nothing, and leave what the upload screen offers (its way back) to the newer one.
-    const current = () => this.watchLinks.get(draftId) === link;
+    const current = () => this.announcing.get(draftId) === direct;
     const copy = this.copyLink;
     const copied =
       current() && link.shareable && copy !== null && (await copy(link.url).catch(() => false));
@@ -861,6 +885,7 @@ class BackgroundUploadManager {
     this.showToast?.(copied ? 'Share link copied to clipboard' : 'Uploaded');
     void uploadNotify.complete(copied);
     if (!current()) return;
+    this.announcing.delete(draftId);
     this.announcements.set(draftId, { seq: ++this.announcementSeq, copied, ...finished });
     this.emit();
   }
@@ -882,11 +907,11 @@ class BackgroundUploadManager {
       signal: AbortSignal.timeout(VIEW_LINK_TIMEOUT_MS),
     });
     uploadLog.info(`${draftLabel(draftId)}: view link ${viewLink ? 'received' : 'not available'}`);
-    if (!viewLink || this.watchLinks.get(draftId) !== direct) return null;
+    if (!viewLink || this.announcing.get(draftId) !== direct) return null;
     const link: WatchLink = { ...viewLink, shareable: true };
     this.watchLinks.set(draftId, link);
     this.emit();
-    await setSavedLink(draftId, viewLink).catch(() => {});
+    await setSavedLink(publishedLinkSlot(draftId), viewLink).catch(() => {});
     return link;
   }
 

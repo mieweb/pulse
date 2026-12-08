@@ -1,5 +1,5 @@
 import { Icon } from '@/components/icon';
-import { type ReactNode } from 'react';
+import { type ReactNode, useCallback, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { ProgressRing } from '@/components/progress-ring';
@@ -7,9 +7,9 @@ import { PROJECT_THUMB_RADIUS, ProjectThumbnail } from '@/components/project-thu
 import { ThemedText } from '@/components/themed-text';
 import { CardShadow, MaxTextScale, Radius, Spacing } from '@/constants/theme';
 import { draftDisplayName } from '@/db/drafts';
-import { shareUploadLink, watchUpload } from '@/features/upload/pairing/link-actions';
-import type { WatchLink } from '@/features/upload/core/upload-manager';
-import { useDraftUploadState, useWatchLink } from '@/features/upload/core/use-uploads';
+import { shareUploadLink } from '@/features/upload/pairing/link-actions';
+import { uploads, isLinkLive, type WatchLink } from '@/features/upload/core/upload-manager';
+import { useDraftUploadState } from '@/features/upload/core/use-uploads';
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useTheme } from '@/hooks/use-theme';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
@@ -44,7 +44,7 @@ type Props = {
   onLongPress?: () => void;
   /**
    * The ⋯ menu (draft-menu.tsx), shown after the link button, given the draft's watch link: the
-   * card looks it up once (uploaded drafts only) for both the button and the menu.
+   * card looks up the most recent shareable publication for both the button and the menu.
    */
   menu?: (watchLink: WatchLink | null) => ReactNode;
   /** Fires once when editing ends (keyboard done or blur) with the trimmed name. */
@@ -80,7 +80,11 @@ export function DraftCard({
   const live = useDraftUploadState(id);
   const uploading = live.status === 'uploading' || uploadStatus === 'uploading';
   const uploadProgress = live.status === 'uploading' ? live.progress : 0;
-  const uploaded = uploadStatus === 'uploaded' && !uploading;
+  const currentLink = useSyncExternalStore(
+    uploads.subscribe,
+    useCallback(() => uploads.getWatchLink(id), [id]),
+  );
+  const link = !uploading && isLinkLive(currentLink, now) ? currentLink : null;
 
   return (
     <Pressable
@@ -163,7 +167,8 @@ export function DraftCard({
       ) : (
         !editing && (
           <View style={styles.trailing}>
-            {uploaded ? <UploadedTrailing draftId={id} name={name} menu={menu} /> : menu?.(null)}
+            {link && <LinkButton link={link} name={name} />}
+            {menu?.(link)}
           </View>
         )
       )}
@@ -172,58 +177,25 @@ export function DraftCard({
 }
 
 /**
- * An uploaded draft's trailing controls: the one subscription to its watch link (it carries a
- * clock for the link's expiry), shared by the link button and the ⋯ menu. Its own component so
- * only uploaded drafts run the link's expiry check.
- */
-function UploadedTrailing({
-  draftId,
-  name,
-  menu,
-}: {
-  draftId: string;
-  name: string | null;
-  menu: Props['menu'];
-}) {
-  const link = useWatchLink(draftId);
-  return (
-    <>
-      {link && <LinkButton link={link} name={name} />}
-      {menu?.(link)}
-    </>
-  );
-}
-
-/**
- * An uploaded draft's one-tap link button beside ⋯, while its link still opens: Share (the share
- * sheet) for a link that's safe to share, or Watch for one carrying the upload token. Nothing
- * otherwise — not a button that could only say it can't. Icon-only, the ⋯'s size: a labelled
- * pill left a 375 pt phone's card body too narrow for the name and date.
+ * Open the system share sheet for the last usable playback URL. The icon is the same size
+ * as the adjacent menu so both fit a small phone without squeezing the project name.
  */
 function LinkButton({ link, name }: { link: WatchLink; name: string | null }) {
   const theme = useTheme();
-  const { url, shareable } = link;
+  const { url } = link;
   return (
     <Pressable
-      onPress={() =>
-        void (shareable
-          ? shareUploadLink(url, name ?? undefined).catch(() => {})
-          : watchUpload(url))
-      }
+      onPress={() => void shareUploadLink(url, name ?? undefined).catch(() => {})}
       // Only a sliver toward ⋯, so the two tap targets don't overlap.
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 2 }}
       accessibilityRole="button"
-      accessibilityLabel={shareable ? 'Share link' : 'Watch'}
+      accessibilityLabel="Share link"
       style={({ pressed }) => [
         styles.linkButton,
         // Its own pressed step: dark's `backgroundSelected` is the same gray as `cardRaised`.
         { backgroundColor: pressed ? theme.cardRaisedPressed : theme.cardRaised },
       ]}>
-      <Icon
-        name={shareable ? 'square.and.arrow.up' : 'play.fill'}
-        size={14}
-        tintColor={theme.text}
-      />
+      <Icon name="square.and.arrow.up" size={14} tintColor={theme.text} />
     </Pressable>
   );
 }

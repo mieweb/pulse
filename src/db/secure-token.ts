@@ -42,7 +42,13 @@ export async function deleteDestinationToken(id: string): Promise<void> {
 export type SavedLink = {
   url: string;
   expiresAt: number | null;
-  hostReturn?: { at: number; url: string; app: string | null };
+  hostReturn?: {
+    at: number;
+    url: string;
+    app: string | null;
+    server?: string;
+    artifactId?: string;
+  };
 };
 
 export async function getSavedLink(draftId: string): Promise<SavedLink | null> {
