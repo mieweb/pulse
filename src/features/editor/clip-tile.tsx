@@ -87,7 +87,7 @@ export const ClipTile = memo(function ClipTile({
       pointerEvents="none"
       accessible
       accessibilityRole={select ? 'button' : 'text'}
-      accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, durationMs)}
+      accessibilityLabel={clipA11yLabel(label, durationMs, title)}
       accessibilityHint={select ? 'Opens the tools for this beat.' : undefined}
       accessibilityState={{ selected }}
       onAccessibilityTap={select}
@@ -103,7 +103,7 @@ export const ClipTile = memo(function ClipTile({
         </View>
       )}
       <View style={styles.badge}>
-        <BeatBadge label={label} title={title} timeline />
+        <BeatBadge label={label} title={title} />
       </View>
       <EditCues edit={edit} layout="row" showMute={false} style={styles.cues} />
     </Animated.View>

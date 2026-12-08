@@ -1,10 +1,10 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/icon';
 import { useTheme } from '@/hooks/use-theme';
 import { haptics } from '@/utils/haptics';
 
-/** Clips | Timeline: which way the draft's clips are shown below the preview. */
+/** Two presentations of the same timeline. The stored view keys predate the display names. */
 export function ViewSwitcher({
   view,
   onChange,
@@ -12,17 +12,15 @@ export function ViewSwitcher({
   view: 'clips' | 'timeline';
   onChange: (view: 'clips' | 'timeline') => void;
 }) {
-  const theme = useTheme();
   const options = [
-    { key: 'clips', label: 'Clips', icon: 'rectangle.split.3x1' },
-    { key: 'timeline', label: 'Timeline', icon: 'waveform' },
+    { key: 'clips', label: 'Cards', icon: 'rectangle.split.3x1' },
+    { key: 'timeline', label: 'Tracks', icon: 'waveform' },
   ] as const;
   return (
-    <View
-      style={[styles.switcher, { backgroundColor: theme.backgroundElement }]}
-      accessibilityRole="tablist">
+    <View style={styles.switcher} accessibilityRole="tablist">
       {options.map((o) => {
         const on = view === o.key;
+        const color = on ? '#17171a' : '#fff';
         return (
           <Pressable
             key={o.key}
@@ -31,16 +29,18 @@ export function ViewSwitcher({
               haptics.tap();
               onChange(o.key);
             }}
+            testID={`editor.view.${o.key}`}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             accessibilityLabel={`${o.label} view`}
-            style={[styles.switchOption, on && { backgroundColor: theme.text }]}>
-            <Icon
-              name={o.icon}
-              size={16}
-              weight="semibold"
-              tintColor={on ? theme.background : theme.text}
-            />
+            style={[styles.switchOption, on && styles.selectedOption]}>
+            <Icon name={o.icon} size={16} weight="semibold" tintColor={color} />
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.35}
+              style={[styles.switchLabel, { color }]}>
+              {o.label}
+            </Text>
           </Pressable>
         );
       })}
@@ -88,15 +88,23 @@ const styles = StyleSheet.create({
   switcher: {
     flexDirection: 'row',
     padding: 2,
-    borderRadius: 17,
+    alignSelf: 'center',
+    borderRadius: 15,
+    backgroundColor: 'rgba(24,24,27,0.84)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.45)',
   },
   switchOption: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 44,
-    height: 30,
-    borderRadius: 15,
+    minWidth: 46,
+    minHeight: 44,
+    paddingHorizontal: 4,
+    gap: 1,
+    borderRadius: 12,
   },
+  selectedOption: { backgroundColor: '#fff' },
+  switchLabel: { fontSize: 11, fontWeight: '600' },
   commandButton: {
     width: 44,
     height: 44,

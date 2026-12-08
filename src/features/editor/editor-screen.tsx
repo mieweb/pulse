@@ -222,8 +222,8 @@ function usePlaybackSessionOnReturn(enabled = true) {
  * merged at the playhead. Captions show over the preview (drag one to move them all) and on a
  * lane under the clips; their edits are kept per clip, so trims and reorders carry them along.
  *
- * The sticky right-edge "+" inserts at the nearest beat boundary in Clips view (a midpoint goes
- * after), or at the exact playhead in Timeline view, splitting metadata when inside a clip.
+ * The sticky right-edge "+" inserts at the nearest beat boundary in Cards view (a midpoint goes
+ * after), or at the exact playhead in Tracks view, splitting metadata when inside a clip.
  * At the end it appends. It offers recordings, imports and screen takes;
  * the playhead then sits after the addition. One undo reverses the split and insertion together.
  * Split, on the main toolbar and in Edit, cuts at the exact playhead in either view without
@@ -323,11 +323,11 @@ export function EditorScreen({
     !!status?.ready,
   );
 
-  // Clips (thumbnails, for picking and reordering) or Timeline (lengths, scrub, trim): the one
-  // last switched to, remembered across sessions (Clips the first time).
+  // Cards (thumbnails, for picking and reordering) or Tracks (lengths, scrub, trim): the one
+  // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
-  const { width, fontScale } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
   const wrapTransport = width < 350 || width / fontScale < 300;
   const textSizeKey = useTextSizeKey();
   const toggleSnap = () => {
@@ -376,7 +376,7 @@ export function EditorScreen({
   const [customSpeeds, setCustomSpeeds] = useState<readonly number[]>([]);
   // The preview area, and the picture fitted in it at the canvas's aspect: the player is sized to
   // the picture, so what's around it is the theme's background (not the player's black bars).
-  const [stage, setStage] = useState({ w: 0, h: 0 });
+  const [stage, setStage] = useState({ y: 0, w: 0, h: 0 });
   useEffect(() => {
     void loadCustomSpeeds().then(setCustomSpeeds);
   }, []);
@@ -530,7 +530,8 @@ export function EditorScreen({
     setMode('edit');
     const label = clip?.label || String(i + 1);
     const title = clip && beatTitles.get(clip.id);
-    AccessibilityInfo.announceForAccessibility(Announce.editingClip(title || label));
+    const name = view === 'clips' && title ? `${label}, ${title}` : title || label;
+    AccessibilityInfo.announceForAccessibility(Announce.editingClip(name));
   };
   if (current < 0 && tools !== 'clip') setTools('clip');
 
@@ -1639,7 +1640,17 @@ export function EditorScreen({
       </View>
     </Pressable>
   );
-  const switcher = !voiceoverMode && (
+  // Keep both tabs reachable below the picture when letterboxing or the keyboard takes its space.
+  // The transport also leaves the picture clear for caption/callout editing and preview errors.
+  const pictureBottom = stage.y + (stage.h + picture.height) / 2;
+  const floatSwitcher =
+    showPreview &&
+    (mode === 'main' || mode === 'edit') &&
+    !status?.error &&
+    picture.width >= 116 &&
+    picture.height >= 100 &&
+    pictureBottom - 8 >= height / 2;
+  const switcher = !voiceoverMode && !placing && !choosingShape && (
     <ViewSwitcher
       view={view}
       onChange={(v) => {
@@ -1681,114 +1692,122 @@ export function EditorScreen({
             </Pressable>
           </View>
         )}
-        <Pressable
+        <View
           importantForAccessibility={behindCrop}
           style={[styles.preview, { backgroundColor: theme.background }]}
-          onLayout={(e) =>
-            setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
-          }
-          // Plays or pauses, in any mode (watch an edit without leaving edit mode).
-          onPress={placing ? undefined : togglePreview}
-          // Inert while the preview failed to build (#365), so screen readers don't offer a Play
-          // that does nothing. Captions inside keep their own touches.
-          disabled={playBlocked || choosingShape}
-          accessible={!choosingShape}
-          accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}
-          accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
-          accessibilityState={{ disabled: playBlocked || choosingShape }}>
-          {/* Created once the area is measured, at the picture's size. */}
-          {showPreview && (
-            <PulsePreview
-              style={picture}
-              clips={previewClips}
-              options={previewOptions!}
-              onTime={voiceover.onTime}
-              onStatus={voiceover.onStatus}
-              onReady={ctl.onReady}
-            />
-          )}
-          <Animated.View
-            // Over the player (absolute, centred like it), not stacked under it.
-            style={[styles.cover, picture, { backgroundColor: theme.background }, coverStyle]}
-            pointerEvents="none"
-          />
-          {fitW > 0 && (captions.lines.length > 0 || visibleArrows.length > 0) && (
-            <View
-              style={[styles.cover, picture]}
-              pointerEvents={voiceoverMode || placing || choosingShape ? 'none' : 'box-none'}
-              accessibilityElementsHidden={choosingShape}
-              importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
-              <SkiaCaption
-                lines={captions.lines}
-                callouts={visibleArrows}
-                calloutInteraction={
-                  callouts.ready &&
-                  !voiceoverMode &&
-                  !placing &&
-                  !choosingShape &&
-                  !history.busy &&
-                  !playBlocked
-                    ? {
-                        selectedId: arrow?.id,
-                        pickUp: ctl.pause,
-                        move: (id, x, y) => callouts.update(id, { x, y }),
-                        select: selectCallout,
-                        tapPicture: togglePreview,
-                      }
-                    : undefined
-                }
-                timeMs={values.timeMs}
-                style={captionStyle}
-                width={picture.width}
-                height={picture.height}
-                onPickUp={ctl.pause}
-                onMove={moveCaptions}
-                onTap={() => onCaptionTap(values.timeMs.get())}
+          onLayout={({ nativeEvent: { layout } }) =>
+            setStage({ y: layout.y, w: layout.width, h: layout.height })
+          }>
+          <Pressable
+            style={[StyleSheet.absoluteFill, styles.previewContent]}
+            // Plays or pauses, in any mode (watch an edit without leaving edit mode).
+            onPress={placing ? undefined : togglePreview}
+            // Inert while the preview failed to build (#365), so screen readers don't offer a Play
+            // that does nothing. Captions inside keep their own touches.
+            disabled={playBlocked || choosingShape}
+            accessible={!choosingShape}
+            accessibilityRole="button"
+            accessibilityLabel={playing ? 'Pause' : 'Play'}
+            accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
+            accessibilityState={{ disabled: playBlocked || choosingShape }}>
+            {/* Created once the area is measured, at the picture's size. */}
+            {showPreview && (
+              <PulsePreview
+                style={picture}
+                clips={previewClips}
+                options={previewOptions!}
+                onTime={voiceover.onTime}
+                onStatus={voiceover.onStatus}
+                onReady={ctl.onReady}
               />
-            </View>
-          )}
-          {showPreview && previewBeatName && (
-            <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
-              <View testID="editor.preview-beat" style={styles.previewBeat}>
-                <Text style={styles.previewBeatTitle} numberOfLines={2}>
-                  {previewBeatName}
-                </Text>
+            )}
+            <Animated.View
+              // Over the player (absolute, centred like it), not stacked under it.
+              style={[styles.cover, picture, { backgroundColor: theme.background }, coverStyle]}
+              pointerEvents="none"
+            />
+            {fitW > 0 && (captions.lines.length > 0 || visibleArrows.length > 0) && (
+              <View
+                style={[styles.cover, picture]}
+                pointerEvents={voiceoverMode || placing || choosingShape ? 'none' : 'box-none'}
+                accessibilityElementsHidden={choosingShape}
+                importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
+                <SkiaCaption
+                  lines={captions.lines}
+                  callouts={visibleArrows}
+                  calloutInteraction={
+                    callouts.ready &&
+                    !voiceoverMode &&
+                    !placing &&
+                    !choosingShape &&
+                    !history.busy &&
+                    !playBlocked
+                      ? {
+                          selectedId: arrow?.id,
+                          pickUp: ctl.pause,
+                          move: (id, x, y) => callouts.update(id, { x, y }),
+                          select: selectCallout,
+                          tapPicture: togglePreview,
+                        }
+                      : undefined
+                  }
+                  timeMs={values.timeMs}
+                  style={captionStyle}
+                  width={picture.width}
+                  height={picture.height}
+                  onPickUp={ctl.pause}
+                  onMove={moveCaptions}
+                  onTap={() => onCaptionTap(values.timeMs.get())}
+                />
               </View>
-            </View>
-          )}
-          {placing && showPreview && (
-            <Pressable
-              testID="callout.placement"
-              style={[styles.cover, picture]}
-              accessible={false}
-              onPress={(event) => {
-                const { locationX, locationY } = event.nativeEvent;
-                placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
-              }}
-            />
-          )}
-          {!voiceoverMode && !placing && !choosingShape && (
-            <CaptionStatus
-              captions={captions}
-              open={captionTools}
-              onOpenModelSheet={onOpenModelSheet}
-            />
-          )}
-          {/* Over the foot of the preview, not under it: the picture fills the area, so text
+            )}
+            {showPreview && previewBeatName && (
+              <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
+                <View testID="editor.preview-beat" style={styles.previewBeat}>
+                  <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                    {previewBeatName}
+                  </Text>
+                </View>
+              </View>
+            )}
+            {placing && showPreview && (
+              <Pressable
+                testID="callout.placement"
+                style={[styles.cover, picture]}
+                accessible={false}
+                onPress={(event) => {
+                  const { locationX, locationY } = event.nativeEvent;
+                  placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
+                }}
+              />
+            )}
+            {!voiceoverMode && !placing && !choosingShape && (
+              <CaptionStatus
+                captions={captions}
+                open={captionTools}
+                onOpenModelSheet={onOpenModelSheet}
+              />
+            )}
+            {/* Over the foot of the preview, not under it: the picture fills the area, so text
               stacked below it ran over the time and Play row (#375). In Voiceover the panel
               already shows the message that stopped the take. */}
-          {status?.error && !(voiceoverMode && voiceover.error) && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.error,
-                { color: theme.textSecondary, backgroundColor: theme.background },
-              ]}>
-              {status.error}
-            </Text>
+            {status?.error && !(voiceoverMode && voiceover.error) && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.error,
+                  { color: theme.textSecondary, backgroundColor: theme.background },
+                ]}>
+                {status.error}
+              </Text>
+            )}
+          </Pressable>
+          {floatSwitcher && (
+            <View pointerEvents="box-none" style={[styles.cover, picture, styles.viewOverlay]}>
+              {switcher}
+            </View>
           )}
-        </Pressable>
+        </View>
 
         {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
         <Pressable
@@ -1823,13 +1842,15 @@ export function EditorScreen({
             <View style={styles.wrappedRow}>
               <View style={[styles.wrappedCell, styles.wrappedCellStart]}>{snap}</View>
               <View style={styles.wrappedCell}>{play}</View>
-              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>{switcher}</View>
+              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>
+                {!floatSwitcher && switcher}
+              </View>
             </View>
           ) : (
             <>
               {play}
-              {snap}
-              <View style={styles.switchSlot}>{switcher}</View>
+              {!floatSwitcher && snap}
+              <View style={styles.switchSlot}>{floatSwitcher ? snap : switcher}</View>
             </>
           )}
         </Pressable>
@@ -1935,7 +1956,7 @@ export function EditorScreen({
               />
             </>
           )}
-          {/* The full Add menu stays opposite the track shortcuts and also serves Clips view. */}
+          {/* The full Add menu stays opposite the track shortcuts and also serves Cards view. */}
           {!voiceoverMode && !placing && (
             <View
               style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
@@ -2283,7 +2304,9 @@ const styles = StyleSheet.create({
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  previewContent: { alignItems: 'center', justifyContent: 'center' },
   cover: { position: 'absolute' },
+  viewOverlay: { justifyContent: 'flex-end', paddingBottom: 6 },
   previewBeatInset: { alignItems: 'flex-start', padding: 8 },
   previewBeat: {
     maxWidth: '100%',

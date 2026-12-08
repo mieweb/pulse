@@ -1,21 +1,21 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-/** Only the Timeline keeps a numbered badge above a named beat. */
+/** Cards identify both the numbered beat and its title. A track tile has room for one label. */
 export function BeatBadge({
   label,
   title,
-  timeline = false,
+  cards = false,
 }: {
   label: string;
   title: string | null;
-  timeline?: boolean;
+  cards?: boolean;
 }) {
   return (
     <View
       style={styles.stack}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      {(timeline || !title) && (
+      {(cards || !title) && (
         <View style={styles.badge}>
           <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={1}>
             {label}
@@ -25,7 +25,7 @@ export function BeatBadge({
       {!!title && (
         <Text
           style={[styles.text, styles.title]}
-          numberOfLines={timeline ? 1 : 2}
+          numberOfLines={cards ? 2 : 1}
           maxFontSizeMultiplier={1}>
           {title}
         </Text>
@@ -50,6 +50,8 @@ const styles = StyleSheet.create({
   },
   text: { color: '#fff', fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
   title: {
+    lineHeight: 14,
+    includeFontPadding: false,
     maxWidth: '100%',
     paddingHorizontal: 2,
     borderRadius: 3,

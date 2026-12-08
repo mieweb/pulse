@@ -79,7 +79,7 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
         style={styles.inner}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={clipA11yLabel(label, clip.lengthMs, title)}
+        accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs)}
         accessibilityHint="Edits this clip. Hold to move it."
         accessibilityState={{ selected }}>
         {cover ? (
@@ -99,8 +99,8 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
           </Text>
         </View>
       </Sortable.Touchable>
-      <View style={styles.badgeWrap} pointerEvents="none">
-        <BeatBadge label={label} title={title} />
+      <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
+        <BeatBadge label={label} title={title} cards />
       </View>
     </View>
   );
@@ -127,7 +127,7 @@ type Props = {
 };
 
 /**
- * The Clips view: thumbnails under the same fixed centre playhead as the timeline. Playback
+ * The Cards view: thumbnails under the same fixed centre playhead as the timeline. Playback
  * scrolls the row; a swipe or a fling scrubs. Tap a thumbnail to select it; hold one to move it
  * (react-native-sortables; it scrolls the row near the edges).
  */
@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   glyphs: { position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center' },
-  titledGlyphs: { top: 22 },
+  titledGlyphs: { top: 32 },
   speedWrap: { position: 'absolute', bottom: 20, left: 0, right: 0, alignItems: 'center' },
   durationWrap: { position: 'absolute', bottom: 4, left: 0, right: 0, alignItems: 'center' },
   duration: {
@@ -394,4 +394,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   badgeWrap: { position: 'absolute', top: -BADGE / 2, left: 0, right: 0, alignItems: 'center' },
+  titledBadgeWrap: { top: -RULER_HEIGHT },
 });

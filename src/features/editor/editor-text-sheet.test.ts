@@ -61,7 +61,6 @@ const close = jest.fn();
 type Control = {
   accessibilityLabel?: string;
   testID?: string;
-  placeholder?: string;
   accessibilityRole?: string;
   label?: string;
   value?: string;
@@ -70,15 +69,17 @@ type Control = {
   ref?: (input: { focus(): void }) => void;
   children?: ReactNode;
 };
-function render(focus: 'title' | 'description' = 'title') {
+function render(focus: 'title' | 'description' = 'title', beats = project.beats) {
   mockSlot = 0;
   const modal = EditorTextSheet({
-    field: { ...project, focus },
+    field: { ...project, focus, beats },
     needsSpeechModel: false,
     onClose: close,
   });
   const controls = new Map<string, Control>();
+  const visibleText: string[] = [];
   function visit(node: ReactNode) {
+    if (typeof node === 'string') visibleText.push(node);
     if (!isValidElement<Control>(node)) return;
     const key = node.props.accessibilityLabel ?? node.props.label ?? node.props.accessibilityRole;
     if (key) controls.set(key, node.props);
@@ -87,6 +88,7 @@ function render(focus: 'title' | 'description' = 'title') {
   }
   visit(modal);
   return {
+    visibleText,
     control: (name: string) => {
       const result = controls.get(name);
       if (!result) throw new Error(`Missing control: ${name}`);
@@ -128,16 +130,23 @@ it('saves only the edited beat by ID and leaves imported whitespace and generate
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-it('uses the title as the visible identifier and restores the beat number when cleared', () => {
-  const id = 'editor.project-details.beat.constructor';
-  const named = render().control(id);
-  expect(named.value).toBe('River');
-  expect(named.accessibilityLabel).toBe('Beat title');
-  named.onChangeText!('');
-  const cleared = render().control(id);
-  expect(cleared.placeholder).toBe('Beat 3');
-  expect(cleared.accessibilityLabel).toBe('Beat 3 title');
-});
+it.each(['title', 'description'] as const)(
+  'keeps each numbered label visible when opened from %s',
+  (focus) => {
+    const beats = [...project.beats].reverse();
+    const sheet = () => render(focus, beats);
+    const numbered = () => sheet().visibleText.filter((label) => /^Beat \d+$/.test(label));
+    const input = () => sheet().control('editor.project-details.beat.constructor');
+    expect(numbered()).toEqual(['Beat 3', 'Beat 7']);
+    expect(input().value).toBe('River');
+    for (const value of ['Crossing', '']) {
+      input().onChangeText!(value);
+      expect(input().accessibilityLabel).toBe('Beat 3 title');
+      expect(input().value).toBe(value);
+      expect(numbered()).toEqual(['Beat 3', 'Beat 7']);
+    }
+  },
+);
 
 it('keeps generated wording explicitly when the checkbox is selected', async () => {
   render().control('checkbox').onPress!();

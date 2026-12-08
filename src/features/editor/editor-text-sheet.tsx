@@ -147,13 +147,13 @@ export function EditorTextSheet({
         onLayout={({ nativeEvent }) => {
           frames.current[index] = nativeEvent.layout;
         }}>
-        {project && index < 2 && <Text style={[styles.label, { color: theme.text }]}>{label}</Text>}
+        {project && <Text style={[styles.label, { color: theme.text }]}>{label}</Text>}
         <TextInput
           ref={(input) => {
             inputs.current[index] = input;
           }}
           testID={id}
-          accessibilityLabel={label}
+          accessibilityLabel={project && index >= 2 ? `${label} title` : label}
           placeholder={placeholder}
           placeholderTextColor={theme.textSecondary}
           multiline={multiline}
@@ -271,14 +271,12 @@ export function EditorTextSheet({
                 )}
                 {field.beats.map((beat, i) => {
                   const value = beatEdits.get(beat.segmentId) ?? beat.title ?? '';
-                  const fallback = beatDisplayName(beat.label);
                   return inputRow(
                     i + 2,
-                    value.trim() ? 'Beat title' : `${fallback} title`,
+                    beatDisplayName(beat.label),
                     `editor.project-details.beat.${beat.segmentId}`,
                     value,
                     (text) => updateBeat(beat.segmentId, text),
-                    value.trim() ? undefined : fallback,
                   );
                 })}
               </>

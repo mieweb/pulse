@@ -16,10 +16,10 @@ function visibleText(node: ReactNode): string[] {
 }
 
 it.each([
-  { timeline: false, title: 'Morning light', expected: ['Morning light'] },
-  { timeline: true, title: 'Morning light', expected: ['7', 'Morning light'] },
-  { timeline: false, title: null, expected: ['7'] },
-  { timeline: true, title: null, expected: ['7'] },
-])('labels tiles with timeline=$timeline and title=$title', ({ timeline, title, expected }) => {
-  expect(visibleText(BeatBadge({ label: '7', title, timeline }))).toEqual(expected);
+  { cards: false, title: 'Morning light', expected: ['Morning light'] },
+  { cards: true, title: 'Morning light', expected: ['7', 'Morning light'] },
+  { cards: false, title: null, expected: ['7'] },
+  { cards: true, title: null, expected: ['7'] },
+])('labels tiles with cards=$cards and title=$title', ({ cards, title, expected }) => {
+  expect(visibleText(BeatBadge({ label: '7', title, cards }))).toEqual(expected);
 });
