@@ -168,7 +168,7 @@ describe('editorAddActions', () => {
     });
   });
 
-  it('groups available video sources between callout and Voiceover in track order', () => {
+  it('groups available video sources between the single Spotlight action and Voiceover in track order', () => {
     const base = { anchorNow, pause: () => {}, importMedia: () => {} };
     const openVoiceover = jest.fn();
     const available = editorAddSections(editorAddActions(base).actions, undefined, openVoiceover);
@@ -184,18 +184,15 @@ describe('editorAddActions', () => {
       recordScreen: () => {},
       fromAnotherPulse: () => {},
     });
-    const addCallout = jest.fn();
     const addSpotlight = jest.fn();
-    const sections = editorAddSections(all, addCallout, openVoiceover, addSpotlight);
+    const sections = editorAddSections(all, addSpotlight, openVoiceover);
     expect(sections.map((section) => section.map((action) => action.label))).toEqual([
-      ['Add Callout', 'Add spotlight'],
+      ['Add Spotlight'],
       ['Capture', 'Screen', 'Videos and photos', 'Other Pulse'],
       ['Voiceover'],
     ]);
-    expect(sections[0].map((action) => action.onPress)).toEqual([addCallout, addSpotlight]);
-    expect(
-      editorAddSections(all, addCallout, openVoiceover)[0].map((action) => action.key),
-    ).toEqual(['callout']);
+    sections[0][0].onPress();
+    expect(addSpotlight).toHaveBeenCalledTimes(1);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });

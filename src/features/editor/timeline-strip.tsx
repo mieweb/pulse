@@ -999,7 +999,7 @@ function CalloutBlock({
           ? 'Review spotlight with no locked frames'
           : arrow.samples
             ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
-            : 'Edit callout'
+            : 'Edit fixed spotlight'
       }
       accessibilityState={{ selected }}
       onAccessibilityTap={select}
@@ -1020,7 +1020,7 @@ function CalloutBlock({
             ? arrow.review?.length
               ? '⚠ Spotlight'
               : '◎ Spotlight'
-            : '↗ Callout'}
+            : '◎ Fixed spotlight'}
       </Text>
       {arrow.review
         ?.filter((r) => r.startMs < endMs)

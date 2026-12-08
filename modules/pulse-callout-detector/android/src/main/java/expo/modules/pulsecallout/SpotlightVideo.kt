@@ -45,7 +45,7 @@ internal object SpotlightVideo {
             current: () -> Boolean, firstResult: () -> Unit = {}): List<Double> {
     require(uri.scheme == "file" && uri.path != null) { "A local recording is required." }
     require(startMs >= 0 && endMs.isFinite() && referenceMs >= startMs && referenceMs < endMs &&
-            x in 0.0..1.0 && y in 0.0..1.0) { "Select a point and a frame inside the callout." }
+            x in 0.0..1.0 && y in 0.0..1.0) { "Select a point and a frame inside the spotlight." }
     val file = uri.path!!
     // Use the complete µs interval with inclusive start and exclusive end.
     val start = kotlin.math.floor(startMs * 1000).toLong()
@@ -63,7 +63,7 @@ internal object SpotlightVideo {
       check(matcher != 0L) { "The selected video frame could not be read." }
       val result = ArrayList<Double>()
       frames(file, start, end, current) { frame ->
-        check(result.size < 36_000 * 5) { "Shorten the callout to track fewer than 36,001 video frames." }
+        check(result.size < 36_000 * 5) { "Shorten the spotlight to track fewer than 36,001 video frames." }
         val p = checkNotNull(SpotlightMatcher.locate(matcher, frame.pixels, frame.offset,
             frame.w, frame.h, frame.row, frame.pixel, referencePts == frame.pts))
         val (px, py) = rotated(p[0], p[1], frame.rotation)

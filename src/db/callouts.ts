@@ -135,7 +135,7 @@ export async function editCallout(
     (after && !validCallout(after)) ||
     (before && after && before.id !== after.id)
   )
-    throw new Error('Invalid callout.');
+    throw new Error('Invalid spotlight.');
   if (same(before, after) || detectionCurrent?.() === false) return false;
   await beginDraftMutation(draftId);
   const committed = db.transaction((tx) => {
@@ -169,7 +169,7 @@ export async function editCallout(
     const index = write(tx, draftId, clipId, before, after, undefined, true, expectedSourceKey);
     if (index == null) {
       if (mode === 'refine') return null;
-      throw new Error('The callout changed. Try again.');
+      throw new Error('The spotlight changed. Try again.');
     }
     let step: CalloutStep | undefined;
     if (mode === 'refine' && !after)

@@ -18,6 +18,12 @@ import Foundation
     check(samples, frames, width: labels["width"] as! Double, height: labels["height"] as! Double)
     let total = Date().timeIntervalSince(start) * 1000
     print(String(format: "Matched %d labelled samples. First %.1f ms, total %.1f ms.", frames.count, firstMs, total))
+    // The empty top bar has no visual signature, including on the actual reference picture.
+    let blank = try SpotlightVideo.track(recording, from: 0, to: 3000, reference: 0,
+        x: 0.75, y: 0.06, current: { true })
+    precondition(!blank.isEmpty && stride(from: 0, to: blank.count, by: 5).allSatisfy {
+      blank[$0 + 3] == 0 && blank[$0 + 4] == 0
+    })
     let held = try SpotlightVideo.track(recording, from: 1510, to: 2090, reference: reference,
         x: ref[1].doubleValue, y: ref[2].doubleValue, current: { true })
     precondition(stride(from: 0, to: held.count, by: 5).map { held[$0] } == [1280, 1920, 2000, 2080])

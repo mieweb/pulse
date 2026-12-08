@@ -373,7 +373,7 @@ describe('persistent editor Undo on a migrated library', () => {
     );
     await expect(
       editCallout(draft, clip.id, null, { ...arrow, id: 'stale' }, 'place'),
-    ).rejects.toThrow('callout changed');
+    ).rejects.toThrow('spotlight changed');
     const onOriginal = { ...arrow, id: 'original', sourceLineage: `original:${clip.id}` };
     await editCallout(draft, clip.id, null, onOriginal, 'place');
     expect(await visible()).toEqual({ preview: ['original'], movie: ['original'] });

@@ -26,13 +26,7 @@ import { userMessage } from '@/utils/user-message';
 import { absolutize } from '@/utils/file-store';
 import { effFile, renderKey } from '@/utils/segment-window';
 import { useToast } from '@/features/toast/toast-provider';
-import {
-  cancelDepartureDetection,
-  isTargetTrackingAvailable,
-  trackTarget,
-  detectDeparture,
-  isDepartureDetectionAvailable,
-} from '../../../modules/pulse-callout-detector';
+import { isTargetTrackingAvailable, trackTarget } from '../../../modules/pulse-callout-detector';
 import { calloutSourceWindow, type CalloutAnchor } from './callout-timing';
 import { trackAtomicDraftWrite } from './draft-writes';
 import { editorUndoSession } from './persistent-editor-history';
@@ -91,6 +85,13 @@ function automaticEnd(c: Callout, past: readonly Step[]) {
   return false;
 }
 
+class TargetNotAcquired extends Error {}
+type TrackingRequest = {
+  id: string;
+  controller: AbortController;
+  failedPlacement?: { arrow: Callout; sourceKey: string };
+};
+
 async function trackPoint(
   arrow: Callout,
   anchor: CalloutWindow,
@@ -104,7 +105,7 @@ async function trackPoint(
   if (!point) throw new Error('Choose a target inside the recorded picture.');
   const { startMs, endMs } = arrow;
   const referenceMs = Math.max(startMs, anchor.startMs);
-  if (referenceMs >= endMs) throw new Error('Choose a frame inside the callout.');
+  if (referenceMs >= endMs) throw new Error('Choose a frame inside the spotlight.');
   const follow = await trackWindow(
     clip.uri,
     {
@@ -119,7 +120,7 @@ async function trackPoint(
   );
   const lockEnd = followLockEndMs(follow, startMs, endMs);
   if (lockEnd <= startMs)
-    throw new Error('Couldn’t acquire this target. Choose a more distinctive point.');
+    throw new TargetNotAcquired('Try a detail with a visible edge or pattern.');
   return {
     ...arrow,
     endMs: arrow.endMode === 'automatic' ? lockEnd : endMs,
@@ -131,17 +132,15 @@ async function trackPoint(
 export function useCallouts(draftId: string, rows: readonly Segment[], ready: boolean) {
   const { showToast } = useToast();
   const [snapshot, setSnapshot] = useState<{ draftId: string; values: Callout[] } | null>(null);
-  const [analyzing, setAnalyzing] = useState<string | null>(null);
   const [tracking, setTracking] = useState<{
     draftId: string;
     id: string;
     preview?: Callout;
+    failure?: string;
   } | null>(null);
   if (tracking && tracking.draftId !== draftId) setTracking(null);
-  const followRequest = useRef<{ id: string; controller: AbortController } | null>(null);
-  const active = useRef<string | null>(null);
+  const followRequest = useRef<TrackingRequest | null>(null);
   const scan = useRef<Promise<void>>(Promise.resolve());
-  const reference = useRef<{ id: string } | null>(null);
   const owner = useRef<string | null>(null);
   // SQLite publishes the entire segment row for a caption or thumbnail change too. Reuse the
   // source-bound decoded path while that row's callout JSON and picture lineage still match.
@@ -193,9 +192,6 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     savedValues.current.clear();
     return () => {
       owner.current = null;
-      reference.current = null;
-      if (active.current) cancelDepartureDetection();
-      active.current = null;
       followRequest.current?.controller.abort();
       followRequest.current = null;
     };
@@ -207,7 +203,6 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
   function commit(
     before: Callout | null,
     after: Callout | null,
-    mode: 'edit' | 'place' | 'refine',
     stillCurrent?: () => boolean,
     expectedSourceKey?: string,
   ) {
@@ -216,19 +211,14 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     const store = editorUndoSession(draftId).store;
     // Enqueueing a write behind an Undo that already waits on the write barrier deadlocks.
     if (store.getState().busy) {
-      if (mode !== 'refine')
-        showToast({ kind: 'info', title: 'Finish Undo or Redo, then try again' });
+      showToast({ kind: 'info', title: 'Finish Undo or Redo, then try again' });
       return false;
     }
     const token = { next: after };
-    // A speculative detector result may already have lost to Undo, Redo or another edit.
-    if (mode !== 'refine' && !stillCurrent) {
+    if (!stillCurrent) {
       pending.current.set(c.id, token);
       refresh();
     }
-    const target = reference.current;
-    const detectionCurrent =
-      mode === 'refine' ? () => target !== null && reference.current === target : stillCurrent;
     const batch = randomUUID();
     void store.beginBatch(batch);
     return trackAtomicDraftWrite(draftId, (otherPending) =>
@@ -237,9 +227,9 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
         c.clipId,
         primitive(before),
         primitive(after),
-        mode,
+        'edit',
         otherPending,
-        detectionCurrent,
+        stillCurrent,
         expectedSourceKey,
       ),
     )
@@ -247,8 +237,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
         if (draftId === owner.current)
           showToast({
             kind: 'error',
-            title: 'Couldn’t save callout',
-            message: userMessage(error, 'Try the edit again.', 'save callout'),
+            title: 'Couldn’t save spotlight',
+            message: userMessage(error, 'Try the edit again.', 'save spotlight'),
           });
         return false;
       })
@@ -265,26 +255,21 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     // A detector may already have committed while React is still showing its provisional end.
     return readSaved(calloutRowsQuery(draftId).all()).find((c) => c.id === id);
   }
-  function cancelTracking() {
+  const cancelTracking = useCallback(() => {
     if (!followRequest.current) return;
     followRequest.current.controller.abort();
     followRequest.current = null;
     setTracking(null);
-  }
+  }, []);
   function stop(id: string) {
     if (followRequest.current?.id === id) cancelTracking();
-    if (reference.current?.id === id) reference.current = null;
-    if (active.current !== id) return;
-    active.current = null;
-    cancelDepartureDetection();
-    setAnalyzing(null);
   }
 
   function placement(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
     const { clip, startMs, endMs } = anchor;
     const row = rows.find((s) => s.id === clip.id);
     if (!row || renderKey(row) !== clip.sourceKey) {
-      showToast({ kind: 'info', title: 'The beat changed. Choose the callout position again.' });
+      showToast({ kind: 'info', title: 'The beat changed. Choose the spotlight position again.' });
       return null;
     }
     const format = videoFormatFor(clip.uri);
@@ -305,46 +290,23 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       frameMs: anchor.frameMs,
       endMode: 'automatic',
     };
-    return { arrow, format, point };
+    return arrow;
   }
 
-  function place(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
-    const placed = placement(anchor, x, y, canvasAspect);
-    if (!placed) return null;
-    const { arrow, format, point } = placed;
-    const { id, startMs, endMs } = arrow;
-    const { clip } = anchor;
-    if (active.current) stop(active.current);
+  function placeFixed(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
+    const arrow = placement(anchor, x, y, canvasAspect);
+    if (!arrow) return null;
     cancelTracking();
-    if (!commit(null, arrow, 'place')) return null;
-    if (!isDepartureDetectionAvailable) return id;
-    reference.current = { id };
-    active.current = id;
-    setAnalyzing(id);
-    const current = () => active.current === id && owner.current === draftId;
-    scan.current = (async () => {
-      const video = format ?? (await loadVideoFormat(clip.uri));
-      if (!video || !current()) return;
-      const source = point ?? calloutSourcePoint(x, y, canvasAspect, video, clip.merge);
-      if (!source) {
-        if (commit(arrow, null, 'refine'))
-          showToast({ kind: 'info', title: 'Tap inside the recorded picture' });
-        return;
-      }
-      const end = await detectDeparture(clip.uri, { ...source, startMs, endMs });
-      if (current() && end !== null && end > startMs && end < endMs) {
-        commit(arrow, { ...arrow, endMs: end }, 'refine');
-      }
-    })()
-      .catch(() => {
-        if (current()) showToast({ kind: 'info', title: 'Callout kept to the end of the beat' });
-      })
-      .finally(() => {
-        if (!current()) return;
-        active.current = null;
-        setAnalyzing(null);
-      });
-    return id;
+    return commit(null, arrow, undefined, anchor.clip.sourceKey) ? arrow.id : null;
+  }
+
+  function keepPlacementFixed(id: string) {
+    const request = followRequest.current;
+    const failed = request?.failedPlacement;
+    if (!failed || request.id !== id) return false;
+    if (!commit(null, failed.arrow, undefined, failed.sourceKey)) return false;
+    cancelTracking();
+    return true;
   }
 
   /** A timing extension and a retarget both keep the prior callout until one guarded Undo edit
@@ -362,31 +324,34 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       showToast({ kind: 'error', title: 'Target tracking is unavailable in this build' });
       return false;
     }
-    if (active.current) stop(active.current);
-    stop(id);
     cancelTracking();
-    const request = { draftId, id, controller: new AbortController() };
+    const request: TrackingRequest = { id, controller: new AbortController() };
     followRequest.current = request;
     setTracking({ draftId, id, preview: creating ? arrow : undefined });
     const current = () => followRequest.current === request && owner.current === draftId;
     scan.current = (async () => {
       const after = await analyze(request.controller.signal);
-      if (current()) await commit(creating ? null : arrow, after, 'edit', current, sourceKey);
+      if (current()) await commit(creating ? null : arrow, after, current, sourceKey);
     })()
       .catch((error: unknown) => {
-        if (current() && !(error instanceof Error && error.name === 'AbortError'))
-          showToast({
-            kind: 'error',
-            title: 'Couldn’t follow this target',
-            message: userMessage(
-              error,
-              'Try a shorter callout or a more distinctive target.',
-              'follow target',
-            ),
-          });
+        if (!current() || (error instanceof Error && error.name === 'AbortError')) return;
+        if (creating && error instanceof TargetNotAcquired) {
+          request.failedPlacement = { arrow, sourceKey };
+          setTracking({ draftId, id, preview: arrow, failure: error.message });
+          return;
+        }
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t follow this target',
+          message: userMessage(
+            error,
+            'Try a shorter spotlight or a more distinctive target.',
+            'follow target',
+          ),
+        });
       })
       .finally(() => {
-        if (current()) {
+        if (current() && !request.failedPlacement) {
           followRequest.current = null;
           setTracking(null);
         }
@@ -395,9 +360,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
   }
   /** A new spotlight has its own cancellable preview and enters the document only with a path. */
   function placeSpotlight(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
-    const placed = placement(anchor, x, y, canvasAspect);
-    if (!placed) return null;
-    const { arrow } = placed;
+    const arrow = placement(anchor, x, y, canvasAspect);
+    if (!arrow) return null;
     return startTracking(arrow, (signal) => trackPoint(arrow, anchor, canvasAspect, signal), true)
       ? arrow.id
       : null;
@@ -428,7 +392,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     return startTracking(before, async (signal) => {
       const frameMs = before.frameMs ?? 1000 / (await loadFrameRate(where.clip.uri));
       const anchor = calloutSourceWindow(where, frameMs);
-      if (!anchor) throw new Error('Choose a frame inside the callout.');
+      if (!anchor) throw new Error('Choose a frame inside the spotlight.');
       const arrow: Callout = {
         ...before,
         endMode: useBeatEnd ? 'automatic' : 'manual',
@@ -469,7 +433,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       after.endMode = 'automatic';
     }
     delete after.follow;
-    commit(before, after, 'edit');
+    commit(before, after);
   }
 
   function trim(id: string, side: 'startMs' | 'endMs', ms: number) {
@@ -483,7 +447,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     if (!arrow || (side === 'startMs' ? ms >= priorEnd : ms <= arrow.startMs)) {
       showToast({
         kind: 'info',
-        title: side === 'startMs' ? 'Move before the callout end' : 'Move after the callout start',
+        title:
+          side === 'startMs' ? 'Move before the spotlight end' : 'Move after the spotlight start',
       });
       return;
     }
@@ -497,7 +462,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     if (saved && (after.startMs < saved.startMs || after.endMs > saved.endMs)) {
       const row = rows.find((s) => s.id === arrow.clipId);
       if (!row || !matchesCalloutSource(arrow, calloutLineage(row))) {
-        showToast({ kind: 'info', title: 'The beat changed. Choose the callout again.' });
+        showToast({ kind: 'info', title: 'The beat changed. Choose the spotlight again.' });
         return;
       }
       startTracking(arrow, async (signal) => {
@@ -515,19 +480,19 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       return;
     }
     stop(id);
-    commit(arrow, withDetectedFollowEnd(after), 'edit');
+    commit(arrow, withDetectedFollowEnd(after));
   }
   function update(id: string, patch: Partial<Pick<Callout, 'type' | 'text' | 'x' | 'y'>>) {
     const arrow = currentValue(id);
     if (!arrow) return false;
     stop(id);
-    return !!commit(arrow, withDetectedFollowEnd({ ...arrow, ...patch }), 'edit');
+    return !!commit(arrow, withDetectedFollowEnd({ ...arrow, ...patch }));
   }
   function remove(id: string) {
     const arrow = currentValue(id);
     if (!arrow) return;
     stop(id);
-    commit(arrow, null, 'edit');
+    commit(arrow, null);
   }
   // The optimistic Reset row can switch clocks before the next SQLite notification or an
   // in-flight arrow save. Suppress its old coordinates on this very render.
@@ -550,8 +515,9 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
   return {
     values,
     ready: ready && snapshot?.draftId === draftId,
-    analyzing,
-    tracking: tracking?.id ?? null,
+    previewId: tracking?.preview?.id ?? null,
+    failedPlacement: tracking?.failure ? { id: tracking.id, message: tracking.failure } : null,
+    tracking: tracking && !tracking.failure ? tracking.id : null,
     canTrack: isTargetTrackingAvailable,
     placeSpotlight,
     followMarked,
@@ -559,7 +525,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     freeze,
     cancelTracking,
     waitForDetection: () => scan.current,
-    place,
+    placeFixed,
+    keepPlacementFixed,
     trim,
     update,
     remove,

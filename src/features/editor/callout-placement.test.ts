@@ -22,8 +22,9 @@ function start(file: string) {
   const save = jest.fn();
   const session = new CalloutPlacement(showAim);
   const clip = { uri: file, sourceMs: 5000, edit: { startMs: 1015, speed: 1 } } as EditorClip;
-  session.setAnchor({ clip, offsetMs: 35, beatMs: 2000 });
-  return { session, save, showAim, resolveProbe: () => resolve({ video: { fps: 30 } }) };
+  const anchor = { clip, offsetMs: 35, beatMs: 2000 };
+  session.setAnchor(anchor);
+  return { session, anchor, save, showAim, resolveProbe: () => resolve({ video: { fps: 30 } }) };
 }
 
 it('saves only the latest confirmed point when both confirmations await the same native probe', async () => {
@@ -83,4 +84,15 @@ it('uses the frame displayed at Follow target confirmation when the playhead has
   session.setAnchor(anchor);
   await session.confirm(first, 1000 / 30, save, { ...anchor, offsetMs: 1530 });
   expect(save.mock.calls).toEqual([[expect.objectContaining({ startMs: 1530 }), first]]);
+});
+
+it('changing movement mode during a cold tap discards its pending placement and keeps the anchor', async () => {
+  const { session, anchor, save, resolveProbe } = start('file:///mode-switch.mp4');
+  const stale = session.confirm(first, NaN, save);
+  session.setAnchor(anchor);
+  resolveProbe();
+  await stale;
+  expect(save).not.toHaveBeenCalled();
+  await session.confirm(second, 1000 / 30, save);
+  expect(save.mock.calls).toEqual([[expect.objectContaining({ startMs: 1035 }), second]]);
 });

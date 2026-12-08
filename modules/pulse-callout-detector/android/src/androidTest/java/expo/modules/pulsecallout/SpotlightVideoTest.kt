@@ -91,6 +91,10 @@ class SpotlightVideoTest {
         assertTrue("confidence on frame $i", if (visible) points[i*5+3] >= .5 else points[i*5+3] < .5)
       }
 
+      val blank = SpotlightVideo.track(Uri.fromFile(file), 0.0, 3000.0, 0.0,
+          0.75, 0.06, { true })
+      assertTrue(blank.isNotEmpty() && blank.chunked(5).all { it[3] == 0.0 && it[4] == 0.0 })
+
       val held = SpotlightVideo.track(Uri.fromFile(file), 1510.0, 2090.0, reference,
           ref.getDouble(1), ref.getDouble(2), { true })
       assertEquals(listOf(1280.0,1920.0,2000.0,2080.0), held.chunked(5).map { it.first() })

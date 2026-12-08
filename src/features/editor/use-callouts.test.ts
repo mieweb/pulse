@@ -292,13 +292,69 @@ it('never commits a new placement or replaces a saved follow if the target is ne
   await editor.waitForDetection();
   editor.follow(original.id, window, 0.24, 0.36, canvasAspect);
   await editor.waitForDetection();
-  expect(mockToast).toHaveBeenCalledTimes(2);
+  expect(mockToast).toHaveBeenCalledTimes(1);
   expect(mockToast).toHaveBeenCalledWith(
     expect.objectContaining({
-      message: expect.stringContaining('Couldn’t acquire this target'),
+      message: expect.stringContaining('visible edge or pattern'),
     }),
   );
   expect(mockEdit).not.toHaveBeenCalled();
+});
+
+it('lets an unacquired tap stay fixed through the beat in one edit', async () => {
+  const editor = mount();
+  const { clip } = trimmedBeat();
+  const window = { clip, startMs, endMs: 9000, frameMs: 40 };
+  mockTrack.mockResolvedValue([[5700, 0.24, 0.36, 0, false]]);
+  const id = editor.placeSpotlight(window, 0.24, 0.36, canvasAspect)!;
+  expect(editor.keepPlacementFixed(id)).toBe(false);
+  await editor.waitForDetection();
+  expect(mockEdit).not.toHaveBeenCalled();
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(editor.keepPlacementFixed('another')).toBe(false);
+  expect(editor.keepPlacementFixed(id)).toBe(true);
+  expect(editor.keepPlacementFixed(id)).toBe(false);
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  const [, , before, after, mode, , , expectedSource] = mockEdit.mock.calls[0];
+  expect([before, mode, expectedSource]).toEqual([null, 'edit', clip.sourceKey]);
+  expect(after).toMatchObject({ id, type: 'arrow', x: 0.24, y: 0.36, startMs, endMs: 9000 });
+  expect(after?.follow).toBeUndefined();
+  expect(mockDeparture).not.toHaveBeenCalled();
+});
+
+it('discards the failed tap on retry and saves only the successfully acquired replacement', async () => {
+  const editor = mount();
+  const { clip } = trimmedBeat();
+  const window = { clip, startMs, endMs: 9000, frameMs: 40 };
+  mockTrack
+    .mockResolvedValueOnce([[5700, 0.1, 0.4, 0, false]])
+    .mockResolvedValueOnce([held, next, lost]);
+  const id = editor.placeSpotlight(window, 0.1, 0.4, canvasAspect)!;
+  await editor.waitForDetection();
+  editor.cancelTracking();
+  expect(editor.keepPlacementFixed(id)).toBe(false);
+  expect(mockEdit).not.toHaveBeenCalled();
+  editor.placeSpotlight(window, 0.27, 0.63, canvasAspect);
+  await editor.waitForDetection();
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  expect(mockEdit.mock.calls[0][3]).toMatchObject({
+    x: 0.27,
+    y: 0.63,
+    endMs: lost[0],
+    follow: { endMs: 9000 },
+  });
+});
+
+it('directly places a fixed spotlight without tracking or departure detection', () => {
+  const editor = mount();
+  const { clip } = trimmedBeat();
+  const window = { clip, startMs, endMs: 9000, frameMs: 40 };
+  expect(editor.placeFixed(window, 0.1, 0.4, canvasAspect)).toBe('edit-batch');
+  expect(mockEdit.mock.calls[0][3]).toMatchObject({ x: 0.1, y: 0.4, startMs, endMs: 9000 });
+  expect(mockEdit.mock.calls[0][3]?.follow).toBeUndefined();
+  expect(mockEdit.mock.calls[0][7]).toBe(clip.sourceKey);
+  expect(mockTrack).not.toHaveBeenCalled();
+  expect(mockDeparture).not.toHaveBeenCalled();
 });
 
 it('cancels an uncommitted direct Spotlight without leaving a static placement', async () => {

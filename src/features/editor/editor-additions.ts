@@ -89,27 +89,14 @@ export function editorAddActions({
 /** The editor's menu follows its tracks from top to bottom, including when it opens upward. */
 export function editorAddSections(
   videoActions: MenuAction[],
-  addCallout: (() => void) | undefined,
+  addSpotlight: (() => void) | undefined,
   openVoiceover: () => void,
-  addSpotlight?: () => void,
 ): MenuAction[][] {
   const sections = [videoActions];
-  const callouts: MenuAction[] = [];
-  if (addCallout)
-    callouts.push({
-      key: 'callout',
-      label: 'Add Callout',
-      icon: 'arrow.up.right',
-      onPress: addCallout,
-    });
   if (addSpotlight)
-    callouts.push({
-      key: 'spotlight',
-      label: 'Add spotlight',
-      icon: 'scope',
-      onPress: addSpotlight,
-    });
-  if (callouts.length) sections.unshift(callouts);
+    sections.unshift([
+      { key: 'spotlight', label: 'Add Spotlight', icon: 'scope', onPress: addSpotlight },
+    ]);
   sections.push([
     { key: 'voiceover', label: 'Voiceover', icon: 'mic.fill', onPress: openVoiceover },
   ]);

@@ -79,7 +79,7 @@ export function readCalloutData(raw: string | null | undefined): CalloutData[] {
     !values.every(validCallout) ||
     new Set(values.map((c) => c.id)).size !== values.length
   )
-    throw new Error('Could not read the saved callouts.');
+    throw new Error('Could not read the saved spotlights.');
   return values;
 }
 export type CalloutRow = { id: string; voiceoverLineage?: string | null; callouts?: string | null };
@@ -146,11 +146,11 @@ export function assertProjectCallouts(rows: readonly Record<string, unknown>[]) 
   const idsByDraft = new Map<unknown, Set<string>>();
   for (const row of rows) {
     if (row.callouts == null) continue;
-    if (typeof row.callouts !== 'string') throw new Error('Invalid saved callouts.');
+    if (typeof row.callouts !== 'string') throw new Error('Invalid saved spotlights.');
     const ids = idsByDraft.get(row.draftId) ?? new Set<string>();
     idsByDraft.set(row.draftId, ids);
     for (const c of readCalloutData(row.callouts)) {
-      if (ids.has(c.id)) throw new Error('Duplicate callout in the same draft.');
+      if (ids.has(c.id)) throw new Error('Duplicate spotlight in the same draft.');
       ids.add(c.id);
     }
   }

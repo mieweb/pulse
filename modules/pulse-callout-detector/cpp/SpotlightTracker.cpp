@@ -346,6 +346,9 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
     return {0, 0, 0, 0};
   std::swap(t->image, t->previous);
   t->image.sample(luma, w, h, row, pixel);
+  // A tap on a featureless reference cannot establish a lock, even on that frame.
+  if (t->features.size() < 24)
+    return t->last = {t->x, t->y, 0, 0};
   if (referenceFrame) {
     t->x = t->refX;
     t->y = t->refY;
@@ -353,8 +356,6 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
     t->currentScale = 1;
     return t->last = {t->x, t->y, 1, 1};
   }
-  if (t->features.size() < 24)
-    return t->last = {t->x, t->y, 0, 0};
   const auto &im = t->image;
   bool sameSize = t->previous.w == im.w && t->previous.h == im.h;
   if (sameSize && t->previous.pixels == im.pixels)

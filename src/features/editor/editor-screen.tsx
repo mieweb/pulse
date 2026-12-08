@@ -34,6 +34,7 @@ import { ADD_SIZE, EditorAddMenu, TrackButton } from '@/features/editor/editor-a
 import {
   CalloutControls,
   PlacementControls,
+  PlacementRecovery,
   type Aim,
   type CalloutAppearance,
 } from './callout-controls';
@@ -262,6 +263,8 @@ export function EditorScreen({
   const callouts = useCallouts(draftId, draft.segments, draft.ready);
   const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
   const [followPlacement, setFollowPlacement] = useState(false);
+  // A retry uses the picture that was tapped, even if the playhead moved during tracking.
+  const followAttempt = useRef<{ id: string; where: CalloutAnchor } | null>(null);
   const [selectedArrow, setSelectedArrow] = useState<string | null>(null);
   const [shapeEdit, setShapeEdit] = useState<{
     draftId: string;
@@ -426,8 +429,30 @@ export function EditorScreen({
     () => layoutCallouts(callouts.values, clips, layout, frameMs),
     [callouts.values, clips, layout, frameMs],
   );
+  const laneArrows = useMemo(
+    () => (callouts.previewId ? arrows.filter((item) => item.id !== callouts.previewId) : arrows),
+    [arrows, callouts.previewId],
+  );
   const arrow =
     mode === 'callout' && !placing ? arrows.find((item) => item.id === selectedArrow) : undefined;
+  const { failedPlacement, tracking, cancelTracking } = callouts;
+  useEffect(() => {
+    const attempt = followAttempt.current;
+    if (!attempt) return;
+    if (
+      !focused ||
+      mode !== 'callout' ||
+      selectedArrow !== attempt.id ||
+      !clips.some(
+        (c) => c.id === attempt.where.clip.id && c.sourceKey === attempt.where.clip.sourceKey,
+      )
+    ) {
+      if (tracking === attempt.id || failedPlacement?.id === attempt.id) cancelTracking();
+      followAttempt.current = null;
+    } else if (tracking !== attempt.id && failedPlacement?.id !== attempt.id) {
+      followAttempt.current = null;
+    }
+  }, [focused, mode, selectedArrow, clips, tracking, failedPlacement, cancelTracking]);
   const appearance =
     shapeEdit?.draftId === draftId && shapeEdit.id === arrow?.id ? shapeEdit.appearance : null;
   if (shapeEdit && !appearance) setShapeEdit(null);
@@ -445,7 +470,7 @@ export function EditorScreen({
   }, [choosingShape, startOfShape, endOfShape, ctl]);
   const showTrackButtons =
     view === 'timeline' && !voiceoverMode && !placing && !typing && !choosingShape;
-  const showCallouts = view === 'timeline' && arrows.length > 0;
+  const showCallouts = view === 'timeline' && laneArrows.length > 0;
   const laneHeight = showCallouts ? CALLOUT_LANE_HEIGHT : 0;
   const tilesTop = RULER_HEIGHT + laneHeight;
   const videoCenter = tilesTop + TILE_HEIGHT / 2;
@@ -1424,7 +1449,8 @@ export function EditorScreen({
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && fitW > 0;
   const canAddCallout = callouts.ready && showPreview && !!status?.ready;
-  const beginCallout = (follow: boolean) => {
+  const beginSpotlight = () => {
+    callouts.cancelTracking();
     keepTyped();
     ctl.pause();
     const at = ctl.getPlayheadMs();
@@ -1434,7 +1460,7 @@ export function EditorScreen({
       return;
     }
     if (playing) ctl.seekTo(at);
-    setFollowPlacement(follow);
+    setFollowPlacement(callouts.canTrack);
     setPlacement(where);
     setSelectedArrow(null);
     setAim(null);
@@ -1443,6 +1469,7 @@ export function EditorScreen({
   };
   const selectCallout = (id: string, ms?: number) => {
     if (voiceoverMode && !voiceover.leaveForPicture()) return;
+    if (selectedArrow !== id) callouts.cancelTracking();
     keepTyped();
     ctl.pause();
     if (ms !== undefined) ctl.seekTo(ms);
@@ -1461,7 +1488,7 @@ export function EditorScreen({
     if (!placing || !placement || !showPreview) return;
     if (!confirmation.isActive(placement)) {
       setMode('main');
-      showToast({ kind: 'info', title: 'The beat changed. Add the callout again.' });
+      showToast({ kind: 'info', title: 'The beat changed. Add the spotlight again.' });
       return;
     }
     const point = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
@@ -1491,7 +1518,7 @@ export function EditorScreen({
         return;
       }
       if (selectedArrow && (!selected || !inCalloutReviewRange(selected, now))) {
-        showToast({ kind: 'info', title: 'Choose a frame inside the callout' });
+        showToast({ kind: 'info', title: 'Choose a frame inside the spotlight' });
         return;
       }
       reference = current;
@@ -1506,9 +1533,12 @@ export function EditorScreen({
             finishPlacement(selectedArrow);
           return;
         }
-        const place = followPlacement ? callouts.placeSpotlight : callouts.place;
+        const place = followPlacement ? callouts.placeSpotlight : callouts.placeFixed;
         const id = place(window, target.x, target.y, aspect);
-        if (id) finishPlacement(id);
+        if (id) {
+          if (followPlacement) followAttempt.current = { id, where: reference };
+          finishPlacement(id);
+        }
       },
       reference,
     );
@@ -1547,7 +1577,7 @@ export function EditorScreen({
     const origin = layout.starts[i];
     const beatEnd = layout.starts[i + 1] ?? layout.totalMs;
     if (ms < origin || ms > beatEnd) {
-      showToast({ kind: 'info', title: 'Move the playhead inside the callout’s beat' });
+      showToast({ kind: 'info', title: 'Move the playhead inside the spotlight’s beat' });
       return;
     }
     callouts.trim(
@@ -1696,6 +1726,7 @@ export function EditorScreen({
                   !voiceoverMode &&
                   !placing &&
                   !choosingShape &&
+                  !callouts.failedPlacement &&
                   !history.busy &&
                   !playBlocked
                     ? {
@@ -1812,7 +1843,7 @@ export function EditorScreen({
               values={values}
               captions={captions.lines}
               showCallouts={showCallouts}
-              callouts={arrows}
+              callouts={laneArrows}
               selectedCalloutId={arrow?.id ?? null}
               onCalloutTap={selectCallout}
               voiceovers={voiceover.takes}
@@ -1864,13 +1895,13 @@ export function EditorScreen({
             <>
               <TrackButton
                 centerY={showCallouts ? RULER_HEIGHT + laneHeight / 2 : ADD_SIZE / 2}
-                icon="arrow.up.right"
+                icon="scope"
                 plus
-                label="Add callout"
-                hint="Place a callout at the playhead."
-                testID="editor.track.addCallout"
+                label="Add Spotlight"
+                hint="Tap a target in the video to highlight it."
+                testID="editor.track.addSpotlight"
                 disabled={addBusy || !canAddCallout}
-                onPress={() => beginCallout(false)}
+                onPress={beginSpotlight}
               />
               <TrackButton
                 centerY={showCallouts ? videoCenter : STRIP_HEIGHT / 2}
@@ -1900,10 +1931,7 @@ export function EditorScreen({
               pointerEvents="box-none">
               <EditorAddMenu
                 videoActions={add.actions}
-                onAddCallout={canAddCallout ? () => beginCallout(false) : undefined}
-                onAddSpotlight={
-                  canAddCallout && callouts.canTrack ? () => beginCallout(true) : undefined
-                }
+                onAddSpotlight={canAddCallout ? beginSpotlight : undefined}
                 onOpenVoiceover={() => openVoiceover()}
                 view={view}
                 busy={addBusy}
@@ -1969,6 +1997,16 @@ export function EditorScreen({
           {placing ? (
             <PlacementControls
               follow={followPlacement}
+              canTrack={callouts.canTrack}
+              onModeChange={
+                selectedArrow
+                  ? undefined
+                  : (follow) => {
+                      // A slow frame-rate probe must not commit under the previous mode.
+                      confirmation.setAnchor(activePlacement);
+                      setFollowPlacement(follow);
+                    }
+              }
               aim={aim}
               setAim={(point) => confirmation.changeAim(point)}
               onPlace={placeCallout}
@@ -1979,13 +2017,46 @@ export function EditorScreen({
                 setMode(selectedArrow ? 'callout' : 'main');
               }}
             />
+          ) : arrow && failedPlacement?.id === arrow.id ? (
+            <PlacementRecovery
+              message={failedPlacement.message}
+              onKeep={() => callouts.keepPlacementFixed(arrow.id)}
+              onRetry={() => {
+                const where = followAttempt.current?.where;
+                callouts.cancelTracking();
+                setSelectedArrow(null);
+                setAim(null);
+                const i = clips.findIndex(
+                  (c) => c.id === where?.clip.id && c.sourceKey === where.clip.sourceKey,
+                );
+                if (!where || i < 0) {
+                  setMode('main');
+                  return;
+                }
+                ctl.pause();
+                ctl.seekTo(layout.starts[i] + where.offsetMs);
+                setFollowPlacement(true);
+                setPlacement(where);
+              }}
+              onCancel={() => {
+                callouts.cancelTracking();
+                setSelectedArrow(null);
+                setMode('main');
+              }}
+            />
           ) : arrow ? (
             <CalloutControls
               key={arrow.id}
               arrow={arrow}
               timeMs={values.timeMs}
               tracking={callouts.tracking === arrow.id}
-              onCancelTracking={callouts.cancelTracking}
+              onCancelTracking={() => {
+                callouts.cancelTracking();
+                if (followAttempt.current?.id === arrow.id) {
+                  setSelectedArrow(null);
+                  setMode('main');
+                }
+              }}
               onFollow={() => {
                 ctl.pause();
                 if (!arrow.samples) {
@@ -2046,7 +2117,7 @@ export function EditorScreen({
                   setAim({ x: arrow.x, y: arrow.y });
                 }
               }}
-              analyzing={callouts.analyzing === arrow.id}
+              canTrack={callouts.canTrack}
               onTrim={trimArrow}
               onRemove={() => {
                 callouts.remove(arrow.id);

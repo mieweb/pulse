@@ -518,6 +518,20 @@ cause videos to be deleted.
 **Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
 if a schema column is missing from the export.
 
+In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
+text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
+also carries its `follow` path, confidence samples and analyzed interval. New documents omit an
+unset overlay field. Portable Undo and Redo use the receipt kind `spotlight` and
+the same `spotlights` field on captured segment rows. The file-mode PulseKit project uses this
+format too.
+
+Import also reads the earlier `callouts` field and `callout` receipts. If a row contains both
+fields, import keeps `spotlights` order followed by IDs found only in `callouts`. It accepts
+identical definitions of an ID once and rejects conflicting definitions before copying any
+draft. Shape data, IDs, timing and packed paths carry through unchanged. Builds that only know
+the legacy names cannot open a document carrying the new field or receipt. Full-library backups
+carry the SQLite database with its existing `callouts` column and Undo format.
+
 **Integrity and safety**, checked before anything in the library is touched:
 - Each file's MD5 is computed natively (`File.info({ md5: true })`) and checked on import.
 - A draft file's child rows must have their parent in the file.

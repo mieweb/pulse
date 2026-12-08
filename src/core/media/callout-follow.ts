@@ -135,7 +135,7 @@ export function makeFollowTrack(
   frames: readonly FollowSample[],
 ): FollowTrack {
   if (!frames.length || frames.length > MAX_RECORDS)
-    throw new Error('Choose a shorter callout with decodable frames.');
+    throw new Error('Choose a shorter spotlight with decodable frames.');
   const samples: FollowSample[] = [];
   let x = meta.referenceX,
     y = meta.referenceY;

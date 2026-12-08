@@ -7,10 +7,10 @@ enum SpotlightError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .invalid: return "Select a point and a frame inside the callout."
+    case .invalid: return "Select a point and a frame inside the spotlight."
     case .decode: return "The video frames could not be read."
     case .cancelled: return "Tracking was cancelled."
-    case .tooLong: return "Shorten the callout to track fewer than 36,001 video frames."
+    case .tooLong: return "Shorten the spotlight to track fewer than 36,001 video frames."
     }
   }
 }
