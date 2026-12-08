@@ -11,6 +11,8 @@ export type CalloutData = {
   x: number;
   y: number;
   frameMs?: number;
+  /** Whether the end follows the beat/detector or was set by the designer. Older rows omit this. */
+  endMode?: 'automatic' | 'manual';
   follow?: FollowTrack;
   startMs: number;
   endMs: number;
@@ -30,6 +32,7 @@ export function validCallout(value: unknown): value is CalloutData {
     (c.sourceLineage === undefined ||
       (typeof c.sourceLineage === 'string' && c.sourceLineage.length > 0)) &&
     (c.frameMs === undefined || (Number.isFinite(c.frameMs) && c.frameMs > 0)) &&
+    (c.endMode === undefined || c.endMode === 'automatic' || c.endMode === 'manual') &&
     (c.follow === undefined || validFollowTrack(c.follow)) &&
     unit(c.x) &&
     unit(c.y) &&

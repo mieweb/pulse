@@ -35,6 +35,16 @@ import Foundation
         x: rotated[0][1].doubleValue, y: rotated[0][2].doubleValue, current: { true })
     check(jump, rotated, width: 240, height: 320)
 
+    // The original sign shrinks to 30%, disappears with both its surroundings
+    // and a similar sign still visible, then returns as the camera zooms in.
+    let zoom = try JSONSerialization.jsonObject(
+        with: Data(contentsOf: fixtures.appendingPathComponent("spotlight-zoom-labels.json"))) as! [String: Any]
+    let positions = zoom["frames"] as! [[NSNumber]]
+    let zoomPath = try SpotlightVideo.track(fixtures.appendingPathComponent("spotlight-zoom.mp4"),
+        from: 0, to: zoom["durationMs"] as! Double, reference: 0,
+        x: positions[0][1].doubleValue, y: positions[0][2].doubleValue, current: { true })
+    check(zoomPath, positions, width: zoom["width"] as! Double, height: zoom["height"] as! Double)
+
     let bookmarks = root.appendingPathComponent("assets/callouts/bookmarks.mp4")
     for (x, y, shouldDisappear) in [(0.186, 0.433, true), (0.86, 0.118, false)] {
       let path = try SpotlightVideo.track(bookmarks, from: 0, to: 6000, reference: 415,
@@ -52,7 +62,7 @@ import Foundation
           x: ref[1].doubleValue, y: ref[2].doubleValue, current: { active }, firstResult: { active = false })
       preconditionFailure("A superseded request returned a partial trajectory")
     } catch SpotlightError.cancelled {}
-    print("Verified VFR predecessor, rotated transition, stationary lookalike, reacquisition and cancellation.")
+    print("Verified VFR predecessor, rotated transition, stationary lookalike, camera zoom, loss, reacquisition and cancellation.")
   }
 
   static func check(_ samples: [Double], _ frames: [[NSNumber]], width: Double, height: Double) {

@@ -37,6 +37,33 @@ class SpotlightVideoTest {
     }
   }
 
+  @Test fun followsZoomAndHoldsWhenOnlyTheBackgroundAndLookalikeRemain() {
+    val test = InstrumentationRegistry.getInstrumentation()
+    val file = File.createTempFile("spotlight-zoom", ".mp4", test.targetContext.cacheDir)
+    try {
+      test.context.assets.open("spotlight-zoom.mp4").use { input ->
+        file.outputStream().use { input.copyTo(it) }
+      }
+      val labels = JSONObject(test.context.assets.open("spotlight-zoom-labels.json")
+          .bufferedReader().use { it.readText() })
+      val rows = labels.getJSONArray("frames")
+      val ref = rows.getJSONArray(0)
+      val path = SpotlightVideo.track(Uri.fromFile(file), 0.0, labels.getDouble("durationMs"),
+          0.0, ref.getDouble(1), ref.getDouble(2), { true })
+      assertEquals(rows.length() * 5, path.size)
+      for (i in 0 until rows.length()) {
+        val frame = rows.getJSONArray(i)
+        assertEquals(frame.getDouble(0), path[i*5], .002)
+        assertEquals(frame.getDouble(1), path[i*5+1], 2.0 / labels.getInt("width"))
+        assertEquals(frame.getDouble(2), path[i*5+2], 2.0 / labels.getInt("height"))
+        assertEquals(frame.getBoolean(3), path[i*5+4] == 1.0)
+        assertEquals(frame.getBoolean(3), path[i*5+3] >= .5)
+      }
+    } finally {
+      file.delete()
+    }
+  }
+
   @Test fun tracksLabelledSamplesOnBothSidesOfAHeldReference() {
     val test = InstrumentationRegistry.getInstrumentation()
     val labels = JSONObject(test.context.assets.open("spotlight-labels.json").bufferedReader().use { it.readText() })

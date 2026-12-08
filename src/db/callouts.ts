@@ -11,6 +11,7 @@ import {
 } from '@/core/media/callout';
 import { sameFollowTrack } from '@/core/media/callout-follow';
 import type { CalloutStep } from '@/core/types/editor-history';
+import { renderKey } from '@/utils/segment-window';
 import { acceptUndoAddition } from '@/core/undo-additions';
 import {
   additionHistoryBefore,
@@ -69,6 +70,7 @@ const same = (a: CalloutData | null, b: CalloutData | null) =>
     a.type === b.type &&
     a.text === b.text &&
     a.frameMs === b.frameMs &&
+    a.endMode === b.endMode &&
     a.sourceLineage === b.sourceLineage &&
     a.x === b.x &&
     a.y === b.y &&
@@ -84,9 +86,16 @@ function write(
   after: CalloutData | null,
   index?: number,
   requireActiveSource = false,
+  expectedSourceKey?: string,
 ): number | null {
   const filter = and(eq(segments.id, clipId), eq(segments.draftId, draftId));
-  const row = tx.select(overlayColumns).from(segments).where(filter).get();
+  // A slow direct placement has no prior callout to compare. A split can preserve its old
+  // clip ID and lineage while the tapped picture now belongs to the other half.
+  const source =
+    expectedSourceKey === undefined ? undefined : tx.select().from(segments).where(filter).get();
+  if (expectedSourceKey !== undefined && (!source || renderKey(source) !== expectedSourceKey))
+    return null;
+  const row = source ?? tx.select(overlayColumns).from(segments).where(filter).get();
   if (!row) return null;
   if (requireActiveSource && !matchesCalloutSource((after ?? before)!, calloutLineage(row)))
     return null;
@@ -119,6 +128,7 @@ export async function editCallout(
   mode: 'edit' | 'place' | 'refine',
   pending?: () => boolean,
   detectionCurrent?: () => boolean,
+  expectedSourceKey?: string,
 ): Promise<boolean> {
   if (
     (before && !validCallout(before)) ||
@@ -156,7 +166,7 @@ export async function editCallout(
       )
         return null;
     }
-    const index = write(tx, draftId, clipId, before, after, undefined, true);
+    const index = write(tx, draftId, clipId, before, after, undefined, true, expectedSourceKey);
     if (index == null) {
       if (mode === 'refine') return null;
       throw new Error('The callout changed. Try again.');

@@ -214,6 +214,55 @@ describe('persistent editor Undo on a migrated library', () => {
     expect(second.failed).not.toHaveBeenCalled();
   });
 
+  it('guards a direct spotlight against a changed beat and replays its completed path in one step', async () => {
+    const draft = await createDraft();
+    const clip = await add(draft, 'one-tap');
+    const session = open(draft);
+    const follow = makeFollowTrack(
+      {
+        startMs: 20,
+        endMs: 1000,
+        referenceMs: 20,
+        referenceX: 0.4,
+        referenceY: 0.3,
+        video: { width: 320, height: 240, rotation: 0 },
+      },
+      [
+        [0, 0.4, 0.3, 1, true],
+        [150, 0.42, 0.3, 1, true],
+        [400, 0.42, 0.3, 0, false],
+      ],
+    );
+    const mark = {
+      id: 'new',
+      type: 'arrow' as const,
+      x: 0.4,
+      y: 0.3,
+      endMode: 'automatic' as const,
+      startMs: 20,
+      endMs: 1000,
+      follow,
+    };
+    const place = () =>
+      editCallout(draft, clip.id, null, mark, 'edit', undefined, () => true, clip.relative);
+    conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', speedEdit, clip.id);
+    await expect(place()).rejects.toThrow('changed');
+    expect(await loadCallouts(draft)).toEqual([]);
+    conn.runSync('UPDATE segments SET edit_state = NULL WHERE id = ?', clip.id);
+    expect(await place()).toBe(true);
+    expect(session.store.getState().past.at(-1)).toMatchObject({
+      kind: 'callout',
+      before: null,
+      after: mark,
+    });
+    session.store.undo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([]);
+    session.store.redo(present(draft), (diff) => apply(draft, diff));
+    await waitForUndoHistory();
+    expect(await loadCallouts(draft)).toEqual([{ ...mark, clipId: clip.id }]);
+  });
+
   it('reopens a follow edit and replays both the original static callout and its path', async () => {
     const draft = await createDraft();
     const clip = await add(draft, 'target');

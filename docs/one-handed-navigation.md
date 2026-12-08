@@ -747,8 +747,10 @@ On an iPhone 17 Pro simulator the picker supported the default and XXL text size
 
 ### Follow target
 
-Select the callout and choose **Follow target**. Tap the detail in the paused picture, or
-use **Aim with buttons** and the lower checkmark. The placement controls include Cancel.
+Choose **+ → Add spotlight** and tap a detail in the paused picture, or use **Aim with buttons**
+and the lower checkmark. One selection starts following from that frame through the end of the
+beat. For a static callout that's already on the picture, **Follow target** uses its mark
+directly. A manually chosen end time is kept. Placement and analysis both offer Cancel.
 The selected spotlight displays the current frame’s confidence. **Review loss** seeks to
 the next flagged interval, where the spotlight holds its position. **Retarget** picks
 a new reference. **Stop follow** keeps the currently displayed position as a static callout.

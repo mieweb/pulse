@@ -1,7 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { makeFollowTrack } from '@/core/media/callout-follow';
+import { makeFollowTrack, sliceFollowTrack, type FollowTrack } from '@/core/media/callout-follow';
 import { calloutSourcePoint } from '@/core/media/callout-point';
 import {
   calloutsFromSegment,
@@ -11,10 +11,12 @@ import {
   type CalloutData,
   type CalloutRow,
 } from '@/core/media/callout';
+import type { Step } from '@/core/types/editor-history';
 import { calloutRowsQuery, editCallout } from '@/db/callouts';
 import type { Segment } from '@/db/schema';
 import { userMessage } from '@/utils/user-message';
-import { renderKey } from '@/utils/segment-window';
+import { absolutize } from '@/utils/file-store';
+import { effFile, renderKey } from '@/utils/segment-window';
 import { useToast } from '@/features/toast/toast-provider';
 import {
   cancelDepartureDetection,
@@ -23,10 +25,10 @@ import {
   detectDeparture,
   isDepartureDetectionAvailable,
 } from '../../../modules/pulse-callout-detector';
-import type { calloutSourceWindow } from './callout-timing';
+import { calloutSourceWindow, type CalloutAnchor } from './callout-timing';
 import { trackAtomicDraftWrite } from './draft-writes';
 import { editorUndoSession } from './persistent-editor-history';
-import { loadVideoFormat, videoFormatFor } from './use-frame-rates';
+import { loadFrameRate, loadVideoFormat, videoFormatFor } from './use-frame-rates';
 
 type CalloutWindow = NonNullable<ReturnType<typeof calloutSourceWindow>>;
 const EMPTY: Callout[] = [];
@@ -38,11 +40,87 @@ function primitive(c: Callout | null): CalloutData | null {
   return data;
 }
 
+/** A split copy can play the same source file while its original reference sits outside the
+ * visible interval. Include that reference in the native read, then keep only the copy's path. */
+async function trackWindow(uri: string, window: Omit<FollowTrack, 'samples'>, signal: AbortSignal) {
+  const { startMs, endMs, referenceMs, referenceX: x, referenceY: y } = window;
+  const readStart = Math.min(startMs, referenceMs);
+  // endMs is exclusive. Leave room for the reference on the native microsecond clock.
+  const readEnd = referenceMs >= endMs ? referenceMs + 1 : endMs;
+  const frames = await trackTarget(
+    uri,
+    { startMs: readStart, endMs: readEnd, referenceMs, x, y },
+    signal,
+  );
+  if (signal.aborted)
+    throw Object.assign(new Error('Tracking was cancelled.'), { name: 'AbortError' });
+  const track = makeFollowTrack({ ...window, startMs: readStart, endMs: readEnd }, frames);
+  return sliceFollowTrack(track, startMs, endMs);
+}
+
+/** Wave 1 folded departure detection into placement. With no explicit provenance, only
+ * adopt the beat end if the retained creation and subsequent edits confirm its automatic end. */
+function automaticEnd(c: Callout, past: readonly Step[]) {
+  if (c.endMode) return c.endMode === 'automatic';
+  for (let i = past.length - 1; i >= 0; i--) {
+    const step = past[i];
+    if (
+      step.kind !== 'callout' ||
+      step.clipId !== c.clipId ||
+      (step.after ?? step.before)?.id !== c.id
+    )
+      continue;
+    if (
+      !step.after ||
+      step.after.endMs !== c.endMs ||
+      step.after.sourceLineage !== c.sourceLineage ||
+      step.after.follow
+    )
+      return false;
+    if (!step.before) return true;
+    if (step.before.endMs !== c.endMs || step.before.follow) return false;
+  }
+  return false;
+}
+
+async function trackPoint(
+  arrow: Callout,
+  anchor: CalloutWindow,
+  aspect: number,
+  signal: AbortSignal,
+) {
+  const { clip } = anchor;
+  const video = await loadVideoFormat(clip.uri);
+  if (!video) throw new Error('Couldn’t read this clip.');
+  const point = calloutSourcePoint(arrow.x, arrow.y, aspect, video, clip.merge);
+  if (!point) throw new Error('Choose a target inside the recorded picture.');
+  const { startMs, endMs } = arrow;
+  const referenceMs = Math.max(startMs, anchor.startMs);
+  if (referenceMs >= endMs) throw new Error('Choose a frame inside the callout.');
+  const follow = await trackWindow(
+    clip.uri,
+    {
+      startMs,
+      endMs,
+      referenceMs,
+      referenceX: point.x,
+      referenceY: point.y,
+      video: { width: video.width, height: video.height, rotation: video.rotation },
+    },
+    signal,
+  );
+  return { ...arrow, frameMs: arrow.frameMs ?? anchor.frameMs, follow };
+}
+
 export function useCallouts(draftId: string, rows: readonly Segment[], ready: boolean) {
   const { showToast } = useToast();
   const [snapshot, setSnapshot] = useState<{ draftId: string; values: Callout[] } | null>(null);
   const [analyzing, setAnalyzing] = useState<string | null>(null);
-  const [tracking, setTracking] = useState<{ draftId: string; id: string } | null>(null);
+  const [tracking, setTracking] = useState<{
+    draftId: string;
+    id: string;
+    preview?: Callout;
+  } | null>(null);
   if (tracking && tracking.draftId !== draftId) setTracking(null);
   const followRequest = useRef<{ id: string; controller: AbortController } | null>(null);
   const active = useRef<string | null>(null);
@@ -115,6 +193,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     after: Callout | null,
     mode: 'edit' | 'place' | 'refine',
     stillCurrent?: () => boolean,
+    expectedSourceKey?: string,
   ) {
     if (owner.current !== draftId || !ready) return false;
     const c = (after ?? before)!;
@@ -145,6 +224,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
         mode,
         otherPending,
         detectionCurrent,
+        expectedSourceKey,
       ),
     )
       .catch((error: unknown) => {
@@ -184,7 +264,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     setAnalyzing(null);
   }
 
-  function place(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
+  function placement(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
     const { clip, startMs, endMs } = anchor;
     const row = rows.find((s) => s.id === clip.id);
     if (!row || renderKey(row) !== clip.sourceKey) {
@@ -197,11 +277,8 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       showToast({ kind: 'info', title: 'Tap inside the recorded picture' });
       return null;
     }
-    if (active.current) stop(active.current);
-    cancelTracking();
-    const id = randomUUID();
     const arrow: Callout = {
-      id,
+      id: randomUUID(),
       type: 'arrow',
       clipId: clip.id,
       sourceLineage: calloutLineage(row),
@@ -210,7 +287,19 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       startMs,
       endMs,
       frameMs: anchor.frameMs,
+      endMode: 'automatic',
     };
+    return { arrow, format, point };
+  }
+
+  function place(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
+    const placed = placement(anchor, x, y, canvasAspect);
+    if (!placed) return null;
+    const { arrow, format, point } = placed;
+    const { id, startMs, endMs } = arrow;
+    const { clip } = anchor;
+    if (active.current) stop(active.current);
+    cancelTracking();
     if (!commit(null, arrow, 'place')) return null;
     if (!isDepartureDetectionAvailable) return id;
     reference.current = { id };
@@ -242,16 +331,17 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     return id;
   }
 
-  /** The reference frame can be anywhere in the visible interval. Store the result as one
-   * undoable edit only after the native pass succeeds, including when replacing an old track. */
-  function follow(id: string, anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
-    const before = currentValue(id);
-    const { clip } = anchor;
-    const row = rows.find((s) => s.id === clip.id);
-    if (!before || before.clipId !== clip.id || !row || renderKey(row) !== clip.sourceKey) {
-      showToast({ kind: 'info', title: 'The beat changed. Choose the target again.' });
-      return false;
-    }
+  /** A timing extension and a retarget both keep the prior callout until one guarded Undo edit
+   * can commit the complete path. Cancel, draft navigation or a later request invalidates it. */
+  function startTracking(
+    arrow: Callout,
+    analyze: (signal: AbortSignal) => Promise<Callout>,
+    creating = false,
+  ) {
+    const { id } = arrow;
+    const row = rows.find((item) => item.id === arrow.clipId);
+    if (!row || !ready || owner.current !== draftId) return false;
+    const sourceKey = renderKey(row);
     if (!isTargetTrackingAvailable) {
       showToast({ kind: 'error', title: 'Target tracking is unavailable in this build' });
       return false;
@@ -261,41 +351,11 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
     cancelTracking();
     const request = { draftId, id, controller: new AbortController() };
     followRequest.current = request;
-    setTracking(request);
+    setTracking({ draftId, id, preview: creating ? arrow : undefined });
     const current = () => followRequest.current === request && owner.current === draftId;
     scan.current = (async () => {
-      const video = await loadVideoFormat(clip.uri);
-      if (!current()) return;
-      if (!video) throw new Error('Couldn’t read this clip.');
-      const point = calloutSourcePoint(x, y, canvasAspect, video, clip.merge);
-      if (!point) throw new Error('Choose a target inside the recorded picture.');
-      const { startMs, endMs } = before;
-      // The reference must be a frame inside the saved interval, including a trim-clipped start.
-      const referenceMs = Math.max(startMs, anchor.startMs);
-      if (referenceMs >= endMs) throw new Error('Choose a frame inside the callout.');
-      const frames = await trackTarget(
-        clip.uri,
-        { ...point, startMs, endMs, referenceMs },
-        request.controller.signal,
-      );
-      if (!current()) return;
-      const track = makeFollowTrack(
-        {
-          startMs,
-          endMs,
-          referenceMs,
-          referenceX: point.x,
-          referenceY: point.y,
-          video: { width: video.width, height: video.height, rotation: video.rotation },
-        },
-        frames,
-      );
-      await commit(
-        before,
-        { ...before, x, y, frameMs: before.frameMs ?? anchor.frameMs, follow: track },
-        'edit',
-        current,
-      );
+      const after = await analyze(request.controller.signal);
+      if (current()) await commit(creating ? null : arrow, after, 'edit', current, sourceKey);
     })()
       .catch((error: unknown) => {
         if (current() && !(error instanceof Error && error.name === 'AbortError'))
@@ -317,6 +377,55 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       });
     return true;
   }
+  /** A new spotlight has its own cancellable preview and enters the document only with a path. */
+  function placeSpotlight(anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
+    const placed = placement(anchor, x, y, canvasAspect);
+    if (!placed) return null;
+    const { arrow } = placed;
+    return startTracking(arrow, (signal) => trackPoint(arrow, anchor, canvasAspect, signal), true)
+      ? arrow.id
+      : null;
+  }
+
+  function sourceCallout(id: string, clip: CalloutWindow['clip']) {
+    const before = currentValue(id);
+    const row = rows.find((s) => s.id === clip.id);
+    if (
+      !before ||
+      before.clipId !== clip.id ||
+      !row ||
+      renderKey(row) !== clip.sourceKey ||
+      !matchesCalloutSource(before, calloutLineage(row))
+    ) {
+      showToast({ kind: 'info', title: 'The beat changed. Choose the target again.' });
+      return null;
+    }
+    return before;
+  }
+
+  /** Convert the mark on its first visible frame. A detector end belongs to the static shape;
+   * following can continue through that movement to the end of the current beat. */
+  function followMarked(id: string, where: CalloutAnchor, canvasAspect: number) {
+    const before = sourceCallout(id, where.clip);
+    if (!before || before.follow) return false;
+    const useBeatEnd = automaticEnd(before, editorUndoSession(draftId).store.getState().past);
+    return startTracking(before, async (signal) => {
+      const frameMs = before.frameMs ?? 1000 / (await loadFrameRate(where.clip.uri));
+      const anchor = calloutSourceWindow(where, frameMs);
+      if (!anchor) throw new Error('Choose a frame inside the callout.');
+      const arrow = { ...before, endMs: useBeatEnd ? anchor.endMs : before.endMs };
+      return trackPoint(arrow, anchor, canvasAspect, signal);
+    });
+  }
+
+  /** Retarget keeps the authored interval, including any saved manual extension. */
+  function follow(id: string, anchor: CalloutWindow, x: number, y: number, canvasAspect: number) {
+    const before = sourceCallout(id, anchor.clip);
+    if (!before) return false;
+    return startTracking(before, (signal) =>
+      trackPoint({ ...before, x, y }, anchor, canvasAspect, signal),
+    );
+  }
   function freeze(id: string, x: number, y: number) {
     const before = currentValue(id);
     if (!before?.follow) return;
@@ -335,8 +444,31 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       });
       return;
     }
+    const after = { ...arrow, [side]: ms };
+    if (side === 'endMs') after.endMode = 'manual';
+    const saved = arrow.follow;
+    if (saved && (after.startMs < saved.startMs || after.endMs > saved.endMs)) {
+      const row = rows.find((s) => s.id === arrow.clipId);
+      if (!row || !matchesCalloutSource(arrow, calloutLineage(row))) {
+        showToast({ kind: 'info', title: 'The beat changed. Choose the callout again.' });
+        return;
+      }
+      startTracking(arrow, async (signal) => {
+        const follow = await trackWindow(
+          absolutize(effFile(row)),
+          {
+            ...saved,
+            startMs: after.startMs,
+            endMs: after.endMs,
+          },
+          signal,
+        );
+        return { ...after, follow };
+      });
+      return;
+    }
     stop(id);
-    commit(arrow, { ...arrow, [side]: ms }, 'edit');
+    commit(arrow, after, 'edit');
   }
   function update(id: string, patch: Partial<Pick<Callout, 'type' | 'text' | 'x' | 'y'>>) {
     const arrow = currentValue(id);
@@ -359,13 +491,23 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
       const lineage = lineages.get(c.clipId);
       return lineage !== undefined && matchesCalloutSource(c, lineage);
     });
+    const preview = tracking?.draftId === draftId ? tracking.preview : undefined;
+    if (
+      preview &&
+      !visible.some((item) => item.id === preview.id) &&
+      lineages.get(preview.clipId) === preview.sourceLineage
+    )
+      return [...visible, preview];
     return visible.length === snapshot.values.length ? snapshot.values : visible;
-  }, [draftId, rows, snapshot]);
+  }, [draftId, rows, snapshot, tracking]);
   return {
     values,
     ready: ready && snapshot?.draftId === draftId,
     analyzing,
     tracking: tracking?.id ?? null,
+    canTrack: isTargetTrackingAvailable,
+    placeSpotlight,
+    followMarked,
     follow,
     freeze,
     cancelTracking,

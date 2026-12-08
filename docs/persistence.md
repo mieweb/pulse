@@ -262,6 +262,22 @@ position and records its confidence. Identical consecutive states share a record
 clips keep the state on screen at the cut, including a frame held across it. Preview and
 export project these coordinates through the current crop, rotation, mirror, trim and speed.
 
+**Add Spotlight** analyzes from the tapped frame through the beat end. Its temporary
+preview enters the document with the completed path as one undoable placement.
+A static callout records whether its end came from placement or departure detection
+(`endMode: automatic`) or from **End here** (`manual`). **Follow target** uses the existing
+mark on its first visible frame and extends an automatic end to the current beat end.
+For older records, retained placement history can confirm an automatic end. A manually
+edited or untraceable end keeps its stored time. **Retarget** preserves the saved timing.
+
+A manual **Start here** or **End here** edit within the analyzed window reuses the saved path.
+Extending beyond it tracks the requested source interval using the original reference picture
+and target point. Split copies can read that reference from elsewhere in the same source file.
+The new timing and trajectory commit together as one Undo step after analysis succeeds.
+Cancelling an extension or a read failure preserves the previous timing and path. For an older
+draft whose callout already extends past its saved path, setting that boundary again also
+analyzes the uncovered interval.
+
 The optional `follow` field fits the existing segment JSON. Each changed frame takes 14
 bytes before base64 encoding. A 36,000-frame request has at most 672,000 characters of
 sample data. The saved-history size limit still applies across the project. A shape change

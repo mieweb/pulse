@@ -1,6 +1,7 @@
 #include "../ios/SpotlightTracker.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,12 @@ struct Image {
   int at(int x, int y) const {
     return pixels[std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1)];
   }
+  float interpolate(float u, float v) const {
+    int i = int(std::floor(u)), j = int(std::floor(v));
+    float fx = u - i, fy = v - j;
+    return (1 - fy) * ((1 - fx) * at(i, j) + fx * at(i + 1, j)) +
+           fy * ((1 - fx) * at(i, j + 1) + fx * at(i + 1, j + 1));
+  }
 };
 
 struct Feature {
@@ -36,12 +43,90 @@ struct Match {
   int x, y;
   double score;
 };
+// At a new zoom, compare both the mark under the tap and its surroundings with
+// the original reference. Cache a sparse, antialiased patch for each scale.
+struct Patch {
+  struct Point {
+    int x, y;
+    float value;
+  };
+  std::vector<Point> points;
+  float mean = 0, norm = 0;
+
+  Patch(const Image &ref, int x, int y, float scale, int radius, int steps) {
+    int extent = std::max(2, int(std::round(radius * scale)));
+    int stride = std::max(1, int(std::ceil(float(extent) / steps)));
+    for (int dy = -extent; dy <= extent; dy += stride) {
+      for (int dx = -extent; dx <= extent; dx += stride) {
+        float value = 0;
+        for (float oy : {-.33f, .33f}) {
+          for (float ox : {-.33f, .33f}) {
+            value +=
+                ref.interpolate(x + (dx + ox) / scale, y + (dy + oy) / scale);
+          }
+        }
+        points.push_back({dx, dy, value / 4});
+        mean += value / 4;
+      }
+    }
+    mean /= points.size();
+    for (auto &p : points) {
+      p.value -= mean;
+      norm += p.value * p.value;
+    }
+  }
+
+  float correlation(const Image &im, int x, int y) const {
+    // Normalized cross-correlation tolerates exposure shifts. Flat reference
+    // patches
+    // (<6 luma units RMS) or nearly blank candidates cannot identify a target.
+    if (norm < points.size() * 36.f)
+      return -1;
+    float dot = 0, sum = 0, squared = 0;
+    for (const auto &p : points) {
+      float v = im.at(x + p.x, y + p.y);
+      dot += v * p.value;
+      sum += v;
+      squared += v * v;
+    }
+    float centered = squared - sum * sum / points.size();
+    if (centered < norm * .16f || std::abs(sum / points.size() - mean) > 40)
+      return -1;
+    return dot / std::sqrt(norm * centered);
+  }
+};
+
+struct ScaledMatch {
+  int x = 0, y = 0;
+  float scale = 1, core = -1, context = -1;
+  float score() const { return .65f * context + .35f * core; }
+  int distance(int px, int py) const {
+    return std::max(std::abs(x - px), std::abs(y - py));
+  }
+  static bool weaker(const ScaledMatch &a, const ScaledMatch &b) {
+    return a.score() < b.score();
+  }
+};
+
+struct Signature {
+  float scale;
+  Patch context, core;
+  Signature(const Image &im, int x, int y, float s, int radius)
+      : scale(s), context(im, x, y, s, 3 * radius, 5),
+        core(im, x, y, s, radius, 4) {}
+  ScaledMatch match(const Image &im, int x, int y) const {
+    float c = context.correlation(im, x, y);
+    return {x, y, scale, c >= .45f ? core.correlation(im, x, y) : -1.f, c};
+  }
+};
 } // namespace
 
 struct SpotlightTracker {
   Image image, previous;
   SpotlightPoint last{};
   std::vector<Feature> features;
+  std::vector<Signature> signatures;
+  float currentScale = 1;
   double refX, refY, x, y;
   int startX, startY;
   bool found = false;
@@ -90,6 +175,10 @@ struct SpotlightTracker {
       if (features.size() >= 40)
         break;
     }
+    int radius = std::clamp(std::min(image.w, image.h) / 15, 9, 15);
+    for (float scale : {1.f, .25f, .30f, .36f, .43f, .52f, .62f, .74f, .87f,
+                        1.18f, 1.40f, 1.65f, 2.f})
+      signatures.emplace_back(image, startX, startY, scale, radius);
     image = {}; // The reference need not precede the first frame to be tracked.
   }
 
@@ -101,6 +190,97 @@ struct SpotlightTracker {
       ++count;
     }
     return 1. - double(error) / (96 * count);
+  }
+
+  SpotlightPoint accept(int px, int py, double confidence, float scale) {
+    // Keep the original tap's subpixel offset rather than snapping to the luma
+    // grid.
+    x = std::clamp(refX + (px - startX) / double(image.w - 1), 0., 1.);
+    y = std::clamp(refY + (py - startY) / double(image.h - 1), 0., 1.);
+    found = true;
+    currentScale = scale;
+    return {x, y, confidence, 1};
+  }
+
+  std::optional<SpotlightPoint> findScaledTarget(int x, int y, int radius) {
+    // Camera zooms move adjacent frames continuously. Limit this more expensive
+    // search to the last known neighborhood and plausible frame-to-frame
+    // scales.
+    int left = std::max(0, x - radius),
+        right = std::min(image.w - 1, x + radius);
+    int top = std::max(0, y - radius),
+        bottom = std::min(image.h - 1, y + radius);
+    std::vector<ScaledMatch> peaks;
+    for (const auto &s : signatures) {
+      if (s.scale < currentScale * .45f || s.scale > currentScale * 1.8f ||
+          (currentScale == 1 && s.scale > .8f && s.scale < 1.2f))
+        continue;
+      std::vector<ScaledMatch> coarse;
+      for (int j = top; j <= bottom; j += 2) {
+        for (int i = left; i <= right; i += 2) {
+          auto m = s.match(image, i, j);
+          if (m.score() > .40f)
+            coarse.push_back(m);
+        }
+      }
+      // A stationary or gently moving target may fall between coarse grid
+      // points.
+      coarse.push_back(s.match(image, x, y));
+      for (int n = 0; n < 4 && !coarse.empty(); ++n) {
+        auto best =
+            std::max_element(coarse.begin(), coarse.end(), ScaledMatch::weaker);
+        ScaledMatch peak = *best, fine = peak;
+        for (int j = std::max(top, peak.y - 2);
+             j <= std::min(bottom, peak.y + 2); ++j) {
+          for (int i = std::max(left, peak.x - 2);
+               i <= std::min(right, peak.x + 2); ++i) {
+            auto m = s.match(image, i, j);
+            if (m.score() > fine.score())
+              fine = m;
+          }
+        }
+        peaks.push_back(fine);
+        coarse.erase(std::remove_if(coarse.begin(), coarse.end(),
+                                    [&](const auto &m) {
+                                      return m.distance(peak.x, peak.y) <= 4;
+                                    }),
+                     coarse.end());
+      }
+    }
+    if (peaks.empty())
+      return {};
+    auto best =
+        *std::max_element(peaks.begin(), peaks.end(), ScaledMatch::weaker);
+    float other = 0;
+    for (const auto &m : peaks)
+      if (m.distance(best.x, best.y) > 4)
+        other = std::max(other, m.score());
+    float margin = best.score() - other;
+    // The wider patch estimates camera zoom. The tap's own patch must still
+    // match after a disappearance. Reject ties with a spatially separate peak.
+    constexpr float minScore = .68f, minMargin = .065f;
+    if (best.core < .55f || best.context < .66f || best.score() < minScore ||
+        margin < minMargin)
+      return {};
+    // Switching away from the ordinary matcher requires a visibly better fit
+    // than the same patch at its reference size.
+    if (currentScale == 1 &&
+        best.score() <
+            signatures.front().match(image, best.x, best.y).score() + .07f)
+      return {};
+    // A similar object already visible elsewhere hasn't moved here since the
+    // last frame.
+    if (best.distance(x, y) > 8 && previous.w == image.w &&
+        previous.h == image.h) {
+      for (const auto &s : signatures) {
+        if (s.scale == best.scale &&
+            s.match(previous, best.x, best.y).score() >= .76f)
+          return {};
+      }
+    }
+    double confidence = std::min(
+        1., .5 + std::min(best.score() - minScore, margin - minMargin) / .4);
+    return accept(best.x, best.y, confidence, best.scale);
   }
 
   Match search(int left, int top, int right, int bottom,
@@ -170,6 +350,7 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
     t->x = t->refX;
     t->y = t->refY;
     t->found = true;
+    t->currentScale = 1;
     return t->last = {t->x, t->y, 1, 1};
   }
   if (t->features.size() < 24)
@@ -181,6 +362,11 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
   int x = int(std::round(t->x * (im.w - 1))),
       y = int(std::round(t->y * (im.h - 1)));
   int radius = std::max(24, std::min(im.w, im.h) / 5);
+  bool scaledFirst = t->found && t->currentScale != 1;
+  if (scaledFirst) {
+    if (auto p = t->findScaledTarget(x, y, radius))
+      return t->last = *p;
+  }
   auto fullSearch = [&](double &other) {
     return t->search(0, 0, im.w - 1, im.h - 1, other);
   };
@@ -194,6 +380,11 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
   double qualityFloor = .78, marginFloor = .055;
   bool reliable = best.score >= qualityFloor && margin >= marginFloor;
   if (t->found && !reliable) {
+    if (!scaledFirst) {
+      if (auto p = t->findScaledTarget(x, y, radius))
+        return t->last = *p;
+    }
+
     // A scroll or transition may move the original beyond the local radius.
     // Require stronger appearance and uniqueness for a discontinuous jump.
     best = fullSearch(other);
@@ -220,16 +411,9 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
                                                      margin - marginFloor) /
                                                 .24,
                                        0., 1.);
-  if (reliable) {
-    // Retain the tap's subpixel offset (including edges) rather than snapping
-    // a stationary annotation to the downsample grid.
-    t->x =
-        std::clamp(t->refX + (best.x - t->startX) / double(im.w - 1), 0., 1.);
-    t->y =
-        std::clamp(t->refY + (best.y - t->startY) / double(im.h - 1), 0., 1.);
-    t->found = true;
-  }
-  return t->last = {t->x, t->y, confidence, int(reliable)};
+  if (reliable)
+    return t->last = t->accept(best.x, best.y, confidence, 1);
+  return t->last = {t->x, t->y, confidence, 0};
 }
 
 extern "C" void spotlightDestroy(SpotlightTracker *tracker) { delete tracker; }

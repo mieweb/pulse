@@ -1381,7 +1381,7 @@ export function EditorScreen({
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && fitW > 0;
-  const beginCallout = () => {
+  const beginCallout = (follow: boolean) => {
     keepTyped();
     ctl.pause();
     const at = ctl.getPlayheadMs();
@@ -1390,8 +1390,8 @@ export function EditorScreen({
       showToast({ kind: 'info', title: 'Move the playhead inside a beat' });
       return;
     }
-    ctl.seekTo(at);
-    setFollowPlacement(false);
+    if (playing) ctl.seekTo(at);
+    setFollowPlacement(follow);
     setPlacement(where);
     setSelectedArrow(null);
     setAim(null);
@@ -1428,7 +1428,7 @@ export function EditorScreen({
       return;
     }
     let reference = placement;
-    if (selectedArrow && followPlacement) {
+    if (followPlacement) {
       if (
         !builtStatus?.ready ||
         builtStatus.error ||
@@ -1443,13 +1443,11 @@ export function EditorScreen({
       const now = ctl.getPlayheadMs();
       const selected = arrows.find((item) => item.id === selectedArrow);
       const current = calloutAnchor(now, clips, layout);
-      if (
-        !selected ||
-        !current ||
-        current.clip.id !== placement.clip.id ||
-        now < selected.startMs ||
-        now >= selected.endMs
-      ) {
+      if (!current || current.clip.id !== placement.clip.id) {
+        showToast({ kind: 'info', title: 'Choose a frame inside this beat' });
+        return;
+      }
+      if (selectedArrow && (!selected || now < selected.startMs || now >= selected.endMs)) {
         showToast({ kind: 'info', title: 'Choose a frame inside the callout' });
         return;
       }
@@ -1465,7 +1463,8 @@ export function EditorScreen({
             finishPlacement(selectedArrow);
           return;
         }
-        const id = callouts.place(window, target.x, target.y, aspect);
+        const place = followPlacement ? callouts.placeSpotlight : callouts.place;
+        const id = place(window, target.x, target.y, aspect);
         if (id) finishPlacement(id);
       },
       reference,
@@ -1835,13 +1834,23 @@ export function EditorScreen({
               pointerEvents="box-none">
               <EditorAddMenu
                 actions={[
+                  ...(callouts.canTrack && callouts.ready && showPreview && status?.ready
+                    ? [
+                        {
+                          key: 'spotlight',
+                          label: 'Add spotlight',
+                          icon: 'scope' as const,
+                          onPress: () => beginCallout(true),
+                        },
+                      ]
+                    : []),
                   ...(callouts.ready && showPreview && status?.ready
                     ? [
                         {
                           key: 'callout',
                           label: 'Add Callout',
                           icon: 'arrow.up.right' as const,
-                          onPress: beginCallout,
+                          onPress: () => beginCallout(false),
                         },
                       ]
                     : []),
@@ -1936,11 +1945,17 @@ export function EditorScreen({
               onCancelTracking={callouts.cancelTracking}
               onFollow={() => {
                 ctl.pause();
+                if (!arrow.samples) {
+                  const first = calloutAnchor(arrow.startMs, clips, layout);
+                  if (first && callouts.followMarked(arrow.id, first, aspect))
+                    ctl.seekTo(arrow.startMs);
+                  return;
+                }
                 const now = ctl.getPlayheadMs();
                 const at = now >= arrow.startMs && now < arrow.endMs ? now : arrow.startMs;
                 const where = calloutAnchor(at, clips, layout);
                 if (!where) return;
-                ctl.seekTo(at);
+                if (at !== now || playing) ctl.seekTo(at);
                 setFollowPlacement(true);
                 setPlacement(where);
                 setAim(null);
