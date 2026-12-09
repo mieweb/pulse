@@ -87,3 +87,16 @@ index 00d7532..7f55a7c 100644
              if isPreviewing {
                logger.info("PreviewView started!")
                self.onPreviewStarted?()
+diff --git a/node_modules/react-native-vision-camera/ios/Hybrid Objects/Constraints/ResolvableConstraint/ResolvableConstraint+StabilizationModeConstraint.swift b/node_modules/react-native-vision-camera/ios/Hybrid Objects/Constraints/ResolvableConstraint/ResolvableConstraint+StabilizationModeConstraint.swift
+index 1494372..96a895d 100644
+--- a/node_modules/react-native-vision-camera/ios/Hybrid Objects/Constraints/ResolvableConstraint/ResolvableConstraint+StabilizationModeConstraint.swift
++++ b/node_modules/react-native-vision-camera/ios/Hybrid Objects/Constraints/ResolvableConstraint/ResolvableConstraint+StabilizationModeConstraint.swift
+@@ -28,7 +28,7 @@ extension TargetStabilizationMode {
+     case .off:
+       return .off
+     case .auto:
+-      return .auto
++      return .off
+     case .standard:
+       return .auto
+     // Cinematic modes - don't fall back to low-latency modes

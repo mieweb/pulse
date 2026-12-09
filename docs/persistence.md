@@ -634,6 +634,10 @@ carry the SQLite database with its existing `callouts` column and Undo format.
   project carry it, and write the setting beside it. A document names `captionsOff` only for a draft whose captions are off, so a
   Pulse from before 0030 still imports drafts with captions on, and refuses one with them off as
   newer instead of turning its captions back on. A draft row without it imports with captions on.
+- Recorder stabilization preferences travel with the `settings` table. New choices use
+  `camera.stabilization.v2`. When there is no valid choice under that key, Pulse can read enabled
+  modes from the older `camera.stabilization` row. Older versions saved `off` even on first open,
+  so Pulse uses the new default for those rows, including when restoring a backup.
 - Only one restore waits at a time.
 
 **Exports:** a draft's `export.mp4` is the one file rewritten in place, so:
