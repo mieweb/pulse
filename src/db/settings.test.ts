@@ -16,20 +16,60 @@ jest.mock('./client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 
+const LEGACY_STABILIZATION_KEY = 'camera.stabilization';
+const mockPlatform = jest.requireMock<{ Platform: { OS: 'ios' | 'android' } }>(
+  'react-native',
+).Platform;
+
 describe('recorder stabilization', () => {
-  beforeEach(() => expoDb.execSync('DELETE FROM settings'));
-
-  it('starts with standard stabilization for an unset preference', async () => {
-    expect((await getRecorderPrefs()).stabilization).toBe('standard');
+  beforeEach(() => {
+    mockPlatform.OS = 'ios';
+    expoDb.execSync('DELETE FROM settings');
   });
 
-  it('uses standard stabilization for an unrecognized saved value', async () => {
+  it.each([
+    { os: 'ios', expected: 'cinematic' },
+    { os: 'android', expected: 'standard' },
+  ] as const)('defaults to $expected on $os', async ({ os, expected }) => {
+    mockPlatform.OS = os;
+    expect((await getRecorderPrefs()).stabilization).toBe(expected);
+  });
+
+  it.each(['off', 'unrecognized'])('defaults to High after a legacy %s value', async (mode) => {
+    await setSetting(LEGACY_STABILIZATION_KEY, mode);
+    expect((await getRecorderPrefs()).stabilization).toBe('cinematic');
+    expect((await getRecorderPrefs()).stabilization).toBe('cinematic');
+  });
+
+  it.each(['standard', 'cinematic', 'auto'])('keeps a legacy %s choice', async (mode) => {
+    await setSetting(LEGACY_STABILIZATION_KEY, mode);
+    expect((await getRecorderPrefs()).stabilization).toBe(mode);
+  });
+
+  it('uses the platform default when both saved values are invalid', async () => {
+    await setSetting(LEGACY_STABILIZATION_KEY, 'unrecognized');
     await setSetting(CAMERA_STABILIZATION_KEY, 'unrecognized');
-    expect((await getRecorderPrefs()).stabilization).toBe('standard');
+    expect((await getRecorderPrefs()).stabilization).toBe('cinematic');
   });
 
-  it.each(['off', 'standard', 'cinematic', 'auto'])('keeps a saved %s mode', async (mode) => {
+  it('uses a valid enabled legacy choice if the newer value is invalid', async () => {
+    await setSetting(LEGACY_STABILIZATION_KEY, 'auto');
+    await setSetting(CAMERA_STABILIZATION_KEY, 'unrecognized');
+    expect((await getRecorderPrefs()).stabilization).toBe('auto');
+  });
+
+  it.each(['off', 'standard', 'cinematic', 'auto'])('prefers a new %s choice', async (mode) => {
+    await setSetting(LEGACY_STABILIZATION_KEY, 'auto');
     await setSetting(CAMERA_STABILIZATION_KEY, mode);
     expect((await getRecorderPrefs()).stabilization).toBe(mode);
   });
+
+  it.each([LEGACY_STABILIZATION_KEY, CAMERA_STABILIZATION_KEY])(
+    'uses standard when %s asks for cinematic on Android',
+    async (key) => {
+      mockPlatform.OS = 'android';
+      await setSetting(key, 'cinematic');
+      expect((await getRecorderPrefs()).stabilization).toBe('standard');
+    },
+  );
 });

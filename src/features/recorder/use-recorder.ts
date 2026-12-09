@@ -14,7 +14,7 @@ import {
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
 import {
   type CameraFacing,
-  DEFAULT_STABILIZATION_MODE,
+  defaultStabilizationMode,
   type StabilizationMode,
 } from '@/core/types/recorder-prefs';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
@@ -118,7 +118,10 @@ export function useRecorder(
   const [cameraReady, setCameraReady] = useState(false);
   const [facing, setFacing] = useState<CameraFacing>('back');
   const [torch, setTorch] = useState(false);
-  const [stabilization, setStabilization] = useState<StabilizationMode>(DEFAULT_STABILIZATION_MODE);
+  const [stabilization, setStabilization] = useState<StabilizationMode>(() =>
+    defaultStabilizationMode(Platform.OS),
+  );
+  const lastStabilization = useRef(stabilization);
   const [muted, setMuted] = useState(false);
   // False until persisted prefs (facing/stabilization/mute) are loaded — the screen holds the
   // camera render until then so the first frame uses the saved facing (no back→front flash).
@@ -375,6 +378,7 @@ export function useRecorder(
       const prefs = await getRecorderPrefs();
       if (cancelled) return;
       setFacing(prefs.facing);
+      lastStabilization.current = prefs.stabilization;
       setStabilization(prefs.stabilization);
       setMuted(prefs.muted);
       setPrefsReady(true);
@@ -384,13 +388,15 @@ export function useRecorder(
     };
   }, []);
 
-  // Persist each pref on change. Gated on prefsReady so we never write a default over a stored
-  // value before hydration completes (the one write-back of the just-loaded value is harmless).
+  // Wait for hydration before saving camera preferences.
   useEffect(() => {
     if (prefsReady) void setSetting(CAMERA_FACING_KEY, facing);
   }, [facing, prefsReady]);
   useEffect(() => {
-    if (prefsReady) void setSetting(CAMERA_STABILIZATION_KEY, stabilization);
+    // Reserve the new key for choices made with the globe.
+    if (!prefsReady || stabilization === lastStabilization.current) return;
+    lastStabilization.current = stabilization;
+    void setSetting(CAMERA_STABILIZATION_KEY, stabilization);
   }, [stabilization, prefsReady]);
   useEffect(() => {
     if (prefsReady) void setSetting(CAMERA_MUTED_KEY, String(muted));
