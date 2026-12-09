@@ -5,6 +5,8 @@
  * it on both platforms so persisted iOS prefs and shared UI maps still typecheck. */
 export type StabilizationMode = 'off' | 'standard' | 'cinematic' | 'auto';
 
+export const DEFAULT_STABILIZATION_MODE: StabilizationMode = 'standard';
+
 /** Which camera the recorder is pointed at. Mirrors VisionCamera's `CameraPosition`,
  * declared locally so the rest of the app doesn't import the camera SDK for a string union. */
 export type CameraFacing = 'front' | 'back';

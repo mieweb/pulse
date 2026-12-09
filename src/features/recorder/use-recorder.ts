@@ -12,7 +12,11 @@ import {
 } from 'react-native-vision-camera';
 
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
-import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
+import {
+  type CameraFacing,
+  DEFAULT_STABILIZATION_MODE,
+  type StabilizationMode,
+} from '@/core/types/recorder-prefs';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import {
@@ -114,7 +118,7 @@ export function useRecorder(
   const [cameraReady, setCameraReady] = useState(false);
   const [facing, setFacing] = useState<CameraFacing>('back');
   const [torch, setTorch] = useState(false);
-  const [stabilization, setStabilization] = useState<StabilizationMode>('off');
+  const [stabilization, setStabilization] = useState<StabilizationMode>(DEFAULT_STABILIZATION_MODE);
   const [muted, setMuted] = useState(false);
   // False until persisted prefs (facing/stabilization/mute) are loaded — the screen holds the
   // camera render until then so the first frame uses the saved facing (no back→front flash).

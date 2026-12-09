@@ -1,7 +1,11 @@
 import { eq, like } from 'drizzle-orm';
 import { Platform } from 'react-native';
 
-import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
+import {
+  type CameraFacing,
+  DEFAULT_STABILIZATION_MODE,
+  type StabilizationMode,
+} from '@/core/types/recorder-prefs';
 
 import { db } from './client';
 import { settings } from './schema';
@@ -178,7 +182,7 @@ export async function getRecorderPrefs(): Promise<RecorderPrefs> {
   ]);
   const storedStabilization = STABILIZATION_VALUES.includes(stabilization as StabilizationMode)
     ? (stabilization as StabilizationMode)
-    : 'off';
+    : DEFAULT_STABILIZATION_MODE;
   return {
     facing: facing === 'front' ? 'front' : 'back',
     // 'cinematic' is an iOS-only AVCapture mode; if it was ever persisted on this device before
