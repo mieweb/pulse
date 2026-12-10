@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccessibilityInfo } from 'react-native';
+
+import { BottomActionSheet } from '@/components/bottom-action-sheet';
 
 import { PrimaryButton } from '@/components/primary-button';
-import { Radius, Spacing } from '@/constants/theme';
 import type { UploadTarget, UploadTargets } from '@/features/upload/core/target-provider';
-import { useTheme } from '@/hooks/use-theme';
 
 /** Opening the sheet only selects a server. The second tap authorizes the transfer. */
 export function PublishSheet({
@@ -19,8 +18,6 @@ export function PublishSheet({
   cancelClaim: () => void;
   close: () => void;
 }) {
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const phase = useRef<'idle' | 'resolving' | 'claiming' | 'dismissed'>('idle');
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
@@ -74,56 +71,21 @@ export function PublishSheet({
     }
   };
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      onRequestClose={cancel}
-      supportedOrientations={['portrait', 'landscape']}>
-      <View
-        style={[styles.backdrop, { paddingTop: insets.top }]}
-        accessibilityViewIsModal
-        onAccessibilityEscape={cancel}>
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: theme.background, paddingBottom: insets.bottom + Spacing.two },
-          ]}>
-          {targets.picker?.(
-            busy,
-            error && error.destination === targets.picked?.spokenName ? error.message : null,
-          )}
-          <PrimaryButton
-            label={busy ? 'Preparing upload…' : 'Publish'}
-            icon="icloud.and.arrow.up"
-            busy={busy}
-            disabled={busy || !targets.picked}
-            accessibilityLabel={
-              targets.picked ? `Publish to ${targets.picked.spokenName}` : 'Publish'
-            }
-            onPress={() => void publish()}
-            testID="export.confirmPublish"
-          />
-          <PrimaryButton
-            variant="card"
-            label="Cancel"
-            onPress={cancel}
-            testID="export.cancelPublish"
-          />
-        </View>
-      </View>
-    </Modal>
+    <BottomActionSheet onClose={cancel}>
+      {targets.picker?.(
+        busy,
+        error && error.destination === targets.picked?.spokenName ? error.message : null,
+      )}
+      <PrimaryButton
+        label={busy ? 'Preparing upload…' : 'Publish'}
+        icon="icloud.and.arrow.up"
+        busy={busy}
+        disabled={busy || !targets.picked}
+        accessibilityLabel={targets.picked ? `Publish to ${targets.picked.spokenName}` : 'Publish'}
+        onPress={() => void publish()}
+        testID="export.confirmPublish"
+      />
+      <PrimaryButton variant="card" label="Cancel" onPress={cancel} testID="export.cancelPublish" />
+    </BottomActionSheet>
   );
 }
-
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' },
-  sheet: {
-    maxHeight: '100%',
-    flexShrink: 1,
-    borderTopLeftRadius: Radius.card,
-    borderTopRightRadius: Radius.card,
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-  },
-});

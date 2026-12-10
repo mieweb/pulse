@@ -41,6 +41,7 @@ type Props = {
   selectionMode?: boolean;
   selected?: boolean;
   onPress?: () => void;
+  onPausedPress: () => void;
   onLongPress?: () => void;
   /**
    * The ⋯ menu (draft-menu.tsx), shown after the link button, given the draft's watch link: the
@@ -67,6 +68,7 @@ export function DraftCard({
   selectionMode = false,
   selected = false,
   onPress,
+  onPausedPress,
   onLongPress,
   menu,
   onSubmitName,
@@ -76,9 +78,10 @@ export function DraftCard({
 
   // An upload in progress is a ring on the cover — from the live state, or the persisted status
   // until the launch check settles a draft a killed app left `uploading`. A finished one gets a
-  // one-tap link button beside ⋯ (see `LinkButton`). A failure is a toast, not a badge.
+  // one-tap link button beside ⋯. A paused upload opens its recovery controls from the whole row.
   const live = useDraftUploadState(id);
-  const uploading = live.status === 'uploading' || uploadStatus === 'uploading';
+  const paused = live.status === 'paused';
+  const uploading = live.status !== 'idle' || uploadStatus === 'uploading';
   const uploadProgress = live.status === 'uploading' ? live.progress : 0;
   const currentLink = useSyncExternalStore(
     uploads.subscribe,
@@ -88,8 +91,12 @@ export function DraftCard({
 
   return (
     <Pressable
-      onPress={editing ? undefined : onPress}
-      onLongPress={selectionMode ? undefined : onLongPress}
+      onPress={editing ? undefined : paused && !selectionMode ? onPausedPress : onPress}
+      accessibilityRole={paused && !selectionMode ? 'button' : undefined}
+      accessibilityHint={
+        paused && !selectionMode ? 'Opens options to retry or cancel this upload' : undefined
+      }
+      onLongPress={selectionMode || uploading ? undefined : onLongPress}
       testID="drafts.card"
       style={({ pressed }) => [
         styles.card,
@@ -102,7 +109,7 @@ export function DraftCard({
         filename={firstSegmentFilename}
         thumbnail={firstSegmentThumbnail}
         editState={firstSegmentEditState}>
-        {uploading && (
+        {uploading && !paused && (
           <View
             style={styles.uploadScrim}
             pointerEvents="none"
@@ -148,8 +155,14 @@ export function DraftCard({
           numberOfLines={enlargedText ? 2 : 1}
           adjustsFontSizeToFit={!enlargedText}
           minimumFontScale={0.85}>
-          {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
-          {formatRelativeDate(lastModified, now)}
+          {paused ? (
+            'Upload paused'
+          ) : (
+            <>
+              {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
+              {formatRelativeDate(lastModified, now)}
+            </>
+          )}
         </ThemedText>
       </View>
 
@@ -168,7 +181,11 @@ export function DraftCard({
         !editing && (
           <View style={styles.trailing}>
             {link && <LinkButton link={link} name={name} />}
-            {menu?.(link)}
+            {paused ? (
+              <Icon name="ellipsis" size={18} tintColor={theme.textSecondary} />
+            ) : (
+              menu?.(link)
+            )}
           </View>
         )
       )}
