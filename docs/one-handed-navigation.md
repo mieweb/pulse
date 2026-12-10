@@ -956,3 +956,8 @@ two-second closing beat before the opening beat. Undo and Redo restored both ord
 Physical thumb reach with either hand, large text and VoiceOver remain unverified.
 See the [copy menu](../screenshots/validation/copy-beat/copy.png) and
 [pasted sequence](../screenshots/validation/copy-beat/pasted.png).
+
+The selected beat’s toolbar also offers **Duplicate** between Speed and Reset. On
+the same simulator configuration, **Show more tools** exposed the button, and an
+accessibility tap duplicated a trimmed two-second beat immediately before its
+former neighbor. Undo and Redo worked. See the [toolbar screenshot](../screenshots/validation/copy-beat/duplicate.png).

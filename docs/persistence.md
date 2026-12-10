@@ -164,7 +164,8 @@ view. Opening the picker directly from the video track in **Tracks** captures th
 - **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
 
-To repeat a beat, select it, open **+** and choose **Copy Beat**. Move the playhead, then
+To repeat a beat immediately after itself, select it and tap **Duplicate** between Speed and Reset.
+To repeat it elsewhere, select it, open **+** and choose **Copy Beat**. Move the playhead, then
 choose **+ → Paste Beat**. For example, paste at the start to open with the closing beat.
 The editor keeps the copied trims, speed, picture and sound settings, captions and callouts
 until you copy another beat or leave the editor. Each paste creates an independently editable

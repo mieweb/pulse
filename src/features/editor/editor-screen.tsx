@@ -26,7 +26,7 @@ import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
 import { beatDisplayName } from '@/utils/beat-name';
-import { END, timeAtAnchor } from '@/core/clip-anchor';
+import { anchorAtSlot, END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
 
@@ -1130,18 +1130,34 @@ export function EditorScreen({
       });
     }
   };
-  const pasteBeat = async () => {
-    const snapshot = clipboard.current;
-    if (snapshot?.draftId !== draftId || splitting.current) return;
+  const insertBeat = async (operation: 'paste' | 'duplicate') => {
+    if (splitting.current || history.busy || add.busy) return;
+    const copied = clipboard.current;
+    if (operation === 'paste' && copied?.draftId !== draftId) return;
+    if (operation === 'duplicate' && !sel) return;
+    ctl.pause();
     splitting.current = true;
     setSplitBusy(true);
     try {
-      await snapshot.paste(add.anchorNow());
+      if (operation === 'duplicate' && sel) {
+        const anchor = anchorAtSlot(
+          current + 1,
+          clips.map((clip) => clip.id),
+        );
+        const snapshot = await copyBeat(draftId, sel.id);
+        try {
+          await snapshot.paste(anchor);
+        } finally {
+          snapshot.dispose();
+        }
+      } else {
+        await copied?.paste(add.anchorNow());
+      }
     } catch (error) {
       showToast({
         kind: 'error',
-        title: 'Couldn’t paste beat',
-        message: userMessage(error, 'Try again.', 'paste beat'),
+        title: operation === 'duplicate' ? 'Couldn’t duplicate beat' : 'Couldn’t paste beat',
+        message: userMessage(error, 'Try again.', operation + ' beat'),
       });
     } finally {
       splitting.current = false;
@@ -2253,7 +2269,7 @@ export function EditorScreen({
                           key: 'pasteBeat',
                           label: 'Paste Beat',
                           icon: 'doc.on.clipboard' as const,
-                          onPress: pasteBeat,
+                          onPress: () => insertBeat('paste'),
                         },
                       ]
                     : []),
@@ -2569,6 +2585,7 @@ export function EditorScreen({
                     onCrop={startCrop}
                     onMute={() => edit(null, (e) => ({ ...e, muted: !e.muted }))}
                     onSpeed={() => setTools('speed')}
+                    onDuplicate={add.busy ? undefined : () => insertBeat('duplicate')}
                     onReset={reset}
                     onDelete={remove}
                     onDone={() => setMode('main')}

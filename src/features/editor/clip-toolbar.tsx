@@ -212,6 +212,7 @@ type Props = {
   onCrop: () => void;
   onMute: () => void;
   onSpeed: () => void;
+  onDuplicate?: () => void;
   onReset: () => void;
   onDelete: () => void;
   /** Leave edit mode. */
@@ -256,6 +257,14 @@ export function ClipToolbar(p: Props) {
       text: speedLabel(p.speed),
       onPress: p.onSpeed,
       disabled: !p.editable,
+    },
+    {
+      key: 'duplicate',
+      label: 'Duplicate',
+      accessibilityLabel: 'Duplicate beat',
+      icon: 'doc.on.doc',
+      onPress: () => p.onDuplicate?.(),
+      disabled: !p.onDuplicate,
     },
     {
       key: 'reset',
