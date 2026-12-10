@@ -164,6 +164,12 @@ view. Opening the picker directly from the video track in **Tracks** captures th
 - **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
 
+To repeat a beat, select it, open **+** and choose **Copy Beat**. Move the playhead, then
+choose **+ → Paste Beat**. For example, paste at the start to open with the closing beat.
+The editor keeps the copied trims, speed, picture and sound settings, captions and callouts
+until you copy another beat or leave the editor. Each paste creates an independently editable
+beat that shares the original media. Paste uses the same placement and Undo rules as other additions.
+
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
 existing Pulse. In Tracks, A stays unsplit until the first new clip commits, so canceling or
 rejecting media before that leaves it unchanged. If A's source or edits change before that commit,

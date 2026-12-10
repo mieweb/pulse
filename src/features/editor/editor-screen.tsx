@@ -95,6 +95,7 @@ import {
 } from '@/features/editor/timeline-geometry';
 import {
   allSegments,
+  copyBeat,
   cutSegmentRange,
   cutTranscriptRanges,
   draftDisplayName,
@@ -1096,6 +1097,57 @@ export function EditorScreen({
     screenCapture,
     placeLabels,
   });
+  const clipboard = useRef<Awaited<ReturnType<typeof copyBeat>> | null>(null);
+  const copyGeneration = useRef(0);
+  const [clipboardDraft, setClipboardDraft] = useState<string | null>(null);
+  if (clipboardDraft !== null && clipboardDraft !== draftId) setClipboardDraft(null);
+  useEffect(
+    () => () => {
+      copyGeneration.current++;
+      clipboard.current?.dispose();
+      clipboard.current = null;
+    },
+    [draftId],
+  );
+  const copySelected = async () => {
+    if (!sel) return;
+    const generation = ++copyGeneration.current;
+    try {
+      const snapshot = await copyBeat(draftId, sel.id);
+      if (generation !== copyGeneration.current) {
+        snapshot.dispose();
+        return;
+      }
+      clipboard.current?.dispose();
+      clipboard.current = snapshot;
+      setClipboardDraft(draftId);
+      showToast({ kind: 'success', title: 'Beat copied' });
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t copy beat',
+        message: userMessage(error, 'Try again.', 'copy beat'),
+      });
+    }
+  };
+  const pasteBeat = async () => {
+    const snapshot = clipboard.current;
+    if (snapshot?.draftId !== draftId || splitting.current) return;
+    splitting.current = true;
+    setSplitBusy(true);
+    try {
+      await snapshot.paste(add.anchorNow());
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t paste beat',
+        message: userMessage(error, 'Try again.', 'paste beat'),
+      });
+    } finally {
+      splitting.current = false;
+      setSplitBusy(false);
+    }
+  };
   const { screen, screenLive } = add;
 
   /** Split the current source window without adding media; one history step rejoins it. */
@@ -2184,7 +2236,29 @@ export function EditorScreen({
               style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
               pointerEvents="box-none">
               <EditorAddMenu
-                videoActions={add.actions}
+                videoActions={[
+                  ...(sel
+                    ? [
+                        {
+                          key: 'copyBeat',
+                          label: 'Copy Beat',
+                          icon: 'doc.on.doc' as const,
+                          onPress: copySelected,
+                        },
+                      ]
+                    : []),
+                  ...(clipboardDraft === draftId
+                    ? [
+                        {
+                          key: 'pasteBeat',
+                          label: 'Paste Beat',
+                          icon: 'doc.on.clipboard' as const,
+                          onPress: pasteBeat,
+                        },
+                      ]
+                    : []),
+                  ...add.actions,
+                ]}
                 onAddSpotlight={canAddCallout ? beginSpotlight : undefined}
                 onOpenVoiceover={() => openVoiceover()}
                 view={view}

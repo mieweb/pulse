@@ -272,6 +272,7 @@ export function useEditorAdditions({
   }, [focused, draftId]);
 
   return {
+    anchorNow,
     actions,
     mediaAction,
     /** An import, a batch or this draft's screen take is adding clips: the "+" is busy. */

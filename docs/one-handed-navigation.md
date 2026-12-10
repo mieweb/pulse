@@ -946,3 +946,13 @@ its timeline bar end at the first frame of that final loss. **Retarget** picks a
 including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
 checks are recorded in [Follow target verification](testing/spotlights.md).
+
+### Copy and paste a beat
+
+Select the beat in the editor and use **+ → Copy Beat**. Move the playhead and use
+**+ → Paste Beat**. Both actions use the existing insertion menu. On an iPhone 17 Pro
+simulator running iOS 26 at default text size, accessibility-driven taps pasted the
+two-second closing beat before the opening beat. Undo and Redo restored both orders.
+Physical thumb reach with either hand, large text and VoiceOver remain unverified.
+See the [copy menu](../screenshots/validation/copy-beat/copy.png) and
+[pasted sequence](../screenshots/validation/copy-beat/pasted.png).
