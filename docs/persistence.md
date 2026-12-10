@@ -748,9 +748,11 @@ Before reserving an anonymous upload, Pulse prepares the files for the selected 
 
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
 
-Pulse keeps the last successful read-only playback URL in SecureStore. When publishing again, it saves the new URL in a second slot and selects that slot in the same SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous link available after relaunch.
+Pulse saves each completed delivery’s playback URL and Huddle return in SecureStore when available. On republish, it writes the receipt to a second slot and selects that slot in the SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous playback link available after relaunch.
 
-Cancel releases the local draft. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
+A paired Vault can accept the video and refuse to share it (HTTP 403 on the view-link request). Pulse records the private delivery as complete, clears the previous playback action from Home and Export, and offers the return to the originating Huddle when supplied. A temporary view-link failure keeps the transfer available for Retry without sending the video again.
+
+Cancel releases the local draft and records its pending TUS deletions in the same transaction. After an interruption or a temporarily locked Keychain, a later launch uses the saved credential to finish cleanup. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
 
 ## Upload outbox (PulseKit)
 

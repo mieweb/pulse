@@ -24,6 +24,15 @@ describe('saved links', () => {
     await setSavedLink('huddle', link);
     expect(await getSavedLink('huddle')).toEqual(link);
   });
+  it('keeps a private delivery’s host return without a playback URL', async () => {
+    const receipt = {
+      url: null,
+      expiresAt: null,
+      hostReturn: { at: 1234, url: 'https://huddle.test/ticket/2', app: 'TimeHuddle' },
+    };
+    await setSavedLink('private', receipt);
+    expect(await getSavedLink('private')).toEqual(receipt);
+  });
   it('round-trips a view link and a plain link, which has no expiry', async () => {
     await setSavedLink('view', { url: 'https://v/view?token=ro', expiresAt: 1_800_000_000_000 });
     await setSavedLink('plain', { url: 'https://v/artifacts/a', expiresAt: null });

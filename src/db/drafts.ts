@@ -2610,25 +2610,34 @@ export async function markUploaded(
  * uploading that link, so an upload's own failure can't unpair a newer claim. Returns whether it
  * did; `false` means the upload already settled the other way.
  */
-export async function burnUploadPairing(draftId: string, artifactId?: string): Promise<boolean> {
-  const rows = await db
-    .update(drafts)
-    .set({
-      uploadServer: null,
-      uploadRef: null,
-      uploadArtifactId: null,
-      uploadStatus: null,
-      lastModified: now,
-    })
-    .where(
-      and(
-        eq(drafts.id, draftId),
-        eq(drafts.uploadStatus, 'uploading'),
-        artifactId === undefined ? undefined : eq(drafts.uploadArtifactId, artifactId),
-      ),
-    )
-    .returning({ id: drafts.id });
-  return rows.length > 0;
+export async function burnUploadPairing(
+  draftId: string,
+  artifactId?: string,
+  afterBurn?: (tx: Tx) => void,
+): Promise<boolean> {
+  return db.transaction((tx) => {
+    const rows = tx
+      .update(drafts)
+      .set({
+        uploadServer: null,
+        uploadRef: null,
+        uploadArtifactId: null,
+        uploadStatus: null,
+        lastModified: now,
+      })
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.uploadStatus, 'uploading'),
+          artifactId === undefined ? undefined : eq(drafts.uploadArtifactId, artifactId),
+        ),
+      )
+      .returning({ id: drafts.id })
+      .all();
+    if (!rows.length) return false;
+    afterBurn?.(tx);
+    return true;
+  });
 }
 
 /** Read Keychain only for drafts with a prior delivery. Older releases used the draft-id slot.

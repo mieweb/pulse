@@ -40,7 +40,8 @@ export async function deleteDestinationToken(id: string): Promise<void> {
  * in SQLite. A link carrying the upload token is never saved.
  */
 export type SavedLink = {
-  url: string;
+  /** Null for a completed paired delivery whose Vault refused a read-only playback link. */
+  url: string | null;
   expiresAt: number | null;
   hostReturn?: {
     at: number;
@@ -56,7 +57,7 @@ export async function getSavedLink(draftId: string): Promise<SavedLink | null> {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<SavedLink>;
-    if (typeof parsed.url !== 'string') return null;
+    if (typeof parsed.url !== 'string' && parsed.url !== null) return null;
     if (typeof parsed.expiresAt !== 'number' && parsed.expiresAt !== null) return null;
     const host = parsed.hostReturn;
     return {

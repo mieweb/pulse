@@ -13,8 +13,8 @@ export type ViewLink = {
  * pairing `token` — right after the upload, while that token is still valid. The link opens the
  * video and does nothing else, so unlike the pairing token it's safe to share.
  *
- * Resolves `null` on any failure (including a redirect, which is never followed with the token):
- * a link is a nicety, never a reason to fail an upload.
+ * Protocol §6.4 uses 403 for a host's decision to keep the artifact private. A 404 can mean
+ * the finished artifact is not visible yet, so callers can retry it along with network failures.
  */
 export async function requestViewLink(opts: {
   server: string;
@@ -22,7 +22,7 @@ export async function requestViewLink(opts: {
   token: string | null;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
-}): Promise<ViewLink | null> {
+}): Promise<ViewLink | 'forbidden' | null> {
   const { server, artifactId, token, signal } = opts;
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
@@ -32,6 +32,7 @@ export async function requestViewLink(opts: {
       signal,
       headers: { ...clientHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
+    if (res.status === 403) return 'forbidden';
     if (res.status !== 200) return null;
     const body = (await res.json()) as Partial<ViewLinkResponse>;
     if (typeof body.token !== 'string' || body.token === '' || body.token === token) return null;

@@ -41,7 +41,7 @@ describe('requestViewLink', () => {
 
   it.each([
     ['a server without view links (404)', () => json({ ok: false, error: 'Not enabled' }, 404)],
-    ['a refusal (403)', () => json({ ok: false, error: 'No view link' }, 403)],
+    ['a temporary server error', () => json({}, 503)],
     ['a redirect, never followed with the token', () => new Response(null, { status: 302 })],
     ['a body without a token', () => json({ expiresAt: 2_000_000_000 })],
     [
@@ -55,6 +55,13 @@ describe('requestViewLink', () => {
     await expect(
       requestViewLink({ server: SERVER, artifactId: ARTIFACT_ID, token: 'pairing', fetchImpl }),
     ).resolves.toBeNull();
+  });
+
+  it('distinguishes a host refusing to share the artifact (403) from a retryable failure', async () => {
+    const { fetchImpl } = fetchAnswering(() => json({ ok: false }, 403));
+    await expect(
+      requestViewLink({ server: SERVER, artifactId: ARTIFACT_ID, token: 'pairing', fetchImpl }),
+    ).resolves.toBe('forbidden');
   });
 
   it('resolves null when the network fails', async () => {

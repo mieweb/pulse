@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { getInfoAsync } from 'expo-file-system/legacy';
 
 import { db } from '@/db/client';
-import { getDraftName } from '@/db/drafts';
+import { burnUploadPairing, getDraftName } from '@/db/drafts';
 import { drafts, localSettings } from '@/db/schema';
 import {
   deleteDestinationToken,
@@ -55,7 +55,7 @@ const files = {
   video: { kind: 'video', suffix: '.mp4' },
 } as const;
 
-function save(transfer: PublishTransfer): void {
+function save(transfer: PublishTransfer, initial = false): void {
   const { draftId, destination, parts } = transfer;
   const value = JSON.stringify({
     draftId,
@@ -65,10 +65,19 @@ function save(transfer: PublishTransfer): void {
     tokenless: transfer.tokenless,
     paired: transfer.paired,
   } satisfies SavedTransfer);
-  db.insert(localSettings)
-    .values({ key: key(draftId, destination.artifactId), value })
-    .onConflictDoUpdate({ target: localSettings.key, set: { value } })
-    .run();
+  const insert = db
+    .insert(localSettings)
+    .values({ key: key(draftId, destination.artifactId), value });
+  if (initial) {
+    // A Vault may offer the same artifact again while its old DELETE or Keychain cleanup is
+    // in flight. Keep that credential and its journal together until cleanup has finished.
+    if (!insert.onConflictDoNothing().run().changes)
+      throw new PublishFileError(
+        'This upload is still being cleaned up. Reopen Pulse and retry, or open a fresh upload link.',
+      );
+  } else {
+    insert.onConflictDoUpdate({ target: localSettings.key, set: { value } }).run();
+  }
 }
 
 /** A negotiated single-file transfer uses the frozen packed MP4, including after a restart. */
@@ -120,7 +129,7 @@ export async function preparePublish(
   };
   // Write the non-secret journal first so even a kill during a keychain write leaves an entry
   // the launch sweep can clean. No upload is created until the draft claims this artifact id.
-  save(transfer);
+  save(transfer, true);
   try {
     await setDestinationToken(key(draftId, destination.artifactId), destination.token);
   } catch (e) {
@@ -151,13 +160,23 @@ export async function recoverPublishes(): Promise<Map<string, PublishTransfer>> 
     .where(like(localSettings.key, PREFIX + '%'))
     .all();
   for (const row of rows) {
-    if (row.draftId && row.server && row.status === 'uploading' && row.value) {
-      let saved: Partial<SavedTransfer> | null = null;
-      try {
-        saved = JSON.parse(row.value);
-      } catch {
-        /* A damaged entry cannot identify a transfer. */
-      }
+    let saved: Partial<SavedTransfer & DiscardedPublish> | null = null;
+    try {
+      if (row.value) saved = JSON.parse(row.value);
+    } catch {
+      /* A damaged entry cannot identify a transfer. */
+    }
+    if (saved && typeof saved.server === 'string' && Array.isArray(saved.discardUrls)) {
+      // This draft is already editable. A locked Keychain or offline Vault can wait until a
+      // future launch; other transfers can start immediately.
+      void finishDiscard(row.key, {
+        server: saved.server,
+        discardUrls: saved.discardUrls,
+        tokenless: saved.tokenless === true,
+      }).catch(() => {});
+      continue;
+    }
+    if (row.draftId && row.server && row.status === 'uploading') {
       if (saved?.draftId === row.draftId && saved.server === row.server) {
         const parts = parseParts(JSON.stringify(saved.parts));
         const id = row.key.slice(key(row.draftId, '').length);
@@ -190,14 +209,63 @@ async function forgetKey(storageKey: string): Promise<void> {
   db.delete(localSettings).where(eq(localSettings.key, storageKey)).run();
 }
 
-export async function discardPublish(transfer: PublishTransfer): Promise<void> {
-  const { destination, parts } = transfer;
-  if (!destination.token && !transfer.tokenless) return;
-  await Promise.all(
-    parts
-      .filter((p) => p.tusUrl && sameVault(p.tusUrl, destination.server))
-      .map((p) => cancelTusUpload(p.tusUrl!, destination.token, publishFetch).catch(() => {})),
+type DiscardedPublish = { server: string; discardUrls: string[]; tokenless: boolean };
+
+function discardRecord(transfer: PublishTransfer): DiscardedPublish {
+  return {
+    server: transfer.destination.server,
+    discardUrls: transfer.parts.flatMap((part) => (part.tusUrl ? [part.tusUrl] : [])),
+    tokenless: transfer.tokenless === true,
+  };
+}
+
+/** Unlock the draft and replace its resumable journal with cleanup instructions in one commit.
+ * A kill or a locked Keychain after this point can never resume the cancelled upload. */
+export function burnPublish(transfer: PublishTransfer): Promise<boolean> {
+  const { draftId, destination } = transfer;
+  return burnUploadPairing(draftId, destination.artifactId, (tx) => {
+    tx.update(localSettings)
+      .set({ value: JSON.stringify(discardRecord(transfer)) })
+      .where(eq(localSettings.key, key(draftId, destination.artifactId)))
+      .run();
+  });
+}
+
+export function discardPublish(transfer: PublishTransfer): Promise<void> {
+  const { draftId, destination } = transfer;
+  return finishDiscard(
+    key(draftId, destination.artifactId),
+    discardRecord(transfer),
+    destination.token,
   );
+}
+
+async function finishDiscard(
+  storageKey: string,
+  record: DiscardedPublish,
+  knownToken?: string | null,
+): Promise<void> {
+  const urls = record.discardUrls.filter(
+    (url) => typeof url === 'string' && sameVault(url, record.server),
+  );
+  if (urls.length) {
+    // A recovered transfer has no token in memory. A Keychain read error leaves the journal
+    // and credential untouched. A successful null read means no credential remains.
+    const token = record.tokenless ? null : (knownToken ?? (await getDestinationToken(storageKey)));
+    if (record.tokenless || token) {
+      const signal = AbortSignal.timeout(8000);
+      const sendDelete: typeof fetch = (url, init) => publishFetch(url, { ...init, signal });
+      await Promise.all(
+        urls.map((url) =>
+          cancelTusUpload(url, token, sendDelete).catch((e) => {
+            // Retrying an expired or revoked credential cannot reclaim a server resource.
+            if (!(e instanceof TusUploadError) || e.retryable) throw e;
+          }),
+        ),
+      );
+    }
+  }
+  await forgetKey(storageKey);
 }
 
 /** A lost create response can be reconciled when the receiver has completed the artifact.
@@ -276,7 +344,7 @@ export async function transferPublish(
   transfer: PublishTransfer,
   signal: AbortSignal,
   show: (state: Extract<LiveUploadState, { status: 'uploading' }>) => void,
-): Promise<ViewLink> {
+): Promise<ViewLink | null> {
   const { draftId, destination } = transfer;
   for (const part of transfer.parts) {
     checkPublishCancelled(signal);
@@ -358,6 +426,12 @@ export async function transferPublish(
     fetchImpl: publishFetch,
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
+  if (link === 'forbidden') {
+    if (transfer.paired) return null;
+    throw new PublishFileError(
+      'This Vault won’t share a playback link for this Pulse. Choose another Vault.',
+    );
+  }
   if (!link || !Number.isSafeInteger(link.expiresAt) || link.expiresAt <= Date.now())
     throw new Error('Couldn’t get the playback link. Retry to get the link for this upload.');
   return link;

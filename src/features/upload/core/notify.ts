@@ -64,6 +64,11 @@ export const uploadNotify = {
       'Upload complete',
       linkCopied ? 'Share link copied to clipboard.' : 'Your pulse is on your server.',
     ),
-  failed: () =>
-    present('Upload failed', 'An upload didn’t finish — you’ll need a new link to try again.'),
+  paused: () =>
+    present(
+      'Upload paused',
+      'Open the paused project in your library and tap Retry upload to resume.',
+    ),
+  failed: (message = 'An upload didn’t finish — you’ll need a new link to try again.') =>
+    present('Upload failed', message),
 };
