@@ -85,7 +85,7 @@ import { exportPreviewSize } from '@/features/export/preview-layout';
 import { useExportPlayback } from '@/features/export/use-export-playback';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
 import { toFileUri } from '@/utils/file-store';
-import { formatClipCount, formatDuration } from '@/utils/format';
+import { formatClipCount, formatDuration, formatFileSize } from '@/utils/format';
 import { effMs } from '@/utils/segment-window';
 import { userMessage } from '@/utils/user-message';
 
@@ -152,7 +152,8 @@ const NOTHING_TO_EXPORT = {
 /** The merged file's size, or null when it can't be read. */
 function fileBytes(path: string): number | null {
   try {
-    return new File(toFileUri(path)).size ?? null;
+    const bytes = new File(toFileUri(path)).size;
+    return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
   } catch {
     return null;
   }
@@ -363,10 +364,10 @@ export function ExportScreen({
   }, [onClose, returnActions, uploading]);
 
   const online = useSyncExternalStore(subscribeNetwork, isOnline, isOnline);
-  const outputPath = state.status === 'done' ? state.outputPath : null;
+  // A new render can replace export.mp4 at the same path. Read its size once per result.
   const exportBytes = useMemo(
-    () => (rules?.maxBytes != null && outputPath ? fileBytes(outputPath) : null),
-    [rules, outputPath],
+    () => (state.status === 'done' ? fileBytes(state.outputPath) : null),
+    [state],
   );
   // A library a newer Pulse migrated takes no name (only edits are refused; it still sends), so
   // the name field goes and requireName doesn't hold it back.
@@ -532,7 +533,13 @@ export function ExportScreen({
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
             playbackBlocked={busy || sending}
-            meta={`${formatClipCount(clips.length)} · ${formatDuration(state.durationMs)}`}
+            meta={[
+              formatClipCount(clips.length),
+              formatDuration(state.durationMs),
+              exportBytes === null ? null : formatFileSize(exportBytes),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             note={captionsOff ? null : <CaptionsNote captions={captions} />}
           />
         )}
@@ -976,7 +983,7 @@ function MergedPreview({
   width: number;
   availableHeight: number;
   playbackBlocked: boolean;
-  /** Clip-count · duration readout, a pill just above the video. */
+  /** Clip count, duration and rendered file size, just above the video. */
   meta: string;
   /** Over the top of the video: what's missing from the captions, if anything. */
   note?: ReactNode;
