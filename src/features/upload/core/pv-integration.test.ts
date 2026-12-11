@@ -400,15 +400,18 @@ describeIf('pulsevault integration (real server, real wire)', () => {
         artifactId: link.artifactId,
         token: link.token,
       });
-      expect(view).not.toBeNull();
-      expect(view!.expiresAt).toBeGreaterThan(Date.now());
+      if (!view || view === 'forbidden') throw new Error('Expected a read-only view link');
+      expect(view.expiresAt).toBeGreaterThan(Date.now());
 
-      const watched = await fetch(view!.url);
+      const watched = await fetch(view.url);
       expect(watched.status).toBe(200);
       expect(Buffer.compare(Buffer.from(await watched.arrayBuffer()), video)).toBe(0);
 
       // Safe to share: it can't delete the video.
-      const viewToken = new URL(view!.url).searchParams.get('token');
+      const viewToken = new URL(view.url).searchParams.get('token');
+      await expect(
+        requestViewLink({ server: link.server, artifactId: link.artifactId, token: viewToken }),
+      ).resolves.toBe('forbidden');
       const removed = await fetch(`${link.server}/artifacts/${link.artifactId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${viewToken}` },

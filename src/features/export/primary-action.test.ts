@@ -14,24 +14,24 @@ const pulsevault = { name: 'pulsevault.example.org', spokenName: 'pulsevault dot
 
 describe('exportActions', () => {
   describe('the pool (the Pulse app)', () => {
-    it('is an Upload button named for the selected destination', () => {
+    it('opens Publish even with a preselected destination', () => {
       const { primary } = exportActions({ ...base, destination: pulsevault });
       expect(primary).toEqual({
         kind: 'upload',
-        label: 'pulsevault.example.org',
-        accessibilityLabel: 'Upload to pulsevault dot example dot org',
+        label: 'Publish',
+        accessibilityLabel: 'Publish',
       });
     });
 
-    it('says Upload with nothing selected', () => {
+    it('can open Publish with nothing preselected', () => {
       const { primary } = exportActions(base);
-      expect(primary).toEqual({ kind: 'upload', label: 'Upload', accessibilityLabel: 'Upload' });
+      expect(primary).toEqual({ kind: 'upload', label: 'Publish', accessibilityLabel: 'Publish' });
     });
 
-    it('says the video is being prepared while the merge runs, and still names the destination aloud', () => {
+    it('says the video is being prepared while the merge runs', () => {
       const { primary } = exportActions({ ...base, merging: true, destination: pulsevault });
       expect(primary.label).toBe('Preparing video…');
-      expect(primary.accessibilityLabel).toBe('Upload to pulsevault dot example dot org');
+      expect(primary.accessibilityLabel).toBe('Publish');
     });
   });
 

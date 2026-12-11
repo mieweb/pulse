@@ -12,7 +12,7 @@ export type UploadShell = {
 
 /**
  * Start the upload manager for the shell's lifetime: its toast and clipboard first, then the
- * launch check (`prepareLaunch`: fail the uploads a killed app never finished), and on every
+ * launch check (`prepareLaunch` resumes saved publishes and releases interrupted legacy claims), and on every
  * foreground a poke of the drain, so an upload whose JS was suspended in the background carries
  * on. Returns the stop for the foreground listener. The shell calls it once it can show a toast,
  * before any upload can resume.

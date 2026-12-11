@@ -154,19 +154,23 @@ Select the spotlight above the video track to switch modes, change its timing, o
 - Device-to-device draft sharing as `.pulse` bundles (zip + manifest, with unpack safety limits)
 - First-run onboarding tour
 
-### Upload & pairing
+### Publish & pairing
 
+On **Export**, the summary above the preview shows the clip count, duration and size of the rendered MP4. Tap **Publish**, confirm the Vault address, then tap **Publish** again. **Share link** opens the system share sheet with the read-only playback link. The editable project stays on your phone.
+
+- On a fresh install the picker offers the [public PulseVault](https://pulse.os.mieweb.org). It allows two upload starts per source IP address in a rolling 24 hours and 10 MiB per Pulse including its related files. It supports anonymous publishing directly from the app.
+- If a chosen private Vault is unavailable, retry there or explicitly choose another destination. Each Vault controls its own sign-in policy and allowance.
 - Pair with a server by scanning a QR / opening a `pulsecam://` deep link — trust-on-first-use confirmation, capability negotiation against the server's `/capabilities` endpoint
 - A link's server uses `https`, or plain `http` to a local address only: `localhost`, `127.0.0.1`, and the private (10/8, 172.16/12, 192.168/16), carrier-grade NAT (100.64/10) and link-local (169.254/16) ranges. The rule is the same in every build, store builds included, so a store build can be tested against a PulseVault on a laptop over Wi-Fi. Plain `http` to any other address is refused when the link is opened. The pairing sheet marks an `http` server "Local network · not encrypted": anyone on that network can read the video and the link's token. iOS allows these connections through Expo's default App Transport Security (`NSAllowsLocalNetworking`). Android can't limit plain `http` to address ranges, so its store build allows it for every address (`usesCleartextTraffic` in `app.json`) and Pulse's own check ([`allowed-url.ts`](src/features/upload/pairing/allowed-url.ts)) refuses the rest. Embedded Pulse (PulseKit) follows the host app's own setting
-- TUS v1 uploads that retry with exponential backoff, resuming from the server's true byte offset; they carry on in the background, and a link is used once — if an upload can't finish (or the app is killed), it's cleaned up and a new link is the retry
-- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. The link is still one upload — after a failed or cancelled one, a new link for the place comes back to the same draft. A project without a place of its own (a Blank project, a Duplicate, an imported `.pulse`) never has a place preselected: Export preselects the newest server paired without a place, or nothing until you choose
+- The TUS transport resumes from the server’s byte offset. **Retry upload** continues a paused publish under its existing reservation. From the library, tap a project marked **Upload paused** to see the reason and retry. **Cancel upload** releases the draft. [Publishing and recovery](docs/persistence.md#standalone-publishing)
+- A link can say which place in the host app its upload is for — a ticket, a team's update (protocol 2.7). Pulse then opens the recorder on the draft already started for that place, or on a new one named by the link, preselects the place when you upload, and offers the way back to the host once the video is in. The recorder opens once the server has answered (a toast says it is being asked, a few seconds at most), so a first link needs a connection; a link the place already holds opens its recorder at once. Until a draft uses it, a place has one link on the device: a newer one the server accepted replaces it, an expired one is refused. If a transfer is cancelled or its link expires, a new link for the same place reopens that draft. A project without its own place can use a plain paired link, a registered Vault or the public Vault. Choosing a different project’s ticket requires explicit selection.
 - Which place a link is for is read from its token, which Pulse can't verify: only a link the server has accepted replaces the one a place already has. What a link calls the place, the recording and the host app is unsigned text: shown as one clean line, never deciding where a video goes, and always beside the server's host. A web return opens only from the explicit browser action
 - A TimeHuddle project can register its originating app and workflow. After delivery, **Back to TimeHuddle** reopens the release or branch build that started the recording. [Native pairing contract and supported routes](docs/native-return.md)
 - A place link can supply an optional URL-encoded `description` for a new project, for example
   `&description=Inspect%20the%20bridge%20deck`. Pulse accepts up to 500 Unicode code points
   of plain text. Reopening a project from a link preserves its existing description.
-- Pulse rechecks the destination before upload. When a compatible server advertises `singleFileMp4: true`, Pulse sends one `kind=video` artifact marked `pulseFormat=mp4-v1`. A missing or false flag, or an unavailable capability check, uses the legacy video plus related artifacts.
-- A finished upload's Watch and Copy link live in the draft's ⋯ menu on Home. Copy link shares a read-only view link (servers on protocol 2.2+), never the upload token
+- Before publishing, Pulse checks the selected Vault’s capabilities. It sends one `kind=video` artifact marked `pulseFormat=mp4-v1` when the Vault advertises `singleFileMp4: true`. Otherwise it sends the video with related artifacts. If discovery fails, the picker keeps the destination available for retry.
+- Export offers **Watch** and **Share link** when a read-only playback link is available. The draft’s ⋯ menu on Home also offers its link.
 - Bearer tokens stored in the secure keychain, never in the database
 
 ## Platform support
@@ -190,9 +194,9 @@ Platform notes:
 │                    Whisper + VAD ─▶ captions (VTT)               │
 │                                                                  │
 └──────────────────────────────┬───────────────────────────────────┘
-                               │  pair via pulsecam:// QR / deep link
+                               │  reserve on the phone or open a pairing link
                                ▼
-                 TUS v1 resumable upload (video + VTT)
+                 TUS v1 resumable upload (published MP4 or video + related files)
                                │
                                ▼
                 ┌──────────────────────────────┐

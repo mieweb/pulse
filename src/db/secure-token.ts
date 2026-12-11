@@ -39,16 +39,37 @@ export async function deleteDestinationToken(id: string): Promise<void> {
  * doesn't expire. A view link is a bearer secret for watching the video, so these live here, not
  * in SQLite. A link carrying the upload token is never saved.
  */
-export type SavedLink = { url: string; expiresAt: number | null };
+export type SavedLink = {
+  /** Null for a completed paired delivery whose Vault refused a read-only playback link. */
+  url: string | null;
+  expiresAt: number | null;
+  hostReturn?: {
+    at: number;
+    url: string;
+    app: string | null;
+    server?: string;
+    artifactId?: string;
+  };
+};
 
 export async function getSavedLink(draftId: string): Promise<SavedLink | null> {
   const raw = await SecureStore.getItemAsync(sharedLinkKey(draftId));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<SavedLink>;
-    if (typeof parsed.url !== 'string') return null;
+    if (typeof parsed.url !== 'string' && parsed.url !== null) return null;
     if (typeof parsed.expiresAt !== 'number' && parsed.expiresAt !== null) return null;
-    return { url: parsed.url, expiresAt: parsed.expiresAt };
+    const host = parsed.hostReturn;
+    return {
+      url: parsed.url,
+      expiresAt: parsed.expiresAt,
+      ...(host &&
+      Number.isSafeInteger(host.at) &&
+      typeof host.url === 'string' &&
+      (typeof host.app === 'string' || host.app === null)
+        ? { hostReturn: host }
+        : {}),
+    };
   } catch {
     return null;
   }

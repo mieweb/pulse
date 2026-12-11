@@ -188,6 +188,19 @@ describe('writeSendFiles', () => {
     ]);
   });
 
+  it('freezes the actual rendered file if the merge returned a cache path', async () => {
+    addDraft();
+    mkdirSync(env.cacheDir, { recursive: true });
+    const rendered = join(env.cacheDir, 'rendered.mp4');
+    writeFileSync(rendered, 'current cut');
+    const { parts, bytesTotal } = await writeSendFiles('d1', 12000, rendered);
+    const video = parts.find((p) => p.role === 'video')!;
+    expect(bytesTotal).toBe(11);
+    expect(video.file).toBe('drafts/d1/send/video.mp4');
+    expect(readFileSync(docPath(video.file), 'utf8')).toBe('current cut');
+    expect(readFileSync(docPath('drafts/d1/export.mp4'), 'utf8')).toHaveLength(1234);
+  });
+
   it('packages the frozen Send and reuses a completed publication after restart', async () => {
     addDraft();
     conn.runSync("UPDATE drafts SET name='Approved title' WHERE id='d1'");

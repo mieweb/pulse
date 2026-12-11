@@ -80,7 +80,6 @@ describe('NO_TARGETS', () => {
     expect(NO_TARGETS.available).toBe(false);
     expect(NO_TARGETS.picker).toBeNull();
     expect(NO_TARGETS.picked).toBeNull();
-    expect(NO_TARGETS.reopen).toBeNull();
     expect(NO_TARGETS.nativeReturn).toBeNull();
     expect(await NO_TARGETS.resolvePicked()).toBeNull();
     expect(

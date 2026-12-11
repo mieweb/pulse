@@ -22,6 +22,19 @@ export function formatDurationPadded(ms: number): string {
 
 const numberFormat = new Intl.NumberFormat();
 
+const fileSizeUnits = ['B', 'KB', 'MB', 'GB'] as const;
+
+/** Decimal file sizes, rounded to one decimal place as in the system file browser. */
+export function formatFileSize(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < fileSizeUnits.length - 1) {
+    unit++;
+    value = Math.round((bytes / 1000 ** unit) * 10) / 10;
+  }
+  return `${numberFormat.format(value)} ${fileSizeUnits[unit]}`;
+}
+
 /** A count with its noun, grouped for the locale: "1 clip", "1,284 clips". */
 export function formatCount(count: number, one: string, other: string): string {
   return `${numberFormat.format(count)} ${count === 1 ? one : other}`;

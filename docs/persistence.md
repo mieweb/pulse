@@ -742,17 +742,29 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 `upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
 `src/db/project.ts`):
 
-| Table             | Holds                                                                            | Restore                         |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
+| Table             | Holds                                                                                                          | Restore                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                               | Goes with the replaced drafts. |
+| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                        | Kept.                          |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, capture receipts, standalone publish reservations and playback link slot. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
 - The export coverage check still covers their columns, so a new column needs a scope like any
   other.
+
+## Standalone publishing
+
+Before reserving an anonymous upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
+
+The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
+
+Pulse saves each completed delivery’s playback URL and Huddle return in SecureStore when available. On republish, it writes the receipt to a second slot and selects that slot in the SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous playback link available after relaunch.
+
+A token-protected legacy Vault can accept the video without offering playback links. A newer paired Vault can also keep the video private by returning HTTP 403 on the view-link request. Pulse records the private delivery as complete, clears the previous playback action from Home and Export, and offers the return to the originating Huddle when supplied. If secure storage is unavailable when a legacy upload finishes, the video stays delivered and the prior playback link stays cleared after relaunch. On launch, Pulse also discards a saved artifact URL from an older build if the completed delivery names a different Vault or artifact. A temporary view-link failure keeps the transfer available for Retry without sending the video again.
+
+Cancel releases the local draft and records its pending TUS deletions in the same transaction. If a create request is still in flight, Pulse keeps the cleanup record and owner credential until the request settles. It records any late TUS Location before requesting deletion. After a network interruption or a temporarily locked Keychain, a later launch uses the saved credential to finish cleanup. If the create response never reaches the phone, removal depends on the Vault’s retention policy for abandoned uploads. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
 
 ## Upload outbox (PulseKit)
 

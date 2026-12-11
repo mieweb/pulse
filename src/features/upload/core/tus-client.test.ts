@@ -1,6 +1,12 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { cancelTusUpload, TusUploadError, type UploadChunk, uploadViaTus } from './tus-client';
+import {
+  cancelTusUpload,
+  readRetryAfterMs,
+  TusUploadError,
+  type UploadChunk,
+  uploadViaTus,
+} from './tus-client';
 import { setClientIdentity } from './client-identity';
 
 const SERVER = 'https://vault.example.test/pulsevault';
@@ -118,6 +124,38 @@ function createRedirectFollowingFetchStub(
 }
 
 describe('uploadViaTus', () => {
+  it('reports a Vault quota and its retry window without repeated creates', async () => {
+    const response = new Response('private body', {
+      status: 429,
+      headers: { 'Retry-After': '3600' },
+    });
+    const { fetchImpl, calls } = createFetchStub({ POST: [response] });
+    await expect(
+      uploadViaTus({
+        server: SERVER,
+        token: 'tok',
+        artifactId: ARTIFACT_ID,
+        filename: 'pulse.mp4',
+        kind: 'video',
+        file: fakeFile(10) as never,
+        fetchImpl,
+        uploadChunk: createChunkStub([]).uploadChunk,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 429,
+      retryAfterMs: 3_600_000,
+      message: 'This Vault has reached its upload limit.',
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('understands a Retry-After HTTP date and ignores an unusable delay', () => {
+    const now = Date.UTC(2026, 11, 8, 0, 0, 0);
+    expect(readRetryAfterMs('Tue, 08 Dec 2026 00:00:05 GMT', now)).toBe(5000);
+    expect(readRetryAfterMs('Mon, 07 Dec 2026 00:00:00 GMT', now)).toBe(0);
+    expect(readRetryAfterMs('-1', now)).toBeUndefined();
+    expect(readRetryAfterMs('99999999999999999999999', now)).toBeUndefined();
+  });
   it('creates, HEADs once, then uploads a small file as a single chunk', async () => {
     const file = fakeFile(20);
     const { fetchImpl, calls } = createFetchStub({

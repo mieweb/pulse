@@ -35,6 +35,7 @@ import { userMessage } from '@/utils/user-message';
 import type { DraftsScreenProps } from './contract';
 import { DraftCard } from './draft-card';
 import { DraftMenu } from './draft-menu';
+import { PausedUploadSheet } from './paused-upload-sheet';
 
 // Dev-only seeding controls, behind a `__DEV__`-guarded require so the component and `@/dev/seed`
 // (with its perf fixtures) are dead-code-eliminated from the production bundle, not just hidden.
@@ -61,7 +62,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   // midnight) without a DB write.
   const now = useNow(DATE_LABEL_REFRESH_MS);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
-  // The draft whose action menu (rename, delete, …) is open; null when closed.
+  const [pausedDraftId, setPausedDraftId] = useState<string | null>(null);
   // Name shown ahead of the DB write; dropped once the live query reflects it.
   const [pendingRename, setPendingRename] = useState<{ id: string; name: string | null } | null>(
     null,
@@ -407,6 +408,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                   // Locked while uploading — the card shows the ring; ⋯ offers Cancel.
                   else if (item.uploadStatus !== 'uploading') onOpenDraft(item.id);
                 }}
+                onPausedPress={() => setPausedDraftId(item.id)}
                 onLongPress={
                   item.uploadStatus === 'uploading' ? undefined : () => setEditingDraftId(item.id)
                 }
@@ -511,6 +513,9 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
       {/* Bottom-left float for the paired upload-destination pool (view/delete); clears the +
           FAB at bottom-right. Hidden during .pulse multi-select to avoid crowding that toolbar. */}
       {!selectionMode && <DestinationsFloat />}
+      {pausedDraftId && (
+        <PausedUploadSheet draftId={pausedDraftId} onClose={() => setPausedDraftId(null)} />
+      )}
     </ThemedView>
   );
 }

@@ -2536,9 +2536,14 @@ export async function deleteDraft(draftId: string): Promise<void> {
   // first, through the outbox, so the host releases its target and the TUS uploads are deleted
   // (the FK cascade would drop the row without either).
   await takeOutForChange(draftId, 'deleted');
-  await db.delete(drafts).where(eq(drafts.id, draftId));
+  db.transaction((tx) => {
+    tx.delete(drafts).where(eq(drafts.id, draftId)).run();
+    tx.delete(localSettings)
+      .where(eq(localSettings.key, publishedLinkKey(draftId)))
+      .run();
+  });
   deleteDraftMedia(draftId);
-  await deleteSavedLink(draftId);
+  await Promise.all([deleteSavedLink(draftId), deleteSavedLink(alternateLinkSlot(draftId))]);
 }
 
 /** Delete only this explicitly removed draft's unreferenced files, preserving shared sources. */
@@ -2562,6 +2567,26 @@ export function deleteDraftMedia(draftId: string): boolean {
 
 // Upload pairing -------------------------------------------------------------------------------
 
+const PUBLISHED_LINK_PREFIX = 'publishedLink.';
+const publishedLinkKey = (draftId: string) => PUBLISHED_LINK_PREFIX + draftId;
+const alternateLinkSlot = (draftId: string) => 'next.' + draftId;
+
+/** Two Keychain slots keep the previous URL readable until the new link and its completion
+ * commit. The device-local setting contains only the name of the active slot. */
+export function publishedLinkSlot(draftId: string): string | null {
+  const row = db
+    .select({ slot: localSettings.value })
+    .from(localSettings)
+    .where(eq(localSettings.key, publishedLinkKey(draftId)))
+    .get();
+  if (row?.slot === '') return null;
+  return row?.slot === alternateLinkSlot(draftId) ? row.slot : draftId;
+}
+
+export function nextPublishedLinkSlot(draftId: string): string {
+  return publishedLinkSlot(draftId) === draftId ? alternateLinkSlot(draftId) : draftId;
+}
+
 /**
  * Claim a pool destination for a draft: the draft is `uploading` (and locked, see
  * `assertNotUploading`) from this write on. Written BEFORE the pool row is removed, so a kill
@@ -2573,36 +2598,60 @@ export async function setUploadDestination(
   draftId: string,
   destination: Pick<PairedDestination, 'server' | 'artifactId' | 'ref'>,
 ): Promise<void> {
-  await db
-    .update(drafts)
-    .set({
-      uploadServer: destination.server,
-      uploadRef: destination.ref ?? null,
-      uploadArtifactId: destination.artifactId,
-      uploadStatus: 'uploading',
-      lastModified: now,
-    })
-    .where(eq(drafts.id, draftId));
+  db.transaction((tx) => {
+    // Versions before the index put their link in the draft-id slot. Remember it before a
+    // new attempt can replace the only indication that this draft was previously published.
+    tx.run(sql`insert into ${localSettings} (key,value) select ${publishedLinkKey(draftId)}, ${draftId}
+      from ${drafts} where ${drafts.id} = ${draftId} and ${drafts.uploadStatus} = 'uploaded'
+      on conflict(key) do nothing`);
+    tx.update(drafts)
+      .set({
+        uploadServer: destination.server,
+        uploadRef: destination.ref ?? null,
+        uploadArtifactId: destination.artifactId,
+        uploadStatus: 'uploading',
+        lastModified: now,
+      })
+      .where(eq(drafts.id, draftId))
+      .run();
+  });
 }
 
 /**
  * Settle a finished upload: `uploaded` only if the draft is still `uploading` this same artifact.
  * Returns whether it did — `false` means a cancel or failure cleared the pairing first, and that
- * outcome stands.
+ * outcome stands. A null link slot records a completed delivery with no saved receipt.
  */
-export async function markUploaded(draftId: string, artifactId: string): Promise<boolean> {
-  const rows = await db
-    .update(drafts)
-    .set({ uploadStatus: 'uploaded', lastModified: now })
-    .where(
-      and(
-        eq(drafts.id, draftId),
-        eq(drafts.uploadStatus, 'uploading'),
-        eq(drafts.uploadArtifactId, artifactId),
-      ),
-    )
-    .returning({ id: drafts.id });
-  return rows.length > 0;
+export async function markUploaded(
+  draftId: string,
+  artifactId: string,
+  linkSlot?: string | null,
+): Promise<boolean> {
+  return db.transaction((tx) => {
+    const rows = tx
+      .update(drafts)
+      .set({ uploadStatus: 'uploaded', lastModified: now })
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.uploadStatus, 'uploading'),
+          eq(drafts.uploadArtifactId, artifactId),
+        ),
+      )
+      .returning({ id: drafts.id })
+      .all();
+    if (!rows.length) return false;
+    if (linkSlot !== undefined) {
+      // Missing index rows refer to pre-index receipts in the draft-id slot.
+      // An explicitly empty index supersedes that receipt.
+      const value = linkSlot ?? '';
+      tx.insert(localSettings)
+        .values({ key: publishedLinkKey(draftId), value })
+        .onConflictDoUpdate({ target: localSettings.key, set: { value } })
+        .run();
+    }
+    return true;
+  });
 }
 
 /**
@@ -2611,34 +2660,54 @@ export async function markUploaded(draftId: string, artifactId: string): Promise
  * uploading that link, so an upload's own failure can't unpair a newer claim. Returns whether it
  * did; `false` means the upload already settled the other way.
  */
-export async function burnUploadPairing(draftId: string, artifactId?: string): Promise<boolean> {
-  const rows = await db
-    .update(drafts)
-    .set({
-      uploadServer: null,
-      uploadRef: null,
-      uploadArtifactId: null,
-      uploadStatus: null,
-      lastModified: now,
-    })
-    .where(
-      and(
-        eq(drafts.id, draftId),
-        eq(drafts.uploadStatus, 'uploading'),
-        artifactId === undefined ? undefined : eq(drafts.uploadArtifactId, artifactId),
-      ),
-    )
-    .returning({ id: drafts.id });
-  return rows.length > 0;
+export async function burnUploadPairing(
+  draftId: string,
+  artifactId?: string,
+  afterBurn?: (tx: Tx) => void,
+): Promise<boolean> {
+  return db.transaction((tx) => {
+    const rows = tx
+      .update(drafts)
+      .set({
+        uploadServer: null,
+        uploadRef: null,
+        uploadArtifactId: null,
+        uploadStatus: null,
+        lastModified: now,
+      })
+      .where(
+        and(
+          eq(drafts.id, draftId),
+          eq(drafts.uploadStatus, 'uploading'),
+          artifactId === undefined ? undefined : eq(drafts.uploadArtifactId, artifactId),
+        ),
+      )
+      .returning({ id: drafts.id })
+      .all();
+    if (!rows.length) return false;
+    afterBurn?.(tx);
+    return true;
+  });
 }
 
-/** Drafts whose upload finished — at launch, the ones whose view link may still work. */
-export async function getUploadedDraftIds(): Promise<string[]> {
-  const rows = await db
-    .select({ id: drafts.id })
+/** Read Keychain only for drafts with a prior delivery. Older releases used the draft-id slot.
+ * The current delivery is separate so a previous watch URL never grants a newer host return. */
+export async function publishedLinkCandidates() {
+  return db
+    .select({
+      id: drafts.id,
+      slot: localSettings.value,
+      status: drafts.uploadStatus,
+      server: drafts.uploadServer,
+      artifactId: drafts.uploadArtifactId,
+    })
     .from(drafts)
-    .where(eq(drafts.uploadStatus, 'uploaded'));
-  return rows.map((r) => r.id);
+    .leftJoin(localSettings, eq(localSettings.key, sql`${PUBLISHED_LINK_PREFIX} || ${drafts.id}`))
+    .where(
+      sql`(${drafts.uploadStatus} = 'uploaded' and ${localSettings.key} is null)
+      or ${localSettings.value} <> ''`,
+    )
+    .all();
 }
 
 /**

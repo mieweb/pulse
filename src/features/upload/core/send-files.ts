@@ -15,10 +15,9 @@ import { generateCoverFile } from '@/utils/video';
 import { buildBeatManifest } from './beat-manifest';
 import { readPublishedMetadata } from './published-metadata';
 
-// The files an embedded Send uploads, written at PREPARING into the draft's own folder
+// The files a Send or anonymous Publish uploads, written at PREPARING into the draft's own folder
 // (pulse-schema.md §3.2): the captions, the beat manifest and the cover, next to the export they
-// go with (`drafts/<id>/export.mp4`, sent in place). On disk, a resume after a kill sends exactly
-// what Send composed (the Pulse app's uploads hold them in memory and a cache folder instead).
+// go with (`drafts/<id>/export.mp4`, usually sent in place). A resume sends the original cut.
 // The folder goes with the draft when it retires or is deleted; no `.pulse` document references it.
 
 /** The send folder, relative to the documents root. */
@@ -54,15 +53,29 @@ function part(
  * one can be made), then the video. The related parts get new artifact ids; the video's comes from
  * the host's upload target. Files of an earlier Send are replaced. Throws when the export is gone.
  */
-export async function writeSendFiles(draftId: string, durationMs: number): Promise<SendFiles> {
-  const videoRel = exportRelPath(draftId);
-  const video = new File(absolutize(videoRel));
+export async function writeSendFiles(
+  draftId: string,
+  durationMs: number,
+  renderedPath?: string,
+): Promise<SendFiles> {
+  let videoRel = exportRelPath(draftId);
+  const stablePath = absolutize(videoRel);
+  let video = new File(renderedPath ? toFileUri(renderedPath) : stablePath);
   if (!video.exists) throw new Error(`Draft ${draftId} has no export to send.`);
   const videoBytes = video.size ?? 0;
 
   const dir = sendDir(draftId);
   if (dir.exists) dir.delete();
   dir.create({ intermediates: true, idempotent: true });
+
+  // A merge can return a cache file if writing export.mp4 failed. Freeze the exact cut the
+  // person saw; an older export.mp4 can still exist in that case.
+  if (renderedPath && video.uri !== new File(stablePath).uri) {
+    const copy = new File(dir, 'video.mp4');
+    await video.copy(copy);
+    video = copy;
+    videoRel = sendDirRelPath(draftId) + '/video.mp4';
+  }
 
   const parts: UploadPart[] = [];
   // Captions composed from the clips as they are at Send: on the merged timeline, through each
