@@ -9,7 +9,7 @@ import { Alert, Linking, Platform } from 'react-native';
  * READ_MEDIA_* for that. With those out of the manifest, even checking the photo/video permission
  * throws on Android 13+, so the hook doesn't check there.
  *
- * Returns `ensurePhotosAccess(what)`: true once access is there (asked for if it can be); false
+ * Returns `ensurePhotosAccess()`: true once access is there (asked for if it can be); false
  * when it's refused, after pointing to Settings when it can't be asked again.
  */
 export function usePhotosAccess() {
@@ -17,12 +17,12 @@ export function usePhotosAccess() {
     granularPermissions: ['photo', 'video'],
     get: Platform.OS === 'ios',
   });
-  return async function ensurePhotosAccess(what: 'videos' | 'images'): Promise<boolean> {
+  return async function ensurePhotosAccess(): Promise<boolean> {
     if (Platform.OS !== 'ios' || permission?.granted) return true;
     if (permission && !permission.canAskAgain) {
       Alert.alert(
         'Photos access needed',
-        `Allow Pulse to access your photo library in Settings to import ${what}.`,
+        'Allow Pulse to access your photo library in Settings to import videos and photos.',
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Open Settings', onPress: () => void Linking.openSettings() },

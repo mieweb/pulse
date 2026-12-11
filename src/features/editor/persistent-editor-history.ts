@@ -18,6 +18,7 @@ import {
   historyMediaPaths,
   assertHistoryOwnership,
   parsePersistedHistory,
+  serializePersistedHistory,
   trimPersistedHistory,
   type PersistedHistory,
 } from '@/db/persisted-history';
@@ -33,7 +34,8 @@ import {
   takeOutSegments,
   type TakenOutClips,
 } from '@/db/drafts';
-import { replayVoiceoverCaptionEdit } from '@/db/voiceovers';
+import { replayCallout } from '@/db/callouts';
+import { replayVoiceoverCaptionEdit, setCutAnchors } from '@/db/voiceovers';
 import { drafts } from '@/db/schema';
 import { liveDraftMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint, historyOwners } from '@/db/undo-history';
@@ -120,7 +122,8 @@ function createSession(draftId: string) {
     if (removed.length) noteHeldFiles(tx, removed);
     tx.update(drafts)
       .set({
-        undoHistory: next && (next.past.length || next.future.length) ? JSON.stringify(next) : null,
+        undoHistory:
+          next && (next.past.length || next.future.length) ? serializePersistedHistory(next) : null,
       })
       .where(eq(drafts.id, draftId))
       .run();
@@ -146,6 +149,8 @@ function createSession(draftId: string) {
     step: AddedStep,
     direction: 'past' | 'future',
   ) => {
+    if (step.legacyAnchors)
+      setCutAnchors(tx, draftId, step.legacyAnchors, direction === 'future' ? 'undo' : 'redo');
     const splits = step.splits ?? [];
     const includesStep = (stack: readonly Step[]) =>
       stack.some(
@@ -178,6 +183,8 @@ function createSession(draftId: string) {
       : emptyHistory(),
     retainOnClose: true,
     additionsCommittedByStorage: true,
+    replayCallout: (step, direction) =>
+      replayCallout(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     replayNarrationCaption: (step, direction) =>
       replayVoiceoverCaptionEdit(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     flush: async () => {
@@ -186,7 +193,7 @@ function createSession(draftId: string) {
         throw new Error('An edit could not be saved.');
     },
     takeOut: (ids, splits) => takeOutSegments(ids, splits, undefined, draftId),
-    restore: (taken) => restoreSegments(taken, undefined, draftId),
+    restore: (taken, splits) => restoreSegments(taken, undefined, draftId, splits),
     takeOutAndCheckpoint: async (ids, splits, next, step) => {
       const taken = await takeOutSegments(
         ids,
@@ -207,10 +214,11 @@ function createSession(draftId: string) {
     restoreAndCheckpoint: (taken, next, step) =>
       restoreSegments(
         taken,
-        (tx) => {
-          checkpointAddition(next(), tx, step, 'past');
+        (tx, splits) => {
+          checkpointAddition(next(splits), tx, step, 'past');
         },
         draftId,
+        step.splits,
       ),
     drop: async (taken) => {
       drops.add(taken);

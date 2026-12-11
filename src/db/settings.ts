@@ -1,7 +1,11 @@
 import { eq, like } from 'drizzle-orm';
 import { Platform } from 'react-native';
 
-import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
+import {
+  type CameraFacing,
+  defaultStabilizationMode,
+  type StabilizationMode,
+} from '@/core/types/recorder-prefs';
 
 import { db } from './client';
 import { settings } from './schema';
@@ -16,7 +20,8 @@ const THEME_PREFERENCE_KEY = 'appearance.theme';
 
 /** Persisted recorder preferences (camera-wide, not per-draft). */
 export const CAMERA_FACING_KEY = 'camera.facing';
-export const CAMERA_STABILIZATION_KEY = 'camera.stabilization';
+const LEGACY_CAMERA_STABILIZATION_KEY = 'camera.stabilization';
+export const CAMERA_STABILIZATION_KEY = 'camera.stabilization.v2';
 export const CAMERA_MUTED_KEY = 'camera.muted';
 
 /** Live-queryable: the selected transcription model id (a single settings row). */
@@ -35,6 +40,17 @@ export async function setSelectedModel(id: string | null): Promise<void> {
     .insert(settings)
     .values({ key: SELECTED_MODEL_KEY, value: id })
     .onConflictDoUpdate({ target: settings.key, set: { value: id } });
+}
+
+// Earlier builds stored 'viewed' or the home reminder's snooze timestamp here.
+export const IOS_SETUP_REMINDER_KEY = 'iosSetup.reminder';
+export const iosSetupReminderQuery = db
+  .select({ value: settings.value })
+  .from(settings)
+  .where(eq(settings.key, IOS_SETUP_REMINDER_KEY));
+
+export function markIOSSetupComplete(): Promise<void> {
+  return setSetting(IOS_SETUP_REMINDER_KEY, 'complete');
 }
 
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -134,6 +150,16 @@ export function setPlayheadSnap(enabled: boolean): Promise<void> {
   return setSetting(PLAYHEAD_SNAP_KEY, String(enabled));
 }
 
+const EXTEND_BEAT_KEY = 'editor.voiceoverExtendBeat';
+
+export function getVoiceoverExtendBeat(): boolean {
+  return readEditorSetting(EXTEND_BEAT_KEY) !== 'false';
+}
+
+export function setVoiceoverExtendBeat(enabled: boolean): Promise<void> {
+  return setSetting(EXTEND_BEAT_KEY, String(enabled));
+}
+
 export async function setEditorView(view: EditorView): Promise<void> {
   await setSetting(EDITOR_VIEW_KEY, view);
 }
@@ -150,14 +176,17 @@ const STABILIZATION_VALUES: readonly StabilizationMode[] = ['off', 'standard', '
 
 /** Read the persisted recorder preferences, falling back to defaults for missing/unexpected values. */
 export async function getRecorderPrefs(): Promise<RecorderPrefs> {
-  const [facing, stabilization, muted] = await Promise.all([
+  const [facing, stabilization, legacyStabilization, muted] = await Promise.all([
     getSetting(CAMERA_FACING_KEY),
     getSetting(CAMERA_STABILIZATION_KEY),
+    getSetting(LEGACY_CAMERA_STABILIZATION_KEY),
     getSetting(CAMERA_MUTED_KEY),
   ]);
-  const storedStabilization = STABILIZATION_VALUES.includes(stabilization as StabilizationMode)
-    ? (stabilization as StabilizationMode)
-    : 'off';
+  // Earlier builds wrote Off on first open, so only their enabled modes carry forward.
+  const storedStabilization =
+    STABILIZATION_VALUES.find((mode) => mode === stabilization) ??
+    STABILIZATION_VALUES.find((mode) => mode !== 'off' && mode === legacyStabilization) ??
+    defaultStabilizationMode(Platform.OS);
   return {
     facing: facing === 'front' ? 'front' : 'back',
     // 'cinematic' is an iOS-only AVCapture mode; if it was ever persisted on this device before

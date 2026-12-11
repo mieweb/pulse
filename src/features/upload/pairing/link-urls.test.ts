@@ -267,6 +267,43 @@ describe.each(PARSERS)('a link’s URLs, read by %s', (_name, Parser, Params) =>
     });
   });
 
+  it('pairs over plain http only with a local address, in a store build as in development', () => {
+    // A store build tests against a server on the local network (#65): the rule doesn't depend
+    // on the build, and Android's store build allows plain http for it (app.json).
+    const env = globalThis as { __DEV__?: boolean };
+    const dev = env.__DEV__;
+    try {
+      for (const isDev of [true, false]) {
+        env.__DEV__ = isDev;
+        for (const server of [
+          'http://localhost:3000',
+          'http://127.0.0.1:3000',
+          'http://10.0.0.5:3000/pulsevault',
+          'http://172.16.0.1',
+          'http://192.168.1.20:3000/pulsevault',
+          'http://100.64.0.1',
+          'http://169.254.1.1',
+          'https://vault.example.org/pulsevault',
+          'https://192.168.1.20',
+        ]) {
+          expect([isDev, accepted(server)]).toEqual([isDev, server]);
+        }
+        for (const server of [
+          'http://vault.example.org',
+          'http://8.8.8.8:3000',
+          'http://11.0.0.1',
+          'http://172.32.0.1',
+          'http://192.169.0.1',
+          'http://100.128.0.1',
+        ]) {
+          expect([isDev, accepted(server)]).toEqual([isDev, null]);
+        }
+      }
+    } finally {
+      env.__DEV__ = dev;
+    }
+  });
+
   it('has a corpus worth the name', () => {
     expect(CORPUS.length).toBeGreaterThan(600);
     const pairs = CORPUS.filter((raw) => accepted(raw) !== null).length;

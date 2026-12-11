@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   scrollTo,
@@ -19,15 +19,18 @@ import { Accent, SystemColors } from '@/constants/theme';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { EaseOut } from '@/constants/motion';
 import { haptics } from '@/utils/haptics';
+import { sourceAtTime } from '@/utils/segment-window';
 import type { VoiceoverTake } from '@/db/schema';
 import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
 import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
+import { lastFrameAt } from './clip-split';
 import {
   anyFrame,
   frameStep,
   frameTimes,
   framesOf,
+  nearHeldFrameMs,
   tileWidth,
   useFrames,
   type FrameWant,
@@ -53,9 +56,11 @@ import type { Peaks } from './use-waveforms';
 import { takeDuration } from '@/core/media/voiceover-timing';
 import { voiceoverHit, voiceoverWidth } from './voiceover-lane';
 import { voiceoverTakeName } from './voiceover-take-name';
+import { calloutLaneTime, REVIEW_MARKER_WIDTH, type TimelineCallout } from './callout-timing';
 
 /** The time ruler, above the clips. */
 export const RULER_HEIGHT = 16;
+export const CALLOUT_LANE_HEIGHT = 28;
 /** Space below the captions lane. */
 const STRIP_PAD = 8;
 /** The captions lane, under the clips. */
@@ -64,7 +69,16 @@ const LANE_HEIGHT = 22;
 const LANE_TOP = TILE_HEIGHT + LANE_GAP;
 const VOICEOVER_TOP = LANE_TOP + LANE_HEIGHT + 4;
 const VOICEOVER_HEIGHT = 24;
+/** Relative to the top of the video tiles, like the narration blocks below. */
+const VOICEOVER_LANE_CENTER = VOICEOVER_TOP + VOICEOVER_HEIGHT / 2;
+/** The take's name grows with the text size only this far: the 24 pt bar doesn't grow, so a larger
+ * name was cut at its foot (#375). Its full name is its accessibility label (as the recorder's thumb
+ * labels stay their size). */
+const VOICEOVER_LABEL_SCALE = 1.3;
 export const STRIP_HEIGHT = RULER_HEIGHT + LANE_TOP + LANE_HEIGHT + STRIP_PAD;
+export function timelineStripHeight(calloutLaneHeight: number, showVoiceovers = false) {
+  return STRIP_HEIGHT + calloutLaneHeight + (showVoiceovers ? 30 : 0);
+}
 /** How far a pinch moves the scale before the strip re-renders for it (asks for the frames and
  * the scroll width of the new scale): a factor of √2, so the frame step (a power of two) is never
  * more than one level behind; the canvas follows the live scale in between. */
@@ -135,6 +149,9 @@ export type CaptionDrag = {
 
 type Props = {
   clips: EditorClip[];
+  beatTitles: ReadonlyMap<string, string | null>;
+  frameMs: readonly number[];
+  canvasFrameMs: number;
   covers: ReadonlyMap<string, string | null>;
   peaks: ReadonlyMap<string, Peaks | null>;
   layout: TimelineLayout;
@@ -144,6 +161,10 @@ type Props = {
   values: PlayheadValues;
   /** The draft's captions, drawn on a lane under the clips. */
   captions: readonly CanvasCaption[];
+  showCallouts: boolean;
+  callouts: readonly TimelineCallout[];
+  selectedCalloutId: string | null;
+  onCalloutTap: (id: string, ms: number) => void;
   voiceovers?: readonly VoiceoverTake[];
   showVoiceovers?: boolean;
   selectedVoiceoverId?: string;
@@ -169,7 +190,7 @@ type Props = {
   /** A scrub (and its fling) ended at `ms`. */
   onScrubEnd: (ms: number) => void;
   /** A tap at timeline `ms` (outside the timeline: below 0 or past the end). */
-  onTap: (ms: number) => void;
+  onTap?: (ms: number) => void;
   onTrimStart: (side: TrimSide) => void;
   /** A handle was let go at source `ms` (snapped). Returns the clip's new place on the strip. */
   onTrimEnd: (side: TrimSide, ms: number) => { leftMs: number; lengthMs: number };
@@ -186,6 +207,13 @@ type Props = {
 export function TimelineStrip(props: Props) {
   const { clips, covers, peaks, layout, selected, trim, values, captions, captionSelected } = props;
   const { captionWord, captionDrag, snapTargets } = props;
+  const laneHeight = props.showCallouts ? CALLOUT_LANE_HEIGHT : 0;
+  const tilesTop = RULER_HEIGHT + laneHeight;
+  const stripHeight = timelineStripHeight(laneHeight, props.showVoiceovers);
+  const calloutLane = useSharedValue(laneHeight);
+  useEffect(() => {
+    calloutLane.set(laneHeight);
+  }, [laneHeight, calloutLane]);
   const { timeMs, totalMs, mode, trimTarget } = values;
 
   // The strip spans the screen: start centred before the first layout (no frame off-centre).
@@ -273,8 +301,20 @@ export function TimelineStrip(props: Props) {
   const [handlers] = useState(() => ({
     dragStart: () => latest.current.onDragStart(),
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
-    tap: (ms: number) => latest.current.onTap(ms),
+    tap: (ms: number) => latest.current.onTap?.(ms),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
+    calloutTap: (ms: number, zoom: number) => {
+      const props = latest.current;
+      const hits = props.callouts.flatMap((a) => {
+        const at = calloutLaneTime(a, ms, zoom);
+        return at === undefined ? [] : [{ id: a.id, at }];
+      });
+      if (hits.length) {
+        const i = hits.findIndex((a) => a.id === props.selectedCalloutId);
+        const hit = hits[(i + 1) % hits.length];
+        props.onCalloutTap(hit.id, hit.at);
+      }
+    },
     voiceoverTap: (ms: number, z: number) => {
       const current = latest.current;
       if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
@@ -363,6 +403,7 @@ export function TimelineStrip(props: Props) {
     scrubEnd,
     tap: tapAt,
     captionTap,
+    calloutTap,
     voiceoverTap,
     trimStart,
     trimEnd,
@@ -499,7 +540,11 @@ export function TimelineStrip(props: Props) {
       .onEnd((e, success) => {
         if (!success || stopped.get() || mode.get() !== Mode.idle) return;
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
-        const y = e.y - RULER_HEIGHT;
+        const y = e.y - RULER_HEIGHT - calloutLane.get();
+        if (y < 0 && y >= -calloutLane.get()) {
+          scheduleOnRN(calloutTap, ms, zoomNow.get());
+          return;
+        }
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
         // pinch still zooms. Only a stationary tap on a rendered take opens its controls.
         if (y >= VOICEOVER_TOP && y < VOICEOVER_TOP + VOICEOVER_HEIGHT) {
@@ -732,6 +777,18 @@ export function TimelineStrip(props: Props) {
   const centerMs = pageStart + pageMs / 2;
   // Each clip's tile width: its picture's shape as edited.
   const tileWs = clips.map((c, i) => tileWidth(anyFrame(c.uri), coverImages[i] ?? null, c.edit));
+  const heldFrames = useMemo(
+    () =>
+      clips.map((clip, i) => {
+        if (!clip.merge.holdEndMs || i === trimming) return undefined;
+        const sourceFrame = props.frameMs[i] > 0 ? props.frameMs[i] : 1000 / 30;
+        // A speed edit may skip source frames. Repeat the picture from the last canvas tick.
+        const lastTick = lastFrameAt(clip.edit, 0, sourceFrame, props.canvasFrameMs);
+        const sourceMs = sourceAtTime(clip.edit, 0, lastTick, sourceFrame);
+        return { sourceMs, durationMs: clip.merge.holdEndMs };
+      }),
+    [clips, props.frameMs, props.canvasFrameMs, trimming],
+  );
   const wants: (FrameWant & { distance: number })[] = [];
   clips.forEach((c, i) => {
     const start = layout.starts[i] ?? 0;
@@ -750,7 +807,15 @@ export function TimelineStrip(props: Props) {
       if (to > from) near = frameTimes(step, from, to, c.sourceMs);
       near.sort((a, b) => Math.abs(a - centerSrc) - Math.abs(b - centerSrc));
     }
-    wants.push({ id: c.id, uri: c.uri, near, nearStep: step, sourceMs: c.sourceMs, distance });
+    wants.push({
+      id: c.id,
+      uri: c.uri,
+      near,
+      nearStep: step,
+      heldMs: nearHeldFrameMs(heldFrames[i], end, nearFrom, nearTo),
+      sourceMs: c.sourceMs,
+      distance,
+    });
   });
   wants.sort((a, b) => a.distance - b.distance);
   const framesVersion = useFrames(wants);
@@ -767,6 +832,7 @@ export function TimelineStrip(props: Props) {
         return {
           inMs: c.edit.startMs,
           speed: c.edit.speed,
+          heldFrame: heldFrames[i],
           sourceMs: c.sourceMs,
           muted: c.edit.muted,
           peaks: peaks.get(c.uri) ?? null,
@@ -783,25 +849,49 @@ export function TimelineStrip(props: Props) {
     },
     // `framesVersion` is what says the frames changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [clips, peaks, coverImages, framesVersion],
+    [clips, peaks, coverImages, heldFrames, framesVersion],
   );
 
   return (
     <GestureDetector gesture={gestures.strip}>
       <View
-        style={[styles.strip, props.showVoiceovers && { height: STRIP_HEIGHT + 30 }]}
+        style={[
+          styles.strip,
+          {
+            height: stripHeight,
+            paddingTop: tilesTop,
+          },
+        ]}
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           setWidth(w);
           half.set(w / 2);
         }}>
+        {props.showCallouts && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.laneLine,
+              { top: RULER_HEIGHT + laneHeight / 2, backgroundColor: theme.border },
+            ]}
+          />
+        )}
+        {props.showVoiceovers && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.laneLine,
+              { top: tilesTop + VOICEOVER_LANE_CENTER, backgroundColor: theme.border },
+            ]}
+          />
+        )}
         {width > 0 && (
           <TimelineCanvas
             width={width}
             rulerTop={0}
             rulerHeight={RULER_HEIGHT}
-            tilesTop={RULER_HEIGHT}
-            laneTop={RULER_HEIGHT + LANE_TOP}
+            tilesTop={tilesTop}
+            laneTop={tilesTop + LANE_TOP}
             laneHeight={LANE_HEIGHT}
             clips={canvasClips}
             captions={captions}
@@ -828,7 +918,7 @@ export function TimelineStrip(props: Props) {
             <View
               style={{
                 width: layout.totalMs * zoom + width,
-                height: STRIP_HEIGHT + (props.showVoiceovers ? 30 : 0),
+                height: stripHeight,
               }}
             />
           </Animated.ScrollView>
@@ -837,8 +927,29 @@ export function TimelineStrip(props: Props) {
           style={[styles.content, { width: layout.totalMs * zoom }, content]}
           // Over the scroll view: only the trim grips take touches; the rest falls through to it.
           pointerEvents="box-none">
+          {props.callouts.map((arrow) => (
+            <CalloutBlock
+              key={arrow.id}
+              arrow={arrow}
+              zoom={zoomNow}
+              selected={props.selectedCalloutId === arrow.id}
+              onSelect={props.onCalloutTap}
+            />
+          ))}
           {clips.map((c, i) => (
-            <ClipTile key={c.id} index={i} edit={c.edit} motion={motion} palette={palette} />
+            <ClipTile
+              key={c.id}
+              index={i}
+              label={c.label || String(i + 1)}
+              title={props.beatTitles.get(c.id) ?? null}
+              durationMs={c.lengthMs}
+              selected={selected === i}
+              startMs={layout.starts[i]}
+              onTap={props.onTap ? handlers.tap : undefined}
+              edit={c.edit}
+              motion={motion}
+              palette={palette}
+            />
           ))}
           {props.showVoiceovers &&
             voiceoverBars.map((bar) => (
@@ -899,6 +1010,76 @@ export function TimelineStrip(props: Props) {
   );
 }
 
+function CalloutBlock({
+  arrow,
+  zoom,
+  selected,
+  onSelect,
+}: {
+  arrow: TimelineCallout;
+  zoom: SharedValue<number>;
+  selected: boolean;
+  onSelect: (id: string, ms: number) => void;
+}) {
+  const { startMs, endMs } = arrow;
+  const reviewOnly = startMs === endMs && arrow.terminalLossMs !== undefined;
+  const position = useAnimatedStyle(() => ({
+    left: startMs * zoom.get(),
+    width: reviewOnly ? REVIEW_MARKER_WIDTH : Math.max(2, (endMs - startMs) * zoom.get()),
+  }));
+  const select = () => onSelect(arrow.id, startMs);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={
+        reviewOnly
+          ? 'Review spotlight with no locked frames'
+          : arrow.samples
+            ? `Edit spotlight${arrow.review?.length ? `, ${arrow.review.length} interval${arrow.review.length === 1 ? '' : 's'} to review` : ''}`
+            : 'Edit fixed spotlight'
+      }
+      accessibilityState={{ selected }}
+      onAccessibilityTap={select}
+      accessibilityActions={Platform.OS === 'android' ? [{ name: 'activate' }] : undefined}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === 'activate') select();
+      }}
+      style={[
+        styles.callout,
+        reviewOnly && styles.reviewMarker,
+        selected && styles.selectedVoiceover,
+        position,
+      ]}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.calloutLabel}>
+        {reviewOnly
+          ? '!'
+          : arrow.samples
+            ? arrow.review?.length
+              ? '⚠ Spotlight'
+              : '◎ Spotlight'
+            : '◎ Fixed spotlight'}
+      </Text>
+      {arrow.review
+        ?.filter((r) => r.startMs < endMs)
+        .map((r) => (
+          <View
+            key={r.startMs}
+            style={[
+              styles.calloutReview,
+              {
+                left: `${(100 * (r.startMs - startMs)) / (endMs - startMs)}%`,
+                width: `${(100 * (Math.min(r.endMs, endMs) - r.startMs)) / (endMs - startMs)}%`,
+              },
+            ]}
+          />
+        ))}
+      {!reviewOnly && arrow.terminalLossMs === endMs && <View style={styles.calloutEndReview} />}
+    </Animated.View>
+  );
+}
+
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
   bar,
@@ -920,12 +1101,14 @@ function VoiceoverBlock({
     width: voiceoverWidth(duration, zoom.get()),
   }));
   const name = voiceoverTakeName(bar.take);
+  const rate = (bar.playbackRate ?? 1).toFixed(2);
+  const label = rate === '1.00' ? name : `${name} · ${rate}×`;
   return (
     <Animated.View
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${name}` : name}
+      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
       accessibilityHint={
         onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
       }
@@ -933,9 +1116,11 @@ function VoiceoverBlock({
       onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}
       testID={`voiceover.take.${bar.take.id}${bar.index ? `.part.${bar.index + 1}` : ''}`}
       style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
-      <Text numberOfLines={1} style={styles.voiceoverLabel}>
-        {name}
-        {bar.playbackRate > 1 ? ` · ${bar.playbackRate.toFixed(2)}×` : ''}
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
+        style={styles.voiceoverLabel}>
+        {label}
       </Text>
     </Animated.View>
   );
@@ -943,8 +1128,34 @@ function VoiceoverBlock({
 
 const styles = StyleSheet.create({
   strip: { height: STRIP_HEIGHT, paddingTop: RULER_HEIGHT, overflow: 'hidden' },
+  laneLine: { position: 'absolute', start: 0, end: 0, height: StyleSheet.hairlineWidth },
   // Tall enough to hold the captions lane's touch areas (touches outside a view never reach it).
   content: { height: LANE_TOP + LANE_HEIGHT + 34 },
+  callout: {
+    position: 'absolute',
+    top: -CALLOUT_LANE_HEIGHT + 2,
+    height: CALLOUT_LANE_HEIGHT - 4,
+    borderRadius: 4,
+    backgroundColor: '#ffd440',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  calloutReview: { position: 'absolute', bottom: 0, height: 4, backgroundColor: '#932d12' },
+  calloutEndReview: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    backgroundColor: '#932d12',
+  },
+  reviewMarker: {
+    alignItems: 'center',
+    backgroundColor: '#ffd440',
+    borderWidth: 2,
+    borderColor: '#932d12',
+  },
+  calloutLabel: { fontSize: 12, fontWeight: '600', color: '#28200e', paddingHorizontal: 4 },
   voiceover: {
     position: 'absolute',
     top: VOICEOVER_TOP,

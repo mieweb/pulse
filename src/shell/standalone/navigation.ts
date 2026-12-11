@@ -3,6 +3,18 @@ import { router } from 'expo-router';
 import { anchorToRouteParam } from '@/core/clip-anchor';
 import type { RecorderEditAt } from '@/features/recorder/contract';
 
+/** The stack as this route sees it: enough to tell which screen is under this one. */
+type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
+
+/** Whether the screen right under the one on top is an editor for `draftId`. */
+export function editorBelow(state: StackState | undefined, draftId: string): boolean {
+  const below = state?.routes[state.index - 1];
+  return (
+    below?.name === 'editor' &&
+    (below.params as { draftId?: string } | undefined)?.draftId === draftId
+  );
+}
+
 /**
  * Close a presented screen (recorder / export) reliably.
  *
@@ -16,12 +28,17 @@ export function closeToHome() {
   else router.replace('/');
 }
 
+/** Preserve a visible recorder's draft and insert point. Coalesce taps queued from another screen. */
+export function openRecorderFromControl(pathname: string) {
+  if (pathname !== '/recorder' && pathname !== '/capture-beat') router.navigate('/capture-beat');
+}
+
 /**
  * The params of an editor the recorder's Edit opens (src/app/editor.tsx reads them): on the clip
  * tapped, else at the insert cursor (`anchorToRouteParam`).
  */
 export function editorParams(draftId: string, at: RecorderEditAt): Record<string, string> {
   return 'clipId' in at
-    ? { draftId, clipId: at.clipId }
+    ? { draftId, clipId: at.clipId, ...(at.voiceover ? { narrateStillId: at.clipId } : {}) }
     : { draftId, anchor: anchorToRouteParam(at.anchor) };
 }

@@ -1,26 +1,17 @@
 import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { anchorFromRouteParam, returnEditorTo } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import { editAnchor } from '@/features/recorder/insert-point';
 import { peekRecorderPlace, takeRecorderPlace } from '@/features/recorder/link-place';
 import { RecorderScreen } from '@/features/recorder/recorder-screen';
+import { rememberCaptureProject, screenBeatInbox } from '@/features/screen-capture/active-project';
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
-import { closeToHome, editorParams } from '@/shell/standalone/navigation';
-
-/** The stack as this route sees it: enough to tell which screen is under this one. */
-type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
-
-/** Whether the screen right under the one on top is an editor for `draftId`. */
-function editorBelow(state: StackState | undefined, draftId: string): boolean {
-  const below = state?.routes[state.index - 1];
-  return (
-    below?.name === 'editor' &&
-    (below.params as { draftId?: string } | undefined)?.draftId === draftId
-  );
-}
+import { HardwareShutter } from '@/shell/standalone/camera-controls';
+import { closeToHome, editorBelow, editorParams } from '@/shell/standalone/navigation';
 
 /**
  * The recorder route: params in, the editor and Export pushed over it, ✕ back to the screen
@@ -38,8 +29,9 @@ export default function RecorderRoute() {
   // route (see `link-place.ts`): `forLink` only says this recorder was opened for a link. A
   // recorder opened for a new draft takes a place still on offer too — the one a link paired
   // during the welcome screen left for the first recording.
-  const { draftId, forLink, returnTo, anchor } = useLocalSearchParams<{
+  const { draftId, forLink, returnTo, anchor, blankProject } = useLocalSearchParams<{
     draftId?: string;
+    blankProject?: string;
     forLink?: string;
     returnTo?: string;
     anchor?: string;
@@ -51,6 +43,7 @@ export default function RecorderRoute() {
   }, [linkPlace]);
   const [newDraft] = useState(() => ({
     name: linkPlace?.name ?? null,
+    description: linkPlace?.description,
     context: linkPlace?.context ?? null,
   }));
   return (
@@ -75,6 +68,9 @@ export default function RecorderRoute() {
         onClose={closeToHome}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.
         screenCapture={screenCapturePort}
+        reserveForCapture={focused && blankProject === '1' && screenBeatInbox !== null}
+        onProjectFocus={rememberCaptureProject}
+        HardwareShutter={Platform.OS === 'ios' ? HardwareShutter : undefined}
         insertAnchor={insertAnchor}
         placeLabels={placeLabels}
       />

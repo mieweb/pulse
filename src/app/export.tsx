@@ -1,4 +1,4 @@
-import * as Linking from 'expo-linking';
+import { openBrowserAsync } from 'expo-web-browser';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback } from 'react';
 
@@ -24,13 +24,13 @@ export default function ExportRoute() {
   return (
     <ScreenFocusProvider focused={focused}>
       {/* The pool's destinations for this draft, and its picker (the shell's upload provider). */}
-      <UploadTargetsScope draftId={draftId ?? ''}>
+      <UploadTargetsScope key={draftId} draftId={draftId ?? ''}>
         <ExportScreen
           draftId={draftId ?? ''}
           primaryAction={UPLOAD_POOL}
           policy={POLICY}
           onClose={onClose}
-          onBackToHost={(url) => void Linking.openURL(url).catch(() => {})}
+          onOpenWebReturn={openBrowserAsync}
         />
       </UploadTargetsScope>
     </ScreenFocusProvider>

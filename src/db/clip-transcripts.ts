@@ -15,13 +15,13 @@ export type ClipWords = {
   failed: boolean;
 };
 
-function parseWords(json: string | null): TranscriptWord[] {
-  if (!json) return [];
+function parseWords(json: string | null): TranscriptWord[] | null {
+  if (!json) return null;
   try {
     const v = JSON.parse(json) as unknown;
-    return Array.isArray(v) ? (v as TranscriptWord[]) : [];
+    return Array.isArray(v) ? (v as TranscriptWord[]) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -46,10 +46,13 @@ export function clipWordsOf(
   const out = new Map<string, ClipWords>();
   for (const r of rows) {
     const failed = r.status !== 'done';
+    const words = failed ? [] : parseWords(r.words);
+    // Omit unreadable completed rows so Captions can regenerate them. A decoded [] is silence.
+    if (words === null) continue;
     out.set(r.segmentId, {
       segmentId: r.segmentId,
       file: r.file,
-      words: failed ? [] : parseWords(r.words),
+      words,
       failed,
     });
   }

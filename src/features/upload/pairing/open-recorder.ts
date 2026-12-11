@@ -10,6 +10,7 @@ export type RecorderTarget = {
   server: string;
   ref: string;
   name: string | null;
+  description?: string;
   opened(draftId: string | null): void;
   failed(): void;
 };
@@ -95,7 +96,12 @@ export async function showRecorder(target: RecorderTarget, deps: OpenRecorderDep
       await deps.recordersGone();
     }
     const taken = new Promise<void>((resolve) =>
-      deps.offerPlace({ context, name: target.name, onTaken: resolve }),
+      deps.offerPlace({
+        context,
+        name: target.name,
+        description: target.description,
+        onTaken: resolve,
+      }),
     );
     deps.push(draftId);
     // Not done until the recorder has taken its place: the next link's offer would replace it.

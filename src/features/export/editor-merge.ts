@@ -4,9 +4,11 @@ import { REELS_TARGET, type ExportAudio } from '@/core/media/merge-signature';
 import { EMPTY_VOICEOVER, toVoiceoverMix, type VoiceoverMix } from '@/core/media/voiceover';
 import type { Segment } from '@/db/schema';
 import type { MergedOutput } from '@/features/upload/core/types';
-import { absolutize } from '@/utils/file-store';
+import { absolutize, deleteQuietly, toFileUri } from '@/utils/file-store';
 import type { RecorderFormat } from '@/utils/import-normalization';
 import { clipRender } from '@/utils/segment-window';
+
+import type { ExportOverlays } from './export-overlays';
 
 /** Export video bitrate: the target the recorder is set to. Recordings land a little above it
  * (#241), within the merge's allowance, so a recorded draft joins without re-encoding. */
@@ -23,6 +25,7 @@ export function toMergeClip(s: Segment): MergeClip {
     uri: absolutize(r.file),
     startMs: r.inMs,
     endMs: r.outMs,
+    ...(s.holdEndMs && { holdEndMs: s.holdEndMs }),
     speed: r.speed,
     muted: r.muted,
     rotation: ((4 - r.rotation) % 4) * 90,
@@ -58,14 +61,54 @@ export async function mergeWithEditor(
   signal: AbortSignal,
   onProgress: (progress: number) => void,
   voiceover: VoiceoverMix = EMPTY_VOICEOVER,
+  overlays?: ExportOverlays,
 ): Promise<MergedOutput> {
   const options = { ...mergeOptions(recorder), ...toVoiceoverMix(voiceover) };
   const started = Date.now();
-  const result = await merge(segments.map(toMergeClip), options, { onProgress, signal });
+  const result = await merge(segments.map(toMergeClip), options, {
+    onProgress: overlays?.key ? (progress) => onProgress(progress * 0.45) : onProgress,
+    signal,
+  });
   console.info(
     `[export] merged ${segments.length} clips with pulse-editor in ${Date.now() - started} ms ` +
       `(${result.encoded ? 'encoded' : 'joined without re-encoding'}, ` +
       `${(result.durationMs / 1000).toFixed(1)}s)`,
   );
-  return { path: result.uri, durationMs: result.durationMs };
+  if (!overlays?.key) return { path: result.uri, durationMs: result.durationMs };
+  let keepInput = false;
+  try {
+    const { rasterizeOverlays } = await import('@/features/transcription/rasterize-overlays');
+    const { captionStyleFor } = await import('@/features/transcription/caption-style');
+    const { encodeOverlays } = await import('../../../modules/pulse-overlay-export');
+    const { width, height } = options;
+    const raster = await rasterizeOverlays({
+      width,
+      height,
+      durationMs: result.durationMs,
+      callouts: overlays.callouts,
+      lines: overlays.lines,
+      style: captionStyleFor(overlays.captionY),
+      signal,
+      onProgress: (p) => onProgress(0.45 + p * 0.25),
+    });
+    try {
+      if (!raster.frames.length) {
+        keepInput = true;
+        return { path: result.uri, durationMs: result.durationMs };
+      }
+      const path = await encodeOverlays(
+        toFileUri(result.uri),
+        width,
+        height,
+        raster.frames,
+        signal,
+        (p) => onProgress(0.7 + 0.3 * p),
+      );
+      return { path, durationMs: result.durationMs };
+    } finally {
+      raster.cleanup();
+    }
+  } finally {
+    if (!keepInput) deleteQuietly(toFileUri(result.uri));
+  }
 }

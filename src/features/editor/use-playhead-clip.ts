@@ -13,7 +13,7 @@ import { canSplitAtPlayhead } from './clip-split';
 export function usePlayheadClip(
   starts: readonly number[],
   timeMs: SharedValue<number>,
-  /** Followed only while true (edit mode), so playing elsewhere doesn't re-render per clip. */
+  /** Followed while a tool or the Timeline preview needs the current beat. */
   active: boolean,
 ): number {
   const [index, setIndex] = useState(-1);
@@ -33,16 +33,18 @@ export function useCanSplitAtPlayhead(
   clips: readonly { edit: { startMs: number; endMs: number; speed: number } }[],
   layout: { starts: readonly number[]; totalMs: number },
   timeMs: SharedValue<number>,
+  /** Each clip's source frame length, ms (see `canSplitAtPlayhead`). */
+  frameMs: readonly number[],
 ): boolean {
   const edits = useMemo(() => clips.map((clip) => clip.edit), [clips]);
   const { starts, totalMs } = layout;
   const [available, setAvailable] = useState(false);
   useAnimatedReaction(
-    () => canSplitAtPlayhead(edits, starts, totalMs, timeMs.get()),
+    () => canSplitAtPlayhead(edits, starts, totalMs, timeMs.get(), frameMs),
     (next, previous) => {
       if (next !== previous) scheduleOnRN(setAvailable, next);
     },
-    [edits, starts, totalMs],
+    [edits, starts, totalMs, frameMs],
   );
   return edits.length > 0 && available;
 }

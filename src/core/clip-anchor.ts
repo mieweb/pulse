@@ -1,5 +1,10 @@
 import type { SplitReceipt } from '@/db/drafts';
-import { isSplitInterior, SPLIT_BOUNDARY_TOLERANCE_MS } from '@/utils/segment-window';
+import {
+  isSplitInterior,
+  snapToFrame,
+  sourceAtTime,
+  SPLIT_BOUNDARY_TOLERANCE_MS,
+} from '@/utils/segment-window';
 
 /**
  * Where new clips go in a draft: at a boundary, at the end, or at an exact source point inside
@@ -32,6 +37,8 @@ export type ClipSplit = {
 };
 
 export type ClipAnchor = { before: string; next?: string; split?: ClipSplit } | { at: 'end' };
+
+type EditorReturn = ClipAnchor & { narrateStillId?: string };
 
 export const END: ClipAnchor = { at: 'end' };
 
@@ -176,6 +183,8 @@ export function anchorForExactPlayhead(
   totalMs: number,
   timeMs: number,
   freshId: () => string,
+  /** Each clip's source frame length, ms: a cut within a frame of an edge is that edge. */
+  frameMs: readonly number[] = [],
 ): ClipAnchor {
   const n = Math.min(clips.length, starts.length);
   if (n === 0 || !Number.isFinite(timeMs) || timeMs >= totalMs) return END;
@@ -188,17 +197,25 @@ export function anchorForExactPlayhead(
   const offsetMs = Math.max(0, timeMs - starts[i]);
   if (offsetMs === 0) return anchorAtSlot(i, ids);
   const clip = clips[i];
-  const sourceMs = clip.edit.startMs + offsetMs * clip.edit.speed;
-  if (!isSplitInterior(sourceMs, clip.edit.startMs, clip.edit.endMs, clip.edit.speed)) {
-    // The same tolerance as Split's enabled state and the storage guard, measured after speed.
-    // Floating-point reconstruction of a fractional split can land on either side of its edge.
-    const nearerStart = sourceMs - clip.edit.startMs <= clip.edit.endMs - sourceMs;
+  const frame = frameMs[i] ?? 0;
+  // As the preview plays it: `starts` are its slots, which begin and end on whole source frames.
+  const sourceMs = sourceAtTime(clip.edit, starts[i], timeMs, frame);
+  const startMs = snapToFrame(clip.edit.startMs, frame);
+  const endMs = snapToFrame(clip.edit.endMs, frame);
+  if (!isSplitInterior(sourceMs, startMs, endMs, clip.edit.speed, frame)) {
+    // The same tolerance as Split's enabled state, measured after speed: a cut within a source
+    // frame of an edge is that edge. Storage keeps only the 1 ms guard: it has no frame rate.
+    const nearerStart = sourceMs - startMs <= endMs - sourceMs;
     return anchorAtSlot(nearerStart ? i : i + 1, ids);
   }
+  // Cut where the preview and export cut: on a whole source frame. The stored halves then meet
+  // where the engine's do, so the playhead, Undo and Redo map the cut to one boundary. A frame
+  // or more from each edge (checked above), the snapped cut keeps a frame on each side.
+  const cutMs = snapToFrame(sourceMs, frame);
   return {
     before: clip.id,
     ...(i + 1 < n ? { next: ids[i + 1] } : {}),
-    split: { sourceMs, sourceKey: clip.sourceKey, rightId: freshId(), offsetMs },
+    split: { sourceMs: cutMs, sourceKey: clip.sourceKey, rightId: freshId(), offsetMs },
   };
 }
 
@@ -270,7 +287,7 @@ const expected = new Map<
     arms: number;
     ids: string[];
     splits: SplitReceipt[];
-    returnTo: ClipAnchor | null;
+    returnTo: EditorReturn | null;
     onDiscard?: (split: SplitReceipt) => void;
   }
 >();
@@ -363,13 +380,13 @@ export function takeClipSplits(draftId: string): SplitReceipt[] {
  * instead of after the clips added meanwhile. Kept only while an editor is armed on the draft; a
  * later call replaces it.
  */
-export function returnEditorTo(draftId: string, anchor: ClipAnchor): void {
+export function returnEditorTo(draftId: string, anchor: EditorReturn): void {
   const entry = expected.get(draftId);
   if (entry) entry.returnTo = anchor;
 }
 
 /** The place `returnEditorTo` left for the draft's editor (null if none), and forget it. */
-export function takeEditorReturn(draftId: string): ClipAnchor | null {
+export function takeEditorReturn(draftId: string): EditorReturn | null {
   const entry = expected.get(draftId);
   if (!entry) return null;
   const { returnTo } = entry;

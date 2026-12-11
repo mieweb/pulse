@@ -134,7 +134,7 @@ export function SummaryDateRange({ startDate, endDate, onChange, disabled = fals
                 accessibilityLabel="Next month"
                 accessibilityState={{ disabled: disabled || month === '9999-12' }}
                 style={({ pressed }) => [styles.monthArrow, pressed && styles.pressed]}>
-                <Icon name="chevron.compact.right" size={18} tintColor={theme.accent} />
+                <Icon name="chevron.right" size={18} tintColor={theme.accent} />
               </Pressable>
             </View>
             <ThemedText type="footnote" themeColor="textSecondary" style={styles.calendarHint}>

@@ -51,6 +51,27 @@ describe('0023_voiceover_takes', () => {
   });
 });
 
+describe('0030_captions_off', () => {
+  it('moves captions off from the legacy setting onto the draft row', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      applyMigrations(db, (f) => f < '0030');
+      db.exec("INSERT INTO drafts (id) VALUES ('off'), ('on'), ('unset')");
+      db.exec(
+        "INSERT INTO settings (key, value) VALUES ('captions.off:off', 'true'), ('captions.off:on', 'false')",
+      );
+      applyMigrations(db, (f) => f.startsWith('0030'));
+      expect(db.prepare('SELECT id, captions_off FROM drafts ORDER BY id').all()).toEqual([
+        { id: 'off', captions_off: 1 },
+        { id: 'on', captions_off: 0 },
+        { id: 'unset', captions_off: 0 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('0014_drop_upload_unit', () => {
   let db: DatabaseSync;
 
@@ -434,5 +455,71 @@ describe('0021_summary_projects', () => {
     expect(db.prepare('SELECT added_at FROM segments').get()).toEqual({ added_at: 900 });
     expect(db.prepare('SELECT count(*) AS n FROM clip_transcripts').get()).toEqual({ n: 1 });
     db.close();
+  });
+});
+
+describe('0031_callout_overlays', () => {
+  it('adopts only valid draft-owned prototype arrows and keeps the recovery input', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      applyMigrations(db, (f) => f < '0031');
+      db.exec("INSERT INTO drafts(id) VALUES ('one'),('two')");
+      db.exec(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES ('a','one',0,'a.mp4',1000),('b','two',0,'b.mp4',1000)",
+      );
+      const arrow = { id: 'star', type: 'arrow', x: 0.2, y: 0.5, startMs: 100, endMs: 850 };
+      const old = { ...arrow, clipId: 'a' };
+      const raw = JSON.stringify([
+        true,
+        'bad',
+        old,
+        old,
+        { ...old, id: 'bad ID' },
+        { ...old, id: 'foreign', clipId: 'b' },
+        { ...old, id: 'backwards', endMs: 50 },
+      ]);
+      const save = db.prepare('INSERT INTO local_settings(key,value) VALUES (?,?)');
+      save.run('prototype.callouts.v1.one', raw);
+      save.run('prototype.callouts.v1.two', 'broken json');
+      applyMigrations(db, (f) => f.startsWith('0031'));
+      const rows = db.prepare('SELECT callouts FROM segments ORDER BY id').all();
+      expect(JSON.parse(rows[0].callouts as string)).toEqual([arrow]);
+      expect(rows[1].callouts).toBe(null);
+      expect(
+        db.prepare("SELECT value FROM local_settings WHERE key='prototype.callouts.v1.one'").get()
+          ?.value,
+      ).toBe(raw);
+      expect(
+        db.prepare("SELECT burn_captions FROM drafts WHERE id='one'").get()?.burn_captions,
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('0035_endpoint_manager', () => {
+  it('adds empty connections to a 0034 library and keeps its draft and titled beat', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec('PRAGMA foreign_keys = ON');
+      applyMigrations(db, (f) => f < '0035');
+      db.exec("INSERT INTO drafts(id, description) VALUES ('field','Field notes')");
+      db.exec(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,title) VALUES ('clip','field',0,'clip.mp4',1000,'Bridge')",
+      );
+      applyMigrations(db, (f) => f.startsWith('0035'));
+      expect(
+        db
+          .prepare('SELECT description,title FROM drafts JOIN segments ON drafts.id=draft_id')
+          .all(),
+      ).toEqual([{ description: 'Field notes', title: 'Bridge' }]);
+      for (const table of ['endpoint_grants', 'endpoints', 'pending_endpoint_detaches']) {
+        expect(db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
+      }
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 });

@@ -74,6 +74,13 @@ export function createSaveOrder() {
  *   it is refused with its own message rather than paired and opened as if it worked.
  * - `held`: the place already holds this very link (the same upload, the same token). There is
  *   nothing to pair and nobody to ask: its recorder opens at once, offline included.
+ * - `held-new-return`: the place holds this very link, but the link now carries a native return
+ *   the place has never registered (it was paired before Pulse read callbacks, or without the
+ *   return). Trusting the link's server never approves a callback, so the person is still asked;
+ *   declining leaves nothing to pair, and the recorder opens as for `held`. Asked once per link:
+ *   after "Connect without return" (`returnDeclined`), the same link is `held`, which Android
+ *   handing its launch intent back on each relaunch would otherwise ask again every time. A new
+ *   link for the place, with its own upload id, is not held, and asks as usual.
  * - `replayed` / `refused`: only for the link the app was launched with, where the system hands an
  *   old one back (`launch`: Android, a relaunch after the process died gets the intent that first
  *   started the app). One Pulse already paired, and no longer holds, has had its upload used (or
@@ -94,16 +101,62 @@ export async function screenLink(
     nowMs: number;
     /** Whether the place's row holds this very link (`placeHoldsLink`). */
     holds(link: UploadDeepLink): Promise<boolean>;
+    /** Whether the place already has a native return registered (`hasNativeReturnForPlace`). */
+    hasNativeReturn(server: string, ref: string): Promise<boolean>;
+    /** Whether the person declined this link's native return (`returnDeclined`). */
+    returnDeclined(artifactId: string): Promise<boolean>;
     /** What a link Pulse dealt with before came to (`handledLinkOutcome`). */
     outcome(artifactId: string): Promise<'paired' | 'refused' | null>;
   },
-): Promise<'ok' | 'expired' | 'held' | 'replayed' | 'refused'> {
-  if (!link.place) return 'ok';
+): Promise<'ok' | 'expired' | 'held' | 'held-new-return' | 'replayed' | 'refused'> {
+  const { place } = link;
+  if (!place) return 'ok';
   if (isTokenExpired(link.token, opts.nowMs)) return 'expired';
-  if (await opts.holds(link).catch(() => false)) return 'held';
+  if (await opts.holds(link).catch(() => false)) {
+    if (!place.nativeReturnUrl) return 'held';
+    // A lookup that fails asks, as `pairingConfirmation` does: never a callback nobody approved.
+    if (await opts.hasNativeReturn(link.server, place.ref).catch(() => false)) return 'held';
+    const declined = await opts.returnDeclined(link.artifactId).catch(() => false);
+    return declined ? 'held' : 'held-new-return';
+  }
   if (!opts.launch) return 'ok';
   const outcome = await opts.outcome(link.artifactId).catch(() => null);
   return outcome === 'paired' ? 'replayed' : (outcome ?? 'ok');
+}
+
+/**
+ * Trusting uploads to a host never grants a native app permission to open. Once a project
+ * has a registered destination, a new pairing only renews its upload capability.
+ */
+export async function pairingConfirmation(
+  link: UploadDeepLink,
+  deps: {
+    isTrustedServer(server: string): Promise<boolean>;
+    hasNativeReturnForPlace(server: string, ref: string): Promise<boolean>;
+  },
+): Promise<{ required: boolean; nativeReturnUrl: string | null }> {
+  const { place, server } = link;
+  const [trusted, registered] = await Promise.all([
+    deps.isTrustedServer(server).catch(() => false),
+    place?.nativeReturnUrl
+      ? deps.hasNativeReturnForPlace(server, place.ref).catch(() => false)
+      : false,
+  ]);
+  const nativeReturnUrl = (!registered && place?.nativeReturnUrl) || null;
+  return { required: !trusted || !!nativeReturnUrl, nativeReturnUrl };
+}
+
+/**
+ * Whether a Connect tap answers the confirmation the pairing sheet is asking now. A second link can
+ * replace the request after the sheet rendered the tapped button and before its handler runs; that
+ * stale tap answers nothing. The sheet counts a tap as its answer only when this accepts it, so a
+ * swipe on the replacement still reports the sheet gone (`closed`).
+ */
+export function answersCurrentRequest<T extends { kind: string }>(
+  shown: T,
+  current: T | null,
+): shown is T & { kind: 'confirm' } {
+  return shown.kind === 'confirm' && shown === current;
 }
 
 export type PairFailure =
@@ -113,6 +166,8 @@ export type PairFailure =
   | 'version-too-new'
   /** The server didn't accept the link's token: a forged or changed link, or one it has expired. */
   | 'refused'
+  /** A native return was approved, but the server didn't confirm the link's place (`pairLink`). */
+  | 'unconfirmed'
   /** The destination couldn't be stored on this device. */
   | 'not-saved';
 
@@ -129,6 +184,8 @@ export type PairDeps = {
   save(link: UploadDeepLink, accepted: boolean): Promise<unknown>;
   /** Remember what a link for a place came to (`rememberHandledLink`). */
   remember(artifactId: string, outcome: 'paired' | 'refused'): Promise<void>;
+  /** The person chose "Connect & allow return": pair only a link the server accepted. */
+  returnApproved?: boolean;
 };
 
 /**
@@ -144,6 +201,12 @@ export type PairDeps = {
  *
  * The two requests go out together, both to the server the person confirmed, so the recorder
  * waits for the slower one and not for their sum.
+ *
+ * With `returnApproved` (the person chose "Connect & allow return") the callback is registered
+ * only for a place whose token the server accepted, so here `unknown` (a timeout included) pairs
+ * nothing and remembers nothing. Saved as an upload-only link, the place would hold it, and
+ * opening the same link again would open the recorder without the return. Unsaved, it can be
+ * tried again, or paired without the return.
  */
 export async function pairLink(link: UploadDeepLink, deps: PairDeps): Promise<PairResult> {
   const { place, token } = link;
@@ -158,6 +221,7 @@ export async function pairLink(link: UploadDeepLink, deps: PairDeps): Promise<Pa
     await deps.remember(link.artifactId, 'refused').catch(() => {});
     return { ok: false, reason: 'refused' };
   }
+  if (deps.returnApproved && check !== 'accepted') return { ok: false, reason: 'unconfirmed' };
   try {
     await deps.save(link, check === 'accepted');
   } catch {

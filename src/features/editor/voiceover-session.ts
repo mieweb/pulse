@@ -1,17 +1,14 @@
 import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
-/** One native microphone take, anchored to the player's clock rather than JS event times. */
-export type CapturedVoiceover = VoiceoverTake;
-
 export type VoiceoverPhase = 'preparing' | 'ready' | 'starting' | 'recording' | 'saving' | 'failed';
 
 type Ports = {
   prepare: () => Promise<void>;
-  start: () => Promise<number>;
-  stop: () => Promise<CapturedVoiceover>;
+  start: () => Promise<void | number>;
+  stop: () => Promise<VoiceoverTake>;
   cancel: () => void;
-  save: (take: CapturedVoiceover, recordStartMs: number) => Promise<void>;
-  discard?: (take: CapturedVoiceover) => void;
+  save: (take: VoiceoverTake, recordStartMs: number) => Promise<void>;
+  discard?: (take: VoiceoverTake) => void;
   changed: (phase: VoiceoverPhase, error?: unknown) => void;
 };
 
@@ -27,7 +24,7 @@ export class VoiceoverSession {
   private startTask: Promise<void> | null = null;
   private finishTask: Promise<void> | null = null;
   private recordStartMs = 0;
-  private unsaved: { take: CapturedVoiceover; recordStartMs: number } | null = null;
+  private unsaved: { take: VoiceoverTake; recordStartMs: number } | null = null;
   private prepared = false;
 
   constructor(private readonly ports: Ports) {}
@@ -37,10 +34,15 @@ export class VoiceoverSession {
     this.ports.changed(phase, error);
   }
 
-  async prepare() {
+  async prepare(previousStart?: Promise<void> | null) {
     const generation = ++this.generation;
     this.change('preparing');
     try {
+      if (previousStart) {
+        // Let the canceled native recorder release its input before arming the next take.
+        await previousStart;
+        if (generation !== this.generation) return;
+      }
       await this.ports.prepare();
       if (generation === this.generation) {
         this.prepared = true;
@@ -69,6 +71,12 @@ export class VoiceoverSession {
         }
       },
     );
+  }
+
+  cancelTake() {
+    if (this.phase !== 'starting' && this.phase !== 'recording') return;
+    this.cancel();
+    return this.prepare(this.startTask);
   }
 
   release(): Promise<void> {
@@ -170,4 +178,18 @@ export class VoiceoverSession {
     if (this.finishTask) void this.finishTask.then(discard);
     else discard();
   }
+}
+
+/**
+ * Whether the app leaving the `active` state cancels Voiceover. The microphone permission dialog
+ * takes the app out of `active` while the microphone is still preparing: iOS reports `inactive`,
+ * and Android, whose AppState has no `inactive`, reports `background`. No take exists then, so
+ * the answer may finish. Real backgrounding during preparation is still caught: by this on iOS,
+ * and on Android by the engine, which opens the microphone only once the activity resumes and
+ * releases it (with a status error) when the activity pauses.
+ */
+export function appStateInterrupts(state: string, phase: VoiceoverPhase, os: string): boolean {
+  if (state === 'active') return false;
+  if (phase !== 'preparing') return true;
+  return state !== 'inactive' && os !== 'android';
 }

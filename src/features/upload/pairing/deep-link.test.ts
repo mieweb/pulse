@@ -212,7 +212,7 @@ describe('parseUploadDeepLink: a link for a place', () => {
     const result = parseUploadDeepLink(
       link(
         FOR_HUDDLE,
-        `&label=${encodeURIComponent('Team · Huddle')}&name=Huddle%20update&app=TimeHuddle&return=${RETURN}`,
+        `&label=${encodeURIComponent('Team · Huddle')}&name=Huddle%20update&description=Notes%0Afrom%20Montr%C3%A9al&app=TimeHuddle&return=${RETURN}`,
       ),
     );
     expect(result).toEqual({
@@ -225,11 +225,29 @@ describe('parseUploadDeepLink: a link for a place', () => {
           ref: 'u1:huddle:t1',
           label: 'Team · Huddle',
           name: 'Huddle update',
+          description: 'Notes from Montréal',
           app: 'TimeHuddle',
           returnUrl: 'https://timehuddle.example.org/app/huddle?team=t1',
         },
       },
     });
+  });
+
+  it('reads exactly one native callback on a place link in either wire form', () => {
+    const url = 'timehuddle://open/app/tickets/42?team=t1';
+    const hint = '&nativeReturn=' + encodeURIComponent(url);
+    expect(placeOf(link(FOR_HUDDLE, hint))).toMatchObject({ nativeReturnUrl: url });
+    const universal = link(FOR_HUDDLE, hint).replace(
+      'pulsecam://?',
+      'https://link.test/pulse/open#',
+    );
+    expect(parseUploadDeepLink(universal, 'link.test')).toMatchObject({
+      ok: true,
+      link: { place: { nativeReturnUrl: url } },
+    });
+    expect(placeOf(link(FOR_HUDDLE, hint + hint))).not.toHaveProperty('nativeReturnUrl');
+    expect(placeOf(link(FOR_HUDDLE, '&nativeReturn=bad'))).not.toHaveProperty('nativeReturnUrl');
+    expect(placeOf(link('opaque', hint))).toBeUndefined();
   });
 
   it('a QR link carries only a label and a name; one with no hints still has its place', () => {

@@ -1,13 +1,13 @@
 import { Directory, File } from 'expo-file-system';
 import { backupDatabaseSync, openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
-import { drizzle } from 'drizzle-orm/expo-sqlite';
-import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import { listContents, unzip } from 'react-native-zip-archive';
 
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { quickCheckOk } from '@/db/durability';
 import {
   assertSafeLibrary,
+  assertStillImageMedia,
+  hasStillImages,
   isSafeMediaPath,
   liveDraftMediaPaths,
   referencedMediaPaths,
@@ -29,7 +29,7 @@ import {
 } from '@/db/snapshots';
 import { ensureFreeSpace, nativeMd5 } from '@/utils/disk-space';
 import { absolutize, toFileUri } from '@/utils/file-store';
-import migrations from '../../../drizzle/migrations';
+import { migrateSchema } from '@/db/migrate-schema';
 import { plainPath, yieldToUi, zipFlat } from './native-zip';
 import { exportWorkspace } from './workspace';
 import { documentDir } from '@/utils/storage-root';
@@ -39,7 +39,7 @@ import { finishVoiceoverPictureMigration } from '@/db/voiceover-picture-migratio
 import { assertLibraryHistoryOwnership, historyCheckpoint } from '@/db/undo-history';
 import {
   parsePersistedHistory,
-  requiredHistoryMediaPaths,
+  missingHistoryMedia,
   trimPersistedHistory,
 } from '@/db/persisted-history';
 
@@ -98,6 +98,14 @@ function checkUndoMedia(
   available: ReadonlyMap<string, number>,
   omitStale = false,
 ): void {
+  if (hasStillImages(conn)) {
+    assertStillImageMedia(
+      conn.getAllSync(
+        'SELECT still_image AS stillImage FROM segments WHERE still_image IS NOT NULL',
+      ),
+      available,
+    );
+  }
   checkLibraryVoiceoverCorrections(conn, available);
   if (
     !conn
@@ -114,7 +122,7 @@ function checkUndoMedia(
     if (history.checkpoint !== historyCheckpoint(conn, row.id)) {
       if (!omitStale) throw new Error('Undo history does not match its draft.');
       conn.runSync('UPDATE drafts SET undo_history = NULL WHERE id = ?', row.id);
-    } else if ([...requiredHistoryMediaPaths(history)].some((path) => !available.has(path))) {
+    } else if (missingHistoryMedia(history, available)) {
       throw new Error('Undo history media is missing.');
     } else {
       const retained = trimPersistedHistory(
@@ -129,6 +137,16 @@ function checkUndoMedia(
         throw new Error('Undo history exceeds its retention limit.');
       }
     }
+  }
+}
+
+// Both a backup we write and a database we import must drop this install's launch permissions.
+// Backups from before the native-return migration (0028) have no launch permissions.
+function clearNativeReturns(conn: SQLiteDatabase): void {
+  const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(drafts)');
+  if (columns.some((column) => column.name === 'native_return_url')) {
+    conn.execSync('UPDATE drafts SET native_return_url = NULL, upload_ref = NULL');
+    conn.execSync('UPDATE upload_destinations SET native_return_url = NULL');
   }
 }
 
@@ -151,6 +169,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       copy.execSync('PRAGMA journal_mode = DELETE;'); // one self-contained file, no -wal beside it
       // Exports aren't carried: a restored draft merges again instead of trusting a stale one.
       copy.execSync('UPDATE drafts SET merged_signature = NULL, merged_duration_ms = NULL');
+      clearNativeReturns(copy);
       clearLocalTables(copy);
       // Rebuild the copy so deleted endpoint identities cannot travel in unused pages.
       copy.execSync('VACUUM');
@@ -306,12 +325,13 @@ export async function restoreLibraryBackup(
       }
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
-      // Upgrade the disposable staged file itself. On next launch its current schema can
-      // accept the device's local rows, including when this archive predates those tables.
+      // Migrate the staged file so it can receive the phone’s registrations and receipts
+      // at relaunch, even when the archive predates their tables.
       db.execSync('PRAGMA journal_mode = DELETE;'); // only this file will be moved
-      await migrate(drizzle(db), migrations);
+      await migrateSchema(db);
       assertCurrentSchema(db);
       finishVoiceoverPictureMigration(db);
+      clearNativeReturns(db);
       db.execSync('DELETE FROM upload_destinations');
     } catch (e) {
       throw e instanceof Error && e.message === DAMAGED ? e : new Error(DAMAGED);

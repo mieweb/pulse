@@ -73,14 +73,26 @@ afterAll(() => {
 const exportFile = (draftId: string) => join(DOCS, 'drafts', draftId, 'export.mp4');
 
 /** The catalog as the writer projects it (minus the writer's own reads: the model, the format). */
-function project(now = Date.now(), captionModel: string | null = null) {
+function project(
+  now = Date.now(),
+  captionModel: string | null = null,
+  calloutFrames?: ReadonlyMap<string, number>,
+) {
   const rows = lib.queries.readCatalogRows(now, captionModel);
   const exportBytes = new Map<string, number>();
   for (const d of rows.drafts) {
     if (existsSync(exportFile(d.id))) exportBytes.set(d.id, statSync(exportFile(d.id)).size);
   }
   return lib.catalog.projectCatalog(
-    { rows, installationId: INSTALL, audio: AUDIO, root: DOCS, exportBytes, captionModel },
+    {
+      rows,
+      installationId: INSTALL,
+      audio: AUDIO,
+      root: DOCS,
+      exportBytes,
+      captionModel,
+      calloutFrames,
+    },
     now,
   );
 }
@@ -426,6 +438,101 @@ describe('hasCaptions', () => {
       .run();
     expect(has('model-a')).toBe(true);
     expect(has('model-b')).toBe(false); // another model's transcripts don't count
+  });
+
+  it('exposes the saved MP4 only while its callouts and burned captions match the draft', async () => {
+    const id = await lib.drafts.createDraft();
+    const file = `drafts/${id}/segments/overlay.mp4`;
+    await lib.drafts.addSegment(id, {
+      id: 'overlay',
+      originalFilename: file,
+      durationMs: 2000,
+      thumbnail: null,
+    });
+    lib.client.db
+      .update(lib.schema.segments)
+      .set({
+        callouts: JSON.stringify([
+          { id: 'target', type: 'circle', x: 0.4, y: 0.6, startMs: 100, endMs: 900 },
+        ]),
+        captionEdit: JSON.stringify({ file, words: [{ text: 'Look', t0: 10, t1: 50 }] }),
+      })
+      .where(eq(lib.schema.segments.id, 'overlay'))
+      .run();
+    const clips = await lib.drafts.segmentsForDraft(id);
+    const { makeExportOverlays } = jest.requireActual<
+      typeof import('@/features/export/export-overlays')
+    >('@/features/export/export-overlays');
+    const { getDraftCaptions } = jest.requireActual<
+      typeof import('@/features/transcription/draft-captions')
+    >('@/features/transcription/draft-captions');
+    const { setBurnCaptions } = jest.requireActual<typeof import('@/db/callouts')>('@/db/callouts');
+    const overlayKey = makeExportOverlays(clips).key;
+    const { lines, y } = await getDraftCaptions(id);
+    const withCaptions = makeExportOverlays(clips, null, lines, y).key;
+    const save = (key: string) =>
+      lib.drafts.setMergedExport(id, {
+        signature: exportSignature(clips, AUDIO, undefined, key),
+        durationMs: 2000,
+      });
+    const exported = () => draftIn(project(), id)?.export;
+    mkdirSync(dirname(exportFile(id)), { recursive: true });
+    writeFileSync(exportFile(id), 'movie');
+    const oldOverlayKey =
+      '|overlays1 ' + JSON.stringify([[['circle', null, 0.4, 0.6, 100, 900]], [], null]);
+    await save(oldOverlayKey);
+    expect(exported()).toBeUndefined();
+    await save('');
+    expect(exported()).toBeUndefined();
+    await save(overlayKey);
+    expect(exported()).toBeDefined();
+    await setBurnCaptions(id, true);
+    expect(exported()).toBeUndefined();
+    await save(withCaptions);
+    expect(exported()).toBeDefined();
+    await lib.drafts.setDraftCaptionsOff(id, true);
+    expect(exported()).toBeUndefined();
+    await save(overlayKey);
+    expect(exported()).toBeDefined();
+  });
+
+  it('recognizes a migrated callout export only after the same trimmed-source clock is resolved', async () => {
+    const id = await lib.drafts.createDraft();
+    const file = `drafts/${id}/segments/legacy.mp4`;
+    await lib.drafts.addSegment(id, {
+      id: 'legacy-rate',
+      originalFilename: file,
+      durationMs: 5000,
+      thumbnail: null,
+    });
+    lib.client.db
+      .update(lib.schema.segments)
+      .set({
+        editState: JSON.stringify({ startMs: 1015, endMs: 4000, speed: 1, rotation: 0 }),
+        callouts: JSON.stringify([
+          { id: 'old', type: 'arrow', x: 0.5, y: 0.5, startMs: 1035, endMs: 1635 },
+        ]),
+      })
+      .where(eq(lib.schema.segments.id, 'legacy-rate'))
+      .run();
+    const clips = await lib.drafts.segmentsForDraft(id);
+    const { makeExportOverlays } = jest.requireActual<
+      typeof import('@/features/export/export-overlays')
+    >('@/features/export/export-overlays');
+    const frames = new Map([[file, 1000 / 30]]);
+    const overlays = makeExportOverlays(clips, null, [], null, frames);
+    expect(overlays.callouts[0]).toMatchObject({ startMs: 35, endMs: 635 });
+    await lib.drafts.setMergedExport(id, {
+      signature: exportSignature(clips, AUDIO, undefined, overlays.key),
+      durationMs: 3000,
+    });
+    mkdirSync(dirname(exportFile(id)), { recursive: true });
+    writeFileSync(exportFile(id), 'movie');
+    expect(draftIn(project(), id)?.export).toBeUndefined();
+    expect(draftIn(project(Date.now(), null, frames), id)?.export).toBeDefined();
+    expect(
+      draftIn(project(Date.now(), null, new Map([[file, 1000 / 60]])), id)?.export,
+    ).toBeUndefined();
   });
 
   it('is false while the draft’s captions are turned off, and back once they’re on', async () => {

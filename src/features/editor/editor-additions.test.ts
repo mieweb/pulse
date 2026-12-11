@@ -6,8 +6,9 @@ import {
   batchWriting,
   editorAddAnchor,
   editorAddActions,
+  editorAddSections,
   groupAdditions,
-  type ImageBatch,
+  type MediaBatch,
   playheadGoal,
   playheadGoalMs,
 } from './editor-additions';
@@ -46,7 +47,7 @@ describe('editorAddAnchor', () => {
 });
 
 describe('groupAdditions', () => {
-  const start = (): ImageBatch => ({ key: 'photos', writing: [], landed: [] });
+  const start = (): MediaBatch => ({ key: 'photos', writing: [], landed: [] });
   it('makes each addition one step, the playhead after its last clip', () => {
     expect(groupAdditions(null, ['x', 'y'], false)).toEqual({
       steps: [{ ids: ['x', 'y'] }],
@@ -143,22 +144,22 @@ describe('editorAddActions', () => {
       () => 'right',
     );
 
-  it('Photo freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
+  it('Videos and photos freezes the exact source cut as tapped, wherever the playhead moves meanwhile', () => {
     let readLater: (() => ClipAnchor) | null = null;
     const pause = jest.fn();
-    const actions = editorAddActions({
+    const { actions, mediaAction } = editorAddActions({
       anchorNow,
       pause,
-      importVideo: () => {},
-      // As the editor passes it on: read as each image's row is written.
-      importImages: (anchor) => {
+      // As the editor passes it on: read as each clip's row is written.
+      importMedia: (anchor) => {
         readLater = () => anchor;
       },
     });
     playhead = 1200; // 200 source ms inside b
-    actions.find((a) => a.key === 'images')!.onPress();
+    expect(actions.find((a) => a.key === 'import')).toBe(mediaAction);
+    mediaAction.onPress();
     expect(pause).toHaveBeenCalled();
-    // Scrubbed (or played) to c while the first image converts.
+    // Scrubbed (or played) to c while the first clip converts.
     playhead = 3200;
     expect(readLater!()).toEqual({
       before: 'b',
@@ -167,17 +168,31 @@ describe('editorAddActions', () => {
     });
   });
 
-  it('offers Record, Screen and Other Pulse only when they can run', () => {
-    const base = { anchorNow, pause: () => {}, importVideo: () => {}, importImages: () => {} };
-    expect(editorAddActions(base).map((a) => a.key)).toEqual(['import', 'images']);
+  it('groups available video sources between the single Spotlight action and Voiceover in track order', () => {
+    const base = { anchorNow, pause: () => {}, importMedia: () => {} };
+    const openVoiceover = jest.fn();
+    const available = editorAddSections(editorAddActions(base).actions, undefined, openVoiceover);
+    expect(available.map((section) => section.map((action) => action.key))).toEqual([
+      ['import'],
+      ['voiceover'],
+    ]);
+    expect(available[1][0].onPress).toBe(openVoiceover);
     const record = jest.fn();
-    const all = editorAddActions({
+    const { actions: all } = editorAddActions({
       ...base,
       record,
       recordScreen: () => {},
       fromAnotherPulse: () => {},
     });
-    expect(all.map((a) => a.key)).toEqual(['record', 'screen', 'import', 'images', 'another']);
+    const addSpotlight = jest.fn();
+    const sections = editorAddSections(all, addSpotlight, openVoiceover);
+    expect(sections.map((section) => section.map((action) => action.label))).toEqual([
+      ['Add Spotlight'],
+      ['Capture', 'Screen', 'Videos and photos', 'Other Pulse'],
+      ['Voiceover'],
+    ]);
+    sections[0][0].onPress();
+    expect(addSpotlight).toHaveBeenCalledTimes(1);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });
@@ -185,18 +200,17 @@ describe('editorAddActions', () => {
 
   it('appends every media type when the playhead is at the end', () => {
     const add = jest.fn();
-    const actions = editorAddActions({
+    const { actions } = editorAddActions({
       anchorNow,
       pause: () => {},
       record: add,
       recordScreen: add,
-      importVideo: add,
-      importImages: add,
+      importMedia: add,
       fromAnotherPulse: add,
     });
     playhead = 4000;
     for (const action of actions) action.onPress();
-    expect(add).toHaveBeenCalledTimes(5);
+    expect(add).toHaveBeenCalledTimes(4);
     expect(add.mock.calls.every(([anchor]) => anchor === END)).toBe(true);
   });
 });

@@ -149,6 +149,12 @@ export class Directory {
   delete() {
     rmSync(this.path, { recursive: true });
   }
+  /** As on a phone's picked folder: a new, empty file of that name (the type isn't kept here). */
+  createFile(name: string, _mimeType: string | null): File {
+    const file = new File(this.path, name);
+    file.create();
+    return file;
+  }
   list(): (File | Directory)[] {
     return readdirSync(this.path, { withFileTypes: true }).map((e) =>
       e.isDirectory() ? new Directory(this.path, e.name) : new File(this.path, e.name),

@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import {
@@ -19,7 +19,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/icon';
 import { SectionHeader } from '@/components/section-header';
-import { SheetBody } from '@/components/sheet-body';
 import { ThemedText } from '@/components/themed-text';
 import { CardShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import {
@@ -29,11 +28,18 @@ import {
   type BuildConfig,
 } from '@/features/about/build-info';
 import { formatDetails, type DeviceInfo } from '@/features/about/details';
+import { AboutTips } from '@/features/about/about-tips';
 import { ReleaseNoteList } from '@/features/about/release-note-list';
 import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
+import {
+  canSaveToDevice,
+  saveToDevice,
+  savedToast,
+} from '@/features/draft-transfer/save-to-device';
+import { availableSetupGuides } from '@/features/ios-setup/guides';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
 import { useToast } from '@/features/toast/toast-provider';
 import {
@@ -43,6 +49,7 @@ import {
 } from '@/features/upload/pairing/trusted-servers';
 import { APP_PROTOCOL, protocolRangeLabel } from '@/features/upload/core/client-identity';
 import { useTheme } from '@/hooks/use-theme';
+import { closeToHome } from '@/shell/standalone/navigation';
 import { formatCount } from '@/utils/format';
 import { formatDateTime } from '@/utils/relative-date';
 import { userMessage } from '@/utils/user-message';
@@ -65,6 +72,7 @@ const COPY_SLOP = { top: 12, bottom: 12, left: 8, right: 8 };
 const COMPATIBILITY_URL = `https://mieweb.github.io/pulse/compatibility.html?app=${encodeURIComponent(
   build.version,
 )}&protocol=${APP_PROTOCOL.min}-${APP_PROTOCOL.max}`;
+const MP4_FORMAT_URL = 'https://mieweb.github.io/pulse/mp4-format.html';
 
 /** A new GitHub issue on the app's repo: Copy details or Share logs gives it the bug report. */
 const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
@@ -75,7 +83,14 @@ const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
  * and the debug log. Copy details and Share logs put all of it into one bug report.
  */
 export default function AboutScreen() {
+  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const [closeBarHeight, setCloseBarHeight] = useState(0);
+  const hasCaptureGuide = useMemo(
+    () => Platform.OS === 'ios' && availableSetupGuides().length > 0,
+    [],
+  );
+  const openCaptureGuide = () => router.push('/ios-setup');
   const theme = useTheme();
   const { showToast } = useToast();
   // Still checked here: Copy details and the log export carry each server's result.
@@ -92,7 +107,7 @@ export default function AboutScreen() {
       }),
     );
   };
-  const [sharing, setSharing] = useState<'logs' | 'library' | null>(null);
+  const [sharing, setSharing] = useState<'logs' | 'library' | 'save-library' | null>(null);
   const logCount = useMemo(() => logEntries().length, []);
 
   const details = () =>
@@ -159,14 +174,42 @@ export default function AboutScreen() {
     }
   };
 
+  // Android: the same backup, saved in a folder the person picks (its share sheet has no Files
+  // target for a .pulse).
+  const saveLibrary = async () => {
+    if (sharing || backingUp.current) return;
+    backingUp.current = true;
+    setSharing('save-library');
+    try {
+      const saved = await saveToDevice(() => createLibraryBackup(expoDb, Date.now()));
+      if (saved) showToast(savedToast(saved));
+    } catch (e) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t save the library backup',
+        message: userMessage(e, 'Try again.', 'library backup'),
+      });
+    } finally {
+      backingUp.current = false;
+      setSharing(null);
+    }
+  };
+
   // The sheet's own glass is the background, as on the app's other sheets; the cards use their
   // row fill.
   const surface = { backgroundColor: theme.card };
 
   return (
     <View collapsable={false} style={styles.fill}>
-      {/* Release notes vary in length, so About always opens full height and scrolls. */}
-      <SheetBody scrolls style={[styles.content, { paddingBottom: insets.bottom + Spacing.four }]}>
+      {/* The native iOS form sheet sizes its scroll view to the whole sheet. Reserve the
+          measured Close bar (including its safe area) so the last action scrolls clear. */}
+      <ScrollView
+        contentInset={{ bottom: closeBarHeight }}
+        scrollIndicatorInsets={{ bottom: closeBarHeight }}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Platform.OS === 'ios' ? Spacing.three : insets.bottom + Spacing.four },
+        ]}>
         <View style={styles.hero}>
           {/* expo-image, not RN's Image: RN re-fetched and re-decoded the 1024px icon on every
               open (in dev, over Wi-Fi from Metro), so it popped in late or never showed. The
@@ -183,6 +226,8 @@ export default function AboutScreen() {
             <ThemedText themeColor="textSecondary">Version {versionLabel(build)}</ThemedText>
           </View>
         </View>
+
+        {hasCaptureGuide && <AboutTips focused={focused} openCaptureGuide={openCaptureGuide} />}
 
         <Section
           title="Release notes"
@@ -243,7 +288,24 @@ export default function AboutScreen() {
           />
         </Section>
 
-        <Section title="Compatibility" surface={surface}>
+        <Section
+          title="Compatibility"
+          surface={surface}
+          action={
+            hasCaptureGuide && (
+              <Pressable
+                testID="about.iosSetup"
+                accessibilityRole="link"
+                accessibilityLabel="Quick capture guide"
+                onPress={openCaptureGuide}
+                hitSlop={COPY_SLOP}
+                style={({ pressed }) => pressed && styles.pressedIcon}>
+                <ThemedText type="footnote" themeColor="textSecondary" style={styles.guideLink}>
+                  Capture guide
+                </ThemedText>
+              </Pressable>
+            )
+          }>
           {/* Each paired server's own result is on its row in the destinations sheet (home). */}
           <Row label="Upload protocol" value={`v${protocolRangeLabel(APP_PROTOCOL)}`} />
           <Pressable
@@ -257,6 +319,25 @@ export default function AboutScreen() {
             ]}>
             <Icon name="link" size={18} tintColor={theme.accent} scalesWithText />
             <ThemedText themeColor="accent">Compatibility & docs</ThemedText>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              Linking.openURL(MP4_FORMAT_URL).catch(() =>
+                showToast({ kind: 'error', title: 'Couldn’t open the MP4 format guide' }),
+              )
+            }
+            accessibilityRole="link"
+            accessibilityLabel="Shared MP4 format"
+            accessibilityHint="Opens the proposed format for sharing Pulse videos in your browser"
+            style={({ pressed }) => [
+              styles.inlineButton,
+              { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
+              pressed && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <Icon name="link" size={18} tintColor={theme.accent} scalesWithText />
+            <ThemedText themeColor="accent" style={styles.linkLabel}>
+              Shared MP4 format
+            </ThemedText>
           </Pressable>
         </Section>
 
@@ -305,6 +386,31 @@ export default function AboutScreen() {
             )}
             <ThemedText themeColor="accent">Share library backup</ThemedText>
           </Pressable>
+          {canSaveToDevice(Platform.OS) && (
+            <Pressable
+              onPress={() => void saveLibrary()}
+              disabled={sharing !== null}
+              accessibilityRole="button"
+              accessibilityLabel="Save library backup to device"
+              accessibilityHint="Saves every draft, its videos, captions and settings as one .pulse file in a folder you choose. Upload tokens are left out."
+              accessibilityState={{ busy: sharing === 'save-library', disabled: sharing !== null }}
+              style={({ pressed }) => [
+                styles.inlineButton,
+                pressed && { backgroundColor: theme.backgroundSelected },
+              ]}>
+              {sharing === 'save-library' ? (
+                <ActivityIndicator size="small" color={theme.accent} />
+              ) : (
+                <Icon
+                  name="square.and.arrow.down"
+                  size={18}
+                  tintColor={theme.accent}
+                  scalesWithText
+                />
+              )}
+              <ThemedText themeColor="accent">Save library backup to device</ThemedText>
+            </Pressable>
+          )}
           <ThemedText type="footnote" themeColor="textSecondary" style={styles.note}>
             Recent app activity, kept on this device ({formatCount(logCount, 'entry', 'entries')}).
             Upload tokens are removed before anything is saved.
@@ -340,11 +446,34 @@ export default function AboutScreen() {
             <ThemedText themeColor="accent">Report an issue</ThemedText>
           </Pressable>
         </Section>
-      </SheetBody>
+      </ScrollView>
+
+      {Platform.OS === 'ios' && (
+        <View
+          onLayout={(event) => setCloseBarHeight(event.nativeEvent.layout.height)}
+          style={[
+            styles.closeBar,
+            {
+              backgroundColor: theme.groupedBackground,
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, Spacing.two),
+            },
+          ]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close About"
+            onPress={closeToHome}
+            style={styles.footerClose}>
+            <ThemedText type="subheadlineEmphasized" themeColor="accent">
+              Close
+            </ThemedText>
+          </Pressable>
+        </View>
+      )}
 
       {/* The app's sheet close control, top right, level with the app icon. */}
       <Pressable
-        onPress={() => router.back()}
+        onPress={closeToHome}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel="Close"
@@ -499,6 +628,14 @@ function TrustedServerRow({ server }: { server: string }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  closeBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  footerClose: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   close: { position: 'absolute', top: Spacing.five, right: Spacing.four },
   content: { paddingTop: Spacing.five, paddingHorizontal: Spacing.four, gap: Spacing.four },
   // Leading-aligned like the app's other sheets: the icon, then the name and version beside it.
@@ -510,6 +647,8 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.five,
   },
   heroText: { flex: 1, gap: Spacing.half },
+  guideLink: { textDecorationLine: 'underline' },
+  linkLabel: { flexShrink: 1 },
   appIcon: {
     width: 64,
     height: 64,

@@ -15,7 +15,7 @@ export type Tip = {
 };
 
 /**
- * Every tip in the app. Each shows once, at the moment it's useful. Once shown, it's gone for good
+ * The onboarding tips. Each shows once, at the moment it's useful. Once shown, it's gone for good
  * when it's closed or its moment passes; before it shows, its moment passing only puts it off, and
  * only the action it teaches retires it (`useTip`). They replace the old three-page tour: the
  * welcome screen says what Pulse is, the tips teach the controls where they are.
@@ -49,3 +49,24 @@ export const TIPS = {
 } as const satisfies Record<string, Tip>;
 
 export type TipId = keyof typeof TIPS;
+
+/** Repeatable help requested by holding a control in the editor's playback ribbon. */
+export const RIBBON_HELP = {
+  cards: {
+    title: 'Cards',
+    message: 'See one card per beat. Drag a card to reorder it.',
+    symbol: 'rectangle.split.3x1',
+  },
+  tracks: {
+    title: 'Tracks',
+    message: 'See video and audio tracks. Drag the timeline to scrub.',
+    symbol: 'waveform',
+  },
+  snap: {
+    title: 'Snap',
+    message: 'Snap the playhead to nearby cuts and narration edges as you drag.',
+    symbol: 'magnet',
+  },
+} as const satisfies Record<string, Pick<Tip, 'title' | 'message' | 'symbol'>>;
+
+export type RibbonHelpId = keyof typeof RIBBON_HELP;

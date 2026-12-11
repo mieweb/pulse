@@ -37,15 +37,33 @@ export type UploadPart = {
   /** The TUS upload's URL once created: HEAD it for the offset to resume from. */
   tusUrl: string | null;
   done: boolean;
+  /** Only new Send snapshots can negotiate. Keep the original parts for a renewed target. */
+  publication?: { mode: 'pending' | 'legacy' } | { mode: 'mp4-v1'; file: string; bytes: number };
 };
 
 const ROLES: readonly UploadPart['role'][] = ['captions', 'manifest', 'thumbnail', 'video'];
+
+function validPublication(value: unknown, role: unknown): boolean {
+  if (value === undefined) return true; // Existing jobs have only the original parts.
+  if (role !== 'video' || !value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
+  return (
+    p.mode === 'pending' ||
+    p.mode === 'legacy' ||
+    (p.mode === 'mp4-v1' &&
+      typeof p.file === 'string' &&
+      typeof p.bytes === 'number' &&
+      Number.isSafeInteger(p.bytes) &&
+      p.bytes > 0)
+  );
+}
 
 function isPart(v: unknown): v is UploadPart {
   if (typeof v !== 'object' || v === null) return false;
   const p = v as Record<string, unknown>;
   return (
     ROLES.includes(p.role as UploadPart['role']) &&
+    validPublication(p.publication, p.role) &&
     (p.artifactId === null || typeof p.artifactId === 'string') &&
     typeof p.file === 'string' &&
     typeof p.bytes === 'number' &&
@@ -121,34 +139,23 @@ export function notifyUploadJobs(draftIds: readonly string[]): void {
 /** Why an edit path takes a job out of the outbox (the host's `releaseUploadTarget` reason). */
 export type JobChangeReason = 'edited' | 'deleted';
 
-let cancelHook: ((draftId: string, reason: JobChangeReason) => void) | null = null;
+type JobCancelHook = (draftId: string, reason: JobChangeReason, tx: Tx) => (() => void) | void;
+let cancelHook: JobCancelHook | null = null;
 
-/**
- * Install what takes a draft's job out when the draft is edited, moved or deleted: the outbox's
- * `cancelJob` (features/upload/core/outbox.ts registers it when it loads), which also releases
- * the host's target and deletes the job's TUS uploads. Kept here so db/ imports no feature code.
- * `null` uninstalls it (tests).
- */
-export function setJobCancelHook(
-  hook: ((draftId: string, reason: JobChangeReason) => void) | null,
-): void {
+/** The outbox supplies the transaction's cancel transition and its post-commit effects. */
+export function setJobCancelHook(hook: JobCancelHook | null): void {
   cancelHook = hook;
 }
 
-/**
- * Take the draft's job out before an edit or delete changes the draft (pulse-schema.md §3.3: a
- * queued, paused or failed job is deleted; the next Send makes a new clientKey). Throws
- * `draft.locked` if the job locked meanwhile. Called by drafts.ts only when the draft has a job.
- *
- * Without the outbox loaded the row is still deleted here, so a queued job can never send the
- * pre-edit cut; the host isn't told (its server sweeps the abandoned upload).
- */
 export function cancelJobForChange(draftId: string, reason: JobChangeReason): void {
-  if (cancelHook) {
-    cancelHook(draftId, reason);
-    return;
-  }
-  const gone = db
+  const afterCommit = db.transaction((tx) => cancelJobForChangeInTransaction(tx, draftId, reason));
+  afterCommit?.();
+}
+
+/** Remove a waiting job with its edit. Notify observers and release the host target after commit. */
+export function cancelJobForChangeInTransaction(tx: Tx, draftId: string, reason: JobChangeReason) {
+  if (cancelHook) return cancelHook(draftId, reason, tx);
+  const gone = tx
     .delete(uploadJobs)
     .where(
       and(eq(uploadJobs.draftId, draftId), notInArray(uploadJobs.state, [...LOCKED_JOB_STATES])),
@@ -156,7 +163,11 @@ export function cancelJobForChange(draftId: string, reason: JobChangeReason): vo
     .returning({ draftId: uploadJobs.draftId })
     .all();
   if (gone.length > 0) {
-    console.warn(`[upload-jobs] job for ${draftId} dropped (${reason}) without the outbox loaded`);
-    notifyUploadJobs([draftId]);
+    return () => {
+      console.warn(
+        `[upload-jobs] job for ${draftId} dropped (${reason}) without the outbox loaded`,
+      );
+      notifyUploadJobs([draftId]);
+    };
   }
 }

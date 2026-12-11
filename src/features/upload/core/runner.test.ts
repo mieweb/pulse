@@ -121,6 +121,7 @@ type VaultUpload = {
   artifactId: string;
   kind: string;
   relatedTo: string | null;
+  pulseFormat?: string;
   length: number;
   offset: number;
   uploadId: string;
@@ -228,6 +229,7 @@ class Vault {
         artifactId: meta.artifactId,
         kind: meta.kind,
         relatedTo: meta.relatedTo ?? null,
+        pulseFormat: meta.pulseFormat,
         length: Number(headers['Upload-Length']),
         offset: 0,
         uploadId: who,
@@ -297,6 +299,8 @@ function makeProcess(
     onTarget?: (r: UploadTargetRequest, t: HostUploadTarget) => HostUploadTarget;
     cancelOrphans?: (live: readonly string[]) => Promise<number>;
     attachRunning?: RunnerDeps['attachRunning'];
+    checkCapabilities?: RunnerDeps['checkCapabilities'];
+    packSendFile?: RunnerDeps['packSendFile'];
   } = {},
 ) {
   let ops = 0;
@@ -366,6 +370,8 @@ function makeProcess(
     uploadChunk,
     cancelOrphans: opts.cancelOrphans ?? (async () => 0),
     attachRunning: opts.attachRunning ?? (async () => null),
+    ...(opts.checkCapabilities && { checkCapabilities: opts.checkCapabilities }),
+    ...(opts.packSendFile && { packSendFile: opts.packSendFile }),
     checksum: async () => 'md5:00',
     isForeground: () => opts.foreground ?? true,
     canUpload: () => true,
@@ -508,6 +514,60 @@ function expectOneUpload(vault: Vault, id: string, clientKey: string) {
 // ---- tests -------------------------------------------------------------------------------------
 
 describe('the job loop', () => {
+  it.each([true, false])(
+    'freezes the negotiated format through a restart (singleFileMp4=%s)',
+    async (singleFileMp4) => {
+      const id = 'negotiated-' + singleFileMp4;
+      const vault = new Vault();
+      const parts = partsFor(id);
+      parts[3].publication = { mode: 'pending' };
+      jest.mocked(writeSendFiles).mockResolvedValueOnce({ parts, bytesTotal: VIDEO_BYTES });
+      await queued(id);
+      const check = jest.fn<RunnerDeps['checkCapabilities']>(async () => ({
+        ok: true,
+        protocol: 2,
+        capabilities: {
+          protocolVersion: 2,
+          minSupportedVersion: 1,
+          maxSupportedVersion: 2,
+          singleFileMp4,
+        },
+      }));
+      const packed = {
+        mode: 'mp4-v1' as const,
+        file: `drafts/${id}/send/published.mp4`,
+        bytes: VIDEO_BYTES + 61,
+      };
+      const pack = jest.fn<RunnerDeps['packSendFile']>(async () => {
+        writeDoc(packed.file, packed.bytes);
+        return packed;
+      });
+      // Kill the process immediately after its first POST. A new decision here could cause the
+      // client to send sidecars for one layout and later resume the other layout's video.
+      const interrupted = makeProcess(vault, {
+        checkCapabilities: check,
+        packSendFile: pack,
+        killAt: 2,
+        mode: 'after',
+      });
+      void interrupted.runner.drain();
+      await untilDead(interrupted);
+      expect(getUploadJob(id)?.bytesTotal).toBe(singleFileMp4 ? packed.bytes : VIDEO_BYTES);
+      const restarted = makeProcess(vault, { checkCapabilities: check, packSendFile: pack });
+      await bootAndSettle(restarted, id);
+      const finished = [...vault.complete.values()];
+      expect(finished.map((v) => v.kind)).toEqual(
+        singleFileMp4 ? ['video'] : ['captions', 'project', 'thumbnail', 'video'],
+      );
+      expect(finished.at(-1)).toMatchObject({
+        pulseFormat: singleFileMp4 ? 'mp4-v1' : undefined,
+        length: singleFileMp4 ? packed.bytes : VIDEO_BYTES,
+      });
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(pack).toHaveBeenCalledTimes(singleFileMp4 ? 1 : 0);
+    },
+  );
+
   it('uploads the parts in order with the target token, then retires on the outcome', async () => {
     const vault = new Vault();
     const sent = await queued('d-clean');
@@ -1098,6 +1158,39 @@ describe('the job loop', () => {
     expect(progress).toContain(VIDEO_BYTES);
     expectOneUpload(vault, 'd-attach', sent.clientKey);
   });
+
+  it.each([
+    ['followed a redirect', 'd-attach-followed', { status: 204, headers: {}, redirected: true }],
+    ['answered a redirect', 'd-attach-307', { status: 307, headers: { location: 'https://x/y' } }],
+  ])(
+    'fails a resumed upload whose background task %s, before any HEAD or PATCH',
+    async (_how, draftId, ended) => {
+      const vault = new Vault();
+      await queued(draftId);
+      const first = makeProcess(vault, { killAt: 13, mode: 'mid' }); // half the video stored
+      void first.runner.drain();
+      await untilDead(first);
+      const patchesBefore = vault.patches.length;
+
+      let second: ReturnType<typeof makeProcess>;
+      second = makeProcess(vault, {
+        attachRunning: async () => {
+          second.labels.push('attach');
+          return ended;
+        },
+      });
+      await second.runner.boot();
+      await second.runner.idle();
+
+      expect(second.labels).toContain('attach');
+      expect(second.labels.filter((l) => /^(HEAD|PATCH) /.test(l))).toEqual([]);
+      expect(vault.patches.length).toBe(patchesBefore);
+      expect(getUploadJob(draftId)).toMatchObject({
+        state: 'failed',
+        lastErrorCode: 'upload.refused',
+      });
+    },
+  );
 });
 
 describe("PulseKit's background uploader (native-chunk-upload.ts)", () => {

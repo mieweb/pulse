@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { undoAdditionBatch, undoAdditionSnapshot, type UndoStacks } from '@/core/undo-additions';
-import type { AddedStep, NarrationCaptionStep } from '@/core/types/editor-history';
+import type { AddedStep, LegacyCutAnchors, Step } from '@/core/types/editor-history';
 import { absolutize } from '@/utils/file-store';
 import type { db } from './client';
 import type { SplitReceipt } from './drafts';
@@ -14,6 +14,7 @@ import {
   assertHistoryOwnership,
   historyMediaPaths,
   parsePersistedHistory,
+  serializePersistedHistory,
   trimPersistedHistory,
   type PersistedHistory,
 } from './persisted-history';
@@ -43,6 +44,7 @@ export function trimAdditionHistory(
 export function additionHistoryBefore(
   conn: SQLiteDatabase,
   draftId: string,
+  source: 'active' | 'persisted' = 'active',
 ): PersistedHistory | null {
   try {
     const row = drizzle(conn)
@@ -52,7 +54,7 @@ export function additionHistoryBefore(
       .get();
     const stored = parsePersistedHistory(row?.value, draftId);
     if (stored) assertHistoryOwnership(stored, draftId, historyOwners(conn));
-    const active = undoAdditionSnapshot(draftId);
+    const active = source === 'active' && undoAdditionSnapshot(draftId);
     const history = active
       ? { version: 1 as const, checkpoint: historyCheckpoint(conn, draftId), ...active }
       : stored;
@@ -71,6 +73,7 @@ export function checkpointInsertedClips(
   before: PersistedHistory | null,
   ids: string[],
   splits: readonly SplitReceipt[],
+  legacyAnchors?: LegacyCutAnchors,
 ): AdditionHistory {
   const batchKey = undoAdditionBatch(draftId, ids);
   const past = [...(before?.past ?? [])];
@@ -86,6 +89,7 @@ export function checkpointInsertedClips(
       ? { splits: [...(prior?.splits ?? []), ...splits] }
       : {}),
     ...(batchKey ? { batchKey } : {}),
+    ...(legacyAnchors ? { legacyAnchors } : {}),
   };
   if (at >= 0) past[at] = step;
   else past.push(step);
@@ -99,12 +103,12 @@ export function checkpointHistoryStacks(
   draftId: string,
   before: PersistedHistory | null,
   stacks: UndoStacks,
-  required?: NarrationCaptionStep,
+  required?: Step,
   otherWritesPending = false,
 ): AdditionHistory {
   const next = trimAdditionHistory(conn, draftId, stacks);
   if (required && !next.past.includes(required) && !next.future.includes(required))
-    throw new Error('This caption edit is too large to keep in Undo history.');
+    throw new Error('This edit is too large to keep in Undo history.');
   // Another optimistic write still owns its eventual rows. Keep the retained media named, but
   // a crash must never attach these stacks to a partially committed draft. The editor's normal
   // write barrier replaces this provisional checkpoint when all outstanding writes have settled.
@@ -115,7 +119,9 @@ export function checkpointHistoryStacks(
     : [];
   if (removed.length) noteHeldFiles(tx, removed);
   tx.update(drafts)
-    .set({ undoHistory: next.past.length || next.future.length ? JSON.stringify(next) : null })
+    .set({
+      undoHistory: next.past.length || next.future.length ? serializePersistedHistory(next) : null,
+    })
     .where(eq(drafts.id, draftId))
     .run();
   return {

@@ -1,8 +1,10 @@
+import { readCalloutData, validCallout } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
-import { editedThumbRelPath, thumbRelPath } from '@/utils/media-paths';
+import { editedThumbRelPath, isStillImagePath, thumbRelPath } from '@/utils/media-paths';
 
-import type { AddedStep, Snapshot, Step } from '@/core/types/editor-history';
+import { validVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import type { AddedStep, LegacyCutAnchors, Snapshot, Step } from '@/core/types/editor-history';
 
 /** Versioned data only: coalescing windows and in-flight operations never survive a checkpoint. */
 export type PersistedHistory = {
@@ -38,6 +40,15 @@ const safePath = (value: unknown): value is string =>
   !value.includes('\\') &&
   value.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 
+/** Omit absent beat titles so older readers can still open history for untitled clips. */
+export function serializePersistedHistory(history: PersistedHistory): string {
+  return JSON.stringify(history, function (key, value) {
+    return key === 'title' && value === null && typeof this.durationMs === 'number'
+      ? undefined
+      : value;
+  });
+}
+
 /** UTF-8 size without relying on a browser-only TextEncoder in React Native. */
 function byteLength(value: string): number {
   let bytes = 0;
@@ -70,12 +81,15 @@ function validCaption(value: unknown): boolean {
 }
 
 function validSnapshot(value: unknown): value is Snapshot {
-  if (!object(value) || !keys(value, ['order', 'edits', 'captions', 'captionY'])) return false;
+  if (!object(value) || !keys(value, ['order', 'edits', 'captions', 'captionY', 'fixedStillEnds']))
+    return false;
   if (!ids(value.order) || !object(value.edits) || !object(value.captions)) return false;
   const order = new Set(value.order);
   return (
     (value.captionY === null ||
       (finite(value.captionY) && value.captionY >= 0 && value.captionY <= 1)) &&
+    (value.fixedStillEnds === undefined ||
+      (ids(value.fixedStillEnds) && value.fixedStillEnds.every((id) => order.has(id)))) &&
     Object.keys(value.edits).length === order.size &&
     Object.keys(value.captions).length === order.size &&
     Object.entries(value.edits).every(([id, edit]) => order.has(id) && nullableString(edit)) &&
@@ -93,13 +107,17 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'addedAt',
       'voiceoverLineage',
       'label',
+      'title',
       'originalFilename',
+      'stillImage',
+      'holdEndMs',
       'durationMs',
       'editedFilename',
       'editedDurationMs',
       'editState',
       'thumbnail',
       'captionEdit',
+      'callouts',
     ])
   )
     return false;
@@ -113,7 +131,10 @@ function validRow(value: unknown, draftId: string): value is Segment {
       (typeof value.voiceoverLineage === 'string' &&
         isId(value.voiceoverLineage.replace(/^original:/, '')))) &&
     nullableString(value.label) &&
+    (value.title == null || typeof value.title === 'string') &&
     safePath(value.originalFilename) &&
+    (value.stillImage == null || isStillImagePath(value.stillImage)) &&
+    (value.holdEndMs == null || (integer(value.holdEndMs) && value.holdEndMs >= 0)) &&
     finite(value.durationMs) &&
     value.durationMs >= 0 &&
     (value.editedFilename === null || safePath(value.editedFilename)) &&
@@ -121,6 +142,8 @@ function validRow(value: unknown, draftId: string): value is Segment {
       (finite(value.editedDurationMs) && value.editedDurationMs >= 0)) &&
     nullableString(value.editState) &&
     (value.thumbnail === null || safePath(value.thumbnail)) &&
+    (value.callouts == null ||
+      (typeof value.callouts === 'string' && !!readCalloutData(value.callouts))) &&
     validCaption(value.captionEdit)
   );
 }
@@ -189,8 +212,64 @@ function validSplit(value: unknown, draftId: string): value is SplitReceipt {
   );
 }
 
+function validLegacyCutAnchors(value: unknown): value is LegacyCutAnchors {
+  if (!object(value) || !keys(value, ['after', 'before', 'holds']) || !object(value.before))
+    return false;
+  const { before, after, holds } = value;
+  if (
+    typeof after !== 'string' ||
+    !validVoiceoverAnchor(after) ||
+    !Object.entries(before).every(
+      ([id, prior]) => isId(id) && nullableString(prior) && prior !== after,
+    )
+  )
+    return false;
+  if (holds === undefined) return Object.keys(before).length > 0;
+  return (
+    object(holds) &&
+    Object.keys(holds).length > 0 &&
+    Object.entries(holds).every(
+      ([id, cuts]) =>
+        isId(id) &&
+        Array.isArray(cuts) &&
+        cuts.length > 0 &&
+        cuts.every(
+          (c) =>
+            object(c) &&
+            keys(c, ['lineage', 'holdAtMs', 'startMs', 'inMs', 'fromMs', 'toMs']) &&
+            typeof c.lineage === 'string' &&
+            c.lineage.length > 0 &&
+            finite(c.holdAtMs) &&
+            c.holdAtMs > 0 &&
+            finite(c.startMs) &&
+            c.startMs >= 0 &&
+            finite(c.inMs) &&
+            c.inMs >= 0 &&
+            finite(c.fromMs) &&
+            c.fromMs > c.inMs &&
+            finite(c.toMs) &&
+            c.toMs >= 0 &&
+            c.toMs < c.fromMs,
+        ),
+    )
+  );
+}
+
 function validStep(value: unknown, draftId: string, direction: 'past' | 'future'): value is Step {
   if (!object(value)) return false;
+  if (value.kind === 'callout') {
+    return (
+      keys(value, ['kind', 'clipId', 'before', 'after', 'index', 'refinable']) &&
+      isId(value.clipId) &&
+      integer(value.index) &&
+      value.index >= 0 &&
+      (value.before === null || validCallout(value.before)) &&
+      (value.after === null || validCallout(value.after)) &&
+      (value.before !== null || value.after !== null) &&
+      (value.before === null || value.after === null || value.before.id === value.after.id) &&
+      (value.refinable === undefined || (value.refinable === true && value.before === null))
+    );
+  }
   if (value.kind === 'narrationCaption') {
     if (
       !keys(value, ['kind', 'takeId', 'before', 'after']) ||
@@ -212,12 +291,17 @@ function validStep(value: unknown, draftId: string, direction: 'past' | 'future'
     return keys(value, ['kind', 'snapshot']) && validSnapshot(value.snapshot);
   if (!(
     value.kind === 'added' &&
-    keys(value, ['kind', 'ids', 'taken', 'splits', 'batchKey']) &&
+    keys(value, ['kind', 'ids', 'taken', 'splits', 'batchKey', 'legacyAnchors']) &&
     ids(value.ids) &&
     (direction === 'past' ? value.taken === null : validTaken(value.taken, draftId)) &&
     (value.splits === undefined ||
       (Array.isArray(value.splits) && value.splits.every((split) => validSplit(split, draftId)))) &&
-    (value.batchKey === undefined || typeof value.batchKey === 'string')
+    (value.batchKey === undefined || typeof value.batchKey === 'string') &&
+    (value.legacyAnchors === undefined ||
+      (value.batchKey === undefined &&
+        Array.isArray(value.splits) &&
+        value.splits.length > 0 &&
+        validLegacyCutAnchors(value.legacyAnchors)))
   ))
     return false;
   return validReplayRows(value as AddedStep);
@@ -285,6 +369,7 @@ export function parsePersistedHistory(
     for (const taken of takenFrom(step)) {
       for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
         row.addedAt ??= 0;
+        row.title ??= null;
         const lineage = lineages.get(row.id);
         if (lineage && row.voiceoverLineage == null) row.voiceoverLineage = lineage;
       }
@@ -319,7 +404,8 @@ export function historyPictureLineages(history: PersistedHistory | null): Map<st
 export function historyClipIds(history: PersistedHistory): Set<string> {
   const out = new Set<string>();
   for (const step of [...history.past, ...history.future]) {
-    if (step.kind === 'state') {
+    if (step.kind === 'callout') out.add(step.clipId);
+    else if (step.kind === 'state') {
       step.snapshot.order.forEach((id) => out.add(id));
       Object.keys(step.snapshot.edits).forEach((id) => out.add(id));
       Object.keys(step.snapshot.captions).forEach((id) => out.add(id));
@@ -367,6 +453,15 @@ export function assertHistoryOwnership(
     if (owner !== undefined && owner !== draftId) throw new Error(BAD_HISTORY);
   }
   for (const step of [...history.past, ...history.future]) {
+    if (step.kind === 'added' && step.legacyAnchors) {
+      for (const id of [
+        ...Object.keys(step.legacyAnchors.before),
+        ...Object.keys(step.legacyAnchors.holds ?? {}),
+      ]) {
+        const owner = owners.takes.get(id);
+        if (owner && owner.draftId !== draftId) throw new Error(BAD_HISTORY);
+      }
+    }
     if (step.kind !== 'narrationCaption') continue;
     const owner = owners.takes.get(step.takeId);
     if (
@@ -388,6 +483,7 @@ function requiredPaths(step: Step): Set<string> {
   for (const taken of takenFrom(step)) {
     for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
       out.add(row.originalFilename);
+      if (row.stillImage) out.add(row.stillImage);
       if (row.editedFilename) out.add(row.editedFilename);
       caption(row.captionEdit);
     }
@@ -399,6 +495,16 @@ function requiredPaths(step: Step): Set<string> {
 /** Sources needed for replay, excluding optional thumbnails that can be regenerated. */
 export function requiredHistoryMediaPaths(history: PersistedHistory): Set<string> {
   return new Set([...history.past, ...history.future].flatMap((step) => [...requiredPaths(step)]));
+}
+
+/** Both project documents and SQLite backups must carry usable sources for dormant clips. */
+export function missingHistoryMedia(
+  history: PersistedHistory,
+  available: ReadonlyMap<string, number>,
+): boolean {
+  return [...requiredHistoryMediaPaths(history)].some(
+    (path) => !available.has(path) || (isStillImagePath(path) && available.get(path)! <= 0),
+  );
 }
 
 /** Every reference, also covering pristine/baked thumbnails of dormant clips. */
@@ -440,6 +546,7 @@ export function remapPersistedHistory(
     id: mapId(value.id),
     draftId: remap.draftId,
     originalFilename: mapPath(value.originalFilename),
+    stillImage: value.stillImage ? mapPath(value.stillImage) : null,
     editedFilename: value.editedFilename === null ? null : mapPath(value.editedFilename),
     thumbnail: value.thumbnail === null ? null : mapPath(value.thumbnail),
     captionEdit: caption(value.captionEdit),
@@ -456,7 +563,29 @@ export function remapPersistedHistory(
     })),
     ...(value.replaced ? { replaced: value.replaced.map(row) } : {}),
   });
+  const cutAnchors = (anchors: LegacyCutAnchors) => {
+    const remapTakes = <T>(values: Record<string, T>) =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([oldId, value]) => {
+          const id = remap.mapTakeId?.(oldId);
+          return id ? [[id, value]] : [];
+        }),
+      );
+    const before = remapTakes(anchors.before);
+    const holds = remapTakes(anchors.holds ?? {});
+    // A deleted take travels without its recording. Picture Undo still transfers in full.
+    return Object.keys(before).length || Object.keys(holds).length
+      ? {
+          legacyAnchors: {
+            before,
+            after: anchors.after,
+            ...(Object.keys(holds).length && { holds }),
+          },
+        }
+      : {};
+  };
   const step = (value: Step): Step[] => {
+    if (value.kind === 'callout') return [{ ...value, clipId: mapId(value.clipId) }];
     if (value.kind === 'narrationCaption') {
       // Text-only history cannot resurrect a deleted take or independently retain its CAF.
       const takeId = remap.mapTakeId?.(value.takeId);
@@ -471,6 +600,9 @@ export function remapPersistedHistory(
             snapshot: {
               ...value.snapshot,
               order: value.snapshot.order.map(mapId),
+              ...(value.snapshot.fixedStillEnds && {
+                fixedStillEnds: value.snapshot.fixedStillEnds.map(mapId),
+              }),
               edits: Object.fromEntries(
                 Object.entries(value.snapshot.edits).map(([id, edit]) => [mapId(id), edit]),
               ),
@@ -486,6 +618,7 @@ export function remapPersistedHistory(
             kind: 'added',
             ids: value.ids.map(mapId),
             taken: value.taken ? taken(value.taken) : null,
+            ...(value.legacyAnchors ? cutAnchors(value.legacyAnchors) : {}),
             ...(value.splits
               ? {
                   splits: value.splits.map((split) => ({
@@ -549,7 +682,7 @@ export function trimPersistedHistory(
   };
   const tooLarge = () => {
     if (out.past.length + out.future.length > HISTORY_MAX_STEPS) return true;
-    if (byteLength(JSON.stringify(out)) > HISTORY_MAX_JSON_BYTES) return true;
+    if (byteLength(serializePersistedHistory(out)) > HISTORY_MAX_JSON_BYTES) return true;
     let total = 0;
     for (const path of historyMediaPaths(out)) {
       if (livePaths.has(path)) continue;

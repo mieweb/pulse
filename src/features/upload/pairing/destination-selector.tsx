@@ -33,6 +33,7 @@ export function DestinationSelector({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={styles.rail}
       contentContainerStyle={styles.row}
       accessibilityRole="radiogroup">
       {destinations.map((d) => {
@@ -89,6 +90,8 @@ const CHECK_DISC = CHECK_SIZE + 2;
 const CORNER_INSET = Radius.button * (1 - Math.SQRT1_2);
 
 const styles = StyleSheet.create({
+  // Out by the row's lead-in, so the first chip lines up with the content beside the rail.
+  rail: { marginLeft: -Spacing.half },
   // Room for the chips' shadows, and for the check that overhangs a selected chip's top-right
   // corner: a horizontal scroll view clips at its edges.
   row: {

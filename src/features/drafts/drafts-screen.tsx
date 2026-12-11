@@ -1,6 +1,15 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  Pressable,
+  StyleSheet,
+  type TextLayoutEvent,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionMenu, type Anchor } from '@/components/action-menu';
@@ -12,6 +21,7 @@ import { FloatShadow, Opacity, Radius, Spacing } from '@/constants/theme';
 import { deleteDraft, draftListQuery, duplicateDraft, renameDraft } from '@/db/drafts';
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
@@ -35,7 +45,6 @@ const DevSeedRow = __DEV__
 
 /** How often the cards' date labels ("Just now", "Today, 2:30 PM", …) re-evaluate. */
 const DATE_LABEL_REFRESH_MS = 60_000;
-const HOME_FAB_SIZE = 60;
 
 /**
  * Home: the drafts, newest first, with rename, duplicate, delete and `.pulse` import and export,
@@ -70,7 +79,7 @@ export function DraftsScreen({
   // and turns each card into a checkbox; `selectedIds` tracks the chosen drafts.
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const { busy, state: transferState, shareDrafts, importDrafts } = useDraftTransfer();
+  const { busy, state: transferState, shareDrafts, saveDrafts, importDrafts } = useDraftTransfer();
   const { showToast } = useToast();
 
   // Appearance preference (system-follow / pinned light / pinned dark), persisted so it
@@ -131,6 +140,8 @@ export function DraftsScreen({
 
   const exporting = transferState === 'exporting';
   const shareDisabled = selectedIds.size === 0 || (busy && !exporting);
+  const saving = transferState === 'saving';
+  const saveDisabled = selectedIds.size === 0 || (busy && !saving);
 
   const toggleSelectAll = () =>
     setSelectedIds(allSelected ? new Set() : new Set(visibleDrafts.map((d) => d.id)));
@@ -191,30 +202,18 @@ export function DraftsScreen({
   return (
     <ThemedView type="groupedBackground" style={styles.container}>
       {selectionMode ? (
-        <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-          <Pressable
-            onPress={exitSelection}
-            hitSlop={12}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.selectionAction, pressed && styles.pressedText]}>
-            <ThemedText themeColor="accent">Cancel</ThemedText>
-          </Pressable>
-          <ThemedText type="subheadlineEmphasized">
-            {selectedIds.size === 0
+        <SelectionHeader
+          paddingTop={insets.top + Spacing.three}
+          title={
+            selectedIds.size === 0
               ? 'Select drafts'
-              : formatCount(selectedIds.size, 'selected', 'selected')}
-          </ThemedText>
-          <Pressable
-            onPress={toggleSelectAll}
-            hitSlop={12}
-            accessibilityRole="button"
-            disabled={visibleDrafts.length === 0}
-            style={({ pressed }) => [styles.selectionAction, pressed && styles.pressedText]}>
-            <ThemedText themeColor={visibleDrafts.length === 0 ? 'textSecondary' : 'accent'}>
-              {allSelected ? 'Deselect all' : 'Select all'}
-            </ThemedText>
-          </Pressable>
-        </View>
+              : formatCount(selectedIds.size, 'selected', 'selected')
+          }
+          onCancel={exitSelection}
+          selectAllLabel={allSelected ? 'Deselect all' : 'Select all'}
+          onSelectAll={toggleSelectAll}
+          selectAllDisabled={visibleDrafts.length === 0}
+        />
       ) : (
         <View style={[styles.header, styles.headerEnd, { paddingTop: insets.top + Spacing.three }]}>
           <View style={styles.headerActions}>
@@ -231,7 +230,7 @@ export function DraftsScreen({
                   styles.headerButton,
                   pressed && { backgroundColor: theme.backgroundSelected },
                 ]}>
-                <Icon name="xmark" size={20} tintColor={theme.text} />
+                <Icon name="xmark" size={20} tintColor={theme.text} scalesWithText={1.3} />
                 <ThemedText type="caption2" style={styles.headerButtonLabel}>
                   Close
                 </ThemedText>
@@ -258,6 +257,7 @@ export function DraftsScreen({
                   name="square.and.arrow.down"
                   size={20}
                   tintColor={busy ? theme.textSecondary : theme.text}
+                  scalesWithText={1.3}
                 />
               )}
               <ThemedText
@@ -282,7 +282,12 @@ export function DraftsScreen({
                 visibleDrafts.length === 0 && styles.disabled,
                 pressed && { backgroundColor: theme.backgroundSelected },
               ]}>
-              <Icon name="square.and.arrow.up" size={20} tintColor={theme.text} />
+              <Icon
+                name="square.and.arrow.up"
+                size={20}
+                tintColor={theme.text}
+                scalesWithText={1.3}
+              />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 Export
               </ThemedText>
@@ -312,6 +317,7 @@ export function DraftsScreen({
                 }
                 size={20}
                 tintColor={theme.text}
+                scalesWithText={1.3}
               />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 {themePref === 'system' ? 'System' : themePref === 'dark' ? 'Dark' : 'Light'}
@@ -333,7 +339,7 @@ export function DraftsScreen({
                 styles.headerButton,
                 pressed && { backgroundColor: theme.backgroundSelected },
               ]}>
-              <Icon name="info.circle" size={20} tintColor={theme.text} />
+              <Icon name="info.circle" size={20} tintColor={theme.text} scalesWithText={1.3} />
               <ThemedText type="caption2" style={styles.headerButtonLabel}>
                 About
               </ThemedText>
@@ -465,6 +471,39 @@ export function DraftsScreen({
         />
       )}
 
+      {/* Android's share sheet has no Files target for a .pulse, so it gets Save to device beside
+          Share. iOS saves from its share sheet. */}
+      {selectionMode && canSaveToDevice(Platform.OS) && (
+        <Pressable
+          onPress={() => saveDrafts([...selectedIds])}
+          // As Share: busy keeps full strength with its spinner, and ignores taps.
+          disabled={selectedIds.size === 0 || busy}
+          accessibilityRole="button"
+          accessibilityLabel="Save selected drafts to device"
+          accessibilityHint="Saves them as one .pulse file in a folder you choose"
+          accessibilityState={{ disabled: saveDisabled, busy: saving }}
+          style={({ pressed }) => [
+            styles.fab,
+            styles.fabSecondary,
+            {
+              backgroundColor: theme.cardRaised,
+              bottom: insets.bottom + Spacing.four,
+              opacity: saveDisabled ? Opacity.disabled : pressed ? Opacity.pressed : 1,
+            },
+          ]}>
+          {saving ? (
+            <ActivityIndicator color={theme.accent} />
+          ) : (
+            <Icon
+              name="square.and.arrow.down"
+              size={26}
+              weight="semibold"
+              tintColor={theme.accent}
+            />
+          )}
+        </Pressable>
+      )}
+
       {selectionMode ? (
         <Pressable
           onPress={() => shareDrafts([...selectedIds])}
@@ -519,6 +558,93 @@ export function DraftsScreen({
   );
 }
 
+/**
+ * Export selection's header: Cancel, the title and Select all in one row. When the title doesn't
+ * fit between them on one line (a narrow screen at the largest text and display sizes, where it
+ * ran into both and pushed Select all off the screen), the title moves to its own line under
+ * Cancel and Select all. Measured again whenever the window's width or text size changes.
+ */
+function SelectionHeader({
+  paddingTop,
+  title,
+  onCancel,
+  selectAllLabel,
+  onSelectAll,
+  selectAllDisabled,
+}: {
+  paddingTop: number;
+  title: string;
+  onCancel: () => void;
+  selectAllLabel: string;
+  onSelectAll: () => void;
+  selectAllDisabled: boolean;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const fit = `${width}:${fontScale}`;
+  const [stackedFor, setStackedFor] = useState<string | null>(null);
+  const stacked = stackedFor === fit;
+
+  const actionStyle = ({ pressed }: { pressed: boolean }) => [
+    styles.selectionAction,
+    stacked && styles.selectionActionShrinks,
+    pressed && styles.pressedText,
+  ];
+  const cancel = (
+    <Pressable onPress={onCancel} hitSlop={12} accessibilityRole="button" style={actionStyle}>
+      <ThemedText themeColor="accent">Cancel</ThemedText>
+    </Pressable>
+  );
+  const selectAll = (
+    <Pressable
+      onPress={onSelectAll}
+      hitSlop={12}
+      accessibilityRole="button"
+      disabled={selectAllDisabled}
+      style={actionStyle}>
+      <ThemedText
+        themeColor={selectAllDisabled ? 'textSecondary' : 'accent'}
+        style={styles.selectAllLabel}>
+        {selectAllLabel}
+      </ThemedText>
+    </Pressable>
+  );
+  const titleText = (
+    <ThemedText
+      type="subheadlineEmphasized"
+      accessibilityRole="header"
+      style={stacked ? styles.selectionTitleStacked : styles.selectionTitle}
+      // Only the row measures: on its own line, the title has the full width and may wrap there.
+      onTextLayout={
+        stacked
+          ? undefined
+          : (e: TextLayoutEvent) => {
+              if (e.nativeEvent.lines.length !== 1) setStackedFor(fit);
+            }
+      }>
+      {title}
+    </ThemedText>
+  );
+
+  return stacked ? (
+    <View style={[styles.selectionHeaderStacked, { paddingTop }]}>
+      <View style={styles.selectionActions}>
+        {cancel}
+        {selectAll}
+      </View>
+      {titleText}
+    </View>
+  ) : (
+    <View style={[styles.header, { paddingTop }]}>
+      {cancel}
+      {titleText}
+      {selectAll}
+    </View>
+  );
+}
+
+/** The New, Share and Save to device floats. */
+const FAB_SIZE = 60;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -537,9 +663,31 @@ const styles = StyleSheet.create({
   // Same 44pt row as the normal header's buttons (`headerButton.minHeight`), so entering or
   // leaving export selection doesn't change the header's height and shift the drafts.
   selectionAction: { minHeight: 44, justifyContent: 'center' },
+  // On its own line the title leaves Cancel and Select all the row, and a long label wraps by word.
+  selectionActionShrinks: { flexShrink: 1 },
+  selectAllLabel: { textAlign: 'right' },
+  // In the row, the title takes what Cancel and Select all leave (measured by `SelectionHeader`).
+  selectionTitle: { flexShrink: 1, textAlign: 'center', marginHorizontal: Spacing.two },
+  selectionHeaderStacked: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  selectionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  selectionTitleStacked: { textAlign: 'center' },
   pressedText: { opacity: Opacity.pressedGlyph },
   disabled: { opacity: Opacity.disabled },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  // Wraps onto a second line, trailing-aligned, when the actions don't fit (a narrow screen at the
+  // largest text and display sizes), instead of running off the leading edge.
+  headerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
   // Shared header action: icon stacked above its label, with a ≥44×44pt touch target (HIG).
   headerButton: {
     flexDirection: 'column',
@@ -567,11 +715,13 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.four,
-    width: HOME_FAB_SIZE,
-    height: HOME_FAB_SIZE,
-    borderRadius: 30,
+    width: FAB_SIZE,
+    height: FAB_SIZE,
+    borderRadius: FAB_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     ...FloatShadow,
   },
+  // Save to device (Android), just left of the Share button.
+  fabSecondary: { right: Spacing.four + FAB_SIZE + Spacing.three },
 });

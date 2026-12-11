@@ -46,7 +46,7 @@ jest.mock('@/db/client', () => {
     'PRAGMA foreign_keys=ON; CREATE TABLE local_settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE upload_destinations(server TEXT);',
   );
   conn.execSync(
-    readFileSync(require.resolve('../../../drizzle/0028_endpoint_manager.sql'), 'utf8'),
+    readFileSync(require.resolve('../../../drizzle/0035_endpoint_manager.sql'), 'utf8'),
   );
   return { expoDb: conn, db: drizzle(conn as never) };
 });

@@ -8,6 +8,7 @@ import { env, File } from '@/test-support/expo-fs-node';
 import { requestClipTranscripts, requestVoiceoverTranscripts } from './clip-queue';
 import { deleteModelsExcept, ensureModel } from './model';
 import { MODELS } from './models';
+import { generateProjectDescription } from './project-description';
 import { useDraftCaptions } from './use-draft-captions';
 
 const mockModel = MODELS[1];
@@ -15,6 +16,9 @@ const mockTake = { id: 'take' };
 const mockClip = { id: 'clip' } as Segment;
 let mockUnsubscribe: (() => void) | undefined;
 let mockRefresh: () => void;
+let mockFocused = true;
+let mockDraft: { id: string; description: string | null; descriptionGenerated?: boolean } | null =
+  null;
 
 jest.mock('react', () => ({
   useEffect: (effect: () => void) => effect(),
@@ -34,10 +38,21 @@ jest.mock('react', () => ({
   },
 }));
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+jest.mock('@/core/navigation/focus', () => ({ useScreenFocused: () => mockFocused }));
+jest.mock('./project-description', () => ({
+  generateProjectDescription: jest.fn(),
+}));
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: (query: string) => ({
-    data: query === 'model' ? [{ value: mockModel.id }] : query === 'takes' ? [mockTake] : [],
+    data:
+      query === 'model'
+        ? [{ value: mockModel.id }]
+        : query === 'takes'
+          ? [mockTake]
+          : query === 'settings' && mockDraft
+            ? [mockDraft]
+            : [],
   }),
 }));
 jest.mock('@/db/settings', () => ({ selectedModelQuery: 'model' }));
@@ -89,5 +104,34 @@ it('queues saved speech in an open editor when its selected model finishes downl
     mockUnsubscribe?.();
     Reflect.deleteProperty(File, 'createDownloadTask');
     rmSync(env.docDir, { recursive: true, force: true });
+  }
+});
+
+it('only refreshes eligible text in the current visible project, even when the rendered lines are empty', () => {
+  const render = (describe = true) =>
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- Render with the hook doubles above.
+    useDraftCaptions('current', [mockClip], undefined, describe).description;
+  try {
+    mockDraft = { id: 'previous', description: null };
+    expect(render()).toBeUndefined();
+    mockDraft = { id: 'current', description: '' };
+    expect(render()).toBe('');
+    mockDraft.description = null;
+    mockFocused = false;
+    expect(render()).toBeNull();
+    mockFocused = true;
+    render(false);
+    expect(generateProjectDescription).not.toHaveBeenCalled();
+    render();
+    expect(generateProjectDescription).toHaveBeenCalledTimes(1);
+    expect(generateProjectDescription).toHaveBeenCalledWith('current');
+    mockDraft.description = 'Existing extract';
+    mockDraft.descriptionGenerated = true;
+    render();
+    expect(generateProjectDescription).toHaveBeenCalledTimes(2);
+  } finally {
+    mockUnsubscribe?.();
+    mockFocused = true;
+    mockDraft = null;
   }
 });

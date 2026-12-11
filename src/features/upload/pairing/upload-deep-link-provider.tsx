@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { Platform } from 'react-native';
 
-import { placeHoldsLink } from '@/db/destinations';
+import { hasNativeReturnForPlace, placeHoldsLink } from '@/db/destinations';
 import { findOpenDraftForContext } from '@/db/drafts';
 import { isOnboardingComplete } from '@/db/settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
@@ -38,7 +38,7 @@ import {
   parseUploadDeepLink,
   type UploadDeepLink,
 } from './deep-link';
-import { handledLinkOutcome } from './handled-links';
+import { handledLinkOutcome, rememberReturnDeclined, returnDeclined } from './handled-links';
 import { LINK_HOST } from './link-host';
 import {
   linkExpiredToast,
@@ -46,11 +46,17 @@ import {
   placeCheckingToast,
   placeOpenedToast,
   recorderFailedToast,
+  returnUnconfirmedToast,
 } from './link-messages';
 import { createRecorderOpener, HANDOFF_MS, type RecorderTarget } from './open-recorder';
-import { createLinkGate, screenLink } from './pair-link';
-import { isTrustedServer, trustServer } from './trusted-servers';
+import {
+  answersCurrentRequest,
+  createLinkGate,
+  pairingConfirmation,
+  screenLink,
+} from './pair-link';
 import { pairConfirmedLink } from './pair-confirmed-link';
+import { isTrustedServer, trustServer } from './trusted-servers';
 
 const REJECTION_MESSAGE: Record<'unsupported-version' | 'invalid-link', string> = {
   'unsupported-version':
@@ -60,15 +66,27 @@ const REJECTION_MESSAGE: Record<'unsupported-version' | 'invalid-link', string> 
 
 /** What the pairing sheet (`/pair`) is asking. */
 export type PairingRequest =
-  /** A link was opened: confirm its server before Pulse contacts it (TOFU, PROTOCOL.md §3). */
-  | { kind: 'confirm'; link: UploadDeepLink; host: string }
+  /**
+   * A link was opened: confirm its server before Pulse contacts it (TOFU, PROTOCOL.md §3).
+   * `held`: the place already holds this link, and only its new native return is being asked.
+   */
+  | {
+      kind: 'confirm';
+      link: UploadDeepLink;
+      host: string;
+      nativeReturnUrl: string | null;
+      held?: boolean;
+    }
   /** iOS first launch after a store install: paste the link the `/pulse/open` page copied. */
   | { kind: 'paste' };
 
 type PairingSheet = {
   request: PairingRequest | null;
-  /** Confirm: contact the server and add it to the pool; `trust` skips the sheet next time. */
-  connect(trust: boolean): void;
+  /**
+   * Confirm: contact the server and add it to the pool; `trust` skips the sheet next time. Returns
+   * whether the tap answered the current request (`answersCurrentRequest`); a stale one didn't.
+   */
+  connect(shown: PairingRequest, trust: boolean, allowReturn?: boolean): boolean;
   /** Paste: pair from the pasted text straight away; the person chose this link on the page. */
   pairPasted(text: string): void;
   /** Cancel: close the sheet; nothing was persisted and no request made. */
@@ -79,7 +97,7 @@ type PairingSheet = {
 
 const PairingSheetContext = createContext<PairingSheet>({
   request: null,
-  connect: () => {},
+  connect: () => false,
   pairPasted: () => {},
   cancel: () => {},
   closed: () => {},
@@ -159,7 +177,6 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   // Which deliveries of a link are acted on: not one reported twice at once, nor a plain link
   // opened again (its row may be spent).
   const [gate] = useState(() => createLinkGate());
-  // Links are stored in the order they arrive, though each pairing waits on its own server.
   const { showToast } = useToast();
   const [request, setRequestState] = useState<PairingRequest | null>(null);
   // The current request for `closed`, which can run before this render's effects would update a
@@ -185,11 +202,20 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
 
   // Show the sheet for a request once the navigator can take a push (a cold-start link arrives
   // before it's mounted). A second link while it's open replaces what the open sheet shows; one
-  // that arrives as the sheet is swiped away opens it again (`closed`).
+  // that arrives as the sheet is swiped away opens it again (`closed`), as does one that needs a
+  // taller sheet than Android opened (the sheet closes itself to reopen: `PairingSheet`).
   useEffect(() => {
-    if (!request || sheetOpen.current || !navigationReady) return;
+    // The newest request, not this render's: an answer can run after a render commits and before
+    // this effect does (on Android a Connect tap on the replacement sheet lands there). It closes
+    // the sheet and clears the request, so pushing for the render's request would open an empty
+    // sheet that, dismissed unanswered with nothing shown, never reports `closed`, leaving
+    // `sheetOpen` set and every later link without a sheet.
+    const current = requestRef.current;
+    if (!current || sheetOpen.current || !navigationReady) return;
     sheetOpen.current = true;
-    router.push('/pair');
+    // Its presentation is decided as it opens (`pairingSheetOptions`).
+    const nativeReturn = current.kind === 'confirm' && !!current.nativeReturnUrl;
+    router.push({ pathname: '/pair', params: nativeReturn ? { nativeReturn: '1' } : {} });
   }, [request, navigationReady, sheetGone]);
 
   const closeSheet = useCallback(() => {
@@ -221,6 +247,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
           server: link.server,
           ref: place.ref,
           name: place.name,
+          description: place.description,
           opened,
           failed: () => showToast({ kind: 'error', ...recorderFailedToast(host) }),
         };
@@ -231,6 +258,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         {
           context: { server: link.server, ref: place.ref },
           name: place.name,
+          description: place.description,
           onTaken: () => opened(null),
         },
         Math.min(expiresAtMs(link.token) ?? Infinity, Date.now() + WELCOME_OFFER_MS),
@@ -243,7 +271,18 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   const addToPool = useCallback(
     // `trusted`: paired without the sheet. `trustNotSaved`: "Don't ask again" was ticked but
     // didn't save.
-    (link: UploadDeepLink, trusted = false, trustNotSaved = false) => {
+    (
+      link: UploadDeepLink,
+      {
+        trusted = false,
+        trustNotSaved = false,
+        approvedReturn = null,
+      }: {
+        trusted?: boolean;
+        trustNotSaved?: boolean;
+        approvedReturn?: string | null;
+      } = {},
+    ) => {
       const host = shortHost(hostOf(link.server));
       const { place } = link;
       // A place's recorder waits for its server's answers, a few seconds at most on a slow
@@ -258,13 +297,17 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
       // Added to the device-wide pool (not a single slot) — any draft can pick it at upload
       // time, and several servers can be paired at once. A place has one row there, which a
       // newer link takes over: of two that expire in the same second, the one received last.
-      void pairConfirmedLink(link)
+      void pairConfirmedLink(link, { approvedReturn })
         .then(async (result) => {
           if (!result.ok) {
             // The link came to nothing: the same one opened again, even at once, is a new try.
             gate.release();
             if (result.reason === 'refused') {
               showToast({ kind: 'error', ...linkRefusedToast({ label: place?.label, host }) });
+              return;
+            }
+            if (result.reason === 'unconfirmed') {
+              showToast({ kind: 'error', ...returnUnconfirmedToast(host) });
               return;
             }
             showToast({
@@ -346,6 +389,8 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             { server: link.server, token: link.token, artifactId: link.artifactId },
             place.ref,
           ),
+        hasNativeReturn: hasNativeReturnForPlace,
+        returnDeclined,
         outcome: handledLinkOutcome,
       })
         .then((screened) => {
@@ -361,13 +406,29 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
             // The place holds this very link: nothing to pair, nobody to ask.
             case 'held':
               return place ? void openPlace({ ...link, place }) : undefined;
+            // The place holds this very link, but its native return was never approved or declined:
+            // ask about the return alone. The recorder opens either way (`connect`).
+            case 'held-new-return':
+              return setRequest({
+                kind: 'confirm',
+                link,
+                host: hostOf(link.server),
+                nativeReturnUrl: place?.nativeReturnUrl ?? null,
+                held: true,
+              });
             default:
-              return isTrustedServer(link.server)
-                .catch(() => false)
-                .then((trusted) => {
-                  if (trusted) addToPool(link, true);
-                  else setRequest({ kind: 'confirm', link, host: hostOf(link.server) });
-                });
+              return pairingConfirmation(link, { isTrustedServer, hasNativeReturnForPlace }).then(
+                ({ required, nativeReturnUrl }) => {
+                  if (required)
+                    setRequest({
+                      kind: 'confirm',
+                      link,
+                      host: hostOf(link.server),
+                      nativeReturnUrl,
+                    });
+                  else addToPool(link, { trusted: true });
+                },
+              );
           }
         })
         .catch(() => {});
@@ -429,21 +490,46 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
   const sheet = useMemo<PairingSheet>(
     () => ({
       request,
-      connect: (trust) => {
-        const link = request?.kind === 'confirm' ? request.link : null;
+      connect: (shown, trust, allowReturn = false) => {
+        // A second incoming link may replace the one whose button was tapped. Saying so keeps the
+        // sheet from counting the tap as its answer: the replacement is still open and unanswered.
+        if (!answersCurrentRequest(shown, requestRef.current)) return false;
+        const { link } = shown;
+        const approvedReturn = allowReturn ? shown.nativeReturnUrl : null;
+        // "Connect without return" answers this link's return for good: reopening it, or Android
+        // handing its launch intent back, opens it without asking again (`screenLink`).
+        if (shown.nativeReturnUrl && !approvedReturn) {
+          void rememberReturnDeclined(link.artifactId).catch(() => {});
+        }
         closeSheet();
-        if (!link) return;
-        if (!trust) return addToPool(link);
+        // Without the return, a link the place holds has nothing to pair: it opens at once, as
+        // it would have without asking, offline included.
+        if (shown.held && !approvedReturn && link.place) {
+          void openPlace({ ...link, place: link.place });
+          return true;
+        }
+        if (!trust) {
+          addToPool(link, { approvedReturn });
+          return true;
+        }
         // Pairs either way; a failed save is said in the "Connected" toast, which would cover a
         // toast of its own.
         void trustServer(link.server).then(
-          () => addToPool(link),
-          () => addToPool(link, false, true),
+          () => addToPool(link, { approvedReturn }),
+          () => addToPool(link, { approvedReturn, trustNotSaved: true }),
         );
+        return true;
       },
       pairPasted: (text) => {
+        const url = text.trim();
+        const result = parseUploadDeepLink(url, LINK_HOST);
         closeSheet();
-        const result = parseUploadDeepLink(text.trim(), LINK_HOST);
+        if (result.ok && result.link.place?.nativeReturnUrl) {
+          // Paste authorizes pairing, not registering an app. Screen a native link just like a
+          // tap, including held/expired links, once the paste sheet has left the navigator.
+          void pairingSheetPresence.whenGone(SCREEN_GONE_TIMEOUT_MS).then(() => confirmLink(url));
+          return;
+        }
         if (result.ok) addToPool(result.link);
         else
           showToast({
@@ -469,7 +555,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         setRequest(null);
       },
     }),
-    [request, gate, closeSheet, addToPool, setRequest, showToast],
+    [request, gate, closeSheet, addToPool, openPlace, confirmLink, setRequest, showToast],
   );
 
   return <PairingSheetContext.Provider value={sheet}>{children}</PairingSheetContext.Provider>;

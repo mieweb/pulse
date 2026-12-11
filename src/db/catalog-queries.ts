@@ -1,12 +1,10 @@
 import { asc, count, eq, gt, gte, sql } from 'drizzle-orm';
 
-import { CAPTIONS_OFF_KEY_PREFIX } from './captions';
 import { db } from './client';
 import {
   clipTranscripts,
   drafts,
   segments,
-  settings,
   uploadJobs,
   uploadReceipts,
   voiceoverTakes,
@@ -39,8 +37,10 @@ export type CatalogDraftRow = {
   durationMs: number;
   /** The first clip's persisted cover (relative path), as Home's draft card shows it. */
   coverThumbnail: string | null;
-  /** The person turned the draft's captions off (`captions.off:<id>`, isCaptionsOff). */
+  /** The person turned the draft's captions off (`drafts.captions_off`, isCaptionsOff). */
   captionsOff: boolean;
+  burnCaptions?: boolean;
+  captionY?: number | null;
   voiceoverLayout?: string | null;
   sourceAudioMuted: boolean;
   voiceoverMuted: boolean;
@@ -88,18 +88,17 @@ export function readCatalogRows(now: number, captionModel: string | null): Catal
         mergedSignature: drafts.mergedSignature,
         mergedDurationMs: drafts.mergedDurationMs,
         hostConfirmedAt: drafts.hostConfirmedAt,
+        burnCaptions: drafts.burnCaptions,
+        captionY: drafts.captionY,
         sourceAudioMuted: drafts.sourceAudioMuted,
         voiceoverLayout: drafts.voiceoverLayout,
         voiceoverMuted: drafts.voiceoverMuted,
         clipCount: count(segments.id),
-        durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs})), 0)`,
+        durationMs: sql<number>`coalesce(sum(coalesce(${segments.editedDurationMs}, ${segments.durationMs}) + coalesce(${segments.holdEndMs}, 0)), 0)`,
         coverThumbnail: sql<
           string | null
         >`(select thumbnail from ${segments} where ${segments.draftId} = ${drafts.id} order by sort_order limit 1)`,
-        captionsOff:
-          sql<boolean>`exists(select 1 from ${settings} where ${settings.key} = ${CAPTIONS_OFF_KEY_PREFIX} || ${drafts.id} and ${settings.value} = 'true')`.mapWith(
-            Boolean,
-          ),
+        captionsOff: drafts.captionsOff,
       })
       .from(drafts)
       .leftJoin(segments, eq(segments.draftId, drafts.id))

@@ -65,13 +65,25 @@ import { heldMediaPaths } from '@/core/media-holds';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 // eslint-disable-next-line import/no-restricted-paths -- exercise the real DB/history integration
 import { createEditorHistory } from '@/features/editor/editor-history-store';
+// eslint-disable-next-line import/no-restricted-paths -- Split's availability over stored halves
+import { canSplitAtPlayhead, clipSplitAnchor } from '@/features/editor/clip-split';
+import { engineLayout } from '@/test-support/engine-layout';
 // eslint-disable-next-line import/no-restricted-paths -- verify caption projection after a stored cut
 import { composeCaptions } from '@/features/transcription/compose';
+// eslint-disable-next-line import/no-restricted-paths -- exercise the transcript screen's word operations
+import { removeWords, replaceWordText } from '@/features/transcription/caption-edits';
 // eslint-disable-next-line import/no-restricted-paths -- verify the real native export contract
 import { toMergeClip } from '@/features/export/editor-merge';
+// eslint-disable-next-line import/no-restricted-paths -- check what the native export paints after the split
+import { makeExportOverlays } from '@/features/export/export-overlays';
+// eslint-disable-next-line import/no-restricted-paths -- sample the painted state as the compositor does
+import { sampleAt } from '@/features/transcription/overlay-timing';
+import { makeFollowTrack } from '@/core/media/callout-follow';
+import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
 import { expoDb } from './client';
+import { parseCaptionEdit, serializeCaptionEdit, setCaptionEdits } from './captions';
 import {
   addSegment,
   createDraft,
@@ -79,11 +91,13 @@ import {
   cutTranscriptRanges,
   deleteSegment,
   dropTakenOut,
+  editBeatTranscripts,
   insertSegments,
   reorderSegments,
   resetEdit,
   restoreSegments,
   segmentsForDraft,
+  setBeatTitle,
   setClipEdit,
   setEditState,
   splitSegment,
@@ -223,7 +237,7 @@ function databaseHistory(
     initial,
     flush,
     takeOut,
-    restore: restoreSegments,
+    restore: (taken, splits) => restoreSegments(taken, undefined, taken.draftId, splits),
     drop: dropTakenOut,
     failed,
   });
@@ -232,8 +246,7 @@ function databaseHistory(
       writes.push(value == null ? resetEdit(id) : setEditState(id, value));
     }
     if (diff.order) writes.push(reorderSegments(diff.order));
-    // These histories change video transforms, so captions never require an independent write.
-    expect(diff.captions.size).toBe(0);
+    if (diff.captions.size) writes.push(setCaptionEdits(diff.captions));
     expect(diff.captionY).toBeUndefined();
   };
   return {
@@ -248,6 +261,153 @@ function databaseHistory(
     },
   };
 }
+
+describe('editing reviewed beat captions', () => {
+  const review = (row: Segment) => ({
+    clipId: row.id,
+    sourceKey: renderKey(row),
+    captionKey: row.captionEdit,
+    transcript: row.captionEdit ? undefined : transcript(row.id)[0],
+  });
+
+  it('clears only the reviewed captions and restores generated and edited wording in one Undo', async () => {
+    const t = await setup(true);
+    const untouched = t.object('keep');
+    await addSegment(t.d, {
+      ...untouched,
+      captionEdit: JSON.stringify({
+        file: untouched.originalFilename,
+        words: [{ text: 'keep', t0: 0, t1: 20 }],
+      }),
+    });
+    const before = await segmentsForDraft(t.d);
+    const second = before[1];
+    put(second.originalFilename, 'second beat video bytes');
+    conn.runSync(
+      "INSERT INTO clip_transcripts (segment_id, model, file, status, words) VALUES (?, 'base', ?, 'done', ?)",
+      second.id,
+      second.originalFilename,
+      '[{"text":"bogus","t0":0,"t1":20}]',
+    );
+    const persisted = () =>
+      parsePersistedHistory(
+        conn.getFirstSync<{ value: string }>(
+          'SELECT undo_history AS value FROM drafts WHERE id = ?',
+          t.d,
+        )?.value,
+        t.d,
+      )!;
+    const earlier = persisted().past.length;
+    await editBeatTranscripts(
+      t.d,
+      before.slice(0, 2).map((row) => ({ ...review(row), words: [] })),
+    );
+    const after = await segmentsForDraft(t.d);
+    expect(after).toEqual(
+      before.map((row, i) =>
+        i === 2
+          ? row
+          : {
+              ...row,
+              captionEdit: JSON.stringify({ file: clipRender(row).file, words: [] }),
+            },
+      ),
+    );
+    const models = await getClipTranscripts([t.a, t.b], 'base');
+    expect(composeCaptions(after, models).lines.map((line) => line.text)).toEqual(['keep']);
+    expect(bytes(t.video)).toBe('original video bytes');
+    expect(bytes(t.baked)).toBe('baked video bytes');
+    const saved = persisted();
+    expect(saved.past).toHaveLength(earlier + 1);
+    const h = databaseHistory(t.d, { ...saved, lastOp: null });
+    try {
+      h.history.undo(await h.present(), h.apply);
+      await h.settled();
+      const undone = await segmentsForDraft(t.d);
+      expect(undone).toEqual(before);
+      expect(composeCaptions(undone, models).lines.map((line) => line.text)).toEqual([
+        'hello',
+        'bogus',
+        'keep',
+      ]);
+      h.history.redo(await h.present(), h.apply);
+      await h.settled();
+      expect(await segmentsForDraft(t.d)).toEqual(after);
+      expect(h.failed).not.toHaveBeenCalled();
+    } finally {
+      h.history.dispose();
+    }
+  });
+
+  it('rolls the batch back when the reviewed captions, beat or model result changed', async () => {
+    const t = await setup();
+    const before = await segmentsForDraft(t.d);
+    const history = () => conn.getFirstSync('SELECT undo_history FROM drafts WHERE id = ?', t.d);
+    const prior = history();
+    const [first, second] = before.map(review);
+    for (const stale of [
+      { ...second, captionKey: 'stale captions' },
+      { ...second, sourceKey: 'stale clip' },
+      { ...second, transcript: { model: 'base', file: before[1].originalFilename, words: '[]' } },
+    ]) {
+      await expect(
+        editBeatTranscripts(
+          t.d,
+          [first, stale].map((source) => ({ ...source, words: [] })),
+        ),
+      ).rejects.toThrow(/changed/);
+      expect(await segmentsForDraft(t.d)).toEqual(before);
+      expect(history()).toEqual(prior);
+    }
+  });
+
+  it('corrects a word and hides selected words without changing timing, source audio or the original recognition', async () => {
+    const t = await setup();
+    const originalWords = [
+      { text: 'trimmed.', t0: 0, t1: 40, start: true },
+      { text: 'My', t0: 50, t1: 90, start: true },
+      { text: 'classes.', t0: 100, t1: 210 },
+      { text: 'Thank', t0: 215, t1: 225, start: true },
+      { text: 'you', t0: 230, t1: 235 },
+      { text: 'again.', t0: 240, t1: 260 },
+    ];
+    const raw = JSON.stringify(originalWords);
+    conn.runSync('UPDATE clip_transcripts SET words = ? WHERE segment_id = ?', raw, t.a);
+    await setCaptionEdits(new Map([[t.a, null]]));
+    const before = await segmentsForDraft(t.d);
+    const first = review(before[0]);
+    const corrected = replaceWordText(originalWords, 2, 'new glasses.');
+    await editBeatTranscripts(t.d, [{ ...first, words: corrected }]);
+    const [row] = await segmentsForDraft(t.d);
+    const saved = serializeCaptionEdit(t.video, corrected);
+    expect(row).toEqual({ ...before[0], captionEdit: saved });
+    expect(parseCaptionEdit(saved)?.words.slice(2, 4)).toEqual([
+      { text: 'new', t0: 100, t1: 130 },
+      { text: 'glasses.', t0: 130, t1: 210 },
+    ]);
+    const hidden = removeWords(corrected, new Set([1, 4, 5]));
+    expect(hidden).toEqual([
+      originalWords[0],
+      { text: 'new', t0: 100, t1: 130, start: true },
+      { text: 'glasses.', t0: 130, t1: 210 },
+      { ...originalWords[5], start: true },
+    ]);
+    // The sheet can apply the next correction immediately using the saved review key.
+    await editBeatTranscripts(t.d, [
+      { ...first, captionKey: saved, transcript: undefined, words: hidden },
+    ]);
+    const after = await segmentsForDraft(t.d);
+    expect(after[0]).toEqual({ ...before[0], captionEdit: serializeCaptionEdit(t.video, hidden) });
+    expect(after.slice(1)).toEqual(before.slice(1));
+    const lines = composeCaptions(after, await getClipTranscripts([t.a, t.b], 'base')).lines;
+    expect(lines.map((line) => line.text)).toEqual(['new glasses.', 'again.']);
+    expect(transcript(t.a)[0].words).toBe(raw);
+    expect(bytes(t.video)).toBe('original video bytes');
+    await expect(editBeatTranscripts(t.d, [{ ...first, words: corrected }])).rejects.toThrow(
+      /changed/,
+    );
+  });
+});
 
 describe('bulk transcript source cuts', () => {
   it('restores an intentional whole-beat removal without resurrecting a deleted sibling cut', async () => {
@@ -879,6 +1039,102 @@ describe('transcript-driven source cut', () => {
   });
 });
 
+describe('beat titles', () => {
+  it('saves the title on its beat, independently of order and media', async () => {
+    const t = await setup();
+    await expect(setBeatTitle('other', t.a, 'Wrong project')).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await setBeatTitle(t.d, t.a, '  橋 Crossing  ');
+    await reorderSegments([t.b, t.a]);
+    const [other, beat] = await segmentsForDraft(t.d);
+    expect([other.title, beat.title]).toEqual([null, '橋 Crossing']);
+    expect(beat.label).toBe(t.before.label);
+    expect(renderKey(beat)).toBe(renderKey(t.before));
+    conn.runSync("UPDATE drafts SET upload_status='uploading' WHERE id=?", t.d);
+    await expect(setBeatTitle(t.d, t.a, 'While uploading')).rejects.toThrow(/uploading/);
+    conn.runSync('UPDATE drafts SET upload_status=NULL WHERE id=?', t.d);
+    await setBeatTitle(t.d, t.a, '   ');
+    expect((await segmentsForDraft(t.d))[1].title).toBeNull();
+  });
+
+  it.each(['split', 'bulk cut'] as const)(
+    'preserves later renames through %s Undo and Redo',
+    async (kind) => {
+      const t = await setup();
+      await setBeatTitle(t.d, t.a, 'Bridge');
+      const receipts =
+        kind === 'split'
+          ? [await splitSegment(t.d, t.anchor())]
+          : (
+              await cutTranscriptRanges(t.d, [
+                {
+                  clipId: t.a,
+                  sourceKey: renderKey(t.before),
+                  captionKey: t.before.captionEdit,
+                  fps: 30,
+                  ranges: [{ startMs: 1500, endMs: 2000 }],
+                },
+              ])
+            ).splits;
+      retained.push(...receipts.map((r) => r.before));
+      const [left, right] = await segmentsForDraft(t.d);
+      expect([left.title, right.title]).toEqual(['Bridge', 'Bridge']);
+      await setBeatTitle(t.d, left.id, 'Approach');
+      await setBeatTitle(t.d, right.id, 'Far bank');
+      const taken = (await takeOutSegments([], receipts, undefined, t.d))!;
+      retained.push(taken);
+      expect((await segmentsForDraft(t.d))[0].title).toBe('Approach');
+      await setBeatTitle(t.d, t.a, ' ');
+      await restoreSegments(taken, undefined, t.d, receipts);
+      const rows = await segmentsForDraft(t.d);
+      expect(rows.map((row) => row.title)).toEqual([null, 'Far bank', null]);
+    },
+  );
+
+  it('only publishes renamed cut receipts after the redo checkpoint commits', async () => {
+    const t = await setup();
+    const cut = await cutTranscriptRanges(t.d, [
+      {
+        clipId: t.a,
+        sourceKey: renderKey(t.before),
+        captionKey: t.before.captionEdit,
+        fps: 30,
+        ranges: [{ startMs: 500, endMs: 3500 }],
+      },
+    ]);
+    retained.push(...cut.splits.map((split) => split.before));
+    const taken = (await takeOutSegments(cut.ids, cut.splits, undefined, t.d))!;
+    retained.push(taken);
+    await setBeatTitle(t.d, t.a, 'Crossing');
+    await expect(
+      restoreSegments(
+        taken,
+        (_tx, staged) => {
+          expect(staged[0].before.rows[0].title).toBe('Crossing');
+          throw new Error('Checkpoint unavailable');
+        },
+        t.d,
+        cut.splits,
+      ),
+    ).rejects.toThrow('Checkpoint unavailable');
+    expect((await segmentsForDraft(t.d))[0].title).toBe('Crossing');
+    expect(cut.splits[0].before.rows[0].title).toBeNull();
+  });
+
+  it('omits empty titles from serialized history for earlier readers', async () => {
+    const t = await setup();
+    const receipt = await splitSegment(t.d, t.anchor());
+    retained.push(receipt.before);
+    const stored = conn.getFirstSync<{ value: string }>(
+      'SELECT undo_history AS value FROM drafts WHERE id = ?',
+      t.d,
+    )!;
+    const history = JSON.parse(stored.value);
+    expect(history.past.at(-1).splits[0].before.rows[0]).not.toHaveProperty('title');
+  });
+});
+
 describe('standalone split at playhead', () => {
   it.each(['split', 'speech cut'])(
     'skips a deleted %s after both applied halves are gone',
@@ -986,6 +1242,82 @@ describe('standalone split at playhead', () => {
     },
   );
 
+  it.each([0.5, 1, 2])(
+    'preserves the loss timeout in the right half of the exported movie at %s×',
+    async (speed) => {
+      const { d, a, anchor } = await setup();
+      await setEditState(a, JSON.stringify({ startMs: 0, endMs: 4000, rotation: 0, speed }));
+      const follow = makeFollowTrack(
+        {
+          startMs: 0,
+          endMs: 4000,
+          referenceMs: 3000,
+          referenceX: 0.8,
+          referenceY: 0.4,
+          video: { width: 1080, height: 1920, rotation: 0 },
+        },
+        [
+          [0, 0.2, 0.4, 1, true],
+          [100, 0.2, 0.4, 0.2, false],
+          [1713.125, 0.2, 0.4, 0.1, false],
+          [3000, 0.8, 0.4, 1, true],
+        ],
+      );
+      await editCallout(
+        d,
+        a,
+        null,
+        {
+          id: 'star',
+          type: 'circle',
+          x: 0.2,
+          y: 0.4,
+          startMs: 0,
+          endMs: 4000,
+          frameMs: 40,
+          follow,
+        },
+        'place',
+      );
+      const before = await segmentsForDraft(d);
+      const [original] = makeExportOverlays(before).callouts;
+      const cutMs = 2000 / speed;
+      const receipt = await splitSegment(d, anchor(before[0], 2000));
+      retained.push(receipt.before);
+      const { callouts } = makeExportOverlays(await segmentsForDraft(d));
+      const right = callouts.find((mark) => mark.startMs === cutMs)!;
+      const hideMs = 100 / speed + 1000;
+      const expected =
+        cutMs < hideMs
+          ? [
+              [cutMs, true],
+              [hideMs, false],
+            ]
+          : [[cutMs, false]];
+      expect(right.motion?.map(({ ms, visible }) => [ms, visible])).toEqual([
+        ...expected,
+        [3000 / speed, true],
+      ]);
+
+      const visibleAt = (mark: typeof right, ms: number) =>
+        ms >= mark.startMs && ms < mark.endMs && sampleAt(mark.motion!, ms)?.visible === true;
+      expect(right.endMs).toBe(original.endMs);
+      // At every output frame and on both sides of each exact boundary, the retained
+      // picture must paint the same mark it did in the unsplit movie.
+      const frameCount = Math.ceil(((right.endMs - cutMs) * 30) / 1000);
+      const times = Array.from({ length: frameCount }, (_, i) => cutMs + (i / 30) * 1000);
+      for (const edge of [cutMs, hideMs, 3000 / speed, right.endMs]) {
+        times.push(edge - 0.001, edge, edge + 0.001);
+      }
+      for (const ms of times.filter((time) => time >= cutMs && time <= right.endMs)) {
+        expect({ ms, visible: visibleAt(right, ms) }).toEqual({
+          ms,
+          visible: visibleAt(original, ms),
+        });
+      }
+    },
+  );
+
   it('creates adjacent metadata halves with preserved edits/captions and no media-addition event', async () => {
     const t = await setup();
     const receipt = await splitSegment(t.d, t.anchor());
@@ -1064,6 +1396,105 @@ describe('standalone split at playhead', () => {
       }
     },
   );
+
+  it.each([
+    { speed: 1.25, playhead: 750.123 },
+    { speed: 1.1, playhead: 750 },
+    { speed: 1, playhead: 513 },
+  ])(
+    'repeat Split at $playhead ms ($speed×) on the preview layout makes no fragment, through Undo/Redo',
+    async ({ speed, playhead }) => {
+      const t = await setup();
+      await setClipEdit(t.a, { ...edit, speed });
+      // The editor's view of the draft, with clip starts as the 30 fps preview reports them.
+      const editor = async () => {
+        const clips = (await segmentsForDraft(t.d)).map((row) => {
+          const r = clipRender(row);
+          return {
+            id: row.id,
+            sourceKey: renderKey(row),
+            edit: { startMs: r.inMs, endMs: r.outMs, speed: r.speed },
+          };
+        });
+        const layout = engineLayout(
+          clips.map((c) => c.edit),
+          30,
+        );
+        const frames = clips.map(() => 1000 / 30);
+        return {
+          clips,
+          splittable: () =>
+            canSplitAtPlayhead(
+              clips.map((c) => c.edit),
+              layout.starts,
+              layout.totalMs,
+              playhead,
+              frames,
+            ),
+          anchor: (fresh: () => string) => clipSplitAnchor(clips, layout, playhead, fresh, frames),
+        };
+      };
+      const first = (await editor()).anchor(() => `${t.d}-right`);
+      const receipt = await splitSegment(t.d, first!);
+      const applied = await segmentsForDraft(t.d);
+      expect(applied.map((row) => row.id)).toEqual([t.a, `${t.d}-right`, t.b]);
+      const fresh = jest.fn(() => `${t.d}-fragment`);
+      for (let tap = 0; tap < 3; tap++) {
+        const now = await editor();
+        expect(now.splittable()).toBe(false);
+        expect(now.anchor(fresh)).toBeNull();
+      }
+      expect(fresh).not.toHaveBeenCalled();
+      const h = databaseHistory(t.d);
+      h.history.recordAdded([], [receipt]);
+      try {
+        for (let cycle = 0; cycle < 2; cycle++) {
+          h.history.undo(await h.present(), h.apply);
+          await h.settled();
+          expect((await segmentsForDraft(t.d)).map((row) => row.id)).toEqual([t.a, t.b]);
+          expect((await editor()).splittable()).toBe(true);
+          h.history.redo(await h.present(), h.apply);
+          await h.settled();
+          expect(contentRows(await segmentsForDraft(t.d))).toEqual(contentRows(applied));
+          const redone = await editor();
+          expect(redone.splittable()).toBe(false);
+          expect(redone.anchor(fresh)).toBeNull();
+        }
+        expect(h.failed).not.toHaveBeenCalled();
+      } finally {
+        h.history.dispose();
+      }
+    },
+  );
+
+  it('retains a crossing callout on both halves and the frozen interval only on its original last frame', async () => {
+    const t = await setup();
+    const arrow = {
+      id: 'arrow',
+      type: 'arrow',
+      x: 0.2,
+      y: 0.6,
+      startMs: 1000,
+      endMs: 4400,
+      holdAtMs: 3500,
+    };
+    conn.runSync(
+      'UPDATE segments SET hold_end_ms = ?, callouts = ? WHERE id = ?',
+      1500,
+      JSON.stringify([arrow]),
+      t.a,
+    );
+    const [original] = await segmentsForDraft(t.d);
+    const receipt = await splitSegment(t.d, t.anchor(original, 1500));
+    retained.push(receipt.before);
+    const [left, right] = await segmentsForDraft(t.d);
+    const [leftArrow] = JSON.parse(left.callouts!);
+    expect(leftArrow).toMatchObject({ id: 'arrow', startMs: 1000, endMs: 1500 });
+    expect(leftArrow).not.toHaveProperty('holdAtMs');
+    expect(JSON.parse(right.callouts!)).toMatchObject([
+      { startMs: 1500, endMs: 4400, holdAtMs: 3500 },
+    ]);
+  });
 
   it('keeps trim/reset within each standalone half and normalizes a legacy source', async () => {
     const t = await setup(true);
@@ -1267,7 +1698,7 @@ describe('exact split + insert', () => {
     const history = createEditorHistory({
       flush: async () => {},
       takeOut: takeOutSegments,
-      restore: restoreSegments,
+      restore: (taken, splits) => restoreSegments(taken, undefined, taken.draftId, splits),
       drop: dropTakenOut,
       failed,
     });

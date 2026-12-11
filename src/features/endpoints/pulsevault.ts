@@ -68,10 +68,10 @@ export const pulseVaultProvider: EndpointProvider = {
                 throw new EndpointManagerError(
                   'This link expired. Request a new one from the host.',
                 );
-              const result = await pairConfirmedLink(link, saveSignal);
+              const result = await pairConfirmedLink(link, { signal: saveSignal });
               if (!result.ok)
                 throw new EndpointManagerError(
-                  result.reason === 'refused'
+                  result.reason === 'refused' || result.reason === 'unconfirmed'
                     ? 'The server refused this link. Ask the host for a new one.'
                     : result.reason === 'not-saved'
                       ? 'Could not save the upload link. Try again.'

@@ -21,6 +21,9 @@ export function useParkedPlayback(player: VideoPlayer) {
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
 
   useEventListener(player, 'playToEnd', () => {
+    // Android's player keeps playing after a seek from the end, so the preview looped forever;
+    // pause first so it parks at the start on both platforms (iOS already stops at the end).
+    player.pause();
     player.currentTime = 0;
   });
 

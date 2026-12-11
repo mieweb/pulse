@@ -22,6 +22,7 @@ export type StackItem = {
   screen: FlowScreen;
   /** The editor opens on this clip (a clip tapped in the recorder, or the edit entry's clipId). */
   clipId?: string;
+  narrateStillId?: string;
   /**
    * A recorder: its insert cursor starts here (the editor's "Record a clip here"). An editor: it
    * opens at this boundary (the recorder's insert cursor, on its Edit).
@@ -30,7 +31,7 @@ export type StackItem = {
 };
 
 /** What a screen pushed by an event opens with. */
-export type PushedWith = { clipId?: string; anchor?: ClipAnchor };
+export type PushedWith = Pick<StackItem, 'clipId' | 'anchor' | 'narrateStillId'>;
 
 export type FlowSnapshot = { readonly state: FlowState; readonly items: readonly StackItem[] };
 
@@ -43,7 +44,7 @@ export function stackItems(
   prev: readonly StackItem[],
   stack: readonly FlowScreen[],
   newKey: (screen: FlowScreen) => string,
-  { clipId, anchor }: PushedWith = {},
+  { clipId, anchor, narrateStillId }: PushedWith = {},
 ): StackItem[] {
   let kept = 0;
   while (kept < prev.length && kept < stack.length && prev[kept].screen === stack[kept]) kept++;
@@ -53,6 +54,7 @@ export function stackItems(
       key: newKey(screen),
       screen,
       ...(screen === 'editor' && clipId ? { clipId } : null),
+      ...(screen === 'editor' && narrateStillId ? { narrateStillId } : null),
       ...((screen === 'recorder' || (screen === 'editor' && !clipId)) && anchor
         ? { anchor }
         : null),
@@ -126,7 +128,10 @@ export function createFlowStore(opts: {
           ? { anchor: event.anchor }
           : event.type === 'edit' && event.at
             ? 'clipId' in event.at
-              ? { clipId: event.at.clipId }
+              ? {
+                  clipId: event.at.clipId,
+                  narrateStillId: event.at.voiceover ? event.at.clipId : undefined,
+                }
               : { anchor: event.at.anchor }
             : {};
       const items =

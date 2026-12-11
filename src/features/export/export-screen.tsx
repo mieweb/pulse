@@ -1,4 +1,3 @@
-import { useEvent } from 'expo';
 import { eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { File } from 'expo-file-system';
@@ -14,10 +13,10 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,7 +24,6 @@ import {
   View,
 } from 'react-native';
 import { shareAsync } from 'expo-sharing';
-import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
@@ -33,6 +31,7 @@ import { SectionHeader } from '@/components/section-header';
 import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
 import { CloseButton } from '@/features/recorder/close-button';
+import { Announce } from '@/constants/screen-reader';
 import {
   ButtonHeight,
   CardShadow,
@@ -44,13 +43,12 @@ import {
 } from '@/constants/theme';
 import { isOnline, subscribeNetwork } from '@/core/network';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
-import { captionsOffQuery, captionYQuery } from '@/db/captions';
 import { db } from '@/db/client';
 import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
 import type { ExportScreenProps } from '@/features/export/contract';
-import { exportActions } from '@/features/export/primary-action';
+import { CHOOSE_DESTINATION_LINE, exportActions } from '@/features/export/primary-action';
 import { checkSend, TRIM_LABEL, uploadRulesOf } from '@/features/export/send-checks';
 import { useExport } from '@/features/export/use-export';
 import {
@@ -68,11 +66,15 @@ import { sendDraft } from '@/features/upload/core/outbox';
 import { MergeProgressRing } from '@/features/export/merge-progress-ring';
 import { useSaveToPhotos } from '@/features/export/use-save-to-photos';
 import { useToast } from '@/features/toast/toast-provider';
-import { SkiaCaption } from '@/features/transcription/skia-caption';
-import { captionStyleFor } from '@/features/transcription/caption-style';
+import {
+  CAPTION_BURN_HINT,
+  CAPTION_BURN_LABEL,
+  useCaptionBurnPreference,
+} from '@/features/transcription/use-caption-burn-preference';
+import { useCalloutFrameMs } from './callout-frame-rates';
+import { makeExportOverlays } from './export-overlays';
 import { captionsModelPolicy } from '@/features/transcription/model-policy';
 import { type DraftCaptions, useDraftCaptions } from '@/features/transcription/use-draft-captions';
-import type { TranscriptLine } from '@/features/transcription/whisper';
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useUploadTargets } from '@/features/upload/core/target-provider';
 import { uploads } from '@/features/upload/core/upload-manager';
@@ -100,6 +102,10 @@ function draftSendQuery(draftId: string) {
   return db
     .select({
       name: drafts.name,
+      captionsOff: drafts.captionsOff,
+      burnCaptions: drafts.burnCaptions,
+      captionY: drafts.captionY,
+      voiceoverLayout: drafts.voiceoverLayout,
       contextLabel: drafts.contextLabel,
       uploadTypeJson: drafts.uploadTypeJson,
     })
@@ -136,6 +142,12 @@ type SendState =
   | { phase: 'merging' | 'confirming' }
   | { phase: 'failed'; text: string; retry: boolean };
 
+/** What Export says for a draft with no clip it can merge. */
+const NOTHING_TO_EXPORT = {
+  title: 'Nothing to export',
+  message: 'This project has no clips that can be played. Go back to record or add clips.',
+};
+
 /** The merged file's size, or null when it can't be read. */
 function fileBytes(path: string): number | null {
   try {
@@ -148,7 +160,7 @@ function fileBytes(path: string): number | null {
 /**
  * Merges the draft into one video, previews it, and offers the primary action (the pool's Upload,
  * or handing the video back to a host), Share and Save to Photos. It never navigates: the shell
- * leaves from `onClose` and goes back to a host page from `onBackToHost`.
+ * leaves from `onClose` and opens a web page from `onOpenWebReturn`.
  */
 export function ExportScreen({
   draftId,
@@ -157,7 +169,7 @@ export function ExportScreen({
   photosAddPurpose = true,
   onClose,
   onTrim,
-  onBackToHost,
+  onOpenWebReturn,
   onReady,
 }: ExportScreenProps) {
   const insets = useSafeAreaInsets();
@@ -165,7 +177,9 @@ export function ExportScreen({
   const [actionsHeight, setActionsHeight] = useState(0);
   const bottomPadding = Spacing.two;
 
-  const { data: segments } = useLiveQuery(segmentsForDraft(draftId), [draftId]);
+  const { data: segments, updatedAt: segmentsRead } = useLiveQuery(segmentsForDraft(draftId), [
+    draftId,
+  ]);
   // Zero-length clips (failed native reads) can't be concatenated — drop them before merging.
   const clips = useMemo(() => segments.filter((s) => effMs(s) > 0), [segments]);
 
@@ -176,8 +190,66 @@ export function ExportScreen({
   // The shell's targets to pick from, its picker, and the one picked.
   const targets = useUploadTargets();
 
+  // Embedded, the person can turn captions off for this video (O6): its clips aren't
+  // transcribed for it from then on, and it goes without them (getDraftCaptions). The Pulse app
+  // never shows the switch, so its drafts keep their captions as before.
+  const captionsSwitch = captionsModelPolicy.embedded();
+  const { data: sendRows } = useLiveQuery(draftSendQuery(draftId), [draftId]);
+  const captionsOff = sendRows[0]?.captionsOff === true;
+  const toggleCaptions = () => {
+    setDraftCaptionsOff(draftId, !captionsOff).catch((e) =>
+      showToast({
+        kind: 'error',
+        title: captionsOff ? 'Couldn’t turn captions on' : 'Couldn’t turn captions off',
+        message: userMessage(e, 'Try again.', 'captions'),
+      }),
+    );
+  };
+
+  // The draft's captions, composed from its clips (made and edited in the editor), where they
+  // were moved to there. No wait for the merge. Turned off, none are asked for or shown.
+  const captions = useDraftCaptions(
+    draftId,
+    captionsOff ? NO_CLIPS : clips,
+    undefined,
+    !captionsOff,
+  );
+
+  // Whether the share sheet is being presented, so we can disable the button and show a spinner.
+  const [busy, setBusy] = useState(false);
+
+  const { showToast } = useToast();
+  const theme = useTheme();
+  // Secondary buttons and the uploading bar: cards on the grouped background, lifted by a
+  // shadow (no outline), like the app's other cards.
+  const elementSurface = { backgroundColor: theme.card, ...CardShadow } as const;
+
   // The merge runs on mount: Share/Save/Preview and the upload all need the one video.
-  const { state, run } = useExport(draftId, clips);
+  const burn = useCaptionBurnPreference(draftId, sendRows[0]?.burnCaptions);
+  const burnCaptions = !captionsOff && burn.enabled;
+  const captionY = sendRows[0]?.captionY ?? null;
+  const haveCaptions = uploadCarries(captions) && captions.lines.length > 0;
+  const waitingForCaptions = clips.length > 0 && burnCaptions && !haveCaptions;
+  const calloutFrames = useCalloutFrameMs(clips);
+  const overlays = useMemo(
+    () =>
+      makeExportOverlays(
+        clips,
+        sendRows[0]?.voiceoverLayout,
+        burnCaptions && haveCaptions ? captions.lines : [],
+        captionY,
+        calloutFrames,
+      ),
+    [clips, sendRows, burnCaptions, haveCaptions, captions.lines, captionY, calloutFrames],
+  );
+  const { state, run, exportKey } = useExport(
+    draftId,
+    clips,
+    segmentsRead !== undefined,
+    overlays,
+    sendRows.length > 0 && overlays.ready && !waitingForCaptions && !burn.saving,
+  );
+  const photos = useSaveToPhotos(exportKey);
   // The upload reads `mergedRef.current` at enqueue time, not via a reactive prop — update it
   // whenever the merge's own state changes instead of threading `merged` through as a value.
   useEffect(() => {
@@ -191,42 +263,19 @@ export function ExportScreen({
       onReady?.({ draftId, path: state.outputPath, durationMs: state.durationMs });
     }
   }, [state, draftId, onReady]);
+  // A screen reader hears the merge end: the ring and its text are replaced where they were.
+  const exportFailure = state.status === 'error' ? state.message : null;
+  useEffect(() => {
+    if (state.status === 'done') AccessibilityInfo.announceForAccessibility(Announce.videoReady);
+    else if (state.status === 'empty') {
+      AccessibilityInfo.announceForAccessibility(
+        `${NOTHING_TO_EXPORT.title}. ${NOTHING_TO_EXPORT.message}`,
+      );
+    } else if (exportFailure) {
+      AccessibilityInfo.announceForAccessibility(Announce.exportFailed(exportFailure));
+    }
+  }, [state.status, exportFailure]);
 
-  // Embedded, the person can turn captions off for this video (O6): its clips aren't
-  // transcribed for it from then on, and it goes without them (getDraftCaptions). The Pulse app
-  // never shows the switch, so its drafts keep their captions as before.
-  const captionsSwitch = captionsModelPolicy.embedded();
-  const { data: captionsOffRows } = useLiveQuery(captionsOffQuery(draftId), [draftId]);
-  const captionsOff = captionsOffRows[0]?.value === 'true';
-  const toggleCaptions = () => {
-    setDraftCaptionsOff(draftId, !captionsOff).catch((e) =>
-      showToast({
-        kind: 'error',
-        title: captionsOff ? 'Couldn’t turn captions on' : 'Couldn’t turn captions off',
-        message: userMessage(e, 'Try again.', 'captions'),
-      }),
-    );
-  };
-
-  // The draft's captions, composed from its clips (made and edited in the editor), where they
-  // were moved to there. No wait for the merge. Turned off, none are asked for or shown.
-  const captions = useDraftCaptions(draftId, captionsOff ? NO_CLIPS : clips);
-  const { data: captionRows } = useLiveQuery(captionYQuery(draftId), [draftId]);
-  const captionY = captionRows[0]?.captionY ?? null;
-
-  // Whether the share sheet is being presented, so we can disable the button and show a spinner.
-  const [busy, setBusy] = useState(false);
-
-  const photos = useSaveToPhotos();
-  const { showToast } = useToast();
-  const theme = useTheme();
-  // Secondary buttons and the uploading bar: cards on the grouped background, lifted by a
-  // shadow (no outline), like the app's other cards.
-  const elementSurface = { backgroundColor: theme.card, ...CardShadow } as const;
-
-  // A host's upload type (C7): requireName and requireOnline hold the primary action back, and
-  // over its maxBytes a warning comes before Send. A draft without one (the Pulse app) has no rules.
-  const { data: sendRows } = useLiveQuery(draftSendQuery(draftId), [draftId]);
   const uploadType = useMemo(() => uploadTypeOf(sendRows[0]?.uploadTypeJson), [sendRows]);
   const rules = useMemo(() => uploadRulesOf(uploadType), [uploadType]);
   const draftName = sendRows[0]?.name ?? null;
@@ -255,6 +304,10 @@ export function ExportScreen({
   // cancelled: no caption edits here, and leaving skips the recorder underneath — an editable
   // timeline under a locked draft — for Home.
   const uploading = uState.status === 'uploading';
+  // Its start is said here; its end and a failure are toasts, which speak.
+  useEffect(() => {
+    if (uploading) AccessibilityInfo.announceForAccessibility(Announce.uploadStarted);
+  }, [uploading]);
   // An upload that finishes while this screen is open turns the UPLOAD section into Watch / Share
   // link (the toast still says it uploaded, and that the link was copied). Only announcements
   // newer than the one current when the screen opened count, so leaving the screen puts the
@@ -269,20 +322,31 @@ export function ExportScreen({
   // the upload ran — and for a while after it finished, which `finished` alone (an upload that
   // ended while this screen was open) doesn't cover.
   const [openedAt] = useState(() => Date.now());
-  const back =
-    onBackToHost && announcement && (justFinished || announcement.at > openedAt - RETURN_OFFER_MS)
-      ? targets.backToHost(announcement.returnTo)
+  const nativeReturn = pool && !uploading ? targets.nativeReturn : null;
+  const web =
+    onOpenWebReturn &&
+    announcement &&
+    (justFinished || announcement.at > openedAt - RETURN_OFFER_MS)
+      ? targets.webReturn(announcement.returnTo)
       : null;
-  const backButton = back && (
+  const webButton = web && onOpenWebReturn && (
     <>
-      {/* Says where it leads: the host ends the label, which is never cut, only wrapped. */}
       <PrimaryButton
-        label={back.label}
-        icon="arrow.uturn.backward"
+        label={web.label}
+        icon="link"
+        variant={nativeReturn ? 'card' : 'filled'}
         truncate="never"
-        onPress={() => onBackToHost?.(back.url)}
+        onPress={() =>
+          void onOpenWebReturn(web.url).catch(() =>
+            showToast({
+              kind: 'error',
+              title: 'Couldn’t open the web page',
+              message: 'Your video was uploaded. You can try the web link again.',
+            }),
+          )
+        }
       />
-      {back.unusualHost && (
+      {web.unusualHost && (
         <ThemedText type="footnote" themeColor="warning">
           This address contains unusual characters. It may imitate another site’s name.
         </ThemedText>
@@ -308,6 +372,14 @@ export function ExportScreen({
   // A library a newer Pulse migrated takes no name (only edits are refused; it still sends), so
   // the name field goes and requireName doesn't hold it back.
   const editable = !libraryNewerSchema();
+  const burnDisabled =
+    uploading ||
+    sending ||
+    busy ||
+    photos.status === 'saving' ||
+    !editable ||
+    burn.saving ||
+    (!haveCaptions && !burnCaptions);
   const sendCheck = checkSend({ rules, name: draftName, online, exportBytes, editable });
   // Checked again at the tap, with the network as it is then.
   const sendAllowedNow = () =>
@@ -424,6 +496,13 @@ export function ExportScreen({
       )}
       {targets.available && (
         <>
+          {/* Nothing is picked and there's no link to wait for (a draft without a place of its
+              own, when every destination is another ticket's place): Upload waits for a pick. */}
+          {!targets.picked && !targets.reopen && (
+            <ThemedText type="footnote" themeColor="textSecondary" accessibilityRole="text">
+              {CHOOSE_DESTINATION_LINE}
+            </ThemedText>
+          )}
           {targets.picker}
           {/* The section is already titled Upload: the icon and the destination say the rest.
               Middle truncation keeps the domain's end (e.g. "…mieweb.org") visible. */}
@@ -444,7 +523,7 @@ export function ExportScreen({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       style={[
         styles.fill,
         { backgroundColor: theme.groupedBackground, paddingTop: insets.top + Spacing.two },
@@ -466,9 +545,6 @@ export function ExportScreen({
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
             playbackBlocked={busy || sending}
-            // The preview shows only captions the upload will carry.
-            lines={!captionsOff && uploadCarries(captions) ? captions.lines : []}
-            captionY={captionY}
             meta={`${formatClipCount(clips.length)} · ${formatDuration(state.durationMs)}`}
             note={captionsOff ? null : <CaptionsNote captions={captions} />}
           />
@@ -478,7 +554,29 @@ export function ExportScreen({
         <View
           style={styles.controls}
           onLayout={({ nativeEvent: { layout } }) => setActionsHeight(layout.height)}>
-          {state.status === 'merging' && (
+          {!captionsOff && clips.length > 0 && (
+            <Pressable
+              testID="export.burnCaptions"
+              accessibilityRole="switch"
+              accessibilityLabel={CAPTION_BURN_LABEL}
+              accessibilityHint={
+                haveCaptions ? CAPTION_BURN_HINT : 'Add captions in the editor to enable burn-in.'
+              }
+              accessibilityState={{ checked: burnCaptions, disabled: burnDisabled }}
+              disabled={burnDisabled}
+              style={[styles.smallButton, elementSurface, burnDisabled && styles.disabled]}
+              onPress={burn.toggle}>
+              <ThemedText type="subheadline">
+                {CAPTION_BURN_LABEL} · {burnCaptions ? 'On' : 'Off'}
+              </ThemedText>
+            </Pressable>
+          )}
+          {waitingForCaptions && (
+            <ThemedText type="footnote">
+              This export needs captions. Add them in the editor or turn burn-in off to finish.
+            </ThemedText>
+          )}
+          {state.status === 'merging' && !waitingForCaptions && (
             <>
               {/* The ring stands in for StateMessage's icon: it's the progress itself. */}
               <MergeProgressRing progress={state.progress} />
@@ -745,6 +843,18 @@ export function ExportScreen({
             </View>
           )}
 
+          {/* No clip can be merged (none, or each zero-length or unreadable): nothing to retry,
+              so no button here. Close in the footer is the way back. */}
+          {state.status === 'empty' && (
+            <View style={styles.stateWrap}>
+              <StateMessage
+                icon="film"
+                title={NOTHING_TO_EXPORT.title}
+                message={NOTHING_TO_EXPORT.message}
+              />
+            </View>
+          )}
+
           {/* The UPLOAD section. The merge always runs (above) and the Upload button waits on
             `state.status === 'done'`. Shown while there's something actionable: destinations to
             pick, or a run in flight. A failed upload is a toast, not UI here — the draft is
@@ -757,9 +867,10 @@ export function ExportScreen({
               targets.reopen ||
               uState.status === 'uploading' ||
               finished ||
-              back) && (
+              web) && (
               <View style={styles.uploadSection}>
-                <SectionHeader title="Upload" />
+                {/* On the content's edge: this section's text and buttons aren't in a card. */}
+                <SectionHeader title="Upload" style={styles.uploadHeader} />
 
                 {uState.status === 'uploading' ? (
                   <View style={[styles.uploadingBar, elementSurface]}>
@@ -785,13 +896,12 @@ export function ExportScreen({
                 ) : finished ? (
                   // Side by side in one 52pt row — the same space the Upload button took, so the
                   // preview doesn't shrink when the upload finishes. The "link copied" toast
-                  // covers what the old note under these buttons said. An upload to the draft's own
-                  // place adds "Back to <app>" above them, the step the person most likely wants next.
+                  // covers what the old note under these buttons said.
                   <View style={styles.finishedStack}>
-                    {backButton}
+                    {webButton}
                     <View style={styles.finishedRow}>
                       <PrimaryButton
-                        variant={back ? 'card' : 'filled'}
+                        variant={nativeReturn || web ? 'card' : 'filled'}
                         label="Watch"
                         icon="play.fill"
                         onPress={() => void targets.watch(finished.link.url)}
@@ -811,11 +921,11 @@ export function ExportScreen({
                       )}
                     </View>
                   </View>
-                ) : back ? (
+                ) : web ? (
                   // An upload that finished before this screen was opened again: its way back, then
                   // whatever there is to upload to next.
                   <View style={styles.finishedStack}>
-                    {backButton}
+                    {webButton}
                     {selectorAndUpload}
                   </View>
                 ) : (
@@ -826,6 +936,24 @@ export function ExportScreen({
         </View>
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.two }]}>
+        {nativeReturn && (
+          <PrimaryButton
+            label={`Back to ${nativeReturn.app}`}
+            icon="arrow.uturn.backward"
+            truncate="never"
+            style={styles.nativeReturn}
+            testID="export.nativeReturn"
+            onPress={() =>
+              void nativeReturn.open().catch(() =>
+                showToast({
+                  kind: 'error',
+                  title: `Couldn’t open ${nativeReturn.app}`,
+                  message: `Video uploaded. Open the ${nativeReturn.app} app that started this project.`,
+                }),
+              )
+            }
+          />
+        )}
         <CloseButton onClose={close} label="Back from export" testID="export.close" />
       </View>
     </KeyboardAvoidingView>
@@ -842,8 +970,6 @@ function MergedPreview({
   width,
   availableHeight,
   playbackBlocked,
-  lines,
-  captionY,
   meta,
   note,
 }: {
@@ -851,9 +977,6 @@ function MergedPreview({
   width: number;
   availableHeight: number;
   playbackBlocked: boolean;
-  lines: readonly TranscriptLine[];
-  /** Where the captions were moved to in the editor (null: the default place). */
-  captionY: number | null;
   /** Clip-count · duration readout, a pill just above the video. */
   meta: string;
   /** Over the top of the video: what's missing from the captions, if anything. */
@@ -861,19 +984,9 @@ function MergedPreview({
 }) {
   const mode = useThemeMode();
   const player = useVideoPlayer(toFileUri(uri), (p) => {
-    p.timeUpdateEventInterval = 0.1;
     p.pause();
   });
   const { isPlaying, togglePlay } = useExportPlayback(player, playbackBlocked);
-  const timeUpdate = useEvent(player, 'timeUpdate');
-  const positionMs = (timeUpdate?.currentTime ?? player.currentTime) * 1000;
-  // The player's time for the caption (drawn on the UI thread, as in the editor).
-  const timeMs = useSharedValue(positionMs);
-  useEffect(() => {
-    timeMs.set(positionMs);
-  }, [positionMs, timeMs]);
-  const captionStyle = useMemo(() => captionStyleFor(captionY), [captionY]);
-
   // Measure the metadata too: Dynamic Type and wrapping change its actual height.
   const [metadataHeight, setMetadataHeight] = useState(0);
   const [playbackHeight, setPlaybackHeight] = useState(0);
@@ -899,7 +1012,6 @@ function MergedPreview({
       {cardWidth > 0 && (
         <View style={[styles.previewCard, { width: cardWidth, height: cardHeight }]}>
           <View style={styles.previewSurface}>
-            {/* Fullscreen/PiP off: captions are an RN overlay, not burned in, so they'd be lost. */}
             <VideoView
               style={StyleSheet.absoluteFill}
               player={player}
@@ -911,16 +1023,6 @@ function MergedPreview({
               // draw square corners over the rounded card. A TextureView clips like any view.
               surfaceType="textureView"
             />
-            {/* The captions as the editor draws them, where they were placed; shows only. */}
-            {cardWidth > 0 && cardHeight > 0 && (
-              <SkiaCaption
-                lines={lines}
-                timeMs={timeMs}
-                style={captionStyle}
-                width={cardWidth}
-                height={cardHeight}
-              />
-            )}
             {note}
           </View>
         </View>
@@ -997,10 +1099,10 @@ const styles = StyleSheet.create({
   footer: {
     flexShrink: 0,
     paddingHorizontal: Spacing.three,
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: Spacing.two,
   },
+  nativeReturn: { alignSelf: 'stretch' },
   previewFrame: {
     alignSelf: 'stretch',
     alignItems: 'center',
@@ -1093,6 +1195,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
   },
   uploadSection: { alignSelf: 'stretch', gap: Spacing.two, marginTop: Spacing.two },
+  uploadHeader: { paddingHorizontal: 0 },
   // The in-flight upload, in the Upload button's place: the same 52pt card, so nothing moves.
   uploadingBar: {
     flexDirection: 'row',

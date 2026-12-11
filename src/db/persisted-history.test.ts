@@ -3,7 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { TakenOutClips } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
 
-import type { Step } from '@/core/types/editor-history';
+import type { AddedStep, Step } from '@/core/types/editor-history';
 import {
   assertHistoryOwnership,
   HISTORY_MAX_JSON_BYTES,
@@ -12,6 +12,7 @@ import {
   historyClipIds,
   historyMediaPaths,
   parsePersistedHistory,
+  serializePersistedHistory,
   remapPersistedHistory,
   requiredHistoryMediaPaths,
   trimPersistedHistory,
@@ -25,6 +26,7 @@ const row = (id: string): Segment => ({
   addedAt: 1234,
   order: 0,
   label: id,
+  title: null,
   originalFilename: path(id),
   durationMs: 1000,
   editedFilename: null,
@@ -111,6 +113,9 @@ describe('saved Undo data validation', () => {
     expect(parsePersistedHistory(null, 'd')).toBeNull();
     expect(parsePersistedHistory(undefined, 'd')).toBeNull();
     expect(parse(compoundHistory())).toEqual(compoundHistory());
+    const wire = serializePersistedHistory(compoundHistory());
+    expect(wire).not.toContain('"title"');
+    expect(parsePersistedHistory(wire, 'd')).toEqual(compoundHistory());
   });
 
   it('keeps caption Undo text without retaining a deleted recording and validates the original take owner', () => {
@@ -168,6 +173,98 @@ describe('saved Undo data validation', () => {
         file: 'drafts/copy/voiceovers/new-take.caf',
       }),
     });
+  });
+
+  it('moves a picture cut with its surviving legacy takes and their exact prior anchors', () => {
+    const after = JSON.stringify({
+      version: 1,
+      beats: [{ lineage: 'a', startMs: 0, inMs: 0, outMs: 1000, speed: 1 }],
+    });
+    const cut = {
+      kind: 'added',
+      ids: ['right'],
+      taken: null,
+      splits: [
+        { before: taken('a'), rightId: 'right', fullyRemoved: false, appliedIds: ['right'] },
+      ],
+      legacyAnchors: { after, before: { take: 'opaque old anchor', other: null, deleted: null } },
+    } satisfies AddedStep;
+    const saved = parse(history([cut], []))!;
+    expect(saved.past[0]).toMatchObject({ legacyAnchors: cut.legacyAnchors });
+    expect(historyMediaPaths(saved)).toEqual(
+      historyMediaPaths(history([{ ...cut, legacyAnchors: undefined }], [])),
+    );
+    const owners = {
+      clips: new Map(),
+      takes: new Map([['take', { draftId: 'd', filename: 'take.caf' }]]),
+    };
+    expect(() => assertHistoryOwnership(saved, 'd', owners)).not.toThrow();
+    owners.takes.set('take', { draftId: 'other-project', filename: 'take.caf' });
+    expect(() => assertHistoryOwnership(saved, 'd', owners)).toThrow();
+
+    const copy = (mapTakeId?: (id: string) => string | undefined) =>
+      remapPersistedHistory(saved, {
+        draftId: 'copy',
+        mapId: (id) => 'copy-' + id,
+        mapPath: (p) => p.replace('drafts/d/', 'drafts/copy/'),
+        mapTakeId,
+      });
+    const imported = copy((id) => (id === 'deleted' ? undefined : 'copy-' + id));
+    expect(imported.past[0]).toMatchObject({
+      kind: 'added',
+      splits: [{ before: { rows: [{ id: 'copy-a', voiceoverLineage: 'a' }] } }],
+      legacyAnchors: { after, before: { 'copy-take': 'opaque old anchor', 'copy-other': null } },
+    });
+    expect(parsePersistedHistory(JSON.stringify(imported), 'copy')).toEqual(imported);
+    expect(copy().past[0]).not.toHaveProperty('legacyAnchors');
+    expect(copy().past[0]).toHaveProperty('splits');
+
+    // A held-frame cut can leave a different microphone window on each surviving take.
+    const shortened = [
+      { lineage: 'a', holdAtMs: 3000, startMs: 3000, inMs: 0, fromMs: 4000, toMs: 1000 },
+    ];
+    const perTake = parse(
+      history(
+        [
+          {
+            ...cut,
+            legacyAnchors: {
+              ...cut.legacyAnchors,
+              holds: { other: shortened, deleted: shortened },
+            },
+          },
+        ],
+        [],
+      ),
+    )!;
+    const remapped = remapPersistedHistory(perTake, {
+      draftId: 'copy',
+      mapId: (id) => 'copy-' + id,
+      mapPath: (p) => p.replace('drafts/d/', 'drafts/copy/'),
+      mapTakeId: (id) => (id === 'deleted' ? undefined : 'copy-' + id),
+    });
+    expect(remapped.past[0]).toMatchObject({
+      legacyAnchors: {
+        before: { 'copy-take': 'opaque old anchor', 'copy-other': null },
+        after,
+        holds: { 'copy-other': shortened },
+      },
+    });
+    expect(parsePersistedHistory(JSON.stringify(remapped), 'copy')).toEqual(remapped);
+
+    for (const invalid of [
+      { after: '{broken', before: { take: null } },
+      { after, before: {} },
+      { after, before: { constructor: null } },
+      { after, before: { take: 99 } },
+      { after, before: { take: after } },
+      { after, before: {}, holds: { constructor: shortened } },
+      { after, before: {}, holds: { take: [{ ...shortened[0], toMs: 9000 }] } },
+    ]) {
+      expect(() => parse({ ...saved, past: [{ ...cut, legacyAnchors: invalid }] })).toThrow();
+    }
+    expect(() => parse({ ...saved, past: [{ ...cut, splits: [] }] })).toThrow();
+    expect(() => parse({ ...saved, past: [{ ...cut, batchKey: 'image-batch' }] })).toThrow();
   });
 
   it.each([

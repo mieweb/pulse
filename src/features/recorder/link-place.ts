@@ -7,6 +7,7 @@ import type { DraftContext } from '@/db/drafts';
 export type RecorderPlace = {
   context: DraftContext;
   name: string | null;
+  description?: string;
   /** Called once, when a recorder takes the place (what the link's toast waits for). */
   onTaken?: () => void;
 };

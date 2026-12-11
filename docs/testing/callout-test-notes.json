@@ -1,0 +1,9 @@
+{
+  "version": "2.10.0",
+  "date": "2026-12-05",
+  "notes": [
+    "Open Callout playground. Select a callout on the video or timeline and tap Shape. If you need a callout, tap +, choose Add Callout and tap the video.",
+    "Tap the arrow, circle, rectangle and text bubble icons. Each tap changes the callout on the paused video. For a bubble, tap the text field to try your own words.",
+    "Tap the checkmark (Done) to keep the last shape as one Undo step. Tap the X (Cancel) to return to the original shape."
+  ]
+}

@@ -134,6 +134,12 @@ describe('upload_jobs', () => {
     expect(parseParts('{not json')).toEqual([]);
     expect(parseParts(JSON.stringify([{ ...VIDEO, role: 'poster' }]))).toEqual([]);
     expect(parseParts(JSON.stringify({ parts }))).toEqual([]);
+    const published = {
+      ...VIDEO,
+      publication: { mode: 'mp4-v1', file: 'drafts/d1/send/published.mp4', bytes: 100 },
+    };
+    expect(parseParts(JSON.stringify([published]))).toEqual([published]);
+    expect(parseParts(JSON.stringify([{ ...VIDEO, publication: { mode: 'mp4-v1' } }]))).toEqual([]);
   });
 
   it('tells subscribers which drafts’ jobs changed, until they unsubscribe', () => {
@@ -150,7 +156,9 @@ describe('upload_jobs', () => {
     addDraft('d1');
     addJob('d1', 'queued', 1);
     const calls: [string, string][] = [];
-    setJobCancelHook((draftId, reason) => calls.push([draftId, reason]));
+    setJobCancelHook((draftId, reason) => {
+      calls.push([draftId, reason]);
+    });
     try {
       cancelJobForChange('d1', 'deleted');
     } finally {

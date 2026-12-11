@@ -1,6 +1,6 @@
 import { Icon } from '@/components/icon';
 import { type ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { ProgressRing } from '@/components/progress-ring';
 import { PROJECT_THUMB_RADIUS, ProjectThumbnail } from '@/components/project-thumbnail';
@@ -72,6 +72,7 @@ export function DraftCard({
   onSubmitName,
 }: Props) {
   const theme = useTheme();
+  const enlargedText = useWindowDimensions().fontScale > 1;
 
   // An upload in progress is a ring on the cover — from the live state, or the persisted status
   // until the launch check settles a draft a killed app left `uploading`. A finished one gets a
@@ -134,9 +135,15 @@ export function DraftCard({
             {draftDisplayName(name, placeLabel)}
           </ThemedText>
         )}
-        {/* Two lines, so a narrow card (an uploaded draft's link button beside ⋯, larger text)
-            wraps the date onto a second line instead of cutting it off. */}
-        <ThemedText themeColor="textSecondary" type="subheadline" numberOfLines={2}>
+        {/* One line at the default text size, shrinking a little to fit a card narrowed by the
+            link button beside ⋯, so every card is the same height. Larger text wraps the date onto
+            a second line instead of cutting it off. */}
+        <ThemedText
+          themeColor="textSecondary"
+          type="subheadline"
+          numberOfLines={enlargedText ? 2 : 1}
+          adjustsFontSizeToFit={!enlargedText}
+          minimumFontScale={0.85}>
           {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
           {formatRelativeDate(lastModified, now)}
         </ThemedText>

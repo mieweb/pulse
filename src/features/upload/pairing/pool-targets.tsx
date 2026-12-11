@@ -1,3 +1,4 @@
+import * as Linking from 'expo-linking';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 
@@ -9,8 +10,8 @@ import { hostOf } from '@/utils/format';
 import { destinationSpokenName, isSpentLink } from './destination-options';
 import { DestinationSelector } from './destination-selector';
 import { shareUploadLink, watchUpload } from './link-actions';
-import { backToHost } from './link-messages';
-import { returnToFor, uploadChoice } from './upload-choice';
+import { webReturn } from './link-messages';
+import { nativeReturnFor, returnToFor, uploadChoice } from './upload-choice';
 import { useDestinations, usePlaceLabels } from './use-destinations';
 
 /**
@@ -37,10 +38,15 @@ export function usePoolTargets(draftId: string): UploadTargets {
   // No row yet = still loading: nothing is preselected until it's known.
   const { data: draftRows } = useLiveQuery(draftPlaceQuery(draftId), [draftId]);
   const draft = draftRows[0];
+  const nativeReturn = useMemo(
+    () => nativeReturnFor(draft, () => draftPlaceQuery(draftId).get(), Linking.openURL),
+    [draft, draftId],
+  );
 
   // Which pool destination the user has picked to upload to, while it's still in the pool. Until
-  // they pick: the draft's own destination if it has a place, else the most-recent non-expired one
-  // — derived (see `uploadChoice`), so the draft's place still wins when it loads after the pool.
+  // they pick: the draft's own destination if it has a place, else the newest one that isn't a
+  // place, else none — derived (see `uploadChoice`), so the draft's place still wins when it loads
+  // after the pool.
   const [pickedId, setSelectedId] = useState<string | null>(null);
   const { destinations, selectedId, reopen } = useMemo(
     () =>
@@ -69,7 +75,7 @@ export function usePoolTargets(draftId: string): UploadTargets {
     const { server, token, artifactId } = stored;
     return {
       destinationId: selected.id,
-      destination: { server, token, artifactId },
+      destination: { server, token, artifactId, ref: stored.ref },
       // The host page to go back to once it's in, from the same link: the row is gone from
       // here on, so the upload carries it.
       returnTo: returnToFor(draft, stored),
@@ -100,10 +106,11 @@ export function usePoolTargets(draftId: string): UploadTargets {
       // back to another one.
       reopen: selected ? null : reopen,
       resolvePicked,
-      backToHost,
+      nativeReturn,
+      webReturn,
       watch: watchUpload,
       share: (url: string) => shareUploadLink(url),
     }),
-    [destinations, selectedId, selected, reopen, resolvePicked],
+    [destinations, selectedId, selected, reopen, resolvePicked, nativeReturn],
   );
 }

@@ -11,8 +11,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { clipA11yLabel } from '@/constants/screen-reader';
 import { Icon } from '@/components/icon';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
@@ -36,7 +36,8 @@ import { effMs } from '@/utils/segment-window';
 import { userMessage } from '@/utils/user-message';
 
 import { fromAnotherPulseAction } from './add-menu-actions';
-import type { PlaceLabels } from './contract';
+import type { PlaceLabels, ScreenCapturePort } from './contract';
+import { useSheetStopBar } from './sheet-stop-bar';
 
 type DraftRow = Awaited<ReturnType<typeof otherDraftsQuery>>[number];
 
@@ -66,6 +67,7 @@ export function useFromAnotherPulse({
   anchor,
   onOpen,
   placeLabels,
+  screenCapture,
 }: {
   draftId: string | null;
   target: () => Promise<string>;
@@ -73,6 +75,8 @@ export function useFromAnotherPulse({
   /** Before the sheet shows (the editor pauses its preview). */
   onOpen?: () => void;
   placeLabels?: PlaceLabels;
+  /** The Pulse app's screen recording: a live take's Stop shows at the sheet's foot. */
+  screenCapture?: ScreenCapturePort;
 }): {
   action: ReturnType<typeof fromAnotherPulseAction> | null;
   /** The sheet is showing (the recorder holds its camera meanwhile). */
@@ -99,6 +103,7 @@ export function useFromAnotherPulse({
         target={target}
         anchor={open.anchor}
         placeLabels={placeLabels}
+        screenCapture={screenCapture}
         onClose={() => setOpen(null)}
       />
     ) : null,
@@ -110,16 +115,18 @@ function FromAnotherPulseSheet({
   target,
   anchor,
   placeLabels,
+  screenCapture,
   onClose,
 }: {
   draftId: string | null;
   target: () => Promise<string>;
   anchor: ClipAnchor;
   placeLabels?: PlaceLabels;
+  screenCapture?: ScreenCapturePort;
   onClose: () => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const { insets, stopBar } = useSheetStopBar(screenCapture);
   const { showToast } = useToast();
   const { data: drafts, updatedAt } = useLiveQuery(otherDraftsQuery(draftId), [draftId]);
   const nameOf = (d: DraftRow) =>
@@ -287,6 +294,7 @@ function FromAnotherPulseSheet({
             }}
           />
         )}
+        {stopBar}
       </View>
     </Modal>
   );
@@ -423,6 +431,7 @@ function ClipCell({
     clip.editedFilename ? null : clip.editState,
   );
   const ms = effMs(clip);
+  const label = clip.label || String(clip.order + 1);
   const length = ms > 0 ? formatDuration(Math.max(ms, 1000)) : null;
   return (
     <Pressable
@@ -430,7 +439,7 @@ function ClipCell({
       disabled={!onPress}
       accessibilityRole="checkbox"
       accessibilityState={{ checked, disabled: !onPress }}
-      accessibilityLabel={`Clip ${clip.label ?? ''}${length ? `, ${length}` : ''}`}
+      accessibilityLabel={clipA11yLabel(label, ms, clip.title)}
       testID="anotherPulse.clip"
       style={({ pressed }) => [
         styles.cell,
@@ -447,13 +456,11 @@ function ClipCell({
       ) : (
         <Icon name="video.fill" size={22} tintColor={theme.textSecondary} />
       )}
-      {clip.label ? (
-        <View style={[styles.chip, styles.labelChip]} pointerEvents="none">
-          <Text style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
-            {clip.label}
-          </Text>
-        </View>
-      ) : null}
+      <View style={[styles.chip, styles.labelChip]} pointerEvents="none">
+        <Text numberOfLines={2} style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
+          {clip.title?.trim() || label}
+        </Text>
+      </View>
       {length ? (
         <View style={[styles.chip, styles.lengthChip]} pointerEvents="none">
           <Text style={styles.chipText} maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
@@ -529,13 +536,13 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  labelChip: { top: Spacing.one, left: Spacing.one },
+  labelChip: { top: Spacing.one, start: Spacing.one, maxWidth: '72%' },
   lengthChip: { bottom: Spacing.one, right: Spacing.one },
   chipText: { color: '#fff', fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
   check: {
     position: 'absolute',
     top: Spacing.one,
-    right: Spacing.one,
+    end: Spacing.one,
     shadowColor: '#000',
     shadowOpacity: 0.35,
     shadowRadius: 2,

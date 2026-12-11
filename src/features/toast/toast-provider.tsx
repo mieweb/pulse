@@ -51,7 +51,11 @@ type ShowToast = {
   (text: string, kind?: ToastKind): void;
 };
 
-type ToastContextValue = { showToast: ShowToast };
+type ToastContextValue = {
+  showToast: ShowToast;
+  /** See `useToastClearance`. */
+  setClearance: (bottom: number) => void;
+};
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
@@ -98,6 +102,8 @@ function ToastSurface(props: React.ComponentProps<typeof Toast>) {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<{ id: number; content: ToastContent } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // The top band of the screen on show that the toast mustn't cover (useToastClearance).
+  const [clearance, setClearance] = useState(0);
   // The same, for callbacks: a toast on its way out can't be held, released or dismissed again.
   const leavingRef = useRef(false);
   // The up toast waits for the person rather than a timer (see above).
@@ -193,7 +199,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => clearTimers, [clearTimers]);
 
   return (
-    <ToastContext.Provider value={{ showToast }}>
+    <ToastContext.Provider value={{ showToast, setClearance }}>
       {children}
       {toast && (
         // Not keyed by id: a replacement reuses the banner that's up (or on its way out), so
@@ -206,14 +212,30 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           onHold={hold}
           onRelease={release}
           onExited={exited}
+          clearance={clearance}
         />
       )}
     </ToastContext.Provider>
   );
 }
 
-export function useToast(): ToastContextValue {
+export function useToast(): { showToast: ShowToast } {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within a ToastProvider');
   return ctx;
+}
+
+/**
+ * Keeps toasts below a screen's own top band while it's on show: `bottom` is the band's bottom
+ * edge from the window's top (the recorder's timer pill and notices sit where a toast would
+ * otherwise land, #104). Pass 0 (or leave the screen, or unmount) to give the band back.
+ */
+export function useToastClearance(bottom: number): void {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error('useToastClearance must be used within a ToastProvider');
+  const { setClearance } = ctx;
+  useEffect(() => {
+    setClearance(bottom);
+    return () => setClearance(0);
+  }, [bottom, setClearance]);
 }

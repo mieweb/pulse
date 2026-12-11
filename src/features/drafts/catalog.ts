@@ -10,6 +10,7 @@ import { composeCaptions, type NarrationCaptions } from '@/features/transcriptio
 import { effMs } from '@/utils/segment-window';
 import { exportRelPath } from '@/utils/media-paths';
 
+import { makeExportOverlays } from '@/features/export/export-overlays';
 import { catalogOrder } from './catalog-filter';
 
 // The embed's catalog (native-bridge.md §6.1, pulse-schema.md §5): the library as the host sees
@@ -129,6 +130,8 @@ export type CatalogInput = {
   root: string;
   /** The size of each draft's `export.mp4` that is on disk, by draft id. */
   exportBytes: ReadonlyMap<string, number>;
+  /** Source grids needed by older callouts on trimmed clips with an export on disk. */
+  calloutFrames?: ReadonlyMap<string, number>;
   /** The captions model in use (`rows.transcripts` are its), or null for none. */
   captionModel: string | null;
 };
@@ -172,16 +175,16 @@ function fileRef(root: string, rel: string, bytes?: number): CatalogFileRef {
  * from its clips, is not empty. With a model in use, a clip not transcribed yet holds them all
  * back; without one, the edited captions are all there is.
  */
-function hasCaptions(
+function captionLines(
   clips: Segment[],
   transcriptOf: ReadonlyMap<string, CatalogTranscriptRow>,
   narration: NarrationCaptions,
-): boolean {
+) {
   const placed = clips.filter((s) => effMs(s) > 0);
   const own = placed.flatMap((s) => transcriptOf.get(s.id) ?? []);
   const composed = composeCaptions(placed, clipWordsOf(own), undefined, narration);
   const complete = !narration.modelId || composed.missing.length === 0;
-  return complete && composed.lines.length > 0;
+  return complete ? composed.lines : [];
 }
 
 function uploadOf(job: UploadJob): CatalogUpload {
@@ -266,27 +269,45 @@ export function projectCatalog(
     const clips = clipsOf.get(d.id) ?? [];
     const job = jobOf.get(d.id);
     const bytes = exportBytes.get(d.id);
+    const takes = rows.voiceoverTakes.filter((take) => take.draftId === d.id);
     const mix = {
-      takes: placeVoiceoverTakes(
-        rows.voiceoverTakes.filter((take) => take.draftId === d.id),
-        clips,
-        readPictureLayout(clips, d.voiceoverLayout),
-      ),
+      takes: placeVoiceoverTakes(takes, clips, readPictureLayout(clips, d.voiceoverLayout)),
       voiceoverLayout: d.voiceoverLayout,
       sourceMuted: d.sourceAudioMuted,
       voiceoverMuted: d.voiceoverMuted,
     };
-    const current =
-      currentExportDuration(
-        {
-          fileExists: bytes !== undefined,
-          signature: d.mergedSignature,
-          durationMs: d.mergedDurationMs,
-        },
+    const lines = d.captionsOff
+      ? []
+      : captionLines(clips, transcriptOf, {
+          ...mix,
+          takes,
+          modelId: captionModel,
+        });
+    const burn = d.burnCaptions && !d.captionsOff;
+    let current = false;
+    if (
+      bytes !== undefined &&
+      d.mergedSignature != null &&
+      d.mergedDurationMs != null &&
+      (!burn || lines.length > 0)
+    ) {
+      const overlays = makeExportOverlays(
         clips,
-        audio,
-        mix,
-      ) != null;
+        d.voiceoverLayout,
+        burn ? lines : [],
+        d.captionY,
+        input.calloutFrames,
+      );
+      current =
+        overlays.ready &&
+        currentExportDuration(
+          { fileExists: true, signature: d.mergedSignature, durationMs: d.mergedDurationMs },
+          clips,
+          audio,
+          mix,
+          overlays.key,
+        ) != null;
+    }
     return {
       id: d.id,
       draftKey: job?.draftKey ?? `${installationId}:${d.id}`,
@@ -297,8 +318,7 @@ export function projectCatalog(
       durationMs: d.durationMs,
       ...(current ? { bytes } : null),
       // Turned off, none go up (getDraftCaptions), whatever the clips hold.
-      hasCaptions:
-        !d.captionsOff && hasCaptions(clips, transcriptOf, { ...mix, modelId: captionModel }),
+      hasCaptions: lines.length > 0,
       ...(d.hostConfirmedAt != null ? { confirmedAt: d.hostConfirmedAt } : null),
       poster: d.coverThumbnail ? fileRef(root, d.coverThumbnail) : null,
       ...(current ? { export: fileRef(root, exportRelPath(d.id), bytes) } : null),

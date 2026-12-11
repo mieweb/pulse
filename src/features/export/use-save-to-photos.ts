@@ -16,35 +16,41 @@ export type SaveStatus = 'idle' | 'saving' | 'saved';
  * just-in-time on the first save (§2.3) — write-only access, so iOS shows the lighter
  * "Add Photos Only" prompt and Android 13+ asks for the granular media permissions.
  */
-export function useSaveToPhotos() {
+export function useSaveToPhotos(exportKey: string) {
   const [permission, requestPermission] = usePermissions({
     writeOnly: true,
     granularPermissions: ['photo', 'video'],
   });
-  const [status, setStatus] = useState<SaveStatus>('idle');
+  const [last, setLast] = useState<{ key: string; status: SaveStatus } | null>(null);
+  const status = last?.key === exportKey ? last.status : 'idle';
+  const setStatus = (value: SaveStatus) => setLast({ key: exportKey, status: value });
   const { showToast } = useToast();
 
   async function save(fileUri: string) {
     if (status !== 'idle') return;
 
-    if (!permission?.granted) {
-      if (permission && !permission.canAskAgain) {
-        Alert.alert(
-          'Photos access needed',
-          'Allow Pulse to add videos to your photo library in Settings.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
-          ],
-        );
-        return;
-      }
-      const next = await requestPermission();
-      if (!next.granted) return;
-    }
-
     setStatus('saving');
     try {
+      if (!permission?.granted) {
+        if (permission && !permission.canAskAgain) {
+          setStatus('idle');
+          Alert.alert(
+            'Photos access needed',
+            'Allow Pulse to add videos to your photo library in Settings.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+            ],
+          );
+          return;
+        }
+        const next = await requestPermission();
+        if (!next.granted) {
+          setStatus('idle');
+          return;
+        }
+      }
+
       await saveToLibraryAsync(fileUri);
       setStatus('saved');
       // A toast, not an Alert — the button itself already flips to "Saved".

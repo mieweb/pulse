@@ -12,20 +12,21 @@ import Animated, {
 import { Accent, Opacity } from '@/constants/theme';
 import { EaseOut, EaseOutCss } from '@/constants/motion';
 import { RECORD_BUTTON_SIZE } from '@/features/recorder/track-metrics';
+import recorderStyle from './recorder-style.json';
 
-const INNER_SIZE = 60;
+const INNER_SIZE = recorderStyle.discSize;
 /** Touch-down squeeze of the inner disc, so the button answers the finger before tap or hold
  *  has been decided. */
 const PRESS_SCALE = 0.92;
 const PRESS_MS = 100;
 /** Recording: the 60 pt disc becomes a 30 pt rounded square (radius 16 at full size renders 8
  *  at half size). One fixed-size view scaled, so the morph never changes layout. */
-const RECORDING_SCALE = 0.5;
-const RECORDING_RADIUS = 16;
+const RECORDING_SCALE = recorderStyle.recordingScale;
+const RECORDING_RADIUS = recorderStyle.recordingRadius;
 const MORPH_MS = 180;
 /** Hold-to-record: the ring grows and the disc shrinks; release settles a little faster. */
-const HOLD_RING_SCALE = 1.15;
-const HOLD_INNER_SCALE = 0.75;
+const HOLD_RING_SCALE = recorderStyle.holdRingScale;
+const HOLD_INNER_SCALE = recorderStyle.holdDiscScale;
 const HOLD_IN_MS = 150;
 const HOLD_OUT_MS = 120;
 
@@ -183,7 +184,7 @@ const styles = StyleSheet.create({
     width: RECORD_BUTTON_SIZE,
     height: RECORD_BUTTON_SIZE,
     borderRadius: RECORD_BUTTON_SIZE / 2,
-    borderWidth: 4,
+    borderWidth: recorderStyle.ringWidth,
     borderColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',

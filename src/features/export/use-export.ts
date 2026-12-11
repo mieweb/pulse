@@ -7,31 +7,33 @@ import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { voiceoverSettingsQuery, voiceoverTakesQuery } from '@/db/voiceovers';
 import type { Segment } from '@/db/schema';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
+import { beatDisplayName } from '@/utils/beat-name';
 import { describeError } from '@/features/upload/core/upload-log';
 
 import { exportAudio, mergeWithEditor } from './editor-merge';
+import type { ExportOverlays } from './export-overlays';
 import { resolveMergedExport } from './merged-export';
 
 export type ExportState =
   | { status: 'merging'; progress: number }
+  // The draft has loaded and none of its clips can be merged (none left, or every one zero-length
+  // or unreadable): nothing to retry, the way out is Close.
+  | { status: 'empty' }
   | { status: 'done'; outputPath: string; durationMs: number }
   | { status: 'error'; message: string };
 
 /**
  * What the export screen says when the merge fails. The native text ("Clip 3 (<file>.mp4): …",
  * sometimes with encoder fallbacks appended) goes to the log, not the screen. A failing clip is
- * named by its badge (the number on its thumb), not its position in the merge: badges are kept
+ * named by its title or badge, even when its place in the merge differs: badges are kept
  * across deletes and reorders, and zero-length clips are left out of the merge.
  */
-function exportFailureCopy(why: string, segments: Segment[]): string {
-  if (why.includes('Voiceover export is currently supported on iOS only.')) {
-    return 'This draft has voiceover audio. Open it on an iPhone to export.';
-  }
+export function exportFailureCopy(why: string, segments: Segment[]): string {
   // "Clip 3 (<file>): …", or iOS's "Clip 3 rendered in the wrong format."
   const position = Number(/\bClip (\d+)\b/.exec(why)?.[1]);
   const seg = Number.isInteger(position) ? segments[position - 1] : undefined;
   if (seg) {
-    const clip = seg.label ? `clip ${seg.label}` : 'one of the clips';
+    const clip = beatDisplayName(seg.label || String(seg.order + 1), seg.title);
     return `Pulse couldn’t add ${clip} to the video. Try again; if it fails again, replace or remove that clip.`;
   }
   return 'Pulse couldn’t put your clips together. Try again.';
@@ -49,10 +51,18 @@ function exportFailureCopy(why: string, segments: Segment[]): string {
  * The merge is persisted per draft (`drafts/{id}/export.mp4`, see `merged-export.ts`): when the
  * stored export still matches the clips, the hook goes straight to `done` with no re-encode, and
  * a fresh merge is moved into place for the next visit (and for an upload resumed after a kill).
- * The merge starts on mount; `run` retries it after an error.
+ * The merge starts on mount; `run` retries it after an error. `loaded` says the draft's clips have
+ * been read: until then an empty `segments` is still loading (the loader shows); once loaded, it
+ * means there's nothing to merge (`empty`).
  */
-export function useExport(draftId: string, segments: Segment[]) {
-  const [state, setState] = useState<ExportState>({ status: 'merging', progress: 0 });
+export function useExport(
+  draftId: string,
+  segments: Segment[],
+  loaded: boolean,
+  overlays?: ExportOverlays,
+  enabled = true,
+) {
+  const [result, setResult] = useState<{ key: string; state: ExportState } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const run = () => setAttempt((n) => n + 1);
 
@@ -72,8 +82,12 @@ export function useExport(draftId: string, segments: Segment[]) {
       voiceoverMuted: audioRows[0]?.voiceoverMuted ?? false,
     });
 
+  const key = JSON.stringify([draftId, signature, overlays?.key ?? '', enabled, attempt]);
+  const state: ExportState =
+    result?.key === key ? result.state : { status: 'merging', progress: 0 };
   useEffect(() => {
-    if (segments.length === 0) return;
+    if (segments.length === 0 || !enabled) return;
+    const setState = (next: ExportState) => setResult({ key, state: next });
 
     // A late merge resolving after this effect re-ran (or the screen unmounted) must not clobber
     // newer state — only the most recent run is allowed to commit.
@@ -101,7 +115,10 @@ export function useExport(draftId: string, segments: Segment[]) {
                 if (current) setState({ status: 'merging', progress });
               },
               voiceover,
+              overlays,
             ),
+          overlays?.key,
+          abort.signal,
         );
         if (current) setState({ status: 'done', outputPath: path, durationMs });
       } catch (e) {
@@ -117,7 +134,8 @@ export function useExport(draftId: string, segments: Segment[]) {
       abort.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftId, signature, attempt]);
+  }, [key]);
 
-  return { state, run };
+  const empty = loaded && segments.length === 0;
+  return { state: empty ? ({ status: 'empty' } as const) : state, run, exportKey: key };
 }

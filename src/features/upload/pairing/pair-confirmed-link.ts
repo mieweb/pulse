@@ -11,7 +11,10 @@ import { reloadDestinationTokens } from './use-destinations';
 // Links opened by the OS and links pasted in Endpoints share the same save order.
 const order = createSaveOrder();
 
-export async function pairConfirmedLink(link: UploadDeepLink, signal?: AbortSignal) {
+export async function pairConfirmedLink(
+  link: UploadDeepLink,
+  { signal, approvedReturn = null }: { signal?: AbortSignal; approvedReturn?: string | null } = {},
+) {
   const turn = order.join();
   try {
     const result = await pairLink(link, {
@@ -21,11 +24,21 @@ export async function pairConfirmedLink(link: UploadDeepLink, signal?: AbortSign
         turn.save(() => {
           if (signal?.aborted) throw new Error('Cancelled');
           if (signal && isTokenExpired(paired.token, Date.now())) throw new Error('Expired link');
-          return addDestination(paired, paired.place, (stored) =>
-            takesOver({ token: paired.token, accepted }, stored, Date.now()),
+          const place = paired.place;
+          return addDestination(
+            paired,
+            place && {
+              ref: place.ref,
+              label: place.label,
+              app: place.app,
+              returnUrl: place.returnUrl,
+              nativeReturnUrl: accepted ? approvedReturn : null,
+            },
+            (stored) => takesOver({ token: paired.token, accepted }, stored, Date.now()),
           );
         }),
       remember: rememberHandledLink,
+      returnApproved: !!approvedReturn,
     });
     if (result.ok) reloadDestinationTokens();
     return result;

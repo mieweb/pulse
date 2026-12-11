@@ -24,14 +24,17 @@ import { pathToFileURL } from 'node:url';
 // The wire test pairs a link the way the app does; core code itself never imports pairing.
 // eslint-disable-next-line import/no-restricted-paths
 import { parseUploadDeepLink, type UploadDeepLink } from '@/features/upload/pairing/deep-link';
+// eslint-disable-next-line import/no-restricted-paths
+import { pairConfirmedLink } from '@/features/upload/pairing/pair-confirmed-link';
 
 // Exercise the standalone endpoint adapter in the same wire suite as the upload protocol.
 // eslint-disable-next-line import/no-restricted-paths
 import { pulseVaultProvider } from '@/features/endpoints/pulsevault';
 import { addDestination } from '@/db/destinations';
 
-import { checkCapabilities } from './capabilities';
+import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { setClientIdentity } from './client-identity';
+import { checkToken } from './token-check';
 import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
 import { requestViewLink } from './view-link';
 
@@ -42,7 +45,9 @@ jest.mock('@/db/destinations', () => ({ addDestination: jest.fn(async () => 'sav
 jest.mock('@/features/upload/pairing/use-destinations', () => ({
   reloadDestinationTokens: jest.fn(),
 }));
-jest.mock('@/features/upload/pairing/handled-links', () => ({ rememberHandledLink: jest.fn() }));
+jest.mock('@/features/upload/pairing/handled-links', () => ({
+  rememberHandledLink: jest.fn(async () => {}),
+}));
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const DIST = process.env.PV_CORE
@@ -118,11 +123,11 @@ function bufferChunkUploader(bytes: Buffer): UploadChunk {
  * pairing token (20 min), so it differs from it even within the same second. Minted in a child
  * process, because the server's core is an ES module.
  */
-function remintToken(artifactId: string): string {
+function remintToken(artifactId: string, ref?: string): string {
   const script = `
     const { issueCapabilityToken } = await import(${JSON.stringify(pathToFileURL(DIST).href)});
     process.stdout.write(issueCapabilityToken(${JSON.stringify(artifactId)}, 'pv-integration-secret', {
-      keyId: 'pv-integration', issuer: 'pv-integration', expirySeconds: 1200,
+      keyId: 'pv-integration', issuer: 'pv-integration', expirySeconds: 1200, ref: ${JSON.stringify(ref)},
     }));`;
   return execFileSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8',
@@ -193,7 +198,13 @@ describeIf('pulsevault integration (real server, real wire)', () => {
   const upload = (
     link: UploadDeepLink,
     bytes: Buffer,
-    artifact: { artifactId: string; filename: string; kind: ArtifactKind; relatedTo?: string },
+    artifact: {
+      artifactId: string;
+      filename: string;
+      kind: ArtifactKind;
+      relatedTo?: string;
+      pulseFormat?: 'mp4-v1';
+    },
     token: string | null = link.token,
   ) =>
     uploadViaTus({
@@ -219,6 +230,9 @@ describeIf('pulsevault integration (real server, real wire)', () => {
 
     const caps = await checkCapabilities(link.server);
     expect(caps.ok).toBe(true);
+    expect(acceptsSingleFileMp4(caps)).toBe(
+      SERVER_MAJOR > 2 || (SERVER_MAJOR === 2 && SERVER_MINOR >= 8),
+    );
   });
 
   it('registers the real server, preserves a supplied reservation and rechecks the server independently', async () => {
@@ -256,6 +270,64 @@ describeIf('pulsevault integration (real server, real wire)', () => {
     expect(addDestination).toHaveBeenCalledTimes(1);
     expect(addDestination).toHaveBeenCalledWith(parsed.link, undefined, expect.any(Function));
   });
+
+  itSince(2, 7)('accepts the signed place token of a native handoff before upload', async () => {
+    const { artifactId, server } = await pair();
+    const ref = 'ticket-42';
+    const token = remintToken(artifactId, ref);
+    const nativeReturn = 'timehuddle-dev-feature-a-0123456789://open/app/tickets/42?team=t1';
+    // TimeHuddle appends its build-specific fragment field to the standard pairing parameters.
+    const params = new URLSearchParams({ v: '1', artifactId, server, token, nativeReturn });
+    const link = parseUploadDeepLink(
+      `https://mieweb.github.io/pulse/open#${params}`,
+      'mieweb.github.io',
+    );
+    expect(link).toMatchObject({
+      ok: true,
+      link: { place: { ref, nativeReturnUrl: nativeReturn } },
+    });
+    expect(await checkToken({ server, artifactId, token })).toBe('accepted');
+
+    // Saving a reservation pasted into Endpoints consents only to the upload.
+    const signal = new AbortController().signal;
+    const choices = await pulseVaultProvider.prepare!(`pulsecam://?${params}`).connect(signal);
+    await choices.select(server, signal);
+    expect(addDestination).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artifactId }),
+      expect.objectContaining({ ref, nativeReturnUrl: null }),
+      expect.any(Function),
+    );
+
+    // The pairing sheet's explicit approval can register the return for this accepted token.
+    if (!link.ok) throw new Error('Invalid signed place link');
+    expect(await pairConfirmedLink(link.link, { approvedReturn: nativeReturn })).toEqual({
+      ok: true,
+    });
+    expect(addDestination).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artifactId }),
+      expect.objectContaining({ ref, nativeReturnUrl: nativeReturn }),
+      expect.any(Function),
+    );
+  });
+
+  itSince(2, 8)(
+    'delivers a marked, chaptered MP4 with embedded captions and credits as one artifact',
+    async () => {
+      const link = await pair();
+      expect(acceptsSingleFileMp4(await checkCapabilities(link.server))).toBe(true);
+      const bytes = readFileSync(path.join(ROOT, 'pages/examples/pulse-beats/example.mp4'));
+      await upload(link, bytes, {
+        artifactId: link.artifactId,
+        filename: 'published.mp4',
+        kind: 'video',
+        pulseFormat: 'mp4-v1',
+      });
+      const result = await download(link, link.artifactId);
+      expect(result.res.status).toBe(200);
+      expect(result.res.headers.get('content-type')).toBe('video/mp4');
+      expect(result.bytes.equals(bytes)).toBe(true);
+    },
+  );
 
   it('uploads a pulse — the video plus its captions, beat manifest and thumbnail — under one token, byte for byte', async () => {
     const link = await pair();

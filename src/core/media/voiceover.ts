@@ -30,7 +30,7 @@ export function toVoiceoverMix(
         timelineStartMs: part.startMs,
         sourceStartMs: part.trimStartMs,
         sourceEndMs: part.trimEndMs,
-        ...(part.playbackRate > 1 ? { playbackRate: part.playbackRate } : {}),
+        ...((part.playbackRate ?? 1) !== 1 && { playbackRate: part.playbackRate }),
       })),
     ),
   };

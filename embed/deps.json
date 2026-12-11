@@ -1,5 +1,5 @@
 {
-  "$comment": "Every native dependency of the root package.json, classified for PulseKit (the embed plan's §4.2 rule 7). `included` packages are listed in embed/package.json, so PulseKit links them; `excluded` ones are not, and the embed bundle must not contain them (Metro stubs the ones shared code still imports: embed/metro.config.js). `npm run check:embed` fails on an unclassified native dependency and on any disagreement with embed/package.json.",
+  "$comment": "PulseKit also autolinks the local pulse-overlay-export and pulse-callout-detector modules from ../modules for movie completion, static iOS timing, and iOS/Android target tracking. Every native dependency of the root package.json, classified for PulseKit (the embed plan's §4.2 rule 7). `included` packages are listed in embed/package.json, so PulseKit links them; `excluded` ones are not, and the embed bundle must not contain them (Metro stubs the ones shared code still imports: embed/metro.config.js). `npm run check:embed` fails on an unclassified native dependency and on any disagreement with embed/package.json.",
   "included": {
     "@expo/ui": "Native menus, sheets and tips in the recorder and editor.",
     "@shopify/react-native-skia": "The editor's timeline and waveform drawing.",
@@ -42,7 +42,7 @@
   },
   "excluded": {
     "@react-native-async-storage/async-storage": "Only the legacy one-time move into SQLite read it, which an embedded library never had (B6).",
-    "expo-clipboard": "Pairing, About and the app's upload link only (B6).",
+    "expo-clipboard": "Standalone editor media paste, pairing, About and upload links. The embedded editor uses its project-local beat clipboard.",
     "expo-document-picker": ".pulse import and library restore only, both hidden in the embed (B6, PR1-L).",
     "expo-linking": "The host app owns incoming links; the embed opens URLs through React Native's Linking.",
     "expo-notifications": "The host app owns notifications.",

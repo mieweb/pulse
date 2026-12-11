@@ -1,21 +1,22 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { randomUUID } from 'expo-crypto';
-import {
-  launchImageLibraryAsync,
-  UIImagePickerPreferredAssetRepresentationMode,
-} from 'expo-image-picker';
-import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 import { probe } from '@mieweb/pulse-editor';
 import {
+  type CameraPhotoOutput,
   type CameraRef,
   CommonResolutions,
   type Recorder,
-  useVideoOutput,
+  VisionCamera,
 } from 'react-native-vision-camera';
 
 import { type ClipAnchor, END, sameAnchor } from '@/core/clip-anchor';
-import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
+import {
+  type CameraFacing,
+  defaultStabilizationMode,
+  type StabilizationMode,
+} from '@/core/types/recorder-prefs';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import {
@@ -42,22 +43,18 @@ import {
 } from '@/features/editor/persistent-editor-history';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
-import { describeError, formatBytes, formatSeconds } from '@/features/upload/core/upload-log';
 import { absolutize, deleteQuietly, persistRecording } from '@/utils/file-store';
-import { importFailureCopy, isOutOfSpace } from '@/utils/import-copy';
 import { userMessage } from '@/utils/user-message';
 import { coverFailed, getDurationMs } from '@/utils/video';
 
 import CallDetector from '../../../modules/expo-call-detector/src/CallDetectorModule';
-import { addExternalClip } from './add-external-clip';
 import type { RecorderNewDraft, ScreenCapturePort } from './contract';
 import { draftOnDemand } from './draft-on-demand';
-import { importLog } from './import-log';
 import { cursorAfterRemoval, cursorBeforeDelete } from './insert-point';
-import { usePhotosAccess } from './photos-access';
 import { learnRecorderFormat } from './recorder-format';
 import { useScreenTake } from './screen-take';
-import { useImportImages } from './use-import-images';
+import { addMediaClips } from './add-media-clips';
+import { useImportMedia } from './use-import-media';
 import { useCallState } from './use-call-state';
 
 // 'cinematic' is an iOS-only AVCaptureVideoStabilizationMode — CameraX has no equivalent, so
@@ -72,6 +69,24 @@ export type { CameraFacing, StabilizationMode } from '@/core/types/recorder-pref
  * earlier stop requests are deferred to this boundary. */
 const MIN_RECORD_MS = 350;
 
+/** How long a stopped take may wait for the native recorder to report back. Past this the
+ * capture is treated as stalled: whatever reached the file is kept, and the recorder resets
+ * instead of waiting forever with every later take queued behind it. */
+const STOP_STALL_MS = 5000;
+
+async function captureStillUri(camera: CameraRef, photoOutput: CameraPhotoOutput | null) {
+  if (photoOutput) {
+    const photo = await photoOutput.capturePhotoToFile({}, {});
+    return `file://${photo.filePath}`;
+  }
+  const image = await camera.takeSnapshot();
+  try {
+    return `file://${await image.saveToTemporaryFileAsync('jpg', 90)}`;
+  } finally {
+    image.dispose();
+  }
+}
+
 /**
  * `newDraft`: what a draft this recorder creates starts with — a link's `name` as its name (if
  * it has one) and the link's place as its context; embedded, the host place and `createdVia`.
@@ -83,7 +98,10 @@ export function useRecorder(
   initialDraftId?: string,
   newDraft?: RecorderNewDraft,
   screenCapture?: ScreenCapturePort,
-  { insertAnchor: initialAnchor = END }: { insertAnchor?: ClipAnchor } = {},
+  {
+    insertAnchor: initialAnchor = END,
+    reserveForCapture = false,
+  }: { insertAnchor?: ClipAnchor; reserveForCapture?: boolean } = {},
 ) {
   const cameraRef = useRef<CameraRef>(null);
   const [draftId, setDraftId] = useState<string | null>(initialDraftId ?? null);
@@ -98,13 +116,12 @@ export function useRecorder(
   // A start asked for while the last clip was still saving; it runs as soon as that one is in.
   const [startQueued, setStartQueued] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  // The import's conversion progress (0–1) for the + ring; null until the conversion reports
-  // (and for a clip kept as is), so the + shows its spinner meanwhile.
-  const [importProgress, setImportProgress] = useState<number | null>(null);
   const [facing, setFacing] = useState<CameraFacing>('back');
   const [torch, setTorch] = useState(false);
-  const [stabilization, setStabilization] = useState<StabilizationMode>('off');
+  const [stabilization, setStabilization] = useState<StabilizationMode>(() =>
+    defaultStabilizationMode(Platform.OS),
+  );
+  const lastStabilization = useRef(stabilization);
   const [muted, setMuted] = useState(false);
   // False until persisted prefs (facing/stabilization/mute) are loaded — the screen holds the
   // camera render until then so the first frame uses the saved facing (no back→front flash).
@@ -153,12 +170,40 @@ export function useRecorder(
   // can silently fail to land — real 1080p clips have probed at ~8 Mbps (the encoder default
   // scaled to the pixel count). The pin stays as intent, but nothing downstream may ASSUME it:
   // the contract gate (#142), the merge pin and the pulsevault web-ready backstop own the guarantee.
-  const videoOutput = useVideoOutput({
-    targetResolution: CommonResolutions.FHD_16_9,
-    targetBitRate: 5_000_000,
-    enableAudio: micEnabled,
-    fileType: Platform.OS === 'ios' ? 'mov' : 'mp4',
-  });
+  // `outputGeneration` replaces the output after a take the native recorder failed (Android, see
+  // startRecording): a failed take can leave CameraX's Recorder in an audio error state from which
+  // its next start throws an AssertionError on CameraX's own thread and crashes the app (#314).
+  // Only a new Recorder starts clean, so the next take gets a new output.
+  const [outputGeneration, setOutputGeneration] = useState(0);
+  // The generation the last failed take asked for, ahead of the render that builds its output.
+  const wantedGenerationRef = useRef(0);
+  const videoOutput = useMemo(
+    () =>
+      VisionCamera.createVideoOutput({
+        targetResolution: CommonResolutions.FHD_16_9,
+        targetBitRate: 5_000_000,
+        enableAudio: micEnabled,
+        fileType: Platform.OS === 'ios' ? 'mov' : 'mp4',
+      }),
+    // outputGeneration is the reason to build a new output; the options don't read it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [micEnabled, outputGeneration],
+  );
+
+  // CameraX does not guarantee that Preview + Video + Photo can be bound together.
+  // Its preview supports snapshots. iOS uses a photo output as the preview cannot snapshot.
+  const photoOutput = useMemo(
+    () =>
+      Platform.OS === 'ios'
+        ? VisionCamera.createPhotoOutput({
+            targetResolution: CommonResolutions.FHD_16_9,
+            containerFormat: 'jpeg',
+            quality: 0.9,
+            qualityPrioritization: 'speed',
+          })
+        : null,
+    [],
+  );
 
   // Force H.264 (iOS only — Android's CameraX camcorder profiles are already AVC, and its
   // setOutputSettings is a native no-op). Natively the codec is applied PER-CONNECTION
@@ -222,9 +267,6 @@ export function useRecorder(
   const { data: segments } = useLiveQuery(segmentsForDraft(draftId ?? ''), [draftId]);
   const { showToast } = useToast();
 
-  // Photos access for the + import, asked for on the tap.
-  const ensurePhotosAccess = usePhotosAccess();
-
   // Start/stop decisions run from memoized gesture callbacks where `isRecording` state can
   // lag a render behind — they go through refs that flip synchronously instead.
   const isRecordingRef = useRef(false);
@@ -235,6 +277,9 @@ export function useRecorder(
   // async createRecorder/startRecording handshake.
   const recorderRef = useRef<Recorder | null>(null);
   const stopRequestedRef = useRef(false);
+  // Ends the in-flight take from outside its callbacks when a stop gets no answer.
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleStalledRef = useRef<(() => void) | null>(null);
   // Set only when a hold STARTED the recording — releasing a hold begun on top of a
   // tap-started recording must not stop it (that hold is just drag-zooming).
   const holdInitiatedRef = useRef(false);
@@ -248,14 +293,12 @@ export function useRecorder(
   // on a single backgrounding, and the persist tail keeps isRecordingRef true across both — without
   // this we'd finalize and open a background task twice for one clip.
   const backgroundFinalizingRef = useRef(false);
-  // The in-flight import's cancel handle, so leaving the recorder stops its conversion (see the
-  // unmount cleanup), and whether we've left (that cancel is silent: no alert on a closed screen).
-  const importAbortRef = useRef<AbortController | null>(null);
   const unmountedRef = useRef(false);
-  // Images from the + (one clip each, at the cursor). The hook stops its batch when the recorder
-  // closes; while one runs, the empty-draft cleanup is left to it, as for a video import.
-  const images = useImportImages();
-  const imagesRunningRef = useRef(false);
+  const media = useImportMedia();
+  // Own the picker and conversion through completion so unmount cleanup waits for any clip write.
+  const importRunningRef = useRef(false);
+  const stillWrites = useRef<Promise<void> | null>(null);
+  const [savingStills, setSavingStills] = useState(false);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
   // session and never kept a clip in, or a resumed draft whose every clip was deleted.
@@ -277,6 +320,7 @@ export function useRecorder(
   /** The draft, if it's empty and ours to drop (see above). After unmount `draftIdRef` can lag a
    * draft an import created, so that one is read from `sessionDraftId`. */
   const dropEmptyDraft = () => {
+    if (importRunningRef.current || stillWrites.current) return;
     const id = draftIdRef.current ?? sessionDraftId.current;
     const safeToDelete = sessionDraftId.current != null || everHadSegments.current;
     // A screen take (or its import) for this draft still brings it a clip.
@@ -297,17 +341,13 @@ export function useRecorder(
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
-      // An import still running is cancelled: the clip would otherwise land in a draft the user
-      // has left. It may be mid-save (creating the draft, copying the file), so it drops an empty
-      // draft itself once it has stopped; deleting it here could race that save.
-      const importing = importAbortRef.current != null || imagesRunningRef.current;
-      importAbortRef.current?.abort();
       // Backstop for a recording still live at unmount — the gesture's onFinalize is the
       // primary stop path. Stopping the recorder finalizes the file (the clip is then dropped
       // by startRecording's cleanup since we've unmounted), avoiding a dangling capture.
       if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
       if (isRecordingRef.current) void recorderRef.current?.stopRecording().catch(() => {});
-      if (!importing) dropEmptyDraft();
+      // An active import checks for an empty draft after its last clip write settles.
+      if (!importRunningRef.current) dropEmptyDraft();
     };
   }, []);
 
@@ -338,6 +378,7 @@ export function useRecorder(
       const prefs = await getRecorderPrefs();
       if (cancelled) return;
       setFacing(prefs.facing);
+      lastStabilization.current = prefs.stabilization;
       setStabilization(prefs.stabilization);
       setMuted(prefs.muted);
       setPrefsReady(true);
@@ -347,13 +388,15 @@ export function useRecorder(
     };
   }, []);
 
-  // Persist each pref on change. Gated on prefsReady so we never write a default over a stored
-  // value before hydration completes (the one write-back of the just-loaded value is harmless).
+  // Wait for hydration before saving camera preferences.
   useEffect(() => {
     if (prefsReady) void setSetting(CAMERA_FACING_KEY, facing);
   }, [facing, prefsReady]);
   useEffect(() => {
-    if (prefsReady) void setSetting(CAMERA_STABILIZATION_KEY, stabilization);
+    // Reserve the new key for choices made with the globe.
+    if (!prefsReady || stabilization === lastStabilization.current) return;
+    lastStabilization.current = stabilization;
+    void setSetting(CAMERA_STABILIZATION_KEY, stabilization);
   }, [stabilization, prefsReady]);
   useEffect(() => {
     if (prefsReady) void setSetting(CAMERA_MUTED_KEY, String(muted));
@@ -376,7 +419,12 @@ export function useRecorder(
   // Control Center, app switcher) stops and saves the current clip; we never auto-resume.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' || !isRecordingRef.current || backgroundFinalizingRef.current) return;
+      if (
+        state === 'active' ||
+        (!isRecordingRef.current && !stillWrites.current) ||
+        backgroundFinalizingRef.current
+      )
+        return;
       backgroundFinalizingRef.current = true;
       let taskId = -1;
       void (async () => {
@@ -395,7 +443,7 @@ export function useRecorder(
   }, []);
 
   // Reuses the current draft, or lazily creates one on the first clip/import of the session. Read
-  // from refs, not the `draftId` state: an import or a batch of images holds the function from the
+  // from refs, not the `draftId` state: a batch import holds the function from the
   // render it started in, and a take (or another import) may make the draft meanwhile; a call while
   // one is creating it waits for that one. Either way the session gets one draft.
   const [ensureDraft] = useState(() =>
@@ -411,6 +459,33 @@ export function useRecorder(
     ),
   );
 
+  // A new blank project can receive its first beat from outside the app. Use this session's
+  // existing draft creator so its recorder and a concurrently starting take share one project.
+  useEffect(() => {
+    if (!reserveForCapture || draftIdRef.current) return;
+    void ensureDraft().then(
+      () => {
+        // A close may have run before the newly reserved ID was known.
+        if (unmountedRef.current && !importRunningRef.current) {
+          dropEmptyDraft();
+        }
+      },
+      (error: unknown) => {
+        if (!unmountedRef.current) {
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t prepare this project',
+            message: userMessage(
+              error,
+              'Try recording a beat in Pulse.',
+              'prepare capture project',
+            ),
+          });
+        }
+      },
+    );
+  }, [ensureDraft, reserveForCapture, showToast]);
+
   // A clip an import just wrote, reflected synchronously in the unmount-cleanup refs (see the
   // effect above) so a racing close/unmount can't see an "empty" draft and delete it.
   function noteSegmentAdded() {
@@ -419,7 +494,15 @@ export function useRecorder(
   }
 
   async function startRecording() {
-    if (!cameraRef.current || isRecordingRef.current || !cameraReady) return;
+    if (!cameraRef.current || isRecordingRef.current || stillWrites.current || !cameraReady) return;
+    // A control from a render before a failed take's new output (#314), such as a tap that waited
+    // for audio focus while that take saved: queue the start, so it runs in a render that has it.
+    if (outputGeneration !== wantedGenerationRef.current) {
+      const kind = holdInitiatedRef.current ? 'hold' : 'tap';
+      holdInitiatedRef.current = false;
+      queueStart(kind);
+      return;
+    }
     // A deferred stop aimed at the previous recording must not hit this one.
     if (stopTimerRef.current) {
       clearTimeout(stopTimerRef.current);
@@ -434,6 +517,8 @@ export function useRecorder(
     // Only the new file successfully moved out of the camera cache belongs to this save.
     // Once its row commits, the draft owns it and this cleanup must leave it alone.
     let uncommittedFile: string | null = null;
+    // The native recorder reported an error, failed to start or stopped answering (#314).
+    let recorderFailed = false;
     try {
       // Codec: VisionCamera defaults to the most efficient codec available (HEVC/h265 on modern
       // iPhones), which is what keeps every clip format-uniform for the merge engine's fast
@@ -450,34 +535,54 @@ export function useRecorder(
       // The temp file the recorder writes to, captured up front for the salvage path below.
       const recordingPath = recorder.filePath;
       const filePath = await new Promise<string>((resolve, reject) => {
+        // An audio-session interruption mid-write (alarm / timer / a call seizing the mic)
+        // ends the recording with an error — but AVFoundation finalizes the movie on disk
+        // first, so the file is usually complete up to the cut. VisionCamera surfaces every
+        // such stop as an error; probe the file and treat a playable clip as a successful
+        // stop instead of dropping it. A dead file, or one whose video track is missing or
+        // empty (the container can have a duration from its audio alone), still rejects.
+        const salvage = (err: unknown) => {
+          recorderFailed = true;
+          const recordingUri = recordingPath.startsWith('file://')
+            ? recordingPath
+            : `file://${recordingPath}`;
+          void probe(recordingUri).then(
+            (info) => ((info.video?.durationMs ?? 0) > 0 ? resolve(recordingPath) : reject(err)),
+            () => reject(err),
+          );
+        };
+        // A stop the native recorder never answers (it never started, or never finished).
+        // Not cancelled: a cancelled recorder deletes its file if the finish arrives late.
+        // Given up on: a native start that lands later must stop at once, whatever this
+        // recorder's shared stop state says by then (`finally` resets it for the next take).
+        let abandoned = false;
+        settleStalledRef.current = () => {
+          abandoned = true;
+          void recorder.stopRecording().catch(() => {});
+          salvage(new Error('The camera stopped responding. Try recording again.'));
+        };
         recorder
           .startRecording(
             (path) => resolve(path),
-            (err) => {
-              // An audio-session interruption mid-write (alarm / timer / a call seizing the mic)
-              // ends the recording with an error — but AVFoundation finalizes the movie on disk
-              // first, so the file is usually complete up to the cut. VisionCamera surfaces every
-              // such stop as an error; probe the file and treat a playable clip as a successful
-              // stop instead of dropping it. A dead file, or one whose video track is missing or
-              // empty (the container can have a duration from its audio alone), still rejects.
-              const recordingUri = recordingPath.startsWith('file://')
-                ? recordingPath
-                : `file://${recordingPath}`;
-              void probe(recordingUri).then(
-                (info) =>
-                  (info.video?.durationMs ?? 0) > 0 ? resolve(recordingPath) : reject(err),
-                () => reject(err),
-              );
-            },
+            (err) => salvage(err),
           )
           .then(() => {
             // Capture has actually started — honor a stop requested while we were preparing
             // (the gesture's direct stopRecording would have no-op'd against a not-yet-started
             // recorder). onRecordingFinished then resolves the path above.
-            if (stopRequestedRef.current) void recorder.stopRecording().catch(() => {});
+            if (stopRequestedRef.current || abandoned) {
+              void recorder.stopRecording().catch(() => {});
+            }
           })
-          .catch(reject);
+          .catch((e: unknown) => {
+            recorderFailed = true;
+            reject(e);
+          });
       });
+      // The recorder answered (or was given up on): the stall check is done.
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+      settleStalledRef.current = null;
       // VisionCamera returns a bare filesystem path; file-store's File API wants a file:// URL.
       const uri = filePath.startsWith('file://') ? filePath : `file://${filePath}`;
 
@@ -514,7 +619,14 @@ export function useRecorder(
         message: userMessage(e, 'Try recording again.', 'save recording'),
       });
     } finally {
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+      settleStalledRef.current = null;
       recorderRef.current = null;
+      // CameraX can't be trusted to start again after a failed take (#314): build a new output.
+      if (recorderFailed && Platform.OS === 'android') {
+        setOutputGeneration(++wantedGenerationRef.current);
+      }
       stopRequestedRef.current = false;
       isRecordingRef.current = false;
       holdInitiatedRef.current = false;
@@ -543,109 +655,55 @@ export function useRecorder(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRecording, startQueued]);
 
-  // Pick an existing device video (system picker — no permission prompt) and add it as a
-  // segment: conformed to the recorder's own format unless it's already in it (addExternalClip).
-  async function importClip() {
-    if (isRecordingRef.current || isImporting || imagesRunningRef.current) return;
-    if (!(await ensurePhotosAccess('videos'))) return;
-    let pickedUri: string | null = null;
-    let appStateSub: ReturnType<typeof AppState.addEventListener> | null = null;
-    try {
-      const result = await launchImageLibraryAsync({
-        mediaTypes: ['videos'],
-        // Ask PHPicker for the ORIGINAL representation (no transcode) — the documented
-        // replacement for the deprecated `videoExportPreset: Passthrough`. Our own
-        // decideImport owns normalization, so the picker must not re-encode first.
-        preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
-      });
-      const picked = result.assets?.[0];
-      if (result.canceled || !picked) return;
-      pickedUri = picked.uri;
-      setImportProgress(null);
-      setIsImporting(true);
-      const started = Date.now();
-      importLog.info(
-        `picked ${picked.fileName ?? 'a video'}` +
-          (picked.fileSize ? ` (${formatBytes(picked.fileSize)})` : '') +
-          (picked.duration ? `, ${formatSeconds(picked.duration)}` : ''),
-      );
-
-      // Fail fast: leaving Pulse mid-import (app switch, screen lock) cancels it on the spot —
-      // the native conversion is stopped, nothing is added, and the spinner is gone on return.
-      // Only a real move to the background counts; Control Center or a Face ID prompt
-      // ('inactive') doesn't.
-      const abort = new AbortController();
-      importAbortRef.current = abort;
-      if (unmountedRef.current) abort.abort(); // the picker returned to a closed recorder
-      appStateSub = AppState.addEventListener('change', (state) => {
-        if (state === 'background') abort.abort();
-      });
-      const cancelled = () => {
-        if (unmountedRef.current) {
-          importLog.warn(
-            `cancelled after ${formatSeconds(Date.now() - started)}: the recorder was closed`,
-          );
-          return;
+  async function captureStill() {
+    const camera = cameraRef.current;
+    if (!camera || !cameraReady || isRecordingRef.current || importRunningRef.current) return null;
+    const anchor = anchorRef.current;
+    // Expose at the tap. Only the slow image-to-movie conversion and insert wait for earlier
+    // taps. Observe native rejection immediately, even when the preceding encode is still busy.
+    const saving = Promise.allSettled([stillWrites.current, captureStillUri(camera, photoOutput)])
+      .then(async ([, frame]) => {
+        if (frame.status === 'rejected') throw frame.reason;
+        const uri = frame.value;
+        try {
+          const result = await addMediaClips([{ type: 'image', uri }], ensureDraft, {
+            anchor: () => anchor,
+            signal: new AbortController().signal,
+            onAdded: noteSegmentAdded,
+          });
+          if (!result.draftId || !result.added.length) {
+            throw new Error(result.skipped[0]?.why ?? 'The still could not be added.');
+          }
+          return { draftId: result.draftId, clipId: result.added[0] };
+        } finally {
+          deleteQuietly(uri);
         }
-        importLog.warn(
-          `cancelled after ${formatSeconds(Date.now() - started)}: Pulse left the screen`,
-        );
-        // An alert, not a toast: this fires while Pulse is in the background, and a toast would
-        // time out before the person is back to read it.
-        Alert.alert(
-          'Import cancelled',
-          'Pulse left the screen before the video finished converting. Try again and keep Pulse open until it’s done.',
-        );
-      };
-
-      // Conform before the clip enters the draft, then save it: each step checks for a cancel (the
-      // recorder closed, Pulse left) and undoes what's been done. An empty draft left behind is
-      // dropped in `finally` once the recorder has closed.
-      const outcome = await addExternalClip(picked.uri, ensureDraft, null, {
-        signal: abort.signal,
-        onProgress: setImportProgress,
-        onAdded: noteSegmentAdded,
-        anchor: () => anchorRef.current,
-      });
-      if (outcome.status === 'cancelled') {
-        cancelled();
-      } else if (outcome.status === 'rejected') {
+      })
+      .catch((error: unknown) => {
         showToast({
           kind: 'error',
-          title: 'Couldn’t import the video',
-          message: importFailureCopy(outcome.why),
+          title: 'Couldn’t save the still',
+          message: userMessage(error, 'Try capturing the image again.', 'capture still'),
         });
-      }
-    } catch (e) {
-      const why = describeError(e);
-      importLog.warn(`failed: ${why}`);
-      showToast({
-        kind: 'error',
-        title: 'Couldn’t import the video',
-        message: isOutOfSpace(why)
-          ? importFailureCopy(why)
-          : userMessage(e, 'Try again.', 'import'),
+        return null;
       });
-    } finally {
-      appStateSub?.remove();
-      importAbortRef.current = null;
-      // The recorder closed while this ran: the empty-draft cleanup it left to the import.
+    const tail = saving.then(() => {
+      if (stillWrites.current !== tail) return;
+      stillWrites.current = null;
       if (unmountedRef.current) dropEmptyDraft();
-      // The picker hands over a full-size COPY of the original in the cache dir (hundreds of MB
-      // for 4K): the clip now lives in the draft (or was rejected), so drop it.
-      if (pickedUri) deleteQuietly(pickedUri);
-      setImportProgress(null);
-      setIsImporting(false);
-    }
+      else setSavingStills(false);
+    });
+    stillWrites.current = tail;
+    setSavingStills(true);
+    return saving;
   }
 
-  // Pick images (several at once) and add them at the cursor, one clip each, in the order picked.
-  async function importImages() {
-    if (isRecordingRef.current || isImporting || imagesRunningRef.current) return;
-    imagesRunningRef.current = true;
+  async function importMedia() {
+    if (isRecordingRef.current || importRunningRef.current || stillWrites.current) return;
+    importRunningRef.current = true;
     const key = randomUUID();
     let finishBatch: (() => void) | undefined;
-    // The image encoder asks for the draft only when its first clip is ready. Keep the
+    // The importer asks for the draft only when its first clip is ready. Keep the
     // batch alive across screen changes, including a close during a partial import.
     const target = async () => {
       const id = await ensureDraft();
@@ -660,7 +718,7 @@ export function useRecorder(
       return id;
     };
     try {
-      await images.importImages(target, () => anchorRef.current, {
+      await media.importMedia(target, () => anchorRef.current, {
         onWriting: (id) => {
           if (draftIdRef.current) markUndoAdditionBatch(draftIdRef.current, id, key);
         },
@@ -668,7 +726,7 @@ export function useRecorder(
       });
     } finally {
       finishBatch?.();
-      imagesRunningRef.current = false;
+      importRunningRef.current = false;
       // The recorder closed while this ran: the empty-draft cleanup it left to the batch.
       if (unmountedRef.current) dropEmptyDraft();
     }
@@ -681,6 +739,13 @@ export function useRecorder(
     stopRequestedRef.current = true;
     setRecordStoppedAt((at) => at ?? Date.now());
     const elapsed = Date.now() - recordCallAtRef.current;
+    stallTimerRef.current ??= setTimeout(
+      () => {
+        stallTimerRef.current = null;
+        settleStalledRef.current?.();
+      },
+      Math.max(0, MIN_RECORD_MS - elapsed) + STOP_STALL_MS,
+    );
     if (elapsed < MIN_RECORD_MS) {
       stopTimerRef.current = setTimeout(() => {
         stopTimerRef.current = null;
@@ -730,13 +795,8 @@ export function useRecorder(
   // camera tears down. No-op when idle.
   async function finalizeRecording() {
     queueStart(null);
-    if (!isRecordingRef.current) return;
-    stopRecording();
-    try {
-      await recordingPromiseRef.current;
-    } catch {
-      // persist failed — nothing more we can do; the caller leaves regardless
-    }
+    if (isRecordingRef.current) stopRecording();
+    await Promise.all([recordingPromiseRef.current, stillWrites.current]);
   }
 
   function endHoldRecording() {
@@ -800,6 +860,10 @@ export function useRecorder(
   return {
     cameraRef,
     videoOutput,
+    photoOutput,
+    captureStill,
+    savingStills,
+    getDraftId: () => draftIdRef.current,
     draftId,
     segments,
     isRecording,
@@ -808,11 +872,10 @@ export function useRecorder(
     startQueued,
     recordingShownNow,
     cameraReady,
-    // A video import or a batch of images: the + is busy with either.
-    isImporting: isImporting || images.importing,
-    importProgress: isImporting ? importProgress : images.progress,
-    importProgressText: isImporting ? undefined : images.stepText,
-    importProgressCount: isImporting ? undefined : images.stepCount,
+    isImporting: media.importing,
+    importProgress: media.progress,
+    importProgressText: media.stepText,
+    importProgressCount: media.stepCount,
     prefsReady,
     facing,
     torch,
@@ -836,8 +899,7 @@ export function useRecorder(
     insertAnchor,
     setInsertAnchor,
     getInsertAnchor: () => anchorRef.current,
-    importClip: () => void importClip(),
-    importImages: () => void importImages(),
+    importMedia: () => void importMedia(),
     startHoldRecording,
     endHoldRecording,
     flipCamera,

@@ -26,6 +26,12 @@ export const drafts = sqliteTable(
   {
     id: text('id').primaryKey(),
     name: text('name'),
+    // NULL is eligible for a description from speech. A generated description can follow later
+    // audio edits until the person saves it. An empty string is a deliberate clear.
+    description: text('description'),
+    descriptionGenerated: integer('description_generated', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     // Summary copies never become source work. Only an actual collection records a cutoff;
     // duplicating a summary keeps its marker without advancing the next collection window.
     isSummary: integer('is_summary', { mode: 'boolean' }).notNull().default(false),
@@ -35,6 +41,8 @@ export const drafts = sqliteTable(
     // artifact id from the pairing deep link — the TUS artifactId of the video, and the `relatedTo`
     // of its captions / beat manifest / thumbnail.
     uploadServer: text('upload_server'),
+    // The actual place claimed, including when the user picked another project on the same server.
+    uploadRef: text('upload_ref'),
     // The link's bearer token isn't stored with the draft at all: the upload carries it in memory.
     uploadArtifactId: text('upload_artifact_id'),
     uploadStatus: text('upload_status', { enum: ['uploading', 'uploaded'] }).$type<UploadStatus>(),
@@ -44,6 +52,8 @@ export const drafts = sqliteTable(
     // while it is unsent. Null otherwise.
     contextServer: text('context_server'),
     contextRef: text('context_ref'),
+    // First confirmed native callback for this project on this device. Renewals keep it.
+    nativeReturnUrl: text('native_return_url'),
     // The persisted merged export at `drafts/{id}/export.mp4` (see `exportRelPath`): the
     // `mergedSignature` of the clip set it was merged from, and its true duration (feeds the beat
     // manifest). Written only after the file is in place. Clip edits leave it alone: the export
@@ -54,9 +64,15 @@ export const drafts = sqliteTable(
     // Where the captions sit on the video: the caption's vertical centre, as a fraction of the
     // picture's height (0 top, 1 bottom), dragged on the editor's preview. Null = the default place.
     captionY: real('caption_y'),
+    // Include the draft's visible captions in completed movies when enabled.
+    burnCaptions: integer('burn_captions', { mode: 'boolean' }).notNull().default(false),
     // Draft-level audio channels. Capture monitoring never writes these saved mix choices.
     sourceAudioMuted: integer('source_audio_muted', { mode: 'boolean' }).notNull().default(false),
     voiceoverMuted: integer('voiceover_muted', { mode: 'boolean' }).notNull().default(false),
+    // The person turned this draft's captions off (the embed's per-video switch, O6): none are
+    // made or sent for it. On the row, so a duplicate, a `.pulse` copy and a file-mode project
+    // carry it (migration 0030 moved it here from the `captions.off:<id>` setting).
+    captionsOff: integer('captions_off', { mode: 'boolean' }).notNull().default(false),
     // The last measured native picture layout, used for narration placement without a preview.
     voiceoverLayout: text('voiceover_layout'),
     // Versioned editor undo/redo checkpoint, including dormant addition rows. Null on old drafts.
@@ -96,7 +112,7 @@ export const drafts = sqliteTable(
  * plays and when the export's merge renders it, so re-editing never compounds loss; reset nulls
  * the edit columns. Older versions baked edits into a re-encoded `editedFilename`, still played
  * when present. The effective file is `editedFilename ?? originalFilename` and the effective
- * duration is `editedDurationMs ?? durationMs`.
+ * motion duration is `editedDurationMs ?? durationMs`. A last-frame hold adds `holdEndMs`.
  */
 export const segments = sqliteTable(
   'segments',
@@ -111,14 +127,16 @@ export const segments = sqliteTable(
     // Time this beat was added, unchanged by edits/reorders/splits. Insertion paths stamp it
     // explicitly; 0 is the SQL fallback for legacy rows without a known timestamp.
     addedAt: integer('added_at').notNull().default(0),
-    // Clip name shown on the thumb badge. Minted from the draft's `lastClipNumber` counter
-    // at insert and NEVER renumbered — reorder mutates `order`, delete leaves gaps — so the
-    // badge stays a stable identity for the draft's lifetime; a future rename feature just
-    // overwrites it. Cosmetic metadata only — never part of the segment-set signature, so
-    // renaming can't invalidate a merged transcript.
+    // The numbered badge is allocated at insertion and stays with its beat through reordering.
     label: text('label'),
+    // Optional editor metadata. Titles travel with beats and do not affect the rendered movie.
+    title: text('title'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
+    // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
+    stillImage: text('still_image'),
+    // Extra timeline time showing the last edited frame, after the motion and source audio end.
+    holdEndMs: integer('hold_end_ms'),
     durationMs: integer('duration_ms').notNull(),
     // A baked edit from an older version (relative path; null for edits stored as settings), and
     // the clip's edited timeline length (null when unedited).
@@ -137,6 +155,8 @@ export const segments = sqliteTable(
     // reorders carry them along. Used instead of the model's words while `file` is the clip's
     // file. Null = the model's words.
     captionEdit: text('caption_edit'),
+    // Static overlays use the clip's source clock and normalized picture coordinates.
+    callouts: text('callouts'),
   },
   // One slot per position: catches any regression of the order-assignment race at write time
   // (insertSegments computes order and shifts later clips inside a transaction; it and reorder
@@ -264,6 +284,8 @@ export const uploadDestinations = sqliteTable(
     label: text('label'),
     app: text('app'),
     returnUrl: text('return_url'),
+    // Held until the originating recorder creates or reopens its project.
+    nativeReturnUrl: text('native_return_url'),
     createdAt: integer('created_at').notNull().default(now),
   },
   // NULLs are distinct in a SQLite unique index, so rows without a place never collide.
@@ -285,7 +307,8 @@ export const uploadJobs = sqliteTable(
     state: text('state', {
       enum: ['preparing', 'queued', 'uploading', 'delivering', 'needs_credentials', 'failed'],
     }).notNull(),
-    // `${installationId}:${draftId}:${sig16}`: changes with any edit (the merged signature).
+    // `${installationId}:${draftId}:${sig16}`: changes with any edit to the video or its captions
+    // (client-key.ts `sendIdentity`).
     clientKey: text('client_key').notNull(),
     // `${installationId}:${draftId}`: the same for every Send of this draft.
     draftKey: text('draft_key').notNull(),
@@ -417,11 +440,19 @@ export const pendingEndpointDetaches = sqliteTable('pending_endpoint_detaches', 
   remoteGrantId: text('remote_grant_id').notNull(),
 });
 
-export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout'> & {
+export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCaptions'> & {
+  burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };
-// Older serialized Undo snapshots predate picture lineage. Their original row ID is the default.
-export type Segment = Omit<typeof segments.$inferSelect, 'voiceoverLineage'> & {
+// Older Undo snapshots can predate picture lineage, callouts, beat titles, and narration holds.
+export type Segment = Omit<
+  typeof segments.$inferSelect,
+  'voiceoverLineage' | 'callouts' | 'title' | 'stillImage' | 'holdEndMs'
+> & {
+  title?: string | null;
+  stillImage?: string | null;
+  holdEndMs?: number | null;
+  callouts?: string | null;
   voiceoverLineage?: string | null;
 };
 export type VoiceoverTake = typeof voiceoverTakes.$inferSelect;

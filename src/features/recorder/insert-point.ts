@@ -1,3 +1,4 @@
+import { beatDisplayName } from '@/utils/beat-name';
 import { anchorAtSlot, anchorSlot, type ClipAnchor, isEnd } from '@/core/clip-anchor';
 import { formatDuration } from '@/utils/format';
 
@@ -36,8 +37,9 @@ export function stepBoundary(k: number, delta: number, count: number): number {
  * Where an editor the recorder goes back to on its Edit puts its playhead (`returnEditorTo`): at the
  * clip tapped in the bar, else at the insert cursor.
  */
-export function editAnchor(at: RecorderEditAt): ClipAnchor {
-  return 'clipId' in at ? { before: at.clipId } : at.anchor;
+export function editAnchor(at: RecorderEditAt): ClipAnchor & { narrateStillId?: string } {
+  if ('anchor' in at) return at.anchor;
+  return at.voiceover ? { before: at.clipId, narrateStillId: at.clipId } : { before: at.clipId };
 }
 
 // --- Following the draft --------------------------------------------------------------------------
@@ -107,8 +109,8 @@ export function cursorAfterReorder(
 
 // --- Copy -----------------------------------------------------------------------------------------
 
-/** What the copy needs of a clip: its badge label and its length on the timeline. */
-export type CursorClip = { label: string | null; durationMs: number };
+/** What the copy needs of a clip: its title, badge number and length on the timeline. */
+export type CursorClip = { label: string | null; title?: string | null; durationMs: number };
 
 /** A pending inside target, while the right half has not been committed yet. */
 function insideCursor(cursor: ClipAnchor, ids: readonly string[]) {
@@ -129,16 +131,16 @@ export function cursorPosition(
   return inside.index + fraction;
 }
 
-/** A clip's name in copy: its badge label (creation number), else its place (1-based). */
+/** Use the beat under the cursor, including its creation number when untitled. */
 function clipName(clips: readonly CursorClip[], i: number): string {
-  return clips[i]?.label || String(i + 1);
+  return beatDisplayName(clips[i]?.label || String(i + 1), clips[i]?.title);
 }
 
-/** Where boundary `k` is, in words: "before clip 1", "between clips 1 and 2", "at the end". */
+/** Where boundary `k` is, in words: "before Beat 1", "between Beat 1 and Beat 2", "at the end". */
 export function insertPlace(k: number, clips: readonly CursorClip[]): string {
   if (k >= clips.length) return 'at the end';
-  if (k <= 0) return `before clip ${clipName(clips, 0)}`;
-  return `between clips ${clipName(clips, k - 1)} and ${clipName(clips, k)}`;
+  if (k <= 0) return `before ${clipName(clips, 0)}`;
+  return `between ${clipName(clips, k - 1)} and ${clipName(clips, k)}`;
 }
 
 /** The recorded time before boundary `k`, ms. */
@@ -149,7 +151,7 @@ export function timeAtBoundary(k: number, clips: readonly CursorClip[]): number 
 }
 
 /**
- * The chip over the strip: "Adding at 0:03 · between clips 1 and 2". Null at the end, where adding
+ * The chip over the strip: "Adding at 0:03 · between Beat 1 and Beat 2". Null at the end, where adding
  * is the default and nothing needs saying.
  */
 export function insertChipText(k: number, clips: readonly CursorClip[]): string | null {
@@ -167,13 +169,13 @@ export function insertChipForAnchor(
   if (!inside) return insertChipText(boundaryOf(cursor, ids), clips);
   if (inside.index < 0) return 'Insertion target unavailable — move the insert point';
   const time = timeAtBoundary(inside.index, clips) + inside.offsetMs;
-  return `Adding at ${formatDuration(time)} · inside clip ${clipName(clips, inside.index)}`;
+  return `Adding at ${formatDuration(time)} · inside ${clipName(clips, inside.index)}`;
 }
 
 /** The cursor's accessibility label; its value is `cursorA11yValue`. */
 export const CURSOR_A11Y_LABEL = 'Insert point';
 
-/** The cursor's accessibility value: "between clips 1 and 2, at 0:03", or "at the end". */
+/** The cursor's accessibility value: "between Beat 1 and Beat 2, at 0:03", or "at the end". */
 export function cursorA11yValue(k: number, clips: readonly CursorClip[]): string {
   const place = insertPlace(k, clips);
   if (k >= clips.length) return place;
@@ -189,7 +191,7 @@ export function cursorA11yForAnchor(
   if (!inside) return cursorA11yValue(boundaryOf(cursor, ids), clips);
   if (inside.index < 0) return 'Insertion target unavailable. Move the insert point.';
   const time = timeAtBoundary(inside.index, clips) + inside.offsetMs;
-  return `inside clip ${clipName(clips, inside.index)}, at ${formatDuration(time)}`;
+  return `inside ${clipName(clips, inside.index)}, at ${formatDuration(time)}`;
 }
 
 // --- Geometry -------------------------------------------------------------------------------------

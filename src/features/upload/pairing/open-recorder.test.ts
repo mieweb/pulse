@@ -111,12 +111,16 @@ describe('showRecorder', () => {
 
   it('hands the place to the recorder in memory, exactly as the token gave it', async () => {
     const h = harness();
-    await showRecorder(h.target(), h.deps);
+    await showRecorder({ ...h.target(), description: 'Weekly handoff' }, h.deps);
     // Nothing of the place is in what is pushed: only the draft to open on.
     expect(h.pushed).toEqual([null]);
     // What the recorder that mounts reads: the `%`, `:` and `/` all as they were.
     const [place] = h.mounted;
-    expect(place).toMatchObject({ context: { server: SERVER, ref: REF }, name: 'Huddle update' });
+    expect(place).toMatchObject({
+      context: { server: SERVER, ref: REF },
+      name: 'Huddle update',
+      description: 'Weekly handoff',
+    });
     expect(place?.context.ref).toBe('ticket%3A12:a/b%2Fc');
     expect(peekRecorderPlace()).toBeNull();
   });

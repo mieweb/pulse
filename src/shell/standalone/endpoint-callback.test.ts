@@ -2,6 +2,7 @@ import { expect, it, jest } from '@jest/globals';
 import { redirectSystemPath } from '@/app/+native-intent';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 
+jest.mock('expo', () => ({ requireOptionalNativeModule: jest.fn() }));
 jest.mock('@/features/upload/pairing/link-host', () => ({ LINK_HOST: 'links.example' }));
 Object.assign(globalThis, { __DEV__: false });
 

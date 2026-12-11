@@ -1,4 +1,3 @@
-import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator } from 'react-native';
 import { Directory, File } from 'expo-file-system';
@@ -9,8 +8,8 @@ import { libraryProblem } from '@/core/recovery/problem';
 import { RecoveryScreen } from '@/core/recovery/screen';
 import type { LibraryProblem, PulseMode } from '@/core/recovery/types';
 import { formatDateTime } from '@/utils/relative-date';
-import migrations from '../../drizzle/migrations';
-import { db, expoDb, library, guardNewerSchema } from './client';
+import { migrateSchema } from './migrate-schema';
+import { expoDb, library, guardNewerSchema } from './client';
 import { dropHeldFiles } from './held-files';
 import { referencedMediaPaths } from './media-refs';
 import { runDataMigrations, type DataMigration } from './data-migrations';
@@ -122,7 +121,7 @@ export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Pr
     migrated = true;
     migration = Promise.resolve();
   }
-  migration ??= migrate(db, migrations)
+  migration ??= migrateSchema(expoDb)
     .then(async () => {
       // Bind to the active picture before legacy cleanup runs. A saved Redo may still restore
       // split descendants that play the baked movie and depend on that same clock.

@@ -1,9 +1,10 @@
-import { Button, type ButtonProps, Host, Image, Menu } from '@expo/ui/swift-ui';
+import { Button, type ButtonProps, Host, Image, Menu, Section } from '@expo/ui/swift-ui';
 import {
   accessibilityHint,
   accessibilityLabel,
   contentShape,
   frame,
+  menuOrder,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet, View } from 'react-native';
@@ -19,7 +20,7 @@ import type { PlusMenuProps } from './add-menu-actions';
  * the same spot; it's there only while the "+" can be used (`enabled`).
  */
 export function PlusMenu({
-  actions,
+  sections,
   enabled,
   onOpen,
   renderButton,
@@ -27,6 +28,7 @@ export function PlusMenu({
   hint,
   size = 44,
 }: PlusMenuProps) {
+  const grouped = sections.length > 1;
   return (
     <View style={{ width: size, height: size }}>
       {/* Hidden from VoiceOver while the menu above it is the control. */}
@@ -48,7 +50,12 @@ export function PlusMenu({
           <Host style={styles.fill}>
             <Menu
               // VoiceOver reads the menu as the "+" and a double tap opens it natively.
-              modifiers={[accessibilityLabel(label), ...(hint ? [accessibilityHint(hint)] : [])]}
+              modifiers={[
+                accessibilityLabel(label),
+                ...(hint ? [accessibilityHint(hint)] : []),
+                // Keep the editor's track order even when the menu opens upward.
+                menuOrder(grouped ? 'fixed' : 'automatic'),
+              ]}
               label={
                 // Invisible but hit-testable (a fully transparent SwiftUI view isn't): the circle
                 // is the tap area, and the plain "+" under it is what shows.
@@ -58,14 +65,17 @@ export function PlusMenu({
                   modifiers={[frame({ width: size, height: size }), contentShape(shapes.circle())]}
                 />
               }>
-              {actions.map((action) => (
-                <Button
-                  key={action.key}
-                  label={action.label}
-                  systemImage={action.icon as ButtonProps['systemImage']}
-                  onPress={action.onPress}
-                />
-              ))}
+              {sections.map((actions) => {
+                const buttons = actions.map((action) => (
+                  <Button
+                    key={action.key}
+                    label={action.label}
+                    systemImage={action.icon as ButtonProps['systemImage']}
+                    onPress={action.onPress}
+                  />
+                ));
+                return grouped ? <Section key={actions[0].key}>{buttons}</Section> : buttons;
+              })}
             </Menu>
           </Host>
         </View>

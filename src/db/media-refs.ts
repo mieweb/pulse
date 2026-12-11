@@ -2,8 +2,14 @@ import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { assertProjectCallouts } from '@/core/media/callout';
 import { historyMediaPaths, parsePersistedHistory } from '@/db/persisted-history';
-import { editedThumbRelPath, exportRelPath, thumbRelPath } from '@/utils/media-paths';
+import {
+  editedThumbRelPath,
+  exportRelPath,
+  isStillImagePath,
+  thumbRelPath,
+} from '@/utils/media-paths';
 import { clipTranscripts, drafts, segments, voiceoverTakes } from './schema';
 import { assertLibraryHistoryOwnership } from './undo-history';
 
@@ -28,6 +34,7 @@ export function liveSegmentMediaPaths(
   };
   for (const row of rows) {
     add(row.originalFilename);
+    add(row.stillImage);
     add(row.editedFilename);
     if (typeof row.editedFilename === 'string') add(editedThumbRelPath(row.editedFilename));
     add(row.thumbnail);
@@ -38,10 +45,49 @@ export function liveSegmentMediaPaths(
   return paths;
 }
 
+// Read only path-bearing columns: backup validation can run before its schema is migrated.
+const clipMedia = {
+  id: segments.id,
+  draftId: segments.draftId,
+  originalFilename: segments.originalFilename,
+  editedFilename: segments.editedFilename,
+  thumbnail: segments.thumbnail,
+  captionEdit: segments.captionEdit,
+};
+
+/** Backup validation also reads databases created before still capture. */
+export function hasStillImages(conn: SQLiteDatabase): boolean {
+  return conn
+    .getAllSync<{ name: string }>('PRAGMA table_info(segments)')
+    .some((c) => c.name === 'still_image');
+}
+
+function clipMediaFields(conn: SQLiteDatabase) {
+  return hasStillImages(conn) ? { ...clipMedia, stillImage: segments.stillImage } : clipMedia;
+}
+
+export function assertStillImageMedia(
+  rows: readonly Record<string, unknown>[],
+  available: ReadonlyMap<string, number>,
+): void {
+  for (const { stillImage } of rows) {
+    if (
+      stillImage != null &&
+      (!isStillImagePath(stillImage) || (available.get(stillImage) ?? 0) <= 0)
+    ) {
+      throw new Error('The source photo for a still beat is missing or invalid.');
+    }
+  }
+}
+
 /** Current clips and transcript files for one draft, excluding history-only retained media. */
 export function liveDraftMediaPaths(conn: SQLiteDatabase, draftId: string): Set<string> {
   const d = drizzle(conn);
-  const rows = d.select().from(segments).where(eq(segments.draftId, draftId)).all();
+  const rows = d
+    .select(clipMediaFields(conn))
+    .from(segments)
+    .where(eq(segments.draftId, draftId))
+    .all();
   const files = d
     .select({ file: clipTranscripts.file })
     .from(clipTranscripts)
@@ -64,7 +110,7 @@ export function liveDraftMediaPaths(conn: SQLiteDatabase, draftId: string): Set<
 export function referencedMediaPaths(conn: SQLiteDatabase, draftIds?: string[]): Set<string> {
   const d = drizzle(conn);
   const inDrafts = draftIds ? inArray(segments.draftId, draftIds) : undefined;
-  const rows = d.select().from(segments).where(inDrafts).all();
+  const rows = d.select(clipMediaFields(conn)).from(segments).where(inDrafts).all();
   const files = d
     .select({ file: clipTranscripts.file })
     .from(clipTranscripts)
@@ -137,8 +183,11 @@ export function assertSafeLibrary(conn: SQLiteDatabase): void {
   ) {
     throw new Error('Unsafe draft or clip id.');
   }
+  if (strings('segments', 'still_image').some((path) => !isStillImagePath(path)))
+    throw new Error('Unsafe still image path.');
   const paths = [
     ...strings('segments', 'original_filename'),
+
     ...strings('segments', 'edited_filename'),
     ...strings('segments', 'thumbnail'),
     ...strings('clip_transcripts', 'file'),
@@ -148,6 +197,12 @@ export function assertSafeLibrary(conn: SQLiteDatabase): void {
   for (const path of paths) {
     if (path != null && !isSafeMediaPath(path)) throw new Error('Unsafe media path.');
   }
+  if (has('segments').has('callouts'))
+    assertProjectCallouts(
+      conn.getAllSync(
+        'SELECT draft_id AS draftId, callouts FROM segments WHERE callouts IS NOT NULL',
+      ),
+    );
   if (has('drafts').has('undo_history')) {
     // Dormant rows claim IDs too. All nested references must belong to their owning draft before
     // a backup can replace the library; safe paths alone cannot establish that ownership.

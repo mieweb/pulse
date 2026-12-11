@@ -2,12 +2,17 @@ import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import {
   ArrowDownToLine,
   ArrowRight,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ArrowUpRight,
   AudioWaveform,
   Bug,
   Camera,
   Captions,
+  Clapperboard,
   Check,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   ChevronUp,
   Circle,
@@ -16,45 +21,59 @@ import {
   CircleDot,
   CircleSlash,
   CircleX,
+  CloudUpload,
   Columns3,
   Contrast,
+  ClipboardPaste,
   Copy,
+  Crosshair,
   Crop,
   Download,
   Ellipsis,
+  EyeOff,
+  FileText,
   Film,
   FlipHorizontal2,
   Folder,
   GripHorizontal,
+  History,
   Image as ImageGlyph,
   Info,
   Layers,
   Link,
   Lock,
+  Magnet,
   type LucideIcon,
   Merge,
+  MessageSquareText,
   Mic,
   MicOff,
   Minus,
   Moon,
+  Move,
+  MoveHorizontal,
   Pause,
   Orbit,
   Pencil,
   Play,
   Plus,
   Redo2,
+  RectangleHorizontal,
   RotateCcw,
   RotateCcwSquare,
   RotateCw,
   Scissors,
   Share,
+  SlidersHorizontal,
   Sparkles,
+  Square,
+  SquareCheck,
   Sun,
   SwitchCamera,
+  TextAlignStart,
   Trash2,
   TriangleAlert,
   Undo2,
-  Upload,
   Video,
   Volume2,
   VolumeX,
@@ -67,19 +86,25 @@ import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTextScale } from '@/hooks/use-text-scale';
 
-export type IconName = SymbolViewProps['name'];
+export type IconName = SymbolViewProps['name'] | 'magnet';
 type SymbolWeight = SymbolViewProps['weight'];
 
 /**
  * SF Symbol → Lucide glyph. SF Symbols (expo-symbols) are Apple-only, so on Android we
- * render the closest Lucide equivalent. Keep this in sync with every `name` passed to <Icon>.
+ * render the closest Lucide equivalent. Keep this in sync with every `name` passed to <Icon>
+ * (icon.test.ts checks the names written in src/).
  */
 const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'arrow.clockwise': RotateCw,
   'arrow.counterclockwise': RotateCcw,
+  'arrow.left.and.right': MoveHorizontal,
   'arrow.left.and.right.righttriangle.left.righttriangle.right': FlipHorizontal2,
   'arrow.down.to.line': ArrowDownToLine,
   'arrow.right': ArrowRight,
+  'arrow.left.to.line': ArrowLeftToLine,
+  'arrow.right.to.line': ArrowRightToLine,
+  'arrow.up.and.down.and.arrow.left.and.right': Move,
+  'arrow.up.right': ArrowUpRight,
   'arrow.triangle.merge': Merge,
   'arrow.triangle.2.circlepath.camera': SwitchCamera,
   'arrow.uturn.backward': Undo2,
@@ -91,16 +116,23 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'captions.bubble.fill': Captions,
   checkmark: Check,
   'checkmark.circle.fill': CircleCheck,
+  'checkmark.square.fill': SquareCheck,
   'chevron.compact.left': ChevronLeft,
   'chevron.compact.right': ChevronRight,
   'chevron.left': ChevronLeft,
+  'chevron.down': ChevronDown,
+  'chevron.right': ChevronRight,
   'chevron.up': ChevronUp,
   circle: Circle,
   'circle.lefthalf.filled': Contrast,
   'circle.slash': CircleSlash,
+  'clock.arrow.circlepath': History,
   crop: Crop,
   'doc.on.doc': Copy,
+  'doc.on.clipboard': ClipboardPaste,
+  'doc.text': FileText,
   ellipsis: Ellipsis,
+  'eye.slash': EyeOff,
   exclamationmark: CircleAlert,
   'exclamationmark.circle.fill': CircleAlert,
   'exclamationmark.triangle.fill': TriangleAlert,
@@ -113,6 +145,7 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'line.3.horizontal': GripHorizontal,
   link: Link,
   'lock.fill': Lock,
+  magnet: Magnet,
   'mic.fill': Mic,
   'mic.slash.fill': MicOff,
   minus: Minus,
@@ -123,26 +156,40 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'play.fill': Play,
   plus: Plus,
   'record.circle': CircleDot,
+  rectangle: RectangleHorizontal,
   'rectangle.split.3x1': Columns3,
   'rectangle.stack': Layers,
   'rotate.left': RotateCcwSquare,
   scissors: Scissors,
+  scope: Crosshair,
+  'slider.horizontal.3': SlidersHorizontal,
   'speaker.slash.fill': VolumeX,
   'speaker.wave.2.fill': Volume2,
   sparkles: Sparkles,
+  square: Square,
   'square.and.arrow.down': Download,
   'square.and.arrow.up': Share,
   'sun.max.fill': Sun,
+  'text.alignleft': TextAlignStart,
+  'text.bubble': MessageSquareText,
   trash: Trash2,
   'trash.fill': Trash2,
-  'icloud.and.arrow.up': Upload,
-  'video.badge.plus': Camera,
+  // A cloud keeps "to the server"; Upload's tray and arrow read as Share.
+  'icloud.and.arrow.up': CloudUpload,
+  // Lucide has no camcorder with a plus. Video is already the import row's "Video" beside Record
+  // in the + menu, and Camera reads as taking a photo.
+  'video.badge.plus': Clapperboard,
   'video.fill': Video,
   'wand.and.stars': WandSparkles,
   waveform: AudioWaveform,
   xmark: X,
   'xmark.circle.fill': CircleX,
 };
+
+/** Whether Android draws `name` as its own glyph rather than the fallback circle. */
+export function hasAndroidGlyph(name: string): boolean {
+  return ANDROID_GLYPHS[name] != null;
+}
 
 // SF Symbol weights don't map 1:1 to stroke width; approximate so heavier glyphs read bolder.
 function strokeWidthFor(weight?: SymbolWeight): number {
@@ -191,7 +238,8 @@ export function Icon({
 }: IconProps) {
   const textScale = useTextScale(typeof scalesWithText === 'number' ? scalesWithText : undefined);
   const size = scalesWithText ? Math.round(baseSize * textScale) : baseSize;
-  if (Platform.OS === 'ios') {
+  // The supported iOS symbol catalog has no horseshoe magnet.
+  if (Platform.OS === 'ios' && name !== 'magnet') {
     return (
       <SymbolView name={name} size={size} weight={weight} tintColor={tintColor} style={style} />
     );

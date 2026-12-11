@@ -1,7 +1,7 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 
 import { dropHistoryFiles } from './drafts';
-import { editTimelineMs } from '@/utils/segment-window';
+import { editTimelineMs, originalVoiceoverLineage } from '@/utils/segment-window';
 import { anchoredPictureLineages } from '@/core/media/voiceover-placement';
 import { db } from './client';
 import type { DataMigration } from './data-migrations';
@@ -54,12 +54,22 @@ export const dropBakedEdits: DataMigration = {
         draftId: segments.draftId,
         voiceoverLineage: segments.voiceoverLineage,
         editedFilename: segments.editedFilename,
+        originalFilename: segments.originalFilename,
+        callouts: segments.callouts,
         editState: segments.editState,
         uploadStatus: drafts.uploadStatus,
       })
       .from(segments)
       .innerJoin(drafts, eq(drafts.id, segments.draftId))
-      .where(and(isNotNull(segments.editedFilename), isNotNull(segments.editState)));
+      // Undo checkpoints cover every clip's source. Dropping even a sibling's baked file
+      // would invalidate the entire stack on reopen, including overlays inside clip snapshots.
+      .where(
+        and(
+          isNull(drafts.undoHistory),
+          isNotNull(segments.editedFilename),
+          isNotNull(segments.editState),
+        ),
+      );
     if (!rows.length) return;
     // This cleanup can retry after upgrade or restore. A source-clock anchor made against
     // the baked movie still needs that movie; silently swapping in a different clock would
@@ -87,13 +97,18 @@ export const dropBakedEdits: DataMigration = {
       anchored.set(take.draftId, clocks);
     }
     const eligible = rows.filter(
-      (row) => !anchored.get(row.draftId)?.has(row.voiceoverLineage ?? row.id),
+      (row) => !row.callouts && !anchored.get(row.draftId)?.has(row.voiceoverLineage ?? row.id),
     );
     const { drops, deferred } = planBakedEditDrops(eligible as BakedRow[]);
+    const clocks = new Map(eligible.map((row) => [row.id, originalVoiceoverLineage(row)]));
     for (const drop of drops) {
       await db
         .update(segments)
-        .set({ editedFilename: null, editedDurationMs: drop.editedDurationMs })
+        .set({
+          editedFilename: null,
+          editedDurationMs: drop.editedDurationMs,
+          voiceoverLineage: clocks.get(drop.id),
+        })
         .where(eq(segments.id, drop.id));
       await dropHistoryFiles([drop.editedFilename]);
     }

@@ -13,12 +13,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '@/utils/haptics';
 
-/** Press-and-hold this long on the record button to enter hold-to-record. */
-const HOLD_MS = 250;
-/** Vertical drag distance (px) that doubles (drag up) or halves (drag down) the zoom factor.
- * Drag-zoom is multiplicative so the feel is consistent regardless of the device's zoom range.
- * Smaller ⇒ more sensitive (less travel to double). Tuned by feel — wants an on-device pass. */
-const DRAG_DOUBLING_PX = 180;
+import { dragZoom } from './drag-zoom.gen';
+import { RECORD_HOLD_MS } from './recording-hold';
+
 /** Pinch scale is multiplicative and VisionCamera's `zoom` is an absolute factor, so the pinch
  * scale maps onto the factor. We raise the raw scale to this exponent (>1) to make the pinch a
  * touch more sensitive than the physically-exact 1:1 (scale 2 ⇒ 2× the zoom factor at 1.0). */
@@ -31,6 +28,7 @@ export function useRecorderGestures({
   onFocus,
   recordingShown,
   enabled,
+  shutterEnabled,
   neutralZoom,
   minZoom,
   maxZoom,
@@ -43,11 +41,12 @@ export function useRecorderGestures({
    * JS has acted; the recorder then sets it to what it actually did (see recorder.tsx). */
   recordingShown: SharedValue<boolean>;
   enabled: boolean;
+  shutterEnabled: boolean;
   /** The default/neutral zoom factor (the 1x wide lens) — opening value and flip reset target. */
   neutralZoom: number;
   /** Device's minimum zoom factor (the widest lens; 1 on devices without an ultra-wide). */
   minZoom: number;
-  /** Capped maximum zoom factor we allow (see MAX_ZOOM_FACTOR in recorder.tsx). */
+  /** Capped maximum zoom factor we allow (see recorder-style.json). */
   maxZoom: number;
 }) {
   // VisionCamera reads the `zoom` prop as a Reanimated SharedValue directly, so the gesture
@@ -104,15 +103,15 @@ export function useRecorderGestures({
       'worklet';
       // A finger took over (cancelling any chip ramp): the highlight follows the live zoom again.
       chipTarget.set(-1);
-      zoomSv.set(Math.min(Math.max(next, minSv.get()), maxSv.get()));
+      zoomSv.set(next);
     };
 
     // Hold-to-record and vertical drag-zoom are ONE recognizer on the record button: the
     // long-press threshold activates it, then translationY drives zoom until release — no
     // cross-component touch coordination to race against the button.
     const holdPan = Gesture.Pan()
-      .enabled(enabled)
-      .activateAfterLongPress(HOLD_MS)
+      .enabled(shutterEnabled)
+      .activateAfterLongPress(RECORD_HOLD_MS)
       // Touch-down on the button, before tap or hold has been decided.
       .onBegin(() => {
         pressed.set(true);
@@ -128,7 +127,7 @@ export function useRecorderGestures({
       })
       .onUpdate((e) => {
         // Finger up (negative translationY) zooms in; multiplicative so it scales with range.
-        writeZoom(dragBase.get() * 2 ** (-e.translationY / DRAG_DOUBLING_PX));
+        writeZoom(dragZoom(dragBase.get(), e.translationY, minSv.get(), maxSv.get()));
       })
       .onFinalize(() => {
         pressed.set(false);
@@ -141,8 +140,8 @@ export function useRecorderGestures({
       });
 
     const recordTap = Gesture.Tap()
-      .enabled(enabled)
-      .maxDuration(HOLD_MS) // a completed hold can never also fire the toggle
+      .enabled(shutterEnabled)
+      .maxDuration(RECORD_HOLD_MS) // a completed hold can never also fire the toggle
       .onEnd((_e, success) => {
         if (!success) return;
         recordingShown.set(!recordingShown.get());
@@ -158,14 +157,15 @@ export function useRecorderGestures({
         pinchBase.set(zoomSv.get());
       })
       .onUpdate((e) => {
-        writeZoom(pinchBase.get() * e.scale ** PINCH_SENSITIVITY);
+        const next = pinchBase.get() * e.scale ** PINCH_SENSITIVITY;
+        writeZoom(Math.min(Math.max(next, minSv.get()), maxSv.get()));
       });
 
     // Single-finger tap on the preview → focus to that point (tap-to-focus). One finger vs the
     // pinch's two, so they coexist; the record button owns its own taps separately.
     const focusTap = Gesture.Tap()
       .enabled(enabled)
-      .maxDuration(HOLD_MS)
+      .maxDuration(RECORD_HOLD_MS)
       .onEnd((e, success) => {
         if (success) scheduleOnRN(fireFocus, e.x, e.y);
       });
@@ -176,6 +176,7 @@ export function useRecorderGestures({
     };
   }, [
     enabled,
+    shutterEnabled,
     fireToggle,
     fireHoldStart,
     fireHoldEnd,

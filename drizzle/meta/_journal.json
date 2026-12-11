@@ -201,8 +201,57 @@
     {
       "idx": 28,
       "version": "6",
-      "when": 1796026355993,
-      "tag": "0028_endpoint_manager",
+      "when": 1796027874552,
+      "tag": "0028_project_native_returns",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796192626532,
+      "tag": "0029_project_descriptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1796401488455,
+      "tag": "0030_captions_off",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796493477861,
+      "tag": "0031_callout_overlays",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796590337772,
+      "tag": "0032_captured_still_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796624580905,
+      "tag": "0033_narration_frame_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796711037588,
+      "tag": "0034_beat_titles",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796979139665,
+      "tag": "0035_endpoint_manager",
       "breakpoints": true
     }
   ]

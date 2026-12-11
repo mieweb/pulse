@@ -25,11 +25,16 @@ export function RecordingTimer({
   style: StyleProp<TextStyle>;
 }) {
   const totalMs = useRecordingTimer(segments, startedAt, stoppedAt);
+  // Floored like a playhead while recording, so it doesn't tick to the next second half a second
+  // early; at rest it rounds, like the draft's total on Home.
+  const total = formatDuration(totalMs, { pad: true, floor: startedAt != null });
   return (
-    <Text style={style} maxFontSizeMultiplier={1.3}>
-      {/* Floored like a playhead while recording, so it doesn't tick to the next second half a
-          second early; at rest it rounds, like the draft's total on Home. */}
-      {formatDuration(totalMs, { pad: true, floor: startedAt != null })}
+    <Text
+      style={style}
+      maxFontSizeMultiplier={1.3}
+      // Stopped (saving) reads as recorded: the total is frozen at `stoppedAt` by then.
+      accessibilityLabel={`${startedAt != null && stoppedAt == null ? 'Recording' : 'Recorded'}, ${total}`}>
+      {total}
     </Text>
   );
 }

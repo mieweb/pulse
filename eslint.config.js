@@ -56,6 +56,7 @@ const STANDALONE_FEATURES = [
   'about',
   'draft-transfer',
   'screen-capture',
+  'ai-edit',
   'endpoints',
 ];
 

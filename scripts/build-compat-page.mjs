@@ -209,7 +209,7 @@ const html = `<!DOCTYPE html>
       <p id="your-app" class="compat-callout" hidden></p>
 
       <h2>App and server versions</h2>
-      <p>A Pulse app and a PulseVault server work together when the protocol versions they speak overlap. Open <strong>About</strong> in the app to see your version and whether each server you've paired with is compatible.</p>
+      <p>A Pulse app and a PulseVault server work together when the protocol versions they speak overlap. Tap <strong>About</strong> in the app and choose <strong>About Pulse</strong> if the menu opens. The About screen shows your version and whether each paired server is compatible.</p>
 ${matrix}
 
       <h2>Upload protocol versions</h2>
