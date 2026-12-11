@@ -220,6 +220,7 @@ jest.mock('expo-file-system', () => {
   }
   return { __state: state, Directory: MockDirectory, File: MockFile, Paths: { cache: '/cache' } };
 });
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: jest.fn(async () => ({ exists: true, md5: 'deadbeef' })),
 }));
@@ -416,7 +417,7 @@ function claim(draftId: string, destId = `dest-${draftId}`) {
 
 /** Every upload the fake server "creates" reports `<server>/upload/<artifactId>`. */
 function created(opts: TusCall): string {
-  const url = `${SERVER}/upload/${opts.artifactId}`;
+  const url = `${opts.server}/upload/${opts.artifactId}`;
   opts.onResourceCreated?.(url);
   return url;
 }
@@ -1614,6 +1615,88 @@ describe('outbox jobs', () => {
     await eventually(() => manager.getWatchLink('publish2')?.url === SERVER + '/read');
     expect(mockUploadViaTus.mock.calls.every(([opts]) => opts.server === SERVER)).toBe(true);
   });
+
+  it.each([true, false])(
+    'unlocks the draft while a cancelled TUS create settles (late Location: %s)',
+    async (returnsLocation) => {
+      const { manager, library } = launchWithLibrary();
+      const id = 'cancel-during-create';
+      const storageKey = 'anonymousPublish.' + id + '.video-reservation';
+      const journal = () => library.get('SELECT value FROM local_settings WHERE key=?', storageKey);
+      const keys = jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
+      const token = 'owner-private-credential';
+      const resource = PUBLIC_VAULT_SERVER + '/upload/late-create';
+      addDraft(library, id, null);
+      mockPrepareFiles.mockResolvedValueOnce(sendFiles(id));
+      const transport = jest.requireActual<typeof import('./tus-client')>('./tus-client');
+      mockUploadViaTus.mockImplementationOnce((opts) =>
+        transport.uploadViaTus(opts as Parameters<typeof transport.uploadViaTus>[0]),
+      );
+      const finishCreate = Promise.withResolvers<Response>();
+      const http = jest.mocked(jest.requireMock<{ fetch: typeof fetch }>('expo/fetch').fetch);
+      let journalAtDelete: unknown;
+      http
+        .mockReset()
+        .mockImplementationOnce(() => finishCreate.promise)
+        .mockImplementationOnce(async () => {
+          journalAtDelete = journal()?.value;
+          throw new Error('Vault offline');
+        })
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      mockCancelTus.mockImplementation((url, owner) => transport.cancelTusUpload(url, owner, http));
+      const drained = Promise.withResolvers<void>();
+      jest.mocked(keepAlive.end).mockImplementationOnce(async () => drained.resolve());
+
+      await publish(manager, id);
+      await eventually(() => http.mock.calls.length === 1);
+      let cancelled = false;
+      const cancelling = manager.cancel(id).then(() => {
+        cancelled = true;
+      });
+      try {
+        await eventually(() => cancelled);
+        expect(manager.getDraftState(id).status).toBe('idle');
+        expect(library.get('SELECT upload_status FROM drafts WHERE id=?', id)).toEqual({
+          upload_status: null,
+        });
+        expect(journal()).not.toBeNull();
+        expect(await keys.getDestinationToken(storageKey)).toBe(token);
+        expect(mockUploadViaTus.mock.calls[0][0].signal.aborted).toBe(true);
+        expect(http.mock.calls[0][1]?.signal?.aborted).toBe(false);
+      } finally {
+        finishCreate.resolve(
+          new Response(
+            null,
+            returnsLocation ? { status: 201, headers: { Location: resource } } : { status: 403 },
+          ),
+        );
+        await Promise.all([cancelling, drained.promise]);
+      }
+
+      if (returnsLocation) {
+        await eventually(() => mockCancelTus.mock.calls.length > 0);
+        expect(String(journalAtDelete)).toContain(resource);
+        expect(String(journal()?.value)).toContain(resource);
+        expect(String(journal()?.value)).not.toContain(token);
+        expect(await keys.getDestinationToken(storageKey)).toBe(token);
+        await launchWithLibrary(false).manager.prepareLaunch();
+      }
+      await eventually(() => journal() === null);
+      expect(mockCancelTus.mock.calls).toEqual(
+        returnsLocation
+          ? [
+              [resource, token],
+              [resource, token],
+            ]
+          : [],
+      );
+      expect(http.mock.calls.map(([, init]) => init?.method)).toEqual(
+        returnsLocation ? ['POST', 'DELETE', 'DELETE'] : ['POST'],
+      );
+      expect(await keys.getDestinationToken(storageKey)).toBeNull();
+      expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([false, true])(
     'deletes a recovered queued upload using its saved credential (Keychain initially locked: %s)',

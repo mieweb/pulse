@@ -9,6 +9,32 @@ export const publishFetch: typeof fetch = (url, init) => {
   return fetch(url, { ...init, credentials: 'omit', redirect: 'manual' });
 };
 
+/** React Native's AbortSignal polyfill exposes aborted but lacks throwIfAborted. */
+export function checkPublishCancelled(signal: AbortSignal): void {
+  if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+}
+
+export const publishTusFetch: typeof fetch = async (url, init) => {
+  const signal = init?.signal;
+  if (signal) checkPublishCancelled(signal);
+  if (init?.method !== 'POST' || !signal) return publishFetch(url, init);
+
+  // A dispatched create may already have reserved space. Let a late 201 supply the Location
+  // for DELETE. Only start the grace period when the person cancels.
+  const create = new AbortController();
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const onCancel = () => {
+    grace = setTimeout(() => create.abort(), 15000);
+  };
+  signal.addEventListener('abort', onCancel, { once: true });
+  try {
+    return await publishFetch(url, { ...init, signal: create.signal });
+  } finally {
+    signal.removeEventListener('abort', onCancel);
+    clearTimeout(grace);
+  }
+};
+
 export const uploadPublishChunk: UploadChunk = async ({
   resourceUrl,
   file,

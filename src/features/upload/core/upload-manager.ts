@@ -58,9 +58,9 @@ import type {
   UploadSession,
 } from './types';
 import { artifactUrl, isPreviousArtifactLink, requestViewLink } from './view-link';
+import { checkPublishCancelled } from './publish-chunk';
 import {
   burnPublish,
-  checkPublishCancelled,
   discardPublish,
   forgetPublish,
   preparePublish,

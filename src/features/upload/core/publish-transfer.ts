@@ -14,7 +14,13 @@ import { parseParts, type UploadPart } from '@/db/upload-jobs';
 import { absolutize } from '@/utils/file-store';
 
 import { clientHeaders } from './client-identity';
-import { PUBLISH_CHUNK_BYTES, publishFetch, uploadPublishChunk } from './publish-chunk';
+import {
+  checkPublishCancelled,
+  PUBLISH_CHUNK_BYTES,
+  publishFetch,
+  publishTusFetch,
+  uploadPublishChunk,
+} from './publish-chunk';
 import {
   PUBLIC_PULSE_MAX_BYTES,
   PUBLIC_VAULT_SERVER,
@@ -211,6 +217,22 @@ async function forgetKey(storageKey: string): Promise<void> {
 
 type DiscardedPublish = { server: string; discardUrls: string[]; tokenless: boolean };
 
+// A cancelled draft is editable immediately. Its journal still owns this key while a POST
+// can return a Location or while its DELETE and credential removal are running.
+const pendingCreates = new Map<string, { discardWhenSettled: boolean }>();
+const runningDiscards = new Map<string, Promise<void>>();
+
+function trackCreate(transfer: PublishTransfer): () => void {
+  const storageKey = key(transfer.draftId, transfer.destination.artifactId);
+  const create = { discardWhenSettled: false };
+  pendingCreates.set(storageKey, create);
+  return () => {
+    if (pendingCreates.get(storageKey) !== create) return;
+    pendingCreates.delete(storageKey);
+    if (create.discardWhenSettled) void discardPublish(transfer).catch(() => {});
+  };
+}
+
 function discardRecord(transfer: PublishTransfer): DiscardedPublish {
   return {
     server: transfer.destination.server,
@@ -219,16 +241,19 @@ function discardRecord(transfer: PublishTransfer): DiscardedPublish {
   };
 }
 
+function saveDiscard(transfer: PublishTransfer, conn: Pick<typeof db, 'update'>): void {
+  conn
+    .update(localSettings)
+    .set({ value: JSON.stringify(discardRecord(transfer)) })
+    .where(eq(localSettings.key, key(transfer.draftId, transfer.destination.artifactId)))
+    .run();
+}
+
 /** Unlock the draft and replace its resumable journal with cleanup instructions in one commit.
  * A kill or a locked Keychain after this point can never resume the cancelled upload. */
 export function burnPublish(transfer: PublishTransfer): Promise<boolean> {
   const { draftId, destination } = transfer;
-  return burnUploadPairing(draftId, destination.artifactId, (tx) => {
-    tx.update(localSettings)
-      .set({ value: JSON.stringify(discardRecord(transfer)) })
-      .where(eq(localSettings.key, key(draftId, destination.artifactId)))
-      .run();
-  });
+  return burnUploadPairing(draftId, destination.artifactId, (tx) => saveDiscard(transfer, tx));
 }
 
 export function discardPublish(transfer: PublishTransfer): Promise<void> {
@@ -240,7 +265,26 @@ export function discardPublish(transfer: PublishTransfer): Promise<void> {
   );
 }
 
-async function finishDiscard(
+function finishDiscard(
+  storageKey: string,
+  record: DiscardedPublish,
+  knownToken?: string | null,
+): Promise<void> {
+  const create = pendingCreates.get(storageKey);
+  if (create) {
+    create.discardWhenSettled = true;
+    return Promise.resolve();
+  }
+  const running = runningDiscards.get(storageKey);
+  if (running) return running;
+  const cleanup = deleteDiscardedResources(storageKey, record, knownToken).finally(() =>
+    runningDiscards.delete(storageKey),
+  );
+  runningDiscards.set(storageKey, cleanup);
+  return cleanup;
+}
+
+async function deleteDiscardedResources(
   storageKey: string,
   record: DiscardedPublish,
   knownToken?: string | null,
@@ -333,11 +377,6 @@ export async function loadPublishToken(transfer: PublishTransfer): Promise<strin
 
 export class PublishFileError extends Error {}
 
-/** React Native's AbortSignal polyfill exposes aborted but lacks throwIfAborted. */
-export function checkPublishCancelled(signal: AbortSignal): void {
-  if (signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-}
-
 /** Reuse every saved Location. A callback saves a newly created URL before the first PATCH;
  * finished parts are recorded before starting the next part. The last step is itself retryable. */
 export async function transferPublish(
@@ -359,6 +398,10 @@ export async function transferPublish(
     show({ status: 'uploading', phase: part.role, progress: 0 });
     const video = part.role === 'video';
     const info = video && !part.tusUrl ? await getInfoAsync(file.uri, { md5: true }) : null;
+    const name = video ? await getDraftName(draftId) : undefined;
+    checkPublishCancelled(signal);
+    const settleCreate =
+      !part.tusUrl || !sameVault(part.tusUrl, destination.server) ? trackCreate(transfer) : null;
     const meta = files[part.role];
     try {
       await uploadViaTus({
@@ -370,28 +413,29 @@ export async function transferPublish(
         pulseFormat: part.publication?.mode === 'mp4-v1' ? 'mp4-v1' : undefined,
         filename: draftId + meta.suffix,
         relatedTo: video ? undefined : destination.artifactId,
-        name: video ? await getDraftName(draftId) : undefined,
+        name,
         checksum: info && info.exists && info.md5 ? 'md5:' + info.md5 : undefined,
         resumeUrl: part.tusUrl ?? undefined,
         signal,
-        fetchImpl: publishFetch,
+        fetchImpl: publishTusFetch,
         uploadChunk: uploadPublishChunk,
         chunkSizeBytes: PUBLISH_CHUNK_BYTES,
         onResourceCreated(url) {
-          if (signal.aborted) {
-            void cancelTusUpload(url, destination.token, publishFetch).catch(() => {});
-            return;
-          }
           if (
-            destination.token &&
-            (url.includes(destination.token) || url.includes(encodeURIComponent(destination.token)))
+            !sameVault(url, destination.server) ||
+            (destination.token &&
+              (url.includes(destination.token) ||
+                url.includes(encodeURIComponent(destination.token))))
           ) {
             throw new PublishFileError(
               'The Vault returned an unsafe upload address. Choose another Vault.',
             );
           }
           part.tusUrl = url;
-          save(transfer);
+          if (signal.aborted) saveDiscard(transfer, db);
+          else save(transfer);
+          settleCreate?.();
+          checkPublishCancelled(signal);
         },
         onProgress: video
           ? ({ bytesSent, totalBytes }) =>
@@ -403,6 +447,7 @@ export async function transferPublish(
           : undefined,
       });
     } catch (error) {
+      checkPublishCancelled(signal);
       if (!(
         error instanceof TusUploadError &&
         (error.statusCode === 409 || error.statusCode === 404)
@@ -416,6 +461,9 @@ export async function transferPublish(
         }
         throw error;
       }
+    } finally {
+      // A failed POST can settle without returning any Location.
+      settleCreate?.();
     }
     checkPublishCancelled(signal);
     part.done = true;
