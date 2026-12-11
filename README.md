@@ -154,7 +154,7 @@ Select the spotlight above the video track to switch modes, change its timing, o
 
 ### Publish & pairing
 
-On **Export**, tap **Publish**, confirm the Vault address, then tap **Publish** again. **Share link** opens the system share sheet with the read-only playback link. The editable project stays on your phone.
+On **Export**, the summary above the preview shows the clip count, duration and size of the rendered MP4. Tap **Publish**, confirm the Vault address, then tap **Publish** again. **Share link** opens the system share sheet with the read-only playback link. The editable project stays on your phone.
 
 - On a fresh install the picker offers the [public PulseVault](https://pulse.os.mieweb.org). It allows two upload starts per source IP address in a rolling 24 hours and 10 MiB per Pulse including its related files. It supports anonymous publishing directly from the app.
 - If a chosen private Vault is unavailable, retry there or explicitly choose another destination. Each Vault controls its own sign-in policy and allowance.
