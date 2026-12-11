@@ -2527,12 +2527,13 @@ const alternateLinkSlot = (draftId: string) => 'next.' + draftId;
 
 /** Two Keychain slots keep the previous URL readable until the new link and its completion
  * commit. The device-local setting contains only the name of the active slot. */
-export function publishedLinkSlot(draftId: string): string {
+export function publishedLinkSlot(draftId: string): string | null {
   const row = db
     .select({ slot: localSettings.value })
     .from(localSettings)
     .where(eq(localSettings.key, publishedLinkKey(draftId)))
     .get();
+  if (row?.slot === '') return null;
   return row?.slot === alternateLinkSlot(draftId) ? row.slot : draftId;
 }
 
@@ -2573,12 +2574,12 @@ export async function setUploadDestination(
 /**
  * Settle a finished upload: `uploaded` only if the draft is still `uploading` this same artifact.
  * Returns whether it did — `false` means a cancel or failure cleared the pairing first, and that
- * outcome stands.
+ * outcome stands. A null link slot records a completed delivery with no saved receipt.
  */
 export async function markUploaded(
   draftId: string,
   artifactId: string,
-  linkSlot?: string,
+  linkSlot?: string | null,
 ): Promise<boolean> {
   return db.transaction((tx) => {
     const rows = tx
@@ -2594,10 +2595,13 @@ export async function markUploaded(
       .returning({ id: drafts.id })
       .all();
     if (!rows.length) return false;
-    if (linkSlot) {
+    if (linkSlot !== undefined) {
+      // Missing index rows refer to pre-index receipts in the draft-id slot.
+      // An explicitly empty index supersedes that receipt.
+      const value = linkSlot ?? '';
       tx.insert(localSettings)
-        .values({ key: publishedLinkKey(draftId), value: linkSlot })
-        .onConflictDoUpdate({ target: localSettings.key, set: { value: linkSlot } })
+        .values({ key: publishedLinkKey(draftId), value })
+        .onConflictDoUpdate({ target: localSettings.key, set: { value } })
         .run();
     }
     return true;
@@ -2653,7 +2657,10 @@ export async function publishedLinkCandidates() {
     })
     .from(drafts)
     .leftJoin(localSettings, eq(localSettings.key, sql`${PUBLISHED_LINK_PREFIX} || ${drafts.id}`))
-    .where(sql`${drafts.uploadStatus} = 'uploaded' or ${localSettings.key} is not null`)
+    .where(
+      sql`(${drafts.uploadStatus} = 'uploaded' and ${localSettings.key} is null)
+      or ${localSettings.value} <> ''`,
+    )
     .all();
 }
 

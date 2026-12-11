@@ -20,6 +20,7 @@ jest.mock('@/db/drafts', () => {
     // draftId → upload_status ('uploading' | 'uploaded' | null) and the paired artifactId.
     status: new Map<string, string | null>(),
     artifact: new Map<string, string>(),
+    slots: new Map<string, string | null>(),
     // Every write in order, e.g. 'pair:d1', 'burn:d1', 'uploaded:d1'.
     log: [] as string[],
   };
@@ -30,9 +31,10 @@ jest.mock('@/db/drafts', () => {
       state.artifact.set(draftId, destination.artifactId);
       state.log.push(`pair:${draftId}`);
     }),
-    markUploaded: jest.fn(async (draftId: string, artifactId: string) => {
+    markUploaded: jest.fn(async (draftId: string, artifactId: string, slot?: string | null) => {
       if (state.status.get(draftId) !== 'uploading') return false;
       if (state.artifact.get(draftId) !== artifactId) return false;
+      if (slot !== undefined) state.slots.set(draftId, slot);
       state.status.set(draftId, 'uploaded');
       state.log.push(`uploaded:${draftId}`);
       return true;
@@ -50,11 +52,18 @@ jest.mock('@/db/drafts', () => {
     ),
     publishedLinkCandidates: jest.fn(async () =>
       [...state.status]
-        .filter(([, s]) => s === 'uploaded')
-        .map(([id]) => ({ id, slot: id, status: 'uploaded', server: null, artifactId: null })),
+        .filter(([id, s]) => s === 'uploaded' && state.slots.get(id) !== null)
+        .map(([id]) => ({
+          id,
+          slot: state.slots.get(id) ?? id,
+          status: 'uploaded',
+          server: null,
+          artifactId: null,
+        })),
     ),
-    publishedLinkSlot: (id: string) => id,
-    nextPublishedLinkSlot: (id: string) => 'next.' + id,
+    publishedLinkSlot: (id: string) => (state.slots.has(id) ? state.slots.get(id) : id),
+    nextPublishedLinkSlot: (id: string) =>
+      state.slots.has(id) && state.slots.get(id) !== id ? id : 'next.' + id,
     getDraftName: jest.fn(async () => 'My Draft'),
   };
 });
@@ -318,6 +327,7 @@ jest.mock('./upload-log', () => ({
   uploadLog: { info: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('./view-link', () => ({
+  ...jest.requireActual<typeof import('./view-link')>('./view-link'),
   requestViewLink: (opts: unknown) =>
     mockRequestViewLink(opts as { server: string; artifactId: string; token: string | null }),
 }));
@@ -332,7 +342,7 @@ jest.mock('./capability-token', () => ({
 // eslint-disable-next-line import/first
 import { deleteDestination } from '@/db/destinations';
 // eslint-disable-next-line import/first
-import { burnUploadPairing, setUploadDestination } from '@/db/drafts';
+import { burnUploadPairing, publishedLinkSlot, setUploadDestination } from '@/db/drafts';
 // eslint-disable-next-line import/first
 import { keepAlive } from './keep-alive';
 // eslint-disable-next-line import/first
@@ -355,6 +365,7 @@ const db = (
     __state: {
       status: Map<string, Status>;
       artifact: Map<string, string>;
+      slots: Map<string, string | null>;
       log: string[];
     };
   }
@@ -367,6 +378,10 @@ const secure = (
     };
   }
 ).__state;
+function savedReceipt(draftId: string) {
+  const slot = publishedLinkSlot(draftId);
+  return slot ? secure.links.get(slot) : undefined;
+}
 const pool = (
   jest.requireMock('@/db/destinations') as { __state: { pool: Set<string>; log: string[] } }
 ).__state;
@@ -444,6 +459,7 @@ async function eventually(pred: () => boolean, ms = 2000): Promise<void> {
 beforeEach(() => {
   db.status.clear();
   db.artifact.clear();
+  db.slots.clear();
   db.log.length = 0;
   pool.pool.clear();
   pool.log.length = 0;
@@ -624,14 +640,12 @@ describe('upload', () => {
     });
 
     expect(db.status.get('d1')).toBe('uploaded');
-    // Finishing is an event: the draft is idle again, the user is told, and the tokened watch
-    // link is kept for the draft's Share button on Home.
+    // Finishing makes the draft idle again and tells the user the upload arrived.
     expect(uploads.getDraftState('d1').status).toBe('idle');
     expect(mockToast).toHaveBeenCalledWith('Uploaded');
-    // No view links on this server: the link carries the pairing token, so it's for the
-    // user's own browser only — never offered for copying.
+    // This private delivery has no playback URL to save or share.
     expect(uploads.getWatchLink('d1')).toBeNull();
-    expect(secure.links.has('d1')).toBe(false);
+    expect(savedReceipt('d1')?.url ?? null).toBeNull();
     expect(mockCopy).not.toHaveBeenCalled();
     expect(mockNotifyComplete).toHaveBeenCalledWith(false);
     expect(uploads.getAnnouncement('d1')).toMatchObject({ copied: false });
@@ -989,8 +1003,8 @@ describe('view links', () => {
     );
     await eventually(() => uploads.getWatchLink('v1')?.shareable === true);
     expect(uploads.getWatchLink('v1')).toEqual({ ...link, shareable: true });
-    await eventually(() => secure.links.has('v1'));
-    expect(secure.links.get('v1')).toEqual(link);
+    await eventually(() => !!savedReceipt('v1')?.url);
+    expect(savedReceipt('v1')).toEqual(link);
     // The view link is what's copied, and the one announcement says so.
     await eventually(() => mockToast.mock.calls.length > 0);
     expect(mockCopy.mock.calls).toEqual([[link.url]]);
@@ -1024,7 +1038,7 @@ describe('view links', () => {
 
     expect(mockRequestViewLink).toHaveBeenCalled();
     expect(uploads.getWatchLink('v2')).toBeNull();
-    expect(secure.links.has('v2')).toBe(false);
+    expect(savedReceipt('v2')?.url ?? null).toBeNull();
   });
 
   it('shares a tokenless link, which carries no secret, and keeps it across restarts', async () => {
@@ -1044,8 +1058,8 @@ describe('view links', () => {
       expiresAt: null,
       shareable: true,
     });
-    await eventually(() => secure.links.has('v3'));
-    expect(secure.links.get('v3')).toEqual({
+    await eventually(() => !!savedReceipt('v3')?.url);
+    expect(savedReceipt('v3')).toEqual({
       url: `${SERVER}/artifacts/art-open`,
       expiresAt: null,
     });
@@ -1105,14 +1119,14 @@ describe('view links', () => {
     });
     tusWith();
     await claim('v4');
-    await eventually(() => secure.links.has('v4'));
+    await eventually(() => !!savedReceipt('v4')?.url);
 
     videoHangsUntilAborted();
     await claim('v4', 'v4-second-link');
     await eventually(() => videoCalls().length > 0);
 
     expect(uploads.getWatchLink('v4')?.url).toBe('https://v/old');
-    expect(secure.links.has('v4')).toBe(true);
+    expect(savedReceipt('v4')?.url).toBe('https://v/old');
     await uploads.cancel('v4');
   });
 });
@@ -1150,7 +1164,13 @@ describe('the way back to the host', () => {
     });
   };
 
-  it('rides the upload from the claim to its finish, though the row is spent at the claim', async () => {
+  it('keeps the scoped host return when an upgraded Vault provides a playback link', async () => {
+    const view = { url: SERVER + '/read/back1', expiresAt: Date.now() + 60_000 };
+    jest.mocked(checkCapabilities).mockResolvedValueOnce({
+      ok: true,
+      capabilities: { viewLinks: true },
+    } as never);
+    mockRequestViewLink.mockResolvedValueOnce(view);
     tusWith();
     const before = Date.now();
     await claimFrom('back1', RETURN);
@@ -1161,6 +1181,10 @@ describe('the way back to the host', () => {
     const announcement = uploads.getAnnouncement('back1')!;
     expect(announcement.returnTo).toEqual(RETURN);
     expect(announcement.at).toBeGreaterThanOrEqual(before);
+    expect(savedReceipt('back1')).toEqual({
+      ...view,
+      hostReturn: { ...RETURN, at: announcement.at, server: SERVER, artifactId: 'art-back1' },
+    });
   });
 
   it('is none for an upload whose link carried none', async () => {
@@ -1876,6 +1900,67 @@ describe('outbox jobs', () => {
     expect(reopened.getAnnouncement(draftId)?.returnTo).toEqual(returnTo);
   });
 
+  it.each(['success', 'transfer failure', 'receipt write failure'])(
+    'offers the correct playback link after a public publish followed by private legacy %s',
+    async (outcome) => {
+      const { manager, library } = launchWithLibrary();
+      const draftId = 'public-then-legacy';
+      const publicUrl = PUBLIC_VAULT_SERVER + '/read/first';
+      const returnTo = { url: 'https://huddle.example.test/ticket/303', app: 'TimeHuddle' };
+      // Both Keychain slots can already hold links when the private delivery arrives.
+      addDraft(library, draftId, 'uploaded');
+      secure.links.set(draftId, { url: PUBLIC_VAULT_SERVER + '/read/older', expiresAt: null });
+      mockPrepareFiles.mockResolvedValueOnce(sendFiles(draftId));
+      mockRequestViewLink.mockResolvedValueOnce({ url: publicUrl, expiresAt: Date.now() + 60_000 });
+      tusWith();
+      await publish(manager, draftId);
+      await eventually(() => manager.getWatchLink(draftId)?.url === publicUrl);
+
+      let finishVideo: (() => void) | undefined;
+      tusWith(async () => {
+        await new Promise<void>((resolve) => {
+          finishVideo = resolve;
+        });
+        if (outcome === 'transfer failure') throw new Error('upload failed');
+      });
+      pool.pool.add('legacy-row');
+      manager.setCopyLink(mockCopy);
+      await manager.claim({
+        draftId,
+        destinationId: 'legacy-row',
+        destination: { server: SERVER, artifactId: 'legacy-video', token: 'owner', ref: '303' },
+        returnTo,
+        segments: [],
+        merged: { path: '/legacy.mp4', durationMs: 1000 },
+      });
+      await eventually(() => !!finishVideo);
+      expect(manager.getWatchLink(draftId)?.url).toBe(publicUrl);
+      if (outcome === 'receipt write failure') {
+        const keys = jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
+        jest.mocked(keys.setSavedLink).mockRejectedValueOnce(new Error('Keychain unavailable'));
+      }
+      finishVideo!();
+      await eventually(() => manager.getDraftState(draftId).status === 'idle');
+      expect(mockCopy).not.toHaveBeenCalled();
+      expect(mockRequestViewLink).toHaveBeenCalledTimes(1);
+      const reopened = launchWithLibrary(false).manager;
+      await reopened.prepareLaunch();
+      const delivered = outcome !== 'transfer failure';
+      expect(library.get('SELECT upload_status FROM drafts WHERE id=?', draftId)).toEqual({
+        upload_status: delivered ? 'uploaded' : null,
+      });
+      if (delivered) expect(mockCancelTus).not.toHaveBeenCalled();
+      const expectedUrl = delivered ? null : publicUrl;
+      expect({
+        afterUpload: manager.getWatchLink(draftId)?.url ?? null,
+        afterRelaunch: reopened.getWatchLink(draftId)?.url ?? null,
+      }).toEqual({ afterUpload: expectedUrl, afterRelaunch: expectedUrl });
+      expect(reopened.getAnnouncement(draftId)?.returnTo ?? null).toEqual(
+        outcome === 'success' ? returnTo : null,
+      );
+    },
+  );
+
   it('keeps the last successful read-only URL after a failed republish and after cancellation during the next Keychain write', async () => {
     const { manager, library } = launchWithLibrary();
     const draftId = 'republished',
@@ -1931,6 +2016,43 @@ describe('outbox jobs', () => {
     expect(library.get('SELECT upload_status FROM drafts WHERE id=?', draftId)).toEqual({
       upload_status: null,
     });
+  });
+
+  it('repairs a stale indexed playback link from an earlier private delivery across relaunch and failed republish', async () => {
+    const { manager, library } = launchWithLibrary();
+    const draftId = 'legacy-overwrote-public';
+    const validId = 'legacy-public';
+    const validUrl = SERVER + '/artifacts/open-video';
+    library.run(
+      `INSERT INTO drafts (id, upload_status, upload_server, upload_artifact_id)
+       VALUES (?, 'uploaded', ?, 'private-video'), (?, 'uploaded', ?, 'open-video')`,
+      draftId,
+      SERVER,
+      validId,
+      SERVER,
+    );
+    const staleSlot = 'next.' + draftId;
+    library.run(
+      'INSERT INTO local_settings (key,value) VALUES (?,?)',
+      'publishedLink.' + draftId,
+      staleSlot,
+    );
+    secure.links.set(staleSlot, {
+      url: PUBLIC_VAULT_SERVER + '/artifacts/older-video?token=read-only',
+      expiresAt: Date.now() + 60_000,
+    });
+    secure.links.set(validId, { url: validUrl, expiresAt: null });
+
+    await manager.prepareLaunch();
+    expect(manager.getWatchLink(draftId)).toBeNull();
+    expect(manager.getWatchLink(validId)?.url).toBe(validUrl);
+    mockPrepareFiles.mockRejectedValueOnce(new Error('preparation failed'));
+    await expect(publish(manager, draftId)).rejects.toThrow();
+
+    const reopened = launchWithLibrary(false).manager;
+    await reopened.prepareLaunch();
+    expect(reopened.getWatchLink(draftId)).toBeNull();
+    expect(reopened.getWatchLink(validId)?.url).toBe(validUrl);
   });
 
   it('discovers an older unindexed link after a failed first republish without reading unrelated drafts', async () => {

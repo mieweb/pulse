@@ -57,7 +57,7 @@ import type {
   UploadClaim,
   UploadSession,
 } from './types';
-import { requestViewLink } from './view-link';
+import { artifactUrl, isPreviousArtifactLink, requestViewLink } from './view-link';
 import {
   burnPublish,
   checkPublishCancelled,
@@ -143,6 +143,28 @@ export type UploadAnnouncement = {
   /** The way back to the host the upload's link carried, if any (`UploadSession.returnTo`). */
   returnTo: ReturnTo | null;
 };
+
+type FinishedDelivery = Pick<UploadAnnouncement, 'at' | 'returnTo'>;
+
+function saveDeliveryReceipt(
+  slot: string,
+  destination: Destination,
+  { at, returnTo }: FinishedDelivery,
+  link: Pick<WatchLink, 'url' | 'expiresAt'> | null,
+): Promise<void> {
+  return setSavedLink(slot, {
+    url: link?.url ?? null,
+    expiresAt: link?.expiresAt ?? null,
+    ...(returnTo && {
+      hostReturn: {
+        ...returnTo,
+        at,
+        server: destination.server,
+        artifactId: destination.artifactId,
+      },
+    }),
+  });
+}
 
 /** Whether `link` still opens at `now` (ms since the epoch). */
 export function isLinkLive(link: WatchLink | null, now: number): link is WatchLink {
@@ -293,6 +315,11 @@ class BackgroundUploadManager {
     return link?.shareable ? link : null;
   };
 
+  private setWatchLink(draftId: string, link: WatchLink | null): void {
+    if (link) this.watchLinks.set(draftId, link);
+    else this.watchLinks.delete(draftId);
+  }
+
   /** The draft's last finished upload the user was told about this session, if any. */
   readonly getAnnouncement = (draftId: string): UploadAnnouncement | null =>
     this.announcements.get(draftId) ?? null;
@@ -394,7 +421,13 @@ class BackgroundUploadManager {
       } of await publishedLinkCandidates()) {
         const link = await getSavedLink(slot ?? draftId);
         if (!link) continue;
-        if (link.expiresAt !== null && link.expiresAt <= Date.now()) {
+        const superseded =
+          status === 'uploaded' &&
+          server &&
+          artifactId &&
+          link.url &&
+          isPreviousArtifactLink(link.url, server, artifactId);
+        if (superseded || (link.expiresAt !== null && link.expiresAt <= Date.now())) {
           await deleteSavedLink(slot ?? draftId);
           continue;
         }
@@ -726,37 +759,40 @@ class BackgroundUploadManager {
         throw new UploadStoppedError(STOPPED_MESSAGE[compat.reason]);
       }
       await this.uploadPulse(run, acceptsSingleFileMp4(compat));
-      // Recorded as uploaded the moment the bytes are in — nothing (a view link) comes first.
-      if (!(await markUploaded(draftId, destination.artifactId))) {
-        // A cancel unpaired the draft while the last bytes landed, and its outcome stands: reset
-        // (unless the cancel already did) and DELETE what this run created, as the cancel does.
+      const direct: WatchLink = {
+        url: artifactUrl(destination.server, destination.artifactId),
+        expiresAt: null,
+        shareable: destination.token === null,
+      };
+      const finished = { at: Date.now(), returnTo: session.returnTo ?? null };
+      const link = direct.shareable ? direct : null;
+      const viewLinks = compat.ok && compat.capabilities.viewLinks === true;
+      let slot: string | null = null;
+      if (!controller.signal.aborted && (link || finished.returnTo || viewLinks)) {
+        slot = nextPublishedLinkSlot(draftId);
+        try {
+          await saveDeliveryReceipt(slot, destination, finished, link);
+        } catch {
+          // Legacy Vaults have no resumable journal. Keep the delivered video and commit
+          // an empty receipt if secure storage is unavailable.
+          slot = null;
+        }
+      }
+      if (
+        controller.signal.aborted ||
+        !(await markUploaded(draftId, destination.artifactId, slot))
+      ) {
+        // A cancel unpaired the draft while the last bytes or receipt landed.
         uploadLog.info(`${draftLabel(draftId)}: finished after a cancel; discarding it`);
         if (!controller.signal.aborted) this.setLive(draftId, IDLE);
         void discard(run.created, destination.token);
         return;
       }
-      // Watch / Share link: the draft's Share button on Home, while the link works.
-      const direct: WatchLink = {
-        url: `${destination.server}/artifacts/${encodeURIComponent(destination.artifactId)}`,
-        expiresAt: null,
-        shareable: destination.token === null,
-      };
-      if (direct.shareable) this.watchLinks.set(draftId, direct);
-      // A plain link carries no secret, so it's kept across restarts too.
-      if (direct.shareable)
-        void setSavedLink(publishedLinkSlot(draftId), { url: direct.url, expiresAt: null }).catch(
-          () => {},
-        );
+      this.setWatchLink(draftId, link);
       this.setLive(draftId, IDLE);
       uploadLog.info(`${draftLabel(draftId)}: uploaded in ${formatSeconds(Date.now() - started)}`);
       // Off the drain, so a slow server holds up nothing.
-      void this.announceFinish(
-        draftId,
-        destination,
-        direct,
-        compat.ok && compat.capabilities.viewLinks === true,
-        { at: Date.now(), returnTo: session.returnTo ?? null },
-      );
+      void this.announceFinish(draftId, destination, direct, viewLinks, finished);
     } catch (err) {
       // A cancel aborted this run and owns its cleanup.
       if (controller.signal.aborted) return;
@@ -805,34 +841,16 @@ class BackgroundUploadManager {
       checkPublishCancelled(signal);
       // Commit the receipt, including the host return for private deliveries, before marking
       // completion. A kill during this window retries only the view-link request.
-      const at = Date.now();
-      const returnTo = publish.returnTo ?? null;
+      const finished = { at: Date.now(), returnTo: publish.returnTo ?? null };
       const slot = nextPublishedLinkSlot(draftId);
-      await setSavedLink(slot, {
-        url: view?.url ?? null,
-        expiresAt: view?.expiresAt ?? null,
-        ...(returnTo
-          ? {
-              hostReturn: {
-                ...returnTo,
-                at,
-                server: destination.server,
-                artifactId: destination.artifactId,
-              },
-            }
-          : {}),
-      });
+      await saveDeliveryReceipt(slot, destination, finished, view);
       checkPublishCancelled(signal);
       if (!(await markUploaded(draftId, destination.artifactId, slot))) return;
       const link = view ? { ...view, shareable: true } : null;
-      if (link) this.watchLinks.set(draftId, link);
-      else this.watchLinks.delete(draftId);
+      this.setWatchLink(draftId, link);
       retire();
       this.setLive(draftId, IDLE);
-      void this.announceFinish(draftId, destination, link, false, {
-        at,
-        returnTo,
-      });
+      void this.announceFinish(draftId, destination, link, false, finished);
       await forgetPublish(publish).catch(() => {});
     } catch (e) {
       if (signal.aborted) return;
@@ -889,11 +907,12 @@ class BackgroundUploadManager {
     destination: Destination,
     direct: WatchLink | null,
     viewLinks: boolean,
-    finished: Pick<UploadAnnouncement, 'at' | 'returnTo'>,
+    finished: FinishedDelivery,
   ): Promise<void> {
     this.announcing.set(draftId, direct);
     const link =
-      (viewLinks && direct && (await this.shareableLink(draftId, destination, direct))) || direct;
+      (viewLinks && direct && (await this.shareableLink(draftId, destination, direct, finished))) ||
+      direct;
     // A newer upload of the draft took over meanwhile: still say this one landed, but copy
     // nothing, and leave what the upload screen offers (its way back) to the newer one.
     const current = () => this.announcing.get(draftId) === direct;
@@ -921,6 +940,7 @@ class BackgroundUploadManager {
     draftId: string,
     destination: Destination,
     direct: WatchLink,
+    finished: FinishedDelivery,
   ): Promise<WatchLink | null> {
     const viewLink = await requestViewLink({
       server: destination.server,
@@ -933,7 +953,8 @@ class BackgroundUploadManager {
     const link: WatchLink = { ...viewLink, shareable: true };
     this.watchLinks.set(draftId, link);
     this.emit();
-    await setSavedLink(publishedLinkSlot(draftId), viewLink).catch(() => {});
+    const slot = publishedLinkSlot(draftId);
+    if (slot) await saveDeliveryReceipt(slot, destination, finished, viewLink).catch(() => {});
     return link;
   }
 
