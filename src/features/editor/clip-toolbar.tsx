@@ -212,6 +212,7 @@ type Props = {
   onCrop: () => void;
   onMute: () => void;
   onSpeed: () => void;
+  onCopy: () => void;
   onDuplicate?: () => void;
   onReset: () => void;
   onDelete: () => void;
@@ -265,6 +266,13 @@ export function ClipToolbar(p: Props) {
       icon: 'doc.on.doc',
       onPress: () => p.onDuplicate?.(),
       disabled: !p.onDuplicate,
+    },
+    {
+      key: 'copy',
+      label: 'Copy',
+      accessibilityLabel: 'Copy beat',
+      icon: 'doc.on.doc',
+      onPress: p.onCopy,
     },
     {
       key: 'reset',

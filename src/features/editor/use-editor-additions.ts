@@ -17,7 +17,7 @@ import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
 import { useScreenTake } from '@/features/recorder/screen-take';
 import { useImportMedia } from '@/features/recorder/use-import-media';
 
-import type { EditorScreenProps } from './contract';
+import type { EditorMediaClipboard, EditorScreenProps } from './contract';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import type { EditorClip } from './use-editor-draft';
 import {
@@ -211,7 +211,7 @@ export function useEditorAdditions({
   });
   const takeAdded = useEffectEvent(() => drainAdded.current());
 
-  async function importMediaAt(anchor: ClipAnchor) {
+  async function importMediaAt(anchor: ClipAnchor, readClipboard?: EditorMediaClipboard['read']) {
     // Own the whole promise, including permission/picker waits: importing state changes later.
     if (!mounted.current || mediaBatch.current) return;
     const key = randomUUID();
@@ -229,6 +229,7 @@ export function useEditorAdditions({
       await beginBatch(key);
       if (!mounted.current || mediaBatch.current !== batch) return;
       await media.importMedia(draftId, () => anchor, {
+        readClipboard,
         onWriting: (id) => {
           markUndoAdditionBatch(draftId, id, key);
           if (mediaBatch.current === batch) batch.group = batchWriting(batch.group, id);
@@ -273,6 +274,7 @@ export function useEditorAdditions({
 
   return {
     anchorNow,
+    importMediaAt,
     actions,
     mediaAction,
     /** An import, a batch or this draft's screen take is adding clips: the "+" is busy. */

@@ -949,15 +949,14 @@ checks are recorded in [Follow target verification](testing/spotlights.md).
 
 ### Copy and paste a beat
 
-Select the beat in the editor and use **+ → Copy Beat**. Move the playhead and use
-**+ → Paste Beat**. Both actions use the existing insertion menu. On an iPhone 17 Pro
-simulator running iOS 26 at default text size, accessibility-driven taps pasted the
-two-second closing beat before the opening beat. Undo and Redo restored both orders.
-Physical thumb reach with either hand, large text and VoiceOver remain unverified.
-See the [copy menu](../screenshots/validation/copy-beat/copy.png) and
-[pasted sequence](../screenshots/validation/copy-beat/pasted.png).
+Select the beat and choose **Copy** beside **Duplicate** in the edit toolbar. **Show more tools**
+pages through that toolbar. Move the playhead and use **+ → Paste**. The standalone editor also
+offers Paste for a system clipboard image or video. Physical thumb reach with either hand,
+large text and VoiceOver remain unverified.
 
-The selected beat’s toolbar also offers **Duplicate** between Speed and Reset. On
-the same simulator configuration, **Show more tools** exposed the button, and an
-accessibility tap duplicated a trimmed two-second beat immediately before its
-former neighbor. Undo and Redo worked. See the [toolbar screenshot](../screenshots/validation/copy-beat/duplicate.png).
+On an iPhone 17 Pro simulator running iOS 26 at default text size, accessibility taps reached
+[Copy beside Duplicate](../screenshots/validation/copy-beat/duplicate.png) and
+[Paste in the + menu](../screenshots/validation/copy-beat/copy.png).
+The [pasted sequence](../screenshots/validation/copy-beat/pasted.png) retained the two-second
+trim. With simulator pasteboard permission granted, Paste imported an image and an MP4
+from another app. Replacing them with plain text hid Paste.

@@ -54,9 +54,11 @@ export function useImportMedia() {
     draftId: string | (() => Promise<string>),
     anchor: () => ClipAnchor,
     {
+      readClipboard,
       onWriting,
       onAdded,
     }: {
+      readClipboard?: () => Promise<PickedMedia>;
       onWriting?: (segmentId: string) => void;
       onAdded?: (segmentId: string) => void;
     } = {},
@@ -71,17 +73,21 @@ export function useImportMedia() {
     let added = 0;
     let appStateSub: ReturnType<typeof AppState.addEventListener> | undefined;
     try {
-      if (!(await ensurePhotosAccess()) || abort.signal.aborted) return;
-      const result = await launchImageLibraryAsync({
-        mediaTypes: ['videos', 'images'],
-        allowsMultipleSelection: true,
-        orderedSelection: true,
-        selectionLimit: SELECTION_LIMIT,
-        // Request the original files. Pulse handles video conversion and renders stills.
-        preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
-      });
-      if (result.canceled || !result.assets.length) return;
-      picked = result.assets.map(pickedMedia);
+      if (readClipboard) {
+        picked = [await readClipboard()];
+      } else {
+        if (!(await ensurePhotosAccess()) || abort.signal.aborted) return;
+        const result = await launchImageLibraryAsync({
+          mediaTypes: ['videos', 'images'],
+          allowsMultipleSelection: true,
+          orderedSelection: true,
+          selectionLimit: SELECTION_LIMIT,
+          // Request the original files. Pulse handles video conversion and renders stills.
+          preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
+        });
+        if (result.canceled || !result.assets.length) return;
+        picked = result.assets.map(pickedMedia);
+      }
       picked.forEach(({ uri }, index) => lastUse.set(uri, index));
       if (abort.signal.aborted) return;
 

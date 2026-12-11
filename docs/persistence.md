@@ -165,10 +165,11 @@ view. Opening the picker directly from the video track in **Tracks** captures th
   **A-left → X → A-right** in one SQLite transaction.
 
 To repeat a beat immediately after itself, select it and tap **Duplicate** between Speed and Reset.
-To repeat it elsewhere, select it, open **+** and choose **Copy Beat**. Move the playhead, then
-choose **+ → Paste Beat**. For example, paste at the start to open with the closing beat.
+To repeat it elsewhere, select it and tap **Copy** beside **Duplicate**. Move the playhead, then
+choose **+ → Paste**. For example, paste at the start to open with the closing beat.
 The editor keeps the copied trims, speed, picture and sound settings, captions and callouts
-until you copy another beat or leave the editor. Each paste creates an independently editable
+until the clipboard changes or you leave the editor. In the standalone app, **Paste** also imports
+a copied image or video at the playhead. The menu hides Paste for unsupported clipboard contents. Each paste creates an independently editable
 beat that shares the original media. Paste uses the same placement and Undo rules as other additions.
 
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
