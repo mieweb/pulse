@@ -81,11 +81,18 @@ const DRAFT_TABLES = new Set([
 ]);
 const LIBRARY_TABLES = new Set(['settings', 'upload_destinations']);
 /**
- * Tables that never travel: the upload outbox, the receipts of sent drafts and this install's own
- * values. No document or library backup carries them, and a document naming one is refused. A
+ * Tables that never travel: the outbox, receipts, installation settings and endpoint registrations.
+ * No document or library backup carries them, and a document naming one is refused. A
  * restore keeps this phone's receipts and values; the jobs go with the drafts it replaces.
  */
-export const LOCAL_TABLES = new Set(['upload_jobs', 'upload_receipts', 'local_settings']);
+export const LOCAL_TABLES = new Set([
+  'upload_jobs',
+  'upload_receipts',
+  'local_settings',
+  'endpoints',
+  'endpoint_grants',
+  'pending_endpoint_detaches',
+]);
 const isLocal = (t: SQLiteTable) => LOCAL_TABLES.has(tableName(t));
 /** The tables documents and restores carry, parents first. */
 const CARRIED = TABLES.filter((t) => !isLocal(t));
@@ -98,12 +105,15 @@ const KEPT_BY_RESTORE = TABLES.filter((t) => isLocal(t) && t !== schema.uploadJo
 /** The newest schema migration this build ships. */
 export const APP_SCHEMA_VERSION = journal.entries[journal.entries.length - 1].when;
 const pictureAnchorVersion = journal.entries[27].when;
+// The endpoint-manager preview shipped endpoint tables before main’s native-return migration.
+export const ENDPOINT_PREVIEW_SCHEMA_VERSION = 1796026355993;
 // The side-by-side iPhone preview shipped the callout columns before it included captions_off.
 export const CALLOUT_PREVIEW_SCHEMA_VERSION = 1796441323813;
 // The beat-title preview shipped its own 0032 before adopting main’s still and hold migrations.
 export const BEAT_TITLES_PREVIEW_SCHEMA_VERSION = 1796706195567;
 export const KNOWN_SCHEMA_VERSIONS = new Set([
   ...journal.entries.map((e) => e.when),
+  ENDPOINT_PREVIEW_SCHEMA_VERSION,
   CALLOUT_PREVIEW_SCHEMA_VERSION,
   BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
 ]);
@@ -154,6 +164,14 @@ export function assertSchemaCoverage(conn: SQLiteDatabase): void {
         throw new Error(`Export coverage: column ${name}.${column} is not in schema.ts`);
       }
     }
+  }
+}
+
+/** Pulse migrations create neither views nor triggers. Reject archive-supplied ones before
+ * reading backup rows, migrating them, or carrying private local rows into the staged file. */
+export function assertBackupSchemaObjects(conn: SQLiteDatabase): void {
+  if (conn.getFirstSync("SELECT 1 FROM sqlite_schema WHERE type IN ('view', 'trigger') LIMIT 1")) {
+    throw new Error('The backup contains an unsupported database view or trigger.');
   }
 }
 
@@ -529,7 +547,7 @@ function localTablesIn(conn: SQLiteDatabase): SQLiteTable[] {
 export function clearLocalTables(conn: SQLiteDatabase): void {
   const tables = localTablesIn(conn);
   drizzle(conn).transaction((tx) => {
-    for (const t of tables) tx.delete(t).run();
+    for (const t of tables.reverse()) tx.delete(t).run();
     if (hasTable(conn, schema.settings)) {
       tx.delete(schema.settings).where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY)).run();
     }
@@ -537,49 +555,38 @@ export function clearLocalTables(conn: SQLiteDatabase): void {
 }
 
 /**
- * Before a library backup's database (`to`) replaces this phone's (`from`), as `restoreProject`
- * does for a document: `to` gets this phone's receipts and local settings instead of any it has,
- * and no outbox jobs (the restore replaces every draft). New restores stage a schema with LOCAL
- * tables. Older staged files can predate those tables. On a read failure, strip the incoming
- * phone's LOCAL rows and its pre-upgrade screen recording receipt.
+ * Carry this phone's local rows, including its pre-upgrade screen recording receipt, into the
+ * staged backup. Delete children first and insert parents first. A failed copy aborts the
+ * restore before the staged database replaces the working library.
  */
 export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void {
   const target = localTablesIn(to);
-  try {
-    const source = new Set(localTablesIn(from));
-    const read = drizzle(from);
-    const rows = KEPT_BY_RESTORE.filter((t) => target.includes(t) && source.has(t)).map(
-      (t) => [t, read.select().from(t).all() as Row[]] as const,
-    );
-    // An older build may still have this phone's receipt in settings. Keep it there for
-    // the recorder to verify against the native inbox, even when a local receipt also exists.
-    const legacyReceipt = hasTable(from, schema.settings)
-      ? read
-          .select()
-          .from(schema.settings)
-          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
-          .get()
-      : undefined;
-    drizzle(to).transaction((tx) => {
-      for (const t of target) tx.delete(t).run();
-      if (hasTable(to, schema.settings)) {
-        tx.delete(schema.settings)
-          .where(eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY))
+  const source = new Set(localTablesIn(from));
+  const read = drizzle(from);
+  drizzle(to).transaction((tx) => {
+    for (const t of [...target].reverse()) tx.delete(t).run();
+    for (const t of KEPT_BY_RESTORE.filter((table) => source.has(table))) {
+      const rows = read.select().from(t).all() as Row[];
+      // An older app may already have staged this restore before an app update. Refuse to
+      // discard a populated local table if that older staged database cannot accept it.
+      if (rows.length && !target.includes(t))
+        throw new Error('Restore the backup again with this version of Pulse.');
+      for (let i = 0; i < rows.length; i += 100) {
+        tx.insert(t)
+          .values(rows.slice(i, i + 100))
           .run();
-        if (legacyReceipt) tx.insert(schema.settings).values(legacyReceipt).run();
       }
-      for (const [t, list] of rows) {
-        for (let i = 0; i < list.length; i += 100) {
-          tx.insert(t)
-            .values(list.slice(i, i + 100))
-            .run();
-        }
-      }
-    });
-  } catch (e) {
-    console.warn('[db] this phone’s local rows could not be carried into the restore', e);
-    clearLocalTables(to);
-  }
+    }
+    // The recorder must reconcile the old receipt even when local_settings also has one.
+    if (hasTable(to, schema.settings)) {
+      const receiptKey = eq(schema.settings.key, IOS_SCREEN_BEAT_RECEIPT_KEY);
+      tx.delete(schema.settings).where(receiptKey).run();
+      const legacyReceipt = hasTable(from, schema.settings)
+        ? read.select().from(schema.settings).where(receiptKey).get()
+        : undefined;
+      if (legacyReceipt) tx.insert(schema.settings).values(legacyReceipt).run();
+    }
+  });
 }
 
 export type CopyPlan = {

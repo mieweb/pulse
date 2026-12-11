@@ -9,6 +9,8 @@ import { PulseCore } from '@/core/pulse-core';
 import { StandaloneRecovery } from '@/core/recovery/standalone-recovery';
 import { type StatusBarStyle, useStatusBarTop } from '@/core/status-bar/status-bar';
 import { expoDb } from '@/db/client';
+import { importPairedServers } from '@/db/endpoints';
+import { pulseVaultRegistration } from '@/features/endpoints/pulsevault-registration';
 import { type BuildConfig, readBuildInfo } from '@/features/about/build-info';
 import {
   removeLeftoverRestores,
@@ -41,6 +43,15 @@ function bootStandalone() {
   setClientIdentity({ version: build.version, build: build.buildNumber, platform: Platform.OS });
 }
 
+/** Capture pre-upgrade server addresses before an upload can spend the last link for one. */
+function afterStandaloneMigrations() {
+  try {
+    importPairedServers((server) => pulseVaultRegistration(server, null));
+  } finally {
+    removeLeftoverRestores();
+  }
+}
+
 /**
  * The recovery screen's restore: stage the backup (there's no sound library to snapshot first),
  * then restart so the next launch swaps it in. Only the Pulse app may restart itself: in the embed
@@ -63,7 +74,7 @@ export default function RootLayout() {
       recovery={<StandaloneRecovery restore={restoreFromRecovery} />}
       // Unzipped restores and imports a crash left behind: nothing of this version is writing
       // them yet.
-      afterMigrations={removeLeftoverRestores}>
+      afterMigrations={afterStandaloneMigrations}>
       {/* The Pulse app uploads to destinations paired from links. */}
       <UploadStrategyContext.Provider value={poolProvider}>
         <ThemedNavigation />
@@ -95,6 +106,7 @@ function ThemedNavigation() {
             <Stack.Screen name="capture-beat" options={fullScreen} />
             <Stack.Screen name="recorder" options={fullScreen} />
             <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
+            <Stack.Screen name="endpoints" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="export" options={fullScreen} />
             <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="ai-edit" options={{ ...fullScreen, gestureEnabled: false }} />

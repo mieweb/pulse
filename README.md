@@ -73,7 +73,7 @@ flowchart TB
 
 ### Recording & camera
 
-- Open **About → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
+- Open **About → About Pulse → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
 - On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, slide up or down to zoom, and release to add a beat to the bottom strip. Unlock and open Pulse to find the session’s beats in one new project.
 - To switch from Apple Camera to Pulse, add **Pulse Camera** to Control Center. With Apple Camera open, open Control Center and tap **Pulse Camera**. [iPhone Control Center guide](https://support.apple.com/guide/iphone/use-and-customize-control-center-iph59095ec58/27/ios/27)
 - To place the circular **Pulse Camera** widget beneath the Lock Screen clock, touch and hold the Lock Screen, tap **Customize**, then tap **Add Widgets** or the existing widget row. Choose **Pulse**, tap its widget, close the picker and tap **Done**. Tap the widget and unlock if prompted to open the standard recorder.
@@ -255,9 +255,10 @@ The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this ap
 
 **No camera? No problem.** In a dev build, the Home screen has `+ seed` / `clear` buttons that create a "Dev sample" draft from the bundled `assets/dev/` clips — including deliberately mismatched resolution/fps/codec/orientation clips that exercise the export-normalization path — so the full editor is drivable on a simulator. See [assets/dev/README.md](assets/dev/README.md).
 
-The version/About screen shows release notes for the installed build. Tap **Release history**
-for the previous five releases. Notes are generated from Git when `app.config.ts` is evaluated
-and bundled for offline use; they do not query GitHub from the app. `app-v<version>` tags mark
+On Home, tap the **About** icon. Choose **Endpoints** to manage connections or **About Pulse**
+to see release notes for the installed build. Tap **Release history** for the previous five
+releases. Pulse generates the notes from Git when `app.config.ts` is evaluated and bundles
+them for offline use. `app-v<version>` tags mark
 release boundaries. The current notes include changes since the previous version's tag through
 the build commit, including changes made after tagging the current version. History uses the
 ranges between earlier tags. A full Git checkout with release tags is required; source archives
@@ -265,7 +266,7 @@ or shallow clones show notes as unavailable rather than unrelated or incomplete 
 The iOS and Android build workflows fetch this history before prebuild. Change summaries come
 from commit/PR titles, so write those titles for someone reading the release notes.
 For local phone handoffs with uncommitted changes, use the explicit [test-build notes](docs/testing/README.md)
-so **About → Release notes** includes what to try in that build and the expected results.
+so **About Pulse → Release notes** includes what to try in that build and the expected results.
 
 ## Pulse inside another app
 

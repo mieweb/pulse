@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
-import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
+import { isEndpointAuthReturn, pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import { LINK_HOST } from '@/features/upload/pairing/link-host';
 
 /**
@@ -29,6 +29,8 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // Development only: `pulsecam://bench?...` is a route (the git-excluded bench screen,
     // .devrun/), not a pairing link, so it goes to the router as is.
     if (__DEV__ && path.startsWith('pulsecam://bench')) return path;
+    // After a process restart the verifier is gone. Return to the manager for a fresh login.
+    if (isEndpointAuthReturn(path)) return initial ? '/endpoints' : null;
     if (pairingLinkParams(path, LINK_HOST) !== null) return initial ? '/' : null;
   } catch {
     // Never throw here: Expo Router crashes the app on an error from this hook.

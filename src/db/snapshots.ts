@@ -4,7 +4,12 @@ import { Platform } from 'react-native';
 
 import { toFileUri } from '@/utils/file-store';
 import { applyDurability, quickCheckOk } from './durability';
-import { APP_SCHEMA_VERSION, carryLocalTables, schemaVersion } from './project';
+import {
+  APP_SCHEMA_VERSION,
+  assertBackupSchemaObjects,
+  carryLocalTables,
+  schemaVersion,
+} from './project';
 import { documentDir } from '@/utils/storage-root';
 import { databaseDir } from './database-dir';
 
@@ -250,10 +255,12 @@ export function openLibrary(now: number, ios = Platform.OS === 'ios'): OpenedLib
     // The restore already snapshotted the library it replaces when it was staged. A damaged
     // library (restoring from the recovery screen) can't be written through: set it aside first.
     try {
-      if (!isSound(conn)) conn = setAsideDamaged(conn, now, ios);
       const source = openBackup(PENDING_RESTORE);
       try {
-        carryLocalTables(conn, source); // this phone's receipts and local settings stay
+        // A previous app version may have prepared this file before its schema was checked.
+        assertBackupSchemaObjects(source);
+        if (!isSound(conn)) conn = setAsideDamaged(conn, now, ios);
+        carryLocalTables(conn, source); // keep the device's local rows, including its endpoints
         copyDatabase(source, conn); // one transaction: the old library or the new one, never half
       } finally {
         source.closeSync();

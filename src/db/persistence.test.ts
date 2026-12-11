@@ -106,12 +106,19 @@ const TABLES = Object.values(schema as Record<string, unknown>).filter((v): v is
 );
 const tableNames = () => TABLES.map((t) => getTableConfig(t).name);
 /** The tables documents and backups carry: all but the LOCAL ones (outbox, receipts, local settings). */
-const LOCAL = ['upload_jobs', 'upload_receipts', 'local_settings'];
+const LOCAL = [
+  'upload_jobs',
+  'upload_receipts',
+  'local_settings',
+  'endpoints',
+  'endpoint_grants',
+  'pending_endpoint_detaches',
+];
 const carriedNames = () => tableNames().filter((n) => !LOCAL.includes(n));
 /** What a restore replaces: every carried table, and the migration log. */
 const REPLACED = () => [...carriedNames(), '__drizzle_migrations'];
 /** What a restore keeps of this phone's LOCAL rows (its jobs go with the drafts it replaces). */
-const KEPT = ['upload_receipts', 'local_settings'];
+const KEPT = LOCAL.filter((table) => table !== 'upload_jobs');
 
 // The key an older Pulse used in settings before screen recordings became device-local.
 const inboxKey = 'screenCapture.iosInbox';
@@ -445,6 +452,52 @@ function seedLocal(conn: SQLiteDatabase, phone: string, jobDraft = D) {
       { key: 'wifiOnlyUploads', value: '1' },
     ])
     .run();
+  seedEndpointConnections(conn, phone);
+}
+
+function seedEndpointConnections(conn: SQLiteDatabase, phone: string) {
+  const d = drizzle(conn);
+  const grant = {
+    id: phone + '-grant',
+    providerId: 'instagram',
+    ownerId: phone + '-owner',
+    authority: 'https://broker.example.test',
+    remoteGrantId: phone + '-private-grant-reference',
+  };
+  d.insert(schema.endpointGrants).values(grant).run();
+  const endpoint = {
+    providerId: grant.providerId,
+    authority: grant.authority,
+    ownerId: grant.ownerId,
+    serviceUrl: '',
+    grantId: grant.id,
+    enabled: true,
+    status: 'connected' as const,
+    lastCheckedAt: 100,
+    permissions: ['instagram_basic'],
+  };
+  for (const resourceId of [phone + '-account-a', phone + '-account-b']) {
+    d.insert(schema.endpoints)
+      .values({
+        ...endpoint,
+        id: resourceId,
+        resourceId,
+        nickname: phone + '-private-nickname',
+        displayName: resourceId,
+      })
+      .run();
+  }
+  d.insert(schema.pendingEndpointDetaches)
+    .values({
+      id: phone + '-detach',
+      providerId: grant.providerId,
+      serviceUrl: '',
+      authority: grant.authority,
+      ownerId: grant.ownerId,
+      remoteGrantId: grant.remoteGrantId,
+      resourceId: phone + '-removed',
+    })
+    .run();
 }
 
 /** Every file the fixture's rows need (what referencedMediaPaths must return). */
@@ -580,7 +633,7 @@ describe('schema-driven project document', () => {
     for (const m of doc.media) media(m.path, readFileSync(join(source.docDir, m.path), 'utf8'));
     restoreProject(dst, doc);
     expect(dump(dst, REPLACED())).toEqual(before);
-    expect(dump(dst, LOCAL)).toEqual({ upload_jobs: [], upload_receipts: [], local_settings: [] });
+    expect(dump(dst, LOCAL)).toEqual(Object.fromEntries(LOCAL.map((table) => [table, []])));
   });
 
   it('excludes legacy screen recording receipts on both sides of a library document transfer', async () => {
@@ -653,10 +706,7 @@ describe('schema-driven project document', () => {
     expect(mine.upload_jobs).toHaveLength(2);
 
     restoreProject(dst, doc);
-    expect(dump(dst, KEPT)).toEqual({
-      upload_receipts: mine.upload_receipts,
-      local_settings: mine.local_settings,
-    });
+    expect(dump(dst, KEPT)).toEqual(Object.fromEntries(KEPT.map((table) => [table, mine[table]])));
     // Every draft was replaced, D too (the document's D isn't the one that was sent).
     expect(dump(dst, ['upload_jobs'])).toEqual({ upload_jobs: [] });
     expect(
@@ -2434,6 +2484,59 @@ describe('library backup', () => {
     },
   );
 
+  it.each([false, true])(
+    'exports selected drafts after upgrading the endpoint preview and restores its backup (intervening main build: %s)',
+    async (interveningMain) => {
+      const preview = await openMigrated(27);
+      // Use the schema and journal timestamp from the installed preview (ff3c7eae).
+      preview.execSync(
+        readFileSync(join(__dirname, '__fixtures__/0028_endpoint_manager.sql'), 'utf8'),
+      );
+      preview.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',1796026355993)");
+      seedEndpointConnections(preview, 'preview');
+      const mine = dump(preview, KEPT);
+      preview.runSync("INSERT INTO drafts(id,name) VALUES('inspection','Inspection')");
+      const file = 'drafts/inspection/segments/clip.mp4';
+      preview.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES('clip','inspection',0,?,1000)",
+        file,
+      );
+      media(file);
+      preview.closeSync();
+      if (interveningMain) (await openMigrated(34)).closeSync();
+      const live = openLibrary(50).conn;
+      const backup = oldBackup(live, [file]);
+      await migrateSchema(live);
+      live.closeSync();
+      const relaunched = openLibrary(60).conn;
+      await migrateSchema(relaunched);
+      expect(schemaVersion(relaunched)).toBe(APP_SCHEMA_VERSION);
+      expect(dump(relaunched, KEPT)).toEqual(mine);
+      const selected = await exportDrafts(relaunched, ['inspection'], 70);
+      const archive = unzipSync(readFileSync(new File(selected).path));
+      const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+      expect(doc.tables.drafts).toEqual([expect.objectContaining({ id: 'inspection' })]);
+      expect(doc.tables.segments).toEqual([expect.objectContaining({ id: 'clip' })]);
+      expect(doc.media).toEqual([expect.objectContaining({ path: file })]);
+      for (const table of LOCAL) expect(doc.tables).not.toHaveProperty(table);
+      relaunched.closeSync();
+
+      use(newDevice());
+      const target = await openMigrated();
+      seedEndpointConnections(target, 'receiving-phone');
+      const local = dump(target, KEPT);
+      await restoreLibraryBackup(target, backup, 100);
+      target.closeSync();
+      const restored = openLibrary(200);
+      expect(restored.restored).toBe(true);
+      expect(schemaVersion(restored.conn)).toBe(APP_SCHEMA_VERSION);
+      expect(dump(restored.conn, KEPT)).toEqual(local);
+      expect(restored.conn.getFirstSync('SELECT id FROM drafts')).toEqual({ id: 'inspection' });
+      expect(readMedia(file)).toBe(`bytes of ${file}`);
+      restored.conn.closeSync();
+    },
+  );
+
   it('upgrades the installed callout beta and its backup while preserving moved targets, manual ends, captions and Undo', async () => {
     const src = await openMigrated(29);
     // Build 5 shipped these columns but has never run main's captions_off migration.
@@ -2484,7 +2587,6 @@ describe('library backup', () => {
     media(file);
     const backup = oldBackup(src, [file]);
     const verify = async (conn: SQLiteDatabase) => {
-      expect(schemaVersion(conn)).toBe(betaVersion);
       await migrateSchema(conn);
       await migrateSchema(conn); // a second launch is idempotent
       expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
@@ -2497,6 +2599,7 @@ describe('library backup', () => {
         conn.getFirstSync("SELECT callouts,caption_edit FROM segments WHERE id='one'"),
       ).toEqual({ callouts: overlays, caption_edit: caption });
     };
+    expect(schemaVersion(src)).toBe(betaVersion);
     await verify(src);
     use(newDevice());
     const dest = await openMigrated();
@@ -2504,6 +2607,7 @@ describe('library backup', () => {
     dest.closeSync();
     const restored = openLibrary(200);
     expect(restored.restored).toBe(true);
+    expect(schemaVersion(restored.conn)).toBe(APP_SCHEMA_VERSION);
     await verify(restored.conn);
     expect(readMedia(file)).toBe(`bytes of ${file}`);
   });
@@ -2534,7 +2638,7 @@ describe('library backup', () => {
     expect(existsSync(join(env.docDir, 'drafts/gone-draft'))).toBe(false); // never carried
   });
 
-  it('restores an archive predating local tables and keeps this phone’s capture receipts', async () => {
+  it('restores a backup predating local tables and keeps the phone’s endpoints, pending detach and capture receipts', async () => {
     const source = newDevice();
     use(source);
     const src = await openMigrated(17); // before caption edits (0018) and link places (0019)
@@ -2549,11 +2653,15 @@ describe('library backup', () => {
     const target = newDevice();
     use(target);
     const dst = await openMigrated();
+    seedEndpointConnections(dst, 'dst');
     writeInbox(dst, 'settings', 'pending-upgrade');
     writeInbox(dst, 'local_settings', 'pending-local');
+    const mine = dump(dst, KEPT);
     await restoreLibraryBackup(dst, uri, 100);
     dst.closeSync();
     const relaunched = openLibrary(200);
+    expect(relaunched.restored).toBe(true);
+    expect(dump(relaunched.conn, KEPT)).toEqual(mine);
     expect(readInbox(relaunched.conn, 'settings')).toBe(inboxValue('pending-upgrade'));
     expect(readInbox(relaunched.conn, 'local_settings')).toBe(inboxValue('pending-local'));
     await migrate(drizzle(relaunched.conn), migrations);
@@ -2563,6 +2671,61 @@ describe('library backup', () => {
     expect(readMedia('drafts/old/segments/old-1.mp4')).toBe(
       'bytes of drafts/old/segments/old-1.mp4',
     );
+  });
+
+  it.each([
+    ['view', 'CREATE VIEW fixture_view AS SELECT 1 AS value'],
+    ['trigger', 'CREATE TRIGGER fixture_trigger AFTER INSERT ON settings BEGIN SELECT 1; END'],
+  ])(
+    'refuses an unsupported %s both in an archive and in a previously staged restore',
+    async (_kind, sql) => {
+      const src = await openMigrated();
+      src.execSync(sql);
+      const uri = oldBackup(src, []);
+      const staged = unzipSync(readFileSync(uri.slice('file://'.length)))['pulse.db'];
+      src.closeSync();
+      use(newDevice());
+      const dst = await openMigrated();
+      seedEndpointConnections(dst, 'dst');
+      const before = dump(dst);
+      await expect(restoreLibraryBackup(dst, uri, 100)).rejects.toThrow('This backup is damaged.');
+      expect(dump(dst)).toEqual(before);
+      expect(existsSync(join(env.dbDir, 'backups'))).toBe(false);
+      dst.closeSync();
+
+      // A version installed before these checks could already have staged the same database.
+      const backups = join(env.dbDir, 'backups');
+      mkdirSync(backups, { recursive: true });
+      writeFileSync(join(backups, 'restore-pending.db'), staged);
+      const opened = openLibrary(200);
+      expect(opened).toMatchObject({ restored: false, restoreFailed: true, failed: false });
+      expect(dump(opened.conn)).toEqual(before);
+      expect(existsSync(join(backups, 'restore-pending.db'))).toBe(false);
+      opened.conn.closeSync();
+    },
+  );
+
+  it('keeps the working library when a previous app staged a schema that cannot hold local endpoints', async () => {
+    const old = await openMigrated(27);
+    const uri = oldBackup(old, []);
+    old.closeSync();
+    use(newDevice());
+    const dst = await openMigrated();
+    seedEndpointConnections(dst, 'dst');
+    const before = dump(dst);
+    dst.closeSync();
+    const backups = join(env.dbDir, 'backups');
+    mkdirSync(backups, { recursive: true });
+    writeFileSync(
+      join(backups, 'restore-pending.db'),
+      unzipSync(readFileSync(uri.slice('file://'.length)))['pulse.db'],
+    );
+    const opened = openLibrary(200);
+    expect(opened).toMatchObject({ restored: false, restoreFailed: true, failed: false });
+    expect(dump(opened.conn)).toEqual(before);
+    opened.conn.closeSync();
+    expect(existsSync(join(backups, 'restore-failed-200.db'))).toBe(true);
+    expect(existsSync(join(backups, 'restore-pending.db'))).toBe(false);
   });
 
   it('refuses a backup from a newer schema, before writing anything', async () => {
@@ -2797,6 +2960,13 @@ describe('library backup', () => {
     writeInbox(src, 'settings', 'pending-upgrade');
     const uri = await createLibraryBackup(src, 42);
     const archive = unzipSync(readFileSync(new File(uri).path));
+    for (const privateValue of [
+      'src-private-grant-reference',
+      'src-private-nickname',
+      'src-account-a',
+    ]) {
+      expect(Buffer.from(archive['pulse.db']).includes(Buffer.from(privateValue))).toBe(false);
+    }
     const copy = join(source.cacheDir, 'backed-up.db');
     writeFileSync(copy, archive['pulse.db']);
     const backedUp = sqlite.openDatabaseSync('backed-up.db', {}, source.cacheDir);

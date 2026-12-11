@@ -14,6 +14,7 @@ import {
 } from '@/db/media-refs';
 import {
   APP_SCHEMA_VERSION,
+  assertBackupSchemaObjects,
   assertCurrentSchema,
   clearLocalTables,
   KNOWN_SCHEMA_VERSIONS,
@@ -140,7 +141,7 @@ function checkUndoMedia(
 }
 
 // Both a backup we write and a database we import must drop this install's launch permissions.
-// A staged database can predate migration 0028.
+// Backups from before the native-return migration (0028) have no launch permissions.
 function clearNativeReturns(conn: SQLiteDatabase): void {
   const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(drafts)');
   if (columns.some((column) => column.name === 'native_return_url')) {
@@ -169,7 +170,9 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       // Exports aren't carried: a restored draft merges again instead of trusting a stale one.
       copy.execSync('UPDATE drafts SET merged_signature = NULL, merged_duration_ms = NULL');
       clearNativeReturns(copy);
-      clearLocalTables(copy); // this phone's outbox, receipts and installation id stay here
+      clearLocalTables(copy);
+      // Rebuild the copy so deleted endpoint identities cannot travel in unused pages.
+      copy.execSync('VACUUM');
       version = schemaVersion(copy);
       // The files the COPY's rows reference, so the manifest matches the database in it.
       media = [...referencedMediaPaths(copy)]
@@ -272,31 +275,6 @@ function readManifest(stage: Directory): BackupManifest {
 }
 
 /**
- * Verify the staged archive database on a migrated copy before replacing the live library.
- * Use the verified copy for archives that need local tables to preserve this device's receipts.
- */
-async function prepareRestoreDatabase(db: SQLiteDatabase, stage: Directory): Promise<void> {
-  const check = openDatabaseSync('check.db', { useNewConnection: true }, plainPath(stage.uri));
-  try {
-    backupDatabaseSync({ sourceDatabase: db, destDatabase: check });
-    await migrateSchema(check);
-    assertCurrentSchema(check);
-    finishVoiceoverPictureMigration(check);
-    // Archives before migration 0020 have no local tables to receive this phone's receipts.
-    // Stage the validated copy for these archives so relaunch can carry those values across.
-    if (
-      !db.getFirstSync(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_settings'",
-      )
-    ) {
-      backupDatabaseSync({ sourceDatabase: check, destDatabase: db });
-    }
-  } finally {
-    check.closeSync();
-  }
-}
-
-/**
  * Check a library backup and stage it for the next launch (the app reloads to finish). Refuses a
  * backup from a newer Pulse, a damaged or unsafe one (any listed file whose MD5 differs; ids or
  * paths that reach outside `drafts/`) and one the phone has no room for — before anything in the
@@ -341,17 +319,20 @@ export async function restoreLibraryBackup(
     // The database is checked on its own connection before the library is touched.
     const db = openDatabaseSync(DATABASE, { useNewConnection: true }, plainPath(stage.uri));
     try {
+      assertBackupSchemaObjects(db);
       if (!quickCheckOk(db) || schemaVersion(db) !== manifest.schemaVersion) {
         throw new Error(DAMAGED);
       }
       assertSafeLibrary(db);
       checkUndoMedia(db, new Map(manifest.files.map((file) => [file.path, file.size])));
-      await prepareRestoreDatabase(db, stage);
+      // Migrate the staged file so it can receive the phone’s registrations and receipts
+      // at relaunch, even when the archive predates their tables.
+      db.execSync('PRAGMA journal_mode = DELETE;'); // only this file will be moved
+      await migrateSchema(db);
+      assertCurrentSchema(db);
+      finishVoiceoverPictureMigration(db);
       clearNativeReturns(db);
-      const tables = db.getAllSync<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'upload_destinations'",
-      );
-      if (tables.length > 0) db.execSync('DELETE FROM upload_destinations');
+      db.execSync('DELETE FROM upload_destinations');
     } catch (e) {
       throw e instanceof Error && e.message === DAMAGED ? e : new Error(DAMAGED);
     } finally {

@@ -51,7 +51,14 @@ const CORE_FEATURES = [
   'logs',
   'embed',
 ].map((f) => `./src/features/${f}`);
-const STANDALONE_FEATURES = ['onboarding', 'about', 'draft-transfer', 'screen-capture', 'ai-edit'];
+const STANDALONE_FEATURES = [
+  'onboarding',
+  'about',
+  'draft-transfer',
+  'screen-capture',
+  'ai-edit',
+  'endpoints',
+];
 
 /**
  * Pairing (links, the paired pool and its sheets): standalone-only, and out of the embed's bundle
@@ -197,7 +204,14 @@ const boundaryConfigs = [
         'error',
         {
           basePath: __dirname,
-          zones: [{ target: './embed/src', from: UPLOAD_PAIRING, message: PAIRING_MESSAGE }],
+          zones: [
+            { target: './embed/src', from: UPLOAD_PAIRING, message: PAIRING_MESSAGE },
+            {
+              target: './embed/src',
+              from: './src/features/endpoints',
+              message: 'Endpoint management is standalone-only.',
+            },
+          ],
         },
       ],
     },

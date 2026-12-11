@@ -601,7 +601,7 @@ cause videos to be deleted.
 | | Draft transfer | Library backup |
 |---|---|---|
 | Contents | `project.json`: every row and column of the chosen drafts, built from `schema.ts` (`src/db/project.ts`), plus their media, each listed with its archive entry, size and MD5 | `pulse.db` (via the backup API), `manifest.json` (each file's library path, archive entry, size and MD5), and exactly the files the database references, except each draft's `export.mp4` |
-| Import | copy with new ids (`unpack-project.ts`); a file two copies share is moved once and copied for the other; v1 bundles still go to the v1 importer | exact restore, staged for the next launch, then migrated (`library-backup.ts`) |
+| Import | copy with new ids (`unpack-project.ts`); a file two copies share is moved once and copied for the other; v1 bundles still go to the v1 importer | migrate and validate the backup in staging, then apply it at the next launch (`library-backup.ts`) |
 | Zip | native both ways (`react-native-zip-archive`; `native-zip.ts` writes): flat, each file under its base name; a second file with a taken name (a duplicated draft keeps a shared original's) goes in as a renamed copy. Import unzips beside `drafts/`, checks sizes and MD5s, then moves each file into place. Draft files from before entry names (`media/<path>`) still import | (same) |
 | Out | the share sheet; on Android also **Save to device** (`save-to-device.ts`): the system folder picker first, then a new `application/octet-stream` document in that folder (so the provider keeps the `.pulse` name), copied from the cache in 4 MiB pieces. A partial copy is deleted, and the cache copy is deleted either way | (same) |
 
@@ -628,8 +628,8 @@ carry the SQLite database with its existing `callouts` column and Undo format.
 - A backup's manifest paths must stay under `drafts/` and be unique, and each entry must be a plain, unique name in the archive.
 - The restored database's draft and clip ids and its stored paths must stay under `drafts/` too
   (`assertSafeLibrary`).
-- A throwaway copy of the restored database is migrated, and must then hold this build's whole
-  schema (`assertCurrentSchema`).
+- Pulse rejects archive-defined views and triggers before reading backup rows and again before applying a staged restore. Pulse migrates the staged database and checks its complete schema (`assertCurrentSchema`).
+  This gives an older backup the tables it needs to retain the device’s existing connections.
 - Upload destinations are never restored: their tokens stay in this phone's secure store, keyed by
   id, so a backup must not pair one with another server.
 - Migration 0028 binds a standalone project's native return address to its draft. The claimed upload's
@@ -673,9 +673,9 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.
 - Each export builds its file in its own folder under `Caches/pulse-exports/`
   (`workspace.ts`), so a backup and a draft export never clear each other's files.
-- Pulse refuses backups from a newer schema. For backups that predate `local_settings`
-  (migration 0020), it stages the validated, migrated database so the receiving phone can
-  keep its pending receipts during the swap. Other older backups migrate after the swap.
+- Pulse refuses backups from a newer schema. It migrates older backups in staging so the
+  replacement database can receive this phone’s settings, receipts and endpoint registrations
+  when Pulse reopens.
 
 ## Namespaces (PulseKit)
 
@@ -739,20 +739,39 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 
 ## Local tables
 
-`upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
-`src/db/project.ts`):
+The tables in `LOCAL_TABLES` in `src/db/project.ts` belong to this phone.
 
-| Table             | Holds                                                                            | Restore                         |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
+| Table                       | Holds                                                                                                   | Restore                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`               | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                        | Goes with the replaced drafts. |
+| `upload_receipts`           | A retired draft's name, place, outcome and dates, for 7 days. No media.                                 | Kept.                          |
+| `local_settings`            | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures.                       | Kept.                          |
+| `endpoint_grants`           | Non-secret provider, authority, owner and grant IDs.                                                    | Kept.                          |
+| `endpoints`                 | Selected resource, display preferences and verification state. Several endpoints can share a grant.     | Kept.                          |
+| `pending_endpoint_detaches` | An attachment awaiting local commit or a removal awaiting acknowledgement from the same owner’s broker. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
 - The export coverage check still covers their columns, so a new column needs a scope like any
   other.
+
+Migration 0035 adds the endpoint tables. Devices that ran the endpoint preview already have
+those tables from its earlier 0028 migration. On the next launch, Pulse applies the intervening
+main migrations and keeps the existing grants, endpoints and pending operations.
+
+Automatic recovery from an older snapshot can bring back a local Instagram endpoint after its
+server attachment was removed. Reconnect verifies the selected account and repairs that attachment.
+If saving is interrupted, the pending operation lets the broker undo only the attachment created
+by that attempt. [Broker contract](../services/social-broker/README.md)
+
+For YouTube the endpoint holds the selected channel ID, title and verification
+state. The iPhone stores the Google grant in device-only Keychain and uses it for
+access checks and refresh. A missing credential requires reconnecting. Removing
+one channel preserves the credentials needed by other channels on the same grant.
+After Google confirms revocation, a credential-free receipt in Keychain lets
+Pulse finish updating all local channels on that grant after a restart. Revocation
+affects the Google account’s authorization for the entire Google Cloud project. [YouTube setup and acceptance](endpoint-manager-plan.md#milestone-6--youtube-registration-and-authorization)
 
 ## Upload outbox (PulseKit)
 

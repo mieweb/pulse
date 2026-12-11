@@ -15,6 +15,7 @@ export const FORBIDDEN_PATHS = [
   { path: 'src/app/', reason: 'The standalone shell (expo-router routes).' },
   { path: 'src/shell/standalone/', reason: 'The standalone shell.' },
   { path: 'src/features/onboarding/', reason: 'Onboarding is standalone-only.' },
+  { path: 'src/features/endpoints/', reason: 'Endpoint management belongs to the standalone app.' },
   { path: 'src/features/about/', reason: 'About is standalone-only.' },
   {
     path: 'src/features/draft-transfer/',

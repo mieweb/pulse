@@ -40,6 +40,8 @@ permissions:
 jobs:
   ios:
     runs-on: xcode-27
+    env:
+      EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID }}
     steps:
       # ── Checkout, Xcode, Node, JS deps ────────────────────────────────────
       - name: Setup Expo environment

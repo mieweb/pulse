@@ -24,12 +24,30 @@ import { pathToFileURL } from 'node:url';
 // The wire test pairs a link the way the app does; core code itself never imports pairing.
 // eslint-disable-next-line import/no-restricted-paths
 import { parseUploadDeepLink, type UploadDeepLink } from '@/features/upload/pairing/deep-link';
+// eslint-disable-next-line import/no-restricted-paths
+import { pairConfirmedLink } from '@/features/upload/pairing/pair-confirmed-link';
+
+// Exercise the standalone endpoint adapter in the same wire suite as the upload protocol.
+// eslint-disable-next-line import/no-restricted-paths
+import { pulseVaultProvider } from '@/features/endpoints/pulsevault';
+import { addDestination } from '@/db/destinations';
 
 import { acceptsSingleFileMp4, checkCapabilities } from './capabilities';
 import { setClientIdentity } from './client-identity';
 import { checkToken } from './token-check';
 import { TusUploadError, uploadViaTus, type ArtifactKind, type UploadChunk } from './tus-client';
 import { requestViewLink } from './view-link';
+
+// The server calls run over real HTTP. Only Expo's local reservation store and
+// its UI notification are replaced; the reservation is written once the user selects Save.
+jest.mock('expo-constants', () => ({ expoConfig: { extra: {} } }));
+jest.mock('@/db/destinations', () => ({ addDestination: jest.fn(async () => 'saved') }));
+jest.mock('@/features/upload/pairing/use-destinations', () => ({
+  reloadDestinationTokens: jest.fn(),
+}));
+jest.mock('@/features/upload/pairing/handled-links', () => ({
+  rememberHandledLink: jest.fn(async () => {}),
+}));
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const DIST = process.env.PV_CORE
@@ -217,6 +235,42 @@ describeIf('pulsevault integration (real server, real wire)', () => {
     );
   });
 
+  it('registers the real server, preserves a supplied reservation and rechecks the server independently', async () => {
+    const { link } = (await (await fetch(origin + '/pair')).json()) as { link: string };
+    const parsed = parseUploadDeepLink(link);
+    if (!parsed.ok) throw new Error('The server issued an unreadable pairing link.');
+    const signal = new AbortController().signal;
+    const { server, artifactId, token } = parsed.link;
+    for (const input of [server, link]) {
+      const review = pulseVaultProvider.prepare!(input);
+      expect(review.message).toContain(server);
+      expect(review.message).not.toContain(token!);
+      const choices = await review.connect(signal);
+      expect(choices.resources.map((r) => r.id)).toEqual([server]);
+      const saved = await choices.select(server, signal);
+      expect(saved).toMatchObject({
+        providerId: 'pulsevault',
+        serviceUrl: server,
+        status: 'link-only',
+        resourceId: '',
+        permissions: [],
+      });
+      expect(JSON.stringify(saved)).not.toContain(artifactId);
+      const checked = await pulseVaultProvider.check!(
+        { ...saved, id: 'local', enabled: true, nickname: null, grantId: null },
+        null,
+        signal,
+      );
+      expect(checked).toMatchObject({
+        status: 'link-only',
+        serviceUrl: server,
+        lastCheckedAt: expect.any(Number),
+      });
+    }
+    expect(addDestination).toHaveBeenCalledTimes(1);
+    expect(addDestination).toHaveBeenCalledWith(parsed.link, undefined, expect.any(Function));
+  });
+
   itSince(2, 7)('accepts the signed place token of a native handoff before upload', async () => {
     const { artifactId, server } = await pair();
     const ref = 'ticket-42';
@@ -233,6 +287,27 @@ describeIf('pulsevault integration (real server, real wire)', () => {
       link: { place: { ref, nativeReturnUrl: nativeReturn } },
     });
     expect(await checkToken({ server, artifactId, token })).toBe('accepted');
+
+    // Saving a reservation pasted into Endpoints consents only to the upload.
+    const signal = new AbortController().signal;
+    const choices = await pulseVaultProvider.prepare!(`pulsecam://?${params}`).connect(signal);
+    await choices.select(server, signal);
+    expect(addDestination).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artifactId }),
+      expect.objectContaining({ ref, nativeReturnUrl: null }),
+      expect.any(Function),
+    );
+
+    // The pairing sheet's explicit approval can register the return for this accepted token.
+    if (!link.ok) throw new Error('Invalid signed place link');
+    expect(await pairConfirmedLink(link.link, { approvedReturn: nativeReturn })).toEqual({
+      ok: true,
+    });
+    expect(addDestination).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artifactId }),
+      expect.objectContaining({ ref, nativeReturnUrl: nativeReturn }),
+      expect.any(Function),
+    );
   });
 
   itSince(2, 8)(

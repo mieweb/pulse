@@ -7,6 +7,8 @@ export type DraftsScreenProps = {
   onRecord: () => void;
   /** A draft's card was tapped (never while it uploads): open it for editing. */
   onOpenDraft: (draftId: string) => void;
+  /** Manage this device’s registered endpoints. */
+  onEndpoints?: () => void;
   /** The About button. */
   onAbout: () => void;
   /** When set, the header shows Close: back to the app Pulse is embedded in, without a video. */

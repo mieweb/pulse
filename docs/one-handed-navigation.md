@@ -7,9 +7,28 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Endpoint manager
+
+Tap the **About** icon on Home and choose **Endpoints** from its menu. Closing the
+manager returns to Home. The menu opens below its header icon so the choices stay
+beside the control that opened them. The entry is in the upper half of the screen.
+A lower entry for use with either hand remains a follow-up under
+[#310](https://github.com/mieweb/pulse/issues/310).
+
+Inside the manager, Add, Close, Back, Cancel and confirmations span the lower
+panel. More choices and First choices page through providers, saved accounts and
+management actions without a swipe. Server and nickname fields sit with their
+buttons above the keyboard. At large text sizes, choices appear one per page. The
+host and provider sign-in pages and the system-browser consent panel are outside
+the app's layout.
+
+The [simulator checks and screenshots](../screenshots/validation/endpoint-manager/README.md)
+cover the manager and its tested providers. Actual thumb reach with either hand and
+continuous VoiceOver navigation remain physical acceptance work.
+
 ## Shared MP4 format guide
 
-In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.
+In the library, open **About → About Pulse**, scroll to **Compatibility**, and tap **Shared MP4 format**.
 The link opens the guide in the system browser. On iOS, returning to Pulse keeps About open,
 with **Close** at the bottom.
 
@@ -34,7 +53,7 @@ shortens the first label to **Hold**. See the [still narration flow](voiceover.m
 
 ## iOS quick capture setup
 
-On a device with supported recording shortcuts, **About → Tips** sits above **Release notes**. Tap the heading to expand or collapse the list. A light bulb (💡) marks an unfinished tip and a muted checked box (☑︎) marks a completed one. Tap **Quick capture** in either state to open its guide. **Capture guide** beside **Compatibility** gives the same guide a second entry point farther down the sheet.
+On a device with supported recording shortcuts, **About → About Pulse → Tips** sits above **Release notes**. Tap the heading to expand or collapse the list. A light bulb (💡) marks an unfinished tip and a muted checked box (☑︎) marks a completed one. Tap **Quick capture** in either state to open its guide. **Capture guide** beside **Compatibility** gives the same guide a second entry point farther down the sheet.
 
 Tips opens by default when there’s a new unfinished tip and collapses when all tips are complete. Quick capture counts as complete when someone taps **Done** on the last step of a guide or iOS reports a configured Pulse recorder widget or Pulse Camera control. Pulse checks again when About regains focus or the app returns to the foreground. The configured control can be on the Lock Screen, in Control Center or assigned to the Action button. iOS reports its presence without identifying its location. A guide visit or active snooze saved by an older build keeps the section collapsed by default. Those entries still show 💡 until Pulse has evidence of completion.
 

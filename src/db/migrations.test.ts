@@ -497,3 +497,29 @@ describe('0031_callout_overlays', () => {
     }
   });
 });
+
+describe('0035_endpoint_manager', () => {
+  it('adds empty connections to a 0034 library and keeps its draft and titled beat', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec('PRAGMA foreign_keys = ON');
+      applyMigrations(db, (f) => f < '0035');
+      db.exec("INSERT INTO drafts(id, description) VALUES ('field','Field notes')");
+      db.exec(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,title) VALUES ('clip','field',0,'clip.mp4',1000,'Bridge')",
+      );
+      applyMigrations(db, (f) => f.startsWith('0035'));
+      expect(
+        db
+          .prepare('SELECT description,title FROM drafts JOIN segments ON drafts.id=draft_id')
+          .all(),
+      ).toEqual([{ description: 'Field notes', title: 'Bridge' }]);
+      for (const table of ['endpoint_grants', 'endpoints', 'pending_endpoint_detaches']) {
+        expect(db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
+      }
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});

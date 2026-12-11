@@ -96,6 +96,11 @@ describe('lint zones', () => {
       'export const O = OnboardingScreen;\n';
     for (const [file, code, name] of [
       ['src/features/editor/x.tsx', transfer, 'draft-transfer'],
+      [
+        'src/features/export/x.tsx',
+        "import { endpointManager } from '@/features/endpoints/endpoint-manager-service'; export const m = endpointManager;",
+        'endpoints',
+      ],
       ['src/features/recorder/x.tsx', onboarding, 'onboarding'],
       ['src/features/upload/core/x.tsx', about, 'about'],
       ['src/features/export/x.tsx', about, 'about'],

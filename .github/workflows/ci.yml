@@ -37,6 +37,8 @@ jobs:
         run: node scripts/gen-protocol-types.mjs --check
       - name: Unit tests
         run: npx jest --ci
+      - name: Instagram connection service
+        run: node --test services/social-broker/*.test.mjs
 
   # What ships in PulseKit (the embed plan's B5): the embed's iOS and Android JS bundles hold
   # nothing from the standalone shell or an excluded package, every native dependency is
