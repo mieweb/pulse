@@ -26,7 +26,7 @@ import { ExportButton } from '@/components/export-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
 import { beatDisplayName } from '@/utils/beat-name';
-import { END, timeAtAnchor } from '@/core/clip-anchor';
+import { anchorAtSlot, END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
 import Sortable from 'react-native-sortables';
 
@@ -95,6 +95,7 @@ import {
 } from '@/features/editor/timeline-geometry';
 import {
   allSegments,
+  copyBeat,
   cutSegmentRange,
   cutTranscriptRanges,
   draftDisplayName,
@@ -266,6 +267,7 @@ export function EditorScreen({
   onAiEdit,
   onAddClips,
   onOpenModelSheet,
+  mediaClipboard,
   screenCapture,
   placeLabels,
 }: EditorScreenProps) {
@@ -1096,6 +1098,82 @@ export function EditorScreen({
     screenCapture,
     placeLabels,
   });
+  const clipboard = useRef<Awaited<ReturnType<typeof copyBeat>> | null>(null);
+  const [copiedRevision, setCopiedRevision] = useState<string>();
+  const copyGeneration = useRef(0);
+  const [clipboardDraft, setClipboardDraft] = useState<string | null>(null);
+  if (clipboardDraft !== null && clipboardDraft !== draftId) setClipboardDraft(null);
+  useEffect(
+    () => () => {
+      copyGeneration.current++;
+      clipboard.current?.dispose();
+      clipboard.current = null;
+    },
+    [draftId],
+  );
+  const canPasteBeat = clipboardDraft === draftId && copiedRevision === mediaClipboard?.revision;
+  const copySelected = async () => {
+    if (!sel) return;
+    const generation = ++copyGeneration.current;
+    try {
+      const snapshot = await copyBeat(draftId, sel.id);
+      if (generation !== copyGeneration.current) {
+        snapshot.dispose();
+        return;
+      }
+      clipboard.current?.dispose();
+      clipboard.current = snapshot;
+      setCopiedRevision(mediaClipboard?.revision);
+      setClipboardDraft(draftId);
+      showToast({ kind: 'success', title: 'Beat copied' });
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t copy beat',
+        message: userMessage(error, 'Try again.', 'copy beat'),
+      });
+    }
+  };
+  const insertBeat = async (operation: 'paste' | 'duplicate') => {
+    if (splitting.current || history.busy || add.busy) return;
+    const copied = clipboard.current;
+    if (operation === 'paste' && copied?.draftId !== draftId) return;
+    if (operation === 'duplicate' && !sel) return;
+    ctl.pause();
+    const anchor =
+      operation === 'duplicate'
+        ? anchorAtSlot(
+            current + 1,
+            clips.map((clip) => clip.id),
+          )
+        : add.anchorNow();
+    const key = randomUUID();
+    splitting.current = true;
+    setSplitBusy(true);
+    try {
+      await history.beginBatch(key);
+      if (operation === 'duplicate' && sel) {
+        const snapshot = await copyBeat(draftId, sel.id);
+        try {
+          await snapshot.paste(anchor);
+        } finally {
+          snapshot.dispose();
+        }
+      } else {
+        await copied?.paste(anchor);
+      }
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: operation === 'duplicate' ? 'Couldn’t duplicate beat' : 'Couldn’t paste beat',
+        message: userMessage(error, 'Try again.', operation + ' beat'),
+      });
+    } finally {
+      history.endBatch(key);
+      splitting.current = false;
+      setSplitBusy(false);
+    }
+  };
   const { screen, screenLive } = add;
 
   /** Split the current source window without adding media; one history step rejoins it. */
@@ -2184,7 +2262,24 @@ export function EditorScreen({
               style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
               pointerEvents="box-none">
               <EditorAddMenu
-                videoActions={add.actions}
+                videoActions={[
+                  ...(canPasteBeat || (mediaClipboard && mediaClipboard.kind !== 'none')
+                    ? [
+                        {
+                          key: 'paste',
+                          label: 'Paste',
+                          icon: 'doc.on.clipboard' as const,
+                          onPress: () => {
+                            ctl.pause();
+                            if (canPasteBeat) void insertBeat('paste');
+                            else if (mediaClipboard)
+                              void add.importMediaAt(add.anchorNow(), mediaClipboard.read);
+                          },
+                        },
+                      ]
+                    : []),
+                  ...add.actions,
+                ]}
                 onAddSpotlight={canAddCallout ? beginSpotlight : undefined}
                 onOpenVoiceover={() => openVoiceover()}
                 view={view}
@@ -2192,7 +2287,10 @@ export function EditorScreen({
                 progress={add.progress}
                 progressText={add.progressText}
                 progressCount={add.progressCount}
-                onOpen={ctl.pause}
+                onOpen={() => {
+                  ctl.pause();
+                  mediaClipboard?.refresh();
+                }}
               />
             </View>
           )}
@@ -2495,6 +2593,8 @@ export function EditorScreen({
                     onCrop={startCrop}
                     onMute={() => edit(null, (e) => ({ ...e, muted: !e.muted }))}
                     onSpeed={() => setTools('speed')}
+                    onCopy={copySelected}
+                    onDuplicate={add.busy ? undefined : () => insertBeat('duplicate')}
                     onReset={reset}
                     onDelete={remove}
                     onDone={() => setMode('main')}

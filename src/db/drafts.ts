@@ -529,6 +529,52 @@ export async function insertSegments(
   return segmentIds;
 }
 
+/** A project-local clipboard owns the files of the snapshot until replaced or dismissed. */
+export async function copyBeat(draftId: string, segmentId: string) {
+  await waitForClipWrites();
+  const row = db
+    .select()
+    .from(segments)
+    .where(and(eq(segments.draftId, draftId), eq(segments.id, segmentId)))
+    .get();
+  if (!row) throw new Error('The selected beat is no longer in this project.');
+  const words = db
+    .select()
+    .from(clipTranscripts)
+    .where(eq(clipTranscripts.segmentId, segmentId))
+    .all();
+  const paths = [...rowFiles(row), ...words.map((entry) => entry.file)];
+  const release = holdMediaPaths(paths);
+  return {
+    draftId,
+    dispose() {
+      release();
+      void dropHistoryFiles(paths);
+    },
+    async paste(anchor: ClipAnchor) {
+      const finish = holdMediaPaths(paths);
+      try {
+        const id = Crypto.randomUUID();
+        return await insertSegments(
+          draftId,
+          anchor,
+          [
+            {
+              ...row,
+              id,
+              editState: row.holdEndMs ? editWithPictureHold(row, row.holdEndMs) : row.editState,
+              callouts: copyCallouts(row, Crypto.randomUUID, undefined, id),
+            },
+          ],
+          words.map((entry) => ({ ...entry, segmentId: id })),
+        );
+      } finally {
+        finish();
+      }
+    },
+  };
+}
+
 /**
  * Split a clip at a frozen interior playhead, keeping both halves adjacent and their source
  * unchanged. The caller owns the returned original snapshot until its history step is discarded

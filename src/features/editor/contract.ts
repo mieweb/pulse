@@ -2,6 +2,14 @@ import type { ClipAnchor } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import type { PlaceLabels, ScreenCapturePort } from '@/features/recorder/contract';
 
+export type EditorMediaClipboard = {
+  refresh: () => void;
+  revision: string;
+  kind: 'image' | 'video' | 'none';
+  /** Returns a temporary file owned by the importer. */
+  read: () => Promise<{ type: 'image' | 'video'; uri: string }>;
+};
+
 /**
  * What the editor screen is given: the draft to open and where its exits go. The standalone route
  * (src/app/editor.tsx) maps the callbacks to router pushes; a host shell maps them to its own
@@ -35,6 +43,7 @@ export type EditorScreenProps = {
    * The editor offers Capture in its Add menu when the shell supplies this callback.
    */
   onAddClips?: (draftId: string, anchor: ClipAnchor) => void;
+  mediaClipboard?: EditorMediaClipboard;
   /**
    * Screen recording, from the Pulse app (src/features/screen-capture), as the recorder gets it:
    * with it the "+" offers Record screen, and the take's Stop shows in the lower controls. The embed

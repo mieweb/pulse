@@ -59,6 +59,7 @@ import { expoDb } from './client';
 import {
   addSegment,
   anotherDraftClipQuery,
+  copyBeat,
   copyClipsInto,
   createDraft,
   duplicateDraft,
@@ -171,6 +172,27 @@ async function target(): Promise<{ draftId: string; x: string; y: string }> {
   }
   return { draftId, x: `${draftId}x`, y: `${draftId}y` };
 }
+
+it('pastes the copied edit at the beginning and end using the same media files', async () => {
+  const src = await source();
+  const original = rows(src.draftId)[1];
+  const files = filesOf(src.draftId);
+  const clipboard = await copyBeat(src.draftId, src.b);
+  try {
+    conn.runSync('UPDATE segments SET edit_state = NULL WHERE id = ?', src.b);
+    const [first] = await clipboard.paste({ before: src.a });
+    const [last] = await clipboard.paste({ at: 'end' });
+    const beats = rows(src.draftId);
+    expect(beats.map((beat) => beat.id)).toEqual([first, src.a, src.b, src.c, last]);
+    expect(beats[0]).toEqual({ ...original, id: first, label: '4' });
+    expect(beats[4]).toEqual({ ...original, id: last, label: '5' });
+    expect(beats[2].edit_state).toBeNull();
+    expect(transcripts(first)).toEqual(transcripts(src.b));
+    expect(filesOf(src.draftId)).toEqual(files);
+  } finally {
+    clipboard.dispose();
+  }
+});
 
 describe('copyClipsInto', () => {
   it('copies the source photo into the destination draft for later narration', async () => {

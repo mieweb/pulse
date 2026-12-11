@@ -946,3 +946,17 @@ its timeline bar end at the first frame of that final loss. **Retarget** picks a
 including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
 checks are recorded in [Follow target verification](testing/spotlights.md).
+
+### Copy and paste a beat
+
+Select the beat and choose **Copy** beside **Duplicate** in the edit toolbar. **Show more tools**
+pages through that toolbar. Move the playhead and use **+ → Paste**. The standalone editor also
+offers Paste for a system clipboard image or video. Physical thumb reach with either hand,
+large text and VoiceOver remain unverified.
+
+On an iPhone 17 Pro simulator running iOS 26 at default text size, accessibility taps reached
+[Copy beside Duplicate](../screenshots/validation/copy-beat/duplicate.png) and
+[Paste in the + menu](../screenshots/validation/copy-beat/copy.png).
+The [pasted sequence](../screenshots/validation/copy-beat/pasted.png) retained the two-second
+trim. With simulator pasteboard permission granted, Paste imported an image and an MP4
+from another app. Replacing them with plain text hid Paste.

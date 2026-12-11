@@ -9,6 +9,7 @@ import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
+import { useMediaClipboard } from '@/shell/standalone/media-clipboard';
 
 /** Back to the library or the recorder that opened this editor; links fall back to Home. */
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -43,6 +44,7 @@ export default function EditorRoute() {
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
+  const mediaClipboard = useMediaClipboard(focused);
   useEffect(() => {
     if (focused && draftId) rememberCaptureProject(draftId);
   }, [focused, draftId]);
@@ -72,6 +74,7 @@ export default function EditorRoute() {
         onAiEdit={aiEditing ? openAiEdit : undefined}
         onAddClips={addClips}
         // Screen recording is the Pulse app's: the embed's editor has no Record screen.
+        mediaClipboard={mediaClipboard}
         screenCapture={screenCapturePort}
         onOpenModelSheet={openModelSheet}
         placeLabels={placeLabels}
