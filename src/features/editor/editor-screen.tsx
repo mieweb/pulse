@@ -1140,14 +1140,19 @@ export function EditorScreen({
     if (operation === 'paste' && copied?.draftId !== draftId) return;
     if (operation === 'duplicate' && !sel) return;
     ctl.pause();
+    const anchor =
+      operation === 'duplicate'
+        ? anchorAtSlot(
+            current + 1,
+            clips.map((clip) => clip.id),
+          )
+        : add.anchorNow();
+    const key = randomUUID();
     splitting.current = true;
     setSplitBusy(true);
     try {
+      await history.beginBatch(key);
       if (operation === 'duplicate' && sel) {
-        const anchor = anchorAtSlot(
-          current + 1,
-          clips.map((clip) => clip.id),
-        );
         const snapshot = await copyBeat(draftId, sel.id);
         try {
           await snapshot.paste(anchor);
@@ -1155,7 +1160,7 @@ export function EditorScreen({
           snapshot.dispose();
         }
       } else {
-        await copied?.paste(add.anchorNow());
+        await copied?.paste(anchor);
       }
     } catch (error) {
       showToast({
@@ -1164,6 +1169,7 @@ export function EditorScreen({
         message: userMessage(error, 'Try again.', operation + ' beat'),
       });
     } finally {
+      history.endBatch(key);
       splitting.current = false;
       setSplitBusy(false);
     }
