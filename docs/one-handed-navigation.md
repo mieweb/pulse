@@ -1074,6 +1074,12 @@ Tap a detail in the timeline preview, or choose **Use center**. Pulse tracks tha
 point at full strength and applies the render to the beat. Cancel is available
 while processing. The timeline marks the beat with a lock and **Stabilized**.
 
+The iOS picker keeps accessibility focus inside the preview. On the iPhone 16e
+simulator running iOS 26 at default text size and Accessibility Large, the accessibility tree exposed
+only **Choose stabilization point**, the instruction, **Use center** and **Cancel**.
+Cancel restored the timeline and tools. Use center applied the effect in place.
+Spoken VoiceOver output and the escape gesture still need verification.
+
 Select the beat and choose **Edit stabilization** to compare the pictures side
 by side, remove the effect, or restabilize with different settings. Choose **Tracking details** to scrub the confidence timeline and compare the original target with the tracked region. Choose **Save tracking details to beat** to include the measurements in Pulse exports and reuse them when reopening. Beats without saved measurements recalculate them from the retained source. **More options** in Preview contains **Add as a separate beat** and **Remove stabilization**. Apply and Remove support Undo
 and Redo. The primary action and Close sit below the scrollable settings.

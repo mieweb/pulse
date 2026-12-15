@@ -2195,7 +2195,10 @@ export function EditorScreen({
           { paddingTop: fullScreen ? 0 : insets.top, backgroundColor: previewBackground },
         ]}>
         {!fullScreen && !voiceoverMode && !typing && !choosingShape && project && (
-          <View importantForAccessibility={behindCrop}>
+          <View
+            importantForAccessibility={behindCrop}
+            accessibilityElementsHidden={inlineStabilize}
+            pointerEvents={inlineStabilize ? 'none' : 'auto'}>
             <Pressable
               accessible={false}
               importantForAccessibility="no"
@@ -2226,9 +2229,15 @@ export function EditorScreen({
             </Pressable>
           </View>
         )}
-        <View style={{ flex: 1 }}>
+        {/* Keep the picker outside the playback zoom and gesture handlers.
+            Hide the covered player and isolate the picker from the timeline. */}
+        <View
+          style={{ flex: 1 }}
+          accessibilityViewIsModal={inlineStabilize}
+          onAccessibilityEscape={inlineStabilize ? () => setCropping(null) : undefined}>
           <View
             importantForAccessibility={behindCrop}
+            accessibilityElementsHidden={inlineStabilize}
             pointerEvents={inlineStabilize ? 'none' : 'auto'}
             style={[styles.preview, { backgroundColor: previewBackground }]}
             onLayout={({ nativeEvent: { layout } }) =>
@@ -2239,7 +2248,7 @@ export function EditorScreen({
                 <GestureDetector gesture={pictureGesture}>
                   <View
                     style={StyleSheet.absoluteFill}
-                    accessible={!choosingShape && !placing}
+                    accessible={!choosingShape && !placing && !inlineStabilize}
                     accessibilityRole="button"
                     accessibilityLabel={playing ? 'Pause' : 'Play'}
                     accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
@@ -2389,6 +2398,7 @@ export function EditorScreen({
         ) : (
           <Pressable
             importantForAccessibility={behindCrop}
+            accessibilityElementsHidden={inlineStabilize}
             // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
             key={textSizeKey}
             style={[
@@ -2441,7 +2451,7 @@ export function EditorScreen({
             trackStyle,
             (fullScreen || choosingShape) && styles.hidden,
           ]}
-          accessibilityElementsHidden={voiceoverMode && voiceover.busy}
+          accessibilityElementsHidden={inlineStabilize || (voiceoverMode && voiceover.busy)}
           importantForAccessibility={
             voiceoverMode && voiceover.busy ? 'no-hide-descendants' : behindCrop
           }
@@ -2668,6 +2678,7 @@ export function EditorScreen({
 
         <View
           importantForAccessibility={behindCrop}
+          accessibilityElementsHidden={inlineStabilize}
           pointerEvents={inlineStabilize ? 'none' : 'auto'}
           // Full-width tools above the lower commands; caption entry replaces both rows.
           // Keep the home inset once and allow enlarged labels to grow without clipping.
