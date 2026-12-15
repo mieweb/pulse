@@ -19,7 +19,9 @@ it('round trips frame measurements and named matcher references through a Pulse 
   );
   const restored = readTrackingStamp(parse(yaml).beats[0].stabilization.trackingDetails);
   expect(restored?.tracks[0][0]).toEqual(frame);
-  expect(restored?.crops[0]).toEqual(crop);
+  expect(restored?.crops?.[0]).toEqual(crop);
+  expect(readTrackingStamp({ ...stamp, crops: null })?.crops).toBeNull();
+  expect(readTrackingStamp({ ...stamp, recalculated: false, crops: null })).toBeNull();
   expect(restored?.bins).toEqual([0.85]);
   expect(readTrackingStamp(undefined)).toBeNull();
   expect(readTrackingStamp({ ...stamp, crops: [] })).toBeNull();

@@ -2,10 +2,42 @@ import type { MergeClip } from '@mieweb/pulse-editor';
 import type { TrackingFrame } from '../../../modules/pulse-callout-detector';
 import { calloutCanvasProjection } from '@/core/media/callout-point';
 import { previewPoint } from '@/core/media/stabilization-camera';
-import type { StabilizationGeometry } from '@/core/media/stabilization-follow';
+import {
+  readStabilizationGeometry,
+  type StabilizationGeometry,
+} from '@/core/media/stabilization-follow';
 import { sourceAtTime, type ClipWindow } from '@/utils/segment-window';
+import type { TrackingDetails } from './stabilization-stamp';
 
 type Size = { width: number; height: number };
+type Point = { x: number; y: number };
+
+/** Coordinates belong to one reference picture. A trim can move the editable
+ * reference without changing the saved picture used for diagnostics. */
+export function referencePoint(
+  selected: Point | null,
+  saved: Point | undefined,
+  referenceChanged: boolean,
+) {
+  if (selected) return selected;
+  if (referenceChanged) return null;
+  return saved ?? { x: 0.5, y: 0.5 };
+}
+
+/** A recalculation measures the subject, not the framing of an older movie. */
+export function savedRenderCrops(
+  frames: TrackingDetails['frames'],
+  recipe: string | null | undefined,
+  originalCrops?: TrackingDetails['crops'],
+) {
+  try {
+    const geometry = readStabilizationGeometry(recipe);
+    return geometry ? renderedCrops(frames, geometry) : (originalCrops ?? null);
+  } catch {
+    // An unreadable crop path must not prevent inspection of confidence or references.
+    return null;
+  }
+}
 
 // Compact crop paths omit consecutive identical transforms. Align them with
 // recalculated measurements using the same held-crop rule as the encoders.

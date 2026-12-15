@@ -9,7 +9,12 @@ import {
   stabilizationWindow,
   UNMEASURED,
 } from './stabilization-confidence';
-import { renderedCrops, stabilizationPreview } from './stabilization-preview';
+import {
+  referencePoint,
+  renderedCrops,
+  savedRenderCrops,
+  stabilizationPreview,
+} from './stabilization-preview';
 
 const edit = {
   uri: 'old-render',
@@ -89,6 +94,25 @@ it('retains the original measurement interval and reference when the current tri
     endMs: 12000,
     referenceMs: 5250,
   });
+});
+
+it('requires a fresh target when a trim or split changes the source reference picture', () => {
+  const saved = { x: 0.3, y: 0.8 };
+  const picked = { x: 0.45, y: 0.5 };
+  expect(referencePoint(null, saved, false)).toEqual(saved);
+  expect(referencePoint(null, saved, true)).toBeNull();
+  expect(referencePoint(picked, saved, true)).toEqual(picked);
+  expect(referencePoint(null, undefined, false)).toEqual({ x: 0.5, y: 0.5 });
+});
+
+it('only shows markers on a saved render with known framing', () => {
+  const frames = [[5000, 0.5, 0.5, 1, true]] as const;
+  const original = [{ ms: 5000, x: 0, y: 0, w: 1, h: 1, locked: true }];
+  expect(savedRenderCrops(frames, '{}')).toBeNull();
+  expect(savedRenderCrops(frames, '{"cropPath":{}}')).toBeNull();
+  expect(savedRenderCrops(frames, '{}', original)).toEqual(original);
+  const recipe = JSON.stringify(stabilizationGeometry([{ ...original[0], w: 0.75 }], 1080, 1920));
+  expect(savedRenderCrops(frames, recipe, original)?.[0].w).toBe(0.75);
 });
 
 it('uses the rendered crop path for recalculated measurements, holding repeated transforms', () => {

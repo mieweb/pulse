@@ -8,7 +8,8 @@ import { stabilizationAlgorithm } from '@/core/media/stabilization-provenance';
 export type TrackingDetails = {
   frames: readonly Readonly<TrackingFrame>[];
   tracks: ReferenceTrackingFrame[][];
-  crops: ReturnType<typeof stabilizationCrops>;
+  /** A measurement made after rendering may have no record of the actual framing. */
+  crops: ReturnType<typeof stabilizationCrops> | null;
   bins: number[];
 };
 
@@ -36,8 +37,8 @@ export function readTrackingStamp(
     value?.version !== 1 ||
     !Array.isArray(value.frames) ||
     !value.frames.length ||
-    !Array.isArray(value.crops) ||
-    value.crops.length !== value.frames.length ||
+    (!(value.recalculated === true && value.crops === null) &&
+      (!Array.isArray(value.crops) || value.crops.length !== value.frames.length)) ||
     !Array.isArray(value.bins) ||
     !Array.isArray(value.tracks) ||
     !value.tracks.length
@@ -51,7 +52,10 @@ export function readTrackingStamp(
   if (
     !value.frames.every(sampleValid) ||
     !value.bins.every(Number.isFinite) ||
-    !value.crops.every((c) => c && [c.ms, c.x, c.y, c.w, c.h].every(Number.isFinite) && c.w > 0) ||
+    (value.crops !== null &&
+      !value.crops.every(
+        (c) => c && [c.ms, c.x, c.y, c.w, c.h].every(Number.isFinite) && c.w > 0,
+      )) ||
     !value.tracks.every(
       (t) => Array.isArray(t) && t.length && t.every((f) => f && sampleValid(f.sample)),
     )

@@ -7,7 +7,7 @@ import {
   type MergeClip,
 } from '@mieweb/pulse-editor';
 import { usePreviewTransport } from './use-preview-transport';
-import { renderedCrops, stabilizationPreview } from './stabilization-preview';
+import { referencePoint, savedRenderCrops, stabilizationPreview } from './stabilization-preview';
 import { StabilizationReferences } from './stabilization-references';
 import { POINT_DIRECTIONS } from './callout-controls';
 import { Icon } from '@/components/icon';
@@ -51,10 +51,7 @@ import {
 } from '../../../modules/pulse-callout-detector';
 import { encodeStabilization } from '../../../modules/pulse-overlay-export';
 import { cameraCrops } from '@/core/media/stabilization-camera';
-import {
-  readStabilizationGeometry,
-  stabilizationGeometry,
-} from '@/core/media/stabilization-follow';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import { sceneShake, stabilizationCrops } from '@/core/media/stabilization';
 import { holdMediaPaths } from '@/core/media-holds';
 import { stabilizationAlgorithm, trackingSummary } from '@/core/media/stabilization-provenance';
@@ -253,10 +250,18 @@ export function StabilizationEditor({
   const [nudge, setNudge] = useState(false);
   const [dimensions, setDimensions] = useState(options);
   const [source, setSource] = useState<Source | null>(null);
-  const [point, setPoint] = useState<Point>(saved?.recipe.anchor ?? center);
+  const [pickedPoint, setPoint] = useState<Point | null>(null);
   const [scene, setScene] = useState(saved?.recipe.mode === 'scene');
   const [strength, setStrength] = useState<number>(saved?.recipe.strength ?? 1);
   const [result, setResult] = useState('');
+  const inspectingSaved = !!saved && result === saved.render;
+  const selectedPoint = referencePoint(
+    inspectingSaved ? null : pickedPoint,
+    saved?.recipe.anchor,
+    !inspectingSaved && source?.savedWindow.referenceMs !== source?.window.referenceMs,
+  );
+  const point = selectedPoint ?? center;
+  const needsPoint = !scene && selectedPoint === null;
   const [more, setMore] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
@@ -401,7 +406,7 @@ export function StabilizationEditor({
     setError('');
   }
   async function preview(chosenPoint = point, inspectSaved = false) {
-    if (!source || status || active.current) return;
+    if (!source || status || active.current || needsPoint) return;
     if (inspectSaved) {
       setPlaying(false);
       setError('');
@@ -445,11 +450,20 @@ export function StabilizationEditor({
       }
       if (!frames.some((f) => f[4])) throw new Error('Tracking lost. Pick a more distinct detail.');
       setLost(frames.some((f) => !f[4]));
-      const camera = cachedTrack.current!.tracks[0];
-      const savedGeometry = inspectSaved ? readStabilizationGeometry(segment.stabilization) : null;
-      const crops = savedGeometry
-        ? renderedCrops(frames, savedGeometry)
-        : !scene || camera.some((f) => f.motion)
+      const details = {
+        frames,
+        tracks: cachedTrack.current!.tracks,
+        bins: confidenceBins(frames, { ...selection.merge, ...source.window }, 64, measuredWindow),
+      };
+      if (inspectSaved) {
+        setAnalysis({ ...details, crops: savedRenderCrops(frames, segment.stabilization) });
+        setDebug(true);
+        setCompareReferences(true);
+        return;
+      }
+      const camera = details.tracks[0];
+      const crops =
+        !scene || camera.some((f) => f.motion)
           ? cameraCrops(
               frames,
               camera,
@@ -459,18 +473,6 @@ export function StabilizationEditor({
               scene,
             )
           : stabilizationCrops(frames, anchor, strength);
-      const details = {
-        frames,
-        tracks: cachedTrack.current!.tracks,
-        crops,
-        bins: confidenceBins(frames, { ...selection.merge, ...source.window }, 64, measuredWindow),
-      };
-      if (inspectSaved) {
-        setAnalysis(details);
-        setDebug(true);
-        setCompareReferences(true);
-        return;
-      }
       setStatus(inline ? 'Stabilizing beat…' : 'Rendering preview…');
       const uri = await encodeStabilization(
         source.uri,
@@ -515,7 +517,7 @@ export function StabilizationEditor({
         if (await storeRender(uri, provenance.current, controller.signal, true)) onClose();
         return;
       }
-      setAnalysis(details);
+      setAnalysis({ ...details, crops });
       setResult(uri);
     } catch (e) {
       if (!controller.signal.aborted) setError(String(e));
@@ -616,7 +618,6 @@ export function StabilizationEditor({
     AccessibilityInfo.announceForAccessibility(describePoint(next));
   };
   const timeMs = playback?.sourceMs(elapsedMs) ?? 0;
-  const inspectingSaved = !!saved && result === saved.render;
   const measuredWindow = inspectingSaved ? source?.savedWindow : source?.window;
   const measuredNow =
     measuredWindow && timeMs >= measuredWindow.startMs && timeMs < measuredWindow.endMs;
@@ -801,7 +802,8 @@ export function StabilizationEditor({
                     analysis.tracks.map((track, index) => {
                       const frame = track[frameIndexAt(track, timeMs)];
                       if (!frame?.[4]) return null;
-                      const crop = analysis.crops[frameIndex];
+                      const crop = analysis.crops?.[frameIndex];
+                      if (!crop) return null;
                       const measured = { x: frame[1], y: frame[2] };
                       const marker = playback.marker(measured, crop);
                       if (!marker) return null;
@@ -841,7 +843,7 @@ export function StabilizationEditor({
                   }
                   style={{ width, height }}>
                   <Image source={{ uri: source.image }} style={{ width, height }} />
-                  {!scene && (
+                  {!scene && !needsPoint && (
                     <View
                       pointerEvents="none"
                       style={{
@@ -872,6 +874,13 @@ export function StabilizationEditor({
                     if (!analysis && savedDetails && source && result === saved?.render) {
                       setAnalysis({
                         ...savedDetails,
+                        crops: savedRenderCrops(
+                          savedDetails.frames,
+                          segment.stabilization,
+                          saved?.recipe.trackingDetails?.recalculated === false
+                            ? savedDetails.crops
+                            : null,
+                        ),
                         bins: confidenceBins(
                           savedDetails.frames,
                           { ...selection.merge, ...source.window },
@@ -915,8 +924,13 @@ export function StabilizationEditor({
                   press={() => setScene(!scene)}
                 />
                 {!scene && (
-                  <Text style={{ color: 'white' }}>Tap the detail you want to keep steady.</Text>
+                  <Text style={{ color: 'white' }}>
+                    {needsPoint
+                      ? 'The reference frame was trimmed out. Pick a new point.'
+                      : 'Tap the detail you want to keep steady.'}
+                  </Text>
                 )}
+                {needsPoint && <Button label="Use center" press={() => setPoint(center)} />}
                 {!scene && (
                   <Button
                     label={nudge ? 'Hide fine adjustment' : 'Fine-tune point'}
@@ -1035,10 +1049,12 @@ export function StabilizationEditor({
                       <Button label="Forward 0.5 s" press={() => seek(elapsedMs + 500)} />
                     </ControlRow>
                     <ControlRow>
-                      <Button
-                        label={showMarkers ? 'Hide points' : 'Show points'}
-                        press={() => setShowMarkers(!showMarkers)}
-                      />
+                      {analysis.crops && (
+                        <Button
+                          label={showMarkers ? 'Hide points' : 'Show points'}
+                          press={() => setShowMarkers(!showMarkers)}
+                        />
+                      )}
                       <Button
                         label={compareReferences ? 'Hide references' : 'Compare references'}
                         press={() => {
@@ -1047,6 +1063,11 @@ export function StabilizationEditor({
                         }}
                       />
                     </ControlRow>
+                    {!analysis.crops && (
+                      <Text style={{ color: 'white' }}>
+                        This video has no saved framing data for point markers.
+                      </Text>
+                    )}
                     {compareReferences && measuredNow && (
                       <>
                         {scene && (
@@ -1147,7 +1168,12 @@ export function StabilizationEditor({
             <ControlRow>
               <Button label={status ? 'Cancel' : 'Close'} press={onClose} />
               {!status && !result && source && (
-                <Button primary label="Preview stabilization" press={() => void preview()} />
+                <Button
+                  primary
+                  disabled={needsPoint}
+                  label="Preview stabilization"
+                  press={() => void preview()}
+                />
               )}
               {result && result !== saved?.render && !status && analysis && (
                 <Button primary label="Apply to this beat" press={() => void save('apply')} />

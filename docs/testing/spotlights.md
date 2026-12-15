@@ -151,3 +151,8 @@ when paused.
 Reopening Tracking details uses the saved measurement window, reference and
 rendered crop path. If the trim expands, gray bars mark unmeasured footage.
 The preview hides the point there and reports **Not analyzed**.
+If a trim or split removes the reference picture, **Restabilize** requires a
+new point before previewing subject stabilization. The original reference
+remains available in Tracking details. Older renders without a saved crop
+path or original framing measurements still show confidence and reference
+patches, with point markers hidden.
