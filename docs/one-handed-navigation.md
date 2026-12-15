@@ -1070,14 +1070,19 @@ checks are recorded in [Follow target verification](testing/spotlights.md).
 ### Stabilizing a recorded beat
 
 Pause on the reference frame, open the clip tools, and choose **Stabilize**.
-Tap a detail in the timeline preview, or choose **Use center**. Pulse tracks that
-point at full strength and applies the render to the beat. Cancel is available
-while processing. The timeline marks the beat with a lock and **Stabilized**.
+Tap a detail in the timeline preview to apply stabilization immediately. To aim
+with buttons, move the yellow ring with the four arrows and choose the checkmark
+(**Apply stabilization**). The ring starts at the center. Each press moves it
+2.5% of the picture width or height and announces its position. The X cancels
+placement, and Cancel remains available while processing. The timeline marks
+the beat with a lock and **Stabilized**.
 
 The iOS picker keeps accessibility focus inside the preview. On the iPhone 16e
-simulator running iOS 26 at default text size and Accessibility Large, the accessibility tree exposed
-only **Choose stabilization point**, the instruction, **Use center** and **Cancel**.
-Cancel restored the timeline and tools. Use center applied the effect in place.
+simulator running iOS 26 at [default text size](../screenshots/validation/post-recording-stabilization/inline-arrows.png)
+and [Accessibility Large](../screenshots/validation/post-recording-stabilization/inline-arrows-large.png), the
+accessibility tree exposed the picture, instruction, Cancel, four arrows and
+Apply. The buttons placed a target 52.5% from the left and 47.5% from the top.
+The saved beat retained those coordinates. Cancel restored the editor controls.
 Spoken VoiceOver output and the escape gesture still need verification.
 
 Select the beat and choose **Edit stabilization** to compare the pictures side

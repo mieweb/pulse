@@ -1,11 +1,38 @@
-import { merge, probe, thumbnail, type MergeOptions, type MergeClip } from '@mieweb/pulse-editor';
-import { useEventListener } from 'expo';
-import { StabilizationReferences } from './stabilization-references';
-import { confidenceBins, frameIndexAt, stabilizationWindow } from './stabilization-confidence';
-import { randomUUID } from 'expo-crypto';
-import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
-import { Children, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
+  merge,
+  probe,
+  thumbnail,
+  PulsePreview,
+  type MergeOptions,
+  type MergeClip,
+} from '@mieweb/pulse-editor';
+import { usePreviewTransport } from './use-preview-transport';
+import { renderedCrops, stabilizationPreview } from './stabilization-preview';
+import { StabilizationReferences } from './stabilization-references';
+import { POINT_DIRECTIONS } from './callout-controls';
+import { Icon } from '@/components/icon';
+import { MaxTextScale } from '@/constants/theme';
+import { useTextSizeKey } from '@/hooks/use-text-size-key';
+import {
+  confidenceBins,
+  frameIndexAt,
+  savedTrackingWindow,
+  stabilizationWindow,
+  UNMEASURED,
+} from './stabilization-confidence';
+import { randomUUID } from 'expo-crypto';
+import {
+  Children,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AccessibilityInfo,
+  AppState,
   Image,
   Modal,
   Pressable,
@@ -23,8 +50,11 @@ import {
   type TrackingFrame,
 } from '../../../modules/pulse-callout-detector';
 import { encodeStabilization } from '../../../modules/pulse-overlay-export';
-import { cameraCrops, previewPoint } from '@/core/media/stabilization-camera';
-import { stabilizationGeometry } from '@/core/media/stabilization-follow';
+import { cameraCrops } from '@/core/media/stabilization-camera';
+import {
+  readStabilizationGeometry,
+  stabilizationGeometry,
+} from '@/core/media/stabilization-follow';
 import { sceneShake, stabilizationCrops } from '@/core/media/stabilization';
 import { holdMediaPaths } from '@/core/media-holds';
 import { stabilizationAlgorithm, trackingSummary } from '@/core/media/stabilization-provenance';
@@ -41,9 +71,28 @@ type Source = {
   uri: string;
   image: string;
   duration: number;
+  fps: number;
   window: ReturnType<typeof stabilizationWindow>;
+  savedWindow: ReturnType<typeof stabilizationWindow>;
+  savedImage: string;
 };
 const center = { x: 0.5, y: 0.5 };
+const pointButton = ({ pressed }: { pressed: boolean }) => ({
+  width: 44,
+  height: 44,
+  borderRadius: 12,
+  backgroundColor: '#303941',
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+  opacity: pressed ? 0.6 : 1,
+});
+
+function describePoint(p: Point) {
+  const percent = (n: number) =>
+    n.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 });
+  return `${percent(p.x)} from left, ${percent(p.y)} from top`;
+}
+
 const landmarks = [
   { x: 0.2, y: 0.25 },
   { x: 0.8, y: 0.25 },
@@ -52,9 +101,69 @@ const landmarks = [
   center,
 ];
 
-// expo-video exposes an absolute seek as a writable native property.
-function seekPlayer(player: VideoPlayer, seconds: number) {
-  player.currentTime = seconds;
+function PreviewPane({
+  clips,
+  options,
+  playing,
+  elapsedMs,
+  onTime,
+  onError,
+}: {
+  clips: MergeClip[];
+  options: MergeOptions;
+  playing: boolean;
+  elapsedMs: number;
+  onTime?: (ms: number) => void;
+  onError: (message: string) => void;
+}) {
+  // The editor behind the sheet already owns the audio session.
+  const { ctl, status } = usePreviewTransport(false, false);
+  const durationMs = status?.ready && !status.error ? status.durationMs : 0;
+  useEffect(() => () => ctl.detach(), [ctl]);
+  useEffect(() => {
+    if (!durationMs) return;
+    // A pane opened while paused still needs an exact seek to draw its
+    // first frame, even when its clock already reports zero.
+    if (!playing) {
+      ctl.pause();
+      ctl.seekTo(elapsedMs);
+      return;
+    }
+    // The stabilized pane drives playback. Sync the muted original when it
+    // joins or drifts by more than the players' two 12 Hz reporting intervals.
+    if (!onTime && Math.abs(ctl.lastMs - elapsedMs) > 170) ctl.seekTo(elapsedMs);
+  }, [ctl, durationMs, playing, elapsedMs, onTime]);
+  useEffect(() => {
+    if (durationMs && playing) ctl.play();
+  }, [ctl, durationMs, playing]);
+  return (
+    <PulsePreview
+      style={{ flex: 1 }}
+      clips={clips}
+      options={options}
+      onReady={ctl.onReady}
+      onStatus={(next) => {
+        ctl.setTotal(next.durationMs);
+        ctl.onStatus(next);
+        if (next.error) onError(next.error);
+      }}
+      onTime={(ms, running) => {
+        const wasPlaying = ctl.playing;
+        ctl.onTime(ms, running);
+        if (!playing || !durationMs) return;
+        if (running) onTime?.(Math.max(0, ms));
+        else if (
+          wasPlaying &&
+          !ctl.seeking() &&
+          ms >= durationMs - Math.max(50, 1000 / options.fps / clips[0].speed + 1)
+        ) {
+          ctl.seekTo(0);
+          ctl.play();
+          onTime?.(0);
+        }
+      }}
+    />
+  );
 }
 
 function Button({
@@ -129,6 +238,7 @@ export function StabilizationEditor({
   referenceMs: number;
   onClose: () => void;
 }) {
+  const textSizeKey = useTextSizeKey();
   const [saved] = useState(() => {
     if (!segment.stabilizationSource || !segment.stabilization) return null;
     try {
@@ -150,7 +260,7 @@ export function StabilizationEditor({
   const [more, setMore] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
-  const [timeMs, setTimeMs] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [compareReferences, setCompareReferences] = useState(false);
   const [showTemplate, setShowTemplate] = useState(false);
   const [landmark, setLandmark] = useState(0);
@@ -161,38 +271,12 @@ export function StabilizationEditor({
   );
   const [analysis, setAnalysis] = useState<TrackingDetails | null>(null);
   const [stampedPreview, setStampedPreview] = useState(false);
-  const player = useVideoPlayer(result || null, (p) => {
-    if (source && result) p.currentTime = source.window.startMs / 1000;
-    p.timeUpdateEventInterval = 1 / 30;
-  });
-  function restartPreview() {
-    if (!playing || !source || !result) return;
-    seekPlayer(player, source.window.startMs / 1000);
-    setTimeMs(source.window.startMs);
-    player.play();
-  }
-  useEventListener(player, 'playToEnd', restartPreview);
-  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
-    if (!source || !result) return;
-    const ms = currentTime * 1000;
-    if (playing && ms >= source.window.endMs) restartPreview();
-    else setTimeMs(Math.max(source.window.startMs, ms));
-  });
   useEffect(() => {
-    if (result && playing) player.play();
-    else player.pause();
-  }, [result, playing, player]);
-  const beforePlayer = useVideoPlayer(compare && source ? source.uri : null, (p) => {
-    p.muted = true;
-    p.loop = true;
-  });
-  useEffect(() => {
-    if (!compare || !source) return;
-    if (Math.abs(beforePlayer.currentTime - player.currentTime) > 0.08)
-      seekPlayer(beforePlayer, player.currentTime);
-    if (playing) beforePlayer.play();
-    else beforePlayer.pause();
-  }, [compare, source, beforePlayer, player, playing, timeMs]);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') setPlaying(false);
+    });
+    return () => subscription.remove();
+  }, []);
   const [status, setStatus] = useState('Preparing clip…');
   const [error, setError] = useState('');
   const [lost, setLost] = useState(false);
@@ -216,6 +300,13 @@ export function StabilizationEditor({
     originBeatId: clip.id,
     originDraftId: draftId,
   }));
+  const playback = useMemo(
+    () =>
+      source && result
+        ? stabilizationPreview(selection.merge, source, result, dimensions, selection.options)
+        : null,
+    [selection, source, result, dimensions],
+  );
   useEffect(() => {
     const controller = new AbortController();
     active.current = controller;
@@ -224,6 +315,7 @@ export function StabilizationEditor({
     async function prepare() {
       let uri = absolutize(selection.sourceFile);
       let duration: number;
+      let fps: number;
       let reference = selection.referenceMs;
       if (saved && !saved.recipe.fullSource) {
         const m: MergeClip = { ...saved.recipe.sourceEdit, uri };
@@ -235,6 +327,7 @@ export function StabilizationEditor({
         }
         owned.add(uri);
         duration = base.durationMs;
+        fps = saved.recipe.renderOptions.fps;
         reference = saved.recipe.referenceMs;
         setDimensions(saved.recipe.renderOptions);
       } else {
@@ -242,21 +335,28 @@ export function StabilizationEditor({
         if (controller.signal.aborted) return;
         if (!info.video) throw new Error('This video could not be opened.');
         duration = info.video.durationMs || info.durationMs;
+        fps = info.video.fps;
         setDimensions({ ...selection.options, ...displaySize(info.video) });
       }
       const window = stabilizationWindow(selection.merge, duration, reference);
-      const frame = await thumbnail(uri, {
-        timeMs: window.referenceMs,
-        maxWidth: 720,
-        maxHeight: 960,
-      });
-      if (controller.signal.aborted) {
-        deleteQuietly(frame.uri);
-        return;
+      const savedWindow = saved ? savedTrackingWindow(saved.recipe, duration) : window;
+      async function referenceImage(timeMs: number) {
+        const frame = await thumbnail(uri, { timeMs, maxWidth: 720, maxHeight: 960 });
+        if (controller.signal.aborted) {
+          deleteQuietly(frame.uri);
+          return;
+        }
+        owned.add(frame.uri);
+        return frame.uri;
       }
-      owned.add(frame.uri);
-      setSource({ uri, image: frame.uri, duration, window });
-      setTimeMs(window.startMs);
+      const image = await referenceImage(window.referenceMs);
+      if (!image) return;
+      const savedImage =
+        savedWindow.referenceMs === window.referenceMs
+          ? image
+          : await referenceImage(savedWindow.referenceMs);
+      if (!savedImage) return;
+      setSource({ uri, image, savedImage, duration, window, savedWindow, fps });
       if (saved) setResult(saved.render);
       setStatus('');
     }
@@ -292,7 +392,7 @@ export function StabilizationEditor({
     setAnalysis(null);
     setStampedPreview(false);
 
-    setTimeMs(source?.window.startMs ?? 0);
+    setElapsedMs(0);
     setResult('');
     provenance.current = null;
     setLost(false);
@@ -310,7 +410,8 @@ export function StabilizationEditor({
     active.current = controller;
     try {
       const anchor = scene ? center : chosenPoint;
-      const key = scene ? 'scene' : JSON.stringify(chosenPoint);
+      const measuredWindow = inspectSaved ? source.savedWindow : source.window;
+      const key = JSON.stringify([scene ? 'scene' : chosenPoint, measuredWindow]);
       let frames = cachedTrack.current?.key === key ? cachedTrack.current.frames : undefined;
       if (!frames) {
         const tracks: { point: Point; frames: ReferenceTrackingFrame[] }[] = [];
@@ -328,7 +429,7 @@ export function StabilizationEditor({
                 ...landmark,
                 includeReferences: true,
                 includeMotion: tracks.length === 0,
-                ...source.window,
+                ...measuredWindow,
               },
               controller.signal,
             ),
@@ -345,8 +446,10 @@ export function StabilizationEditor({
       if (!frames.some((f) => f[4])) throw new Error('Tracking lost. Pick a more distinct detail.');
       setLost(frames.some((f) => !f[4]));
       const camera = cachedTrack.current!.tracks[0];
-      const crops =
-        !scene || camera.some((f) => f.motion)
+      const savedGeometry = inspectSaved ? readStabilizationGeometry(segment.stabilization) : null;
+      const crops = savedGeometry
+        ? renderedCrops(frames, savedGeometry)
+        : !scene || camera.some((f) => f.motion)
           ? cameraCrops(
               frames,
               camera,
@@ -360,7 +463,7 @@ export function StabilizationEditor({
         frames,
         tracks: cachedTrack.current!.tracks,
         crops,
-        bins: confidenceBins(frames, source.window),
+        bins: confidenceBins(frames, { ...selection.merge, ...source.window }, 64, measuredWindow),
       };
       if (inspectSaved) {
         setAnalysis(details);
@@ -391,6 +494,7 @@ export function StabilizationEditor({
         fullSource,
         renderOptions: dimensions,
         sourceReferenceMs: fullSource ? source.window.referenceMs : selection.referenceMs,
+        trackingWindow: source.window,
         referenceMs: source.window.referenceMs,
         durationMs: source.duration,
         coordinateSpace: fullSource
@@ -495,37 +599,52 @@ export function StabilizationEditor({
       if (active.current === controller) active.current = null;
     }
   }
+  const canvas = playback ? selection.options : dimensions;
   const scale = Math.min(
-    stage.width / (dimensions.width * (compare ? 2 : 1)),
-    stage.height / dimensions.height,
+    stage.width / (canvas.width * (compare ? 2 : 1)),
+    stage.height / canvas.height,
   );
-  const width = dimensions.width * scale,
-    height = dimensions.height * scale;
-  const move = (dx: number, dy: number) =>
-    setPoint((p) => ({
-      x: Math.min(1, Math.max(0, p.x + dx)),
-      y: Math.min(1, Math.max(0, p.y + dy)),
-    }));
+  const width = canvas.width * scale,
+    height = canvas.height * scale;
+  const move = (dx: number, dy: number) => {
+    const next = {
+      x: Math.min(1, Math.max(0, point.x + dx)),
+      y: Math.min(1, Math.max(0, point.y + dy)),
+    };
+    setError('');
+    setPoint(next);
+    AccessibilityInfo.announceForAccessibility(describePoint(next));
+  };
+  const timeMs = playback?.sourceMs(elapsedMs) ?? 0;
+  const inspectingSaved = !!saved && result === saved.render;
+  const measuredWindow = inspectingSaved ? source?.savedWindow : source?.window;
+  const measuredNow =
+    measuredWindow && timeMs >= measuredWindow.startMs && timeMs < measuredWindow.endMs;
   const frameIndex = analysis ? frameIndexAt(analysis.frames, timeMs) : 0;
-  const sample = analysis?.frames[frameIndex];
-  const selectedTrack = analysis?.tracks[landmark];
+  const sample = measuredNow ? analysis?.frames[frameIndex] : undefined;
+  const confidenceText = !sample
+    ? 'Not analyzed'
+    : sample[4]
+      ? Math.round(sample[3] * 100) + '% confidence'
+      : 'Tracking lost';
+  const selectedTrack = measuredNow ? analysis?.tracks[landmark] : undefined;
   const measured = selectedTrack?.[frameIndexAt(selectedTrack, timeMs)];
   const region = showTemplate
     ? measured?.recentReference
     : measured?.[4]
       ? { ms: measured[0], x: measured[1], y: measured[2] }
       : undefined;
-  const startMs = source?.window.startMs ?? 0;
-  const windowMs = (source?.window.endMs ?? 1) - startMs;
-  const elapsedMs = timeMs - startMs;
+  const windowMs = playback?.durationMs ?? 1;
   function seek(ms: number) {
-    const position = Math.max(startMs, Math.min(startMs + windowMs - 1, ms));
     setPlaying(false);
-    player.pause();
-    seekPlayer(player, position / 1000);
-    setTimeMs(position);
+    setElapsedMs(Math.max(0, Math.min(windowMs - 1, ms)));
   }
-  if (inline)
+  function previewFailed(message: string) {
+    setPlaying(false);
+    setError(message);
+  }
+  if (inline) {
+    const value = { text: describePoint(point) };
     return (
       <View style={[StyleSheet.absoluteFill, { backgroundColor: '#151515' }]}>
         <View
@@ -536,8 +655,9 @@ export function StabilizationEditor({
               disabled={!!status}
               accessibilityRole="button"
               accessibilityLabel="Choose stabilization point"
-              accessibilityHint="Double tap to stabilize around the center."
-              onAccessibilityTap={() => void preview(center)}
+              accessibilityValue={value}
+              accessibilityHint="Use the arrow buttons to move the target, or double tap to apply it."
+              onAccessibilityTap={() => void preview(point)}
               onPress={(e) => {
                 const { locationX, locationY } = e.nativeEvent;
                 const anchor = {
@@ -549,33 +669,67 @@ export function StabilizationEditor({
               }}
               style={{ width, height }}>
               <Image source={{ uri: source.image }} style={{ width, height }} />
-              {!!status && (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    left: width * point.x - 9,
-                    top: height * point.y - 9,
-                    width: 18,
-                    height: 18,
-                    borderRadius: 9,
-                    borderColor: 'yellow',
-                    borderWidth: 2,
-                  }}
-                />
-              )}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: width * point.x - 10,
+                  top: height * point.y - 10,
+                  width: 20,
+                  height: 20,
+                  borderRadius: 10,
+                  borderColor: 'yellow',
+                  borderWidth: 2,
+                  outlineColor: '#191919',
+                  outlineWidth: 1,
+                }}
+              />
             </Pressable>
           )}
         </View>
-        <Text accessibilityLiveRegion="polite" style={{ textAlign: 'center', color: 'white' }}>
-          {status || error || 'Tap the point you want to keep steady.'}
+        <Text
+          key={textSizeKey}
+          accessibilityLiveRegion="polite"
+          maxFontSizeMultiplier={MaxTextScale}
+          style={{ textAlign: 'center', color: 'white', padding: 6 }}>
+          {status || error || 'Tap a point, or use the arrows and apply.'}
         </Text>
-        <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-          {!status && source && <Button label="Use center" press={() => void preview(center)} />}
+        {!status && source ? (
+          <View
+            style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, paddingBottom: 6 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              onPress={onClose}
+              style={pointButton}>
+              <Icon name="xmark" size={19} tintColor="white" />
+            </Pressable>
+            {POINT_DIRECTIONS.map(({ label, icon, dx, dy }) => (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityLabel={'Move target ' + label.toLowerCase()}
+                accessibilityValue={value}
+                onPress={() => move(dx * 0.025, dy * 0.025)}
+                style={pointButton}>
+                <Icon name={icon} size={19} tintColor="white" />
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Apply stabilization"
+              accessibilityValue={value}
+              onPress={() => void preview(point)}
+              style={({ pressed }) => [pointButton({ pressed }), { backgroundColor: '#24556a' }]}>
+              <Icon name="checkmark" size={21} weight="semibold" tintColor="white" />
+            </Pressable>
+          </View>
+        ) : (
           <Button label="Cancel" press={onClose} />
-        </View>
+        )}
       </View>
     );
+  }
   return (
     <Modal visible onRequestClose={onClose}>
       <SafeAreaProvider>
@@ -595,16 +749,16 @@ export function StabilizationEditor({
           <View
             style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
             onLayout={(e) => setStage(e.nativeEvent.layout)}>
-            {result ? (
+            {playback ? (
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 {compare && (
                   <View style={{ width, height }}>
-                    <VideoView
-                      player={beforePlayer}
-                      style={{ flex: 1 }}
-                      surfaceType="textureView"
-                      nativeControls={false}
-                      contentFit="contain"
+                    <PreviewPane
+                      clips={playback.original}
+                      options={selection.options}
+                      elapsedMs={elapsedMs}
+                      playing={playing}
+                      onError={previewFailed}
                     />
                     <Text
                       style={{
@@ -619,12 +773,13 @@ export function StabilizationEditor({
                   </View>
                 )}
                 <View style={{ width, height, overflow: 'hidden' }}>
-                  <VideoView
-                    player={player}
-                    style={{ flex: 1 }}
-                    surfaceType="textureView"
-                    nativeControls={false}
-                    contentFit="contain"
+                  <PreviewPane
+                    clips={playback.stabilized}
+                    options={selection.options}
+                    elapsedMs={elapsedMs}
+                    playing={playing}
+                    onTime={setElapsedMs}
+                    onError={previewFailed}
                   />
                   {compare && (
                     <Text
@@ -641,17 +796,16 @@ export function StabilizationEditor({
                   {debug &&
                     !compare &&
                     analysis &&
+                    measuredNow &&
                     showMarkers &&
                     analysis.tracks.map((track, index) => {
                       const frame = track[frameIndexAt(track, timeMs)];
                       if (!frame?.[4]) return null;
                       const crop = analysis.crops[frameIndex];
                       const measured = { x: frame[1], y: frame[2] };
-                      const { x, y } = previewPoint(
-                        measured,
-                        crop,
-                        dimensions.width / dimensions.height,
-                      );
+                      const marker = playback.marker(measured, crop);
+                      if (!marker) return null;
+                      const { x, y } = marker;
                       return (
                         <View
                           key={index}
@@ -718,7 +872,12 @@ export function StabilizationEditor({
                     if (!analysis && savedDetails && source && result === saved?.render) {
                       setAnalysis({
                         ...savedDetails,
-                        bins: confidenceBins(savedDetails.frames, source.window),
+                        bins: confidenceBins(
+                          savedDetails.frames,
+                          { ...selection.merge, ...source.window },
+                          64,
+                          source.savedWindow,
+                        ),
                       });
                     } else if (!analysis && saved) {
                       void preview(point, true);
@@ -818,30 +977,24 @@ export function StabilizationEditor({
                     Tracking recalculated from the original video
                   </Text>
                 )}
-                {debug && analysis && source && sample && (
+                {debug && analysis && source && (
                   <View style={{ gap: 8 }}>
                     <Text style={{ color: 'white' }}>
-                      {scene ? 'Scene tracking' : 'Point tracking'} ·{' '}
-                      {sample[4] ? Math.round(sample[3] * 100) + '% confidence' : 'Lost'} ·{' '}
+                      {scene ? 'Scene tracking' : 'Point tracking'} · {confidenceText} ·{' '}
                       {(elapsedMs / 1000).toFixed(1)} s
                     </Text>
                     <Pressable
                       accessibilityRole="adjustable"
                       accessibilityLabel="Tracking confidence timeline"
                       accessibilityValue={{
-                        text:
-                          (elapsedMs / 1000).toFixed(1) +
-                          ' seconds, ' +
-                          (sample[4]
-                            ? Math.round(sample[3] * 100) + '% confidence'
-                            : 'tracking lost'),
+                        text: (elapsedMs / 1000).toFixed(1) + ' seconds, ' + confidenceText,
                       }}
                       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                       onAccessibilityAction={(e) =>
-                        seek(timeMs + (e.nativeEvent.actionName === 'increment' ? 500 : -500))
+                        seek(elapsedMs + (e.nativeEvent.actionName === 'increment' ? 500 : -500))
                       }
                       onPress={(e) =>
-                        seek(startMs + (windowMs * e.nativeEvent.locationX) / timelineWidth.current)
+                        seek((windowMs * e.nativeEvent.locationX) / timelineWidth.current)
                       }
                       onLayout={(e) => {
                         timelineWidth.current = e.nativeEvent.layout.width;
@@ -861,7 +1014,8 @@ export function StabilizationEditor({
                             style={{
                               flex: 1,
                               height: v < 0 ? 20 : 3 + 17 * v,
-                              backgroundColor: v < 0 ? '#f08181' : '#79daba',
+                              backgroundColor:
+                                v === UNMEASURED ? 'transparent' : v < 0 ? '#f08181' : '#79daba',
                             }}
                           />
                         ))}
@@ -877,8 +1031,8 @@ export function StabilizationEditor({
                       </View>
                     </Pressable>
                     <ControlRow>
-                      <Button label="Back 0.5 s" press={() => seek(timeMs - 500)} />
-                      <Button label="Forward 0.5 s" press={() => seek(timeMs + 500)} />
+                      <Button label="Back 0.5 s" press={() => seek(elapsedMs - 500)} />
+                      <Button label="Forward 0.5 s" press={() => seek(elapsedMs + 500)} />
                     </ControlRow>
                     <ControlRow>
                       <Button
@@ -888,16 +1042,12 @@ export function StabilizationEditor({
                       <Button
                         label={compareReferences ? 'Hide references' : 'Compare references'}
                         press={() => {
-                          if (!compareReferences) {
-                            player.pause();
-                            setPlaying(false);
-                            setTimeMs(player.currentTime * 1000);
-                          }
+                          if (!compareReferences) setPlaying(false);
                           setCompareReferences(!compareReferences);
                         }}
                       />
                     </ControlRow>
-                    {compareReferences && (
+                    {compareReferences && measuredNow && (
                       <>
                         {scene && (
                           <Button
@@ -907,7 +1057,7 @@ export function StabilizationEditor({
                         )}
                         <StabilizationReferences
                           source={source.uri}
-                          original={source.image}
+                          original={inspectingSaved ? source.savedImage : source.image}
                           aspect={dimensions.width / dimensions.height}
                           point={scene ? landmarks[landmark] : point}
                           key={landmark}

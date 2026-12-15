@@ -29,7 +29,7 @@ const SHAPES = [
   { type: 'text', label: 'Text bubble', icon: 'text.bubble' },
 ] as const;
 
-const DIRECTION = [
+export const POINT_DIRECTIONS = [
   { label: 'Left', dx: -1, dy: 0, icon: 'chevron.left' },
   { label: 'Up', dx: 0, dy: -1, icon: 'chevron.up' },
   { label: 'Down', dx: 0, dy: 1, icon: 'chevron.down' },
@@ -235,7 +235,7 @@ export function PlacementControls({
       )}
       {aim && (
         <View style={styles.row}>
-          {DIRECTION.map(({ label, icon, dx, dy }) => (
+          {POINT_DIRECTIONS.map(({ label, icon, dx, dy }) => (
             <Tool
               key={label}
               icon={icon}

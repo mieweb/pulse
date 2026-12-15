@@ -140,3 +140,14 @@ the picture held at its start. Preview and the confidence timeline use that same
 interval. On macOS, the AVFoundation tracker rejected a full 37,000-picture scan
 at its 36,000-picture limit. A two-second window starting at 1,200,010 ms returned
 61 pictures, including the one that began at 1,200,000 ms.
+
+Both sides of the [edited comparison](../../screenshots/validation/post-recording-stabilization/edited-comparison.png)
+use the timeline player with the same trim, speed, rotation, flip, crop and frame
+hold. Only the stabilized pane can play audio, and it honors the beat's mute
+setting. The iPhone 16e simulator check used a muted 400–1,800 ms source window
+at 2×, rotated, flipped and cropped. Both panes displayed the edited picture
+when paused.
+
+Reopening Tracking details uses the saved measurement window, reference and
+rendered crop path. If the trim expands, gray bars mark unmeasured footage.
+The preview hides the point there and reports **Not analyzed**.
