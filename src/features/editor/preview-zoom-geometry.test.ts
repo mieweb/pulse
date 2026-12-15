@@ -1,6 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { boundPreviewTransform, PREVIEW_FIT, zoomPreview } from './preview-zoom-geometry';
+import {
+  boundPreviewTransform,
+  PREVIEW_FIT,
+  resizePreview,
+  zoomPreview,
+} from './preview-zoom-geometry';
 
 const stage = { width: 400, height: 400 };
 
@@ -33,6 +38,26 @@ describe('editor playback inspection', () => {
       scale: 2,
       x: 0,
       y: -200,
+    });
+  });
+
+  it('keeps the inspected detail centered across a full-screen round trip', () => {
+    const small = { width: 180, height: 320 };
+    const large = { width: 360, height: 640 };
+    const start = { scale: 3, x: 50, y: -100 };
+    const expanded = resizePreview(start, small, large, large);
+    expect(expanded).toEqual({ scale: 3, x: 100, y: -200 });
+    expect(resizePreview(expanded, large, { width: 360, height: 320 }, small)).toEqual(start);
+  });
+
+  it('clamps panning when the full-screen viewport has more space above the picture', () => {
+    const wide = { width: 360, height: 200 };
+    expect(
+      resizePreview({ scale: 2, x: 30, y: 80 }, wide, { width: 360, height: 640 }, wide),
+    ).toEqual({
+      scale: 2,
+      x: 30,
+      y: 0,
     });
   });
 

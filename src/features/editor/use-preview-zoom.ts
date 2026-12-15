@@ -6,6 +6,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import {
   boundPreviewTransform,
   PREVIEW_FIT,
+  resizePreview,
   zoomPreview,
   type PreviewTransform,
 } from './preview-zoom-geometry';
@@ -35,14 +36,14 @@ export function usePreviewZoom(
     [live],
   );
 
-  const previousDraft = useRef(draftId);
+  const previous = useRef({ draftId, picture });
   useLayoutEffect(() => {
     apply(
-      enabled && previousDraft.current === draftId
-        ? boundPreviewTransform(live.get(), viewport, picture)
+      enabled && previous.current.draftId === draftId
+        ? resizePreview(live.get(), previous.current.picture, viewport, picture)
         : PREVIEW_FIT,
     );
-    previousDraft.current = draftId;
+    previous.current = { draftId, picture };
   }, [apply, draftId, enabled, live, picture, viewport]);
 
   // The pinch measures focal points on the stationary stage, including touches on captions.

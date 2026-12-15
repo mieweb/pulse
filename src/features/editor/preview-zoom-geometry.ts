@@ -29,6 +29,25 @@ export function boundPreviewTransform(
   };
 }
 
+/** Keep the same point of the picture centered when entering or leaving full screen. */
+export function resizePreview(
+  transform: PreviewTransform,
+  previous: Size,
+  viewport: Size,
+  picture: Size,
+): PreviewTransform {
+  if (!previous.width || !previous.height) return PREVIEW_FIT;
+  return boundPreviewTransform(
+    {
+      scale: transform.scale,
+      x: (transform.x * picture.width) / previous.width,
+      y: (transform.y * picture.height) / previous.height,
+    },
+    viewport,
+    picture,
+  );
+}
+
 /** Scale the detail under the initial focal point and carry it to the current focal point.
  * Both points are relative to the stationary viewport's top left. */
 export function zoomPreview(

@@ -85,6 +85,23 @@ describe('editor Android Back', () => {
     expect(setMode).not.toHaveBeenCalled();
   });
 
+  it.each(['main', 'edit', 'captions'] as const)(
+    'leaves full screen before the %s editor',
+    (mode) => {
+      const exitFullScreen = jest.fn();
+      render({ mode, exitFullScreen });
+      expect(mockListener?.()).toBe(true);
+      expect(exitFullScreen).toHaveBeenCalledTimes(1);
+      expect(setMode).not.toHaveBeenCalled();
+      render({ mode });
+      if (mode === 'main') expect(mockListener).toBeUndefined();
+      else {
+        expect(mockListener?.()).toBe(true);
+        expect(setMode).toHaveBeenCalledWith('main');
+      }
+    },
+  );
+
   it('blocks dismissing an active tool while its commit is busy', () => {
     render({ busy: true, cropping: true, typing: true, tools: 'speed', mode: 'edit' });
     expect(mockListener?.()).toBe(true);

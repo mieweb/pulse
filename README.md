@@ -113,6 +113,9 @@ flowchart TB
   In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
   tiles and the preview at the playhead show the title when present, or the beat number when untitled.
   The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
+- Tap the four corners beside **Cards** and **Tracks** to watch the editor preview full screen.
+  Use the lower controls to zoom, play or pause. Tap the inward corners to return to editing.
+  Switching views keeps playback running or paused and preserves your zoom and Snap setting.
 - Pinch the preview to zoom in up to 4× while playing or paused. Drag an empty part of the picture to look around.
   For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
   Zoom affects only the preview. Your crop, timeline scale and exported video stay the same.

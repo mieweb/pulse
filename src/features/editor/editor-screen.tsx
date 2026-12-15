@@ -25,11 +25,13 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExportButton } from '@/components/export-button';
+import { GlassPill } from '@/components/glass-pill';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
 import { beatDisplayName } from '@/utils/beat-name';
 import { anchorAtSlot, END, timeAtAnchor } from '@/core/clip-anchor';
 import { useScreenFocused, useScreenFocusEffect } from '@/core/navigation/focus';
+import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import Sortable from 'react-native-sortables';
 
 import { CaptionStatus, CaptionTools, CaptionWordPicker } from '@/features/editor/caption-tools';
@@ -139,7 +141,11 @@ import {
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
 import { PreviewZoomControls } from './preview-zoom-controls';
 import { usePreviewZoom } from './use-preview-zoom';
-import { previewBuildFailed, usePreviewTransport } from '@/features/editor/use-preview-transport';
+import {
+  Mode,
+  previewBuildFailed,
+  usePreviewTransport,
+} from '@/features/editor/use-preview-transport';
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
@@ -361,6 +367,14 @@ export function EditorScreen({
   // Cards (thumbnails, for picking and reordering) or Tracks (lengths, scrub, trim): the one
   // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
+  // Full screen changes the layout around the mounted player, never the saved editor view.
+  const [fullScreen, setFullScreen] = useState(false);
+  const focusScreenButton = useRef(false);
+  const exitFullScreen = useCallback(() => {
+    focusScreenButton.current = true;
+    setFullScreen(false);
+  }, []);
+  useStatusBarStyle(focused && fullScreen ? 'hidden' : null);
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
   const [ribbonHelp, setRibbonHelp] = useState<RibbonHelpId | null>(null);
   const dismissRibbonHelp = useCallback(() => setRibbonHelp(null), []);
@@ -580,7 +594,8 @@ export function EditorScreen({
   useLayoutEffect(() => ctl.setTotal(layout.totalMs), [ctl, layout.totalMs]);
   // In edit mode the clip being edited is the one under the playhead: scrubbing, flinging or
   // playing onto another clip moves the selection (and its red frame) with it.
-  const showBeatOverlay = view === 'timeline' && !placing && !choosingShape && !cropping;
+  const showBeatOverlay =
+    view === 'timeline' && !fullScreen && !placing && !choosingShape && !cropping;
   const tracked = usePlayheadClip(
     layout.starts,
     values.timeMs,
@@ -664,6 +679,7 @@ export function EditorScreen({
     typing: typing !== null,
     cancelShape: choosingShape ? cancelShape : undefined,
     dismissHelp: ribbonHelp ? dismissRibbonHelp : undefined,
+    exitFullScreen: fullScreen ? exitFullScreen : undefined,
     tools,
     mode,
     setCropping,
@@ -1243,6 +1259,7 @@ export function EditorScreen({
     'captions',
     focused &&
       !ribbonHelp &&
+      !fullScreen &&
       draft.loaded &&
       clips.length > 0 &&
       mode === 'main' &&
@@ -1757,10 +1774,11 @@ export function EditorScreen({
   // The iOS engine chooses its resolution from the player size at build time. Give it
   // enough pixels for zoom, up to the canvas resolution. Keep the Android surface stable
   // across keyboard and panel resizes to avoid Media3 clipping a paused frame.
+  const surfaceWidth = Math.min(surfaceViewport.width, surfaceViewport.height * aspect);
   const playerWidth =
     Platform.OS === 'android'
-      ? Math.min(surfaceViewport.width, surfaceViewport.height * aspect)
-      : Math.min(picture.width * MAX_PREVIEW_SCALE, (options?.width ?? 0) / PixelRatio.get());
+      ? surfaceWidth
+      : Math.min(surfaceWidth * MAX_PREVIEW_SCALE, (options?.width ?? 0) / PixelRatio.get());
   const playerSize = { width: playerWidth, height: playerWidth / aspect };
   const fitScale = playerWidth > 0 ? picture.width / playerWidth : 1;
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
@@ -1917,10 +1935,14 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
-  // The time and view switcher split the space left by the side padding and three buttons.
-  // Allow both timecodes to grow a digit when the project reaches ten minutes.
-  const timeSlot = (width - 2 * 16 - 3 * 44) / 2;
-  const wrapTransport = timeSlot < (layout.totalMs >= 600_000 ? 120 : 100) * Math.max(1, fontScale);
+  // Six 44 pt targets share the ribbon. Give the timer its own line before it crowds them.
+  const ribbonInset = width < 400 ? 6 : 16;
+  const sideSpace = width - 2 * ribbonInset - 3 * 44;
+  const timeSlot = Math.min(sideSpace / 2, sideSpace - 3 * 44);
+  const wrapTransport = timeSlot < (layout.totalMs >= 600_000 ? 116 : 98) * Math.max(1, fontScale);
+  const previewBackground = fullScreen ? '#000' : theme.background;
+  const previewTint = fullScreen ? '#fff' : theme.text;
+  const canEditOverlay = !fullScreen && !voiceoverMode && !placing && !choosingShape;
   const playDisabled = (voiceoverMode && voiceover.busy) || playBlocked;
   // Placement and its nudge controls always refer to the full, fitted picture.
   const inspectable = showPreview && !placing && !choosingShape;
@@ -1928,6 +1950,7 @@ export function EditorScreen({
   const zoom = usePreviewZoom(draftId, inspectable, stage, picture, playPicture, fitScale);
   const zoomButton = playPicture && (
     <PreviewZoomControls
+      tintColor={previewTint}
       transform={zoom.settled}
       viewport={stage}
       picture={picture}
@@ -1944,8 +1967,38 @@ export function EditorScreen({
       accessibilityState={{ disabled: playDisabled }}
       testID="editor.play"
       style={[styles.play, playBlocked && styles.playBlocked]}>
-      <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={theme.text} />
+      <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={previewTint} />
     </Pressable>
+  );
+  const screenButton = (
+    <CommandButton
+      testID="editor.fullScreen"
+      icon={fullScreen ? 'minimize' : 'maximize'}
+      size={22}
+      tintColor={previewTint}
+      label={fullScreen ? 'Exit full screen' : 'Full screen'}
+      onLayout={(event) => {
+        // The toggle moves to a different control row. Restore focus after that row mounts.
+        if (!focusScreenButton.current) return;
+        focusScreenButton.current = false;
+        AccessibilityInfo.sendAccessibilityEvent(event.currentTarget, 'focus');
+      }}
+      disabled={
+        !fullScreen &&
+        (!playPicture || addBusy || add.screenHere || !!typing || !!trimmingId || !!cropping)
+      }
+      onPress={
+        fullScreen
+          ? exitFullScreen
+          : () => {
+              // A hidden strip could miss the end of a drag or its momentum scroll.
+              if (ctl.dragging || values.mode.get() !== Mode.idle) return;
+              dismissRibbonHelp();
+              focusScreenButton.current = true;
+              setFullScreen(true);
+            }
+      }
+    />
   );
   const help = { open: ribbonHelp, show: setRibbonHelp, dismiss: dismissRibbonHelp };
   const snap = (
@@ -1958,14 +2011,17 @@ export function EditorScreen({
     />
   );
   const switcher = !voiceoverMode && !placing && !choosingShape && (
-    <ViewSwitcher
-      view={view}
-      help={help}
-      onChange={(v) => {
-        setView(v);
-        void setEditorView(v).catch(() => {});
-      }}
-    />
+    <>
+      {screenButton}
+      <ViewSwitcher
+        view={view}
+        help={help}
+        onChange={(v) => {
+          setView(v);
+          void setEditorView(v).catch(() => {});
+        }}
+      />
+    </>
   );
 
   return (
@@ -1976,13 +2032,18 @@ export function EditorScreen({
       <KeyboardAvoidingView
         behavior="padding"
         enabled={textField === null}
-        onAccessibilityEscape={ribbonHelp ? dismissRibbonHelp : undefined}
+        onAccessibilityEscape={
+          fullScreen ? exitFullScreen : ribbonHelp ? dismissRibbonHelp : undefined
+        }
         onStartShouldSetResponderCapture={() => {
           if (ribbonHelp) dismissRibbonHelp();
           return false;
         }}
-        style={[styles.root, { paddingTop: insets.top, backgroundColor: theme.background }]}>
-        {!voiceoverMode && !typing && !choosingShape && project && (
+        style={[
+          styles.root,
+          { paddingTop: fullScreen ? 0 : insets.top, backgroundColor: previewBackground },
+        ]}>
+        {!fullScreen && !voiceoverMode && !typing && !choosingShape && project && (
           <View importantForAccessibility={behindCrop}>
             <Pressable
               accessible={false}
@@ -2016,7 +2077,7 @@ export function EditorScreen({
         )}
         <View
           importantForAccessibility={behindCrop}
-          style={[styles.preview, { backgroundColor: theme.background }]}
+          style={[styles.preview, { backgroundColor: previewBackground }]}
           onLayout={({ nativeEvent: { layout } }) =>
             setStage({ width: layout.width, height: layout.height })
           }>
@@ -2055,7 +2116,7 @@ export function EditorScreen({
                   <Animated.View
                     style={[
                       StyleSheet.absoluteFill,
-                      { backgroundColor: theme.background },
+                      { backgroundColor: previewBackground },
                       coverStyle,
                     ]}
                     pointerEvents="none"
@@ -2063,19 +2124,15 @@ export function EditorScreen({
                   {(captions.lines.length > 0 || visibleArrows.length > 0) && (
                     <View
                       style={StyleSheet.absoluteFill}
-                      pointerEvents={
-                        voiceoverMode || placing || choosingShape ? 'none' : 'box-none'
-                      }
-                      accessibilityElementsHidden={choosingShape}
-                      importantForAccessibility={choosingShape ? 'no-hide-descendants' : 'auto'}>
+                      pointerEvents={canEditOverlay ? 'box-none' : 'none'}
+                      accessibilityElementsHidden={!canEditOverlay}
+                      importantForAccessibility={canEditOverlay ? 'auto' : 'no-hide-descendants'}>
                       <SkiaCaption
                         lines={captions.lines}
                         callouts={visibleArrows}
                         calloutInteraction={
                           callouts.ready &&
-                          !voiceoverMode &&
-                          !placing &&
-                          !choosingShape &&
+                          canEditOverlay &&
                           !callouts.failedPlacement &&
                           !history.busy &&
                           !playBlocked
@@ -2094,8 +2151,8 @@ export function EditorScreen({
                         width={playerSize.width}
                         height={playerSize.height}
                         onPickUp={ctl.pause}
-                        onMove={moveCaptions}
-                        onTap={() => onCaptionTap(values.timeMs.get())}
+                        onMove={canEditOverlay ? moveCaptions : undefined}
+                        onTap={canEditOverlay ? () => onCaptionTap(values.timeMs.get()) : undefined}
                       />
                     </View>
                   )}
@@ -2123,7 +2180,7 @@ export function EditorScreen({
               }}
             />
           )}
-          {!voiceoverMode && !placing && !choosingShape && (
+          {canEditOverlay && (
             <CaptionStatus
               captions={captions}
               open={captionTools}
@@ -2138,6 +2195,7 @@ export function EditorScreen({
               accessibilityLiveRegion="polite"
               style={[
                 styles.error,
+                fullScreen && { bottom: Math.max(insets.bottom, 12) + 52 },
                 { color: theme.textSecondary, backgroundColor: theme.background },
               ]}>
               {status.error}
@@ -2145,58 +2203,72 @@ export function EditorScreen({
           )}
         </View>
 
-        {/* Off-clip space: a tap here lets a selection go (play and the switcher keep their taps). */}
-        <Pressable
-          importantForAccessibility={behindCrop}
-          // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
-          key={textSizeKey}
-          style={[
-            styles.transport,
-            wrapTransport && styles.wrappedTransport,
-            choosingShape && styles.hidden,
-          ]}
-          pointerEvents={placing ? 'none' : 'auto'}
-          onPress={deselect}
-          accessible={false}>
-          <View style={[styles.times, wrapTransport && styles.wrappedTimes]} pointerEvents="none">
-            <AnimatedTextInput
-              editable={false}
-              underlineColorAndroid="transparent"
-              style={[styles.time, styles.timeNow, { color: theme.text }]}
-              animatedProps={timeProps}
-              defaultValue={formatTime(0)}
-            />
-            <Text style={[styles.time, { color: theme.textSecondary }]}>
-              {' '}
-              / {formatTime(layout.totalMs)}
-            </Text>
-          </View>
-          {wrapTransport ? (
-            // Its own row of three equal cells under the timecode, so Play sits under it at any
-            // text size. A row of its own, not `flexWrap`: flex cells measure zero width when
-            // Yoga decides where to wrap, so they'd stay beside the timecode and run off screen.
-            <View style={styles.wrappedRow}>
-              <View style={[styles.wrappedCell, styles.wrappedCellStart]}>
-                {snap}
-                {zoomButton}
-              </View>
-              <View style={styles.wrappedCell}>{play}</View>
-              <View style={[styles.wrappedCell, styles.wrappedCellEnd]}>{switcher}</View>
+        {fullScreen ? (
+          <GlassPill
+            tintColor="rgba(0,0,0,0.5)"
+            style={[styles.fullScreenControls, { bottom: Math.max(insets.bottom, 12) }]}>
+            {zoomButton}
+            {play}
+            {screenButton}
+          </GlassPill>
+        ) : (
+          <Pressable
+            importantForAccessibility={behindCrop}
+            // Remounted on a text-size change, so its text re-measures (see useTextSizeKey).
+            key={textSizeKey}
+            style={[
+              styles.transport,
+              { paddingHorizontal: ribbonInset },
+              wrapTransport && styles.wrappedTransport,
+              choosingShape && styles.hidden,
+            ]}
+            pointerEvents={placing ? 'none' : 'auto'}
+            onPress={deselect}
+            accessible={false}>
+            <View
+              style={[styles.times, wrapTransport ? styles.wrappedTimes : styles.inlineTimes]}
+              pointerEvents="none">
+              <AnimatedTextInput
+                editable={false}
+                underlineColorAndroid="transparent"
+                style={[styles.time, styles.timeNow, { color: theme.text }]}
+                animatedProps={timeProps}
+                defaultValue={formatTime(0)}
+              />
+              <Text style={[styles.time, { color: theme.textSecondary }]}>
+                {' '}
+                / {formatTime(layout.totalMs)}
+              </Text>
             </View>
-          ) : (
-            <>
-              {zoomButton}
-              {play}
-              {snap}
-              <View style={styles.switchSlot}>{switcher}</View>
-            </>
-          )}
-        </Pressable>
+            {wrapTransport ? (
+              // Equal groups on either side of Play keep it centered below the timecode.
+              <View style={styles.wrappedRow}>
+                <View style={styles.wrappedCellStart}>
+                  {snap}
+                  {zoomButton}
+                </View>
+                {play}
+                <View style={styles.switchSlot}>{switcher}</View>
+              </View>
+            ) : (
+              <>
+                {zoomButton}
+                {play}
+                {snap}
+                <View style={styles.switchSlot}>{switcher}</View>
+              </>
+            )}
+          </Pressable>
+        )}
 
         {/* One container for both views: hidden until the playhead is placed (its style stays on one
             view, never moved between two). */}
         <Animated.View
-          style={[{ height: stripHeight }, trackStyle, choosingShape && styles.hidden]}
+          style={[
+            { height: stripHeight },
+            trackStyle,
+            (fullScreen || choosingShape) && styles.hidden,
+          ]}
           accessibilityElementsHidden={voiceoverMode && voiceover.busy}
           importantForAccessibility={
             voiceoverMode && voiceover.busy ? 'no-hide-descendants' : behindCrop
@@ -2352,7 +2424,7 @@ export function EditorScreen({
           </View>
         )}
 
-        {captionTools && !typing && (
+        {!fullScreen && captionTools && !typing && (
           <>
             <CaptionBurnCheckbox draftId={draftId} />
             <CaptionWordPicker
@@ -2382,6 +2454,7 @@ export function EditorScreen({
           // Keep the home inset once and allow enlarged labels to grow without clipping.
           style={[
             styles.tools,
+            fullScreen && styles.hidden,
             {
               minHeight:
                 (voiceoverMode ? VOICEOVER_CONTROLS_HEIGHT : TOOLBAR_HEIGHT) +
@@ -2729,7 +2802,7 @@ export function EditorScreen({
           />
         )}
         {/* Ribbon help on all platforms, and onboarding callouts on Android. */}
-        <TipLayer />
+        {!fullScreen && <TipLayer />}
       </KeyboardAvoidingView>
     </Sortable.PortalProvider>
   );
@@ -2757,7 +2830,23 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   contextTools: { minWidth: 0 },
-  switchSlot: { flex: 1, alignItems: 'flex-end' },
+  switchSlot: {
+    flexBasis: 3 * 44,
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  fullScreenControls: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
   // Centred on the clip tiles, which both views draw under the ruler.
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
@@ -2783,14 +2872,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
   },
-  times: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  times: { flexDirection: 'row', alignItems: 'center' },
+  // Only the timer may shrink below the width of the group across from it.
+  inlineTimes: { flexBasis: 3 * 44, flexGrow: 1, flexShrink: 1 },
   wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
-  wrappedTimes: { flex: 0, justifyContent: 'center' },
-  wrappedCell: { flex: 1, alignItems: 'center' },
-  wrappedCellStart: { flexDirection: 'row', alignItems: 'center' },
-  wrappedCellEnd: { alignItems: 'flex-end' },
+  wrappedTimes: { justifyContent: 'center' },
+  wrappedCellStart: { flexBasis: 3 * 44, flexGrow: 1, flexDirection: 'row', alignItems: 'center' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
   time: {
     fontSize: 13,

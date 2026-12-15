@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type ViewProps } from 'react-native';
 
 import { Icon, type IconName } from '@/components/icon';
 import type { EditorView } from '@/db/settings';
@@ -107,17 +107,23 @@ export function ViewSwitcher({
 export function CommandButton({
   icon,
   label,
+  onLayout,
   onPress,
   onLongPress,
   accessibilityHint,
+  tintColor,
+  size = 18,
   disabled,
   testID,
 }: {
   icon: IconName;
   label: string;
+  onLayout?: ViewProps['onLayout'];
   onPress: () => void;
   onLongPress?: () => void;
   accessibilityHint?: string;
+  tintColor?: string;
+  size?: number;
   disabled?: boolean;
   /** For UI automation. */
   testID?: string;
@@ -132,9 +138,10 @@ export function CommandButton({
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: !!disabled }}
+      onLayout={onLayout}
       testID={testID}
       style={({ pressed }) => [styles.commandButton, (disabled || pressed) && styles.dim]}>
-      <Icon name={icon} size={18} weight="semibold" tintColor={theme.text} />
+      <Icon name={icon} size={size} weight="semibold" tintColor={tintColor ?? theme.text} />
     </Pressable>
   );
 }

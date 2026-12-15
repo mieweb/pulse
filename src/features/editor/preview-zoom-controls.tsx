@@ -31,11 +31,13 @@ export function PreviewZoomControls({
   viewport,
   picture,
   onChange,
+  tintColor,
 }: {
   transform: PreviewTransform;
   viewport: Size;
   picture: Size;
   onChange: (next: PreviewTransform) => void;
+  tintColor?: string;
 }) {
   const [open, setOpen] = useState(false);
   const theme = useTheme();
@@ -53,6 +55,7 @@ export function PreviewZoomControls({
     <>
       <CommandButton
         icon="magnifyingglass"
+        tintColor={tintColor}
         label="Preview zoom"
         testID="editor.previewZoom"
         onPress={() => setOpen(true)}

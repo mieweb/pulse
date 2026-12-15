@@ -2,8 +2,13 @@
 // entry wins, and popping one hands the bar back to the one before it. With nothing pushed, the
 // implementation shows its own default (the theme's). Pure, so the rule is tested without React.
 
-/** The styles a screen can ask for: light or dark content (text and icons). */
-export type StatusBarStyle = 'light' | 'dark';
+export type StatusBarContentStyle = 'light' | 'dark';
+export type StatusBarStyle = StatusBarContentStyle | 'hidden';
+
+/** Both shells show the theme's content style when the stack is empty. */
+export function statusBarAppearance(top: StatusBarStyle | null, fallback: StatusBarContentStyle) {
+  return { hidden: top === 'hidden', style: top === 'hidden' ? fallback : (top ?? fallback) };
+}
 
 export type StatusBarEntry = { readonly style: StatusBarStyle };
 

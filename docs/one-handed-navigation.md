@@ -212,13 +212,20 @@ with either hand, spoken VoiceOver, RTL and Android interaction remain unverifie
 
 ## Inspecting the playback preview
 
+Tap the [four corners beside Cards and Tracks](images/preview-zoom/ribbon.png) to expand
+the preview. The [full-screen controls](images/preview-zoom/full-screen.png) keep **Preview zoom**,
+**Play** or **Pause**, and **Exit full screen** together at the bottom. Tap the inward corners
+to return to the same editor view. Android Back and accessibility escape also exit full screen.
+The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
+
 Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
 between 100% and 400%, then use the arrows to look around. **Done** closes the controls
 and keeps the current view. **Fit** restores the full frame at the current playhead.
 The same controls work while playing or paused. Zoom resets when you reopen the editor.
 
-You can also pinch the picture and drag to pan. Start a pan away from captions and fixed
-spotlights, which keep their own drag controls. Placing a spotlight or choosing its shape
+You can also pinch the picture and drag to pan. In full screen, you can drag across captions
+and spotlights without editing them. In the editor, start a pan away from captions and fixed
+spotlights, which have their own drag controls. Placing a spotlight or choosing its shape
 returns the picture to Fit. Zoom leaves the crop, export and timeline scale unchanged.
 
 On an iPhone SE (3rd generation) simulator running iOS 26.0, a pinch enlarged the
@@ -227,9 +234,11 @@ Pinching during playback kept it running. At 250%, a pinch starting on a caption
 spotlight left its position unchanged, and one-finger drags moved each independently.
 With Snap on, a 77-point scrub landed on the 3.0 s cut. With Snap off, it stopped at 2.9 s.
 
-At default and maximum Dynamic Type, all five ribbon buttons measured at least 44 × 44 pt
-and sat below the midpoint in the main editor. At [maximum text size](images/preview-zoom/controls-large.png)
-the time moved above the buttons and all eight zoom controls fit in the bottom panel.
+At default and [maximum Dynamic Type](images/preview-zoom/ribbon-large.png), the six ribbon
+buttons measured at least 44 × 44 pt and sat below the midpoint in the main editor. At maximum
+size the time moved above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
+fit in the bottom panel. Entering and leaving full screen kept playback running, and a paused
+frame stayed paused. A pinch in full screen carried the new zoom level back to the editor.
 In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
 
