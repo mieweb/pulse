@@ -1075,8 +1075,7 @@ point at full strength and applies the render to the beat. Cancel is available
 while processing. The timeline marks the beat with a lock and **Stabilized**.
 
 Select the beat and choose **Edit stabilization** to compare the pictures side
-by side, remove the effect, or restabilize with different settings. **More options** contains
-**Add as a separate beat** and **Tracking details**. Apply and Remove support Undo
+by side, remove the effect, or restabilize with different settings. Choose **Tracking details** to scrub the confidence timeline and compare the original target with the tracked region. For a saved beat, Pulse recalculates these details from the retained source. **More options** contains **Add as a separate beat**. Apply and Remove support Undo
 and Redo. The primary action and Close sit below the scrollable settings.
 
 The iPhone 16e simulator exercised an [off-center tap in the timeline preview](../screenshots/validation/post-recording-stabilization/timeline-point-picker.png), automatic replacement, and reopening the [locked beat](../screenshots/validation/post-recording-stabilization/timeline-stabilized-lock.png). It also exercised preview, [side-by-side comparison](../screenshots/validation/post-recording-stabilization/compare-beat.png), Apply, reopening a stabilized beat, Restabilize and Remove at its default text size. Physical thumb reach, large text and the updated Android flow still need verification.

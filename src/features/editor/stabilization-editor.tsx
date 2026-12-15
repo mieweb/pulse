@@ -245,9 +245,12 @@ export function StabilizationEditor({
     setPlaying(true);
     setError('');
   }
-  async function preview(chosenPoint = point) {
+  async function preview(chosenPoint = point, inspectSaved = false) {
     if (!source || status || active.current) return;
-    reset();
+    if (inspectSaved) {
+      setPlaying(false);
+      setError('');
+    } else reset();
     const controller = new AbortController();
     active.current = controller;
     try {
@@ -288,7 +291,6 @@ export function StabilizationEditor({
       }
       if (!frames.some((f) => f[4])) throw new Error('Tracking lost. Pick a more distinct detail.');
       setLost(frames.some((f) => !f[4]));
-      setStatus(inline ? 'Stabilizing beat…' : 'Rendering preview…');
       const camera = cachedTrack.current!.tracks[0];
       const crops =
         !scene || camera.some((f) => f.motion)
@@ -301,6 +303,19 @@ export function StabilizationEditor({
               scene,
             )
           : stabilizationCrops(frames, anchor, strength);
+      const details = {
+        frames,
+        tracks: cachedTrack.current!.tracks,
+        crops,
+        bins: confidenceBins(frames, source.duration),
+      };
+      if (inspectSaved) {
+        setAnalysis(details);
+        setDebug(true);
+        setCompareReferences(true);
+        return;
+      }
+      setStatus(inline ? 'Stabilizing beat…' : 'Rendering preview…');
       const uri = await encodeStabilization(
         source.uri,
         dimensions.width,
@@ -342,12 +357,7 @@ export function StabilizationEditor({
         if (await storeRender(uri, provenance.current, controller.signal, true)) onClose();
         return;
       }
-      setAnalysis({
-        frames,
-        tracks: cachedTrack.current!.tracks,
-        crops,
-        bins: confidenceBins(frames, source.duration),
-      });
+      setAnalysis(details);
       setResult(uri);
     } catch (e) {
       if (!controller.signal.aborted) setError(String(e));
@@ -685,10 +695,23 @@ export function StabilizationEditor({
           )}
           {result && !status && (
             <>
-              {debug && !analysis && saved && (
+              <Button
+                label={debug ? 'Hide tracking details' : 'Tracking details'}
+                press={() => {
+                  if (!analysis && saved) {
+                    void preview(point, true);
+                    return;
+                  }
+                  setDebug(!debug);
+                  if (!debug) {
+                    setPlaying(false);
+                    setCompareReferences(true);
+                  }
+                }}
+              />
+              {debug && saved && result === saved.render && (
                 <Text style={{ color: 'white' }}>
-                  Tracked {saved.recipe.lockedFrames} of {saved.recipe.sampledFrames} frames ·{' '}
-                  {Number(saved.recipe.zoom).toFixed(2)}× zoom
+                  Tracking recalculated from the original video
                 </Text>
               )}
               {debug && analysis && source && sample && (
@@ -814,19 +837,13 @@ export function StabilizationEditor({
                 press={() => setMore(!more)}
               />
               {more && <Button label="Add as a separate beat" press={() => void save('copy')} />}
-              {more && (analysis || saved) && (
-                <Button
-                  label={debug ? 'Hide tracking details' : 'Tracking details'}
-                  press={() => setDebug(!debug)}
-                />
-              )}
             </>
           )}
         </ScrollView>
         {!status && !result && source && (
           <Button primary label="Preview stabilization" press={() => void preview()} />
         )}
-        {result && !status && analysis && (
+        {result && result !== saved?.render && !status && analysis && (
           <Button primary label="Apply to this beat" press={() => void save('apply')} />
         )}
         <Button label={status ? 'Cancel' : 'Close'} press={onClose} />
