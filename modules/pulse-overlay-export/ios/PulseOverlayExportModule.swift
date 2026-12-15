@@ -11,6 +11,14 @@ private struct RasterInterval: Record {
   @Field var height: Int = 0
 }
 
+private struct CropRecord: Record {
+  @Field var ms: Double = 0
+  @Field var x: Double = 0
+  @Field var y: Double = 0
+  @Field var angle: Double = 0
+  @Field var w: Double = 1
+}
+
 private func fileURL(_ value: String) throws -> URL {
   if value.hasPrefix("/") { return URL(fileURLWithPath: value) }
   guard let url = URL(string: value), url.isFileURL else {
@@ -57,6 +65,18 @@ public final class PulseOverlayExportModule: Module {
       let output = cache.appendingPathComponent("pulse-overlay-\(id).mp4")
       do {
         try await job.run(input: try fileURL(source), output: output, width: width, height: height, intervals: overlays)
+        return output.absoluteString
+      } catch {
+        try? FileManager.default.removeItem(at: output)
+        throw error
+      }
+    }
+    AsyncFunction("stabilize") { (id: String, source: String, width: Int, height: Int, frames: [CropRecord]) async throws -> String in
+      guard let job = self.job(id) else { throw CancellationError() }
+      defer { self.remove(id) }
+      let output = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-stable-\(id).mp4")
+      do {
+        try await job.run(input: try fileURL(source), output: output, width: width, height: height, intervals: [], crops: frames.map { StabilizationFrame(ms: $0.ms, x: $0.x, y: $0.y, w: $0.w, angle: $0.angle) })
         return output.absoluteString
       } catch {
         try? FileManager.default.removeItem(at: output)

@@ -1067,6 +1067,40 @@ including after the detected end. **Stay fixed** keeps the retained position whe
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
 checks are recorded in [Follow target verification](testing/spotlights.md).
 
+### Stabilizing a recorded beat
+
+Pause on the reference frame, open the clip tools, and choose **Stabilize**.
+Tap a detail or open **Fine-tune point** for the four direction buttons. Choose
+**Keep a subject steady** or **Smooth the whole scene**, set the strength and preview.
+**Compare side by side** plays the original and stabilized pictures together.
+**Apply to this beat** updates its timeline slot. The beat is labeled **Stabilized**.
+Reopen it to compare, restabilize or remove the effect. **More options** contains
+**Add as a separate beat** and **Tracking details**. Apply and Remove support Undo
+and Redo. The primary action and Close sit below the scrollable settings.
+
+The iPhone 16e simulator exercised preview, [side-by-side comparison](../screenshots/validation/post-recording-stabilization/compare-beat.png), Apply, reopening a stabilized beat, Restabilize and Remove at its default text size. Physical thumb reach, large text and the updated Android flow still need verification.
+
+Earlier simulator checks of the copy-only workflow are recorded below.
+
+The iPhone 16e simulator on iOS 26 exercised point placement using the direction
+buttons, Scene mode at 75% strength, comparison, adding a copy, Undo, and Redo.
+The saved beat matched the preview MP4 byte for byte. The Add and Close controls
+were also exercised or inspected at Accessibility Large. Full large-text and
+physical thumb-reach checks are pending. See the [placement](../screenshots/validation/post-recording-stabilization/point-selection.png),
+[original](../screenshots/validation/post-recording-stabilization/original.png), and
+[stabilized preview](../screenshots/validation/post-recording-stabilization/stabilized.png).
+
+On the Android 16 emulator, both modes rendered at 75% strength. The editor
+played the preview, switched between versions, and inserted a two-second
+stabilized copy beside the two-second source. The native Media3 test also
+checked decoded pixels across a timed crop change. See the
+[Android preview](../screenshots/validation/post-recording-stabilization/android-preview.png).
+
+The preview's confidence timeline supports tap-to-seek and adjustable accessibility
+actions. Lower **Back 0.5 s** and **Forward 0.5 s** buttons pause and step through the
+clip. **Hide points** clears the tracking markers while inspecting the picture.
+[Preview with scene landmarks and confidence](../screenshots/validation/post-recording-stabilization/confidence.png).
+
 ### Copy and paste a beat
 
 Select the beat and choose **Copy** beside **Duplicate** in the edit toolbar. **Show more tools**

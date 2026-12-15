@@ -42,6 +42,24 @@ Java_expo_modules_pulsecallout_SpotlightMatcher_locate(
   return result;
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_expo_modules_pulsecallout_SpotlightMatcher_recentFrame(JNIEnv *, jobject,
+                                                            jlong handle) {
+  return spotlightRecentFrame(reinterpret_cast<SpotlightTracker *>(handle));
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_expo_modules_pulsecallout_SpotlightMatcher_sceneMotion(JNIEnv *env,
+                                                            jobject,
+                                                            jlong handle) {
+  auto m = spotlightSceneMotion(reinterpret_cast<SpotlightTracker *>(handle));
+  double values[] = {m.dx, m.dy, m.roll, m.scale, double(m.valid)};
+  auto result = env->NewDoubleArray(5);
+  if (result)
+    env->SetDoubleArrayRegion(result, 0, 5, values);
+  return result;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_pulsecallout_SpotlightMatcher_destroy(JNIEnv *, jobject,
                                                         jlong handle) {

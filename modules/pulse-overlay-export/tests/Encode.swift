@@ -12,6 +12,12 @@ struct OverlayFixture {
       try await OverlayMovieJob().run(input: url(input + ".mp4"), output: url(name + ".mp4"),
                                       width: width, height: height, intervals: pictures)
     }
+    // Both marks land at output pixel (32, 32) despite changing position at 1 s.
+    try await OverlayMovieJob().run(input: url("upright.mp4"), output: url("locked.mp4"),
+                                    width: 160, height: 96, intervals: [], crops: [
+                                      StabilizationFrame(ms: 0, x: 6.0/160, y: 8.0/96, w: 0.5),
+                                      StabilizationFrame(ms: 1000, x: 50.0/160, y: 50.0/96, w: 0.5),
+                                    ])
     let cancelled = OverlayMovieJob()
     cancelled.cancel()
     do {

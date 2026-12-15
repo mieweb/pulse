@@ -69,6 +69,7 @@ import {
   SpeedRow,
   TOOLBAR_HEIGHT,
 } from '@/features/editor/clip-toolbar';
+import { StabilizationEditor } from './stabilization-editor';
 import { CropEditor } from '@/features/editor/crop-editor';
 import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
 import { historyPreviewRows, type HistoryDirection } from './history-preview';
@@ -300,6 +301,16 @@ export function EditorScreen({
     [draft.segments],
   );
   const [mode, setMode] = useState<'main' | 'edit' | 'captions' | 'voiceover' | 'callout'>('main');
+  const timelineTitles = useMemo(
+    () =>
+      new Map(
+        draft.segments.map((s) => [
+          s.id,
+          s.stabilization ? [s.title, 'Stabilized'].filter(Boolean).join(' · ') : (s.title ?? null),
+        ]),
+      ),
+    [draft.segments],
+  );
   const callouts = useCallouts(draftId, draft.segments, draft.ready);
   const [placement, setPlacement] = useState<CalloutAnchor | null>(null);
   const [followPlacement, setFollowPlacement] = useState(false);
@@ -434,7 +445,11 @@ export function EditorScreen({
   // A scale for the timeline to zoom to (opening, a caption or a clip to edit), and how to ask.
   const [zoomTo, setZoomTo] = useState<(ZoomRequest & { seq: number }) | null>(null);
   const requestZoom = (req: ZoomRequest) => setZoomTo((z) => ({ ...req, seq: (z?.seq ?? 0) + 1 }));
-  const [cropping, setCropping] = useState<{ id: string; timeMs: number } | null>(null);
+  const [cropping, setCropping] = useState<{
+    id: string;
+    timeMs: number;
+    stabilize?: boolean;
+  } | null>(null);
   const [trimmingId, setTrimmingId] = useState<string | null>(null);
   const [customSpeeds, setCustomSpeeds] = useState<readonly number[]>([]);
   const [stage, setStage] = useState({ width: 0, height: 0 });
@@ -619,7 +634,8 @@ export function EditorScreen({
   const previewBeat = showBeatOverlay ? clips[tracked] : undefined;
   const previewBeatName =
     previewBeat &&
-    beatDisplayName(previewBeat.label || String(tracked + 1), beatTitles.get(previewBeat.id));
+    beatDisplayName(previewBeat.label || String(tracked + 1), beatTitles.get(previewBeat.id)) +
+      (draft.segments.find((s) => s.id === previewBeat.id)?.stabilization ? ' · Stabilized' : '');
   const candidate = draft.segments[tracked];
   const candidateId = candidate && canNarrateStill(candidate) ? candidate.id : undefined;
   // Follow the scrubber between takes. Keep the target of a recording or failed save
@@ -1040,7 +1056,7 @@ export function EditorScreen({
     return { leftMs: start, lengthMs };
   };
 
-  const startCrop = () => {
+  const startCrop = (stabilize = false) => {
     const t = target();
     if (!t || !t.clip.editable) return;
     ctl.pause();
@@ -1051,7 +1067,11 @@ export function EditorScreen({
       ctl.lastMs >= start && ctl.lastMs < slotOf(t.index).end
         ? e.startMs + (ctl.lastMs - start) * e.speed
         : e.startMs;
-    setCropping({ id: t.clip.id, timeMs: clamp(at, e.startMs, Math.max(e.startMs, e.endMs - 1)) });
+    setCropping({
+      id: t.clip.id,
+      stabilize,
+      timeMs: clamp(at, e.startMs, Math.max(e.startMs, e.endMs - 1)),
+    });
   };
 
   const finishCrop = (crop: ClipCrop | null) => {
@@ -1792,6 +1812,9 @@ export function EditorScreen({
     return { text, defaultValue: text } as object;
   });
 
+  const stabilizationInput = cropping?.stabilize
+    ? draft.segments.find((s) => s.id === cropping.id)
+    : undefined;
   const cropClip = cropping ? clips.find((c) => c.id === cropping.id) : null;
   // Crop draws over the editor. VoiceOver stays inside it (`accessibilityViewIsModal`); TalkBack
   // has no equivalent, so the editor underneath leaves the accessibility tree while cropping.
@@ -2404,7 +2427,7 @@ export function EditorScreen({
               frameMs={frameMs}
               canvasFrameMs={canvasFrameMs}
               covers={covers}
-              beatTitles={beatTitles}
+              beatTitles={timelineTitles}
               peaks={peaks}
               snapTargets={snapTargets}
               layout={layout}
@@ -2449,7 +2472,7 @@ export function EditorScreen({
               snapTargets={snapTargets}
               clips={clips}
               covers={covers}
-              beatTitles={beatTitles}
+              beatTitles={timelineTitles}
               layout={layout}
               selected={current}
               values={values}
@@ -2869,7 +2892,9 @@ export function EditorScreen({
                     onSplit={split}
                     onFlip={() => edit(null, flippedEdit)}
                     onRotate={() => edit('rotate', rotated)}
-                    onCrop={startCrop}
+                    onCrop={() => startCrop()}
+                    stabilized={!!draft.segments.find((s) => s.id === sel?.id)?.stabilization}
+                    onStabilize={draft.options ? () => startCrop(true) : undefined}
                     onMute={() => edit(null, (e) => ({ ...e, muted: !e.muted }))}
                     onSpeed={() => setTools('speed')}
                     onCopy={copySelected}
@@ -2916,7 +2941,18 @@ export function EditorScreen({
           )}
         </View>
 
-        {cropping && cropClip && (
+        {cropping?.stabilize && stabilizationInput && cropClip && draft.options && (
+          <StabilizationEditor
+            draftId={draftId}
+            clip={cropClip}
+            segment={stabilizationInput}
+            options={draft.options}
+            nextId={clips[clips.indexOf(cropClip) + 1]?.id}
+            referenceMs={cropping.timeMs}
+            onClose={() => setCropping(null)}
+          />
+        )}
+        {cropping && !cropping.stabilize && cropClip && (
           <CropEditor
             uri={cropClip.uri}
             rotation={cropClip.merge.rotation}

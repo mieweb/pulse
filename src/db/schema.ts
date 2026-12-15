@@ -133,6 +133,8 @@ export const segments = sqliteTable(
     originalFilename: text('original_filename').notNull(),
     // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
     stillImage: text('still_image'),
+    stabilizationSource: text('stabilization_source'),
+    stabilization: text('stabilization'),
     // Extra timeline time showing the last edited frame, after the motion and source audio end.
     holdEndMs: integer('hold_end_ms'),
     durationMs: integer('duration_ms').notNull(),
@@ -387,10 +389,18 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
 // Older Undo snapshots can predate picture lineage, callouts, beat titles, and narration holds.
 export type Segment = Omit<
   typeof segments.$inferSelect,
-  'voiceoverLineage' | 'callouts' | 'title' | 'stillImage' | 'holdEndMs'
+  | 'voiceoverLineage'
+  | 'callouts'
+  | 'title'
+  | 'stillImage'
+  | 'holdEndMs'
+  | 'stabilizationSource'
+  | 'stabilization'
 > & {
   title?: string | null;
   stillImage?: string | null;
+  stabilizationSource?: string | null;
+  stabilization?: string | null;
   holdEndMs?: number | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;

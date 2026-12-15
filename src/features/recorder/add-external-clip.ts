@@ -1,5 +1,5 @@
 import { type ClipAnchor, END } from '@/core/clip-anchor';
-import { addSegment } from '@/db/drafts';
+import { addSegment, replaceBeatPicture } from '@/db/drafts';
 import { describeError, formatSeconds } from '@/features/upload/core/upload-log';
 import { conformToContract } from '@/utils/contract-gate';
 import {
@@ -150,6 +150,9 @@ export async function storeClip(
     segmentId,
     owned,
     stillUri,
+    provenance,
+    replace,
+    copyEdits,
     signal,
     anchor,
   }: {
@@ -158,6 +161,12 @@ export async function storeClip(
     owned: boolean;
     /** Original photo, retained so its beat can be sized to narration. */
     stillUri?: string;
+    copyEdits?: Pick<
+      import('@/db/schema').Segment,
+      'editState' | 'editedDurationMs' | 'holdEndMs' | 'title'
+    >;
+    replace?: { id: string; sourceKey: string };
+    provenance?: { stabilization: string; stabilizationSource: string };
     signal: AbortSignal;
     anchor: ClipAnchor | (() => ClipAnchor);
   },
@@ -193,9 +202,29 @@ export async function storeClip(
       discard();
       return false;
     }
+    if (replace) {
+      await replaceBeatPicture(
+        draftId,
+        replace,
+        { id: segmentId, originalFilename, thumbnail: ok ? thumbRel : null, ...provenance },
+        signal,
+      );
+      return true;
+    }
     await addSegment(
       draftId,
-      { id: segmentId, originalFilename, stillImage, durationMs, thumbnail: ok ? thumbRel : null },
+      {
+        editState: copyEdits?.editState,
+        editedDurationMs: copyEdits?.editedDurationMs,
+        holdEndMs: copyEdits?.holdEndMs,
+        title: copyEdits?.title,
+        ...provenance,
+        id: segmentId,
+        originalFilename,
+        stillImage,
+        durationMs,
+        thumbnail: ok ? thumbRel : null,
+      },
       () => {
         // Insertion can wait for queued editor writes. Recheck at the transaction boundary,
         // so canceling during that wait never leaves a split or a clip row behind.

@@ -5,6 +5,7 @@ import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { buildProject, PROJECT_NAME } from '@/db/project';
 import { absolutize } from '@/utils/file-store';
 import { zipFlat } from './native-zip';
+import { BEAT_YAML, beatYaml } from './beat-yaml';
 import { exportWorkspace } from './workspace';
 
 /** Reduce a draft name to a filesystem-safe slug for the single-draft filename. */
@@ -41,6 +42,7 @@ export async function exportDrafts(
   const drafts = doc.tables.drafts;
   if (drafts.length === 0) throw new Error('The selected drafts are gone.');
 
+  const withProvenance = doc.tables.segments.some((row) => row.stabilization != null);
   const dir = exportWorkspace('drafts', now); // its own folder: a backup may be running too
   const stage = new Directory(dir, 'stage');
   stage.create({ intermediates: true, idempotent: true });
@@ -56,7 +58,7 @@ export async function exportDrafts(
       stage,
       out,
       {
-        names: [PROJECT_NAME],
+        names: withProvenance ? [PROJECT_NAME, BEAT_YAML] : [PROJECT_NAME],
         write: (files) => {
           doc.media = files.map((f) => ({
             path: f.path,
@@ -64,6 +66,8 @@ export async function exportDrafts(
             md5: f.md5,
             entry: f.entry,
           }));
+          if (withProvenance)
+            new File(stage, BEAT_YAML).write(beatYaml(doc.tables.segments, doc.media));
           new File(stage, PROJECT_NAME).write(JSON.stringify(doc));
         },
       },

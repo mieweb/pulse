@@ -28,7 +28,7 @@ enum SpotlightVideo {
 
   static func track(_ url: URL, from start: Double, to end: Double, reference: Double,
                     x: Double, y: Double, current: () -> Bool,
-                    firstResult: (() -> Void)? = nil) throws -> [Double] {
+                    includeReferences: Bool = false, includeMotion: Bool = false, firstResult: (() -> Void)? = nil) throws -> [Double] {
     guard start >= 0, end.isFinite, start <= reference, reference < end,
           (0...1).contains(x), (0...1).contains(y) else { throw SpotlightError.invalid }
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -53,6 +53,7 @@ enum SpotlightVideo {
       return false
     }
     guard let matcher else { throw SpotlightError.decode }
+    let stride = (includeReferences ? 6 : 5) + (includeMotion ? 5 : 0)
     var output = [Double]()
     func displayValues(_ point: SpotlightPoint) -> [Double] {
       let display = CGPoint(x: point.x * size.width, y: point.y * size.height).applying(transform)
@@ -61,18 +62,29 @@ enum SpotlightVideo {
               point.confidence, point.locked == 1 ? 1 : 0]
     }
     try frames(asset, track, begin: pictures.start, stop: stop, pictures: pictures, current: current) { buffer, time in
-      guard output.count < 36_000 * 5 else { throw SpotlightError.tooLong }
+      guard output.count < 36_000 * stride else { throw SpotlightError.tooLong }
+      let ref = abs(time - referencePTS) < 0.000_1
+      let recent = includeReferences && !ref ? spotlightRecentFrame(matcher) : -1
       let p = try withLuma(buffer) { base, w, h, row in
-        spotlightLocate(matcher, base, w, h, row, 1, abs(time - referencePTS) < 0.000_1 ? 1 : 0)
+        spotlightLocate(matcher, base, w, h, row, 1, ref ? 1 : 0)
       }
       var previous = SpotlightPoint()
-      if output.count >= 5, spotlightConfirmedPrevious(matcher, &previous) != 0 {
+      if output.count >= stride, spotlightConfirmedPrevious(matcher, &previous) != 0 {
         // Keep the first sighting's PTS when the next decoded picture confirms it.
-        output.replaceSubrange((output.count - 4)..<output.count, with: displayValues(previous))
+        let start = output.count - stride + 1
+        output.replaceSubrange(start..<(start + 4), with: displayValues(previous))
       }
       if output.isEmpty { firstResult?() }
       output.append(time)
       output.append(contentsOf: displayValues(p))
+      if includeReferences { output.append(Double(recent)) }
+      if includeMotion {
+        let m = spotlightSceneMotion(matcher)
+        let dx = m.dx * size.width, dy = m.dy * size.height
+        let sign = transform.a * transform.d - transform.b * transform.c < 0 ? -1.0 : 1.0
+        output.append(contentsOf: [(transform.a*dx + transform.c*dy)/bounds.width,
+          (transform.b*dx + transform.d*dy)/bounds.height, sign*m.roll, m.scale, Double(m.valid)])
+      }
       return true
     }
     guard !output.isEmpty else { throw SpotlightError.decode }

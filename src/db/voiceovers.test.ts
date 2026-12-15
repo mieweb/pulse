@@ -1451,6 +1451,8 @@ describe('existing voiceover library upgrade', () => {
       expect(videoRows(draft)).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1809,6 +1811,8 @@ describe('phone persistent-Undo library upgrade', () => {
       expect(videoRows('phone-draft')).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1843,6 +1847,8 @@ describe('phone persistent-Undo library upgrade', () => {
       expect(videoRows('phone-draft')).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,

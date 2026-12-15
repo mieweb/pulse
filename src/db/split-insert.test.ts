@@ -94,6 +94,7 @@ import {
   editBeatTranscripts,
   insertSegments,
   reorderSegments,
+  replaceBeatPicture,
   resetEdit,
   restoreSegments,
   segmentsForDraft,
@@ -2344,4 +2345,36 @@ describe('exact split + insert', () => {
     expect(await segmentsForDraft(t.d)).toEqual(changed);
     expect(has(x.originalFilename)).toBe(true);
   });
+});
+
+it('replaces a beat in its slot with its edits and transcript, and replays both pictures', async () => {
+  const t = await setup();
+  const picture = t.object('stable');
+  const recipe = JSON.stringify({ schemaVersion: 1, algorithm: { name: 'test', version: 1 } });
+  await replaceBeatPicture(
+    t.d,
+    { id: t.a, sourceKey: renderKey(t.before) },
+    { ...picture, thumbnail: null, stabilization: recipe, stabilizationSource: t.video },
+    new AbortController().signal,
+  );
+  const [row, neighbor] = await segmentsForDraft(t.d);
+  expect(neighbor.id).toBe(t.b);
+  expect(row).toMatchObject({
+    id: picture.id,
+    order: t.before.order,
+    label: t.before.label,
+    editState: t.before.editState,
+    stabilizationSource: t.video,
+  });
+  expect(transcript(row.id)[0].file).toBe(picture.originalFilename);
+  const h = conn.getFirstSync<{ h: string }>(
+    'SELECT undo_history AS h FROM drafts WHERE id=?',
+    t.d,
+  );
+  const step = parsePersistedHistory(h?.h, t.d)?.past.at(-1);
+  if (step?.kind !== 'added') throw Error('Missing undo step');
+  const taken = await takeOutSegments(step.ids, step.splits, undefined, t.d);
+  expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(t.video);
+  await restoreSegments(taken!, undefined, t.d, step.splits);
+  expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(picture.originalFilename);
 });

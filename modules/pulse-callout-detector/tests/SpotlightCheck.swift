@@ -3,6 +3,7 @@ import Foundation
 @main enum SpotlightCheck {
   static func main() throws {
     checkGridTranslation()
+    checkChangingAppearance()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let recording = root.appendingPathComponent("assets/callouts/spotlight.mp4")
     let fixtures = root.appendingPathComponent("modules/pulse-callout-detector/tests")
@@ -95,6 +96,38 @@ import Foundation
       preconditionFailure("A superseded request returned a partial trajectory")
     } catch SpotlightError.cancelled {}
     print("Verified VFR predecessor, rotated transition, stationary lookalike, camera zoom, loss, reacquisition and cancellation.")
+  }
+
+  static func checkChangingAppearance() {
+    let w = 128, h = 96, x = 45, y = 48
+    // Move one cell per picture while the detail changes progressively.
+    // The background stays fixed so the tracker must follow the detail itself.
+    func picture(_ step: Int) -> [UInt8] {
+      var pixels = [UInt8](repeating: 105, count: w * h)
+      for dy in -16...16 {
+        for dx in -16...16 {
+          let shear = Int((Double(dy * step) / 150).rounded())
+          let seed = UInt32((dy + 17) * 36 + dx + shear + 18) &* 0x9e3779b9
+          let texture = Int(((seed ^ (seed >> 16)) &* 0x85ebca6b) >> 25)
+          pixels[(y + dy) * w + x + step + dx] = UInt8(28 + texture + step * 3 / 2)
+        }
+      }
+      return pixels
+    }
+    let first = picture(0), refX = Double(x) / Double(w - 1), refY = Double(y) / Double(h - 1)
+    let tracker = spotlightCreate(first, Int32(w), Int32(h), Int32(w), 1, refX, refY)!
+    defer { spotlightDestroy(tracker) }
+    precondition(spotlightRecentFrame(tracker) == -1)
+    for step in 0...36 {
+      let p = spotlightLocate(tracker, picture(step), Int32(w), Int32(h), Int32(w), 1, step == 0 ? 1 : 0)
+      precondition(p.locked == 1 && abs((p.x - refX) * Double(w) - Double(step)) < (step <= 14 ? 0.01 : 1.0),
+                   "Appearance change at picture \(step): \(p)")
+    }
+    precondition(spotlightRecentFrame(tracker) > 0 && spotlightRecentFrame(tracker) <= 36)
+    let blank = [UInt8](repeating: 105, count: w * h)
+    let lost = spotlightLocate(tracker, blank, Int32(w), Int32(h), Int32(w), 1, 0)
+    precondition(spotlightRecentFrame(tracker) == -1)
+    precondition(lost.locked == 0, "Blank picture must break the adaptive lock")
   }
 
   static func checkGridTranslation() {

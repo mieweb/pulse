@@ -844,3 +844,22 @@ plugin). In the embed, Pulse then runs no migrations and no housekeeping on it
 (`guardNewerSchema`, `src/db/client.ts`): it still lists, sends and deletes, while every write that
 creates or edits a draft rejects with `storage.newer_schema`. The catalog says `readOnly`. The Pulse
 app is unchanged: it refuses a newer backup and migrates an older one.
+
+### Stabilized beats
+
+Applying stabilization stores the rendered clip, its original input video reference, and a versioned recipe in the selected timeline slot. The replacement and its Undo receipt commit together. A full-source render shares the original media clock, so the beat retains its trim, speed and other edits. Reopening reads the recipe and restabilizes from the retained input. For earlier recipes the editor reconstructs the edited input first. Remove stabilization restores the original picture. Adding a separate beat is available under More options. The
+record includes the originating draft and beat IDs, source edits, render options,
+reference times, normalized tracking points, mode, strength, zoom, algorithm name
+and version, and tracking statistics. Each landmark reports the number of samples
+and locks and the mean and minimum confidence among locked samples. Confidence is
+a matcher score. A landmark with no locks has no confidence average.
+
+Project exports and library backups containing stabilized beats include a readable
+`pulse.yaml`. Its `sourceVideo` names the original media entry in the archive.
+The project document or backup database carries the same provenance for restore.
+A stabilized beat retains its input even after the original beat is removed.
+Older stabilized renders without a recorded recipe have no provenance to export.
+
+Algorithm version 3 averages tracked positions over a centered window of up to
+100 ms on either side. The window stays inside each continuous run of locked
+samples. This reduces sudden crop movement from noisy matches during a pan.

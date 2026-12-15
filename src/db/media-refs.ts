@@ -35,6 +35,7 @@ export function liveSegmentMediaPaths(
   for (const row of rows) {
     add(row.originalFilename);
     add(row.stillImage);
+    add(row.stabilizationSource);
     add(row.editedFilename);
     if (typeof row.editedFilename === 'string') add(editedThumbRelPath(row.editedFilename));
     add(row.thumbnail);
@@ -63,7 +64,42 @@ export function hasStillImages(conn: SQLiteDatabase): boolean {
 }
 
 function clipMediaFields(conn: SQLiteDatabase) {
-  return hasStillImages(conn) ? { ...clipMedia, stillImage: segments.stillImage } : clipMedia;
+  const columns = conn
+    .getAllSync<{ name: string }>('PRAGMA table_info(segments)')
+    .map((c) => c.name);
+  return {
+    ...clipMedia,
+    ...(columns.includes('still_image') && { stillImage: segments.stillImage }),
+    ...(columns.includes('stabilization_source') && {
+      stabilizationSource: segments.stabilizationSource,
+    }),
+  };
+}
+
+export function assertStabilizationMedia(
+  rows: readonly Record<string, unknown>[],
+  available: ReadonlyMap<string, number>,
+): void {
+  for (const row of rows) {
+    if (row.stabilization == null && row.stabilizationSource == null) continue;
+    if (
+      typeof row.stabilizationSource !== 'string' ||
+      !isSafeMediaPath(row.stabilizationSource) ||
+      !row.stabilizationSource.startsWith(`drafts/${row.draftId}/segments/`) ||
+      (available.get(row.stabilizationSource) ?? 0) <= 0 ||
+      typeof row.stabilization !== 'string'
+    )
+      throw new Error('A stabilized beat is missing its source video or provenance.');
+    const record = JSON.parse(row.stabilization);
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      !Number.isInteger(record.schemaVersion) ||
+      typeof record.algorithm?.name !== 'string' ||
+      !Number.isInteger(record.algorithm?.version)
+    )
+      throw new Error('Invalid stabilization provenance.');
+  }
 }
 
 export function assertStillImageMedia(
@@ -187,6 +223,7 @@ export function assertSafeLibrary(conn: SQLiteDatabase): void {
     throw new Error('Unsafe still image path.');
   const paths = [
     ...strings('segments', 'original_filename'),
+    ...strings('segments', 'stabilization_source'),
 
     ...strings('segments', 'edited_filename'),
     ...strings('segments', 'thumbnail'),

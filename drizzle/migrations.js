@@ -28,16 +28,15 @@ import m0023 from './0023_voiceover_takes.sql';
 import m0024 from './0024_voiceover_record_start.sql';
 import m0025 from './0025_voiceover_corrections.sql';
 import m0026 from './0026_voiceover_take_names.sql';
-// Adds picture lineage, take anchors, and the draft's measured native layout.
 import m0027 from './0027_voiceover_picture.sql';
 import m0028 from './0028_project_native_returns.sql';
-// Descriptions carry whether speech may update them after a timeline edit.
 import m0029 from './0029_project_descriptions.sql';
 import m0030 from './0030_captions_off.sql';
 import m0031 from './0031_callout_overlays.sql';
 import m0032 from './0032_captured_still_image.sql';
 import m0033 from './0033_narration_frame_hold.sql';
 import m0034 from './0034_beat_titles.sql';
+import m0035 from './0035_stabilization_provenance.sql';
 
   export default {
     journal,
@@ -76,6 +75,7 @@ m0030,
 m0031,
 m0032,
 m0033,
-m0034
+m0034,
+m0035
     }
   }

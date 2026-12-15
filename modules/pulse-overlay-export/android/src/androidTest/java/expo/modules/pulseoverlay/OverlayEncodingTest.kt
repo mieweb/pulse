@@ -41,7 +41,17 @@ class OverlayEncodingTest {
       listOf(0, 128, 0, 0, 0, 0))
   }
 
-  private fun checkOverlay(start: Double, end: Double, timesUs: List<Long>, expected: List<Int>) {
+  @Test
+  fun stabilizedCropChangesOnTheSourceFrame() {
+    val crops = listOf(
+      StabilizationFrame().apply { x = 0.4; y = 0.25; w = 0.5 },
+      StabilizationFrame().apply { ms = 999.999; x = 0.15; y = 0.25; w = 0.5 },
+    )
+    checkOverlay(0.0, 2000.0, listOf(0L, 499999L, 999999L, 1500000L),
+      listOf(0, 0, 128, 128), crops)
+  }
+
+  private fun checkOverlay(start: Double, end: Double, timesUs: List<Long>, expected: List<Int>, crops: List<StabilizationFrame> = emptyList()) {
     val test = InstrumentationRegistry.getInstrumentation()
     val context = test.targetContext
     val dir = File.createTempFile("overlay", ".test", context.cacheDir)
@@ -69,8 +79,9 @@ class OverlayEncodingTest {
       }
       val times = OverlayFrameTimes.read(source, listOf(picture)) { false }
       val pictures = OverlayEffect(listOf(TimedPictures(listOf(picture), 160, 96)))
+      val effects = if (crops.isEmpty()) listOf(times, pictures) else listOf(times, pictures, stabilizationTransform(crops))
       val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(source)))
-        .setEffects(Effects(emptyList(), listOf(times, pictures))).build()
+        .setEffects(Effects(emptyList(), effects)).build()
       val output = File(dir, "movie.mp4")
       val done = CountDownLatch(1)
       var failure: ExportException? = null

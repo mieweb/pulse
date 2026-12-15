@@ -108,6 +108,8 @@ export type NewSegment = {
   title?: string | null;
   originalFilename: string;
   stillImage?: string | null;
+  stabilizationSource?: string | null;
+  stabilization?: string | null;
   holdEndMs?: number | null;
   durationMs: number;
   thumbnail?: string | null;
@@ -932,6 +934,89 @@ export async function commitTimelineCuts(
   return result;
 }
 
+/** Swap the picture in the same timeline slot. Both pictures share a source clock,
+ * so trims, narration, captions and overlays retain their existing times. */
+export async function replaceBeatPicture(
+  draftId: string,
+  target: { id: string; sourceKey: string },
+  picture: Pick<
+    NewSegment,
+    'id' | 'originalFilename' | 'thumbnail' | 'stabilization' | 'stabilizationSource'
+  >,
+  signal: AbortSignal,
+) {
+  await beginClipMutation(draftId);
+  await waitForClipWrites();
+  await waitForUndoHistory();
+  const history = db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const all = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const row = all.find((r) => r.id === target.id);
+    if (signal.aborted || !row || renderKey(row) !== target.sourceKey)
+      throw new Error('The beat changed. Reopen stabilization and try again.');
+    const before = additionHistoryBefore(expoDb, draftId);
+    const transcripts = tx
+      .select()
+      .from(clipTranscripts)
+      .where(eq(clipTranscripts.segmentId, row.id))
+      .all();
+    const split: SplitReceipt = {
+      before: {
+        draftId,
+        order: all.map((r) => r.id),
+        rows: savedReplayRows(tx, draftId, [row]),
+        transcripts,
+      },
+      rightId: picture.id,
+      appliedIds: [picture.id],
+      fullyRemoved: false,
+    };
+    noteHeldFiles(tx, takenFiles(split.before));
+    const caption = parseCaptionEdit(row.captionEdit);
+    tx.delete(segments).where(eq(segments.id, row.id)).run();
+    tx.insert(segments)
+      .values({
+        ...row,
+        ...picture,
+        stabilization: picture.stabilization ?? null,
+        stabilizationSource: picture.stabilizationSource ?? null,
+        voiceoverLineage: row.voiceoverLineage ?? row.id,
+        captionEdit:
+          caption?.file === row.originalFilename
+            ? JSON.stringify({ ...caption, file: picture.originalFilename })
+            : row.captionEdit,
+      })
+      .run();
+    if (transcripts.length)
+      tx.insert(clipTranscripts)
+        .values(
+          transcripts.map((t) => ({
+            ...t,
+            segmentId: picture.id,
+            file: t.file === row.originalFilename ? picture.originalFilename : t.file,
+          })),
+        )
+        .run();
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+    const history = checkpointInsertedClips(expoDb, tx, draftId, before, [picture.id], [split]);
+    assertCutHistoryRetained(
+      tx,
+      draftId,
+      [split],
+      'This beat is too large to retain its stabilization undo.',
+    );
+    return history;
+  });
+  invalidateEditWrites([target.id]);
+  acceptUndoAddition(draftId, history.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(history.removed));
+}
+
 /** Shared transaction for additions, standalone splits and bounded transcript cuts. */
 async function commitSegments(
   draftId: string,
@@ -1056,6 +1141,8 @@ async function commitSegments(
             label: String(firstLabel + i),
             title: segment.title ?? null,
             originalFilename: segment.originalFilename,
+            stabilization: segment.stabilization,
+            stabilizationSource: segment.stabilizationSource,
             stillImage: segment.stillImage ?? null,
             holdEndMs: segment.holdEndMs ?? null,
             durationMs: segment.durationMs,
@@ -1402,6 +1489,7 @@ async function deleteRowFiles(seg: Segment, current?: Segment): Promise<void> {
 function rowFiles(seg: Segment): string[] {
   const files = [seg.originalFilename, thumbRelPath(seg.draftId, seg.id)];
   if (seg.editedFilename) files.push(seg.editedFilename, editedThumbRelPath(seg.editedFilename));
+  if (seg.stabilizationSource) files.push(seg.stabilizationSource);
   if (seg.stillImage) files.push(seg.stillImage);
   if (seg.thumbnail) files.push(seg.thumbnail);
   const caption = parseCaptionEdit(seg.captionEdit);
@@ -2221,9 +2309,12 @@ export async function duplicateDraft(draftId: string): Promise<string> {
     // Clips can share an original: each file is copied once.
     const copied = new Set<string>();
     for (const seg of source.segments) {
-      const files = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
-        (f): f is string => !!f,
-      );
+      const files = [
+        seg.originalFilename,
+        seg.editedFilename,
+        seg.stillImage,
+        seg.stabilizationSource,
+      ].filter((f): f is string => !!f);
       for (const rel of files) {
         if (copied.has(rel)) continue;
         copied.add(rel);
@@ -2245,6 +2336,8 @@ export async function duplicateDraft(draftId: string): Promise<string> {
         id: newIds.get(seg.id)!,
         draftId: copyId,
         originalFilename: remap(seg.originalFilename),
+        stabilization: seg.stabilization,
+        stabilizationSource: seg.stabilizationSource ? remap(seg.stabilizationSource) : null,
         stillImage: seg.stillImage ? remap(seg.stillImage) : null,
         editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
         thumbnail,
@@ -2471,9 +2564,12 @@ export async function prepareClipsCopy(
   const copiedFrom = new Set<string>();
   try {
     for (const [i, seg] of rows.entries()) {
-      const sources = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
-        (f): f is string => !!f,
-      );
+      const sources = [
+        seg.originalFilename,
+        seg.editedFilename,
+        seg.stillImage,
+        seg.stabilizationSource,
+      ].filter((f): f is string => !!f);
       let ok = true;
       for (const rel of sources) ok = ok && (await copy(rel));
       if (ok) {
@@ -2486,6 +2582,8 @@ export async function prepareClipsCopy(
           id,
           title: seg.title,
           originalFilename: remap(seg.originalFilename),
+          stabilization: seg.stabilization,
+          stabilizationSource: seg.stabilizationSource ? remap(seg.stabilizationSource) : null,
           stillImage: seg.stillImage ? remap(seg.stillImage) : null,
           holdEndMs: seg.holdEndMs,
           durationMs: seg.durationMs,
@@ -2509,9 +2607,13 @@ export async function prepareClipsCopy(
   // The files of clips skipped part-way (their cover, a first file) go now.
   const used = new Set(
     copies.flatMap((c) =>
-      [c.originalFilename, c.editedFilename, c.stillImage, c.thumbnail].filter(
-        (f): f is string => !!f,
-      ),
+      [
+        c.originalFilename,
+        c.editedFilename,
+        c.stillImage,
+        c.stabilizationSource,
+        c.thumbnail,
+      ].filter((f): f is string => !!f),
     ),
   );
   deleteWritten(used);

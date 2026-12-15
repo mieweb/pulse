@@ -6,6 +6,7 @@ import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { quickCheckOk } from '@/db/durability';
 import {
   assertSafeLibrary,
+  assertStabilizationMedia,
   assertStillImageMedia,
   hasStillImages,
   isSafeMediaPath,
@@ -30,6 +31,7 @@ import { ensureFreeSpace, nativeMd5 } from '@/utils/disk-space';
 import { absolutize, toFileUri } from '@/utils/file-store';
 import { migrateSchema } from '@/db/migrate-schema';
 import { plainPath, yieldToUi, zipFlat } from './native-zip';
+import { BEAT_YAML, beatYaml } from './beat-yaml';
 import { exportWorkspace } from './workspace';
 import { documentDir } from '@/utils/storage-root';
 import { databaseDir } from '@/db/database-dir';
@@ -97,6 +99,17 @@ function checkUndoMedia(
   available: ReadonlyMap<string, number>,
   omitStale = false,
 ): void {
+  if (
+    conn
+      .getAllSync<{ name: string }>('PRAGMA table_info(segments)')
+      .some((c) => c.name === 'stabilization')
+  )
+    assertStabilizationMedia(
+      conn.getAllSync(
+        'SELECT draft_id AS draftId,stabilization,stabilization_source AS stabilizationSource FROM segments WHERE stabilization IS NOT NULL OR stabilization_source IS NOT NULL',
+      ),
+      available,
+    );
   if (hasStillImages(conn)) {
     assertStillImageMedia(
       conn.getAllSync(
@@ -163,6 +176,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
     const copy = openDatabaseSync(DATABASE, { useNewConnection: true }, plainPath(stage.uri));
     let version: number | null;
     let media: string[];
+    let beats: Record<string, unknown>[] = [];
     try {
       backupDatabaseSync({ sourceDatabase: conn, destDatabase: copy });
       copy.execSync('PRAGMA journal_mode = DELETE;'); // one self-contained file, no -wal beside it
@@ -171,6 +185,15 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       clearNativeReturns(copy);
       clearLocalTables(copy); // this phone's outbox, receipts and installation id stay here
       version = schemaVersion(copy);
+      if (
+        copy
+          .getAllSync<{ name: string }>('PRAGMA table_info(segments)')
+          .some((c) => c.name === 'stabilization') &&
+        copy.getFirstSync('SELECT 1 FROM segments WHERE stabilization IS NOT NULL LIMIT 1')
+      )
+        beats = copy.getAllSync(
+          'SELECT id,draft_id AS draftId,sort_order AS "order",original_filename AS originalFilename,stabilization_source AS stabilizationSource,stabilization FROM segments',
+        );
       // The files the COPY's rows reference, so the manifest matches the database in it.
       media = [...referencedMediaPaths(copy)]
         .filter((p) => !isExport(p) && new File(absolutize(p)).exists)
@@ -191,7 +214,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
       ...media.map((p) => ({ path: p, file: new File(absolutize(p)) })),
     ];
     await zipFlat(sources, stage, out, {
-      names: [MANIFEST],
+      names: beats.length ? [MANIFEST, BEAT_YAML] : [MANIFEST],
       write: (files) => {
         const manifest: BackupManifest = {
           format: BACKUP_FORMAT,
@@ -200,6 +223,7 @@ export async function createLibraryBackup(conn: SQLiteDatabase, now: number): Pr
           createdAt: now,
           files,
         };
+        if (beats.length) new File(stage, BEAT_YAML).write(beatYaml(beats, files));
         new File(stage, MANIFEST).write(JSON.stringify(manifest));
       },
     });
