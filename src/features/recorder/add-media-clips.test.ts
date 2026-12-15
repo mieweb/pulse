@@ -60,10 +60,10 @@ const mockConform = jest.fn<typeof import('@/utils/contract-gate').conformToCont
 jest.mock('@/utils/contract-gate', () => ({
   conformToContract: (...args: Parameters<typeof mockConform>) => mockConform(...args),
 }));
-const mockThumbnail = jest.fn(async (_video: string, _out: string) => false);
+const mockThumbnail = jest.fn<typeof import('@/utils/video').generateThumbnailFile>();
 jest.mock('@/utils/video', () => ({
   getDurationMs: async () => 3000,
-  generateThumbnailFile: (video: string, out: string) => mockThumbnail(video, out),
+  generateThumbnailFile: (...args: Parameters<typeof mockThumbnail>) => mockThumbnail(...args),
   coverFailed: () => {},
   markCoverInFlight: () => {},
 }));
@@ -442,6 +442,52 @@ describe('addMediaClips', () => {
     });
     expect(result).toMatchObject({ cancelled: false, skipped: [] });
     expect(result.added).toHaveLength(1);
+  });
+});
+
+describe('stabilized beat covers', () => {
+  it.each(['replace', 'copy'])('renders the retained edit for %s', async (action) => {
+    const draftId = await createDraft();
+    const editState = JSON.stringify({
+      startMs: 750,
+      endMs: 2750,
+      speed: 1,
+      rotation: 1,
+      flipped: true,
+      crop: { x: 0.2, y: 0.1, w: 0.5, h: 0.7 },
+    });
+    await addSegment(draftId, {
+      id: `${draftId}-original`,
+      originalFilename: `drafts/${draftId}/segments/source.mp4`,
+      durationMs: 3000,
+      editedDurationMs: 2000,
+      editState,
+    });
+    const [source] = await segmentsForDraft(draftId);
+    const original = join(env.docDir, source.originalFilename);
+    mkdirSync(dirname(original), { recursive: true });
+    writeFileSync(original, 'original');
+    const segmentId = `${draftId}-stabilized`;
+    mockThumbnail.mockImplementation(async (_video, out) => {
+      writeFileSync(out.replace(/^file:\/\//, ''), 'cover');
+      return true;
+    });
+    await storeClip(video('stabilized').uri, {
+      draftId,
+      segmentId,
+      replace: action === 'replace' ? { id: source.id, sourceKey: renderKey(source) } : undefined,
+      copyEdits: source,
+      owned: false,
+      signal: signal(),
+      anchor: { at: 'end' },
+    });
+    const stored = (await segmentsForDraft(draftId)).find((row) => row.id === segmentId)!;
+    expect(stored.editState).toBe(editState);
+    expect(mockThumbnail).toHaveBeenCalledWith(
+      expect.stringContaining(stored.originalFilename),
+      expect.stringContaining(stored.thumbnail!),
+      { editState, startMs: 750 },
+    );
   });
 });
 

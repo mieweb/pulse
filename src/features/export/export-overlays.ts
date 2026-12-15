@@ -72,6 +72,7 @@ export function makeExportOverlays(
         saved,
         clips.map((s, i) => ({
           id: s.id,
+          stabilization: s.stabilization,
           edit: { ...windows[i], startMs: windows[i].inMs },
           merge: { endMs: windows[i].outMs, holdEndMs: s.holdEndMs ?? undefined },
         })),

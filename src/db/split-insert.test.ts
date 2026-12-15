@@ -79,6 +79,7 @@ import { makeExportOverlays } from '@/features/export/export-overlays';
 // eslint-disable-next-line import/no-restricted-paths -- sample the painted state as the compositor does
 import { sampleAt } from '@/features/transcription/overlay-timing';
 import { makeFollowTrack } from '@/core/media/callout-follow';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
@@ -2350,11 +2351,54 @@ describe('exact split + insert', () => {
 it('replaces a beat in its slot with its edits and transcript, and replays both pictures', async () => {
   const t = await setup();
   const picture = t.object('stable');
-  const recipe = JSON.stringify({ schemaVersion: 1, algorithm: { name: 'test', version: 1 } });
+  const follow = makeFollowTrack(
+    {
+      startMs: 500,
+      endMs: 3500,
+      referenceMs: 500,
+      referenceX: 0.375,
+      referenceY: 0.5,
+      video: { width: 1600, height: 900, rotation: 0 },
+    },
+    [[500, 0.375, 0.5, 1, true]],
+  );
+  const callouts = JSON.stringify([
+    {
+      id: 'target',
+      type: 'circle',
+      x: 0.5,
+      y: 0.375,
+      startMs: 500,
+      endMs: 3500,
+      frameMs: 40,
+      follow,
+    },
+  ]);
+  conn.runSync('UPDATE segments SET callouts=? WHERE id=?', callouts, t.a);
+  const motion = (s: Segment) => makeExportOverlays([s]).callouts[0].motion;
+  const original = motion({ ...t.before, callouts });
+  const recipe = JSON.stringify({
+    schemaVersion: 1,
+    algorithm: { name: 'test', version: 1 },
+    ...stabilizationGeometry(
+      [
+        { ms: 500, x: 0.25, y: 0.25, w: 0.5 },
+        { ms: 1500, x: 0.5, y: 0.25, w: 0.5 },
+      ],
+      1600,
+      900,
+    ),
+  });
   await replaceBeatPicture(
     t.d,
     { id: t.a, sourceKey: renderKey(t.before) },
-    { ...picture, thumbnail: null, stabilization: recipe, stabilizationSource: t.video },
+    {
+      id: picture.id,
+      originalFilename: picture.originalFilename,
+      thumbnail: null,
+      stabilization: recipe,
+      stabilizationSource: t.video,
+    },
     new AbortController().signal,
   );
   const [row, neighbor] = await segmentsForDraft(t.d);
@@ -2367,6 +2411,10 @@ it('replaces a beat in its slot with its edits and transcript, and replays both 
     stabilizationSource: t.video,
   });
   expect(transcript(row.id)[0].file).toBe(picture.originalFilename);
+  expect(row.callouts).toBe(callouts);
+  const rendered = motion(row);
+  expect(rendered).not.toEqual(original);
+  expect(rendered).toMatchObject([{ visible: true }, { visible: false }]);
   const h = conn.getFirstSync<{ h: string }>(
     'SELECT undo_history AS h FROM drafts WHERE id=?',
     t.d,
@@ -2375,6 +2423,51 @@ it('replaces a beat in its slot with its edits and transcript, and replays both 
   if (step?.kind !== 'added') throw Error('Missing undo step');
   const taken = await takeOutSegments(step.ids, step.splits, undefined, t.d);
   expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(t.video);
+  expect(motion((await segmentsForDraft(t.d))[0])).toEqual(original);
   await restoreSegments(taken!, undefined, t.d, step.splits);
   expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(picture.originalFilename);
+  expect(motion((await segmentsForDraft(t.d))[0])).toEqual(rendered);
+  await replaceBeatPicture(
+    t.d,
+    { id: row.id, sourceKey: renderKey(row) },
+    { id: t.d + '-restored', originalFilename: t.video, thumbnail: null },
+    new AbortController().signal,
+  );
+  const restored = (await segmentsForDraft(t.d))[0];
+  expect(restored.callouts).toBe(callouts);
+  expect(motion(restored)).toEqual(original);
+});
+
+it('keeps an older stabilized beat and its Follow path intact when its crop geometry is unknown', async () => {
+  const t = await setup();
+  const follow = makeFollowTrack(
+    {
+      startMs: 0,
+      endMs: 1000,
+      referenceMs: 0,
+      referenceX: 0.5,
+      referenceY: 0.5,
+      video: { width: 900, height: 1600, rotation: 0 },
+    },
+    [[0, 0.5, 0.5, 1, true]],
+  );
+  const callouts = JSON.stringify([
+    { id: 'target', type: 'arrow', x: 0.5, y: 0.5, startMs: 0, endMs: 1000, follow },
+  ]);
+  conn.runSync(
+    'UPDATE segments SET callouts=?, stabilization=?, stabilization_source=? WHERE id=?',
+    callouts,
+    '{"schemaVersion":1}',
+    t.video,
+    t.a,
+  );
+  await expect(
+    replaceBeatPicture(
+      t.d,
+      { id: t.a, sourceKey: renderKey(t.before) },
+      { id: t.d + '-restored', originalFilename: t.video, thumbnail: null },
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/Stay fixed/);
+  expect((await segmentsForDraft(t.d))[0]).toMatchObject({ id: t.a, callouts });
 });

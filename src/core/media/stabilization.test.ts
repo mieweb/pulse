@@ -37,6 +37,33 @@ it('rejects an independently moving foreground landmark in scene mode', () => {
   expect(sceneShake(tracks, anchor)[1]).toEqual([50, anchor.x, anchor.y, 1, true]);
 });
 
+it.each([9 / 16, 16 / 9])(
+  'returns to the same scene crop after a camera move and its inverse at aspect %f',
+  (aspect) => {
+    const frames: ReferenceTrackingFrame[] = [
+      [0, 0.5, 0.5, 1, true],
+      [33, 0.5, 0.5, 1, true],
+      [66, 0.5, 0.5, 1, true],
+    ];
+    const dx = 0.025,
+      roll = 0.05,
+      scale = 1.04;
+    frames[1].motion = { dx, dy: 0, roll, scale };
+    // Undo the translation in the rotated, scaled coordinate system.
+    frames[2].motion = {
+      dx: (-Math.cos(roll) * dx) / scale,
+      dy: (Math.sin(roll) * dx * aspect) / scale,
+      roll: -roll,
+      scale: 1 / scale,
+    };
+    const [first, middle, last] = cameraCrops(frames, frames, { x: 0.5, y: 0.5 }, 1, aspect, true);
+    expect(middle.x).toBeGreaterThan(first.x);
+    expect(last.x).toBeCloseTo(first.x, 8);
+    expect(last.y).toBeCloseTo(first.y, 8);
+    expect(last.angle).toBeCloseTo(first.angle, 8);
+  },
+);
+
 it('applies the selected fraction of target movement before zoom', () => {
   const strength = 0.5;
   const [first, second] = stabilizationCrops(track, anchor, strength);

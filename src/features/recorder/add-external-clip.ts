@@ -11,7 +11,7 @@ import {
   thumbRelPath,
 } from '@/utils/file-store';
 import type { RecorderFormat } from '@/utils/import-normalization';
-import { STILL_FALLBACK_MS } from '@/utils/segment-window';
+import { parseEdit, STILL_FALLBACK_MS } from '@/utils/segment-window';
 import { generateThumbnailFile, getDurationMs } from '@/utils/video';
 
 import { importLog } from './import-log';
@@ -197,7 +197,13 @@ export async function storeClip(
     }
     // The cover first, then the row: an import can be cancelled while its cover renders, and then
     // nothing is added.
-    const ok = await generateThumbnailFile(absolutize(originalFilename), absolutize(thumbRel));
+    const editState = copyEdits?.editState;
+    const edit = parseEdit(editState);
+    const ok = await generateThumbnailFile(
+      absolutize(originalFilename),
+      absolutize(thumbRel),
+      editState && edit ? { editState, startMs: edit.startMs } : undefined,
+    );
     if (signal.aborted) {
       discard();
       return false;

@@ -25,6 +25,15 @@ export function previewPoint(point: Point, crop: Crop, aspect: number): Point {
   return { x: 0.5 + p.x / crop.w, y: 0.5 + p.y / crop.w };
 }
 
+/** Map an observation on the rendered picture back to the retained source. */
+export function sourcePoint(point: Point, crop: Crop, aspect: number): Point {
+  const p = rotate(point.x - 0.5, point.y - 0.5, crop.angle ?? 0, aspect);
+  return {
+    x: Math.max(0, Math.min(1, crop.x + (0.5 + p.x) * crop.w)),
+    y: Math.max(0, Math.min(1, crop.y + (0.5 + p.y) * crop.w)),
+  };
+}
+
 // Symmetric, time-weighted smoothing preserves slow camera moves and does not
 // anticipate a missing sample by counting a burst of short frames more heavily.
 function smooth(path: Pose[], times: number[], sigma: number): Pose[] {
@@ -73,8 +82,10 @@ export function cameraCrops(
     const m = f.motion;
     if (m) {
       const prev = frames[Math.max(0, i - 1)];
-      const px = scene ? 0 : prev[1] - 0.5,
-        py = scene ? 0 : prev[2] - 0.5;
+      // Each transform acts on the previous image. Follow the original frame
+      // center through the scene, or measure motion at the last tracked point.
+      const px = scene ? x : prev[1] - 0.5,
+        py = scene ? y : prev[2] - 0.5;
       const d = rotate(px, py, m.roll, aspect);
       x += m.dx + m.scale * d.x - px;
       y += m.dy + m.scale * d.y - py;

@@ -128,8 +128,15 @@ landmark displays **Tracking lost**. **Inspect matcher template** shows the
 earlier region retained by the matcher, when available. In Scene mode, **Next**
 selects another landmark.
 
-Stabilization algorithm version 7 also estimates camera translation and roll
-from features spread across the frame. A centered time window smooths the
+Stabilization algorithm version 8 follows the original frame center through each
+successive translation, rotation and scale change in Scene mode. A camera move
+followed by its inverse returns to the same framing. A centered time window smooths the
 camera path while preserving slower moves. Point mode rotates around the
 chosen detail. The crop uses one zoom throughout the clip. Scene mode eases near its 1.5× limit. Point mode can crop up to 8× to hold the selected detail during large movements. A broader local patch with a reverse-match check helps bridge rapid turns.
 To compare versions on a saved draft, generate a fresh preview from the source beat.
+
+For a split or trimmed beat, tracking uses the selected source interval, including
+the picture held at its start. Preview and the confidence timeline use that same
+interval. On macOS, the AVFoundation tracker rejected a full 37,000-picture scan
+at its 36,000-picture limit. A two-second window starting at 1,200,010 ms returned
+61 pictures, including the one that began at 1,200,000 ms.

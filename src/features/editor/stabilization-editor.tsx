@@ -1,7 +1,7 @@
 import { merge, probe, thumbnail, type MergeOptions, type MergeClip } from '@mieweb/pulse-editor';
 import { useEventListener } from 'expo';
 import { StabilizationReferences } from './stabilization-references';
-import { confidenceBins, frameIndexAt } from './stabilization-confidence';
+import { confidenceBins, frameIndexAt, stabilizationWindow } from './stabilization-confidence';
 import { randomUUID } from 'expo-crypto';
 import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 import { Children, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -24,6 +24,7 @@ import {
 } from '../../../modules/pulse-callout-detector';
 import { encodeStabilization } from '../../../modules/pulse-overlay-export';
 import { cameraCrops, previewPoint } from '@/core/media/stabilization-camera';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import { sceneShake, stabilizationCrops } from '@/core/media/stabilization';
 import { holdMediaPaths } from '@/core/media-holds';
 import { stabilizationAlgorithm, trackingSummary } from '@/core/media/stabilization-provenance';
@@ -36,7 +37,12 @@ import type { Segment } from '@/db/schema';
 import type { EditorClip } from './use-editor-draft';
 
 type Point = { x: number; y: number };
-type Source = { uri: string; image: string; duration: number; reference: number };
+type Source = {
+  uri: string;
+  image: string;
+  duration: number;
+  window: ReturnType<typeof stabilizationWindow>;
+};
 const center = { x: 0.5, y: 0.5 };
 const landmarks = [
   { x: 0.2, y: 0.25 },
@@ -156,10 +162,22 @@ export function StabilizationEditor({
   const [analysis, setAnalysis] = useState<TrackingDetails | null>(null);
   const [stampedPreview, setStampedPreview] = useState(false);
   const player = useVideoPlayer(result || null, (p) => {
-    p.loop = true;
+    if (source && result) p.currentTime = source.window.startMs / 1000;
     p.timeUpdateEventInterval = 1 / 30;
   });
-  useEventListener(player, 'timeUpdate', ({ currentTime }) => setTimeMs(currentTime * 1000));
+  function restartPreview() {
+    if (!playing || !source || !result) return;
+    seekPlayer(player, source.window.startMs / 1000);
+    setTimeMs(source.window.startMs);
+    player.play();
+  }
+  useEventListener(player, 'playToEnd', restartPreview);
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
+    if (!source || !result) return;
+    const ms = currentTime * 1000;
+    if (playing && ms >= source.window.endMs) restartPreview();
+    else setTimeMs(Math.max(source.window.startMs, ms));
+  });
   useEffect(() => {
     if (result && playing) player.play();
     else player.pause();
@@ -226,14 +244,19 @@ export function StabilizationEditor({
         duration = info.video.durationMs || info.durationMs;
         setDimensions({ ...selection.options, ...displaySize(info.video) });
       }
-      reference = Math.max(0, Math.min(duration - 1, reference));
-      const frame = await thumbnail(uri, { timeMs: reference, maxWidth: 720, maxHeight: 960 });
+      const window = stabilizationWindow(selection.merge, duration, reference);
+      const frame = await thumbnail(uri, {
+        timeMs: window.referenceMs,
+        maxWidth: 720,
+        maxHeight: 960,
+      });
       if (controller.signal.aborted) {
         deleteQuietly(frame.uri);
         return;
       }
       owned.add(frame.uri);
-      setSource({ uri, image: frame.uri, duration, reference });
+      setSource({ uri, image: frame.uri, duration, window });
+      setTimeMs(window.startMs);
       if (saved) setResult(saved.render);
       setStatus('');
     }
@@ -269,7 +292,7 @@ export function StabilizationEditor({
     setAnalysis(null);
     setStampedPreview(false);
 
-    setTimeMs(0);
+    setTimeMs(source?.window.startMs ?? 0);
     setResult('');
     provenance.current = null;
     setLost(false);
@@ -305,9 +328,7 @@ export function StabilizationEditor({
                 ...landmark,
                 includeReferences: true,
                 includeMotion: tracks.length === 0,
-                startMs: 0,
-                endMs: source.duration,
-                referenceMs: source.reference,
+                ...source.window,
               },
               controller.signal,
             ),
@@ -339,7 +360,7 @@ export function StabilizationEditor({
         frames,
         tracks: cachedTrack.current!.tracks,
         crops,
-        bins: confidenceBins(frames, source.duration),
+        bins: confidenceBins(frames, source.window),
       };
       if (inspectSaved) {
         setAnalysis(details);
@@ -360,25 +381,26 @@ export function StabilizationEditor({
         return;
       }
       const { uri: _sourceUri, ...sourceEdit } = selection.merge;
+      const fullSource = !saved || !!saved.recipe.fullSource;
       provenance.current = JSON.stringify({
         schemaVersion: 1,
         algorithm: stabilizationAlgorithm,
         originBeatId: saved?.recipe.originBeatId ?? selection.originBeatId,
         originDraftId: saved?.recipe.originDraftId ?? selection.originDraftId,
-        sourceEdit: saved?.recipe.sourceEdit ?? sourceEdit,
-        fullSource: saved ? !!saved.recipe.fullSource : true,
+        sourceEdit: fullSource ? sourceEdit : saved.recipe.sourceEdit,
+        fullSource,
         renderOptions: dimensions,
-        sourceReferenceMs: selection.referenceMs,
-        referenceMs: source.reference,
+        sourceReferenceMs: fullSource ? source.window.referenceMs : selection.referenceMs,
+        referenceMs: source.window.referenceMs,
         durationMs: source.duration,
-        coordinateSpace:
-          saved && !saved.recipe.fullSource
-            ? 'upright-edited-beat-normalized'
-            : 'upright-source-video-normalized',
+        coordinateSpace: fullSource
+          ? 'upright-source-video-normalized'
+          : 'upright-edited-beat-normalized',
         mode: scene ? 'scene' : 'point',
         anchor,
         strength,
         zoom: 1 / crops[0].w,
+        ...stabilizationGeometry(crops, dimensions.width, dimensions.height),
         landmarks: cachedTrack.current!.summaries,
         sampledFrames: frames.length,
         lockedFrames: frames.filter((f) => f[4]).length,
@@ -401,7 +423,7 @@ export function StabilizationEditor({
   function storeRender(uri: string, recipe: string | null, signal: AbortSignal, replace: boolean) {
     return storeClip(uri, {
       replace: replace ? selection.target : undefined,
-      copyEdits: replace ? undefined : segment,
+      copyEdits: segment,
       draftId,
       segmentId: randomUUID(),
       owned: false,
@@ -493,8 +515,11 @@ export function StabilizationEditor({
     : measured?.[4]
       ? { ms: measured[0], x: measured[1], y: measured[2] }
       : undefined;
+  const startMs = source?.window.startMs ?? 0;
+  const windowMs = (source?.window.endMs ?? 1) - startMs;
+  const elapsedMs = timeMs - startMs;
   function seek(ms: number) {
-    const position = Math.max(0, Math.min((source?.duration ?? 1) - 1, ms));
+    const position = Math.max(startMs, Math.min(startMs + windowMs - 1, ms));
     setPlaying(false);
     player.pause();
     seekPlayer(player, position / 1000);
@@ -690,8 +715,11 @@ export function StabilizationEditor({
                   selected={debug}
                   press={() => {
                     if (debug) return;
-                    if (!analysis && savedDetails && result === saved?.render) {
-                      setAnalysis(savedDetails);
+                    if (!analysis && savedDetails && source && result === saved?.render) {
+                      setAnalysis({
+                        ...savedDetails,
+                        bins: confidenceBins(savedDetails.frames, source.window),
+                      });
                     } else if (!analysis && saved) {
                       void preview(point, true);
                       return;
@@ -795,14 +823,14 @@ export function StabilizationEditor({
                     <Text style={{ color: 'white' }}>
                       {scene ? 'Scene tracking' : 'Point tracking'} ·{' '}
                       {sample[4] ? Math.round(sample[3] * 100) + '% confidence' : 'Lost'} ·{' '}
-                      {(timeMs / 1000).toFixed(1)} s
+                      {(elapsedMs / 1000).toFixed(1)} s
                     </Text>
                     <Pressable
                       accessibilityRole="adjustable"
                       accessibilityLabel="Tracking confidence timeline"
                       accessibilityValue={{
                         text:
-                          (timeMs / 1000).toFixed(1) +
+                          (elapsedMs / 1000).toFixed(1) +
                           ' seconds, ' +
                           (sample[4]
                             ? Math.round(sample[3] * 100) + '% confidence'
@@ -813,7 +841,7 @@ export function StabilizationEditor({
                         seek(timeMs + (e.nativeEvent.actionName === 'increment' ? 500 : -500))
                       }
                       onPress={(e) =>
-                        seek((source.duration * e.nativeEvent.locationX) / timelineWidth.current)
+                        seek(startMs + (windowMs * e.nativeEvent.locationX) / timelineWidth.current)
                       }
                       onLayout={(e) => {
                         timelineWidth.current = e.nativeEvent.layout.width;
@@ -840,7 +868,7 @@ export function StabilizationEditor({
                         <View
                           style={{
                             position: 'absolute',
-                            left: `${Math.min(99.5, (100 * timeMs) / source.duration)}%`,
+                            left: `${Math.min(99.5, (100 * elapsedMs) / windowMs)}%`,
                             height: 23,
                             width: 2,
                             backgroundColor: 'white',

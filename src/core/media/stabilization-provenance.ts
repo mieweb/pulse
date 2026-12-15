@@ -3,7 +3,7 @@ import type { TrackingFrame } from '../../../modules/pulse-callout-detector';
 // Bump the algorithm version whenever tracking, smoothing or framing semantics change.
 export const stabilizationAlgorithm = {
   name: 'pulse-landmark-stabilization',
-  version: 7,
+  version: 8,
   cameraSmoothingMs: 450,
   edgeEaseFraction: 0.025,
   shakeReserve: 0.12,

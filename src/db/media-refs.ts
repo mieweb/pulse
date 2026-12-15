@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { assertProjectCallouts } from '@/core/media/callout';
+import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { historyMediaPaths, parsePersistedHistory } from '@/db/persisted-history';
 import {
   editedThumbRelPath,
@@ -99,6 +100,7 @@ export function assertStabilizationMedia(
       !Number.isInteger(record.algorithm?.version)
     )
       throw new Error('Invalid stabilization provenance.');
+    if (record.cropPath !== undefined) readStabilizationGeometry(row.stabilization);
   }
 }
 

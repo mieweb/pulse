@@ -854,6 +854,20 @@ and version, and tracking statistics. Each landmark reports the number of sample
 and locks and the mean and minimum confidence among locked samples. Confidence is
 a matcher score. A landmark with no locks has no confidence average.
 
+Tracking uses the beat's trim on the original media clock. The full-length render
+holds the first and last crops outside the analyzed interval. Both replacement and
+separate-copy covers use the beat's trimmed first frame, crop, rotation and flip.
+
+Version 8 recipes keep a compact `cropPath` alongside the zoom. Preview and export
+use it to place Follow targets from the retained source onto the stabilized picture
+before applying the beat's own edits. For a new target on a stabilized beat, Pulse
+tracks the rendered video and maps the measurements back to the original source.
+This keeps the original samples intact through
+restabilization, removal and Undo, even without optional tracking details.
+Older renders without a crop path cannot identify which picture a Follow target
+was tracked against. Switch those spotlights to **Stay fixed** before changing
+or removing that stabilization.
+
 **Save tracking details to beat** adds a versioned trackingDetails record to the recipe. It includes timestamped landmark positions, confidence and lock flags, matcher reference coordinates, available scene motion, crop transforms and confidence bins. The record identifies the measurement algorithm and whether the measurements were recalculated. Reference pictures are sampled from the retained source. Reopening the beat uses the saved measurements.
 
 Project exports and library backups containing stabilized beats include a readable

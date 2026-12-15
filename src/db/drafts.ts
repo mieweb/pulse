@@ -15,7 +15,8 @@ import {
   voiceoverRelPath,
 } from '@/utils/file-store';
 import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip-anchor';
-import { copyCallouts } from '@/core/media/callout';
+import { calloutsFromSegment, copyCallouts } from '@/core/media/callout';
+import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { acceptUndoAddition } from '@/core/undo-additions';
@@ -986,6 +987,16 @@ export async function replaceBeatPicture(
     const row = all.find((r) => r.id === target.id);
     if (signal.aborted || !row || renderKey(row) !== target.sourceKey)
       throw new Error('The beat changed. Reopen stabilization and try again.');
+    // Follow paths are stored on the retained source and projected at playback.
+    // Earlier renders did not say which picture a spotlight was tracked against.
+    if (row.callouts && calloutsFromSegment(row).some((c) => c.follow)) {
+      if (row.stabilization && !readStabilizationGeometry(row.stabilization))
+        throw new Error(
+          'Switch tracked spotlights to Stay fixed before changing this older stabilization.',
+        );
+      if (picture.stabilization && !readStabilizationGeometry(picture.stabilization))
+        throw new Error('Recreate the stabilization preview to preserve tracked spotlights.');
+    }
     const before = additionHistoryBefore(expoDb, draftId);
     const transcripts = tx
       .select()
