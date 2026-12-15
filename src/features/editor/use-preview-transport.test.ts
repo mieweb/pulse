@@ -93,6 +93,7 @@ function preview(...landings: ReturnType<typeof gate>[]) {
     play: jest.fn(),
     pause: jest.fn(),
     setScrubbing: jest.fn(),
+    setPlaybackRate: jest.fn(),
     snapshot: async () => '',
     stats: () => ({
       firstFrameMs: -1,
@@ -590,5 +591,108 @@ describe('previewBuildFailed', () => {
         status({ ready: true, durationMs: 5000, error: 'Voiceover was cancelled' }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('full-screen playback', () => {
+  function useTestPlayback(playing: boolean, ...landings: ReturnType<typeof gate>[]) {
+    const { ref, seek } = preview(...landings);
+    const { ctl, values } = usePreviewTransport();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(2000, playing);
+    mockFrame();
+    return { ctl, values, ref, seek };
+  }
+
+  it('runs the playhead at double speed only for the hold without restarting playback', () => {
+    const { ctl, ref } = useTestPlayback(true);
+    jest.advanceTimersByTime(25);
+    mockFrame();
+    ctl.startHold();
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(2225);
+    ctl.endHold();
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(2325);
+    expect(ref.setPlaybackRate).toHaveBeenNthCalledWith(1, 2);
+    expect(ref.setPlaybackRate).toHaveBeenNthCalledWith(2, 1);
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.pause).not.toHaveBeenCalled();
+    expect(ref.seek).not.toHaveBeenCalled();
+  });
+
+  it.each(['endHold', 'exitFullScreen'] as const)('%s restores a paused start', (finish) => {
+    const { ctl, ref } = useTestPlayback(false);
+    ctl.startHold();
+    expect(ref.play).toHaveBeenCalledTimes(1);
+    ctl.onTime(2450, true);
+    ctl[finish]();
+    ctl.endHold();
+    expect(ref.pause).toHaveBeenCalledTimes(1);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(ctl.playing).toBe(false);
+  });
+
+  it('does not start after a short hold ends while a seek is outstanding', async () => {
+    const landing = gate();
+    const { ctl, ref } = useTestPlayback(false, landing);
+    ctl.seekTo(4500);
+    ctl.startHold();
+    ctl.endHold();
+    landing.resolve(4500);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+  });
+
+  it('the hands-free button survives a touch release and resets at end or exit', () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.toggleDoubleSpeed();
+    ctl.endHold();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(2);
+    ctl.exitFullScreen();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(ctl.playing).toBe(true);
+    ctl.toggleDoubleSpeed();
+    ctl.onTime(10000, false);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(ctl.fast).toBeNull();
+  });
+
+  it.each([true, false])(
+    'seeks exactly before restoring playback (playing=%s)',
+    async (playing) => {
+      const moving = gate();
+      const final = gate();
+      const { ctl, ref, seek } = useTestPlayback(playing, moving, final);
+      ctl.beginPreviewScrub();
+      expect(ctl.dragging).toBe(true);
+      expect(ref.setScrubbing).toHaveBeenCalledWith(true);
+      ctl.onTarget(3900);
+      ctl.endPreviewScrub(4200);
+      ctl.onTarget(4100); // late UI frame from before release
+      expect(ctl.dragging).toBe(false);
+      expect(ref.setScrubbing).toHaveBeenLastCalledWith(false);
+      moving.resolve(3900);
+      await drain();
+      expect(seek.mock.calls).toEqual([[3900], [4200]]);
+      expect(ref.play).not.toHaveBeenCalled();
+      final.resolve(4200);
+      await drain();
+      expect(ctl.getPlayheadMs()).toBe(4200);
+      expect(ref.play).toHaveBeenCalledTimes(playing ? 1 : 0);
+    },
+  );
+
+  it('a pause during a drag cancels automatic resume', async () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.beginPreviewScrub();
+    ctl.pause();
+    ctl.endPreviewScrub(3000);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
   });
 });

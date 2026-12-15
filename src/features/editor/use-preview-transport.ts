@@ -10,6 +10,8 @@ import { claimAudioSession } from '@/utils/audio-session';
 /** What drives the preview's seeks: nothing, the strip's scrub, or a trim handle. */
 export const Mode = { idle: 0, scrub: 1, trim: 2 } as const;
 
+type FastPlayback = 'button' | 'hold' | 'holdFromPause' | null;
+
 /** The playhead and the preview's state on the UI thread (read them in worklets, not in render). */
 export type PlayheadValues = {
   /** Timeline time under the playhead, ms. */
@@ -69,7 +71,7 @@ export function previewBuildFailed(status: PreviewStatus | null): boolean {
 /**
  * Owns the preview's handle and keeps the playhead on the UI thread:
  * - playing: `onTime` (~12 Hz) anchors the playhead and a frame callback moves it at wall-clock
- *   speed between reports (timeline time runs at 1x whatever the clip's speed);
+ *   playback speed between reports (independent of the edits baked into the timeline);
  * - scrubbing or trimming: the frame callback hands JS at most one new target per frame, and JS
  *   keeps one seek in flight, the newest waiting (the engine chases the latest one natively too).
  * Nothing on JS runs per frame. Also sets the audio session for playback (sound with the silent
@@ -81,12 +83,14 @@ export function usePreviewTransport(recordingSession = false, active = true) {
   const mode = useSharedValue<number>(Mode.idle);
   const trimTarget = useSharedValue(0);
   const playingNow = useSharedValue(false);
+  const playbackRate = useSharedValue(1);
   const recordingEnd = useSharedValue<number | null>(null);
   const anchorMs = useSharedValue(0);
   const anchorAt = useSharedValue(0);
   const lastSent = useSharedValue(-1);
   const covered = useSharedValue(0);
   const [playing, setPlaying] = useState(false);
+  const [doubleSpeed, setDoubleSpeed] = useState(false);
   const [status, setStatus] = useState<PreviewStatus | null>(null);
 
   // JS-side controller, created once: the worklets capture its functions (never the object,
@@ -102,6 +106,8 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** Scrubbing or trimming: reported times don't move the playhead then. */
       dragging: false,
       playing: false,
+      fast: null as FastPlayback,
+      resumeAfterScrub: false,
       lastMs: 0,
       totalMs: 0,
       /** Snapshot the visible playhead, including UI-thread interpolation during playback. */
@@ -130,6 +136,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
+        if (!p) c.setFast(null);
         c.playing = p;
         playingNow.set(p);
         setPlaying(p);
@@ -291,6 +298,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** The preview view went away: Nitro never hands back a null ref, so drop it here (calls
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
+        c.setFast(null);
         c.cancelRetry();
         c.giveUp();
         c.cancelPlace();
@@ -349,11 +357,63 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       /** Pauses, and stops the playhead at once (the preview's own report follows). */
       pause: () => {
+        c.resumeAfterScrub = false;
         c.playAfterSeek = false;
         c.ref?.pause();
+        c.setFast(null);
         c.setPlayingState(false);
       },
-      toggle: () => (c.playing ? c.pause() : c.play()),
+      toggle: () => {
+        if (c.dragging) return;
+        if (c.playing || c.playAfterSeek) c.pause();
+        else c.play();
+      },
+      // The rate belongs to the preview clock, never to the clips or narration.
+      setFast: (next: FastPlayback) => {
+        if (c.fast === next) return;
+        c.fast = next;
+        const rate = next ? 2 : 1;
+        if (c.playing) {
+          anchorMs.set(timeMs.get());
+          anchorAt.set(Date.now());
+        }
+        playbackRate.set(rate);
+        c.ref?.setPlaybackRate(rate);
+        setDoubleSpeed(!!next);
+      },
+      startHold: () => {
+        if (!c.ref || c.fast || c.dragging) return;
+        const paused = !c.playing && !c.playAfterSeek;
+        c.setFast(paused ? 'holdFromPause' : 'hold');
+        if (paused) c.play();
+      },
+      endHold: () => {
+        if (c.fast === 'holdFromPause') c.pause();
+        else if (c.fast === 'hold') c.setFast(null);
+      },
+      toggleDoubleSpeed: () => {
+        if (!c.ref || c.dragging) return;
+        c.setFast(c.fast ? null : 'button');
+        if (!c.playing && !c.playAfterSeek) c.play();
+      },
+      exitFullScreen: () => {
+        c.endHold();
+        c.setFast(null);
+      },
+      // Unlike a timeline edit, a full-screen seek resumes an already playing video.
+      beginPreviewScrub: () => {
+        c.endHold();
+        c.resumeAfterScrub = c.playing || c.playAfterSeek;
+        c.setFast(null);
+        c.beginDrag();
+        mode.set(Mode.scrub);
+      },
+      endPreviewScrub: (ms: number) => {
+        mode.set(Mode.idle);
+        c.endScrub(ms);
+        if (c.resumeAfterScrub && ms < c.totalMs - 1) c.playAfterLanding();
+        c.resumeAfterScrub = false;
+      },
       /** Open at `ms` (before the preview is up): the playhead starts there, and so does the
        * preview, without showing its first frame. */
       place: (ms: number) => {
@@ -391,6 +451,8 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         c.ref?.setScrubbing(true);
       },
       onTarget: (ms: number) => {
+        // A UI frame queued before release can arrive after the exact final seek.
+        if (!c.dragging) return;
         c.cancelPlace();
         c.seek(ms);
       },
@@ -433,7 +495,10 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     } else {
       const end = recordingEnd.get();
       if (end != null || playingNow.get()) {
-        timeMs.set(Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get())));
+        const rate = end == null ? playbackRate.get() : 1;
+        timeMs.set(
+          Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get()) * rate),
+        );
       }
     }
   });
@@ -477,7 +542,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     covered,
     playing: playingNow,
   };
-  return { ctl, values, playing, status };
+  return { ctl, values, playing, doubleSpeed, status };
 }
 
 export type PreviewTransport = ReturnType<typeof usePreviewTransport>;

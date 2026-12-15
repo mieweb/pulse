@@ -213,10 +213,19 @@ with either hand, spoken VoiceOver, RTL and Android interaction remain unverifie
 ## Inspecting the playback preview
 
 Tap the [four corners beside Cards and Tracks](images/preview-zoom/ribbon.png) to expand
-the preview. The [full-screen controls](images/preview-zoom/full-screen.png) keep **Preview zoom**,
-**Play** or **Pause**, and **Exit full screen** together at the bottom. Tap the inward corners
+the preview. The [full-screen controls](images/preview-zoom/full-screen.png) group **Preview zoom**,
+**Play** or **Pause**, **2×** and **Exit full screen** at the bottom. Tap the inward corners
 to return to the same editor view. Android Back and accessibility escape also exit full screen.
 The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
+
+Tap the playback bar to jump to a moment or drag along it to scrub. Both follow the editor’s
+Snap setting. Release to continue playing or stay paused on the selected frame. Screen readers
+can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
+the elapsed time and duration move above the buttons so all four remain centered.
+
+Hold the picture for **2×** playback. Release to return to normal speed or, if you started
+paused, to pause again. Tap **2×** to keep playing at double speed without holding the screen.
+Tap it again, pause, scrub or leave full screen to reset the speed. This changes only the preview.
 
 Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
 between 100% and 400%, then use the arrows to look around. **Done** closes the controls
@@ -239,6 +248,10 @@ buttons measured at least 44 × 44 pt and sat below the midpoint in the main edi
 size the time moved above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
 fit in the bottom panel. Entering and leaving full screen kept playback running, and a paused
 frame stayed paused. A pinch in full screen carried the new zoom level back to the editor.
+In full screen the adjustable bar measured 323 × 44 pt and the four centered buttons each
+measured 44 × 44 pt. Scrubbing near a cut landed at 3.0 s with Snap on and 3.1 s with it off.
+A moving marker in a simulator recording advanced at 2.00× during a hold and 1.00× after
+release. Holding from pause returned to a still frame. The **2×** button also toggled the rate.
 In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
 

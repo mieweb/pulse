@@ -114,8 +114,11 @@ flowchart TB
   tiles and the preview at the playhead show the title when present, or the beat number when untitled.
   The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
 - Tap the four corners beside **Cards** and **Tracks** to watch the editor preview full screen.
-  Use the lower controls to zoom, play or pause. Tap the inward corners to return to editing.
-  Switching views keeps playback running or paused and preserves your zoom and Snap setting.
+  Tap or drag the playback bar to seek. A playing video resumes there and a paused video stays paused.
+  Tap the inward corners to return to editing with the same zoom and Snap setting.
+- Hold the full-screen picture to play at **2×**. Lift your finger to resume normal playback
+  or return to pause. Tap **2×** for hands-free fast playback and tap it again to slow down.
+  The speed change applies only to the preview.
 - Pinch the preview to zoom in up to 4× while playing or paused. Drag an empty part of the picture to look around.
   For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
   Zoom affects only the preview. Your crop, timeline scale and exported video stay the same.
@@ -225,7 +228,7 @@ The server side lives in [`pulsevault-mieweb/`](pulsevault-mieweb/): a Fastify p
 Requires **Node.js ≥ 24.3.0** (the `engines` field in `package.json`; CI uses Node 24).
 
 ```bash
-# 1. Clone with the PulseVault submodule (or, in an existing clone: git submodule update --init)
+# 1. Clone with the PulseVault and pulse-editor submodules (existing clone: git submodule update --init)
 git clone --recurse-submodules https://github.com/mieweb/pulse.git && cd pulse
 
 # 2. Install dependencies
@@ -236,6 +239,10 @@ npm run ios       # or: npm run android
 ```
 
 Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev build**, not Expo Go.
+
+The full-screen **2×** control uses the native `PulsePreview.setPlaybackRate` method.
+After pulling this change, run `git submodule update --init modules/pulse-editor` and rebuild
+with `npm run ios` or `npm run android` to pick up the new bindings.
 
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;

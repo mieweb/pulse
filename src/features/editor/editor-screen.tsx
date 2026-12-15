@@ -16,7 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedProps,
   useAnimatedStyle,
@@ -141,6 +141,7 @@ import {
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
 import { PreviewZoomControls } from './preview-zoom-controls';
 import { usePreviewZoom } from './use-preview-zoom';
+import { FullScreenScrubber } from './full-screen-scrubber';
 import {
   Mode,
   previewBuildFailed,
@@ -327,7 +328,7 @@ export function EditorScreen({
   const voiceoverMode = mode === 'voiceover';
   const [extendBeat, setExtendBeat] = useState(getVoiceoverExtendBeat);
   const narratingStill = voiceoverMode && extendBeat ? stillTarget : undefined;
-  const { ctl, values, playing, status } = usePreviewTransport(voiceoverMode, focused);
+  const { ctl, values, playing, doubleSpeed, status } = usePreviewTransport(voiceoverMode, focused);
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
     data: draftRows,
@@ -370,10 +371,12 @@ export function EditorScreen({
   // Full screen changes the layout around the mounted player, never the saved editor view.
   const [fullScreen, setFullScreen] = useState(false);
   const focusScreenButton = useRef(false);
+  const cardsReorderActive = useSharedValue(false);
   const exitFullScreen = useCallback(() => {
+    ctl.exitFullScreen();
     focusScreenButton.current = true;
     setFullScreen(false);
-  }, []);
+  }, [ctl]);
   useStatusBarStyle(focused && fullScreen ? 'hidden' : null);
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
   const [ribbonHelp, setRibbonHelp] = useState<RibbonHelpId | null>(null);
@@ -1948,6 +1951,17 @@ export function EditorScreen({
   const inspectable = showPreview && !placing && !choosingShape;
   const playPicture = inspectable && !playDisabled ? togglePreview : undefined;
   const zoom = usePreviewZoom(draftId, inspectable, stage, picture, playPicture, fitScale);
+  const hold = useMemo(
+    () =>
+      Gesture.LongPress()
+        .minDuration(400)
+        .maxDistance(12)
+        .runOnJS(true)
+        .onStart(ctl.startHold)
+        .onEnd(ctl.endHold),
+    [ctl],
+  );
+  const pictureGesture = fullScreen && playPicture ? Gesture.Race(hold, zoom.tap) : zoom.tap;
   const zoomButton = playPicture && (
     <PreviewZoomControls
       tintColor={previewTint}
@@ -1970,6 +1984,7 @@ export function EditorScreen({
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={previewTint} />
     </Pressable>
   );
+  const [controlsHeight, setControlsHeight] = useState(0);
   const screenButton = (
     <CommandButton
       testID="editor.fullScreen"
@@ -1992,13 +2007,41 @@ export function EditorScreen({
           ? exitFullScreen
           : () => {
               // A hidden strip could miss the end of a drag or its momentum scroll.
-              if (ctl.dragging || values.mode.get() !== Mode.idle) return;
+              if (cardsReorderActive.get() || ctl.dragging || values.mode.get() !== Mode.idle)
+                return;
               dismissRibbonHelp();
               focusScreenButton.current = true;
               setFullScreen(true);
             }
       }
     />
+  );
+  const splitTimes = fullScreen && !wrapTransport;
+  const times = (
+    <View
+      style={[
+        styles.times,
+        splitTimes ? styles.splitTimes : wrapTransport ? styles.wrappedTimes : styles.inlineTimes,
+      ]}
+      pointerEvents="none"
+      accessibilityElementsHidden={fullScreen}
+      importantForAccessibility={fullScreen ? 'no-hide-descendants' : 'auto'}>
+      <AnimatedTextInput
+        editable={false}
+        underlineColorAndroid="transparent"
+        style={[styles.time, styles.timeNow, { color: previewTint }]}
+        animatedProps={timeProps}
+        defaultValue={formatTime(0)}
+      />
+      <Text
+        style={[
+          styles.time,
+          { color: fullScreen ? 'rgba(255,255,255,0.8)' : theme.textSecondary },
+        ]}>
+        {!splitTimes && ' / '}
+        {formatTime(layout.totalMs)}
+      </Text>
+    </View>
   );
   const help = { open: ribbonHelp, show: setRibbonHelp, dismiss: dismissRibbonHelp };
   const snap = (
@@ -2083,7 +2126,7 @@ export function EditorScreen({
           }>
           <GestureDetector gesture={zoom.surface}>
             <View style={styles.previewSurface} collapsable={false}>
-              <GestureDetector gesture={zoom.tap}>
+              <GestureDetector gesture={pictureGesture}>
                 <View
                   style={StyleSheet.absoluteFill}
                   accessible={!choosingShape && !placing}
@@ -2195,7 +2238,7 @@ export function EditorScreen({
               accessibilityLiveRegion="polite"
               style={[
                 styles.error,
-                fullScreen && { bottom: Math.max(insets.bottom, 12) + 52 },
+                fullScreen && { bottom: Math.max(insets.bottom, 12) + controlsHeight + 4 },
                 { color: theme.textSecondary, backgroundColor: theme.background },
               ]}>
               {status.error}
@@ -2205,11 +2248,41 @@ export function EditorScreen({
 
         {fullScreen ? (
           <GlassPill
-            tintColor="rgba(0,0,0,0.5)"
+            tintColor="rgba(0,0,0,0.6)"
+            onLayout={({ nativeEvent }) => setControlsHeight(nativeEvent.layout.height)}
             style={[styles.fullScreenControls, { bottom: Math.max(insets.bottom, 12) }]}>
-            {zoomButton}
-            {play}
-            {screenButton}
+            <FullScreenScrubber
+              ctl={ctl}
+              values={values}
+              duration={layout.totalMs}
+              targets={snapTargets}
+              disabled={!playPicture}
+            />
+            <View style={[styles.fullScreenRow, wrapTransport && styles.wrappedTransport]}>
+              {times}
+              <View style={styles.fullScreenButtons}>
+                {zoomButton}
+                {play}
+                <Pressable
+                  testID="editor.doubleSpeed"
+                  accessibilityRole="button"
+                  accessibilityLabel="Double speed"
+                  accessibilityState={{ selected: doubleSpeed, disabled: !playPicture }}
+                  disabled={!playPicture}
+                  onPress={ctl.toggleDoubleSpeed}
+                  style={({ pressed }) => [
+                    styles.play,
+                    (pressed || !playPicture) && styles.playBlocked,
+                  ]}>
+                  <Text
+                    maxFontSizeMultiplier={1.35}
+                    style={[styles.rate, doubleSpeed && styles.rateActive]}>
+                    2×
+                  </Text>
+                </Pressable>
+                {screenButton}
+              </View>
+            </View>
           </GlassPill>
         ) : (
           <Pressable
@@ -2225,21 +2298,7 @@ export function EditorScreen({
             pointerEvents={placing ? 'none' : 'auto'}
             onPress={deselect}
             accessible={false}>
-            <View
-              style={[styles.times, wrapTransport ? styles.wrappedTimes : styles.inlineTimes]}
-              pointerEvents="none">
-              <AnimatedTextInput
-                editable={false}
-                underlineColorAndroid="transparent"
-                style={[styles.time, styles.timeNow, { color: theme.text }]}
-                animatedProps={timeProps}
-                defaultValue={formatTime(0)}
-              />
-              <Text style={[styles.time, { color: theme.textSecondary }]}>
-                {' '}
-                / {formatTime(layout.totalMs)}
-              </Text>
-            </View>
+            {times}
             {wrapTransport ? (
               // Equal groups on either side of Play keep it centered below the timecode.
               <View style={styles.wrappedRow}>
@@ -2331,6 +2390,7 @@ export function EditorScreen({
               onSelect={(id) => tapClip(clips.findIndex((c) => c.id === id))}
               onDragStart={ctl.beginDrag}
               onScrubEnd={ctl.endScrub}
+              reorderActive={cardsReorderActive}
               onReorderStart={ctl.pause}
               onReorder={commitOrder}
               onBlankTap={deselect}
@@ -2839,14 +2899,24 @@ const styles = StyleSheet.create({
   },
   fullScreenControls: {
     position: 'absolute',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    left: 12,
+    right: 12,
     borderRadius: 24,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
   },
+  fullScreenRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  fullScreenButtons: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
+  rate: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  rateActive: { color: '#000', backgroundColor: '#fff' },
   // Centred on the clip tiles, which both views draw under the ruler.
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
@@ -2874,6 +2944,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   times: { flexDirection: 'row', alignItems: 'center' },
+  splitTimes: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
   // Only the timer may shrink below the width of the group across from it.
   inlineTimes: { flexBasis: 3 * 44, flexGrow: 1, flexShrink: 1 },
   wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
