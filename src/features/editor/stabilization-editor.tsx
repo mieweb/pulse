@@ -4,9 +4,19 @@ import { StabilizationReferences } from './stabilization-references';
 import { confidenceBins, frameIndexAt } from './stabilization-confidence';
 import { randomUUID } from 'expo-crypto';
 import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
-import { useEffect, useRef, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Children, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   trackTarget,
   type ReferenceTrackingFrame,
@@ -46,33 +56,51 @@ function Button({
   press,
   disabled,
   primary,
+  selected,
 }: {
   label: string;
   press: () => void;
   disabled?: boolean;
   primary?: boolean;
+  selected?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!disabled, selected }}
       onPress={press}
       style={({ pressed }) => ({
         padding: 10,
         paddingHorizontal: 16,
         borderRadius: 12,
-        marginHorizontal: 4,
-        marginVertical: 3,
+
         borderWidth: 1,
-        borderColor: primary ? '#78c4df' : '#637078',
-        backgroundColor: pressed ? '#395769' : primary ? '#215b72' : '#263038',
+        borderColor: primary || selected ? '#6db4cc' : '#47525c',
+        backgroundColor: pressed ? '#395769' : primary || selected ? '#24556a' : '#262e35',
         minHeight: 44,
         justifyContent: 'center',
         opacity: disabled ? 0.45 : 1,
       })}>
-      <Text style={{ color: 'white', textAlign: 'center' }}>{label}</Text>
+      <Text style={{ color: 'white', textAlign: 'center', fontWeight: '600' }}>{label}</Text>
     </Pressable>
+  );
+}
+
+function ControlRow({ children }: { children: ReactNode }) {
+  const { width, fontScale } = useWindowDimensions();
+  return (
+    <View style={{ flexDirection: width / fontScale < 320 ? 'column' : 'row', gap: 8 }}>
+      {Children.toArray(children)
+        .filter(isValidElement)
+        .map((child, index) => (
+          <View
+            key={index}
+            style={{ flexGrow: 1, flexBasis: width / fontScale < 320 ? 'auto' : 0 }}>
+            {child}
+          </View>
+        ))}
+    </View>
   );
 }
 
@@ -525,378 +553,431 @@ export function StabilizationEditor({
     );
   return (
     <Modal visible onRequestClose={onClose}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: '#151515' }}>
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: 'white',
-            fontSize: 20,
-            fontWeight: '600',
-            paddingHorizontal: 18,
-            paddingVertical: 8,
-          }}>
-          {saved ? 'Stabilized beat' : 'Stabilize beat'}
-        </Text>
-        <View
-          style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
-          onLayout={(e) => setStage(e.nativeEvent.layout)}>
-          {result ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {compare && (
-                <View style={{ width, height }}>
+      <SafeAreaProvider>
+        <StatusBar barStyle="light-content" />
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#151515' }}>
+          <Text
+            accessibilityRole="header"
+            style={{
+              color: 'white',
+              fontSize: 20,
+              fontWeight: '600',
+              paddingHorizontal: 18,
+              paddingVertical: 8,
+            }}>
+            {saved ? 'Stabilized beat' : 'Stabilize beat'}
+          </Text>
+          <View
+            style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+            onLayout={(e) => setStage(e.nativeEvent.layout)}>
+            {result ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {compare && (
+                  <View style={{ width, height }}>
+                    <VideoView
+                      player={beforePlayer}
+                      style={{ flex: 1 }}
+                      surfaceType="textureView"
+                      nativeControls={false}
+                      contentFit="contain"
+                    />
+                    <Text
+                      style={{
+                        color: 'white',
+                        position: 'absolute',
+                        bottom: 4,
+                        left: 4,
+                        backgroundColor: '#171717',
+                      }}>
+                      Original
+                    </Text>
+                  </View>
+                )}
+                <View style={{ width, height, overflow: 'hidden' }}>
                   <VideoView
-                    player={beforePlayer}
+                    player={player}
                     style={{ flex: 1 }}
                     surfaceType="textureView"
                     nativeControls={false}
                     contentFit="contain"
                   />
-                  <Text
-                    style={{
-                      color: 'white',
-                      position: 'absolute',
-                      bottom: 4,
-                      left: 4,
-                      backgroundColor: '#171717',
-                    }}>
-                    Original
-                  </Text>
-                </View>
-              )}
-              <View style={{ width, height, overflow: 'hidden' }}>
-                <VideoView
-                  player={player}
-                  style={{ flex: 1 }}
-                  surfaceType="textureView"
-                  nativeControls={false}
-                  contentFit="contain"
-                />
-                {compare && (
-                  <Text
-                    style={{
-                      color: 'white',
-                      position: 'absolute',
-                      bottom: 4,
-                      left: 4,
-                      backgroundColor: '#171717',
-                    }}>
-                    Stabilized
-                  </Text>
-                )}
-                {debug &&
-                  !compare &&
-                  analysis &&
-                  showMarkers &&
-                  analysis.tracks.map((track, index) => {
-                    const frame = track[frameIndexAt(track, timeMs)];
-                    if (!frame?.[4]) return null;
-                    const crop = analysis.crops[frameIndex];
-                    const measured = { x: frame[1], y: frame[2] };
-                    const { x, y } = previewPoint(
-                      measured,
-                      crop,
-                      dimensions.width / dimensions.height,
-                    );
-                    return (
-                      <View
-                        key={index}
-                        pointerEvents="none"
-                        accessible={false}
-                        style={{
-                          position: 'absolute',
-                          left: x * width - 9,
-                          top: y * height - 9,
-                          width: 18,
-                          height: 18,
-                          borderRadius: 9,
-                          borderWidth: 2,
-                          borderColor: 'yellow',
-                          backgroundColor: 'transparent',
-                        }}
-                      />
-                    );
-                  })}
-              </View>
-            </View>
-          ) : (
-            source &&
-            width > 0 && (
-              <Pressable
-                disabled={!!status || scene}
-                accessibilityLabel="Pick tracking point"
-                onPress={(e) =>
-                  setPoint({
-                    x: Math.max(0, Math.min(1, e.nativeEvent.locationX / width)),
-                    y: Math.max(0, Math.min(1, e.nativeEvent.locationY / height)),
-                  })
-                }
-                style={{ width, height }}>
-                <Image source={{ uri: source.image }} style={{ width, height }} />
-                {!scene && (
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      left: point.x * width - 11,
-                      top: point.y * height - 11,
-                      width: 22,
-                      height: 22,
-                      borderRadius: 11,
-                      borderColor: 'yellow',
-                      borderWidth: 2,
-                    }}
-                  />
-                )}
-              </Pressable>
-            )
-          )}
-        </View>
-        <ScrollView
-          style={{ maxHeight: '48%' }}
-          contentContainerStyle={{ alignItems: 'center', padding: 6 }}>
-          {!!(status || error || lost) && (
-            <Text accessibilityLiveRegion="polite" style={{ color: 'white' }}>
-              {status || error || (lost ? 'Tracking lost for part of this clip.' : '')}
-            </Text>
-          )}
-          {!status && !result && source && (
-            <>
-              <Button
-                label={scene ? 'Smooth the whole scene · Change' : 'Keep a subject steady · Change'}
-                press={() => setScene(!scene)}
-              />
-              {!scene && (
-                <Text style={{ color: 'white' }}>Tap the detail you want to keep steady.</Text>
-              )}
-              {!scene && (
-                <Button
-                  label={nudge ? 'Hide fine adjustment' : 'Fine-tune point'}
-                  press={() => setNudge(!nudge)}
-                />
-              )}
-              {!scene && nudge && (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
-                  {(
-                    [
-                      ['Left', -0.025, 0],
-                      ['Up', 0, -0.025],
-                      ['Down', 0, 0.025],
-                      ['Right', 0.025, 0],
-                    ] as const
-                  ).map(([label, x, y]) => (
-                    <Button key={label} label={label} press={() => move(x, y)} />
-                  ))}
-                </View>
-              )}
-              <View
-                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-                <Button
-                  label="Gentler"
-                  press={() => setStrength(Math.max(0, strength - 0.25))}
-                  disabled={strength === 0}
-                />
-                <Text
-                  accessibilityRole="adjustable"
-                  accessibilityLabel="Stabilization strength"
-                  accessibilityValue={{ min: 0, max: 100, now: strength * 100 }}
-                  accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-                  onAccessibilityAction={(e) =>
-                    setStrength(
-                      Math.max(
-                        0,
-                        Math.min(
-                          1,
-                          strength + (e.nativeEvent.actionName === 'increment' ? 0.25 : -0.25),
-                        ),
-                      ),
-                    )
-                  }
-                  style={{ color: 'white' }}>
-                  Strength {strength * 100}%
-                </Text>
-                <Button
-                  label="Stronger"
-                  press={() => setStrength(Math.min(1, strength + 0.25))}
-                  disabled={strength === 1}
-                />
-              </View>
-            </>
-          )}
-          {result && !status && (
-            <>
-              <Button
-                label={debug ? 'Hide tracking details' : 'Tracking details'}
-                press={() => {
-                  if (!analysis && savedDetails && result === saved?.render) {
-                    setAnalysis(savedDetails);
-                  } else if (!analysis && saved) {
-                    void preview(point, true);
-                    return;
-                  }
-                  setDebug(!debug);
-                  if (!debug) {
-                    setPlaying(false);
-                    setCompareReferences(true);
-                  }
-                }}
-              />
-              {debug && saved && result === saved.render && (
-                <Text style={{ color: 'white' }}>
-                  {savedDetails
-                    ? 'Showing saved tracking details'
-                    : 'Tracking recalculated from the original video'}
-                </Text>
-              )}
-              {debug && analysis && source && sample && (
-                <View style={{ width: '96%', alignItems: 'center' }}>
-                  {(savedDetails && result === saved?.render) || stampedPreview ? (
-                    <Text style={{ color: 'white' }}>
-                      {stampedPreview
-                        ? 'Tracking details included when you save this beat'
-                        : 'Tracking details included in Pulse exports'}
+                  {compare && (
+                    <Text
+                      style={{
+                        color: 'white',
+                        position: 'absolute',
+                        bottom: 4,
+                        left: 4,
+                        backgroundColor: '#171717',
+                      }}>
+                      Stabilized
                     </Text>
-                  ) : (
-                    <Button
-                      label={
-                        result === saved?.render
-                          ? 'Save tracking details to beat'
-                          : 'Include tracking details when saving'
-                      }
-                      press={() => void stamp()}
-                    />
                   )}
-                  <Text style={{ color: 'white' }}>
-                    {scene ? 'Scene tracking' : 'Point tracking'} ·{' '}
-                    {sample[4] ? Math.round(sample[3] * 100) + '% confidence' : 'Lost'} ·{' '}
-                    {(timeMs / 1000).toFixed(1)} s
-                  </Text>
-                  <Pressable
-                    accessibilityRole="adjustable"
-                    accessibilityLabel="Tracking confidence timeline"
-                    accessibilityValue={{
-                      text:
-                        (timeMs / 1000).toFixed(1) +
-                        ' seconds, ' +
-                        (sample[4]
-                          ? Math.round(sample[3] * 100) + '% confidence'
-                          : 'tracking lost'),
-                    }}
-                    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-                    onAccessibilityAction={(e) =>
-                      seek(timeMs + (e.nativeEvent.actionName === 'increment' ? 500 : -500))
-                    }
-                    onPress={(e) =>
-                      seek((source.duration * e.nativeEvent.locationX) / timelineWidth.current)
-                    }
-                    onLayout={(e) => {
-                      timelineWidth.current = e.nativeEvent.layout.width;
-                    }}
-                    style={{ height: 44, width: '100%', justifyContent: 'center' }}>
+                  {debug &&
+                    !compare &&
+                    analysis &&
+                    showMarkers &&
+                    analysis.tracks.map((track, index) => {
+                      const frame = track[frameIndexAt(track, timeMs)];
+                      if (!frame?.[4]) return null;
+                      const crop = analysis.crops[frameIndex];
+                      const measured = { x: frame[1], y: frame[2] };
+                      const { x, y } = previewPoint(
+                        measured,
+                        crop,
+                        dimensions.width / dimensions.height,
+                      );
+                      return (
+                        <View
+                          key={index}
+                          pointerEvents="none"
+                          accessible={false}
+                          style={{
+                            position: 'absolute',
+                            left: x * width - 9,
+                            top: y * height - 9,
+                            width: 18,
+                            height: 18,
+                            borderRadius: 9,
+                            borderWidth: 2,
+                            borderColor: 'yellow',
+                            backgroundColor: 'transparent',
+                          }}
+                        />
+                      );
+                    })}
+                </View>
+              </View>
+            ) : (
+              source &&
+              width > 0 && (
+                <Pressable
+                  disabled={!!status || scene}
+                  accessibilityLabel="Pick tracking point"
+                  onPress={(e) =>
+                    setPoint({
+                      x: Math.max(0, Math.min(1, e.nativeEvent.locationX / width)),
+                      y: Math.max(0, Math.min(1, e.nativeEvent.locationY / height)),
+                    })
+                  }
+                  style={{ width, height }}>
+                  <Image source={{ uri: source.image }} style={{ width, height }} />
+                  {!scene && (
                     <View
                       pointerEvents="none"
                       style={{
-                        flexDirection: 'row',
-                        height: 20,
-                        alignItems: 'flex-end',
-                        backgroundColor: '#343434',
-                      }}>
-                      {analysis.bins.map((v, i) => (
-                        <View
-                          key={i}
-                          style={{
-                            flex: 1,
-                            height: v < 0 ? 20 : 3 + 17 * v,
-                            backgroundColor: v < 0 ? '#f08181' : '#79daba',
-                          }}
-                        />
-                      ))}
-                      <View
-                        style={{
-                          position: 'absolute',
-                          left: `${Math.min(99.5, (100 * timeMs) / source.duration)}%`,
-                          height: 23,
-                          width: 2,
-                          backgroundColor: 'white',
-                        }}
-                      />
-                    </View>
-                  </Pressable>
-                  <View
-                    style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <Button label="Back 0.5 s" press={() => seek(timeMs - 500)} />
-                    <Button label="Forward 0.5 s" press={() => seek(timeMs + 500)} />
-                    <Button
-                      label={showMarkers ? 'Hide points' : 'Show points'}
-                      press={() => setShowMarkers(!showMarkers)}
-                    />
-                    <Button
-                      label={compareReferences ? 'Hide references' : 'Compare references'}
-                      press={() => {
-                        if (!compareReferences) {
-                          player.pause();
-                          setPlaying(false);
-                          setTimeMs(player.currentTime * 1000);
-                        }
-                        setCompareReferences(!compareReferences);
+                        position: 'absolute',
+                        left: point.x * width - 11,
+                        top: point.y * height - 11,
+                        width: 22,
+                        height: 22,
+                        borderRadius: 11,
+                        borderColor: 'yellow',
+                        borderWidth: 2,
                       }}
                     />
-                  </View>
-                  {compareReferences && (
-                    <>
-                      {scene && (
-                        <Button
-                          label={`Landmark ${landmark + 1} of ${landmarks.length} · Next`}
-                          press={() => setLandmark((landmark + 1) % landmarks.length)}
+                  )}
+                </Pressable>
+              )
+            )}
+          </View>
+          {result && !status && (
+            <View style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#191e23' }}>
+              <ControlRow>
+                <Button label="Preview" selected={!debug} press={() => setDebug(false)} />
+                <Button
+                  label="Tracking details"
+                  selected={debug}
+                  press={() => {
+                    if (debug) return;
+                    if (!analysis && savedDetails && result === saved?.render) {
+                      setAnalysis(savedDetails);
+                    } else if (!analysis && saved) {
+                      void preview(point, true);
+                      return;
+                    }
+                    setDebug(!debug);
+                    if (!debug) {
+                      setPlaying(false);
+                      setCompareReferences(true);
+                    }
+                  }}
+                />
+              </ControlRow>
+            </View>
+          )}
+          <ScrollView
+            style={{ flex: 1, backgroundColor: '#191e23' }}
+            contentContainerStyle={{
+              gap: 10,
+              paddingHorizontal: 16,
+              paddingTop: 12,
+              paddingBottom: 18,
+            }}>
+            {!!(status || error || lost) && (
+              <Text accessibilityLiveRegion="polite" style={{ color: 'white' }}>
+                {status || error || (lost ? 'Tracking lost for part of this clip.' : '')}
+              </Text>
+            )}
+            {!status && !result && source && (
+              <>
+                <Button
+                  label={
+                    scene ? 'Smooth the whole scene · Change' : 'Keep a subject steady · Change'
+                  }
+                  press={() => setScene(!scene)}
+                />
+                {!scene && (
+                  <Text style={{ color: 'white' }}>Tap the detail you want to keep steady.</Text>
+                )}
+                {!scene && (
+                  <Button
+                    label={nudge ? 'Hide fine adjustment' : 'Fine-tune point'}
+                    press={() => setNudge(!nudge)}
+                  />
+                )}
+                {!scene && nudge && (
+                  <>
+                    <ControlRow>
+                      <Button label="Left" press={() => move(-0.025, 0)} />
+                      <Button label="Right" press={() => move(0.025, 0)} />
+                    </ControlRow>
+                    <ControlRow>
+                      <Button label="Up" press={() => move(0, -0.025)} />
+                      <Button label="Down" press={() => move(0, 0.025)} />
+                    </ControlRow>
+                  </>
+                )}
+                <View style={{ gap: 8 }}>
+                  <Text
+                    accessibilityRole="adjustable"
+                    accessibilityLabel="Stabilization strength"
+                    accessibilityValue={{ min: 0, max: 100, now: strength * 100 }}
+                    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                    onAccessibilityAction={(e) =>
+                      setStrength(
+                        Math.max(
+                          0,
+                          Math.min(
+                            1,
+                            strength + (e.nativeEvent.actionName === 'increment' ? 0.25 : -0.25),
+                          ),
+                        ),
+                      )
+                    }
+                    style={{ color: 'white' }}>
+                    Strength {strength * 100}%
+                  </Text>
+                  <ControlRow>
+                    <Button
+                      label="Gentler"
+                      press={() => setStrength(Math.max(0, strength - 0.25))}
+                      disabled={strength === 0}
+                    />
+                    <Button
+                      label="Stronger"
+                      press={() => setStrength(Math.min(1, strength + 0.25))}
+                      disabled={strength === 1}
+                    />
+                  </ControlRow>
+                </View>
+              </>
+            )}
+            {result && !status && (
+              <>
+                {debug && saved && !savedDetails && result === saved.render && (
+                  <Text style={{ color: 'white' }}>
+                    Tracking recalculated from the original video
+                  </Text>
+                )}
+                {debug && analysis && source && sample && (
+                  <View style={{ gap: 8 }}>
+                    <Text style={{ color: 'white' }}>
+                      {scene ? 'Scene tracking' : 'Point tracking'} ·{' '}
+                      {sample[4] ? Math.round(sample[3] * 100) + '% confidence' : 'Lost'} ·{' '}
+                      {(timeMs / 1000).toFixed(1)} s
+                    </Text>
+                    <Pressable
+                      accessibilityRole="adjustable"
+                      accessibilityLabel="Tracking confidence timeline"
+                      accessibilityValue={{
+                        text:
+                          (timeMs / 1000).toFixed(1) +
+                          ' seconds, ' +
+                          (sample[4]
+                            ? Math.round(sample[3] * 100) + '% confidence'
+                            : 'tracking lost'),
+                      }}
+                      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                      onAccessibilityAction={(e) =>
+                        seek(timeMs + (e.nativeEvent.actionName === 'increment' ? 500 : -500))
+                      }
+                      onPress={(e) =>
+                        seek((source.duration * e.nativeEvent.locationX) / timelineWidth.current)
+                      }
+                      onLayout={(e) => {
+                        timelineWidth.current = e.nativeEvent.layout.width;
+                      }}
+                      style={{ height: 44, width: '100%', justifyContent: 'center' }}>
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          flexDirection: 'row',
+                          height: 20,
+                          alignItems: 'flex-end',
+                          backgroundColor: '#343434',
+                        }}>
+                        {analysis.bins.map((v, i) => (
+                          <View
+                            key={i}
+                            style={{
+                              flex: 1,
+                              height: v < 0 ? 20 : 3 + 17 * v,
+                              backgroundColor: v < 0 ? '#f08181' : '#79daba',
+                            }}
+                          />
+                        ))}
+                        <View
+                          style={{
+                            position: 'absolute',
+                            left: `${Math.min(99.5, (100 * timeMs) / source.duration)}%`,
+                            height: 23,
+                            width: 2,
+                            backgroundColor: 'white',
+                          }}
                         />
-                      )}
-                      <StabilizationReferences
-                        source={source.uri}
-                        original={source.image}
-                        aspect={dimensions.width / dimensions.height}
-                        point={scene ? landmarks[landmark] : point}
-                        key={landmark}
-                        playing={playing}
-                        template={showTemplate}
-                        region={region}
+                      </View>
+                    </Pressable>
+                    <ControlRow>
+                      <Button label="Back 0.5 s" press={() => seek(timeMs - 500)} />
+                      <Button label="Forward 0.5 s" press={() => seek(timeMs + 500)} />
+                    </ControlRow>
+                    <ControlRow>
+                      <Button
+                        label={showMarkers ? 'Hide points' : 'Show points'}
+                        press={() => setShowMarkers(!showMarkers)}
                       />
                       <Button
-                        label={showTemplate ? 'Show tracked region' : 'Inspect matcher template'}
-                        press={() => setShowTemplate(!showTemplate)}
+                        label={compareReferences ? 'Hide references' : 'Compare references'}
+                        press={() => {
+                          if (!compareReferences) {
+                            player.pause();
+                            setPlaying(false);
+                            setTimeMs(player.currentTime * 1000);
+                          }
+                          setCompareReferences(!compareReferences);
+                        }}
                       />
-                    </>
-                  )}
-                </View>
+                    </ControlRow>
+                    {compareReferences && (
+                      <>
+                        {scene && (
+                          <Button
+                            label={`Landmark ${landmark + 1} of ${landmarks.length} · Next`}
+                            press={() => setLandmark((landmark + 1) % landmarks.length)}
+                          />
+                        )}
+                        <StabilizationReferences
+                          source={source.uri}
+                          original={source.image}
+                          aspect={dimensions.width / dimensions.height}
+                          point={scene ? landmarks[landmark] : point}
+                          key={landmark}
+                          playing={playing}
+                          template={showTemplate}
+                          region={region}
+                        />
+                        <Button
+                          label={showTemplate ? 'Show tracked region' : 'Inspect matcher template'}
+                          press={() => setShowTemplate(!showTemplate)}
+                        />
+                      </>
+                    )}
+                    {(savedDetails && result === saved?.render) || stampedPreview ? (
+                      <Text style={{ color: 'white' }}>
+                        {stampedPreview
+                          ? 'Tracking details included when you save this beat'
+                          : 'Tracking details included in Pulse exports'}
+                      </Text>
+                    ) : (
+                      <Button
+                        label={
+                          result === saved?.render
+                            ? 'Save tracking details to beat'
+                            : 'Include tracking details when saving'
+                        }
+                        press={() => void stamp()}
+                      />
+                    )}
+                  </View>
+                )}
+                {!debug && (
+                  <>
+                    <ControlRow>
+                      <Button
+                        label={playing ? 'Pause preview' : 'Play preview'}
+                        press={() => {
+                          setPlaying(!playing);
+                        }}
+                      />
+                      <Button
+                        label={compare ? 'Close comparison' : 'Compare side by side'}
+                        press={() => {
+                          setCompare(!compare);
+                        }}
+                      />
+                    </ControlRow>
+                    <Button
+                      primary
+                      label={saved ? 'Restabilize' : 'Adjust settings'}
+                      press={reset}
+                    />
+
+                    <Button
+                      label={more ? 'Fewer options' : 'More options'}
+                      press={() => setMore(!more)}
+                    />
+                    {more && (
+                      <>
+                        <Button label="Add as a separate beat" press={() => void save('copy')} />
+                        {saved && (
+                          <Button label="Remove stabilization" press={() => void save('restore')} />
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+                {debug && (
+                  <Button
+                    label={playing ? 'Pause preview' : 'Play preview'}
+                    press={() => setPlaying(!playing)}
+                  />
+                )}
+              </>
+            )}
+          </ScrollView>
+          <View
+            style={{
+              flexShrink: 0,
+              backgroundColor: '#151515',
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderColor: '#52606c',
+              paddingHorizontal: 16,
+              paddingTop: 8,
+              paddingBottom: 10,
+            }}>
+            <ControlRow>
+              <Button label={status ? 'Cancel' : 'Close'} press={onClose} />
+              {!status && !result && source && (
+                <Button primary label="Preview stabilization" press={() => void preview()} />
               )}
-              <Button
-                label={playing ? 'Pause preview' : 'Play preview'}
-                press={() => {
-                  setPlaying(!playing);
-                }}
-              />
-              <Button
-                label={compare ? 'Close comparison' : 'Compare side by side'}
-                press={() => {
-                  setCompare(!compare);
-                }}
-              />
-              <Button label={saved ? 'Restabilize' : 'Adjust settings'} press={reset} />
-              {saved && <Button label="Remove stabilization" press={() => void save('restore')} />}
-              <Button
-                label={more ? 'Fewer options' : 'More options'}
-                press={() => setMore(!more)}
-              />
-              {more && <Button label="Add as a separate beat" press={() => void save('copy')} />}
-            </>
-          )}
-        </ScrollView>
-        {!status && !result && source && (
-          <Button primary label="Preview stabilization" press={() => void preview()} />
-        )}
-        {result && result !== saved?.render && !status && analysis && (
-          <Button primary label="Apply to this beat" press={() => void save('apply')} />
-        )}
-        <Button label={status ? 'Cancel' : 'Close'} press={onClose} />
-      </SafeAreaView>
+              {result && result !== saved?.render && !status && analysis && (
+                <Button primary label="Apply to this beat" press={() => void save('apply')} />
+              )}
+            </ControlRow>
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }
