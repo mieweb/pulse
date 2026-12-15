@@ -854,6 +854,8 @@ and version, and tracking statistics. Each landmark reports the number of sample
 and locks and the mean and minimum confidence among locked samples. Confidence is
 a matcher score. A landmark with no locks has no confidence average.
 
+**Save tracking details to beat** adds a versioned trackingDetails record to the recipe. It includes timestamped landmark positions, confidence and lock flags, matcher reference coordinates, available scene motion, crop transforms and confidence bins. The record identifies the measurement algorithm and whether the measurements were recalculated. Reference pictures are sampled from the retained source. Reopening the beat uses the saved measurements.
+
 Project exports and library backups containing stabilized beats include a readable
 `pulse.yaml`. Its `sourceVideo` names the original media entry in the archive.
 The project document or backup database carries the same provenance for restore.

@@ -20,7 +20,8 @@ import { stabilizationAlgorithm, trackingSummary } from '@/core/media/stabilizat
 import { storeClip } from '@/features/recorder/add-external-clip';
 import { absolutize, deleteQuietly, toFileUri } from '@/utils/file-store';
 import { displaySize } from '@/utils/import-normalization';
-import { replaceBeatPicture } from '@/db/drafts';
+import { trackingStamp, readTrackingStamp, type TrackingDetails } from './stabilization-stamp';
+import { replaceBeatPicture, saveBeatTrackingDetails } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
 import type { EditorClip } from './use-editor-draft';
 
@@ -57,16 +58,19 @@ function Button({
       disabled={disabled}
       accessibilityState={{ disabled: !!disabled }}
       onPress={press}
-      style={{
+      style={({ pressed }) => ({
         padding: 10,
         paddingHorizontal: 16,
         borderRadius: 12,
-        marginHorizontal: 8,
-        backgroundColor: primary ? '#215b72' : 'transparent',
+        marginHorizontal: 4,
+        marginVertical: 3,
+        borderWidth: 1,
+        borderColor: primary ? '#78c4df' : '#637078',
+        backgroundColor: pressed ? '#395769' : primary ? '#215b72' : '#263038',
         minHeight: 44,
         justifyContent: 'center',
         opacity: disabled ? 0.45 : 1,
-      }}>
+      })}>
       <Text style={{ color: 'white', textAlign: 'center' }}>{label}</Text>
     </Pressable>
   );
@@ -118,12 +122,11 @@ export function StabilizationEditor({
   const [landmark, setLandmark] = useState(0);
   const timelineWidth = useRef(1);
 
-  const [analysis, setAnalysis] = useState<{
-    frames: readonly Readonly<TrackingFrame>[];
-    tracks: ReferenceTrackingFrame[][];
-    crops: ReturnType<typeof stabilizationCrops>;
-    bins: number[];
-  } | null>(null);
+  const [savedDetails, setSavedDetails] = useState(() =>
+    readTrackingStamp(saved?.recipe.trackingDetails),
+  );
+  const [analysis, setAnalysis] = useState<TrackingDetails | null>(null);
+  const [stampedPreview, setStampedPreview] = useState(false);
   const player = useVideoPlayer(result || null, (p) => {
     p.loop = true;
     p.timeUpdateEventInterval = 1 / 30;
@@ -236,6 +239,7 @@ export function StabilizationEditor({
     setShowTemplate(false);
     setLandmark(0);
     setAnalysis(null);
+    setStampedPreview(false);
 
     setTimeMs(0);
     setResult('');
@@ -379,6 +383,31 @@ export function StabilizationEditor({
       signal,
       anchor: nextId ? { before: nextId } : { at: 'end' },
     });
+  }
+  async function stamp() {
+    if (!analysis || status) return;
+    const existing = !!saved && result === saved.render;
+    const original = existing ? segment.stabilization : provenance.current;
+    if (!original) return;
+    setError('');
+    setStatus('Saving tracking details…');
+    try {
+      const recipe = JSON.stringify({
+        ...JSON.parse(original),
+        trackingDetails: trackingStamp(analysis, existing),
+      });
+      if (existing) {
+        await saveBeatTrackingDetails(draftId, clip.id, original, recipe);
+        setSavedDetails(analysis);
+      } else {
+        provenance.current = recipe;
+        setStampedPreview(true);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setStatus('');
+    }
   }
   async function save(action: 'apply' | 'copy' | 'restore') {
     if (!result || !source || status || active.current) return;
@@ -698,7 +727,9 @@ export function StabilizationEditor({
               <Button
                 label={debug ? 'Hide tracking details' : 'Tracking details'}
                 press={() => {
-                  if (!analysis && saved) {
+                  if (!analysis && savedDetails && result === saved?.render) {
+                    setAnalysis(savedDetails);
+                  } else if (!analysis && saved) {
                     void preview(point, true);
                     return;
                   }
@@ -711,11 +742,29 @@ export function StabilizationEditor({
               />
               {debug && saved && result === saved.render && (
                 <Text style={{ color: 'white' }}>
-                  Tracking recalculated from the original video
+                  {savedDetails
+                    ? 'Showing saved tracking details'
+                    : 'Tracking recalculated from the original video'}
                 </Text>
               )}
               {debug && analysis && source && sample && (
                 <View style={{ width: '96%', alignItems: 'center' }}>
+                  {(savedDetails && result === saved?.render) || stampedPreview ? (
+                    <Text style={{ color: 'white' }}>
+                      {stampedPreview
+                        ? 'Tracking details included when you save this beat'
+                        : 'Tracking details included in Pulse exports'}
+                    </Text>
+                  ) : (
+                    <Button
+                      label={
+                        result === saved?.render
+                          ? 'Save tracking details to beat'
+                          : 'Include tracking details when saving'
+                      }
+                      press={() => void stamp()}
+                    />
+                  )}
                   <Text style={{ color: 'white' }}>
                     {scene ? 'Scene tracking' : 'Point tracking'} ·{' '}
                     {sample[4] ? Math.round(sample[3] * 100) + '% confidence' : 'Lost'} ·{' '}

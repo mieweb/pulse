@@ -319,6 +319,33 @@ export function setBeatTitle(draftId: string, segmentId: string, title: string):
   return saveProjectDetails(draftId, { beatTitles: [{ segmentId, title }] });
 }
 
+export async function saveBeatTrackingDetails(
+  draftId: string,
+  beatId: string,
+  expectedRecipe: string,
+  recipe: string,
+) {
+  await beginDraftMutation(draftId);
+  db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const changed = tx
+      .update(segments)
+      .set({ stabilization: recipe })
+      .where(
+        and(
+          eq(segments.id, beatId),
+          eq(segments.draftId, draftId),
+          eq(segments.stabilization, expectedRecipe),
+        ),
+      )
+      .returning({ id: segments.id })
+      .all();
+    if (!changed.length)
+      throw new Error('This beat changed. Reopen it before saving tracking details.');
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+  });
+}
+
 /** Every segment in the library — drives the global background transcription engine. */
 // Mutations — each is a single-row write that autosaves the draft (§3).
 
