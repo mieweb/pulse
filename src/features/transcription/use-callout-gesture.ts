@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { Gesture } from 'react-native-gesture-handler';
+import { Gesture, type PanGesture, type PinchGesture } from 'react-native-gesture-handler';
 import { useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -7,6 +7,14 @@ import { calloutAt, movedTarget } from './callout-drag';
 import type { prepareCallouts } from './overlay-callout';
 
 type Point = { id: string; x: number; y: number };
+/** Overlay positions are local to the player, but gesture distances arrive in screen points. */
+export type PreviewGesture = {
+  pinch: PinchGesture;
+  pan: PanGesture;
+  multiTouch: SharedValue<boolean>;
+  scale: number;
+};
+
 export type CalloutInteraction = {
   selectedId?: string;
   pickUp: () => void;
@@ -22,6 +30,7 @@ export function useCalloutGesture(
   height: number,
   scale: number,
   interaction?: CalloutInteraction,
+  previewGesture?: PreviewGesture,
 ) {
   const origin = useSharedValue<Point | null>(null);
   const live = useSharedValue<Point | null>(null);
@@ -48,6 +57,7 @@ export function useCalloutGesture(
       })),
     [items],
   );
+  const { pinch, pan: previewPan, multiTouch, scale: previewScale = 1 } = previewGesture ?? {};
   const gesture = useMemo(() => {
     const selectedId = interaction?.selectedId;
     const pickUp = () => interaction?.pickUp();
@@ -69,11 +79,18 @@ export function useCalloutGesture(
         timeMs.get(),
         x / scale,
         y / scale,
-        12 / scale,
+        12 / (scale * previewScale),
         selectedId,
         width / scale,
         height / scale,
       );
+    };
+    const moveBy = (from: Point, dx: number, dy: number) => {
+      'worklet';
+      return {
+        id: from.id,
+        ...movedTarget(from, dx, dy, width * previewScale, height * previewScale),
+      };
     };
     const pan = Gesture.Pan()
       .minDistance(5)
@@ -90,23 +107,17 @@ export function useCalloutGesture(
         origin.set({ id: item.id, x: item.x, y: item.y });
       })
       .onStart(() => {
-        if (origin.get()) scheduleOnRN(pickUp);
+        if (origin.get() && !multiTouch?.get()) scheduleOnRN(pickUp);
       })
       .onUpdate((event) => {
         const from = origin.get();
-        if (from)
-          live.set({
-            id: from.id,
-            ...movedTarget(from, event.translationX, event.translationY, width, height),
-          });
+        if (from && !multiTouch?.get())
+          live.set(moveBy(from, event.translationX, event.translationY));
       })
       .onEnd((event, success) => {
         const from = origin.get();
-        if (!from || !success) return;
-        const point = {
-          id: from.id,
-          ...movedTarget(from, event.translationX, event.translationY, width, height),
-        };
+        if (!from || !success || multiTouch?.get()) return;
+        const point = moveBy(from, event.translationX, event.translationY);
         if (point.x === from.x && point.y === from.y) {
           live.set(null);
           return;
@@ -116,14 +127,30 @@ export function useCalloutGesture(
       })
       .onFinalize((_event, success) => {
         origin.set(null);
-        if (!success) live.set(null);
+        if (!success || multiTouch?.get()) live.set(null);
       });
+    if (pinch) pan.simultaneousWithExternalGesture(pinch);
+    if (previewPan) pan.blocksExternalGesture(previewPan);
     const press = Gesture.Tap()
       .maxDistance(10)
       .onEnd((event, success) => {
-        if (success) scheduleOnRN(tap, targetAt(event.x, event.y)?.id);
+        if (success && !multiTouch?.get()) scheduleOnRN(tap, targetAt(event.x, event.y)?.id);
       });
     return Gesture.Exclusive(pan, press);
-  }, [interaction, origin, live, generation, height, width, scale, targets, timeMs]);
+  }, [
+    interaction,
+    origin,
+    live,
+    generation,
+    height,
+    width,
+    scale,
+    targets,
+    timeMs,
+    pinch,
+    previewPan,
+    multiTouch,
+    previewScale,
+  ]);
   return { gesture, live };
 }

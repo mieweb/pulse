@@ -1,9 +1,12 @@
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowRight,
   ArrowLeftToLine,
   ArrowRightToLine,
+  ArrowUp,
   ArrowUpRight,
   AudioWaveform,
   Bug,
@@ -63,6 +66,7 @@ import {
   RotateCcwSquare,
   RotateCw,
   Scissors,
+  Search,
   Share,
   SlidersHorizontal,
   Sparkles,
@@ -97,6 +101,9 @@ type SymbolWeight = SymbolViewProps['weight'];
 const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'arrow.clockwise': RotateCw,
   'arrow.counterclockwise': RotateCcw,
+  'arrow.down': ArrowDown,
+  'arrow.left': ArrowLeft,
+  'arrow.up': ArrowUp,
   'arrow.left.and.right': MoveHorizontal,
   'arrow.left.and.right.righttriangle.left.righttriangle.right': FlipHorizontal2,
   'arrow.down.to.line': ArrowDownToLine,
@@ -146,6 +153,7 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   link: Link,
   'lock.fill': Lock,
   magnet: Magnet,
+  magnifyingglass: Search,
   'mic.fill': Mic,
   'mic.slash.fill': MicOff,
   minus: Minus,

@@ -210,6 +210,29 @@ at 3.9 s with snapping off and at the 4.0 s cut with snapping on.
 These checks cover default and maximum text sizes on the simulator. Physical thumb reach
 with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
 
+## Inspecting the playback preview
+
+Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
+between 100% and 400%, then use the arrows to look around. **Done** closes the controls
+and keeps the current view. **Fit** restores the full frame at the current playhead.
+The same controls work while playing or paused. Zoom resets when you reopen the editor.
+
+You can also pinch the picture and drag to pan. Start a pan away from captions and fixed
+spotlights, which keep their own drag controls. Placing a spotlight or choosing its shape
+returns the picture to Fit. Zoom leaves the crop, export and timeline scale unchanged.
+
+On an iPhone SE (3rd generation) simulator running iOS 26.0, a pinch enlarged the
+[paused frame on main](images/preview-zoom/before.png) to [265%](images/preview-zoom/zoomed.png).
+Pinching during playback kept it running. At 250%, a pinch starting on a caption or fixed
+spotlight left its position unchanged, and one-finger drags moved each independently.
+With Snap on, a 77-point scrub landed on the 3.0 s cut. With Snap off, it stopped at 2.9 s.
+
+At default and maximum Dynamic Type, all five ribbon buttons measured at least 44 × 44 pt
+and sat below the midpoint in the main editor. At [maximum text size](images/preview-zoom/controls-large.png)
+the time moved above the buttons and all eight zoom controls fit in the bottom panel.
+In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
+Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,
@@ -525,6 +548,7 @@ must preserve drafts, respect active operations and avoid changing edits before 
 | [Embedded flow stack](../embed/src/shell/flow-stack.tsx) | Flow screens disable gestures; back/escape and native host dismissal have flow-specific behavior.                                                                                               | P1: review JS back together with native host dismissal and send/recording guards; never equate closing a sheet with canceling a host request.                                          |
 | Recorder preview/shutter                                 | Preview tap focuses and pinch zooms; shutter tap toggles, hold records and vertical drag zooms.                                                                                                 | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
 | Recorder strip/cursor                                    | Horizontal scroll, hold-to-reorder, drag-to-trash and insertion-cursor drag share the lower region.                                                                                             | Reorder/insertion/button operations must not accidentally dismiss or start recording. Test long projects and edge scrolling.                                                           |
+| Editor playback preview                                  | Pinch the picture to magnify it and drag to inspect another part of the frame.                                                                                                                  | The magnifying glass beside Play opens lower, centered controls for zoom, four pan directions, Fit and Done.                                                                           |
 | Editor timeline/clips                                    | [TimelineStrip](../src/features/editor/timeline-strip.tsx) scrolls/seeks, pinches, trims and moves captions; [ClipRow](../src/features/editor/clip-row.tsx) scrolls/seeks and holds to reorder. | Reserve navigation gestures away from editing surfaces. Provide explicit lower return and later precision/zoom/reorder alternatives.                                                   |
 | Crop/caption preview                                     | Crop pan/pinch and [caption pan/tap](../src/features/transcription/skia-caption.tsx) act directly on media.                                                                                     | No blanket swipe-dismiss over the preview. Cover Cancel/Done and caption keyboard states separately.                                                                                   |
 | Secondary route sheets                                   | About, AI, Pair and Destinations use system form sheets with grabbers; some expand to full height for large text or long lists.                                                                 | Test drag-dismiss versus content scrolling, server trust/model confirmation state, and full-height lower Close/Cancel. Do not rely on a grabber alone.                                 |
