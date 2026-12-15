@@ -10,11 +10,15 @@ struct Image {
   int w = 0, h = 0;
   std::vector<uint8_t> pixels;
 
-  void sample(const uint8_t *base, int width, int height, int row, int pixel) {
+  void resizeForSource(int width, int height) {
     double scale = std::min(1., 320. / std::max(width, height));
     w = std::max(2, int(std::round(width * scale)));
     h = std::max(2, int(std::round(height * scale)));
-    pixels.resize(w * h);
+    pixels.resize(size_t(w) * size_t(h));
+  }
+
+  void sample(const uint8_t *base, int width, int height, int row, int pixel) {
+    resizeForSource(width, height);
     for (int y = 0; y < h; ++y) {
       const uint8_t *line =
           base + size_t((y * int64_t(height) + height / 2) / h) * row;
@@ -29,12 +33,7 @@ struct Image {
   // edge matcher keeps its point-sampled grid for fine screen text.
   void sampleFlow(const uint8_t *base, int width, int height, int row,
                   int pixel) {
-    w = std::max(2, int(std::round(
-                        width * std::min(1., 320. / std::max(width, height)))));
-    h = std::max(
-        2,
-        int(std::round(height * std::min(1., 320. / std::max(width, height)))));
-    pixels.resize(w * h);
+    resizeForSource(width, height);
     for (int y = 0; y < h; ++y) {
       auto top = base + size_t((4 * y + 1) * int64_t(height) / (4 * h)) * row;
       auto bottom =
