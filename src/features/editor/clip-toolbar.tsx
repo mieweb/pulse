@@ -275,8 +275,8 @@ export function ClipToolbar(p: Props) {
       ? [
           {
             key: 'stabilize',
-            label: p.stabilized ? 'Stabilized' : 'Stabilize',
-            text: '◎',
+            label: p.stabilized ? 'Edit stabilization' : 'Stabilize',
+            text: p.stabilized ? '🔒' : '◎',
             onPress: p.onStabilize,
             disabled: !p.editable,
           },

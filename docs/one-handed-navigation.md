@@ -1070,15 +1070,16 @@ checks are recorded in [Follow target verification](testing/spotlights.md).
 ### Stabilizing a recorded beat
 
 Pause on the reference frame, open the clip tools, and choose **Stabilize**.
-Tap a detail or open **Fine-tune point** for the four direction buttons. Choose
-**Keep a subject steady** or **Smooth the whole scene**, set the strength and preview.
-**Compare side by side** plays the original and stabilized pictures together.
-**Apply to this beat** updates its timeline slot. The beat is labeled **Stabilized**.
-Reopen it to compare, restabilize or remove the effect. **More options** contains
+Tap a detail in the timeline preview, or choose **Use center**. Pulse tracks that
+point at full strength and applies the render to the beat. Cancel is available
+while processing. The timeline marks the beat with a lock and **Stabilized**.
+
+Select the beat and choose **Edit stabilization** to compare the pictures side
+by side, remove the effect, or restabilize with different settings. **More options** contains
 **Add as a separate beat** and **Tracking details**. Apply and Remove support Undo
 and Redo. The primary action and Close sit below the scrollable settings.
 
-The iPhone 16e simulator exercised preview, [side-by-side comparison](../screenshots/validation/post-recording-stabilization/compare-beat.png), Apply, reopening a stabilized beat, Restabilize and Remove at its default text size. Physical thumb reach, large text and the updated Android flow still need verification.
+The iPhone 16e simulator exercised an [off-center tap in the timeline preview](../screenshots/validation/post-recording-stabilization/timeline-point-picker.png), automatic replacement, and reopening the [locked beat](../screenshots/validation/post-recording-stabilization/timeline-stabilized-lock.png). It also exercised preview, [side-by-side comparison](../screenshots/validation/post-recording-stabilization/compare-beat.png), Apply, reopening a stabilized beat, Restabilize and Remove at its default text size. Physical thumb reach, large text and the updated Android flow still need verification.
 
 Earlier simulator checks of the copy-only workflow are recorded below.
 

@@ -306,7 +306,9 @@ export function EditorScreen({
       new Map(
         draft.segments.map((s) => [
           s.id,
-          s.stabilization ? [s.title, 'Stabilized'].filter(Boolean).join(' · ') : (s.title ?? null),
+          s.stabilization
+            ? ['🔒 Stabilized', s.title].filter(Boolean).join(' · ')
+            : (s.title ?? null),
         ]),
       ),
     [draft.segments],
@@ -1816,6 +1818,23 @@ export function EditorScreen({
     ? draft.segments.find((s) => s.id === cropping.id)
     : undefined;
   const cropClip = cropping ? clips.find((c) => c.id === cropping.id) : null;
+  const inlineStabilize = !!stabilizationInput && !stabilizationInput.stabilization;
+  const stabilizationEditor = cropping?.stabilize &&
+    stabilizationInput &&
+    cropClip &&
+    draft.options && (
+      <StabilizationEditor
+        key={cropClip.id}
+        inline={inlineStabilize}
+        draftId={draftId}
+        clip={cropClip}
+        segment={stabilizationInput}
+        options={draft.options}
+        nextId={clips[clips.indexOf(cropClip) + 1]?.id}
+        referenceMs={cropping.timeMs}
+        onClose={() => setCropping(null)}
+      />
+    );
   // Crop draws over the editor. VoiceOver stays inside it (`accessibilityViewIsModal`); TalkBack
   // has no equivalent, so the editor underneath leaves the accessibility tree while cropping.
   const behindCrop = cropping ? 'no-hide-descendants' : 'auto';
@@ -2207,134 +2226,140 @@ export function EditorScreen({
             </Pressable>
           </View>
         )}
-        <View
-          importantForAccessibility={behindCrop}
-          style={[styles.preview, { backgroundColor: previewBackground }]}
-          onLayout={({ nativeEvent: { layout } }) =>
-            setStage({ width: layout.width, height: layout.height })
-          }>
-          <GestureDetector gesture={zoom.surface}>
-            <View style={styles.previewSurface} collapsable={false}>
-              <GestureDetector gesture={pictureGesture}>
-                <View
-                  style={StyleSheet.absoluteFill}
-                  accessible={!choosingShape && !placing}
-                  accessibilityRole="button"
-                  accessibilityLabel={playing ? 'Pause' : 'Play'}
-                  accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
-                  accessibilityState={{ disabled: !playPicture }}
-                  accessibilityActions={
-                    playPicture && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
-                  }
-                  onAccessibilityAction={({ nativeEvent }) => {
-                    if (nativeEvent.actionName === 'activate') playPicture?.();
-                  }}
-                  onAccessibilityTap={playPicture}
-                  testID="editor.preview"
-                />
-              </GestureDetector>
-              {showPreview && (
-                <Animated.View style={[playerSize, zoom.pictureStyle]} pointerEvents="box-none">
-                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                    <PulsePreview
-                      style={StyleSheet.absoluteFill}
-                      clips={recordingClips}
-                      options={previewOptions!}
-                      automaticPictureInPicture={pictureInPicture}
-                      onTime={voiceover.onTime}
-                      onStatus={voiceover.onStatus}
-                      onReady={ctl.onReady}
-                    />
-                  </View>
-                  <Animated.View
-                    style={[
-                      StyleSheet.absoluteFill,
-                      { backgroundColor: previewBackground },
-                      coverStyle,
-                    ]}
-                    pointerEvents="none"
+        <View style={{ flex: 1 }}>
+          <View
+            importantForAccessibility={behindCrop}
+            pointerEvents={inlineStabilize ? 'none' : 'auto'}
+            style={[styles.preview, { backgroundColor: previewBackground }]}
+            onLayout={({ nativeEvent: { layout } }) =>
+              setStage({ width: layout.width, height: layout.height })
+            }>
+            <GestureDetector gesture={zoom.surface}>
+              <View style={styles.previewSurface} collapsable={false}>
+                <GestureDetector gesture={pictureGesture}>
+                  <View
+                    style={StyleSheet.absoluteFill}
+                    accessible={!choosingShape && !placing}
+                    accessibilityRole="button"
+                    accessibilityLabel={playing ? 'Pause' : 'Play'}
+                    accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
+                    accessibilityState={{ disabled: !playPicture }}
+                    accessibilityActions={
+                      playPicture && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
+                    }
+                    onAccessibilityAction={({ nativeEvent }) => {
+                      if (nativeEvent.actionName === 'activate') playPicture?.();
+                    }}
+                    onAccessibilityTap={playPicture}
+                    testID="editor.preview"
                   />
-                  {(captions.lines.length > 0 || visibleArrows.length > 0) && (
-                    <View
-                      style={StyleSheet.absoluteFill}
-                      pointerEvents={canEditOverlay ? 'box-none' : 'none'}
-                      accessibilityElementsHidden={!canEditOverlay}
-                      importantForAccessibility={canEditOverlay ? 'auto' : 'no-hide-descendants'}>
-                      <SkiaCaption
-                        lines={captions.lines}
-                        callouts={visibleArrows}
-                        calloutInteraction={
-                          callouts.ready &&
-                          canEditOverlay &&
-                          !callouts.failedPlacement &&
-                          !history.busy &&
-                          !playBlocked
-                            ? {
-                                selectedId: arrow?.id,
-                                pickUp: ctl.pause,
-                                move: (id, x, y) => callouts.update(id, { x, y }),
-                                select: selectCallout,
-                                tapPicture: togglePreview,
-                              }
-                            : undefined
-                        }
-                        timeMs={values.timeMs}
-                        style={captionStyle}
-                        previewGesture={zoom.overlay}
-                        width={playerSize.width}
-                        height={playerSize.height}
-                        onPickUp={ctl.pause}
-                        onMove={canEditOverlay ? moveCaptions : undefined}
-                        onTap={canEditOverlay ? () => onCaptionTap(values.timeMs.get()) : undefined}
+                </GestureDetector>
+                {showPreview && (
+                  <Animated.View style={[playerSize, zoom.pictureStyle]} pointerEvents="box-none">
+                    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                      <PulsePreview
+                        style={StyleSheet.absoluteFill}
+                        clips={recordingClips}
+                        options={previewOptions!}
+                        automaticPictureInPicture={pictureInPicture}
+                        onTime={voiceover.onTime}
+                        onStatus={voiceover.onStatus}
+                        onReady={ctl.onReady}
                       />
                     </View>
-                  )}
-                </Animated.View>
-              )}
-            </View>
-          </GestureDetector>
-          {jumps.feedback && <FullScreenJumps feedback={jumps.feedback} />}
-          {showPreview && previewBeatName && (
-            <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
-              <View testID="editor.preview-beat" style={styles.previewBeat}>
-                <Text style={styles.previewBeatTitle} numberOfLines={2}>
-                  {previewBeatName}
-                </Text>
+                    <Animated.View
+                      style={[
+                        StyleSheet.absoluteFill,
+                        { backgroundColor: previewBackground },
+                        coverStyle,
+                      ]}
+                      pointerEvents="none"
+                    />
+                    {(captions.lines.length > 0 || visibleArrows.length > 0) && (
+                      <View
+                        style={StyleSheet.absoluteFill}
+                        pointerEvents={canEditOverlay ? 'box-none' : 'none'}
+                        accessibilityElementsHidden={!canEditOverlay}
+                        importantForAccessibility={canEditOverlay ? 'auto' : 'no-hide-descendants'}>
+                        <SkiaCaption
+                          lines={captions.lines}
+                          callouts={visibleArrows}
+                          calloutInteraction={
+                            callouts.ready &&
+                            canEditOverlay &&
+                            !callouts.failedPlacement &&
+                            !history.busy &&
+                            !playBlocked
+                              ? {
+                                  selectedId: arrow?.id,
+                                  pickUp: ctl.pause,
+                                  move: (id, x, y) => callouts.update(id, { x, y }),
+                                  select: selectCallout,
+                                  tapPicture: togglePreview,
+                                }
+                              : undefined
+                          }
+                          timeMs={values.timeMs}
+                          style={captionStyle}
+                          previewGesture={zoom.overlay}
+                          width={playerSize.width}
+                          height={playerSize.height}
+                          onPickUp={ctl.pause}
+                          onMove={canEditOverlay ? moveCaptions : undefined}
+                          onTap={
+                            canEditOverlay ? () => onCaptionTap(values.timeMs.get()) : undefined
+                          }
+                        />
+                      </View>
+                    )}
+                  </Animated.View>
+                )}
               </View>
-            </View>
-          )}
-          {placing && showPreview && (
-            <Pressable
-              testID="callout.placement"
-              style={[styles.cover, picture]}
-              accessible={false}
-              onPress={(event) => {
-                const { locationX, locationY } = event.nativeEvent;
-                placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
-              }}
-            />
-          )}
-          {canEditOverlay && (
-            <CaptionStatus
-              captions={captions}
-              open={captionTools}
-              onOpenModelSheet={onOpenModelSheet}
-            />
-          )}
-          {/* Over the foot of the preview, not under it: the picture fills the area, so text
-              stacked below it ran over the time and Play row (#375). In Voiceover the panel
-              already shows the message that stopped the take. */}
-          {status?.error && !(voiceoverMode && voiceover.error) && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.error,
-                fullScreen && { bottom: Math.max(insets.bottom, 12) + controlsHeight + 4 },
-                { color: theme.textSecondary, backgroundColor: theme.background },
-              ]}>
-              {status.error}
-            </Text>
-          )}
+            </GestureDetector>
+            {jumps.feedback && <FullScreenJumps feedback={jumps.feedback} />}
+            {showPreview && previewBeatName && (
+              <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
+                <View testID="editor.preview-beat" style={styles.previewBeat}>
+                  <Text style={styles.previewBeatTitle} numberOfLines={2}>
+                    {previewBeatName}
+                  </Text>
+                </View>
+              </View>
+            )}
+            {placing && showPreview && (
+              <Pressable
+                testID="callout.placement"
+                style={[styles.cover, picture]}
+                accessible={false}
+                onPress={(event) => {
+                  const { locationX, locationY } = event.nativeEvent;
+                  placeCallout({ x: locationX / picture.width, y: locationY / picture.height });
+                }}
+              />
+            )}
+            {canEditOverlay && (
+              <CaptionStatus
+                captions={captions}
+                open={captionTools}
+                onOpenModelSheet={onOpenModelSheet}
+              />
+            )}
+            {/* Over the foot of the preview, not under it: the picture fills the area, so text
+                stacked below it ran over the time and Play row (#375). In Voiceover the panel
+                already shows the message that stopped the take. */}
+            {status?.error && !(voiceoverMode && voiceover.error) && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.error,
+                  fullScreen && { bottom: Math.max(insets.bottom, 12) + controlsHeight + 4 },
+                  { color: theme.textSecondary, backgroundColor: theme.background },
+                ]}>
+                {status.error}
+              </Text>
+            )}
+          </View>
+          {inlineStabilize && stabilizationEditor}
         </View>
 
         {fullScreen ? (
@@ -2372,7 +2397,7 @@ export function EditorScreen({
               wrapTransport && styles.wrappedTransport,
               choosingShape && styles.hidden,
             ]}
-            pointerEvents={placing ? 'none' : 'auto'}
+            pointerEvents={placing || inlineStabilize ? 'none' : 'auto'}
             onPress={deselect}
             accessible={false}>
             {rateWithTimer ? (
@@ -2420,7 +2445,9 @@ export function EditorScreen({
           importantForAccessibility={
             voiceoverMode && voiceover.busy ? 'no-hide-descendants' : behindCrop
           }
-          pointerEvents={placing || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'}>
+          pointerEvents={
+            placing || inlineStabilize || (voiceoverMode && voiceover.busy) ? 'none' : 'auto'
+          }>
           {view === 'timeline' ? (
             <TimelineStrip
               clips={clips}
@@ -2641,6 +2668,7 @@ export function EditorScreen({
 
         <View
           importantForAccessibility={behindCrop}
+          pointerEvents={inlineStabilize ? 'none' : 'auto'}
           // Full-width tools above the lower commands; caption entry replaces both rows.
           // Keep the home inset once and allow enlarged labels to grow without clipping.
           style={[
@@ -2941,17 +2969,7 @@ export function EditorScreen({
           )}
         </View>
 
-        {cropping?.stabilize && stabilizationInput && cropClip && draft.options && (
-          <StabilizationEditor
-            draftId={draftId}
-            clip={cropClip}
-            segment={stabilizationInput}
-            options={draft.options}
-            nextId={clips[clips.indexOf(cropClip) + 1]?.id}
-            referenceMs={cropping.timeMs}
-            onClose={() => setCropping(null)}
-          />
-        )}
+        {!inlineStabilize && stabilizationEditor}
         {cropping && !cropping.stabilize && cropClip && (
           <CropEditor
             uri={cropClip.uri}

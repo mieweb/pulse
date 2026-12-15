@@ -5,7 +5,7 @@ import { confidenceBins, frameIndexAt } from './stabilization-confidence';
 import { randomUUID } from 'expo-crypto';
 import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   trackTarget,
@@ -78,6 +78,7 @@ export function StabilizationEditor({
   segment,
   options,
   nextId,
+  inline = false,
   referenceMs,
   onClose,
 }: {
@@ -86,6 +87,7 @@ export function StabilizationEditor({
   segment: Segment;
   options: MergeOptions;
   nextId?: string;
+  inline?: boolean;
   referenceMs: number;
   onClose: () => void;
 }) {
@@ -243,18 +245,18 @@ export function StabilizationEditor({
     setPlaying(true);
     setError('');
   }
-  async function preview() {
+  async function preview(chosenPoint = point) {
     if (!source || status || active.current) return;
     reset();
     const controller = new AbortController();
     active.current = controller;
     try {
-      const anchor = scene ? center : point;
-      const key = scene ? 'scene' : JSON.stringify(point);
+      const anchor = scene ? center : chosenPoint;
+      const key = scene ? 'scene' : JSON.stringify(chosenPoint);
       let frames = cachedTrack.current?.key === key ? cachedTrack.current.frames : undefined;
       if (!frames) {
         const tracks: { point: Point; frames: ReferenceTrackingFrame[] }[] = [];
-        for (const landmark of scene ? landmarks : [point]) {
+        for (const landmark of scene ? landmarks : [chosenPoint]) {
           setStatus(
             scene
               ? `Tracking scene ${tracks.length + 1} of ${landmarks.length}…`
@@ -286,7 +288,7 @@ export function StabilizationEditor({
       }
       if (!frames.some((f) => f[4])) throw new Error('Tracking lost. Pick a more distinct detail.');
       setLost(frames.some((f) => !f[4]));
-      setStatus('Rendering preview…');
+      setStatus(inline ? 'Stabilizing beat…' : 'Rendering preview…');
       const camera = cachedTrack.current!.tracks[0];
       const crops =
         !scene || camera.some((f) => f.motion)
@@ -335,6 +337,11 @@ export function StabilizationEditor({
         lockedFrames: frames.filter((f) => f[4]).length,
       });
       files.current.add(uri);
+      if (inline) {
+        setStatus('Saving beat…');
+        if (await storeRender(uri, provenance.current, controller.signal, true)) onClose();
+        return;
+      }
       setAnalysis({
         frames,
         tracks: cachedTrack.current!.tracks,
@@ -348,6 +355,20 @@ export function StabilizationEditor({
       if (active.current === controller) active.current = null;
       if (!controller.signal.aborted) setStatus('');
     }
+  }
+  function storeRender(uri: string, recipe: string | null, signal: AbortSignal, replace: boolean) {
+    return storeClip(uri, {
+      replace: replace ? selection.target : undefined,
+      copyEdits: replace ? undefined : segment,
+      draftId,
+      segmentId: randomUUID(),
+      owned: false,
+      provenance: recipe
+        ? { stabilization: recipe, stabilizationSource: selection.sourceFile }
+        : undefined,
+      signal,
+      anchor: nextId ? { before: nextId } : { at: 'end' },
+    });
   }
   async function save(action: 'apply' | 'copy' | 'restore') {
     if (!result || !source || status || active.current) return;
@@ -368,22 +389,12 @@ export function StabilizationEditor({
       }
       const recipe = provenance.current ?? segment.stabilization;
       if (action !== 'restore' && !recipe) throw new Error('Preview stabilization before saving.');
-      const stored = await storeClip(action === 'restore' ? source.uri : result, {
-        replace: action === 'copy' ? undefined : replace,
-        copyEdits: action === 'copy' ? segment : undefined,
-        draftId,
-        segmentId: randomUUID(),
-        owned: false,
-        provenance:
-          action === 'restore'
-            ? undefined
-            : {
-                stabilization: recipe!,
-                stabilizationSource: selection.sourceFile,
-              },
-        signal: controller.signal,
-        anchor: nextId ? { before: nextId } : { at: 'end' },
-      });
+      const stored = await storeRender(
+        action === 'restore' ? source.uri : result,
+        action === 'restore' ? null : (recipe ?? null),
+        controller.signal,
+        action !== 'copy',
+      );
       if (!stored || controller.signal.aborted) return;
       onClose();
     } catch (e) {
@@ -422,6 +433,57 @@ export function StabilizationEditor({
     seekPlayer(player, position / 1000);
     setTimeMs(position);
   }
+  if (inline)
+    return (
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#151515' }]}>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+          onLayout={(e) => setStage(e.nativeEvent.layout)}>
+          {source && width > 0 && (
+            <Pressable
+              disabled={!!status}
+              accessibilityRole="button"
+              accessibilityLabel="Choose stabilization point"
+              accessibilityHint="Double tap to stabilize around the center."
+              onAccessibilityTap={() => void preview(center)}
+              onPress={(e) => {
+                const { locationX, locationY } = e.nativeEvent;
+                const anchor = {
+                  x: Math.max(0, Math.min(1, locationX / width)),
+                  y: Math.max(0, Math.min(1, locationY / height)),
+                };
+                setPoint(anchor);
+                void preview(anchor);
+              }}
+              style={{ width, height }}>
+              <Image source={{ uri: source.image }} style={{ width, height }} />
+              {!!status && (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: width * point.x - 9,
+                    top: height * point.y - 9,
+                    width: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    borderColor: 'yellow',
+                    borderWidth: 2,
+                  }}
+                />
+              )}
+            </Pressable>
+          )}
+        </View>
+        <Text accessibilityLiveRegion="polite" style={{ textAlign: 'center', color: 'white' }}>
+          {status || error || 'Tap the point you want to keep steady.'}
+        </Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+          {!status && source && <Button label="Use center" press={() => void preview(center)} />}
+          <Button label="Cancel" press={onClose} />
+        </View>
+      </View>
+    );
   return (
     <Modal visible onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: '#151515' }}>
