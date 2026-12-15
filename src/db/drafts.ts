@@ -19,8 +19,8 @@ import { calloutsFromSegment, copyCallouts } from '@/core/media/callout';
 import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
-import { acceptUndoAddition } from '@/core/undo-additions';
-import type { LegacyCutAnchors, Step } from '@/core/types/editor-history';
+import { acceptUndoAddition, type UndoStacks } from '@/core/undo-additions';
+import type { AddedStep, LegacyCutAnchors, Step } from '@/core/types/editor-history';
 import type { CaptionWord } from '@/core/types/transcription';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
@@ -85,7 +85,7 @@ import {
 } from './schema';
 import { noteHeldFiles } from './held-files';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
-import { parsePersistedHistory } from './persisted-history';
+import { HISTORY_MAX_JSON_BYTES, parsePersistedHistory } from './persisted-history';
 import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
 import { deleteSavedLink } from './secure-token';
 import {
@@ -320,13 +320,21 @@ export function setBeatTitle(draftId: string, segmentId: string, title: string):
   return saveProjectDetails(draftId, { beatTitles: [{ segmentId, title }] });
 }
 
+const trackingTooLarge =
+  'These tracking details are too large to keep Undo and Redo. The beat is unchanged.';
+
 export async function saveBeatTrackingDetails(
   draftId: string,
   beatId: string,
   expectedRecipe: string,
   recipe: string,
 ) {
+  // Avoid writing a many-megabyte stamp even temporarily. The exact receipt
+  // checks below also account for UTF-8, escaping, transcripts and other edits.
+  if (recipe.length > HISTORY_MAX_JSON_BYTES) throw new Error(trackingTooLarge);
   await beginDraftMutation(draftId);
+  await waitForClipWrites();
+  await waitForUndoHistory();
   db.transaction((tx) => {
     readUploadLock(draftId, tx);
     const changed = tx
@@ -343,8 +351,62 @@ export async function saveBeatTrackingDetails(
       .all();
     if (!changed.length)
       throw new Error('This beat changed. Reopen it before saving tracking details.');
+    assertTrackingRetained(tx, draftId, beatId, recipe, additionHistoryBefore(expoDb, draftId));
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
   });
+}
+
+// A stamp can be added directly to an existing beat, or arrive with a fresh render.
+function assertTrackingRetained(
+  tx: Tx,
+  draftId: string,
+  beatId: string,
+  recipe: string,
+  history?: UndoStacks | null,
+) {
+  if (recipe.length > HISTORY_MAX_JSON_BYTES) throw new Error(trackingTooLarge);
+  const base = JSON.parse(recipe);
+  if (!base.trackingDetails) return;
+  delete base.trackingDetails;
+  const row = tx
+    .select()
+    .from(segments)
+    .where(and(eq(segments.id, beatId), eq(segments.draftId, draftId)))
+    .get();
+  if (!row?.stabilizationSource) throw new Error('This beat is missing its stabilization source.');
+
+  // Undoing the addition now needs a larger Redo receipt. An imported beat
+  // can have no such step. A fresh replacement checked it during the swap.
+  const owner = history?.past
+    .slice()
+    .reverse()
+    .find(
+      (step) => step.kind === 'added' && takenSegmentIds(step.ids, step.splits ?? []).has(beatId),
+    );
+  if (history && owner?.kind === 'added')
+    assertUndoRetained(tx, draftId, history, owner, trackingTooLarge);
+
+  // The next swap holds this stamped row twice in its reciprocal receipt.
+  // Exercise that exact write with the current framing and no optional stamp.
+  const preflight = pictureReplacement(
+    draftId,
+    { id: beatId, sourceKey: renderKey(row) },
+    {
+      id: Crypto.randomUUID(),
+      originalFilename: row.stabilizationSource,
+      stabilizationSource: row.stabilizationSource,
+      stabilization: JSON.stringify(base),
+    },
+    undefined,
+    trackingTooLarge,
+  );
+  tx.run(sql`savepoint tracking_details_swap`);
+  try {
+    preflight(tx);
+  } finally {
+    tx.run(sql`rollback to savepoint tracking_details_swap`);
+    tx.run(sql`release savepoint tracking_details_swap`);
+  }
 }
 
 /** Every segment in the library — drives the global background transcription engine. */
@@ -962,21 +1024,42 @@ export async function commitTimelineCuts(
   return result;
 }
 
+type BeatPicture = Pick<
+  NewSegment,
+  'id' | 'originalFilename' | 'thumbnail' | 'stabilization' | 'stabilizationSource'
+>;
+
 /** Swap the picture in the same timeline slot. Both pictures share a source clock,
  * so trims, narration, captions and overlays retain their existing times. */
 export async function replaceBeatPicture(
   draftId: string,
   target: { id: string; sourceKey: string },
-  picture: Pick<
-    NewSegment,
-    'id' | 'originalFilename' | 'thumbnail' | 'stabilization' | 'stabilizationSource'
-  >,
+  picture: BeatPicture,
   signal: AbortSignal,
 ) {
   await beginClipMutation(draftId);
   await waitForClipWrites();
   await waitForUndoHistory();
+  const replace = pictureReplacement(draftId, target, picture, signal);
   const history = db.transaction((tx) => {
+    const result = replace(tx);
+    if (picture.stabilization)
+      assertTrackingRetained(tx, draftId, picture.id, picture.stabilization);
+    return result;
+  });
+  invalidateEditWrites([target.id]);
+  acceptUndoAddition(draftId, history.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(history.removed));
+}
+
+function pictureReplacement(
+  draftId: string,
+  target: { id: string; sourceKey: string },
+  picture: BeatPicture,
+  signal?: AbortSignal,
+  retentionError = 'This beat is too large to retain its stabilization undo.',
+) {
+  return (tx: Tx) => {
     readUploadLock(draftId, tx);
     const all = tx
       .select()
@@ -985,7 +1068,7 @@ export async function replaceBeatPicture(
       .orderBy(asc(segments.order))
       .all();
     const row = all.find((r) => r.id === target.id);
-    if (signal.aborted || !row || renderKey(row) !== target.sourceKey)
+    if (signal?.aborted || !row || renderKey(row) !== target.sourceKey)
       throw new Error('The beat changed. Reopen stabilization and try again.');
     // Follow paths are stored on the retained source and projected at playback.
     // Earlier renders did not say which picture a spotlight was tracked against.
@@ -1042,17 +1125,9 @@ export async function replaceBeatPicture(
         .run();
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
     const history = checkpointInsertedClips(expoDb, tx, draftId, before, [picture.id], [split]);
-    assertCutHistoryRetained(
-      tx,
-      draftId,
-      [split],
-      'This beat is too large to retain its stabilization undo.',
-    );
+    assertCutHistoryRetained(tx, draftId, [split], retentionError);
     return history;
-  });
-  invalidateEditWrites([target.id]);
-  acceptUndoAddition(draftId, history.stacks);
-  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(history.removed));
+  };
 }
 
 /** Shared transaction for additions, standalone splits and bounded transcript cuts. */
@@ -1208,6 +1283,9 @@ async function commitSegments(
         receipt ? [receipt] : [],
       );
       if (cut && receipt) assertCutHistoryRetained(tx, draftId, [receipt]);
+      for (const row of newSegments)
+        if (row.stabilization)
+          assertTrackingRetained(tx, draftId, row.id, row.stabilization, additionHistory.stacks);
     }
     return receipt;
   });
@@ -1241,7 +1319,6 @@ function assertCutHistoryRetained(
   message = 'This cleanup is too large to keep Undo and Redo. Select fewer words or beats.',
   priorSteps = 0,
 ): void {
-  const tooLarge = () => new Error(message);
   const saved = tx
     .select({ value: drafts.undoHistory })
     .from(drafts)
@@ -1251,19 +1328,31 @@ function assertCutHistoryRetained(
   const includesCuts = (step: Step) =>
     step.kind === 'added' &&
     splits.every((split) => step.splits?.some((candidate) => candidate.rightId === split.rightId));
-  const at = retained?.past.findIndex(includesCuts) ?? -1;
-  const step = retained?.past[at];
+  const step = retained?.past.find(includesCuts);
   if (!retained || retained.past.length <= priorSteps || !step || step.kind !== 'added')
-    throw tooLarge();
+    throw new Error(message);
+  assertUndoRetained(tx, draftId, retained, step, message, priorSteps);
+}
+
+function assertUndoRetained(
+  tx: Tx,
+  draftId: string,
+  retained: UndoStacks,
+  step: AddedStep,
+  message: string,
+  priorSteps = 0,
+): void {
+  const tooLarge = () => new Error(message);
   tx.run(sql`savepoint transcript_cut_undo`);
   try {
     const taken = takeOutSegmentsInTransaction(tx, draftId, step.ids, step.splits ?? []);
     if (!taken) throw tooLarge();
+    const redo = { ...step, taken };
     const undone = trimAdditionHistory(expoDb, draftId, {
-      past: retained.past.filter((_, index) => index !== at),
-      future: [...retained.future, { ...step, taken }],
+      past: retained.past.filter((item) => item !== step),
+      future: [...retained.future, redo],
     });
-    if (undone.past.length < priorSteps || !undone.future.some(includesCuts)) throw tooLarge();
+    if (undone.past.length < priorSteps || !undone.future.includes(redo)) throw tooLarge();
   } finally {
     // Keep the actual cut and its applied checkpoint; only the preflight rows are discarded.
     tx.run(sql`rollback to savepoint transcript_cut_undo`);
