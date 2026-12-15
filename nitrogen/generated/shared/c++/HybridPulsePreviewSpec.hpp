@@ -79,6 +79,7 @@ namespace margelo::nitro::pulseeditor {
       virtual void cancelVoiceover() = 0;
       virtual void play() = 0;
       virtual void pause() = 0;
+      virtual void setPlaybackRate(double rate) = 0;
       virtual std::shared_ptr<Promise<double>> seek(double timeMs) = 0;
       virtual void setScrubbing(bool scrubbing) = 0;
       virtual std::shared_ptr<Promise<std::string>> snapshot() = 0;

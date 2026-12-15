@@ -81,6 +81,9 @@ export interface PulsePreviewMethods extends HybridViewMethods {
   cancelVoiceover(): void;
   play(): void;
   pause(): void;
+  /** Set preview playback to 1× (default) or 2× without starting a paused player.
+   * Voiceover capture always runs at 1×. */
+  setPlaybackRate(rate: number): void;
   /** Show the frame at `timeMs` on the timeline. Resolves with that frame's time once it's on
    * screen; a newer seek replaces a pending one (which then resolves with the newer frame). */
   seek(timeMs: number): Promise<number>;

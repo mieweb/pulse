@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.SpeedParameters
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -33,35 +35,58 @@ import kotlin.math.roundToLong
  */
 @OptIn(UnstableApi::class)
 internal object PreviewComposition {
-  suspend fun build(
+  /** Prepare held frames once; each swap gets its own stateful audio processors. */
+  suspend fun prepare(
     context: Context, clips: List<MergeClip>, media: List<ProbeResult>, width: Int, height: Int, fps: Double,
     narration: List<List<NarrationStep>> = emptyList(), fileDurationsUs: Map<String, Long> = emptyMap(),
-  ): Composition {
+  ): (PreviewRate) -> Composition {
     val options = MergeOptions(width.toDouble(), height.toDouble(), fps, 5_000_000.0, MergeAudio(48_000.0, 2.0), null, null, null)
     val pairs = clips.zip(media)
     val video = MergeExport.videoSequence(context, pairs, options, preview = true)
-    val sequences = mutableListOf(video)
-    if (pairs.any { (clip, m) -> !clip.muted && m.audio != null }) {
-      val audio = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-      for ((clip, m) in pairs) {
-        if (clip.muted || m.audio == null) audio.addGap((MergePlan.timelineMs(clip, m) * 1000).roundToLong())
-        else {
-          audio.addItem(audioItem(clip, m, options))
-          val hold = MergePlan.holdMs(clip)
-          if (hold > 0) audio.addGap(hold * 1000)
+    return { rate ->
+      val sequences = mutableListOf(video)
+      if (pairs.any { (clip, m) -> !clip.muted && m.audio != null }) {
+        val audio = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        for ((clip, m) in pairs) {
+          if (clip.muted || m.audio == null) audio.addGap((MergePlan.timelineMs(clip, m) * 1000).roundToLong())
+          else {
+            audio.addItem(audioItem(clip, m, options))
+            val hold = MergePlan.holdMs(clip)
+            if (hold > 0) audio.addGap(hold * 1000)
+          }
         }
+        sequences += audio.build()
       }
-      sequences += audio.build()
-    }
-    for (steps in narration) {
-      sequences += MergeExport.narrationSequence(steps) { narrationItem(it, fileDurationsUs[it.uri], options) }
-    }
-    return Composition.Builder(sequences).apply {
-      // Below Android 10 an HDR clip can't be read (conform refuses it on import); don't ask for HDR.
-      if (MergeExport.hdrSupported && media.any { it.video?.transfer != null && it.video?.transfer != Transfer.SDR }) {
-        setHdrMode(MergeExport.hdrMode)
+      for (steps in narration) {
+        sequences += MergeExport.narrationSequence(steps) { narrationItem(it, fileDurationsUs[it.uri], options) }
       }
-    }.build()
+      Composition.Builder(if (rate == PreviewRate.NORMAL) sequences else sequences.map { atRate(it, rate) }).apply {
+        // Below Android 10 an HDR clip can't be read (conform refuses it on import); don't ask for HDR.
+        if (MergeExport.hdrSupported && media.any { it.video?.transfer != null && it.video?.transfer != Transfer.SDR }) {
+          setHdrMode(MergeExport.hdrMode)
+        }
+      }.build()
+    }
+  }
+
+  /** CompositionPlayer has no transport speed command. Retime the presentation after its
+   * original source windows and edit speeds; each item, including a held image, keeps its trim.
+   * An addGap item has no source configuration: give the silence half its original duration. */
+  private fun atRate(sequence: EditedMediaItemSequence, rate: PreviewRate): EditedMediaItemSequence {
+    val result = EditedMediaItemSequence.Builder(sequence.trackTypes)
+    for (item in sequence.editedMediaItems) {
+      if (item.mediaItem.localConfiguration == null) {
+        result.addGap(rate.toPlayer(item.durationUs).coerceAtLeast(1))
+      } else {
+        val original = item.speedParameters.speedProvider
+        val doubled = object : SpeedProvider {
+          override fun getSpeed(timeUs: Long): Float = rate.applyTo(original.getSpeed(timeUs))
+          override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = original.getNextSpeedChangeTimeUs(timeUs)
+        }
+        result.addItem(item.buildUpon().setSpeed(SpeedParameters(doubled, /* shouldMaintainPitch= */ true)).build())
+      }
+    }
+    return result.build()
   }
 
   /** A clip's sound in its window, retimed, in the preview's audio layout. */

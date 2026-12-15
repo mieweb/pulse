@@ -20,6 +20,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   var view: UIView { playerView }
 
   private let player = AVPlayer()
+  private var playbackRate: Float = 1
   private var media: [String: Probe.Media] = [:]
   private var build: Task<Void, Never>?
   private var timelineGeneration = 0
@@ -271,7 +272,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         self.finishSwapIfShown()
         // A seek asked for while the swap landed waited for it: run it now.
         if !self.waiters.isEmpty && !self.seeking { self.seekToChaseTime() }
-        if resume { self.player.play() }
+        if resume { self.player.rate = self.playbackRate }
       }
     }
   }
@@ -478,7 +479,8 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
 
   func play() throws {
     DispatchQueue.main.async {
-      guard !(self.voiceoverRecording && self.voiceoverHoldsPicture) else { return }
+      // Capture starts its own clock at 1× or holds the picture still.
+      guard !self.voiceoverRecording, !self.voiceoverStopping else { return }
       // setRate(_:time:atHostTime:) raises an Objective-C exception ("cannot service a
       // synchronized playback request ... until its status is AVPlayerStatusReadyToPlay"), which
       // kills the app (#365). A timeline that failed to build, or a failed item, has nothing to
@@ -494,10 +496,10 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         self.onStatus(PreviewStatus(durationMs: self.durationMs, clipStartsMs: self.clipStartsMs, ready: self.ready, error: item.error?.localizedDescription ?? "The preview couldn't play."))
         return
       }
-      // Still loading (the first timeline, or a swap's new item): a plain play() starts it once
-      // it's ready. Only the host-time start needs a ready player.
+      // Still loading: the ordinary rate setter starts playback once ready.
+      // Only the host-time start needs a ready player.
       guard self.player.status == .readyToPlay, item.status == .readyToPlay else {
-        self.player.play()
+        self.player.rate = self.playbackRate
         return
       }
       // Start the clock now. play() schedules the start "at a host time in the near future" to
@@ -510,7 +512,20 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       let now = CACurrentMediaTime()
       let cold = self.hasAudio && !Self.audioPlaying && (Self.audioStoppedAt == 0 || now - Self.audioStoppedAt >= Self.coldAfter)
       if self.hasAudio { Self.audioPlaying = true }
-      self.player.setRate(1, time: .invalid, atHostTime: CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), cold ? Self.coldLead : .zero))
+      self.player.setRate(self.playbackRate, time: .invalid, atHostTime: CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), cold ? Self.coldLead : .zero))
+    }
+  }
+
+  func setPlaybackRate(rate: Double) throws {
+    DispatchQueue.main.async {
+      let speed: Float = rate == 2 ? 2 : 1
+      guard speed != self.playbackRate else { return }
+      self.playbackRate = speed
+      // Setting a nonzero AVPlayer.rate also starts playback. A paused item picks up the new
+      // speed on play(); a playing or buffering item changes speed without seeking.
+      if !self.voiceoverRecording, !self.voiceoverStopping, self.player.timeControlStatus != .paused {
+        self.player.rate = speed
+      }
     }
   }
 

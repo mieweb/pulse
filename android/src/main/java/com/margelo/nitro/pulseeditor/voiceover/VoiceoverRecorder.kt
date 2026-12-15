@@ -66,6 +66,7 @@ internal class VoiceoverRecorder(
   private var stopping = false
   private var allowsOverrun = false
   private var holdPicture = false
+  val active: Boolean get() = recording || stopping
   val holdingPicture: Boolean get() = recording && holdPicture
   private var pressNs = 0L
   private var anchorNs = UNSET

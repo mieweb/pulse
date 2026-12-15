@@ -22,6 +22,7 @@ public protocol HybridPulsePreviewSpec_protocol: HybridObject, HybridView {
   func cancelVoiceover() throws -> Void
   func play() throws -> Void
   func pause() throws -> Void
+  func setPlaybackRate(rate: Double) throws -> Void
   func seek(timeMs: Double) throws -> Promise<Double>
   func setScrubbing(scrubbing: Bool) throws -> Void
   func snapshot() throws -> Promise<String>

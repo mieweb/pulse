@@ -1,6 +1,7 @@
 package com.margelo.nitro.pulseeditor.checks
 
 import com.margelo.nitro.pulseeditor.preview.PreviewFrames
+import com.margelo.nitro.pulseeditor.preview.PreviewRate
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.system.exitProcess
@@ -80,6 +81,18 @@ fun main() {
     check("1x: frame containing the time", near(at, 1505 * f), "got $at")
     check("1x: not sped past canvas", !PreviewFrames.spedPastCanvas(30.0, 1.0, 30.0))
     check("1.1x: sped past canvas", PreviewFrames.spedPastCanvas(30.0, 1.1, 30.0))
+  }
+  // A rate switch uses the original draft clock even through edited clips, holds, and narration.
+  run {
+    val fast = PreviewRate.from(2.0)
+    val normal = PreviewRate.from(1.0)
+    check("2x composes with the speed of each source interval", listOf(0.5f, 1f, 2f).map(fast::applyTo) == listOf(1f, 2f, 4f))
+    check("holds and audio gaps span the same draft time", fast.toTimeline(fast.toPlayer(1_234_000)) == 1_234_000L)
+    // Media3 accepts whole milliseconds. An odd playhead loses at most a millisecond on entering.
+    val entered = fast.toPlayer(2_301)
+    val released = fast.toTimeline(entered + 750)
+    check("750 ms held advances 1500 draft ms and releases in place", released == 3_800L && normal.toPlayer(released) == released)
+    check("a rate other than 2 returns normal playback", listOf(0.0, 1.5, Double.NaN).all { PreviewRate.from(it) == normal })
   }
   println("$count checks, $failures failed")
   if (failures > 0) exitProcess(1)

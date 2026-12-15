@@ -95,6 +95,10 @@ abstract class HybridPulsePreviewSpec: HybridView() {
   
   @DoNotStrip
   @Keep
+  abstract fun setPlaybackRate(rate: Double): Unit
+
+  @DoNotStrip
+  @Keep
   abstract fun seek(timeMs: Double): Promise<Double>
   
   @DoNotStrip

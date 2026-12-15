@@ -212,6 +212,10 @@ namespace margelo::nitro::pulseeditor {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void()>("pause");
     method(_javaPart);
   }
+  void JHybridPulsePreviewSpec::setPlaybackRate(double rate) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(double /* rate */)>("setPlaybackRate");
+    method(_javaPart, rate);
+  }
   std::shared_ptr<Promise<double>> JHybridPulsePreviewSpec::seek(double timeMs) {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* timeMs */)>("seek");
     auto __result = method(_javaPart, timeMs);

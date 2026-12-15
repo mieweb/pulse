@@ -28,6 +28,7 @@ namespace margelo::nitro::pulseeditor {
       prototype.registerHybridMethod("cancelVoiceover", &HybridPulsePreviewSpec::cancelVoiceover);
       prototype.registerHybridMethod("play", &HybridPulsePreviewSpec::play);
       prototype.registerHybridMethod("pause", &HybridPulsePreviewSpec::pause);
+      prototype.registerHybridMethod("setPlaybackRate", &HybridPulsePreviewSpec::setPlaybackRate);
       prototype.registerHybridMethod("seek", &HybridPulsePreviewSpec::seek);
       prototype.registerHybridMethod("setScrubbing", &HybridPulsePreviewSpec::setScrubbing);
       prototype.registerHybridMethod("snapshot", &HybridPulsePreviewSpec::snapshot);

@@ -161,6 +161,12 @@ namespace margelo::nitro::pulseeditor {
         std::rethrow_exception(__result.error());
       }
     }
+    inline void setPlaybackRate(double rate) override {
+      auto __result = _swiftPart.setPlaybackRate(std::forward<decltype(rate)>(rate));
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+    }
     inline std::shared_ptr<Promise<double>> seek(double timeMs) override {
       auto __result = _swiftPart.seek(std::forward<decltype(timeMs)>(timeMs));
       if (__result.hasError()) [[unlikely]] {
