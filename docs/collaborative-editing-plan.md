@@ -6,40 +6,52 @@ One person records on an iPhone while another rearranges beats on a Mac. A third
 
 ## Decisions for review
 
-| Decision                        | Proposed behavior                                                                                                                                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What is the shared Pulse?       | One replicated document per project. Each device saves edits locally and exchanges changes when connected.                                                                               |
-| Can I take my work elsewhere?   | Yes. A readable `pulse.yaml` and its media rebuild the editable project on a clean machine. Opening a copy starts an independent project. An authorized invitation rejoins the original. |
-| What happens if edits disagree? | Merge independent changes. Preserve incompatible cuts for an editor to resolve. Undo affects only the local editor's own operations.                                                     |
-| What do we prove first?         | Test the existing Yjs proposal with three simulated devices. A lost or duplicated beat blocks adoption. Bring the failing example back for review before changing engines.               |
+**The Pulse document is the single source of truth for each project, personal or shared.** If the entire SQLite catalog disappears, you can still open a document directly, edit it offline, play and export it with its media, and sync pending edits after reconnecting.
+
+| Decision                        | Proposed behavior                                                                                                                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What does SQLite do?            | It lists document locations and caches a few fields for the library screen. The documents can rebuild the entire catalog.                                                                     |
+| Can I take my work elsewhere?   | Yes. A readable `pulse.yaml` and its media rebuild the editable project on a clean machine. Opening a copy starts an independent project. An authorized invitation rejoins the original.      |
+| What happens if edits disagree? | Merge independent changes. Preserve incompatible cuts for an editor to resolve. Undo affects only the local editor's own operations.                                                          |
+| What do we prove first?         | Test Yjs, the proposed library for merging edits, with three simulated devices. A lost or duplicated beat blocks adoption. Bring the failing example back for review before changing engines. |
 
 The first release targets the full editable project. All collaborators can edit directly. The service is trusted with project content. End-to-end encryption, a review queue for edits and a separate server-side SQL model of the timeline are outside this proposal.
 
-## One way to edit
+## One document per Pulse
 
-The shared document holds stable project, beat and asset IDs, editable fields and the information needed to merge concurrent edits. Plain YAML describes the result of those edits. Recreating a live document from that text on every save would discard the history needed to recognize an offline collaborator's changes.
+Today the [live library](persistence.md) stores drafts in SQLite and creates `.pulse` archives on demand. This plan changes that ownership. From the first recording, each project lives in its own document. Choosing **Collaborate** lets other devices edit replicas of that same document. It never switches storage formats.
+
+For example, renaming a Pulse changes its document first. The library can refresh the displayed name later. If the catalog says “Untitled” and the document says “Arrival”, the app shows “Arrival” and repairs the catalog. A stale entry can never change or delete a document.
 
 ```mermaid
 flowchart LR
-    Command["Phone or Mac edit"] --> Doc["Local replica of the shared Pulse"]
-    Doc <-->|"Save and recover"| Store["SQLite snapshot and updates"]
-    Doc <-->|"Authorized changes"| Relay["Sync service"] <--> Peers["Other replicas"]
-    Doc --> View["Local timeline rows"]
-    Doc --> YAML["Portable pulse.yaml"]
-    Files["Local media"] <-->|"Resumable transfer"| Vault["PulseVault"]
-    Files --> Copy["Independent .pulse copy"]
-    YAML --> Copy
+    Command["Phone or Mac edit"] --> Doc["Pulse document on this device"]
+    Doc -->|"Refresh listing"| Catalog["Optional SQLite catalog"]
+    Doc --> View["Editor, playback and export"]
+    Doc --> Copy["Independent copy with media"]
+    Doc <-->|"When shared"| Relay["Sync service"] <--> Peers["Other document replicas"]
+    Doc <-->|"Referenced media"| Vault["PulseVault"]
 ```
 
-Share one TypeScript model for edit commands, validation and reading a revision between Pulse and [Pulse Desktop](https://github.com/mieweb/pulse-desktop). Route UI and automated edits through those commands. Use the same field definitions to build the timeline, read and write YAML, and check export coverage. Keep filesystem and database code in platform adapters.
+### What lives where
 
-- **Live edits.** Use one Yjs document per shared project. SQLite can hold its durable snapshot, later updates and unsent changes. Only the derived timeline rows are rebuildable. Never turn writes to those rows back into edits. Personal drafts keep their [current storage](persistence.md) until the owner chooses Collaborate.
-- **Portable copy.** Freeze one revision and include its referenced media. Define a versioned format with one authoritative YAML manifest. Today's [beat summary](../src/features/draft-transfer/beat-yaml.ts) is supplemental. Keep existing [v1 and v2 readers and library restore](persistence.md#pulse-files) separate. Validate IDs, references, paths and file integrity before importing. Reuse [copy planning](../src/db/project.ts) to remap IDs consistently. Exclude credentials, room membership, private history and device paths.
-- **Rejoin.** Restore the saved replica or fetch the original document and missing updates with authorization. Preserve project and beat IDs. Importing even a hand-edited YAML copy never writes back to the room.
+- **Pulse document.** Use a working folder or package with a readable, versioned `pulse.yaml`. It defines the committed revision, stable IDs, title, ordered beats, edits, captions, narration and media references. Its contents must suffice to reconstruct the editable cut with the referenced media. Today's [beat summary](../src/features/draft-transfer/beat-yaml.ts) covers only part of that state.
+- **Collaboration data inside that document.** The YAML points to the matching Yjs history, unresolved edits and updates awaiting delivery. Yjs uses these records to merge edits. Playback and export always read the committed document revision. If the history disagrees with the manifest, preserve both for recovery and offer the last verified revision read-only. Never pick a winner by file date.
+- **Optional SQLite catalog.** Limit each entry to a document location, document ID, cached title and last modified time. Everything here is disposable. No beat rows, media inventory, timeline, Undo, sync history or pending edits. Opening a document by location bypasses the catalog entirely.
+
+### One way to save
+
+Share one TypeScript model for edits, validation and reading a revision between Pulse and [Pulse Desktop](https://github.com/mieweb/pulse-desktop). UI actions, automated edits and remote changes all use the same document writer. Build the timeline in memory from the document. Use the same field definitions for YAML and export coverage.
+
+1. Stage new local media and immutable change records inside the document. Reuse unchanged media.
+2. Durably write the new files, then atomically replace `pulse.yaml` to commit the revision. Retain the previous verified revision through recovery. Only committed changes can be marked saved or sent to peers.
+3. Refresh the optional catalog independently. If the refresh fails, the save still stands and export still works.
+
+**Copy or rejoin.** A portable copy freezes one revision and includes the YAML and referenced media. Omit private history, credentials, device paths and room access. Validate references, paths and integrity, then reuse the [ID remapping rules](../src/db/project.ts) for independent imports, including hand-edited YAML. To resume collaboration, authorize access to the original document and exchange missing updates with its identity intact.
 
 ## What merges
 
-Start with beats keyed by stable ID in a Yjs map. Keep their positions separate. Prototype an ordered list of immutable placement records and one active placement ID per beat. A move inserts a placement and changes that pointer in one transaction. Render only the winning placement of each live beat. This lets a trim follow a moved beat. Derive dense SQLite order and unique display numbers locally using deterministic tie breaks. Titles and numbers never identify beats.
+Start with beats keyed by stable ID in a Yjs map. Keep their positions separate. Prototype an ordered list of immutable placement records and one active placement ID per beat. A move inserts a placement and changes that pointer in one transaction. Render only the winning placement of each live beat. This lets a trim follow a moved beat. Derive order and unique display numbers deterministically in memory. Titles and numbers never identify beats.
 
 | Concurrent actions                                              | Observable result to test                                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,28 +70,29 @@ Build a headless Jest test in `src/features/collab/` using in-memory Yjs documen
 2. Disconnect all three. Phone 1 moves E before A, then trims B from 0–10 s to 2–8 s. Keep these as separate [Undo steps](https://docs.yjs.dev/api/undo-manager) with `stopCapturing()` between commands. Phone 2 names B “Arrival” and inserts F after C. The Mac corrects C's caption.
 3. Exchange [updates](https://docs.yjs.dev/api/document-updates) in different orders with duplicates. Deliver Phone 1's trim to the Mac before its move. Save the received bytes and restart the Mac before delivering the move. Do not resend the trim in this case.
 4. Assert **E A B C F D** on all three, B named “Arrival” at 2–8 s, and C's corrected caption. Undo the trim on Phone 1 and sync again. On all three, only B's range returns to 0–10 s.
-5. Add the two-move, same-gap insert, delete versus move and competing trim cases above. Compare normalized editable state and unresolved choices across all replicas, including after replay.
+5. Add the two-move, same-gap insert, delete versus move and competing trim cases above. Save and reopen each replica in memory using only its YAML and referenced history. Check that the replicas agree on the cut and conflicts and that each retains its pending changes without SQLite.
 
-Return the focused test command, passing cases, smallest failing sequence if any, and a mapping from [current fields](../src/db/schema.ts) to shared, derived or private data. Check gaps against the [earlier design review](https://github.com/mieweb/pulse/issues/177#issuecomment-5369362708).
+Return the focused test command, passing cases, smallest failing sequence if any, and a mapping from [current fields](../src/db/schema.ts) to document content, derived values or private device data. Identify the few fields the catalog can cache. Check gaps against the [earlier design review](https://github.com/mieweb/pulse/issues/177#issuecomment-5369362708).
 
 ## From proof to release
 
-Repeat the proof in Hermes and the Mac app's JavaScript runtime before integrating the editors. Open a phone fixture read-only on the Mac. Verify beat identity, timing and media references before enabling writes.
+Repeat the proof in the phone's JavaScript engine (Hermes) and the Mac app's JavaScript engine before integrating the editors. Open a phone fixture read-only on the Mac. Verify beat identity, timing and media references before enabling writes.
 
 ### 1. Save and recover on one device
 
-- [ ] Opt in from a personal draft. Seed once from an allowlist and verify a lossless round trip before switching writers. Retry an interrupted conversion without duplicating the project. Preserve the source and any unsent edits on failure.
-- [ ] Persist local updates and their pending status together before showing “Saved” or sending them. Save received bytes before acknowledging them. Rebuild rows in batches using [existing ordering rules](../src/db/drafts.ts). Kill the app at each write boundary, reopen offline and recover every saved edit. Test compaction with missing predecessors, a long-offline peer and pending deletions.
-- [ ] Keep host context, grants, jobs and settings private. Test that an unrelated local table cannot block a selected export and an unclassified project field cannot disappear silently. Exercise [backup and recovery](persistence.md#launch-and-recovery) with unsent work. Restoring a backup must preserve work without restoring access or impersonating another replica. A newer document version opens safely read-only or requests an upgrade.
+- [ ] **Prove the catalog is disposable.** In an isolated fixture, create personal and shared documents, edit offline, then remove only the new catalog. Restart without a network. Open both documents directly, edit, play and export with local media. Scan the document folders to rebuild the listing. Repair a stale entry from its document. Reconnect and retry pending changes, verifying each takes effect once.
+- [ ] Save received bytes in the document before acknowledging them. Kill the app at each save boundary, including before the catalog refresh. Recover every saved edit and unresolved choice offline. Test a full disk, mismatched history and compaction with missing predecessors, a long-offline peer and pending deletions.
+- [ ] Migrate [existing drafts](../src/db/drafts.ts) one at a time. Prevent concurrent legacy writes during conversion. Reopen the staged document and verify IDs, edits, Undo, Redo and retained media. Switch ownership in one atomic step. From then on only the document accepts edits. Interrupt conversion on both sides of that step and retry without duplicates or reverting to old rows. Keep legacy data for recovery. Today's `pulse.db` contains user work and must never be treated as a disposable catalog.
+- [ ] Keep [v1 and v2 imports and legacy backups](persistence.md#pulse-files) readable. For new backups, restore the documents themselves. Repeat the offline [recovery](persistence.md#launch-and-recovery) test with unsent changes. Block media cleanup until all references are known. Keep private jobs, host context, credentials and settings separate. Restore without inheriting access or impersonating a replica. Refuse unsafe writes to newer formats. Verify that unrelated tables cannot block export and unknown project fields cannot disappear silently.
 
 ### 2. Join and reconnect
 
 - [ ] Follow [#434](https://github.com/mieweb/pulse/issues/434) for **… → Collaborate**. Exchange an expiring link or QR invitation for renewable project access over TLS. Distinguish participants from their devices. Test leaving and revocation. Playback links remain read-only. Deny unauthorized room and media access, including on an existing connection. Offer a private recovery copy for unsent work after access ends.
-- [ ] Verify the [pinned yorm proposal](https://github.com/mieweb/pulse/issues/177#issuecomment-5383684059) for a WebSocket service alongside PulseVault. Prove authorization and durable receipts against the actual adapters. Clear pending changes only after durable server confirmation. Test dropped acknowledgments, service restart, iOS suspension and reconnect. Presence expires without changing the project.
+- [ ] Evaluate the WebSocket service in the [earlier yorm proposal](https://github.com/mieweb/pulse/issues/177#issuecomment-5383684059) alongside PulseVault. The relay must persist document replicas without introducing a SQLite project store. Prove authorization and durable receipts before adopting an adapter. Clear pending changes only after durable confirmation. Test dropped acknowledgments, service restart, iOS suspension and reconnect. Presence expires without changing the project.
 
 ### 3. Transfer media and prove portability
 
-- [ ] Assign asset IDs during offline capture. Reuse [resumable uploads](../src/features/upload/core/upload-manager.ts), verify downloads and deduplicate immutable originals. Support a beat without a local file even where the schema currently requires a filename. Test thumbnail-first loading, retries and full disks. A metadata edit transfers no video. Respect [media holds](../src/core/media-holds.ts) through Undo, deletion and export.
+- [ ] Assign asset IDs during offline capture. Reuse [resumable uploads](../src/features/upload/core/upload-manager.ts), verify downloads and deduplicate immutable originals. Represent a remote asset by ID until its file arrives. Test thumbnail-first loading, retries and full disks. A metadata edit transfers no video. Respect [media holds](../src/core/media-holds.ts) through Undo, deletion and export.
 - [ ] Pin the revision during export. Identify missing assets or unresolved cuts and offer recovery before producing a final movie or complete copy. Reopen the YAML and media on a clean machine without the original database. Compare IDs after remapping, order, timing, captions, narration and rendered output. Exercise legacy imports, backups and PulseKit separately.
 
 ### 4. Demonstrate the whole workflow
