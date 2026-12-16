@@ -78,7 +78,8 @@
     "json-schema-to-typescript": "^15.0.4",
     "patch-package": "^8.0.1",
     "prettier": "^3.8.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "yjs": "13.6.33"
   },
   "overrides": {
     "xcode": {
