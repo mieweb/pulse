@@ -16,6 +16,19 @@ struct StabilizationFrame {
   init(ms:Double,x:Double,y:Double,w:Double,angle:Double=0){self.ms=ms;self.x=x;self.y=y;self.w=w;self.angle=angle}
 }
 
+// Match SpotlightVideo's track-relative PTS. Overlay intervals stay on the asset clock.
+func stabilizationFrame(in crops: [StabilizationFrame], at compositionTime: CMTime,
+                        trackStart: CMTime) -> StabilizationFrame? {
+  guard !crops.isEmpty else { return nil }
+  let ms = (compositionTime - trackStart).seconds * 1000
+  var lo = 0, hi = crops.count
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if crops[mid].ms <= ms { lo = mid + 1 } else { hi = mid }
+  }
+  return crops[max(0, lo - 1)]
+}
+
 struct OverlayMovieError: LocalizedError {
   let errorDescription: String?
   init(_ message: String) { errorDescription = message }
@@ -81,7 +94,7 @@ final class OverlayMovieJob {
           export.supportedFileTypes.contains(.mp4) else {
       throw OverlayMovieError("This movie could not be opened for overlay export.")
     }
-    let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+    let (size, transform, timeRange) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
     let display = CGRect(origin: .zero, size: size).applying(transform).standardized
     guard width > 0, height > 0,
           Int(display.width.rounded()) == width, Int(display.height.rounded()) == height else {
@@ -91,14 +104,8 @@ final class OverlayMovieJob {
     let context = CIContext(options: [.cacheIntermediates: false])
     let composition = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
       let input = request.sourceImage
-      if !crops.isEmpty {
-        let ms = request.compositionTime.seconds * 1000
-        var lo = 0, hi = crops.count
-        while lo < hi {
-          let mid = (lo + hi) / 2
-          if crops[mid].ms <= ms { lo = mid + 1 } else { hi = mid }
-        }
-        let f = crops[max(0, lo - 1)], extent = input.extent
+      if let f = stabilizationFrame(in: crops, at: request.compositionTime, trackStart: timeRange.start) {
+        let extent = input.extent
         let cx = extent.minX + (f.x + f.w/2)*extent.width
         let cy = extent.maxY - (f.y + f.w/2)*extent.height
         let scaled = input.transformed(by: CGAffineTransform(translationX: -cx, y: -cy))

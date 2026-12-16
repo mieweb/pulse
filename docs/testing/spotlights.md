@@ -142,6 +142,14 @@ camera path while preserving slower moves. Point mode rotates around the
 chosen detail. The crop uses one zoom throughout the clip. Scene mode eases near its 1.5× limit. Point mode can crop up to 8× to hold the selected detail during large movements. A broader local patch with a reverse-match check helps bridge rapid turns.
 To compare versions on a saved draft, generate a fresh preview from the source beat.
 
+Version 10 looks up each crop on the same clock used to measure it. On iOS,
+the offset is the video track's start time. On Android, it is the first video
+frame's presentation timestamp. A delayed video track must keep its first crop
+for the same number of pictures as one starting with the audio. In an Android
+30 fps export with video delayed by 100 ms, the crop at 200 ms first appeared
+on picture seven. The iOS encoder test checks both zero and 100 ms track starts.
+Caption and spotlight intervals continue to use the movie clock.
+
 For a split or trimmed beat, tracking uses the selected source interval, including
 the picture held at its start. Preview and the confidence timeline use that same
 interval. On macOS, the AVFoundation tracker rejected a full 37,000-picture scan

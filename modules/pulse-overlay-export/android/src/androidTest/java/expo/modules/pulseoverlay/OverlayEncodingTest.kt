@@ -42,6 +42,18 @@ class OverlayEncodingTest {
   }
 
   @Test
+  fun stabilizationMeasuresCropsFromTheFirstVideoFrame() {
+    val crops = listOf(
+      StabilizationFrame().apply { ms = 50.0; x = 0.0; y = 0.25; w = 0.5 },
+      StabilizationFrame().apply { ms = 200.0; x = 0.5; y = 0.25; w = 0.5 },
+    )
+    val transform = stabilizationTransform(crops)
+    val first = transform.getMatrix(100_000L)
+    assertEquals(first, transform.getMatrix(299_999L))
+    assertTrue(first != transform.getMatrix(300_000L))
+  }
+
+  @Test
   fun stabilizedCropChangesOnTheSourceFrame() {
     val crops = listOf(
       StabilizationFrame().apply { x = 0.4; y = 0.25; w = 0.5 },

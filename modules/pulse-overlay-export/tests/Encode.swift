@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 
 @main
 struct OverlayFixture {
@@ -13,11 +13,19 @@ struct OverlayFixture {
                                       width: width, height: height, intervals: pictures)
     }
     // Both marks land at output pixel (32, 32) despite changing position at 1 s.
+    let crops = [
+      StabilizationFrame(ms: 0, x: 6.0/160, y: 8.0/96, w: 0.5),
+      StabilizationFrame(ms: 1000, x: 50.0/160, y: 50.0/96, w: 0.5),
+    ]
     try await OverlayMovieJob().run(input: url("upright.mp4"), output: url("locked.mp4"),
-                                    width: 160, height: 96, intervals: [], crops: [
-                                      StabilizationFrame(ms: 0, x: 6.0/160, y: 8.0/96, w: 0.5),
-                                      StabilizationFrame(ms: 1000, x: 50.0/160, y: 50.0/96, w: 0.5),
-                                    ])
+                                    width: 160, height: 96, intervals: [], crops: crops)
+
+    // A track starting at 100 ms must switch crops at asset time 1.1 s. An empty
+    // edit on a zero-based track is already part of the tracker's timestamps.
+    func time(_ ms: Int64) -> CMTime { CMTime(value: ms, timescale: 1000) }
+    precondition(stabilizationFrame(in: crops, at: time(1099), trackStart: time(100))?.ms == 0)
+    precondition(stabilizationFrame(in: crops, at: time(1100), trackStart: time(100))?.ms == 1000)
+    precondition(stabilizationFrame(in: crops, at: time(1000), trackStart: .zero)?.ms == 1000)
     let cancelled = OverlayMovieJob()
     cancelled.cancel()
     do {

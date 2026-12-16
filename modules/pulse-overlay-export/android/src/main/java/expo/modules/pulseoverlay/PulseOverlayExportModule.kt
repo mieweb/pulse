@@ -44,9 +44,13 @@ class StabilizationFrame : Record {
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun stabilizationTransform(crops: List<StabilizationFrame>, aspect: Double = 1.0) =
-  MatrixTransformation { us ->
-    val index = crops.binarySearchBy(us / 1000.0) { it.ms }
+internal fun stabilizationTransform(crops: List<StabilizationFrame>, aspect: Double = 1.0): MatrixTransformation {
+  // This export renders the entire source in order. Like the tracker, measure from the
+  // first video frame, which can arrive after audio starts and before the first crop.
+  var firstVideoUs: Long? = null
+  return MatrixTransformation { us ->
+    val origin = firstVideoUs ?: us.also { firstVideoUs = it }
+    val index = crops.binarySearchBy((us - origin) / 1000.0) { it.ms }
     val crop = crops[if (index >= 0) index else maxOf(0, -index - 2)]
     // Media3 centers the frame at (0, 0), with positive Y up.
     val scale = (1 / crop.w).toFloat()
@@ -62,6 +66,7 @@ internal fun stabilizationTransform(crops: List<StabilizationFrame>, aspect: Dou
       }
     }
   }
+}
 
 class RasterInterval : Record {
   @Field var startMs = 0.0
