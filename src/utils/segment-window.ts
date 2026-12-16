@@ -142,9 +142,17 @@ export function narratedStillMs(audioMs: number): number {
 
 export const STILL_FALLBACK_MS = 3000;
 
+/** A photo's silent movie can be resized independently of the retained stabilization source. */
+export function canStabilizeBeat(s: Segment): boolean {
+  return !s.stillImage;
+}
+
 /** A whole photo can resize. A saved final-frame hold has its own narration clock. */
 export function canNarrateStill(s: Segment): s is Segment & { stillImage: string } {
   if (!s.stillImage || s.editedFilename || (s.holdEndMs ?? 0) > 0) return false;
+  // Earlier builds allowed stabilized photos. Extend their last frame like video
+  // so the rendered movie and retained input keep the same source clock.
+  if (s.stabilization || s.stabilizationSource) return false;
   const edit = parseEdit(s.editState);
   return (
     !s.editState ||

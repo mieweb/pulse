@@ -3,6 +3,8 @@ import { describe, expect, it } from '@jest/globals';
 import type { Segment } from '@/db/schema';
 import {
   canonicalEdit,
+  canNarrateStill,
+  canStabilizeBeat,
   clipRender,
   editTimelineMs,
   effFile,
@@ -44,6 +46,18 @@ const edit = (over: Record<string, unknown> = {}) =>
     redo: [],
     ...over,
   });
+
+it('excludes photos from stabilization even when trimmed, retimed or already stabilized', () => {
+  const photo = seg({ stillImage: 'photo.jpg' });
+  expect(canNarrateStill(photo)).toBe(true);
+  expect(canStabilizeBeat(photo)).toBe(false);
+  expect(canStabilizeBeat({ ...photo, editState: edit({ speed: 2 }) })).toBe(false);
+  const stabilized = { stabilization: '{}', stabilizationSource: 'retained.mp4' };
+  expect(canStabilizeBeat({ ...photo, ...stabilized })).toBe(false);
+  expect(canNarrateStill({ ...photo, ...stabilized })).toBe(false);
+  expect(canStabilizeBeat(seg({}))).toBe(true);
+  expect(canStabilizeBeat(seg(stabilized))).toBe(true);
+});
 
 describe('clipRender', () => {
   it('plays an unedited clip whole', () => {

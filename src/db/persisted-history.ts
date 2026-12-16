@@ -110,6 +110,8 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'title',
       'originalFilename',
       'stillImage',
+      'stabilization',
+      'stabilizationSource',
       'holdEndMs',
       'durationMs',
       'editedFilename',
@@ -133,6 +135,9 @@ function validRow(value: unknown, draftId: string): value is Segment {
     nullableString(value.label) &&
     (value.title == null || typeof value.title === 'string') &&
     safePath(value.originalFilename) &&
+    (value.stabilizationSource == null
+      ? value.stabilization == null
+      : safePath(value.stabilizationSource) && typeof value.stabilization === 'string') &&
     (value.stillImage == null || isStillImagePath(value.stillImage)) &&
     (value.holdEndMs == null || (integer(value.holdEndMs) && value.holdEndMs >= 0)) &&
     finite(value.durationMs) &&
@@ -483,6 +488,7 @@ function requiredPaths(step: Step): Set<string> {
   for (const taken of takenFrom(step)) {
     for (const row of [...taken.rows, ...(taken.replaced ?? [])]) {
       out.add(row.originalFilename);
+      if (row.stabilizationSource) out.add(row.stabilizationSource);
       if (row.stillImage) out.add(row.stillImage);
       if (row.editedFilename) out.add(row.editedFilename);
       caption(row.captionEdit);
@@ -546,6 +552,7 @@ export function remapPersistedHistory(
     id: mapId(value.id),
     draftId: remap.draftId,
     originalFilename: mapPath(value.originalFilename),
+    ...(value.stabilizationSource && { stabilizationSource: mapPath(value.stabilizationSource) }),
     stillImage: value.stillImage ? mapPath(value.stillImage) : null,
     editedFilename: value.editedFilename === null ? null : mapPath(value.editedFilename),
     thumbnail: value.thumbnail === null ? null : mapPath(value.thumbnail),

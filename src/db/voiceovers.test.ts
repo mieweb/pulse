@@ -90,6 +90,7 @@ import {
   cutTranscriptRanges,
   deleteDraft,
   duplicateDraft,
+  replaceBeatPicture,
   resetEdit,
   setEditState,
   splitSegment,
@@ -230,6 +231,67 @@ describe('captured still narration', () => {
     };
     return { draft, narrate, check, following };
   }
+
+  it('rejects stale stabilization requests on a photo without disabling still narration', async () => {
+    const { draft, narrate, check } = await stillDraft();
+    const photo = await check(3000);
+    await expect(
+      replaceBeatPicture(
+        draft,
+        { id: photo.id, sourceKey: renderKey(photo) },
+        {
+          id: 'stabilized',
+          originalFilename: 'stabilized.mp4',
+          stabilization: '{}',
+          stabilizationSource: photo.originalFilename,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/only available for video/);
+    expect(await check(3000)).toEqual(photo);
+    await narrate(5000);
+    await check(5000);
+  });
+
+  it('extends an older stabilized photo with a hold and preserves both movies across Undo', async () => {
+    const { draft, narrate } = await stillDraft();
+    // An earlier build already extended the silent movie beyond its retained input.
+    const source = `drafts/${draft}/segments/retained.mp4`;
+    writeFileSync(join(env.docDir, source), '2000');
+    conn.runSync(
+      'UPDATE segments SET stabilization=?, stabilization_source=? WHERE id=?',
+      JSON.stringify({ fullSource: true, durationMs: 2000 }),
+      source,
+      'middle',
+    );
+    const photo = async () => (await segmentsForDraft(draft))[1];
+    const before = await photo();
+    await expect(
+      replaceBeatPicture(
+        draft,
+        { id: before.id, sourceKey: renderKey(before) },
+        { id: 'restored', originalFilename: source },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/only available for video/);
+    await expect(narrate(5000)).rejects.toThrow(/still changed/i);
+    const recording = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      extendVideoSegmentId: before.id,
+      startMs: 3000,
+      recordStartMs: 3000,
+      durationMs: 5000,
+    });
+    expect(await photo()).toEqual({ ...before, holdEndMs: 2000 });
+    expect(mockRenderStill).not.toHaveBeenCalled();
+    const undo = await undoVoiceoverTake(draft, true, recording.id);
+    expect(await photo()).toEqual(before);
+    await undo!.redo();
+    expect(await photo()).toEqual({ ...before, holdEndMs: 2000 });
+    expect(read(source)).toBe('2000');
+    expect(read(before.originalFilename)).toBe('3000');
+  });
 
   it('keeps a later phrase on a held video when recording a separate phrase before it', async () => {
     const draft = await draftWithVideo();
@@ -1451,6 +1513,8 @@ describe('existing voiceover library upgrade', () => {
       expect(videoRows(draft)).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1809,6 +1873,8 @@ describe('phone persistent-Undo library upgrade', () => {
       expect(videoRows('phone-draft')).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1843,6 +1909,8 @@ describe('phone persistent-Undo library upgrade', () => {
       expect(videoRows('phone-draft')).toEqual(
         beforeVideo.map((r) => ({
           ...r,
+          stabilization: null,
+          stabilization_source: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,

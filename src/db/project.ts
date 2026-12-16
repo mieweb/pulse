@@ -20,7 +20,12 @@ import {
   trimPersistedHistory,
 } from '@/db/persisted-history';
 import { exportRelPath } from '@/utils/media-paths';
-import { assertStillImageMedia, liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
+import {
+  assertStabilizationMedia,
+  assertStillImageMedia,
+  liveSegmentMediaPaths,
+  referencedMediaPaths,
+} from './media-refs';
 import * as schema from './schema';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
@@ -226,13 +231,17 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, stillImage, holdEndMs, title, ...r }) => ({
-      ...r,
-      ...(title != null && { title }),
-      ...(callouts != null && { callouts }),
-      ...(stillImage != null && { stillImage }),
-      ...(holdEndMs != null && { holdEndMs }),
-    }));
+    return rows.map(
+      ({ callouts, stillImage, holdEndMs, title, stabilization, stabilizationSource, ...r }) => ({
+        ...r,
+        ...(stabilization != null && { stabilization }),
+        ...(stabilizationSource != null && { stabilizationSource }),
+        ...(title != null && { title }),
+        ...(callouts != null && { callouts }),
+        ...(stillImage != null && { stillImage }),
+        ...(holdEndMs != null && { holdEndMs }),
+      }),
+    );
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -264,10 +273,19 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
-    } else if (history && /"(?:stillImage|holdEndMs|title)":null/.test(row.undoHistory as string)) {
+    } else if (
+      history &&
+      /"(?:stillImage|holdEndMs|title|stabilization|stabilizationSource)":null/.test(
+        row.undoHistory as string,
+      )
+    ) {
       // Older readers also validate dormant clip rows inside the history string.
       row.undoHistory = JSON.stringify(history, function (key, value) {
-        return (key === 'stillImage' || key === 'holdEndMs' || key === 'title') &&
+        return (key === 'stillImage' ||
+          key === 'holdEndMs' ||
+          key === 'title' ||
+          key === 'stabilization' ||
+          key === 'stabilizationSource') &&
           value === null &&
           typeof this.durationMs === 'number'
           ? undefined
@@ -334,6 +352,7 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  assertStabilizationMedia(tables.segments ?? [], carried);
   assertStillImageMedia(tables.segments ?? [], carried);
   checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
@@ -669,6 +688,9 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
       voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
       originalFilename: p(r.originalFilename),
+      ...(typeof r.stabilizationSource === 'string' && {
+        stabilizationSource: p(r.stabilizationSource),
+      }),
       stillImage: p(r.stillImage) ?? null,
       editedFilename: p(r.editedFilename),
       thumbnail: p(r.thumbnail),

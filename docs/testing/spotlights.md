@@ -44,6 +44,24 @@ The six-second [Bookmarks recording](../../assets/callouts/bookmarks.mp4) also r
 
 iOS uses AVAssetReader and Android uses MediaCodec to feed each presented luminance plane into the same C++ matcher at up to 320 pixels on its longest side. At the reference size it compares high-contrast edges near the tap, first in the last reliable neighborhood and then, if needed, across the frame. The decoder keeps the final picture at each source presentation timestamp, including the picture already on screen at the start of a scan.
 
+Tracked spotlights and stabilization share a second, recent reference at the original scale. A confident match refreshes the sampled edge intensities. If the original match weakens, the tracker searches up to eight analysis pixels around the last position for a distinct recent match that still resembles the original tap. A loss clears the recent reference.
+
+When the local appearance match weakens, the shared tracker estimates motion from
+small textured patches around the previous point. It checks each patch forward
+and backward between the two pictures and requires at least eight consistent
+displacements. It also checks a recent picture to limit accumulated drift.
+Before the selected reference time, patches from the reference picture can
+verify an initial candidate. After an actual loss the original appearance and
+the consecutive-picture return checks still govern reacquisition. Stabilization
+records this tracking change as algorithm version 5.
+
+Starting with algorithm version 9, a motion estimate must also match the detail
+in an 11 × 11 patch at its final position before it can refresh the recent
+reference. When recovering at the original scale, the tracker checks that patch
+against the original tap. The native regression removes a narrow mark from
+a textured background for six frames. Tracking stays lost until the mark
+returns and a second picture confirms it.
+
 For camera zooms, the tracker compares the marked detail and its surroundings against sparse copies of the original reference at sizes from 0.25× to 2×. It searches for a scale change near the last reliable position. After loss, the tracker searches across the frame for the original detail and its surroundings. It compares the strongest candidates, checks for a lookalike that was already present when the target left, and requires consistent matches at two successive source presentation timestamps. Once confirmed, each picture gets its own measured position and confidence, starting at the first sighting. A single sighting at the end of a clip stays lost.
 
 Each source frame stores confidence and lock state. During a temporary loss, preview and export hold the last reliable position for one second of edited playback, then hide the spotlight until the first reacquired picture. Select **Keep loss** on a tracked spotlight to show it throughout the gap. Toggling it updates the preview immediately and can be undone. An automatic spotlight ends at the first lost frame when the loss lasts through the analyzed interval. The picture, beat and captions continue on their own timelines. **Review loss** and confidence remain available in both cases.
@@ -99,3 +117,57 @@ These are frames of a movie rendered by the production iOS encoder on the iOS 26
 For the scrolling fixture, shared Skia preview and export rasters matched pixel for pixel at 20 sampled times covering 17 paint intervals. At 2.16 s the circle disappeared and the caption retained every painted pixel.
 
 A separate Mac measurement used 30 s of continuous 60 Hz motion with captions at 1080 × 1920. Rasterization for the Apple 30 fps output created 900 intervals and occupied 54.2 MiB of temporary PNGs. The CanvasKit implementation of the shared Skia rasterizer took 45.4 s, followed by 8.5 s in the production AVFoundation encoder on macOS. Measured frame centers stayed within 1.05 pixels of their expected positions at a 270 × 480 decode size. Cancellation during rasterization removed the temporary files. Hardware performance on a physical phone remains unmeasured.
+
+The Stabilize preview has a confidence timeline for the analyzed beat. Tap it to
+pause at a time, or use the half-second buttons. Taller green bars indicate higher
+confidence. A red column includes a tracking loss. Point mode shows the measured
+point over the current picture. Scene mode shows the locked landmarks and averages
+their confidence over all five landmarks, counting missing locks as zero. Fewer
+than two locks marks the scene as lost. **Hide points** removes the markers for
+comparison. Markers and the timeline appear only in the editor.
+
+In a stabilization preview, **Compare references** pauses playback and shows two
+equally magnified source-image crops. The original is centered at the tap on
+the selected reference picture. **Tracked now** centers the other crop on the
+measured location in the picture under the playhead. Playback updates it up to
+five times per second. Pausing or stepping shows the selected picture. A lost
+landmark displays **Tracking lost**. **Inspect matcher template** shows the
+earlier region retained by the matcher, when available. In Scene mode, **Next**
+selects another landmark.
+
+Stabilization algorithm version 8 follows the original frame center through each
+successive translation, rotation and scale change in Scene mode. A camera move
+followed by its inverse returns to the same framing. A centered time window smooths the
+camera path while preserving slower moves. Point mode rotates around the
+chosen detail. The crop uses one zoom throughout the clip. Scene mode eases near its 1.5× limit. Point mode can crop up to 8× to hold the selected detail during large movements. A broader local patch with a reverse-match check helps bridge rapid turns.
+To compare versions on a saved draft, generate a fresh preview from the source beat.
+
+Version 10 looks up each crop on the same clock used to measure it. On iOS,
+the offset is the video track's start time. On Android, it is the first video
+frame's presentation timestamp. A delayed video track must keep its first crop
+for the same number of pictures as one starting with the audio. In an Android
+30 fps export with video delayed by 100 ms, the crop at 200 ms first appeared
+on picture seven. The iOS encoder test checks both zero and 100 ms track starts.
+Caption and spotlight intervals continue to use the movie clock.
+
+For a split or trimmed beat, tracking uses the selected source interval, including
+the picture held at its start. Preview and the confidence timeline use that same
+interval. On macOS, the AVFoundation tracker rejected a full 37,000-picture scan
+at its 36,000-picture limit. A two-second window starting at 1,200,010 ms returned
+61 pictures, including the one that began at 1,200,000 ms.
+
+Both sides of the [edited comparison](../../screenshots/validation/post-recording-stabilization/edited-comparison.png)
+use the timeline player with the same trim, speed, rotation, flip, crop and frame
+hold. Only the stabilized pane can play audio, and it honors the beat's mute
+setting. The iPhone 16e simulator check used a muted 400–1,800 ms source window
+at 2×, rotated, flipped and cropped. Both panes displayed the edited picture
+when paused.
+
+Reopening Tracking details uses the saved measurement window, reference and
+rendered crop path. If the trim expands, gray bars mark unmeasured footage.
+The preview hides the point there and reports **Not analyzed**.
+If a trim or split removes the reference picture, **Restabilize** requires a
+new point before previewing subject stabilization. The original reference
+remains available in Tracking details. Older renders without a saved crop
+path or original framing measurements still show confidence and reference
+patches, with point markers hidden.

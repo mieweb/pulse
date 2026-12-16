@@ -58,6 +58,8 @@ export type EditorClip = {
   sourceMs: number;
   /** The file the clip plays (`file://`). */
   uri: string;
+  /** Follow paths stay in the retained source's upright coordinates. */
+  stabilization?: string | null;
   merge: MergeClip;
 };
 
@@ -104,6 +106,7 @@ function toEditorClip(s: Segment): EditorClip {
     lengthMs: effMs(s),
     sourceMs: sourceMsOf(s),
     uri: merge.uri,
+    stabilization: s.stabilization,
     merge,
   };
 }

@@ -60,7 +60,11 @@ import {
   type ClipsAdded,
 } from '@/core/clip-anchor';
 import { env, File } from '@/test-support/expo-fs-node';
-import { registerUndoAdditionOwner } from '@/core/undo-additions';
+import {
+  clearUndoAdditionBatch,
+  markUndoAdditionBatch,
+  registerUndoAdditionOwner,
+} from '@/core/undo-additions';
 import { heldMediaPaths } from '@/core/media-holds';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 // eslint-disable-next-line import/no-restricted-paths -- exercise the real DB/history integration
@@ -79,6 +83,7 @@ import { makeExportOverlays } from '@/features/export/export-overlays';
 // eslint-disable-next-line import/no-restricted-paths -- sample the painted state as the compositor does
 import { sampleAt } from '@/features/transcription/overlay-timing';
 import { makeFollowTrack } from '@/core/media/callout-follow';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import { editCallout } from './callouts';
 import { clipRender, effMs, parseEdit, renderKey } from '@/utils/segment-window';
 import * as video from '@/utils/video';
@@ -94,8 +99,10 @@ import {
   editBeatTranscripts,
   insertSegments,
   reorderSegments,
+  replaceBeatPicture,
   resetEdit,
   restoreSegments,
+  saveBeatTrackingDetails,
   segmentsForDraft,
   setBeatTitle,
   setClipEdit,
@@ -2344,4 +2351,291 @@ describe('exact split + insert', () => {
     expect(await segmentsForDraft(t.d)).toEqual(changed);
     expect(has(x.originalFilename)).toBe(true);
   });
+});
+
+it('replaces a beat in its slot with its edits and transcript, and replays both pictures', async () => {
+  const t = await setup();
+  const picture = t.object('stable');
+  const follow = makeFollowTrack(
+    {
+      startMs: 500,
+      endMs: 3500,
+      referenceMs: 500,
+      referenceX: 0.375,
+      referenceY: 0.5,
+      video: { width: 1600, height: 900, rotation: 0 },
+    },
+    [[500, 0.375, 0.5, 1, true]],
+  );
+  const callouts = JSON.stringify([
+    {
+      id: 'target',
+      type: 'circle',
+      x: 0.5,
+      y: 0.375,
+      startMs: 500,
+      endMs: 3500,
+      frameMs: 40,
+      follow,
+    },
+  ]);
+  conn.runSync('UPDATE segments SET callouts=? WHERE id=?', callouts, t.a);
+  const motion = (s: Segment) => makeExportOverlays([s]).callouts[0].motion;
+  const original = motion({ ...t.before, callouts });
+  const recipe = JSON.stringify({
+    schemaVersion: 1,
+    algorithm: { name: 'test', version: 1 },
+    ...stabilizationGeometry(
+      [
+        { ms: 500, x: 0.25, y: 0.25, w: 0.5 },
+        { ms: 1500, x: 0.5, y: 0.25, w: 0.5 },
+      ],
+      1600,
+      900,
+    ),
+  });
+  await replaceBeatPicture(
+    t.d,
+    { id: t.a, sourceKey: renderKey(t.before) },
+    {
+      id: picture.id,
+      originalFilename: picture.originalFilename,
+      thumbnail: null,
+      stabilization: recipe,
+      stabilizationSource: t.video,
+    },
+    new AbortController().signal,
+  );
+  const [row, neighbor] = await segmentsForDraft(t.d);
+  expect(neighbor.id).toBe(t.b);
+  expect(row).toMatchObject({
+    id: picture.id,
+    order: t.before.order,
+    label: t.before.label,
+    editState: t.before.editState,
+    stabilizationSource: t.video,
+  });
+  expect(transcript(row.id)[0].file).toBe(picture.originalFilename);
+  expect(row.callouts).toBe(callouts);
+  const rendered = motion(row);
+  expect(rendered).not.toEqual(original);
+  expect(rendered).toMatchObject([{ visible: true }, { visible: false }]);
+  const stamped = JSON.stringify({ ...JSON.parse(recipe), trackingDetails: { version: 1 } });
+  await saveBeatTrackingDetails(t.d, row.id, recipe, stamped);
+  await expect(saveBeatTrackingDetails(t.d, row.id, recipe, stamped)).rejects.toThrow(/changed/);
+  expect((await segmentsForDraft(t.d))[0]).toEqual({ ...row, stabilization: stamped });
+  const h = conn.getFirstSync<{ h: string }>(
+    'SELECT undo_history AS h FROM drafts WHERE id=?',
+    t.d,
+  );
+  const step = parsePersistedHistory(h?.h, t.d)?.past.at(-1);
+  if (step?.kind !== 'added') throw Error('Missing undo step');
+  const taken = await takeOutSegments(step.ids, step.splits, undefined, t.d);
+  expect(taken?.rows[0].stabilization).toBe(stamped);
+  expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(t.video);
+  expect(motion((await segmentsForDraft(t.d))[0])).toEqual(original);
+  await restoreSegments(taken!, undefined, t.d, step.splits);
+  expect((await segmentsForDraft(t.d))[0].originalFilename).toBe(picture.originalFilename);
+  expect((await segmentsForDraft(t.d))[0].stabilization).toBe(stamped);
+  expect(motion((await segmentsForDraft(t.d))[0])).toEqual(rendered);
+  await replaceBeatPicture(
+    t.d,
+    { id: row.id, sourceKey: renderKey(row) },
+    { id: t.d + '-restored', originalFilename: t.video, thumbnail: null },
+    new AbortController().signal,
+  );
+  const restored = (await segmentsForDraft(t.d))[0];
+  expect(restored.callouts).toBe(callouts);
+  expect(motion(restored)).toEqual(original);
+});
+
+it.each(['a split', 'a split with insertion', 'a batch extension'])(
+  'rejects %s before a large stabilization path can make Undo fail',
+  async (operation) => {
+    const t = await setup();
+    const batch = operation === 'a batch extension';
+    // Undo needs the original in two places plus both halves. The applied
+    // split stores just one copy, which fits even at 30,000 moving frames.
+    const frames = batch ? 24_000 : 30_000;
+    const crops = Array.from({ length: frames }, (_, i) => ({
+      ms: (i * 1000) / 30,
+      x: (i % 2) / 10,
+      y: 0,
+      w: 0.9,
+    }));
+    const stabilized = {
+      ...t.object('stabilized'),
+      durationMs: 1_000_000,
+      stabilizationSource: t.video,
+      stabilization: JSON.stringify(stabilizationGeometry(crops, 1920, 1080)),
+    };
+    await addSegment(t.d, stabilized);
+    const anchor = t.anchor((await segmentsForDraft(t.d)).at(-1)!, 500_000);
+    const insert = batch ? { ...stabilized, id: `${t.d}-copy` } : t.object('insert');
+    if (batch) {
+      const first = t.object('first');
+      cleanups.push(() => clearUndoAdditionBatch(t.d, 'batch'));
+      for (const row of [first, insert]) markUndoAdditionBatch(t.d, row.id, 'batch');
+      await addSegment(t.d, first, anchor);
+    }
+    const rows = await segmentsForDraft(t.d);
+    const draft = () => conn.getFirstSync('SELECT * FROM drafts WHERE id = ?', t.d);
+    const saved = draft();
+    const count = t.heard.length;
+    await expect(
+      operation === 'a split' ? splitSegment(t.d, anchor) : addSegment(t.d, insert, anchor),
+    ).rejects.toThrow(/split.*Undo and Redo/);
+    expect(await segmentsForDraft(t.d)).toEqual(rows);
+    expect(draft()).toEqual(saved);
+    expect(t.heard).toHaveLength(count);
+  },
+);
+
+it('rejects oversized tracking details even without a prior Undo step, leaving the beat removable', async () => {
+  const t = await setup();
+  const source = t.object('source');
+  const recipe = JSON.stringify({ schemaVersion: 1, fullSource: true });
+  conn.runSync(
+    'UPDATE segments SET stabilization=?, stabilization_source=? WHERE id=?',
+    recipe,
+    source.originalFilename,
+    t.a,
+  );
+  conn.runSync('UPDATE drafts SET undo_history=NULL WHERE id=?', t.d);
+  const before = await segmentsForDraft(t.d);
+  const snapshot = () =>
+    conn.getFirstSync('SELECT undo_history, last_modified FROM drafts WHERE id=?', t.d);
+  const history = snapshot();
+  // The second recipe itself fits, but both copies in the next Redo receipt do not.
+  for (const size of [HISTORY_MAX_JSON_BYTES + 1, HISTORY_MAX_JSON_BYTES / 2]) {
+    const stamped = JSON.stringify({ ...JSON.parse(recipe), trackingDetails: 'x'.repeat(size) });
+    await expect(saveBeatTrackingDetails(t.d, t.a, recipe, stamped)).rejects.toThrow(
+      /Undo and Redo/,
+    );
+    expect(await segmentsForDraft(t.d)).toEqual(before);
+    expect(snapshot()).toEqual(history);
+  }
+  await replaceBeatPicture(
+    t.d,
+    { id: t.a, sourceKey: renderKey(before[0]) },
+    { id: source.id, originalFilename: source.originalFilename, thumbnail: null },
+    new AbortController().signal,
+  );
+  expect((await segmentsForDraft(t.d))[0].stabilization).toBeNull();
+});
+
+it.each(['replace', 'copy'])('checks a new stamped render before committing %s', async (mode) => {
+  const t = await setup();
+  const picture = t.object('render');
+  const apply = (size: number) => {
+    const stamped = {
+      ...picture,
+      stabilizationSource: t.video,
+      stabilization: JSON.stringify({ schemaVersion: 1, trackingDetails: 'x'.repeat(size) }),
+    };
+    return mode === 'copy'
+      ? addSegment(t.d, stamped)
+      : replaceBeatPicture(
+          t.d,
+          { id: t.a, sourceKey: renderKey(t.before) },
+          stamped,
+          new AbortController().signal,
+        );
+  };
+  const before = await segmentsForDraft(t.d);
+  await expect(apply(HISTORY_MAX_JSON_BYTES / 2)).rejects.toThrow(/Undo and Redo/);
+  expect(await segmentsForDraft(t.d)).toEqual(before);
+  await apply(100);
+  const stored = (await segmentsForDraft(t.d)).find((row) => row.id === picture.id);
+  expect(JSON.parse(stored!.stabilization!).trackingDetails).toHaveLength(100);
+});
+
+it('rejects a stamp that would push the prior stabilization Undo over its reciprocal limit', async () => {
+  const t = await setup();
+  const previous = t.object('previous');
+  const picture = t.object('render');
+  const older = JSON.stringify({ schemaVersion: 1, trackingDetails: 'x'.repeat(800_000) });
+  conn.runSync(
+    'UPDATE segments SET stabilization=?, stabilization_source=? WHERE id=?',
+    older,
+    previous.originalFilename,
+    t.a,
+  );
+  const recipe = JSON.stringify({ schemaVersion: 1 });
+  await replaceBeatPicture(
+    t.d,
+    { id: t.a, sourceKey: renderKey(t.before) },
+    {
+      id: picture.id,
+      originalFilename: picture.originalFilename,
+      stabilization: recipe,
+      stabilizationSource: previous.originalFilename,
+    },
+    new AbortController().signal,
+  );
+  const snapshot = () =>
+    conn.getFirstSync('SELECT undo_history, last_modified FROM drafts WHERE id=?', t.d);
+  const before = snapshot();
+  const stamped = JSON.stringify({ ...JSON.parse(recipe), trackingDetails: 'x'.repeat(600_000) });
+  await expect(saveBeatTrackingDetails(t.d, picture.id, recipe, stamped)).rejects.toThrow(
+    /Undo and Redo/,
+  );
+  expect((await segmentsForDraft(t.d))[0].stabilization).toBe(recipe);
+  expect(snapshot()).toEqual(before);
+});
+
+it('allows diagnostics but protects picture changes on older stabilized beats with Follow', async () => {
+  const t = await setup();
+  const source = t.object('source');
+  const follow = makeFollowTrack(
+    {
+      startMs: 0,
+      endMs: 1000,
+      referenceMs: 0,
+      referenceX: 0.5,
+      referenceY: 0.5,
+      video: { width: 900, height: 1600, rotation: 0 },
+    },
+    [[0, 0.5, 0.5, 1, true]],
+  );
+  const callouts = JSON.stringify([
+    { id: 'target', type: 'arrow', x: 0.5, y: 0.5, startMs: 0, endMs: 1000, follow },
+  ]);
+  const recipe = JSON.stringify({ schemaVersion: 1 });
+  conn.runSync(
+    'UPDATE segments SET callouts=?, stabilization=?, stabilization_source=? WHERE id=?',
+    callouts,
+    recipe,
+    source.originalFilename,
+    t.a,
+  );
+  const [before] = await segmentsForDraft(t.d);
+  const history = () => conn.getFirstSync('SELECT undo_history FROM drafts WHERE id=?', t.d);
+  const priorHistory = history();
+  const oversized = JSON.stringify({
+    schemaVersion: 1,
+    trackingDetails: 'x'.repeat(HISTORY_MAX_JSON_BYTES / 2),
+  });
+  await expect(saveBeatTrackingDetails(t.d, t.a, recipe, oversized)).rejects.toThrow(
+    /Undo and Redo/,
+  );
+  expect((await segmentsForDraft(t.d))[0]).toEqual(before);
+  const stamped = JSON.stringify({
+    schemaVersion: 1,
+    trackingDetails: { version: 1, recalculated: true, crops: null },
+  });
+  await saveBeatTrackingDetails(t.d, t.a, recipe, stamped);
+  const [saved] = await segmentsForDraft(t.d);
+  expect(saved).toEqual({ ...before, stabilization: stamped });
+  expect(history()).toEqual(priorHistory);
+  await expect(
+    replaceBeatPicture(
+      t.d,
+      { id: t.a, sourceKey: renderKey(saved) },
+      { id: source.id, originalFilename: source.originalFilename, thumbnail: null },
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/Stay fixed/);
+  expect((await segmentsForDraft(t.d))[0]).toEqual(saved);
+  expect(history()).toEqual(priorHistory);
 });

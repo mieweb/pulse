@@ -74,7 +74,7 @@ export function checkpointInsertedClips(
   ids: string[],
   splits: readonly SplitReceipt[],
   legacyAnchors?: LegacyCutAnchors,
-): AdditionHistory {
+): AdditionHistory & Pick<AddedStep, 'splits'> {
   const batchKey = undoAdditionBatch(draftId, ids);
   const past = [...(before?.past ?? [])];
   const at = batchKey
@@ -93,7 +93,10 @@ export function checkpointInsertedClips(
   };
   if (at >= 0) past[at] = step;
   else past.push(step);
-  return checkpointHistoryStacks(conn, tx, draftId, before, { past, future: [] });
+  return {
+    ...checkpointHistoryStacks(conn, tx, draftId, before, { past, future: [] }),
+    splits: step.splits,
+  };
 }
 
 /** Store new undo stacks and journal obsolete files in the same transaction as the edit. */

@@ -4,6 +4,8 @@ import Foundation
 private struct DepartureRegion: Record {
   @Field var startMs: Double = 0
   @Field var endMs: Double = 0
+  @Field var includeMotion = false
+  @Field var includeReferences = false
   @Field var referenceMs: Double = 0
   @Field var x: Double = 0
   @Field var y: Double = 0
@@ -43,6 +45,8 @@ public final class PulseCalloutDetectorModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("PulseCalloutDetector")
+    Constant("supportsSceneMotion") { true }
+    Constant("supportsReferenceFrames") { true }
     Function("replaceRequest") { self.replaceRequest() }
     AsyncFunction("detectDeparture") { (id: Int, uri: String, region: DepartureRegion, promise: Promise) in
       self.queue.async {
@@ -61,7 +65,7 @@ public final class PulseCalloutDetectorModule: Module {
         do {
           guard let url = URL(string: uri), url.isFileURL else { throw SpotlightError.invalid }
           let samples = try SpotlightVideo.track(url, from: region.startMs, to: region.endMs,
-              reference: region.referenceMs, x: region.x, y: region.y, current: { self.isTracking(id) })
+              reference: region.referenceMs, x: region.x, y: region.y, current: { self.isTracking(id) }, includeReferences: region.includeReferences, includeMotion: region.includeMotion)
           guard self.isTracking(id) else { throw SpotlightError.cancelled }
           promise.resolve(samples)
         } catch {

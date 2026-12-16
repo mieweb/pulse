@@ -189,6 +189,9 @@ function pictureRows(
       voiceoverLineage: null,
       holdEndMs: piece.holdEndMs || null,
       originalFilename: destination,
+      stabilizationSource: segment.stabilizationSource
+        ? files.get(segment.stabilizationSource)!
+        : null,
       stillImage: segment.stillImage ? files.get(segment.stillImage)! : null,
       durationMs: segment.editedFilename
         ? (segment.editedDurationMs ?? segment.durationMs)
@@ -464,7 +467,11 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
   const { pieces, durationMs } = picturePieces(source, windows, layout);
   const files = new Map<string, string>();
   for (const { segment } of pieces) {
-    for (const file of [clipRender(segment).file, segment.stillImage]) {
+    for (const file of [
+      clipRender(segment).file,
+      segment.stillImage,
+      segment.stabilizationSource,
+    ]) {
       if (!file || files.has(file)) continue;
       const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1] ?? 'mp4';
       files.set(file, `drafts/${draftId}/segments/${Crypto.randomUUID()}.${ext}`);

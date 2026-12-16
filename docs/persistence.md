@@ -22,6 +22,11 @@ A split or cut waiting in Redo was recorded against the previous still movie and
 Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
 imports and video clips have a null `still_image`.
 
+Beats with a retained source photo are ineligible for stabilization because
+narration can change the length of their silent movie. If an earlier build
+stabilized a photo, Pulse keeps both movies and the recipe. Extending that beat
+with **Narrate → This beat** holds the last frame instead of resizing the movie.
+
 Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
 file and its trim window stay intact. The hold and narration commit together. A take’s
 picture anchor identifies the source out-point where the hold begins, so a shorter retake
@@ -261,6 +266,11 @@ view, without inserting media or entering Edit. It is also available in the sele
 It is unavailable at existing clip boundaries or the end. This uses
 the same metadata transaction and retained original as split-and-insert: one Undo rejoins the
 original and one Redo restores the halves, including their captions, transcripts and settings.
+Before committing a split, Pulse checks that both the applied edit and its Redo data
+fit the [history limits](#undo-retention). Both halves retain the full stabilization
+recipe, so a long crop path can exceed the JSON budget on Undo. Pulse also checks
+each addition to a batch that started with a split. If the latest addition cannot
+fit, earlier additions stay in place.
 
 Split availability, captured insertion anchors and storage share a 1 ms timeline tolerance at
 both clip edges, after applying speed. Positions within that tolerance use the existing boundary;
@@ -844,3 +854,46 @@ plugin). In the embed, Pulse then runs no migrations and no housekeeping on it
 (`guardNewerSchema`, `src/db/client.ts`): it still lists, sends and deletes, while every write that
 creates or edits a draft rejects with `storage.newer_schema`. The catalog says `readOnly`. The Pulse
 app is unchanged: it refuses a newer backup and migrates an older one.
+
+### Stabilized beats
+
+Applying stabilization stores the rendered clip, its original input video reference, and a versioned recipe in the selected timeline slot. The replacement and its Undo receipt commit together. A full-source render shares the original media clock, so the beat retains its trim, speed and other edits. Reopening reads the recipe and restabilizes from the retained input. For earlier recipes the editor reconstructs the edited input first. Remove stabilization restores the original picture. Adding a separate beat is available under More options. The
+record includes the originating draft and beat IDs, source edits, render options,
+reference times, normalized tracking points, mode, strength, zoom, algorithm name
+and version, and tracking statistics. Each landmark reports the number of samples
+and locks and the mean and minimum confidence among locked samples. Confidence is
+a matcher score. A landmark with no locks has no confidence average.
+
+Tracking uses the beat's trim on the original media clock. The full-length render
+holds the first and last crops outside the analyzed interval. Both replacement and
+separate-copy covers use the beat's trimmed first frame, crop, rotation and flip.
+
+Since version 8, recipes keep a compact `cropPath` alongside the zoom. Preview and export
+use it to place Follow targets from the retained source onto the stabilized picture
+before applying the beat's own edits. For a new target on a stabilized beat, Pulse
+tracks the rendered video and maps the measurements back to the original source.
+This keeps the original samples intact through
+restabilization, removal and Undo, even without optional tracking details.
+Older renders without a crop path cannot identify which picture a Follow target
+was tracked against. Switch those spotlights to **Stay fixed** before changing
+or removing that stabilization. Saving tracking details leaves the picture and
+Follow paths intact, so it works without switching to **Stay fixed**.
+
+**Save tracking details to beat** adds a versioned trackingDetails record to the recipe. It includes timestamped landmark positions, confidence and lock flags, matcher reference coordinates, available scene motion, crop transforms and confidence bins. The record identifies the measurement algorithm and whether the measurements were recalculated. Reference pictures are sampled from the retained source. Reopening the beat uses the saved measurements.
+
+Before saving tracking details, Pulse checks that the 2 MiB history limit can
+accommodate Undo and Redo for the current beat and its next picture replacement.
+The save updates the beat and all matching copies of its recipe in Undo and Redo
+in one transaction. Saving after Undo therefore survives Redo and a later Undo,
+even after the editor closes.
+If the details would exceed that limit, the beat and its history stay unchanged.
+
+Project exports and library backups containing stabilized beats include a readable
+`pulse.yaml`. Its `sourceVideo` names the original media entry in the archive.
+The project document or backup database carries the same provenance for restore.
+A stabilized beat retains its input even after the original beat is removed.
+Older stabilized renders without a recorded recipe have no provenance to export.
+
+Algorithm version 3 averages tracked positions over a centered window of up to
+100 ms on either side. The window stays inside each continuous run of locked
+samples. This reduces sudden crop movement from noisy matches during a pan.

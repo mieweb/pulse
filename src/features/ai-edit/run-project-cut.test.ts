@@ -27,6 +27,8 @@ const beat: Snapshot['segments'][number] = {
   id: 'clip',
   originalFilename: 'video.mp4',
   stillImage: null,
+  stabilizationSource: null,
+  stabilization: null,
   holdEndMs: null,
   durationMs: 10000,
   editedDurationMs: null,

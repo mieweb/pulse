@@ -208,6 +208,8 @@ type Props = {
   onSplit: () => void;
   onFlip: () => void;
   onRotate: () => void;
+  stabilized?: boolean;
+  onStabilize?: () => void;
   onCrop: () => void;
   onMute: () => void;
   onSpeed: () => void;
@@ -269,6 +271,17 @@ export function ClipToolbar(p: Props) {
       onPress: p.onReset,
       disabled: !p.edited,
     },
+    ...(p.onStabilize
+      ? [
+          {
+            key: 'stabilize',
+            label: p.stabilized ? 'Edit stabilization' : 'Stabilize',
+            text: p.stabilized ? '🔒' : '◎',
+            onPress: p.onStabilize,
+            disabled: !p.editable,
+          },
+        ]
+      : []),
     { key: 'crop', label: 'Crop', icon: 'crop', onPress: p.onCrop, disabled: !p.editable },
     {
       key: 'mute',

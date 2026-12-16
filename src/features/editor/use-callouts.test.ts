@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { followSamples, makeFollowTrack, type FollowSample } from '@/core/media/callout-follow';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import type { CalloutData } from '@/core/media/callout';
 import type { Step } from '@/core/types/editor-history';
 import { renderKey } from '@/utils/segment-window';
@@ -300,6 +301,39 @@ it('places a Spotlight through its first terminal lost PTS and retains analysis 
     follow: { startMs: 5800, endMs: 9000, referenceMs: 5800 },
   });
   expect(followSamples(after!.follow!).map((f) => f[4])).toEqual([true, true, false]);
+});
+
+it('stores a tap on stabilized video in original coordinates and projects its reference for an extension', async () => {
+  const editor = mount(staticMark);
+  const { clip } = trimmedBeat();
+  const recipe = JSON.stringify(
+    stabilizationGeometry(
+      [
+        { ms: 5700, x: 0.25, y: 0.25, w: 0.5 },
+        { ms: 5850, x: 0, y: 0.25, w: 0.5 },
+      ],
+      1080,
+      1920,
+    ),
+  );
+  clip.stabilization = recipe;
+  const window = { clip, startMs: 5800, endMs: 6000, frameMs: 40 };
+  mockTrack.mockResolvedValue([
+    [5800, 0.25, 0.5, 1, true],
+    [5850, 0.75, 0.5, 1, true],
+  ]);
+  editor.placeSpotlight(window, 0.25, 0.5, canvasAspect);
+  await editor.waitForDetection();
+  expect(mockTrack.mock.calls[0][1]).toMatchObject({ x: 0.25, y: 0.5 });
+  const saved = mockEdit.mock.calls[0][3]!;
+  expect(saved.follow).toMatchObject({ referenceX: 0.375, referenceY: 0.5 });
+  expect(followSamples(saved.follow!)).toEqual([[5800, 0.375, 0.5, 1, true]]);
+  const reopened = mount(saved);
+  mockRow.stabilization = recipe;
+  reopened.trim(saved.id, 'endMs', { ms: 8000 });
+  await reopened.waitForDetection();
+  expect(mockTrack.mock.calls[1][1]).toMatchObject({ x: 0.25, y: 0.5, endMs: 8000 });
+  expect(mockEdit.mock.calls[1][3]?.follow).toMatchObject({ referenceX: 0.375, referenceY: 0.5 });
 });
 
 it('never commits a new placement or replaces a saved follow if the target is never acquired', async () => {

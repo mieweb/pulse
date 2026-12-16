@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -515,6 +516,12 @@ describe('schema-driven project document', () => {
     const conn = await openMigrated();
     seedFixture(conn);
     conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
+    conn.runSync(
+      'UPDATE segments SET stabilization_source=?, stabilization=? WHERE id=?',
+      P(S1, '.mp4'),
+      JSON.stringify({ schemaVersion: 1, algorithm: { name: 'test', version: 1 } }),
+      S2,
+    );
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
     conn.runSync(
       'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
@@ -720,6 +727,44 @@ describe('schema-driven project document', () => {
         createdVia: 'host', // where it was made stays
       }),
     ]);
+  });
+
+  it('carries the stabilization recipe and original video through YAML exports and copy import', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const source = P('removed-beat', '.mp4');
+    media(source, 'original footage');
+    const recipe = {
+      schemaVersion: 1,
+      algorithm: { name: 'pulse-landmark-stabilization', version: 2 },
+      mode: 'point',
+      anchor: { x: 0.3, y: 0.6 },
+      strength: 1,
+      landmarks: [{ lockedFrames: 14, meanLockedConfidence: 0.85 }],
+    };
+    conn.runSync(
+      'UPDATE segments SET stabilization_source=?, stabilization=? WHERE id=?',
+      source,
+      JSON.stringify(recipe),
+      S2,
+    );
+    const file = await exportDrafts(conn, [D], 1234);
+    for (const uri of [file, await createLibraryBackup(conn, 1000)]) {
+      const archive = unzipSync(readFileSync(new File(uri).path));
+      const beats = parseYaml(strFromU8(archive['pulse.yaml'])).beats;
+      const beat = beats.find((row: { id: string }) => row.id === S2);
+      expect(beat.stabilization).toEqual({ ...recipe, sourceVideo: expect.any(String) });
+      expect(strFromU8(archive[beat.stabilization.sourceVideo])).toBe('original footage');
+    }
+    let next = 0;
+    const [copy] = await importProjectFile(conn, file, () => `prov-copy-${++next}`);
+    const row = conn.getFirstSync<{ stabilization_source: string; stabilization: string }>(
+      'SELECT stabilization_source, stabilization FROM segments WHERE draft_id=? AND stabilization IS NOT NULL',
+      copy,
+    )!;
+    expect(JSON.parse(row.stabilization)).toEqual(recipe);
+    expect(row.stabilization_source).not.toBe(source);
+    expect(readMedia(row.stabilization_source)).toBe('original footage');
   });
 
   it('keeps beat titles and their numbers when importing a .pulse file as a copy', async () => {
@@ -1168,6 +1213,86 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
 }
 
 describe('undo history in .pulse files', () => {
+  it('retains tracking details saved between Undo and Redo of a stabilization replacement', async () => {
+    (await openMigrated()).closeSync();
+    const app = appLibrary(true);
+    const conn = app.client.expoDb;
+    const id = await app.drafts.createDraft();
+    const source = P('source', '.mp4', id);
+    const picture = (name: string, stabilization: string) => {
+      const originalFilename = P(name, '.mp4', id);
+      media(originalFilename);
+      return {
+        id: name,
+        originalFilename,
+        durationMs: 1000,
+        stabilizationSource: source,
+        stabilization,
+      };
+    };
+    const original = JSON.stringify({ schemaVersion: 1 });
+    const stamped = (size: number) =>
+      JSON.stringify({ schemaVersion: 1, trackingDetails: 'x'.repeat(size) });
+    const replacement = stamped(700_000);
+    const failed = jest.fn();
+    let session = app.undo!.editorUndoSession(id);
+    let close = session.open(failed);
+    const current = async () => (await app.drafts.segmentsForDraft(id))[0];
+    const replay = async (action: 'undo' | 'redo') => {
+      const row = await current();
+      session.store[action](
+        {
+          clips: [{ id: row.id, editKey: row.editState }],
+          captions: new Map([[row.id, row.captionEdit]]),
+          captionY: null,
+        },
+        () => {
+          throw new Error('Expected a structural edit');
+        },
+      );
+      await app.flushUndo!();
+      expect(failed).not.toHaveBeenCalled();
+    };
+    try {
+      media(source);
+      await app.drafts.addSegment(id, picture('first', original));
+      await app.drafts.replaceBeatPicture(
+        id,
+        { id: 'first', sourceKey: renderKey(await current()) },
+        picture('second', replacement),
+        new AbortController().signal,
+      );
+      await replay('undo');
+      expect((await current()).id).toBe('first');
+      const before = savedUndo(conn, id);
+      const save = (size: number) =>
+        app.drafts.saveBeatTrackingDetails(id, 'first', original, stamped(size));
+      // Each stamp fits independently, but the saved Redo needs both copies of
+      // the first picture alongside the second picture's own measurements.
+      await expect(save(750_000)).rejects.toThrow(/Undo and Redo/);
+      expect(savedUndo(conn, id)).toEqual(before);
+      expect(session.store.getState().future).toEqual(before.future);
+      expect((await current()).stabilization).toBe(original);
+      await save(100);
+      const step = savedUndo(conn, id).future[0];
+      if (step.kind !== 'added') throw new Error('Missing replacement');
+      expect(step.splits?.[0].before.rows[0].stabilization).toBe(stamped(100));
+      expect(step.taken?.replaced?.[0].stabilization).toBe(stamped(100));
+      await replay('redo');
+      expect((await current()).stabilization).toBe(replacement);
+      close();
+      await app.flushUndo!();
+      session = app.undo!.editorUndoSession(id);
+      close = session.open(failed);
+      await replay('undo');
+      expect((await current()).stabilization).toBe(stamped(100));
+    } finally {
+      close();
+      await app.flushUndo!();
+      conn.closeSync();
+    }
+  });
+
   it('reopens and redoes a narration caption edit in an imported draft without changing its source', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -1283,7 +1408,10 @@ describe('undo history in .pulse files', () => {
     // A regular clip is also portable to readers predating still capture.
     expect(archived).toEqual(
       JSON.parse(sourceSaved, (key, value) =>
-        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
+        ['stillImage', 'holdEndMs', 'stabilization', 'stabilizationSource'].includes(key) &&
+        value === null
+          ? undefined
+          : value,
       ),
     );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(

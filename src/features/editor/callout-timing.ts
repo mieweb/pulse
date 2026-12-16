@@ -4,8 +4,13 @@ import {
   type Callout,
   type CalloutTime,
 } from '@/core/media/callout';
-import { followSamples, type FollowSample, type FollowTrack } from '@/core/media/callout-follow';
+import type { FollowSample, FollowTrack } from '@/core/media/callout-follow';
 import { calloutCanvasProjection } from '@/core/media/callout-point';
+import {
+  projectedFollowSamples,
+  readStabilizationGeometry,
+  type StabilizationGeometry,
+} from '@/core/media/stabilization-follow';
 import { REELS_TARGET } from '@/core/media/merge-signature';
 import { sampleAt, type OverlayPosition } from '@/features/transcription/overlay-timing';
 import { sourceAtTime, timeAtSource, type ParsedEdit } from '@/utils/segment-window';
@@ -62,6 +67,7 @@ function layoutFollow(
   time: (sourceMs: number) => number,
   heldSourceEnd: number | undefined,
   keepLoss: boolean,
+  geometry: StabilizationGeometry | null,
 ) {
   const project = calloutCanvasProjection(
     REELS_TARGET.targetWidth / REELS_TARGET.targetHeight,
@@ -73,7 +79,7 @@ function layoutFollow(
     },
   );
   if (!project) return undefined;
-  const source = followSamples(follow);
+  const source = projectedFollowSamples(follow, geometry);
   const samples: TimelineSample[] = [];
   const append = (ms: number, sample: FollowSample, covered: boolean) => {
     if (ms >= endMs) return;
@@ -129,6 +135,7 @@ function layoutFollow(
     }
     // Confidence can change repeatedly within one loss. Its hold starts with the first
     // lost picture, and can expire between two source PTS on the final playback clock.
+    const lossStart = i - 1;
     while (i < samples.length && !samples[i].locked) i++;
     const returnMs = samples[i]?.ms;
     review.push({ startMs: point.ms, endMs: returnMs ?? endMs });
@@ -141,7 +148,12 @@ function layoutFollow(
       const hideAt = lossMs + TEMPORARY_LOSS_HOLD_MS;
       // Fractional source PTS exactly one second apart can differ by a rounding unit.
       const hide = !keepLoss && returnMs - hideAt > Number.EPSILON * returnMs;
-      paint(point.ms, point, point.visible && (!hide || point.ms < hideAt));
+      // A held source location can move in and out of a changing stabilization crop.
+      for (let j = lossStart; j < i; j++) {
+        const held = samples[j];
+        if (hide && held.ms >= hideAt && j > lossStart) break;
+        paint(held.ms, held, held.visible && (!hide || held.ms < hideAt));
+      }
       if (hide && point.ms < hideAt) paint(hideAt, point, false);
     }
   }
@@ -153,11 +165,13 @@ export function layoutCallouts(
   clips: readonly {
     id: string;
     edit: LayoutEdit;
+    stabilization?: string | null;
     merge?: { endMs?: number; holdEndMs?: number };
   }[],
   layout: { starts: readonly number[]; totalMs: number },
   frameMs: readonly number[] = [],
 ): TimelineCallout[] {
+  const geometry = new Map<string, StabilizationGeometry | null>();
   return saved.flatMap((callout) => {
     const i = clips.findIndex((clip) => clip.id === callout.clipId);
     if (i < 0) return [];
@@ -183,8 +197,26 @@ export function layoutCallouts(
     const reviewEndMs = Math.min(end, time(calloutReviewEnd(callout)));
     if (reviewEndMs <= startMs) return [];
     const { id, x, y, type, text, follow, keepLoss } = callout;
+    if (follow && clip.stabilization && !geometry.has(clip.id)) {
+      try {
+        geometry.set(clip.id, readStabilizationGeometry(clip.stabilization));
+      } catch {
+        // Import checks this path. If a local recipe is damaged, never paint
+        // an unprojected target or prevent the rest of the draft from opening.
+        return [];
+      }
+    }
     const tracking = follow
-      ? layoutFollow(follow, clip.edit, startMs, reviewEndMs, time, heldAt, keepLoss === true)
+      ? layoutFollow(
+          follow,
+          clip.edit,
+          startMs,
+          reviewEndMs,
+          time,
+          heldAt,
+          keepLoss === true,
+          geometry.get(clip.id) ?? null,
+        )
       : undefined;
     const endMs =
       hasAutomaticFollowEnd(callout) && tracking?.terminalLossMs !== undefined
