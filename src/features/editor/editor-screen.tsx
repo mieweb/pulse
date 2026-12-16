@@ -1832,7 +1832,7 @@ export function EditorScreen({
         options={draft.options}
         nextId={clips[clips.indexOf(cropClip) + 1]?.id}
         referenceMs={cropping.timeMs}
-        onClose={() => setCropping(null)}
+        onClose={() => setCropping((current) => (current === cropping ? null : current))}
       />
     );
   // Crop draws over the editor. VoiceOver stays inside it (`accessibilityViewIsModal`); TalkBack

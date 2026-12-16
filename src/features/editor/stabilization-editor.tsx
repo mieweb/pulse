@@ -514,7 +514,7 @@ export function StabilizationEditor({
       files.current.add(uri);
       if (inline) {
         setStatus('Saving beat…');
-        if (await storeRender(uri, provenance.current, controller.signal, true)) onClose();
+        await storeRender(uri, provenance.current, controller.signal, true);
         return;
       }
       setAnalysis({ ...details, crops });
@@ -526,8 +526,13 @@ export function StabilizationEditor({
       if (!controller.signal.aborted) setStatus('');
     }
   }
-  function storeRender(uri: string, recipe: string | null, signal: AbortSignal, replace: boolean) {
-    return storeClip(uri, {
+  async function storeRender(
+    uri: string,
+    recipe: string | null,
+    signal: AbortSignal,
+    replace: boolean,
+  ) {
+    const stored = await storeClip(uri, {
       replace: replace ? selection.target : undefined,
       copyEdits: segment,
       draftId,
@@ -539,6 +544,9 @@ export function StabilizationEditor({
       signal,
       anchor: nextId ? { before: nextId } : { at: 'end' },
     });
+    // A committed replacement can unmount this sheet and abort the signal while
+    // storeClip finishes cleanup. The commit result still needs to dismiss the picker.
+    if (stored) onClose();
   }
   async function stamp() {
     if (!analysis || status) return;
@@ -584,14 +592,12 @@ export function StabilizationEditor({
       }
       const recipe = provenance.current ?? segment.stabilization;
       if (action !== 'restore' && !recipe) throw new Error('Preview stabilization before saving.');
-      const stored = await storeRender(
+      await storeRender(
         action === 'restore' ? source.uri : result,
         action === 'restore' ? null : (recipe ?? null),
         controller.signal,
         action !== 'copy',
       );
-      if (!stored || controller.signal.aborted) return;
-      onClose();
     } catch (e) {
       if (!controller.signal.aborted) {
         setError(String(e));
