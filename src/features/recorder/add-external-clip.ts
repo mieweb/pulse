@@ -78,11 +78,14 @@ export async function addExternalClip(
     onProgress,
     onAdded,
     anchor,
+    localReceiptKey,
   }: {
     signal: AbortSignal;
     onProgress?: (fraction: number) => void;
     onAdded?: () => void;
     anchor?: ClipAnchor | (() => ClipAnchor);
+    /** A serial importer can commit its last delivered segment id with the insertion. */
+    localReceiptKey?: string;
   },
 ): Promise<ExternalClipResult> {
   const started = Date.now();
@@ -127,6 +130,7 @@ export async function addExternalClip(
     owned: prepared !== null,
     signal,
     anchor: anchor ?? END,
+    localReceiptKey,
   });
   if (!added) return { status: 'cancelled' };
   onAdded?.();
@@ -155,9 +159,11 @@ export async function storeClip(
     copyEdits,
     signal,
     anchor,
+    localReceiptKey,
   }: {
     draftId: string;
     segmentId: string;
+    localReceiptKey?: string;
     owned: boolean;
     /** Original photo, retained so its beat can be sized to narration. */
     stillUri?: string;
@@ -226,6 +232,7 @@ export async function storeClip(
         title: copyEdits?.title,
         ...provenance,
         id: segmentId,
+        localReceiptKey,
         originalFilename,
         stillImage,
         durationMs,

@@ -14,7 +14,9 @@ Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-de
 
 The packaged Apple-silicon Mac app and iPhone simulator recorded two takes into one project. Development-signed iPhone and local Mac builds are available for hands-on testing. [Test results and screenshots](screenshots/validation/desktop-remote/README.md)
 
-**Pending take recovery.** If a connection drops, try **Retry transfer** first. If Start never
+**Pending take recovery.** If a connection drops, try **Retry transfer** first. A
+[local receipt](docs/persistence.md#paired-mac-recordings-on-ios) lets the phone finish
+acknowledgement without adding a clip back after Undo. If Start never
 reached the Mac or a take ended before its first frame, there may be no file to retrieve.
 The current way to abandon that take is **Forget Mac**, which also discards any pending
 iPhone narration and requires pairing again. Check the original on the Mac before you do this.

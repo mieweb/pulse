@@ -39,7 +39,7 @@ export type RemotePorts = {
   save(session: PairedDesktop | null): Promise<void>;
   id(): string;
   ensureDraft(draft: string | null): Promise<string>;
-  exists(id: string): Promise<boolean>;
+  wasImported(id: string): Promise<boolean>;
   importClip(file: string, take: RemoteTake): Promise<AudioWarning | void>;
   removeTemp(file: string): void;
   startNarration(id: string): Promise<void>;
@@ -366,7 +366,7 @@ export class RemoteController {
     this.publish('saving', 'Finishing desktop clip…');
     try {
       let completed = take;
-      if (!take.imported && !(await this.ports.exists(take.id))) {
+      if (!take.imported && !(await this.ports.wasImported(take.id))) {
         await Promise.all([
           this.send('stop', take.id),
           take.phoneMic ? this.stopAudio(take.id) : undefined,
@@ -380,7 +380,7 @@ export class RemoteController {
           this.ports.removeTemp(file);
         }
       }
-      // Remember the commit before acknowledgement. Undoing this clip afterwards is respected.
+      // The SQLite receipt already protects Undo if this Keychain write fails.
       if (!take.imported) await this.persist({ ...s, take: { ...completed, imported: true } });
       if (take.phoneMic) await this.ports.clearNarration(take.id);
       await this.send('ack', take.id);

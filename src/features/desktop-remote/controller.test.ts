@@ -28,7 +28,7 @@ async function setup(overrides: Partial<RemotePorts> = {}) {
     save: async () => {},
     ensureDraft: async (id) => id ?? 'draft',
     id: () => takeId,
-    exists: async () => false,
+    wasImported: async () => false,
     importClip: async () => record('import'),
     removeTemp: () => record('unlink'),
     startNarration: async () => record('mic-on'),
@@ -164,6 +164,34 @@ describe('desktop shutter', () => {
     expect(controller.snapshot().session?.take).toBe(null);
     expect(controller.snapshot().message).toMatch('Select a frame');
     expect(events).toEqual(['mic-on', 'mic-off', 'clear-mic']);
+  });
+
+  it('respects Undo after the clip commits but the Keychain update fails', async () => {
+    let saved: PairedDesktop | null = null;
+    let receipt: string | undefined;
+    const first = await setup({
+      save: async (s) => {
+        if (s?.take?.imported) throw new Error('Keychain unavailable');
+        saved = s;
+      },
+      importClip: async (_, take) => {
+        receipt = take.id;
+      },
+    });
+    await first.controller.start('project');
+    await first.controller.finish();
+    expect(first.controller.snapshot().phase).toBe('pending');
+    expect(first.controller.snapshot().session?.take?.imported).toBe(false);
+    expect(first.events).not.toContain('ack');
+
+    // After Undo there is no live segment. Only the SQLite receipt survives.
+    const retry = await setup({
+      load: async () => saved,
+      wasImported: async (id) => id === receipt,
+    });
+    await retry.controller.finish();
+    expect(retry.events).toEqual(['ack']);
+    expect(retry.controller.snapshot().session?.take).toBeNull();
   });
 
   it('persists a successful import before acknowledging and retries ACK after relaunch', async () => {

@@ -111,6 +111,8 @@ const now = sql`(unixepoch('subsec') * 1000)`;
  * draft (`copyClipsInto`) also brings its edit and captions. */
 export type NewSegment = {
   id: string;
+  /** For a retriable delivery, remember this id on this device even after Undo. */
+  localReceiptKey?: string;
   title?: string | null;
   originalFilename: string;
   stillImage?: string | null;
@@ -1364,9 +1366,11 @@ async function commitSegments(
           history.splits,
           cut ? undefined : 'This split is too large to keep Undo and Redo. The beat is unchanged.',
         );
-      for (const row of newSegments)
+      for (const row of newSegments) {
         if (row.stabilization)
           assertTrackingRetained(tx, draftId, row.id, row.stabilization, history.stacks);
+        if (row.localReceiptKey) writeLocalReceipt(tx, { key: row.localReceiptKey, value: row.id });
+      }
     }
     return receipt;
   });
@@ -1387,6 +1391,13 @@ async function commitSegments(
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function writeLocalReceipt(tx: Tx, receipt: { key: string; value: string }) {
+  tx.insert(localSettings)
+    .values(receipt)
+    .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
+    .run();
+}
 
 /**
  * A cut promises durable Undo and Redo. Inspect the saved (possibly trimmed) applied stack,
@@ -3003,11 +3014,6 @@ export async function insertImportedDraft(
           })),
         )
         .run();
-    if (receipt) {
-      tx.insert(localSettings)
-        .values(receipt)
-        .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
-        .run();
-    }
+    if (receipt) writeLocalReceipt(tx, receipt);
   });
 }

@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
 import { createDraft, draftTakesClips, segmentExists } from '@/db/drafts';
+import { hasLocalReceipt } from '@/db/local-settings';
 import { addExternalClip } from '@/features/recorder/add-external-clip';
 import { deleteQuietly } from '@/utils/file-store';
 
@@ -18,6 +19,8 @@ import {
 } from './narration';
 
 const key = 'pulse.desktop.remote.v1';
+// Only one take can be pending. The next successful import replaces this device-local id.
+const localReceiptKey = 'desktopRemote.lastImportedTake';
 const client = requireOptionalNativeModule<{
   scanInvitation(): Promise<string | null>;
   discover(pin: string): Promise<{ host: string; port: number } | null>;
@@ -72,7 +75,8 @@ export const remote = new RemoteController({
     if (!(await draftTakesClips(id))) throw new Error('Choose an editable project.');
     return id;
   },
-  exists: segmentExists,
+  // Older builds committed only the segment. Keep that fallback for in-flight upgrades.
+  wasImported: async (id) => hasLocalReceipt(localReceiptKey, id) || segmentExists(id),
   async importClip(file, take) {
     if (!(await draftTakesClips(take.draft)))
       throw new Error('The selected project cannot accept clips.');
@@ -86,6 +90,7 @@ export const remote = new RemoteController({
       const result = await addExternalClip(uri, take.draft, take.id, {
         signal: new AbortController().signal,
         anchor: take.anchor,
+        localReceiptKey,
       });
       if (result.status !== 'added')
         throw new Error('Could not import the desktop clip. The original remains on your Mac.');
