@@ -201,6 +201,15 @@ export function formatTime(ms: number): string {
 /** Where each clip sits on the timeline, and the timeline's length, in ms. */
 export type TimelineLayout = { starts: number[]; totalMs: number };
 
+/** Interior picture cuts on the scrubber, independent of Snap and narration edges. */
+export function beatBreakOffsets(
+  { starts, totalMs }: TimelineLayout,
+  trackWidth: number,
+): number[] {
+  if (totalMs <= 0 || trackWidth <= 0) return [];
+  return starts.filter((ms) => ms > 0 && ms < totalMs).map((ms) => (ms / totalMs) * trackWidth);
+}
+
 /** Every picture cut and audible take edge in this layout, in timeline order. */
 export function playheadSnapTargets(
   layout: TimelineLayout,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { createStatusBarStack } from './status-bar-stack';
+import { createStatusBarStack, statusBarAppearance } from './status-bar-stack';
 
 describe('createStatusBarStack', () => {
   it('is empty until a style is pushed', () => {
@@ -13,6 +13,18 @@ describe('createStatusBarStack', () => {
     expect(stack.top()).toBe('dark');
     stack.push('light');
     expect(stack.top()).toBe('light');
+  });
+
+  it('hides the bar for full-screen playback and restores the previous style on exit', () => {
+    const stack = createStatusBarStack();
+    const appearance = () => statusBarAppearance(stack.top(), 'dark');
+    const screen = stack.push('light');
+    const playback = stack.push('hidden');
+    expect(appearance().hidden).toBe(true);
+    stack.pop(playback);
+    expect(appearance()).toEqual({ style: 'light', hidden: false });
+    stack.pop(screen);
+    expect(appearance()).toEqual({ style: 'dark', hidden: false });
   });
 
   it('popping the top restores the style before it, down to empty', () => {

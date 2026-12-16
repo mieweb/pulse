@@ -1,6 +1,7 @@
 import { eq, like } from 'drizzle-orm';
 import { Platform } from 'react-native';
 
+import { parsePlaybackRate } from '@/core/media/playback-rate';
 import {
   type CameraFacing,
   defaultStabilizationMode,
@@ -138,6 +139,16 @@ function readEditorSetting(key: string): string | null {
 export function getEditorView(): EditorView | null {
   const view = readEditorSetting(EDITOR_VIEW_KEY);
   return view === 'clips' || view === 'timeline' ? view : null;
+}
+
+const PLAYBACK_RATE_KEY = 'editor.playbackRate';
+
+export function getPlaybackRate(): number {
+  return parsePlaybackRate(readEditorSetting(PLAYBACK_RATE_KEY) ?? '') ?? 1;
+}
+
+export function setPlaybackRate(rate: number): Promise<void> {
+  return setSetting(PLAYBACK_RATE_KEY, String(rate));
 }
 
 const PLAYHEAD_SNAP_KEY = 'editor.playheadSnap';

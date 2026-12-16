@@ -210,6 +210,109 @@ at 3.9 s with snapping off and at the 4.0 s cut with snapping on.
 These checks cover default and maximum text sizes on the simulator. Physical thumb reach
 with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
 
+## Inspecting the playback preview
+
+Tap the [four corners beside Cards and Tracks](images/preview-zoom/ribbon.png) to expand
+the preview. The [full-screen controls](images/preview-zoom/full-screen.png) group **Preview zoom**,
+**Play** or **Pause**, **Playback speed** and **Exit full screen** at the bottom. Tap the inward corners
+to return to the same editor view. Android Back and accessibility escape also exit full screen.
+The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
+
+Tap the playback bar to jump to a moment or drag along it to scrub. White ticks mark the
+[breaks between beats](images/preview-zoom/breaks.png) throughout a drag. The editor’s Snap
+setting controls whether the playhead locks onto nearby cuts. The ticks stay visible either way.
+Release to continue playing or stay paused on the selected frame. Screen readers report the current
+beat and can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
+the elapsed time and duration move above the buttons so all four remain centered.
+
+In full screen, tap the left or right third to jump back or forward 10 seconds on release.
+The center toggles playback. The [first jump](images/preview-zoom/jump.png) reveals two
+columns of 48 pt rows near the height of the tap. To bring them within thumb reach, start
+just above the playback bar. The columns stay clear of the bar and the top safe area.
+The same six commands are available without a time limit as **Playback position** accessibility actions.
+
+| Tap                   | Left            | Right              |
+| --------------------- | --------------- | ------------------ |
+| Top · three chevrons  | Previous beat   | Next beat          |
+| Middle · two chevrons | Back 10 seconds | Forward 10 seconds |
+| Bottom · one chevron  | Back 5 seconds  | Forward 5 seconds  |
+
+Timed jumps use seconds on the edited timeline at every playback speed. Beat jumps use
+the start of the adjacent beat. Both stop at the beginning or end and leave Snap unchanged.
+[Repeated taps](images/preview-zoom/jump-repeat.png) add up until the direction changes,
+you switch between seconds and [beats](images/preview-zoom/jump-beat.png), or a second
+passes. The arrows and total then fade. Hold for 2×, pinch and pan still work on the picture.
+
+The five-second and beat shortcuts follow the initial ten-second jump so they can stay hidden
+during playback. A high tap can put them above thumb reach. Tap near the bottom to bring them
+lower, or use the playback bar to seek directly without the timed sequence.
+
+Tap the speed beside Play in the editor, full screen or the [Export preview](images/preview-zoom/export.png).
+The [speed menu](images/preview-zoom/speed-menu.png) has nine presets from 0.5× to 3×.
+Choose [Custom](images/preview-zoom/custom.png) to type a speed in that range with up to
+two decimal places. **Apply** and **Cancel** sit above the keyboard. The speed is shared
+across projects and app restarts. Voiceover keeps its 1× recording clock.
+
+Hold the full-screen picture for **2×** playback. Release to return to the selected speed
+or, if you started paused, to pause again. To keep playing at double speed, select **2×**
+in the menu. Preview speed leaves clip edits and the exported video unchanged.
+
+On a supported iPhone or iPad, start playback in the standalone editor, full screen or
+the Export preview and go Home. With **Start PiP Automatically** enabled, iOS can move
+the video into Picture in Picture. The floating window and its controls belong to iOS.
+Use the return control or reopen Pulse to get back to the lower playback controls.
+Closing the window while Pulse is in the background pauses playback. Paused previews,
+Voiceover and embedded editors stay out of automatic Picture in Picture.
+
+The editor sends the edited video and its soundtrack to the window. Inspection zoom
+and overlays rendered by the editor, including captions and callouts, stay in Pulse.
+The Export preview uses the finished file.
+
+Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
+between 100% and 400%, then use the arrows to look around. **Done** closes the controls
+and keeps the current view. **Fit** restores the full frame at the current playhead.
+The same controls work while playing or paused. Zoom resets when you reopen the editor.
+
+You can also pinch the picture and drag to pan. In full screen, you can drag across captions
+and spotlights without editing them. In the editor, start a pan away from captions and fixed
+spotlights, which have their own drag controls. Placing a spotlight or choosing its shape
+returns the picture to Fit. Zoom leaves the crop, export and timeline scale unchanged.
+
+On an iPhone SE (3rd generation) simulator running iOS 26.0, a pinch enlarged the
+[paused frame on main](images/preview-zoom/before.png) to [265%](images/preview-zoom/zoomed.png).
+Pinching during playback kept it running. At 250%, a pinch starting on a caption or fixed
+spotlight left its position unchanged, and one-finger drags moved each independently.
+With Snap on, a 77-point scrub landed on the 3.0 s cut. With Snap off, it stopped at 2.9 s.
+
+At default and [maximum Dynamic Type](images/preview-zoom/ribbon-large.png), the seven ribbon
+buttons measured at least 44 × 44 pt and sat below the midpoint in the main editor. The time
+sat above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
+fit in the bottom panel. Entering and leaving full screen kept playback running, and a paused
+frame stayed paused. A pinch in full screen carried the new zoom level back to the editor.
+In full screen the adjustable bar measured 323 × 44 pt and each of the four centered buttons
+measured at least 44 × 44 pt. Scrubbing near a cut landed at 3.0 s with Snap on and 3.1 s with it off.
+A moving marker in a simulator recording advanced at 1.37× before a hold, 2.00× during it
+and 1.36× after release. Holding from pause returned to a still frame. Custom 1.37× survived
+relaunch and appeared in Export. Choosing 0.75× there updated the editor on return.
+The [custom keyboard at maximum text size](images/preview-zoom/custom-large.png) left both actions visible.
+
+On the same simulator, a continuous drag from 8 to 45 seconds crossed three visible marks
+on the [previously unmarked bar](images/preview-zoom/breaks-before.png). Taps near the marks landed
+at 14, 26 and 43 seconds with Snap on and 14.1, 26.2 and 43.1 seconds with Snap off.
+Three quick taps added 30 seconds during playback and from pause. The bar, marks and
+[jump controls at maximum text size](images/preview-zoom/jump-large.png) stayed clear of one another.
+
+The SE simulator reported Picture in Picture unavailable. Returning from Home left the
+player paused [before](images/preview-zoom/pip-before.png) and
+[after](images/preview-zoom/pip-fallback.png) the update. With a sample clip on a physical
+iPhone, the editor and Export players both advanced at 1.25× while another app was active.
+Export reported Picture in Picture starting and stopping on return, with playback continuing.
+The physical test used an isolated player screen. The system window’s controls and audio
+output still need a hands-on check.
+
+In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
+Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,
@@ -525,6 +628,7 @@ must preserve drafts, respect active operations and avoid changing edits before 
 | [Embedded flow stack](../embed/src/shell/flow-stack.tsx) | Flow screens disable gestures; back/escape and native host dismissal have flow-specific behavior.                                                                                               | P1: review JS back together with native host dismissal and send/recording guards; never equate closing a sheet with canceling a host request.                                          |
 | Recorder preview/shutter                                 | Preview tap focuses and pinch zooms; shutter tap toggles, hold records and vertical drag zooms.                                                                                                 | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
 | Recorder strip/cursor                                    | Horizontal scroll, hold-to-reorder, drag-to-trash and insertion-cursor drag share the lower region.                                                                                             | Reorder/insertion/button operations must not accidentally dismiss or start recording. Test long projects and edge scrolling.                                                           |
+| Editor playback preview                                  | Pinch the picture to magnify it and drag to inspect another part of the frame.                                                                                                                  | The magnifying glass beside Play opens lower, centered controls for zoom, four pan directions, Fit and Done.                                                                           |
 | Editor timeline/clips                                    | [TimelineStrip](../src/features/editor/timeline-strip.tsx) scrolls/seeks, pinches, trims and moves captions; [ClipRow](../src/features/editor/clip-row.tsx) scrolls/seeks and holds to reorder. | Reserve navigation gestures away from editing surfaces. Provide explicit lower return and later precision/zoom/reorder alternatives.                                                   |
 | Crop/caption preview                                     | Crop pan/pinch and [caption pan/tap](../src/features/transcription/skia-caption.tsx) act directly on media.                                                                                     | No blanket swipe-dismiss over the preview. Cover Cancel/Done and caption keyboard states separately.                                                                                   |
 | Secondary route sheets                                   | About, AI, Pair and Destinations use system form sheets with grabbers; some expand to full height for large text or long lists.                                                                 | Test drag-dismiss versus content scrolling, server trust/model confirmation state, and full-height lower Close/Cancel. Do not rely on a grabber alone.                                 |

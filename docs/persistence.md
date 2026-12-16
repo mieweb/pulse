@@ -642,6 +642,10 @@ carry the SQLite database with its existing `callouts` column and Undo format.
   project carry it, and write the setting beside it. A document names `captionsOff` only for a draft whose captions are off, so a
   Pulse from before 0030 still imports drafts with captions on, and refuses one with them off as
   newer instead of turning its captions back on. A draft row without it imports with captions on.
+- The `settings` row `editor.playbackRate` stores the shared preview speed as a decimal from
+  0.5 to 3 with up to two fractional digits. Missing or invalid values default to 1×.
+  This preference travels with a library backup. It leaves individual drafts, clip speed
+  edits and export signatures unchanged. The temporary full-screen hold never writes it.
 - Recorder stabilization preferences travel with the `settings` table. New choices use
   `camera.stabilization.v2`. When there is no valid choice under that key, Pulse can read enabled
   modes from the older `camera.stabilization` row. Older versions saved `off` even on first open,

@@ -10,6 +10,9 @@ import { claimAudioSession } from '@/utils/audio-session';
 /** What drives the preview's seeks: nothing, the strip's scrub, or a trim handle. */
 export const Mode = { idle: 0, scrub: 1, trim: 2 } as const;
 
+type HoldStart = 'playing' | 'paused' | null;
+type PreviewJump = { ms: number; resume: boolean; landedAt: number | null };
+
 /** The playhead and the preview's state on the UI thread (read them in worklets, not in render). */
 export type PlayheadValues = {
   /** Timeline time under the playhead, ms. */
@@ -69,24 +72,34 @@ export function previewBuildFailed(status: PreviewStatus | null): boolean {
 /**
  * Owns the preview's handle and keeps the playhead on the UI thread:
  * - playing: `onTime` (~12 Hz) anchors the playhead and a frame callback moves it at wall-clock
- *   speed between reports (timeline time runs at 1x whatever the clip's speed);
+ *   playback speed between reports (independent of the edits baked into the timeline);
  * - scrubbing or trimming: the frame callback hands JS at most one new target per frame, and JS
  *   keeps one seek in flight, the newest waiting (the engine chases the latest one natively too).
  * Nothing on JS runs per frame. Also sets the audio session for playback (sound with the silent
- * switch on) and pauses when the app leaves the foreground.
+ * switch on). Only an opted-in, focused preview can hand playback to iOS on Home.
  */
-export function usePreviewTransport(recordingSession = false, active = true) {
+export function usePreviewTransport(
+  recordingSession = false,
+  active = true,
+  selectedRate = 1,
+  automaticPictureInPicture = false,
+) {
+  const pictureInPicture = automaticPictureInPicture && active && !recordingSession;
+  // The recording session uses the microphone's real-time clock, regardless of the viewing preference.
+  const defaultRate = recordingSession ? 1 : selectedRate;
   const timeMs = useSharedValue(0);
   const totalMs = useSharedValue(0);
   const mode = useSharedValue<number>(Mode.idle);
   const trimTarget = useSharedValue(0);
   const playingNow = useSharedValue(false);
+  const playbackRate = useSharedValue(defaultRate);
   const recordingEnd = useSharedValue<number | null>(null);
   const anchorMs = useSharedValue(0);
   const anchorAt = useSharedValue(0);
   const lastSent = useSharedValue(-1);
   const covered = useSharedValue(0);
   const [playing, setPlaying] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [status, setStatus] = useState<PreviewStatus | null>(null);
 
   // JS-side controller, created once: the worklets capture its functions (never the object,
@@ -102,6 +115,12 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** Scrubbing or trimming: reported times don't move the playhead then. */
       dragging: false,
       playing: false,
+      playRequestedAt: null as number | null,
+      jump: null as PreviewJump | null,
+      buildFailed: false,
+      defaultRate,
+      holdStart: null as HoldStart,
+      resumeAfterScrub: false,
       lastMs: 0,
       totalMs: 0,
       /** Snapshot the visible playhead, including UI-thread interpolation during playback. */
@@ -130,6 +149,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
+        if (!p) c.clearHold();
         c.playing = p;
         playingNow.set(p);
         setPlaying(p);
@@ -194,9 +214,16 @@ export function usePreviewTransport(recordingSession = false, active = true) {
               c.settle(landed);
             }
             if (c.placing && c.placeMs == null && placeSeq === c.placeSeq) c.cancelPlace();
+            if (c.jump) {
+              if (landed == null) c.jump = null;
+              else {
+                c.jump.ms = c.lastMs;
+                c.jump.landedAt = Date.now();
+              }
+            }
             if (c.playAfterSeek) {
               c.playAfterSeek = false;
-              c.ref?.play();
+              c.requestPlay();
             }
           });
       },
@@ -232,6 +259,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       // clock as usual. A stationary picture has no frame updates, so the same UI clock
       // advances it from the microphone start without seeking or playing the next beat.
       beginBeatRecording: (startMs: number, endMs: number) => {
+        c.jump = null;
         c.target = null;
         c.lastMs = startMs;
         timeMs.set(startMs);
@@ -251,6 +279,22 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         if (!isPlaying && recordingEnd.get() != null) return;
         // The first frame (0) of a preview about to seek to where the editor opened isn't news.
         if (c.placeMs != null) return;
+        // A native pause or time tick can arrive after a newer jump, even after its seek
+        // promise resolves. Only the new position can anchor the clock during this handoff.
+        if (c.jump) {
+          const jump = c.jump;
+          if (jump.landedAt == null && c.seeking() && !c.stale()) return;
+          const elapsed = jump.landedAt == null ? SEEK_GIVE_UP_MS : Date.now() - jump.landedAt;
+          if (elapsed < SEEK_GIVE_UP_MS) {
+            const latest = jump.ms + (jump.resume ? elapsed * playbackRate.get() : 0);
+            if (ms < jump.ms - FRAME_SLACK_MS || ms > latest + FRAME_SLACK_MS) return;
+            const ended = !isPlaying && ms >= c.totalMs - FRAME_SLACK_MS;
+            if (isPlaying !== jump.resume && !(jump.resume && ended)) return;
+            if (isPlaying) ms = Math.max(ms, jump.ms);
+          }
+          c.jump = null;
+        }
+        if (isPlaying || ms >= c.totalMs - FRAME_SLACK_MS) c.playRequestedAt = null;
         // Paused with a seek still on its way (or one waiting for a rebuild): an earlier seek's
         // frame, not where the playhead is going (the last seek's landing settles it).
         const superseded = !isPlaying && (c.seeking() || c.afterBuild != null);
@@ -265,6 +309,12 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         if (!isPlaying && !c.dragging && !superseded) c.settle(ms);
       },
       onStatus: (st: PreviewStatus) => {
+        c.buildFailed = previewBuildFailed(st);
+        if (c.buildFailed) {
+          c.jump = null;
+          c.playAfterSeek = false;
+          c.playRequestedAt = null;
+        }
         setStatus(st);
         if (c.placing && (st.error || !c.ref)) c.cancelPlace();
         if (st.ready && !st.error && c.placeMs != null && c.ref) {
@@ -287,10 +337,16 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       onReady: (ref: PulsePreviewRef) => {
         c.ref = ref;
+        c.buildFailed = false;
+        if (c.defaultRate !== 1) ref.setPlaybackRate(c.defaultRate);
       },
       /** The preview view went away: Nitro never hands back a null ref, so drop it here (calls
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
+        c.jump = null;
+        c.playAfterSeek = false;
+        c.playRequestedAt = null;
+        c.clearHold();
         c.cancelRetry();
         c.giveUp();
         c.cancelPlace();
@@ -310,15 +366,25 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         }
         return true;
       },
+      wantsPlayback: (): boolean =>
+        c.playing ||
+        c.playAfterSeek ||
+        (c.playRequestedAt != null && Date.now() - c.playRequestedAt < SEEK_GIVE_UP_MS),
+      requestPlay: () => {
+        c.playRequestedAt = Date.now();
+        c.ref?.play();
+      },
       play: () => {
         c.cancelRetry();
         const ref = c.ref;
         if (!ref) return;
+        if (c.jump) c.jump.resume = true;
         c.cancelPlace();
         c.target = null;
         // At the end, play from the start, once the preview is there (a play sent with the seek
         // would start at the end and stop).
         if (c.lastMs >= c.totalMs - 50) {
+          c.jump = null;
           timeMs.set(0);
           c.seek(0);
           c.playAfterLanding();
@@ -331,7 +397,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
           c.playAfterLanding();
           return;
         }
-        ref.play();
+        c.requestPlay();
       },
       /** Play once the seeks in flight land, or once one of them goes unanswered too long. */
       playAfterLanding: () => {
@@ -340,23 +406,108 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         const watch = () =>
           setTimeout(() => {
             if (!c.playAfterSeek) return;
-            if (c.inflight && !c.stale()) return watch();
-            if (c.inflight) c.giveUp();
+            if (c.retry != null || (c.inflight && !c.stale())) return watch();
+            if (c.inflight) {
+              const next = c.pending;
+              c.giveUp();
+              if (next != null) {
+                c.seek(next);
+                return watch();
+              }
+            }
             c.playAfterSeek = false;
-            c.ref?.play();
+            c.requestPlay();
           }, SEEK_GIVE_UP_MS);
         watch();
       },
       /** Pauses, and stops the playhead at once (the preview's own report follows). */
       pause: () => {
+        c.resumeAfterScrub = false;
         c.playAfterSeek = false;
+        c.playRequestedAt = null;
+        if (c.jump) c.jump.resume = false;
         c.ref?.pause();
+        c.clearHold();
         c.setPlayingState(false);
       },
-      toggle: () => (c.playing ? c.pause() : c.play()),
+      toggle: () => {
+        if (c.dragging) return;
+        if (c.wantsPlayback()) c.pause();
+        else c.play();
+      },
+      // The rate belongs to the preview clock, never to the clips or narration.
+      applyRate: (rate: number) => {
+        if (playbackRate.get() === rate) return;
+        if (c.playing) {
+          anchorMs.set(timeMs.get());
+          anchorAt.set(Date.now());
+        }
+        playbackRate.set(rate);
+        c.ref?.setPlaybackRate(rate);
+      },
+      selectRate: (rate: number) => {
+        c.defaultRate = rate;
+        if (!c.holdStart) c.applyRate(rate);
+      },
+      startHold: () => {
+        if (!c.ref || c.holdStart || c.dragging) return;
+        const paused = !c.wantsPlayback();
+        c.holdStart = paused ? 'paused' : 'playing';
+        setHolding(true);
+        c.applyRate(2);
+        if (paused) c.play();
+      },
+      clearHold: () => {
+        if (!c.holdStart) return;
+        c.holdStart = null;
+        setHolding(false);
+        c.applyRate(c.defaultRate);
+      },
+      endHold: () => {
+        if (c.holdStart === 'paused') c.pause();
+        else c.clearHold();
+      },
+      // Unlike a timeline edit, a full-screen seek resumes an already playing video.
+      beginPreviewScrub: () => {
+        c.endHold();
+        c.resumeAfterScrub = c.wantsPlayback();
+        c.beginDrag();
+        mode.set(Mode.scrub);
+      },
+      endPreviewScrub: (ms: number) => {
+        mode.set(Mode.idle);
+        c.endScrub(ms);
+        if (c.resumeAfterScrub && ms < c.totalMs - 1) c.playAfterLanding();
+        c.resumeAfterScrub = false;
+      },
+      /** A side tap moves immediately. Resume only after the last exact seek lands. */
+      jumpPreviewTo: (ms: number): boolean => {
+        if (
+          !c.ref ||
+          !Number.isFinite(ms) ||
+          !(c.totalMs > 0) ||
+          c.buildFailed ||
+          c.dragging ||
+          mode.get() !== Mode.idle ||
+          c.placing ||
+          c.afterBuild != null ||
+          c.holdStart != null ||
+          recordingEnd.get() != null
+        )
+          return false;
+        const target = Math.max(0, Math.min(ms, c.totalMs));
+        const playing = c.wantsPlayback();
+        if (playing) c.pause();
+        c.seekTo(target, { allowEnd: true });
+        const resume = playing && target < c.totalMs - 1;
+        c.jump = { ms: target, resume, landedAt: null };
+        if (resume) c.playAfterLanding();
+        return true;
+      },
       /** Open at `ms` (before the preview is up): the playhead starts there, and so does the
        * preview, without showing its first frame. */
       place: (ms: number) => {
+        c.jump = null;
         c.cancelRetry();
         c.cancelPlace();
         c.lastMs = ms;
@@ -370,6 +521,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       /** Move the playhead and the preview to `ms` (a tap, a selection). */
       seekTo: (ms: number, { allowEnd = false } = {}) => {
+        c.jump = null;
         c.cancelPlace();
         const t = Math.max(0, Math.min(ms, allowEnd ? c.totalMs : c.totalMs - 1));
         c.target = t;
@@ -378,19 +530,24 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         c.seek(t);
       },
       beginDrag: () => {
+        const playing = c.wantsPlayback();
+        c.jump = null;
+        c.playRequestedAt = null;
         c.cancelRetry();
         c.cancelPlace();
         c.dragging = true;
         c.target = null;
         c.afterBuild = null;
         c.playAfterSeek = false;
-        if (c.playing) {
+        if (playing) {
           c.ref?.pause();
           c.setPlayingState(false);
         }
         c.ref?.setScrubbing(true);
       },
       onTarget: (ms: number) => {
+        // A UI frame queued before release can arrive after the exact final seek.
+        if (!c.dragging) return;
         c.cancelPlace();
         c.seek(ms);
       },
@@ -433,10 +590,17 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     } else {
       const end = recordingEnd.get();
       if (end != null || playingNow.get()) {
-        timeMs.set(Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get())));
+        const rate = end == null ? playbackRate.get() : 1;
+        timeMs.set(
+          Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get()) * rate),
+        );
       }
     }
   });
+
+  useEffect(() => {
+    ctl.selectRate(defaultRate);
+  }, [ctl, defaultRate]);
 
   // Playback session: sound even with the silent switch on, other apps' audio paused. The
   // recorder re-applies its own (record) session when it's back on screen.
@@ -459,7 +623,11 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     };
     apply(1);
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') ctl.pause();
+      if (s === 'active') return;
+      // iOS becomes inactive before AVKit can take the playing layer. A pending seek
+      // or a hold that began paused must never start playback behind another app.
+      if (pictureInPicture && ctl.playing && !ctl.dragging) ctl.endHold();
+      else ctl.pause();
     });
     return () => {
       live = false;
@@ -467,7 +635,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       sub.remove();
       ctl.pause();
     };
-  }, [ctl, recordingSession, active]);
+  }, [ctl, recordingSession, active, pictureInPicture]);
 
   const values: PlayheadValues = {
     timeMs,
@@ -477,7 +645,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     covered,
     playing: playingNow,
   };
-  return { ctl, values, playing, status };
+  return { ctl, values, playing, holding, status, pictureInPicture };
 }
 
 export type PreviewTransport = ReturnType<typeof usePreviewTransport>;

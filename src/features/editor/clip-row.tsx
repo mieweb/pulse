@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   scrollTo,
+  type SharedValue,
   useAnimatedRef,
   useAnimatedStyle,
   useFrameCallback,
@@ -119,6 +120,8 @@ type Props = {
   /** A swipe started (pause, approximate seeks) and ended at `ms` (with its fling). */
   onDragStart: () => void;
   onScrubEnd: (ms: number) => void;
+  /** Also guards full-screen entry while the Cards view owns a reorder. */
+  reorderActive: SharedValue<boolean>;
   onReorderStart: () => void;
   /** A clip was dropped: the new order (ids) and the clip that moved. */
   onReorder: (order: string[], moved: string) => void;
@@ -133,7 +136,7 @@ type Props = {
  */
 export function ClipRow(props: Props) {
   const theme = useTheme();
-  const { clips, covers, layout, snapTargets, selected, values } = props;
+  const { clips, covers, layout, snapTargets, selected, values, reorderActive: moving } = props;
   const { timeMs, totalMs, mode } = values;
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const offset = useScrollOffset(scrollRef);
@@ -154,8 +157,6 @@ export function ClipRow(props: Props) {
   const geom = useSharedValue({ starts: layout.starts, total: layout.totalMs, snapTargets });
   /** A finger (or its fling) is moving the row: time follows the row, not the other way. */
   const user = useSharedValue(false);
-  /** A clip is being moved: the row follows neither (sortables scrolls it). */
-  const moving = useSharedValue(false);
   const shiftDp = useSharedValue(0);
 
   useEffect(() => {
@@ -224,7 +225,8 @@ export function ClipRow(props: Props) {
     [user, mode, timeMs, scrubEnd],
   );
 
-  const draggedKey = useRef<string | null>(null);
+  // The current card on the UI thread. Undefined marks an unmounted row.
+  const draggedKey = useSharedValue<string | null | undefined>(null);
   const touchStart = useRef<{ x: number; y: number; at: number } | null>(null);
   const rowX = useRef(0);
   // Sortables still reports the drag's end after the row unmounts mid-drag (switching views,
@@ -232,42 +234,50 @@ export function ClipRow(props: Props) {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    draggedKey.set(null);
     return () => {
       mounted.current = false;
+      draggedKey.set(undefined);
+      moving.set(false);
     };
-  }, []);
-  const startReorder = useCallback((key: string) => {
+  }, [draggedKey, moving]);
+  const startReorder = useCallback(() => {
+    if (!mounted.current) return;
     haptics.pickUp();
-    draggedKey.current = key;
     latest.current.onReorderStart();
   }, []);
   // A worklet, so the row stops following the playhead in the same frame the clip lifts.
   const onDragStartSortable = useCallback(
     ({ key }: { key: string }) => {
       'worklet';
+      if (draggedKey.get() === undefined) return;
       finish();
+      draggedKey.set(key);
       moving.set(true);
-      scheduleOnRN(startReorder, key);
+      scheduleOnRN(startReorder);
     },
-    [finish, moving, startReorder],
+    [draggedKey, finish, moving, startReorder],
   );
-  const onDropped = useCallback(() => {
-    'worklet';
-    moving.set(false);
-  }, [moving]);
-  const onDragEndSortable = useCallback(
-    ({ data }: SortableGridDragEndParams<EditorClip>) => {
+  const onDropped = useCallback(
+    ({ key }: { key: string }) => {
+      'worklet';
+      // Another card can already be held when this card's drop animation finishes.
+      if (draggedKey.get() !== key) return;
+      draggedKey.set(null);
       moving.set(false);
-      if (!mounted.current) return;
-      const key = draggedKey.current;
-      draggedKey.current = null;
-      if (key)
-        latest.current.onReorder(
-          data.map((c) => c.id),
-          key,
-        );
     },
-    [moving],
+    [draggedKey, moving],
+  );
+  const onDragEndSortable = useCallback(
+    ({ data, key }: SortableGridDragEndParams<EditorClip>) => {
+      if (!mounted.current) return;
+      latest.current.onReorder(
+        data.map((c) => c.id),
+        key,
+      );
+      scheduleOnUI(onDropped, { key });
+    },
+    [onDropped],
   );
 
   return (
@@ -324,7 +334,7 @@ export function ClipRow(props: Props) {
             itemsLayoutTransitionMode="reorder"
             onDragStart={onDragStartSortable}
             onDragEnd={onDragEndSortable}
-            // Also on the drop: the row must never stay frozen if a drag's end goes unreported.
+            // Sortables also finalizes a cancelled gesture through these drop callbacks.
             onActiveItemDropped={onDropped}
             renderItem={({ item, index }) => (
               <Thumb

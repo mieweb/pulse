@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { expoDb } from './client';
-import { CAMERA_STABILIZATION_KEY, getRecorderPrefs, setSetting } from './settings';
+import {
+  CAMERA_STABILIZATION_KEY,
+  getPlaybackRate,
+  getPlayheadSnap,
+  getRecorderPrefs,
+  setPlaybackRate,
+  setSetting,
+} from './settings';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('expo-sqlite', () => jest.requireActual('@/test-support/expo-sqlite-node'));
@@ -72,4 +79,25 @@ describe('recorder stabilization', () => {
       expect((await getRecorderPrefs()).stabilization).toBe('standard');
     },
   );
+});
+
+describe('preview playback preference', () => {
+  beforeEach(() => {
+    expoDb.execSync('DELETE FROM settings');
+  });
+
+  it('defaults to normal speed and persists custom rates without affecting Snap', async () => {
+    expect(getPlaybackRate()).toBe(1);
+    await setSetting('editor.playheadSnap', 'false');
+    await setPlaybackRate(1.37);
+    expect(getPlaybackRate()).toBe(1.37);
+    await setPlaybackRate(0.75);
+    expect(getPlaybackRate()).toBe(0.75);
+    expect(getPlayheadSnap()).toBe(false);
+  });
+
+  it.each(['NaN', '0', '3.01', '2x', '1.0.0'])('ignores invalid stored rate %s', async (text) => {
+    await setSetting('editor.playbackRate', text);
+    expect(getPlaybackRate()).toBe(1);
+  });
 });

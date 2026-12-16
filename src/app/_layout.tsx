@@ -7,7 +7,11 @@ import { Platform } from 'react-native';
 
 import { PulseCore } from '@/core/pulse-core';
 import { StandaloneRecovery } from '@/core/recovery/standalone-recovery';
-import { type StatusBarStyle, useStatusBarTop } from '@/core/status-bar/status-bar';
+import { useStatusBarTop } from '@/core/status-bar/status-bar';
+import {
+  statusBarAppearance,
+  type StatusBarContentStyle,
+} from '@/core/status-bar/status-bar-stack';
 import { expoDb } from '@/db/client';
 import { type BuildConfig, readBuildInfo } from '@/features/about/build-info';
 import {
@@ -170,6 +174,7 @@ function UploadsStarter() {
 
 /** The standalone implementation of the status-bar port: the style a screen asks for (the newest
  * request wins, e.g. light over the recorder's camera), else the theme's. */
-function StandaloneStatusBar({ fallback }: { fallback: StatusBarStyle }) {
-  return <StatusBar style={useStatusBarTop() ?? fallback} />;
+function StandaloneStatusBar({ fallback }: { fallback: StatusBarContentStyle }) {
+  const { style, hidden } = statusBarAppearance(useStatusBarTop(), fallback);
+  return <StatusBar style={style} hidden={hidden} />;
 }

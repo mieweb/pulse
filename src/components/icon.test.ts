@@ -25,6 +25,19 @@ it.each(['ios', 'android', 'web'] as const)('renders Snap as a horseshoe magnet 
   }
 });
 
+it.each(['ios', 'android', 'web'] as const)(
+  'uses opposite corner brackets for full screen on %s',
+  (os) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    try {
+      expect(Icon({ name: 'maximize' }).type).toBe('Maximize');
+      expect(Icon({ name: 'minimize' }).type).toBe('Minimize');
+    } finally {
+      platform.restore();
+    }
+  },
+);
+
 const SRC = join(__dirname, '..');
 
 function sourceFiles(dir: string): string[] {

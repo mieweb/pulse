@@ -8,6 +8,7 @@ export function useEditorBack({
   cropping,
   typing,
   dismissHelp,
+  exitFullScreen,
   cancelShape,
   tools,
   mode,
@@ -20,6 +21,7 @@ export function useEditorBack({
   cropping: boolean;
   typing: boolean;
   dismissHelp?: () => void;
+  exitFullScreen?: () => void;
   cancelShape?: () => void;
   tools: 'clip' | 'speed';
   mode: 'main' | 'edit' | 'captions' | 'voiceover' | 'callout';
@@ -30,11 +32,23 @@ export function useEditorBack({
 }) {
   useScreenFocusEffect(
     useCallback(() => {
-      if (!dismissHelp && !busy && !cropping && !typing && tools === 'clip' && mode === 'main')
+      if (
+        !dismissHelp &&
+        !exitFullScreen &&
+        !busy &&
+        !cropping &&
+        !typing &&
+        tools === 'clip' &&
+        mode === 'main'
+      )
         return;
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
         if (dismissHelp) {
           dismissHelp();
+          return true;
+        }
+        if (exitFullScreen) {
+          exitFullScreen();
           return true;
         }
         if (busy) return true;
@@ -51,6 +65,7 @@ export function useEditorBack({
       cropping,
       typing,
       dismissHelp,
+      exitFullScreen,
       cancelShape,
       tools,
       mode,

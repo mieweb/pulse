@@ -1,12 +1,37 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { clipRowScrubPosition, playheadSnapTargets, snapPlayhead } from './timeline-geometry';
+import {
+  beatBreakOffsets,
+  clipRowScrubPosition,
+  playheadSnapTargets,
+  snapPlayhead,
+} from './timeline-geometry';
 
 const part = (startMs: number, trimStartMs: number, trimEndMs: number, playbackRate = 1) => ({
   startMs,
   trimStartMs,
   trimEndMs,
   playbackRate,
+});
+
+describe('full-screen beat breaks', () => {
+  it('marks edited cuts on the same scale as scrubbing, including when Snap is off', () => {
+    const layout = { starts: [0, 14_000, 26_000, 43_000], totalMs: 60_000 };
+    const offsets = beatBreakOffsets(layout, 309);
+    expect(offsets).toHaveLength(3);
+    offsets.forEach((x, i) => {
+      const scale = 309 / layout.totalMs;
+      expect(snapPlayhead(x / scale, scale, [])).toBeCloseTo(layout.starts[i + 1]);
+    });
+    expect(beatBreakOffsets(layout, 600)).toEqual([140, 260, 430]);
+  });
+
+  it('omits the endpoints and handles a single beat or unmeasured rail', () => {
+    expect(beatBreakOffsets({ starts: [0], totalMs: 1000 }, 300)).toEqual([]);
+    expect(beatBreakOffsets({ starts: [], totalMs: 0 }, 300)).toEqual([]);
+    expect(beatBreakOffsets({ starts: [0, 500], totalMs: 1000 }, 0)).toEqual([]);
+    expect(beatBreakOffsets({ starts: [0, 499.5, 1000], totalMs: 1000 }, 500)).toEqual([249.75]);
+  });
 });
 
 describe('playhead snap targets', () => {
