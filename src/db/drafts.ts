@@ -1357,11 +1357,11 @@ async function commitSegments(
       );
       additionHistory = history;
       // Later inserts can grow the same split's Redo even without a new receipt.
-      if (history.step.splits?.length)
+      if (history.splits?.length)
         assertCutHistoryRetained(
           tx,
           draftId,
-          history.step.splits,
+          history.splits,
           cut ? undefined : 'This split is too large to keep Undo and Redo. The beat is unchanged.',
         );
       for (const row of newSegments)
