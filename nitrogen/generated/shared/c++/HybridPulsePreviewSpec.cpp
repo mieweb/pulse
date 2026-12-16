@@ -18,6 +18,8 @@ namespace margelo::nitro::pulseeditor {
       prototype.registerHybridSetter("clips", &HybridPulsePreviewSpec::setClips);
       prototype.registerHybridGetter("options", &HybridPulsePreviewSpec::getOptions);
       prototype.registerHybridSetter("options", &HybridPulsePreviewSpec::setOptions);
+      prototype.registerHybridGetter("automaticPictureInPicture", &HybridPulsePreviewSpec::getAutomaticPictureInPicture);
+      prototype.registerHybridSetter("automaticPictureInPicture", &HybridPulsePreviewSpec::setAutomaticPictureInPicture);
       prototype.registerHybridGetter("onTime", &HybridPulsePreviewSpec::getOnTime);
       prototype.registerHybridSetter("onTime", &HybridPulsePreviewSpec::setOnTime);
       prototype.registerHybridGetter("onStatus", &HybridPulsePreviewSpec::getOnStatus);

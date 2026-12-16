@@ -21,7 +21,7 @@ Pod::Spec.new do |s|
 
   # Platform media stack only: AVFoundation (+ Core Media / Video, VideoToolbox for hardware
   # encode/decode). No FFmpeg.
-  s.frameworks = "AVFoundation", "CoreMedia", "CoreVideo", "VideoToolbox"
+  s.frameworks = "AVFoundation", "AVKit", "CoreMedia", "CoreVideo", "VideoToolbox"
 
   s.dependency 'React-jsi'
   s.dependency 'React-callinvoker'

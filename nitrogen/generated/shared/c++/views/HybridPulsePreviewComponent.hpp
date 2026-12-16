@@ -48,6 +48,7 @@ namespace margelo::nitro::pulseeditor::views {
   public:
     nitro::ReactProp<std::vector<MergeClip>> clips;
     nitro::ReactProp<MergeOptions> options;
+    nitro::ReactProp<bool> automaticPictureInPicture;
     nitro::ReactProp<std::function<void(double /* timeMs */, bool /* playing */)>> onTime;
     nitro::ReactProp<std::function<void(const PreviewStatus& /* status */)>> onStatus;
     nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<HybridPulsePreviewSpec>& /* ref */)>>> hybridRef;
@@ -56,6 +57,7 @@ namespace margelo::nitro::pulseeditor::views {
     bool hasSameProps(const HybridPulsePreviewProps& other) const noexcept {
       return clips.hasSameValue(other.clips) &&
              options.hasSameValue(other.options) &&
+             automaticPictureInPicture.hasSameValue(other.automaticPictureInPicture) &&
              onTime.hasSameValue(other.onTime) &&
              onStatus.hasSameValue(other.onStatus) &&
              hybridRef.hasSameValue(other.hybridRef);
@@ -65,6 +67,7 @@ namespace margelo::nitro::pulseeditor::views {
     bool hasAnyProvidedProps() const noexcept {
       return clips.isProvided() ||
              options.isProvided() ||
+             automaticPictureInPicture.isProvided() ||
              onTime.isProvided() ||
              onStatus.isProvided() ||
              hybridRef.isProvided();

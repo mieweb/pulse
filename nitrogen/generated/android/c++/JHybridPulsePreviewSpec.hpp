@@ -54,6 +54,8 @@ namespace margelo::nitro::pulseeditor {
     void setClips(const std::vector<MergeClip>& clips) override;
     MergeOptions getOptions() override;
     void setOptions(const MergeOptions& options) override;
+    bool getAutomaticPictureInPicture() override;
+    void setAutomaticPictureInPicture(bool automaticPictureInPicture) override;
     std::function<void(double /* timeMs */, bool /* playing */)> getOnTime() override;
     void setOnTime(const std::function<void(double /* timeMs */, bool /* playing */)>& onTime) override;
     std::function<void(const PreviewStatus& /* status */)> getOnStatus() override;

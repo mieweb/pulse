@@ -40,6 +40,12 @@ abstract class HybridPulsePreviewSpec: HybridView() {
   @set:Keep
   abstract var options: MergeOptions
   
+  @get:DoNotStrip
+  @get:Keep
+  @set:DoNotStrip
+  @set:Keep
+  abstract var automaticPictureInPicture: Boolean
+
   abstract var onTime: (timeMs: Double, playing: Boolean) -> Unit
   
   private var onTime_cxx: Func_void_double_bool

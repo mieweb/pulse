@@ -6,6 +6,7 @@
   "validAttributes": {
     "clips": true,
     "options": true,
+    "automaticPictureInPicture": true,
     "onTime": true,
     "onStatus": true,
     "hybridRef": true

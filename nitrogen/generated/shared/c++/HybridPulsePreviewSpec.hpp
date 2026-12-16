@@ -66,6 +66,8 @@ namespace margelo::nitro::pulseeditor {
       virtual void setClips(const std::vector<MergeClip>& clips) = 0;
       virtual MergeOptions getOptions() = 0;
       virtual void setOptions(const MergeOptions& options) = 0;
+      virtual bool getAutomaticPictureInPicture() = 0;
+      virtual void setAutomaticPictureInPicture(bool automaticPictureInPicture) = 0;
       virtual std::function<void(double /* timeMs */, bool /* playing */)> getOnTime() = 0;
       virtual void setOnTime(const std::function<void(double /* timeMs */, bool /* playing */)>& onTime) = 0;
       virtual std::function<void(const PreviewStatus& /* status */)> getOnStatus() = 0;

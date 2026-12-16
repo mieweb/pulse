@@ -12,6 +12,7 @@ public protocol HybridPulsePreviewSpec_protocol: HybridObject, HybridView {
   // Properties
   var clips: [MergeClip] { get set }
   var options: MergeOptions { get set }
+  var automaticPictureInPicture: Bool { get set }
   var onTime: (_ timeMs: Double, _ playing: Bool) -> Void { get set }
   var onStatus: (_ status: PreviewStatus) -> Void { get set }
 

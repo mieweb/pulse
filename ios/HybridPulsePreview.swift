@@ -1,13 +1,65 @@
 import AVFoundation
+import AVKit
 import ImageIO
 import NitroModules
 import UIKit
 import UniformTypeIdentifiers
 
 /// A view whose layer is an AVPlayerLayer.
-final class PlayerLayerView: UIView {
+final class PlayerLayerView: UIView, AVPictureInPictureControllerDelegate {
   override class var layerClass: AnyClass { AVPlayerLayer.self }
   var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+  private var pictureInPicture: AVPictureInPictureController?
+  private var starting = false
+
+  func allowPictureInPicture(_ enabled: Bool) {
+    guard enabled else {
+      pictureInPicture?.delegate = nil
+      pictureInPicture?.stopPictureInPicture()
+      pictureInPicture = nil
+      starting = false
+      return
+    }
+    guard pictureInPicture == nil, AVPictureInPictureController.isPictureInPictureSupported(),
+          let controller = AVPictureInPictureController(playerLayer: playerLayer) else { return }
+    controller.delegate = self
+    controller.canStartPictureInPictureAutomaticallyFromInline = true
+    pictureInPicture = controller
+  }
+
+  // iOS chooses whether to start on Home. Never keep playing audio alone if it declines.
+  var presentingPictureInPicture: Bool {
+    starting || pictureInPicture?.isPictureInPictureActive == true
+  }
+
+  func returnToPreview() {
+    if presentingPictureInPicture { pictureInPicture?.stopPictureInPicture() }
+  }
+
+  func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    starting = true
+  }
+
+  func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    starting = false
+  }
+
+  func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                  failedToStartPictureInPictureWithError error: Error) {
+    starting = false
+    if UIApplication.shared.applicationState != .active { playerLayer.player?.pause() }
+  }
+
+  func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+    // The focused editor stays mounted throughout the handoff, including in full screen.
+    done(window != nil && controller === pictureInPicture)
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    starting = false
+    if UIApplication.shared.applicationState == .background { playerLayer.player?.pause() }
+  }
 }
 
 /// The preview (prototype): an AVPlayer playing the composition merge would export (built by
@@ -39,6 +91,12 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   private static var audioPlaying = false
 
   var clips: [MergeClip] = [] { didSet { changed = true } }
+  var automaticPictureInPicture = false {
+    didSet {
+      guard automaticPictureInPicture != oldValue else { return }
+      DispatchQueue.main.async { self.playerView.allowPictureInPicture(self.automaticPictureInPicture) }
+    }
+  }
   var options = MergeOptions(width: 1080, height: 1920, fps: 30, bitrate: 5_000_000, audio: MergeAudio(sampleRate: 48_000, channels: 2), voiceover: nil, sourceMuted: nil, voiceoverMuted: nil) {
     didSet { changed = true }
   }
@@ -136,7 +194,17 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       self.onTime(Self.ms(self.swapTarget ?? t), true)
     }
     lifecycleObservers = [
-      NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.interruptVoiceover() },
+      NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        self.interruptVoiceover()
+        if self.automaticPictureInPicture && !self.playerView.presentingPictureInPicture {
+          self.resumeAfterSwap = false
+          self.player.pause()
+        }
+      },
+      NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        self?.playerView.returnToPreview()
+      },
       NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
         if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { self?.interruptVoiceover() }
       },
@@ -521,6 +589,8 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       let speed: Float = (0.5...3.0).contains(rate) ? Float((rate * 100).rounded() / 100) : 1
       guard speed != self.playbackRate else { return }
       self.playbackRate = speed
+      // The system Picture in Picture Play control calls play(), which uses defaultRate.
+      if #available(iOS 16, *) { self.player.defaultRate = speed }
       // Setting a nonzero AVPlayer.rate also starts playback. A paused item picks up the new
       // speed on play(); a playing or buffering item changes speed without seeking.
       if !self.voiceoverRecording, !self.voiceoverStopping, self.player.timeControlStatus != .paused {
@@ -702,6 +772,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
 
   func onDropView() {
     DispatchQueue.main.async {
+      self.playerView.allowPictureInPicture(false)
       self.releaseVoiceover(discardCompleted: true)
       self.lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
       self.lifecycleObservers.removeAll()

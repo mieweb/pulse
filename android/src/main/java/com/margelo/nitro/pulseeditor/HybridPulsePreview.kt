@@ -121,6 +121,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     set(value) { field = value; changed = true }
   override var options: MergeOptions = MergeOptions(1080.0, 1920.0, 30.0, 5_000_000.0, MergeAudio(48_000.0, 2.0), null, null, null)
     set(value) { field = value; changed = true }
+  override var automaticPictureInPicture = false // iOS AVKit only.
   override var onTime: (timeMs: Double, playing: Boolean) -> Unit = { _, _ -> }
   override var onStatus: (status: PreviewStatus) -> Unit = {}
 

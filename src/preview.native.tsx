@@ -27,6 +27,8 @@ export interface PulsePreviewViewProps {
   clips: MergeClip[];
   /** The options the draft will be merged with (keep the object stable, like `clips`). */
   options: MergeOptions;
+  /** iOS only. Requires the audio background mode. Defaults to false. */
+  automaticPictureInPicture?: boolean;
   onTime?: (timeMs: number, playing: boolean) => void;
   onStatus?: (status: PreviewStatus) => void;
   /** Receives the handle once the native view exists. */
@@ -41,6 +43,7 @@ export interface PulsePreviewViewProps {
 export function PulsePreview({
   clips,
   options,
+  automaticPictureInPicture = false,
   onTime,
   onStatus,
   onReady,
@@ -72,6 +75,7 @@ export function PulsePreview({
         style={StyleSheet.absoluteFill}
         clips={clips}
         options={options}
+        automaticPictureInPicture={automaticPictureInPicture}
         onTime={native.onTime}
         onStatus={native.onStatus}
         hybridRef={native.hybridRef}

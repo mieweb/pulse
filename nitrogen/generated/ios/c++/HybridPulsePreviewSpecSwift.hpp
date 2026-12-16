@@ -102,6 +102,12 @@ namespace margelo::nitro::pulseeditor {
     inline void setOptions(const MergeOptions& options) noexcept override {
       _swiftPart.setOptions(std::forward<decltype(options)>(options));
     }
+    inline bool getAutomaticPictureInPicture() noexcept override {
+      return _swiftPart.getAutomaticPictureInPicture();
+    }
+    inline void setAutomaticPictureInPicture(bool automaticPictureInPicture) noexcept override {
+      _swiftPart.setAutomaticPictureInPicture(std::forward<decltype(automaticPictureInPicture)>(automaticPictureInPicture));
+    }
     inline std::function<void(double /* timeMs */, bool /* playing */)> getOnTime() noexcept override {
       auto __result = _swiftPart.getOnTime();
       return __result;

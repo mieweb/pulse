@@ -64,6 +64,11 @@ void JHybridPulsePreviewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass
     hybridView->setOptions(newProps->options.get());
   }
   if (oldProps == nullptr
+        ? newProps->automaticPictureInPicture.isProvided()
+        : !newProps->automaticPictureInPicture.hasSameValue(oldProps->automaticPictureInPicture)) {
+    hybridView->setAutomaticPictureInPicture(newProps->automaticPictureInPicture.get());
+  }
+  if (oldProps == nullptr
         ? newProps->onTime.isProvided()
         : !newProps->onTime.hasSameValue(oldProps->onTime)) {
     hybridView->setOnTime(newProps->onTime.get());

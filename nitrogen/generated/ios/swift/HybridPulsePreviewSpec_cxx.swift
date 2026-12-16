@@ -149,6 +149,17 @@ open class HybridPulsePreviewSpec_cxx {
     }
   }
   
+  public final var automaticPictureInPicture: Bool {
+    @inline(__always)
+    get {
+      return self.__implementation.automaticPictureInPicture
+    }
+    @inline(__always)
+    set {
+      self.__implementation.automaticPictureInPicture = newValue
+    }
+  }
+
   public final var onTime: bridge.Func_void_double_bool {
     @inline(__always)
     get {

@@ -57,6 +57,8 @@ export interface PulsePreviewProps extends HybridViewProps {
   /** The options the draft will be merged with: the preview shows what that merge would make
    * (its canvas, frame rate, and which clips it copies or renders). It draws at the view's size. */
   options: MergeOptions;
+  /** iOS only. Let the system take over a playing preview on Home. */
+  automaticPictureInPicture: boolean;
   /** The timeline time on screen in ms and whether it's playing: about 12 times a second while
    * playing, and after every seek, play and pause. */
   onTime: (timeMs: number, playing: boolean) => void;

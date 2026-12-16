@@ -22,6 +22,7 @@ namespace margelo::nitro::pulseeditor::views {
     react::ViewProps(context, sourceProps, rawProps, filterObjectKeys),
     clips(nitro::ReactProp<std::vector<MergeClip>>::fromRawValue("PulsePreview", "clips", rawProps, sourceProps.clips)),
     options(nitro::ReactProp<MergeOptions>::fromRawValue("PulsePreview", "options", rawProps, sourceProps.options)),
+    automaticPictureInPicture(nitro::ReactProp<bool>::fromRawValue("PulsePreview", "automaticPictureInPicture", rawProps, sourceProps.automaticPictureInPicture)),
     onTime(nitro::ReactProp<std::function<void(double /* timeMs */, bool /* playing */)>>::fromRawValue("PulsePreview", "onTime", rawProps, sourceProps.onTime)),
     onStatus(nitro::ReactProp<std::function<void(const PreviewStatus& /* status */)>>::fromRawValue("PulsePreview", "onStatus", rawProps, sourceProps.onStatus)),
     hybridRef(nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<HybridPulsePreviewSpec>& /* ref */)>>>::fromRawValue("PulsePreview", "hybridRef", rawProps, sourceProps.hybridRef)) { }
@@ -30,6 +31,7 @@ namespace margelo::nitro::pulseeditor::views {
     switch (hashString(propName)) {
       case hashString("clips"): return true;
       case hashString("options"): return true;
+      case hashString("automaticPictureInPicture"): return true;
       case hashString("onTime"): return true;
       case hashString("onStatus"): return true;
       case hashString("hybridRef"): return true;

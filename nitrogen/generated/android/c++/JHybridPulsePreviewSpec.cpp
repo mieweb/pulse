@@ -117,6 +117,15 @@ namespace margelo::nitro::pulseeditor {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JMergeOptions> /* options */)>("setOptions");
     method(_javaPart, JMergeOptions::fromCpp(options));
   }
+  bool JHybridPulsePreviewSpec::getAutomaticPictureInPicture() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jboolean()>("getAutomaticPictureInPicture");
+    auto __result = method(_javaPart);
+    return static_cast<bool>(__result);
+  }
+  void JHybridPulsePreviewSpec::setAutomaticPictureInPicture(bool automaticPictureInPicture) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jboolean /* automaticPictureInPicture */)>("setAutomaticPictureInPicture");
+    method(_javaPart, automaticPictureInPicture);
+  }
   std::function<void(double /* timeMs */, bool /* playing */)> JHybridPulsePreviewSpec::getOnTime() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JFunc_void_double_bool::javaobject>()>("getOnTime_cxx");
     auto __result = method(_javaPart);

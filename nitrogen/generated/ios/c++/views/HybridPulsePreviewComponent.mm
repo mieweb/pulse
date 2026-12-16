@@ -110,6 +110,12 @@ using namespace margelo::nitro::pulseeditor::views;
           : !newViewProps.options.hasSameValue(oldViewProps->options)) {
       swiftPart.setOptions(newViewProps.options.get());
     }
+    // automaticPictureInPicture: boolean
+    if (oldViewProps == nullptr
+          ? newViewProps.automaticPictureInPicture.isProvided()
+          : !newViewProps.automaticPictureInPicture.hasSameValue(oldViewProps->automaticPictureInPicture)) {
+      swiftPart.setAutomaticPictureInPicture(newViewProps.automaticPictureInPicture.get());
+    }
     // onTime: function
     if (oldViewProps == nullptr
           ? newViewProps.onTime.isProvided()

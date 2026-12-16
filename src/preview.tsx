@@ -13,6 +13,7 @@ export interface PulsePreviewViewProps {
   clips: MergeClip[];
   /** The options the draft will be merged with (keep the object stable, like `clips`). */
   options: MergeOptions;
+  automaticPictureInPicture?: boolean;
   onTime?: (timeMs: number, playing: boolean) => void;
   onStatus?: (status: PreviewStatus) => void;
   onReady?: (ref: PulsePreviewRef) => void;

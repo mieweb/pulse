@@ -370,6 +370,14 @@ speed immediately, and a paused preview uses the selected speed on its next `pla
 Seeks and reported times use the edited timeline. Export and voiceover capture keep their
 normal timing.
 
+On iOS, pass `automaticPictureInPicture` to a focused preview to let AVKit keep the
+playing video visible when the app backgrounds. The default is off. Enable the audio
+background mode, configure a playback audio session and keep the player mounted through
+the transition. Disable the prop when leaving the screen or entering Voiceover. The
+floating window uses the same player layer's media, excluding views drawn over it.
+Closing it in the background pauses playback. Returning to the app brings playback back
+to the preview. Android ignores this prop.
+
 A native view that plays a draft's clips, every edit applied, as `merge` would export them: the same timeline, the same trims, speeds and geometry, drawn at the view's size. Changing a clip (an edit) swaps the new timeline in at the same moment, holding the last frame until the new one is up. `snapshot()` and `stats()` exist for the bench (frame files and timings) and may go before release. So does `seekBench(uri, options)` (Android; rejects on iOS): a plain Media3 `ExoPlayer` on one file, no effects, drawing into a `TextureView` laid over the app for one pass, timing its prewarm, paused exact seeks and scrubbing-mode drags to on screen — the yardstick for what a plain player on the dragged clip would gain over `CompositionPlayer`.
 
 - **Preview = export:** the preview is built from merge's own code, not a copy of it. On iOS both play `Timeline.compose` (the composition merge renders from); on Android both use merge's per-clip media items and effects. `options` tells the preview which clips merge will copy and which it will render, so it shows what that merge would make (since #12 both trim on the same frames, below).
