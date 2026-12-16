@@ -518,7 +518,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
 
   func setPlaybackRate(rate: Double) throws {
     DispatchQueue.main.async {
-      let speed: Float = rate == 2 ? 2 : 1
+      let speed: Float = (0.5...3.0).contains(rate) ? Float((rate * 100).rounded() / 100) : 1
       guard speed != self.playbackRate else { return }
       self.playbackRate = speed
       // Setting a nonzero AVPlayer.rate also starts playback. A paused item picks up the new

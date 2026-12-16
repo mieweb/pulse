@@ -42,13 +42,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import com.margelo.nitro.pulseeditor.voiceover.NarrationStep
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The preview (prototype): one long-lived Media3 CompositionPlayer drawing into a TextureView,
@@ -96,9 +99,12 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private val probes = java.util.concurrent.ConcurrentHashMap<String, ProbeResult>()
   private var build: Job? = null
   private var compositionAtRate: ((PreviewRate) -> Composition)? = null
+  private var selectedRate = PreviewRate.NORMAL
   private var playbackRate = PreviewRate.NORMAL
   private var compositionGeneration = 0
   private var changingRate = false
+  /** Voiceover preparation may need to wait for a retimed picture to return to its draft clock. */
+  private var normalRateFrame: CompletableDeferred<Unit>? = null
   private var changed = false
   private var durationMs = 0.0
   /** Each clip's place on the timeline and its frame grid, for frame-exact seeks; for the drag
@@ -183,6 +189,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
     override fun onEvents(player: Player, events: Player.Events) {
       val p = this@HybridPulsePreview.player ?: return
+      finishRateRestore()
       if (!changingRate) return
       if (p.isPlaying && !awaitingSwap) changingRate = false
       else if (!p.isPlaying && !waitingForRate(p)) {
@@ -193,6 +200,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     }
 
     override fun onPlayerError(error: PlaybackException) {
+      normalRateFrame?.completeExceptionally(error)
+      normalRateFrame = null
       Log.w("PulseEditor", "Preview failed: ${error.errorCodeName}", error)
       onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, error.message ?: error.errorCodeName))
     }
@@ -330,6 +339,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     inFlight.clear()
     compositionSetNs = System.nanoTime()
     compositionMovedNs = compositionSetNs
+    if (rate != playbackRate) {
+      normalRateFrame?.cancel()
+      normalRateFrame = if (rate == PreviewRate.NORMAL) CompletableDeferred() else null
+    }
     playbackRate = rate
     val generation = ++compositionGeneration
     // At or past the end, show the last frame: Media3 can read past a trimmed clip at its end.
@@ -345,28 +358,36 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   override fun setPlaybackRate(rate: Double) {
     val next = PreviewRate.from(rate)
     main.post {
-      if (dropped || next == playbackRate || voiceover.active) return@post
-      val p = player
-      val make = compositionAtRate
-      if (p == null || make == null) {
-        playbackRate = next
-        return@post
-      }
-      // ENDED can still have playWhenReady=true; swapping its last frame must not restart playback.
-      if (p.playbackState == Player.STATE_ENDED) p.pause()
-      val timelineMs = if (seekTargetUs != C.TIME_UNSET) seekTargetUs / 1000 else playbackRate.toTimeline(p.currentPosition)
-      val previous = playbackRate
-      try {
-        changingRate = p.playWhenReady
-        setComposition(p, make(next), next, timelineMs)
-      } catch (e: Exception) {
-        changingRate = false
-        playbackRate = previous
-        p.setVideoFrameMetadataListener(framesForRate(previous, ++compositionGeneration))
-        p.pause()
-        onTime(timelineMs.toDouble(), false)
-        onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, e.message ?: "Could not change preview speed."))
-      }
+      if (dropped || voiceover.active) return@post
+      selectedRate = next
+      val p = player ?: return@post
+      if (!scrubbing && p.playWhenReady && p.playbackState != Player.STATE_ENDED) applyRate(p, next)
+    }
+  }
+
+  /** Only the composition plays at the selected rate. Paused seeks and microphone capture
+   * need the original millisecond grid for exact clip starts and source-frame selection. */
+  private fun applyRate(p: CompositionPlayer, next: PreviewRate): Boolean {
+    if (next == playbackRate) return true
+    val make = compositionAtRate ?: return false
+    // ENDED can still have playWhenReady=true; swapping its last frame must not restart playback.
+    if (p.playbackState == Player.STATE_ENDED) p.pause()
+    val timelineMs = if (seekTargetUs != C.TIME_UNSET) seekTargetUs / 1000 else playbackRate.toTimeline(p.currentPosition)
+    val previous = playbackRate
+    return try {
+      changingRate = p.playWhenReady
+      setComposition(p, make(next), next, timelineMs)
+      true
+    } catch (e: Exception) {
+      changingRate = false
+      playbackRate = previous
+      normalRateFrame?.completeExceptionally(e)
+      normalRateFrame = null
+      p.setVideoFrameMetadataListener(framesForRate(previous, ++compositionGeneration))
+      p.pause()
+      onTime(timelineMs.toDouble(), false)
+      onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, e.message ?: "Could not change preview speed."))
+      false
     }
   }
 
@@ -463,6 +484,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       firstFrameMs = (shownNs - compositionSetNs) / 1e6
       main.postDelayed({
         ready = true
+        if (generation == compositionGeneration) finishRateRestore()
         onStatus(PreviewStatus(durationMs, clipStartsMs(), true, null))
       }, afterShown)
     }
@@ -470,6 +492,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     // and report it once it's on screen.
     if (awaitingSwap && releaseTimeNs > compositionSetNs) {
       awaitingSwap = false
+      finishRateRestore()
       if (player?.isPlaying == true) changingRate = false
       val swapMs = (shownNs - compositionSetNs) / 1e6
       main.postDelayed({ lastSwapMs = swapMs }, afterShown)
@@ -585,7 +608,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     val position = playbackRate.toPlayer(target)
     if (lastSentMs == position) {
       val before = playbackRate.toTimeline(position - 1)
-      val other = if (before >= 0 && slotAt(before.toDouble()) === slotAt(target.toDouble())) position - 1
+      val other = if (position > 0 && slotAt(before.toDouble()) === slotAt(target.toDouble())) position - 1
         else position + playbackRate.toPlayer(kotlin.math.ceil(1_000.0 / options.fps.coerceAtLeast(1.0)).toLong()).coerceAtLeast(1)
       p.seekTo(other)
     }
@@ -597,7 +620,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun play() {
     // A drag holds the picture.
-    main.post { if (!scrubbing && !voiceover.holdingPicture) player?.play() }
+    main.post {
+      val p = player ?: return@post
+      if (!scrubbing && !voiceover.holdingPicture && applyRate(p, selectedRate)) p.play()
+    }
   }
 
   // Voiceover recording: voiceover/VoiceoverRecorder.kt holds the take. The preview forwards these
@@ -616,15 +642,59 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   }
   private val voiceover = VoiceoverRecorder(context, main, voiceoverHost) { Merge.outputFile(context, "voiceover", "wav") }
 
+  private fun finishRateRestore() {
+    val frame = normalRateFrame ?: return
+    val state = player?.playbackState
+    if (ready && !awaitingSwap && !awaitingFirstFrame && (state == Player.STATE_READY || state == Player.STATE_ENDED)) {
+      normalRateFrame = null
+      frame.complete(Unit)
+    }
+  }
+
+  private fun restoreVoiceoverRate(): Boolean {
+    selectedRate = PreviewRate.NORMAL
+    val p = player ?: return true
+    return applyRate(p, PreviewRate.NORMAL)
+  }
+
   override fun prepareVoiceover(): Promise<Unit> {
     val promise = Promise<Unit>()
-    main.post { voiceover.prepare { error -> if (error == null) promise.resolve(Unit) else promise.reject(error) } }
+    main.post {
+      if (!restoreVoiceoverRate()) {
+        promise.reject(IllegalStateException("Could not restore normal speed for voiceover."))
+        return@post
+      }
+      val frame = normalRateFrame
+      voiceover.prepare { error ->
+        if (error != null) promise.reject(error)
+        else if (frame == null) promise.resolve(Unit)
+        else scope.launch(start = CoroutineStart.UNDISPATCHED) {
+          // The microphone can warm before the normal-speed picture returns. Arm the UI only
+          // after it does, so a press immediately following prepare can use the capture clock.
+          try {
+            val restored = withTimeoutOrNull(SEEK_TIMEOUT_MS) { frame.await() }
+            check(restored != null && playbackRate == PreviewRate.NORMAL) { "Wait for the normal-speed preview to finish loading before recording." }
+            promise.resolve(Unit)
+          } catch (e: Exception) {
+            promise.reject(e)
+          }
+        }
+      }
+    }
     return promise
   }
 
   override fun startVoiceover(allowEndOverrun: Boolean?, holdPicture: Boolean?): Promise<Double> {
     val promise = Promise<Double>()
-    main.post { voiceover.start(allowEndOverrun == true, holdPicture == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
+    main.post {
+      if (!restoreVoiceoverRate()) {
+        promise.reject(IllegalStateException("Could not restore normal speed for voiceover."))
+        return@post
+      }
+      voiceover.start(allowEndOverrun == true, holdPicture == true) { result ->
+        result.fold({ promise.resolve(it) }, { promise.reject(it) })
+      }
+    }
     return promise
   }
 
@@ -662,6 +732,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         promise.resolve(0.0)
         return@post
       }
+      if ((!p.playWhenReady || p.playbackState == Player.STATE_ENDED) && !applyRate(p, PreviewRate.NORMAL)) {
+        promise.reject(IllegalStateException("Could not restore the timeline for seeking."))
+        return@post
+      }
       val t = timeMs.coerceIn(0.0, maxOf(0.0, durationMs - 1))
       if (scrubbing && slots.isNotEmpty()) {
         pendingSeeks += promise
@@ -693,7 +767,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       if (scrubbing) {
         // The drag starts on the frame on screen (the layer's, if it's still up after the last
         // drag), so the layer comes up without a jump.
-        if (p.isPlaying) p.pause()
+        if (p.playWhenReady) p.pause()
+        if (!applyRate(p, PreviewRate.NORMAL)) {
+          this.scrubbing = false
+          return@post
+        }
         val from = if (dragging) dragTimelineMs else shownTimeMs(p)
         if (layerCan(from)) {
           // A composition seek on its way (the last drag's hand-off) would land mid-drag: the drag replaces it.
@@ -868,6 +946,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   override fun onDropView() {
     main.post {
       dropped = true
+      normalRateFrame?.cancel()
+      normalRateFrame = null
       voiceover.onDrop()
       main.removeCallbacks(ticker)
       main.removeCallbacks(seekTimeout)

@@ -358,14 +358,17 @@ import { PulsePreview, type PulsePreviewRef } from '@mieweb/pulse-editor';
 />
 
 ref.play(); ref.pause();
-ref.setPlaybackRate(2);   // preview only, pass 1 to restore normal speed
+ref.setPlaybackRate(1.25); // preview only, pass 1 to restore normal speed
 await ref.seek(timeMs);   // resolves with that frame's time once it's on screen; a newer seek replaces it
 ref.setScrubbing(true);   // faster, approximate seeks while a finger drags; false on release lands exactly
 ```
 
-`setPlaybackRate` changes the speed of the whole preview, including its audio. A paused
-preview stays paused until `play()`. Seeks and reported times use the original edited
-timeline at either rate. Export and voiceover capture keep their normal timing.
+`setPlaybackRate` changes the speed of the whole preview while keeping the audio's natural
+pitch. It accepts 0.50× through 3.00× inclusive and rounds to the nearest hundredth.
+Out-of-range or nonfinite values restore the default 1× speed. A playing preview changes
+speed immediately, and a paused preview uses the selected speed on its next `play()`.
+Seeks and reported times use the edited timeline. Export and voiceover capture keep their
+normal timing.
 
 A native view that plays a draft's clips, every edit applied, as `merge` would export them: the same timeline, the same trims, speeds and geometry, drawn at the view's size. Changing a clip (an edit) swaps the new timeline in at the same moment, holding the last frame until the new one is up. `snapshot()` and `stats()` exist for the bench (frame files and timings) and may go before release. So does `seekBench(uri, options)` (Android; rejects on iOS): a plain Media3 `ExoPlayer` on one file, no effects, drawing into a `TextureView` laid over the app for one pass, timing its prewarm, paused exact seeks and scrubbing-mode drags to on screen — the yardstick for what a plain player on the dragged clip would gain over `CompositionPlayer`.
 

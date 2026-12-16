@@ -71,7 +71,7 @@ internal object PreviewComposition {
 
   /** CompositionPlayer has no transport speed command. Retime the presentation after its
    * original source windows and edit speeds; each item, including a held image, keeps its trim.
-   * An addGap item has no source configuration: give the silence half its original duration. */
+   * An addGap item has no source configuration: scale the length of its silence directly. */
   private fun atRate(sequence: EditedMediaItemSequence, rate: PreviewRate): EditedMediaItemSequence {
     val result = EditedMediaItemSequence.Builder(sequence.trackTypes)
     for (item in sequence.editedMediaItems) {
@@ -79,11 +79,11 @@ internal object PreviewComposition {
         result.addGap(rate.toPlayer(item.durationUs).coerceAtLeast(1))
       } else {
         val original = item.speedParameters.speedProvider
-        val doubled = object : SpeedProvider {
+        val adjusted = object : SpeedProvider {
           override fun getSpeed(timeUs: Long): Float = rate.applyTo(original.getSpeed(timeUs))
           override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = original.getNextSpeedChangeTimeUs(timeUs)
         }
-        result.addItem(item.buildUpon().setSpeed(SpeedParameters(doubled, /* shouldMaintainPitch= */ true)).build())
+        result.addItem(item.buildUpon().setSpeed(SpeedParameters(adjusted, /* shouldMaintainPitch= */ true)).build())
       }
     }
     return result.build()

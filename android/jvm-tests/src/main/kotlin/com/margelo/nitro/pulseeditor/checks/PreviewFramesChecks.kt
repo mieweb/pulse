@@ -92,7 +92,21 @@ fun main() {
     val entered = fast.toPlayer(2_301)
     val released = fast.toTimeline(entered + 750)
     check("750 ms held advances 1500 draft ms and releases in place", released == 3_800L && normal.toPlayer(released) == released)
-    check("a rate other than 2 returns normal playback", listOf(0.0, 1.5, Double.NaN).all { PreviewRate.from(it) == normal })
+    for (hundredths in 50..300) {
+      val selected = PreviewRate.from(hundredths / 100.0)
+      // Start ten minutes into a draft, including edited video, held pictures, and narration.
+      val draftUs = 600_123_456L
+      val inPlayer = selected.toPlayer(draftUs)
+      val landed = selected.toTimeline(inPlayer)
+      val advanced = selected.toTimeline(inPlayer + 750_000) - landed
+      check("rate ${hundredths / 100.0} preserves draft timing and edit speed",
+        draftUs - landed in 0..3 && abs(advanced - 7_500L * hundredths) <= 1 &&
+          abs(selected.applyTo(1.25f) - 1.25 * hundredths / 100) < 0.000001)
+    }
+    check("custom rates round to hundredths", PreviewRate.from(1.236) == PreviewRate.from(1.24) &&
+      PreviewRate.from(0.504) == PreviewRate.from(0.50))
+    check("invalid preview rates return normal playback",
+      listOf(-1.0, 0.49, 3.01, Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY).all { PreviewRate.from(it) == normal })
   }
   println("$count checks, $failures failed")
   if (failures > 0) exitProcess(1)
