@@ -605,6 +605,149 @@ describe('full-screen playback', () => {
     return { ctl, values, ref, seek };
   }
 
+  it('queues the latest side tap, then keeps playing if another tap beats the resumed frame', async () => {
+    const first = gate();
+    const second = gate();
+    const third = gate();
+    const { ctl, ref, seek } = useTestPlayback(true, first, second, third);
+    ctl.selectRate(1.5);
+    const forward = () => ctl.jumpPreviewTo(ctl.getPlayheadMs() + 2000);
+    expect(forward()).toBe(true);
+    ctl.onTime(2050, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(4000);
+    expect(forward()).toBe(true);
+    expect(seek.mock.calls).toEqual([[4000]]);
+    first.resolve(4000);
+    await drain();
+    expect(seek.mock.calls).toEqual([[4000], [6000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+    second.resolve(6000);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(1);
+    ctl.onTime(4050, true);
+    ctl.onTime(4000, false);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(6000);
+    expect(forward()).toBe(true);
+    third.resolve(8000);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    ctl.onTime(6000, false);
+    ctl.onTime(6000, true);
+    ctl.onTime(7990, true); // A resumed decoder can report the preceding display frame.
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(8150);
+    expect(ref.setPlaybackRate).toHaveBeenCalledTimes(1);
+    expect(ref.setPlaybackRate).toHaveBeenCalledWith(1.5);
+  });
+
+  it('keeps paused jumps exact across late frames and clamps at both ends', async () => {
+    const { ctl, ref, seek } = useTestPlayback(false);
+    expect(ctl.jumpPreviewTo(-300)).toBe(true);
+    await drain();
+    ctl.onTime(2000, false);
+    ctl.onTime(2040, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(0);
+    expect(ctl.playing).toBe(false);
+    expect(ctl.jumpPreviewTo(11000)).toBe(true);
+    await drain();
+    ctl.onTime(9990, false);
+    expect(ctl.getPlayheadMs()).toBe(10000);
+    expect(seek.mock.calls).toEqual([[0], [10000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('pauses at the end, including when a previous jump was scheduled to resume', async () => {
+    const first = gate();
+    const { ctl, ref } = useTestPlayback(true, first);
+    ctl.jumpPreviewTo(6000);
+    ctl.jumpPreviewTo(18000);
+    first.resolve(6000);
+    await drain();
+    await drain();
+    ctl.onTime(6100, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(10000);
+    expect(ctl.playing).toBe(false);
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('keeps a pause requested between native play and its first frame', async () => {
+    const { ctl, ref } = useTestPlayback(false);
+    ctl.play();
+    ctl.jumpPreviewTo(4500);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    ctl.toggle();
+    ctl.onTime(4500, true);
+    ctl.jumpPreviewTo(8200);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    expect(ctl.getPlayheadMs()).toBe(8200);
+  });
+
+  it('accepts normal time and rate changes after the first resumed frame', async () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.selectRate(3);
+    ctl.jumpPreviewTo(5000);
+    await drain();
+    ctl.onTime(5000, true);
+    jest.advanceTimersByTime(80);
+    mockFrame();
+    ctl.selectRate(0.5);
+    jest.advanceTimersByTime(40);
+    ctl.onTime(5279, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(5279);
+    ctl.startHold();
+    ctl.endHold();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(0.5);
+    expect(ctl.playing).toBe(true);
+    ctl.pause();
+    expect(ctl.playing).toBe(false);
+  });
+
+  it('still sends the last jump if an older seek goes unanswered', async () => {
+    const stuck = gate();
+    const final = gate();
+    const { ctl, ref, seek } = useTestPlayback(true, stuck, final);
+    ctl.jumpPreviewTo(5000);
+    ctl.jumpPreviewTo(8000);
+    jest.advanceTimersByTime(1500);
+    expect(seek.mock.calls).toEqual([[5000], [8000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+    final.resolve(8000);
+    await drain();
+    stuck.resolve(5000);
+    await drain();
+    expect(ctl.getPlayheadMs()).toBe(8000);
+    expect(ref.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an unusable, busy, or recording transport alone', () => {
+    const { ctl, ref, seek } = useTestPlayback(false);
+    expect(ctl.jumpPreviewTo(NaN)).toBe(false);
+    ctl.beginDrag();
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.endTrim(4000);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.afterBuild = null;
+    ctl.beginBeatRecording(1000, 5000);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.endBeatRecording();
+    ctl.onStatus({ ...ready(10000), ready: false, error: 'Build failed' });
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.detach();
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.onReady(ref);
+    ctl.setTotal(0);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    expect(seek).not.toHaveBeenCalled();
+  });
+
   it('runs the playhead at double speed only for the hold without restarting playback', () => {
     const { ctl, ref } = useTestPlayback(true);
     jest.advanceTimersByTime(25);

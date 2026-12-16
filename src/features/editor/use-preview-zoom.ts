@@ -19,13 +19,13 @@ export function usePreviewZoom(
   enabled: boolean,
   viewport: Size,
   picture: Size,
-  onPlayPause: (() => void) | undefined,
+  onTap: ((x: number, y: number) => void) | undefined,
   fitScale: number,
 ) {
   const live = useSharedValue(PREVIEW_FIT);
   const start = useSharedValue(PREVIEW_FIT);
   const multiTouch = useSharedValue(false);
-  const canInspect = enabled && !!onPlayPause;
+  const canInspect = enabled && !!onTap;
   const focal = useSharedValue({ x: 0, y: 0 });
   const [settled, setSettled] = useState(PREVIEW_FIT);
   const apply = useCallback(
@@ -107,12 +107,12 @@ export function usePreviewZoom(
   const tap = useMemo(
     () =>
       Gesture.Tap()
-        .enabled(!!onPlayPause)
+        .enabled(!!onTap)
         .maxDistance(10)
-        .onEnd((_, success) => {
-          if (success && !multiTouch.get() && onPlayPause) scheduleOnRN(onPlayPause);
+        .onEnd(({ x, y }, success) => {
+          if (success && !multiTouch.get() && onTap) scheduleOnRN(onTap, x, y);
         }),
-    [multiTouch, onPlayPause],
+    [multiTouch, onTap],
   );
 
   const pictureStyle = useAnimatedStyle(() => {

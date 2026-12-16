@@ -115,7 +115,12 @@ flowchart TB
   The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
 - Tap the four corners beside **Cards** and **Tracks** to watch the editor preview full screen.
   Tap or drag the playback bar to seek. A playing video resumes there and a paused video stays paused.
+  White ticks mark the breaks between beats while you scrub, even with Snap off.
   Tap the inward corners to return to editing with the same zoom and Snap setting.
+- In full screen, tap the left or right third to jump back or forward **10 seconds**.
+  Tap the center to play or pause. The first jump reveals arrows on both sides. Tap one
+  chevron for **5 seconds**, two for **10 seconds** or three for the **previous or next beat**.
+  Quick taps add up. The total and arrows fade a second after the last tap.
 - Tap the speed beside **Play** to choose **0.5×**, **0.75×**, **1×**, **1.25×**, **1.5×**,
   **1.75×**, **2×**, **2.5×** or **3×**. Choose **Custom** to enter a speed from 0.5× to 3×
   with up to two decimal places. The editor, full-screen player and Export preview share

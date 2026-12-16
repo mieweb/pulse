@@ -142,6 +142,7 @@ import {
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
 import { PreviewZoomControls } from './preview-zoom-controls';
 import { usePreviewZoom } from './use-preview-zoom';
+import { FullScreenJumps, useFullScreenJumps } from './full-screen-jumps';
 import { FullScreenScrubber } from './full-screen-scrubber';
 import {
   Mode,
@@ -1962,7 +1963,29 @@ export function EditorScreen({
   // Placement and its nudge controls always refer to the full, fitted picture.
   const inspectable = showPreview && !placing && !choosingShape;
   const playPicture = inspectable && !playDisabled ? togglePreview : undefined;
-  const zoom = usePreviewZoom(draftId, inspectable, stage, picture, playPicture, fitScale);
+  const [controlsHeight, setControlsHeight] = useState(0);
+  const jumps = useFullScreenJumps(
+    fullScreen && focused && !!playPicture && !holding,
+    ctl,
+    layout,
+    {
+      width: stage.width,
+      top: insets.top + 8,
+      bottom: stage.height - Math.max(insets.bottom, 12) - controlsHeight - 8,
+    },
+  );
+  const tapPicture = (x: number, y: number) => {
+    if (fullScreen && jumps.tap(x, y)) return;
+    playPicture?.();
+  };
+  const zoom = usePreviewZoom(
+    draftId,
+    inspectable,
+    stage,
+    picture,
+    playPicture && tapPicture,
+    fitScale,
+  );
   const hold = useMemo(
     () =>
       Gesture.LongPress()
@@ -2006,7 +2029,6 @@ export function EditorScreen({
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={previewTint} />
     </Pressable>
   );
-  const [controlsHeight, setControlsHeight] = useState(0);
   const screenButton = (
     <CommandButton
       testID="editor.fullScreen"
@@ -2225,6 +2247,7 @@ export function EditorScreen({
               )}
             </View>
           </GestureDetector>
+          {jumps.feedback && <FullScreenJumps feedback={jumps.feedback} />}
           {showPreview && previewBeatName && (
             <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
               <View testID="editor.preview-beat" style={styles.previewBeat}>
@@ -2276,9 +2299,11 @@ export function EditorScreen({
             <FullScreenScrubber
               ctl={ctl}
               values={values}
-              duration={layout.totalMs}
+              layout={layout}
               targets={snapTargets}
               disabled={!playPicture}
+              onScrub={jumps.clear}
+              onJump={jumps.onAction}
             />
             <View style={[styles.fullScreenRow, wrapTransport && styles.wrappedTransport]}>
               {times}

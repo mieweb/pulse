@@ -218,10 +218,34 @@ the preview. The [full-screen controls](images/preview-zoom/full-screen.png) gro
 to return to the same editor view. Android Back and accessibility escape also exit full screen.
 The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
 
-Tap the playback bar to jump to a moment or drag along it to scrub. Both follow the editor’s
-Snap setting. Release to continue playing or stay paused on the selected frame. Screen readers
-can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
+Tap the playback bar to jump to a moment or drag along it to scrub. White ticks mark the
+[breaks between beats](images/preview-zoom/breaks.png) throughout a drag. The editor’s Snap
+setting controls whether the playhead locks onto nearby cuts. The ticks stay visible either way.
+Release to continue playing or stay paused on the selected frame. Screen readers report the current
+beat and can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
 the elapsed time and duration move above the buttons so all four remain centered.
+
+In full screen, tap the left or right third to jump back or forward 10 seconds on release.
+The center toggles playback. The [first jump](images/preview-zoom/jump.png) reveals two
+columns of 48 pt rows near the height of the tap. To bring them within thumb reach, start
+just above the playback bar. The columns stay clear of the bar and the top safe area.
+The same six commands are available without a time limit as **Playback position** accessibility actions.
+
+| Tap                   | Left            | Right              |
+| --------------------- | --------------- | ------------------ |
+| Top · three chevrons  | Previous beat   | Next beat          |
+| Middle · two chevrons | Back 10 seconds | Forward 10 seconds |
+| Bottom · one chevron  | Back 5 seconds  | Forward 5 seconds  |
+
+Timed jumps use seconds on the edited timeline at every playback speed. Beat jumps use
+the start of the adjacent beat. Both stop at the beginning or end and leave Snap unchanged.
+[Repeated taps](images/preview-zoom/jump-repeat.png) add up until the direction changes,
+you switch between seconds and [beats](images/preview-zoom/jump-beat.png), or a second
+passes. The arrows and total then fade. Hold for 2×, pinch and pan still work on the picture.
+
+The five-second and beat shortcuts follow the initial ten-second jump so they can stay hidden
+during playback. A high tap can put them above thumb reach. Tap near the bottom to bring them
+lower, or use the playback bar to seek directly without the timed sequence.
 
 Tap the speed beside Play in the editor, full screen or the [Export preview](images/preview-zoom/export.png).
 The [speed menu](images/preview-zoom/speed-menu.png) has nine presets from 0.5× to 3×.
@@ -260,6 +284,13 @@ A moving marker in a simulator recording advanced at 1.37× before a hold, 2.00�
 and 1.36× after release. Holding from pause returned to a still frame. Custom 1.37× survived
 relaunch and appeared in Export. Choosing 0.75× there updated the editor on return.
 The [custom keyboard at maximum text size](images/preview-zoom/custom-large.png) left both actions visible.
+
+On the same simulator, a continuous drag from 8 to 45 seconds crossed three visible marks
+on the [previously unmarked bar](images/preview-zoom/breaks-before.png). Taps near the marks landed
+at 14, 26 and 43 seconds with Snap on and 14.1, 26.2 and 43.1 seconds with Snap off.
+Three quick taps added 30 seconds during playback and from pause. The bar, marks and
+[jump controls at maximum text size](images/preview-zoom/jump-large.png) stayed clear of one another.
+
 In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
 

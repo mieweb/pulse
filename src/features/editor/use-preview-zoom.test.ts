@@ -73,8 +73,9 @@ it('suppresses background pan and playback for a two-finger sequence, then accep
   expect(toggle).not.toHaveBeenCalled();
 
   down(1);
-  endTap(tapEvent, true);
+  endTap({ ...tapEvent, x: 178, y: 64 }, true);
   expect(toggle).toHaveBeenCalledTimes(1);
+  expect(toggle).toHaveBeenCalledWith(178, 64);
   down(1);
   pan.handlers.onChange!({ changeX: 30, changeY: 10 });
   pan.handlers.onEnd!(
