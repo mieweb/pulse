@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
 
 import { ClipRow } from './clip-row';
+import type { EditorClip } from './use-editor-draft';
 
 const mockCleanups: (() => void)[] = [];
 const mockJS: (() => void)[] = [];
@@ -56,11 +57,12 @@ it('guards full screen from pickup through drop or cancellation and ignores a pr
   const reorder = jest.fn();
   const mount = () => {
     const row = ClipRow({
-      clips: [],
+      sideInset: 68,
+      clips: [{ id: 'a' }, { id: 'b' }] as EditorClip[],
       covers: new Map(),
       beatTitles: new Map(),
       values: {} as Parameters<typeof ClipRow>[0]['values'],
-      layout: { starts: [], totalMs: 0 },
+      layout: { starts: [0, 1000], totalMs: 2000 },
       selected: 0,
       snapTargets: [],
       reorderActive: active,
@@ -75,8 +77,17 @@ it('guards full screen from pickup through drop or cancellation and ignores a pr
       onDragEnd: (drop: { data: { id: string }[]; key: string }) => void;
       onActiveItemDropped: (event: { key: string }) => void;
     }>;
-    const strip: ReactElement<{ children: ReactElement<{ children: Grid }> }> =
-      row.props.children[0];
+    const strip: ReactElement<{
+      children: ReactElement<{ children: Grid }>;
+      style: { marginHorizontal: number };
+      contentContainerStyle: [unknown, { paddingStart: number; paddingEnd: number }];
+    }> = row.props.children[0];
+    // Both gutters stay clear of the scroll view. Time zero and the end stay centered.
+    const { paddingStart, paddingEnd } = strip.props.contentContainerStyle[1];
+    expect(strip.props.style.marginHorizontal).toBe(68);
+    expect(paddingStart + strip.props.style.marginHorizontal).toBe(375 / 2);
+    // The last card's slot includes the same 8 pt gap as the first.
+    expect(paddingEnd).toBe(paddingStart + 8);
     return strip.props.children.props.children.props;
   };
   const first = mount();

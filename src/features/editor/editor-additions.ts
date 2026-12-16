@@ -36,11 +36,9 @@ export function editorAddAnchor(
 }
 
 /**
- * The "+" items. Each adds at its anchor, read once, as the item is picked (the
- * player paused first), and kept: an import's long conversion or a screen take lands there
- * whatever is scrubbed, trimmed or reordered meanwhile. An item whose callback is absent isn't
- * offered (no recorder to open, no screen recording or one already running, no other draft with
- * clips).
+ * The shortcuts and "+" share actions. Each pauses playback and captures its anchor once.
+ * A long import or screen take still lands there after scrubbing, trimming or reordering.
+ * Omit unavailable actions, such as Screen during a broadcast or inside an embedded editor.
  */
 export function editorAddActions({
   anchorNow,
@@ -60,26 +58,26 @@ export function editorAddActions({
   importMedia: (anchor: ClipAnchor) => void;
   /** Copies of another draft's clips, with their edits and captions. */
   fromAnotherPulse?: (anchor: ClipAnchor) => void;
-}): { actions: MenuAction[]; mediaAction: MenuAction } {
+}) {
   const at = (add: (anchor: ClipAnchor) => void) => () => {
     pause();
     add(anchorNow());
   };
+  const cameraAction: MenuAction | undefined = record && {
+    key: 'record',
+    label: 'Camera',
+    icon: 'camera.fill',
+    onPress: at(record),
+  };
+  const screenAction = recordScreen && recordScreenAction(at(recordScreen));
   const mediaAction = importMediaAction(at(importMedia));
   return {
+    cameraAction,
+    screenAction,
     mediaAction,
     actions: [
-      ...(record
-        ? [
-            {
-              key: 'record',
-              label: 'Capture',
-              icon: 'video.badge.plus' as const,
-              onPress: at(record),
-            },
-          ]
-        : []),
-      ...(recordScreen ? [recordScreenAction(at(recordScreen))] : []),
+      ...(cameraAction ? [cameraAction] : []),
+      ...(screenAction ? [screenAction] : []),
       mediaAction,
       ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
     ],
@@ -90,16 +88,17 @@ export function editorAddActions({
 export function editorAddSections(
   videoActions: MenuAction[],
   addSpotlight: (() => void) | undefined,
-  openVoiceover: () => void,
+  openVoiceover: (() => void) | undefined,
 ): MenuAction[][] {
   const sections = [videoActions];
   if (addSpotlight)
     sections.unshift([
       { key: 'spotlight', label: 'Add Spotlight', icon: 'scope', onPress: addSpotlight },
     ]);
-  sections.push([
-    { key: 'voiceover', label: 'Voiceover', icon: 'mic.fill', onPress: openVoiceover },
-  ]);
+  if (openVoiceover)
+    sections.push([
+      { key: 'voiceover', label: 'Narrate', icon: 'mic.fill', onPress: openVoiceover },
+    ]);
   return sections;
 }
 

@@ -217,7 +217,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         if (!target)
           throw new LibraryError(
             'not_found',
-            'The narration to correct is no longer available. Close Voiceover and record the correction again.',
+            'The narration to correct is no longer available. Close the narration controls and record the correction again.',
           );
         const expected = input.replaceSnapshot;
         if (
@@ -229,7 +229,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         ) {
           throw new LibraryError(
             'invalid_options',
-            'The narration changed during recording. Close Voiceover and record the correction again.',
+            'The narration changed during recording. Close the narration controls and record the correction again.',
           );
         }
         // A previous mixed take keeps the words spoken over video when only its still is retaken.

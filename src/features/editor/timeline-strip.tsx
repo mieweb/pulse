@@ -1108,9 +1108,9 @@ function VoiceoverBlock({
       pointerEvents="none"
       accessible
       accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
+      accessibilityLabel={onOpen ? `Edit narration, ${label}` : label}
       accessibilityHint={
-        onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
+        onOpen ? 'Opens the narration controls at the start of this audio.' : undefined
       }
       accessibilityState={{ disabled: !!disabled, selected }}
       onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}

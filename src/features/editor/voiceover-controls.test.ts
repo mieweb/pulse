@@ -42,7 +42,7 @@ describe('voiceover recording controls', () => {
     expect(toggle).toMatchObject({
       disabled: false,
       accessibilityRole: 'button',
-      accessibilityLabel: 'Start recording voiceover',
+      accessibilityLabel: 'Start recording narration',
       accessibilityState: { disabled: false, busy: false },
     });
     expect(toggle).not.toHaveProperty('onPressIn');
@@ -71,7 +71,7 @@ describe('voiceover recording controls', () => {
     const { toggle, hold } = render(phase, true);
     expect(toggle).toMatchObject({
       disabled: false,
-      accessibilityLabel: 'Stop recording voiceover',
+      accessibilityLabel: 'Stop recording narration',
       accessibilityState: { disabled: false, busy: false },
     });
     expect(hold.disabled).toBe(false);
@@ -233,33 +233,35 @@ function panel(phase: VoiceoverPhase, extendBeat: boolean) {
   return { rows, buttons, labels, onDone, onToggleExtendBeat };
 }
 
-it.each([1, 2])('keeps Extend beside Narration and Done beside Start at font scale %s', (scale) => {
-  mockFontScale = scale;
-  for (const extend of [false, true]) {
-    const { rows, buttons, labels, onToggleExtendBeat, onDone } = panel('ready', extend);
-    expect(
-      rows.some(
-        (row) =>
-          row.indexOf('voiceover.extendBeat') > 0 &&
-          row[row.indexOf('voiceover.extendBeat') - 1] === 'voiceover.mute.voiceover',
-      ),
-    ).toBe(true);
-    expect(rows).toContainEqual(['voiceover.record', 'voiceover.toggle', 'voiceover.done']);
-    expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
-    expect(labels).toEqual(
-      expect.arrayContaining(['Start', 'Done', `Extend beat · ${extend ? 'On' : 'Off'}`]),
-    );
-    const toggle = buttons.get('voiceover.extendBeat');
-    expect(toggle).toMatchObject({
-      accessibilityRole: 'switch',
-      accessibilityState: { checked: extend, disabled: false },
-    });
-    toggle?.onPress?.();
-    expect(onToggleExtendBeat).toHaveBeenCalledTimes(1);
-    buttons.get('voiceover.done')?.onPress?.();
-    expect(onDone).toHaveBeenCalledTimes(1);
-  }
-});
+it.each([1, 2])(
+  'offers both timing choices and keeps Done beside Start at font scale %s',
+  (scale) => {
+    mockFontScale = scale;
+    for (const extend of [false, true]) {
+      const { rows, buttons, labels, onToggleExtendBeat, onDone } = panel('ready', extend);
+      expect(buttons.has('voiceover.mute.voiceover')).toBe(true);
+      expect(rows).toContainEqual(['voiceover.thisBeat', 'voiceover.acrossBeats']);
+      expect(rows).toContainEqual(['voiceover.record', 'voiceover.toggle', 'voiceover.done']);
+      expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
+      expect(labels).toEqual(
+        expect.arrayContaining(['Start', 'Done', 'This beat', 'Across beats']),
+      );
+      for (const id of ['voiceover.thisBeat', 'voiceover.acrossBeats']) {
+        const choice = buttons.get(id);
+        const selected = (id === 'voiceover.thisBeat') === extend;
+        expect(choice).toMatchObject({
+          accessibilityRole: 'radio',
+          accessibilityState: { checked: selected, disabled: false },
+        });
+        onToggleExtendBeat.mockClear();
+        choice?.onPress?.();
+        expect(onToggleExtendBeat).toHaveBeenCalledTimes(selected ? 0 : 1);
+      }
+      buttons.get('voiceover.done')?.onPress?.();
+      expect(onDone).toHaveBeenCalledTimes(1);
+    }
+  },
+);
 
 it.each([1, 2])('only offers Fit to beat when recording across beats at font scale %s', (scale) => {
   mockFontScale = scale;
@@ -271,7 +273,8 @@ it.each(['starting', 'recording', 'saving'] as const)(
   'locks the current choice during %s',
   (phase) => {
     const { buttons } = panel(phase, true);
-    expect(buttons.get('voiceover.extendBeat')?.disabled).toBe(true);
+    expect(buttons.get('voiceover.thisBeat')?.disabled).toBe(true);
+    expect(buttons.get('voiceover.acrossBeats')?.disabled).toBe(true);
     expect(buttons.get('voiceover.done')?.disabled).toBe(true);
   },
 );
@@ -292,7 +295,7 @@ it('cancels a pending still start on tap and finishes a live hold on release', (
   const hold = render('ready').hold;
   hold.onPressIn();
   const live = render('recording');
-  expect(live.toggle.accessibilityLabel).toBe('Stop recording voiceover');
+  expect(live.toggle.accessibilityLabel).toBe('Stop recording narration');
   hold.onTouchEnd();
   hold.onTouchCancel();
   expect(press).toHaveBeenCalledTimes(2);

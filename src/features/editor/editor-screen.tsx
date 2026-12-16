@@ -36,7 +36,7 @@ import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import Sortable from 'react-native-sortables';
 
 import { CaptionStatus, CaptionTools, CaptionWordPicker } from '@/features/editor/caption-tools';
-import { ADD_SIZE, EditorAddMenu, TrackButton } from '@/features/editor/editor-add-menu';
+import { ADD_INSET, ADD_SIZE, EditorAddMenu, TrackButton } from '@/features/editor/editor-add-menu';
 import {
   CalloutControls,
   PlacementControls,
@@ -524,12 +524,14 @@ export function EditorScreen({
     const ms = ctl.getPlayheadMs();
     if (ms < startOfShape || ms >= endOfShape) ctl.seekTo(startOfShape);
   }, [choosingShape, startOfShape, endOfShape, ctl]);
-  const showTrackButtons =
-    view === 'timeline' && !voiceoverMode && !placing && !typing && !choosingShape;
+  const showShortcuts = !voiceoverMode && !placing && !typing && !choosingShape;
   const showCallouts = view === 'timeline' && laneArrows.length > 0;
   const laneHeight = showCallouts ? CALLOUT_LANE_HEIGHT : 0;
-  const tilesTop = RULER_HEIGHT + laneHeight;
-  const videoCenter = tilesTop + TILE_HEIGHT / 2;
+  // Both edges share three 44 pt targets, even when the optional tracks are empty.
+  const topButtonY = showCallouts ? RULER_HEIGHT + laneHeight / 2 : ADD_SIZE / 2;
+  const middleButtonY = showCallouts
+    ? RULER_HEIGHT + laneHeight + TILE_HEIGHT / 2
+    : STRIP_HEIGHT / 2;
   // Captions at the clips' places on this timeline (the preview's), so they sit on the waveform.
   const captions = useDraftCaptions(draftId, draft.segments, layout);
   const { description } = captions;
@@ -646,7 +648,7 @@ export function EditorScreen({
     void setVoiceoverExtendBeat(next).catch(() =>
       showToast({
         kind: 'error',
-        title: 'Couldn’t remember Extend beat',
+        title: 'Couldn’t remember narration timing',
         message: 'Your choice still applies in this editor.',
       }),
     );
@@ -778,8 +780,7 @@ export function EditorScreen({
     allowEmpty,
     draft.loaded,
   ]);
-  // Both capture-and-narrate and a timeline selection identify a beat by ID; its index can
-  // change while the recorder's queued additions are settling on the returning editor.
+  // Capture-and-narrate follows the still by ID while queued additions settle on return.
   useEffect(() => {
     if (!pendingStill || !focused || !draft.loaded) return;
     let live = true;
@@ -802,7 +803,7 @@ export function EditorScreen({
           : builtStatus.clipStartsMs[i],
       );
       if (!(await ctl.waitUntilSettled()))
-        throw new Error('Select the still and tap Narrate to try again.');
+        throw new Error('Select the still and choose + → Narrate to try again.');
       if (!live) return;
       setPendingStill(undefined);
       setStillTarget(extendBeat ? pendingStill : undefined);
@@ -1268,6 +1269,22 @@ export function EditorScreen({
     setMode('captions');
   }, [captionStatus, downloadCaptionsModel]);
 
+  // The microphone is visible again after leaving Narrate. Only teach it after a menu entry.
+  const [usedNarrateMenu, setUsedNarrateMenu] = useState(false);
+  const narrateTip = useTip(
+    'narrate',
+    usedNarrateMenu &&
+      focused &&
+      showShortcuts &&
+      view === 'timeline' &&
+      mode === 'main' &&
+      !fullScreen &&
+      !ribbonHelp &&
+      !playing &&
+      !cropping &&
+      !textField &&
+      !add.busy,
+  );
   const captionsTip = useTip(
     'captions',
     focused &&
@@ -1755,7 +1772,7 @@ export function EditorScreen({
       initial: beatTitles.get(sel.id) ?? null,
     });
   };
-  /** Opening Voiceover selects the take at the playhead. Recording needs a separate press. */
+  /** Narrate selects the take at the playhead. Recording needs a separate press. */
   const openVoiceover = (at?: number, takeId?: string) => {
     if (voiceoverEntryDisabled) return;
     keepTyped();
@@ -1797,6 +1814,7 @@ export function EditorScreen({
   const captionsBusy = captionStatus === 'downloading' || captionStatus === 'transcribing';
   // Created once the area is measured and the clips are known; dropped with no clips left.
   const showPreview = !!options && previewClips.length > 0 && picture.width > 0;
+  const canNarrate = !voiceoverEntryDisabled && showPreview && !!status?.ready;
   const canAddCallout = callouts.ready && showPreview && !!status?.ready;
   const beginSpotlight = () => {
     callouts.cancelTracking();
@@ -2063,11 +2081,13 @@ export function EditorScreen({
     />
   );
   const splitTimes = fullScreen && !wrapTransport;
+  // Narration has no view switcher. Give both sides equal space so zoom clears the timer.
+  const inlineTimes = voiceoverMode ? styles.narrationSide : styles.inlineTimes;
   const times = (
     <View
       style={[
         styles.times,
-        splitTimes ? styles.splitTimes : wrapTransport ? styles.wrappedTimes : styles.inlineTimes,
+        splitTimes ? styles.splitTimes : wrapTransport ? styles.wrappedTimes : inlineTimes,
       ]}
       pointerEvents="none"
       accessibilityElementsHidden={fullScreen}
@@ -2357,7 +2377,9 @@ export function EditorScreen({
                 {rateButton}
                 {play}
                 {snap}
-                <View style={styles.switchSlot}>{switcher}</View>
+                <View style={voiceoverMode ? styles.narrationSide : styles.switchSlot}>
+                  {switcher}
+                </View>
               </>
             )}
           </Pressable>
@@ -2423,6 +2445,7 @@ export function EditorScreen({
             />
           ) : (
             <ClipRow
+              sideInset={ADD_SIZE + 2 * ADD_INSET}
               snapTargets={snapTargets}
               clips={clips}
               covers={covers}
@@ -2439,46 +2462,81 @@ export function EditorScreen({
               onBlankTap={deselect}
             />
           )}
-          {/* Without a callout lane, space the first two 44 pt targets within the base strip.
-              The microphone hugs the bottom edge, including when the narration lane is empty. */}
-          {showTrackButtons && (
+          {showShortcuts && (
             <>
+              {view === 'timeline' && (
+                <TrackButton
+                  centerY={topButtonY}
+                  icon="scope"
+                  plus
+                  label="Add Spotlight"
+                  hint="Tap a target in the video to highlight it."
+                  testID="editor.track.addSpotlight"
+                  disabled={addBusy || !canAddCallout}
+                  onPress={beginSpotlight}
+                />
+              )}
+              {add.cameraAction && (
+                <TrackButton
+                  centerY={middleButtonY}
+                  icon={add.cameraAction.icon}
+                  label={add.cameraAction.label}
+                  hint="Take photos or record video for this project."
+                  testID="editor.track.camera"
+                  disabled={addBusy}
+                  onPress={add.cameraAction.onPress}
+                />
+              )}
+              {view === 'timeline' && (
+                <TrackButton
+                  centerY={stripHeight - ADD_SIZE / 2}
+                  icon="mic.fill"
+                  label="Narrate"
+                  hint="Open narration controls at the playhead."
+                  testID="editor.track.voiceover"
+                  disabled={!canNarrate}
+                  onPress={() => {
+                    narrateTip.retire();
+                    openVoiceover();
+                  }}
+                  tip={
+                    narrateTip.mounted && (
+                      <TipAnchor
+                        id="narrate"
+                        shown={narrateTip.shown}
+                        onDismiss={narrateTip.dismiss}
+                      />
+                    )
+                  }
+                />
+              )}
+              {add.screenAction && (
+                <TrackButton
+                  edge="end"
+                  centerY={topButtonY}
+                  icon={add.screenAction.icon}
+                  label={add.screenAction.label}
+                  hint="Open the system screen recorder to add a recording here."
+                  testID="editor.track.screen"
+                  disabled={addBusy}
+                  onPress={add.screenAction.onPress}
+                />
+              )}
               <TrackButton
-                centerY={showCallouts ? RULER_HEIGHT + laneHeight / 2 : ADD_SIZE / 2}
-                icon="scope"
+                edge="end"
+                centerY={middleButtonY}
+                icon={add.mediaAction.icon}
                 plus
-                label="Add Spotlight"
-                hint="Tap a target in the video to highlight it."
-                testID="editor.track.addSpotlight"
-                disabled={addBusy || !canAddCallout}
-                onPress={beginSpotlight}
-              />
-              <TrackButton
-                centerY={showCallouts ? videoCenter : STRIP_HEIGHT / 2}
-                icon="film"
-                plus
-                label="Add video"
-                hint="Choose videos and photos to insert at the playhead."
+                label={add.mediaAction.label}
+                hint="Choose videos and photos to insert here."
                 testID="editor.track.addVideo"
                 disabled={addBusy}
                 onPress={add.mediaAction.onPress}
               />
-              <TrackButton
-                centerY={stripHeight - ADD_SIZE / 2}
-                icon="mic.fill"
-                label="Open Voiceover"
-                hint="Open narration controls at the playhead."
-                testID="editor.track.voiceover"
-                disabled={voiceoverEntryDisabled || !showPreview || !status?.ready}
-                onPress={() => openVoiceover()}
-              />
             </>
           )}
-          {/* The full Add menu stays opposite the track shortcuts and also serves Cards view. */}
           {!voiceoverMode && !placing && (
-            <View
-              style={[styles.add, { top: videoCenter - ADD_SIZE / 2 }]}
-              pointerEvents="box-none">
+            <View style={styles.add} pointerEvents="box-none">
               <EditorAddMenu
                 videoActions={[
                   ...(canPasteBeat || (mediaClipboard && mediaClipboard.kind !== 'none')
@@ -2499,7 +2557,14 @@ export function EditorScreen({
                   ...add.actions,
                 ]}
                 onAddSpotlight={canAddCallout ? beginSpotlight : undefined}
-                onOpenVoiceover={() => openVoiceover()}
+                onOpenVoiceover={
+                  canNarrate
+                    ? () => {
+                        setUsedNarrateMenu(true);
+                        openVoiceover();
+                      }
+                    : undefined
+                }
                 view={view}
                 busy={addBusy}
                 progress={add.progress}
@@ -2801,11 +2866,6 @@ export function EditorScreen({
                     edited={sel.canReset}
                     canSplit={canSplit && !add.busy}
                     busy={splitBusy || history.busy}
-                    onNarrate={
-                      draft.segments[current] && canNarrateStill(draft.segments[current])
-                        ? () => setPendingStill(sel.id)
-                        : undefined
-                    }
                     onSplit={split}
                     onFlip={() => edit(null, flippedEdit)}
                     onRotate={() => edit('rotate', rotated)}
@@ -2950,8 +3010,7 @@ const styles = StyleSheet.create({
   },
   fullScreenRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   fullScreenButtons: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
-  // Centred on the clip tiles, which both views draw under the ruler.
-  add: { position: 'absolute', end: 12 },
+  add: { position: 'absolute', end: ADD_INSET, bottom: 0 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   previewSurface: {
@@ -2979,6 +3038,7 @@ const styles = StyleSheet.create({
   times: { flexDirection: 'row', alignItems: 'center' },
   splitTimes: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
   // Only the timer may shrink below the width of the group across from it.
+  narrationSide: { flex: 1 },
   inlineTimes: { flexBasis: 3 * 44, flexGrow: 1, flexShrink: 1 },
   wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
   wrappedTimes: { justifyContent: 'center' },

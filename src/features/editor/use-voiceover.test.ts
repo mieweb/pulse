@@ -767,6 +767,31 @@ it('records a whole still from its start past the silent fallback, and can repla
   });
 });
 
+it('can narrate the last whole photo from the exact end only in This beat', async () => {
+  segments = [clip('video', 3000), { ...clip('photo', 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0, 3000], totalMs: 6000 };
+  const ctl = controller(layout.totalMs);
+  ctl.totalMs = layout.totalMs;
+  const across = await mount(ctl);
+  across.press();
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+
+  extendBeat = true;
+  stillId = 'photo';
+  const held = render(ctl);
+  held.press();
+  await drain();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false, true);
+  expect(ctl.beginBeatRecording).toHaveBeenCalledWith(3000, 6000);
+  held.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0]).toMatchObject({
+    stillSegmentId: 'photo',
+    startMs: 3000,
+    recordStartMs: 3000,
+  });
+});
+
 it('uses the already-prepared microphone immediately after switching Extend beat or choosing another still', async () => {
   segments = [
     { ...clip('first', 3000), stillImage: 'first.jpg' },

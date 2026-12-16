@@ -121,12 +121,12 @@ export function useEditorAdditions({
   const drainAdded = useRef<(finishBatch?: boolean) => void>(() => {});
   // The items' callbacks run on a press, never during render: the ref is only read then.
   // eslint-disable-next-line react-hooks/refs -- callbacks read refs only when an item is chosen
-  const { actions, mediaAction } = editorAddActions({
+  const additions = editorAddActions({
     anchorNow,
     pause,
     record: onAddClips && ((anchor) => openOver(() => onAddClips(draftId, anchor))),
     recordScreen:
-      screenCapture && !screenLive && !screen.importing
+      screenCapture && !screenLive && !screen.starting && !screen.importing
         ? (anchor) => void screenCapture.start(async () => draftId, true, anchor)
         : undefined,
     importMedia: (anchor) =>
@@ -275,8 +275,7 @@ export function useEditorAdditions({
   return {
     anchorNow,
     importMediaAt,
-    actions,
-    mediaAction,
+    ...additions,
     /** An import, a batch or this draft's screen take is adding clips: the "+" is busy. */
     busy:
       (batchActive.draftId === draftId && batchActive.active) ||

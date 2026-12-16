@@ -83,7 +83,7 @@ describe('project timeline cuts', () => {
       { startMs: 800, endMs: 1200 },
     ]);
     expect(() => planProjectEdit(source({ segments: [intro], takes: [v] }), narration)).toThrow(
-      /voiceover take/,
+      /narration take/,
     );
     const segments = [intro, picture];
     const voiceoverLayout = savePictureLayout(segments, { starts: [0, 1920], totalMs: 11920 });

@@ -38,7 +38,7 @@ import { segments, voiceoverTakes, type Segment } from './schema';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const changed = () =>
-  new LibraryError('invalid_options', 'The still changed. Open it again to record a voiceover.');
+  new LibraryError('invalid_options', 'The still changed. Open it again to record narration.');
 
 export async function prepareNarratedStill(
   draftId: string,

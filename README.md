@@ -131,7 +131,7 @@ flowchart TB
   with up to two decimal places. The editor, full-screen player and Export preview share
   your choice across projects and app restarts. The initial speed is 1×.
 - Hold the full-screen picture for a temporary **2×**. Lift your finger to resume at the
-  selected speed or return to pause. Voiceover runs at 1×. Preview speed leaves clip speed
+  selected speed or return to pause. Narration records at 1×. Preview speed leaves clip speed
   edits and the exported video unchanged.
 - Pinch the preview to zoom in up to 4× while playing or paused. Drag an empty part of the picture to look around.
   For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
@@ -142,8 +142,9 @@ flowchart TB
   work and validation requirements.
 - Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
-- In **Tracks**, tap the target button to add a spotlight, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
-- The **+** at the right edge opens the full Add menu in both views. **Add Spotlight** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
+- In **Tracks** and **Cards**, tap **Camera** on the left to take photos or record video. On the right, the picture button opens **Videos and photos**. Tap **Screen** above it to record another app. On iPhone, confirm **Start Broadcast** in the iOS sheet and return to Pulse to stop recording.
+- In **Tracks**, **Add Spotlight** sits above Camera and **Narrate** below it. The microphone opens [narration controls](docs/voiceover.md). Choose **This beat** to hold the picture as you speak or **Across beats** to keep cuts in place.
+- The **+** below the picture button opens the full menu in either view, including **Other Pulse** and **Paste** when available. Shortcuts and menu items use the same insertion point. **Cards** inserts at the nearest clip boundary, with a midpoint tie going after the clip. **Tracks** inserts at the exact playhead. At the end, either view appends a new beat.
 - In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
 - To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Cards and Tracks views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
