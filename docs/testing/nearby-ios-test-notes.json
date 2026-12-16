@@ -1,0 +1,11 @@
+{
+  "version": "2.10.3",
+  "date": "2026-12-16",
+  "notes": [
+    "Pulse Nearby has its own library. Your regular Pulse drafts stay in Pulse. Start with + → Blank project and record a short test clip.",
+    "Return to Home and choose … → Collaborate on that draft. Enter your name, review what gets shared and create a shared Pulse. The original draft stays separate.",
+    "Under Sharing, choose Invite editor or Link my Mac. Send the code privately. Keep this app open and allow Local Network access. On the other device, paste the code in Join a Pulse.",
+    "Try renaming a beat while the other device trims it. With a linked Mac running, background the owner’s phone and check that Host switches to the Mac. Offline edits should sync when you reconnect.",
+    "For movie export, use Copy to drafts. That copy edits independently. Screen broadcasting and lock-screen camera controls stay with regular Pulse. Phone networking and background behavior still need testing."
+  ]
+}

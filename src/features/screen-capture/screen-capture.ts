@@ -24,6 +24,7 @@ import {
   saveScreenBeatReceipt,
 } from '@/db/screen-beat-receipt';
 import { deleteSetting, getSetting, setSetting } from '@/db/settings';
+import { getIOSSetupCapabilities } from '@/features/ios-setup/capabilities';
 import { addExternalClip } from '@/features/recorder/add-external-clip';
 import type {
   ScreenCaptureState,
@@ -54,7 +55,8 @@ import { ScreenStopPill } from './screen-stop-pill';
 
 /** Per platform, so one can be switched off: then the recorder's "+" is the plain import again
  * and nothing here runs. */
-export const canRecordScreen = Platform.select({ ios: true, android: true, default: false });
+export const canRecordScreen =
+  Platform.OS === 'android' || (Platform.OS === 'ios' && getIOSSetupCapabilities().screenRecording);
 
 const log = {
   info: (message: string) => console.info(`[screen] ${message}`),
