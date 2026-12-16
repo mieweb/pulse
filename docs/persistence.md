@@ -22,6 +22,11 @@ A split or cut waiting in Redo was recorded against the previous still movie and
 Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
 imports and video clips have a null `still_image`.
 
+Beats with a retained source photo are ineligible for stabilization because
+narration can change the length of their silent movie. If an earlier build
+stabilized a photo, Pulse keeps both movies and the recipe. Extending that beat
+with **Narrate → This beat** holds the last frame instead of resizing the movie.
+
 Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
 file and its trim window stay intact. The hold and narration commit together. A take’s
 picture anchor identifies the source out-point where the hold begins, so a shorter retake

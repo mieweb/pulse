@@ -190,6 +190,7 @@ import { userMessage } from '@/utils/user-message';
 import { TILE_HEIGHT } from '@/features/editor/clip-tile';
 import {
   canNarrateStill,
+  canStabilizeBeat,
   clipRender,
   sourceAtTime,
   type ClipCrop,
@@ -1007,6 +1008,8 @@ export function EditorScreen({
   };
 
   const sel = current >= 0 ? clips[current] : null;
+  const selectedSegment = draft.segments[current];
+  const canStabilize = draft.options && selectedSegment && canStabilizeBeat(selectedSegment);
   const canSplit = useCanSplitAtPlayhead(clips, layout, values.timeMs, frameMs);
   const selFps = sel ? fpsOf(sel.uri) : null;
   const trim: TrimInfo | null =
@@ -1060,7 +1063,7 @@ export function EditorScreen({
 
   const startCrop = (stabilize = false) => {
     const t = target();
-    if (!t || !t.clip.editable) return;
+    if (!t || !t.clip.editable || (stabilize && !canStabilize)) return;
     ctl.pause();
     haptics.tap();
     const { start } = slotOf(t.index);
@@ -2932,8 +2935,8 @@ export function EditorScreen({
                     onFlip={() => edit(null, flippedEdit)}
                     onRotate={() => edit('rotate', rotated)}
                     onCrop={() => startCrop()}
-                    stabilized={!!draft.segments.find((s) => s.id === sel?.id)?.stabilization}
-                    onStabilize={draft.options ? () => startCrop(true) : undefined}
+                    stabilized={!!selectedSegment?.stabilization}
+                    onStabilize={canStabilize ? () => startCrop(true) : undefined}
                     onMute={() => edit(null, (e) => ({ ...e, muted: !e.muted }))}
                     onSpeed={() => setTools('speed')}
                     onCopy={copySelected}

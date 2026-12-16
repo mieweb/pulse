@@ -1069,7 +1069,14 @@ checks are recorded in [Follow target verification](testing/spotlights.md).
 
 ### Stabilizing a recorded beat
 
-Pause on the reference frame, open the clip tools, and choose **Stabilize**.
+On a video beat, pause on the reference frame, open the clip tools, and choose **Stabilize**.
+On a photo, the [updated toolbar](../screenshots/validation/post-recording-stabilization/photo-tools-after.png)
+omits the [previous Stabilize button](../screenshots/validation/post-recording-stabilization/photo-tools-before.png).
+To narrate a photo, use **+ → Narrate** in either view or the microphone in
+Tracks. On the iPhone 16e simulator running iOS 26, both opened the same
+**This beat** and **Across beats** controls. Selecting the adjacent video
+revealed **Stabilize**.
+
 Tap a detail in the timeline preview to apply stabilization immediately. To aim
 with buttons, move the yellow ring with the four arrows and choose the checkmark
 (**Apply stabilization**). The ring starts at the center. Each press moves it

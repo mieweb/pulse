@@ -30,7 +30,8 @@ your choice.
   to keep your recorded pace.
 
 The video's original motion and source audio play at their edited speed. Only narration plays
-during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
+during the hold. Earlier photos stored as video, photos stabilized in a previous build,
+and trimmed or split shots follow the video behavior.
 A photo with a narrated final-frame hold also follows the video behavior after you reset its
 speed. Replacing or undoing the take that needs the hold removes the extra time when no other
 take uses it. A whole photo can then resize to its next narration again.

@@ -25,6 +25,7 @@ import type { CaptionWord } from '@/core/types/transcription';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
   canonicalEdit,
+  canStabilizeBeat,
   clipRender,
   editTimelineMs,
   editWithPictureHold,
@@ -1126,6 +1127,8 @@ function pictureReplacement(
       renderKey(row) !== target.sourceKey
     )
       throw new Error('The beat changed. Reopen stabilization and try again.');
+    if (!checkingCapacity && !canStabilizeBeat(row))
+      throw new Error('Stabilization is only available for video beats.');
     // Follow paths are stored on the retained source and projected at playback.
     // Saving diagnostics leaves that picture intact, even on older renders
     // where we lack the geometry needed to move a target to a new picture.
