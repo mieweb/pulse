@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,11 +19,19 @@ import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { FloatShadow, Opacity, Radius, Spacing } from '@/constants/theme';
-import { deleteDraft, draftListQuery, duplicateDraft, renameDraft } from '@/db/drafts';
+import {
+  deleteDraft,
+  draftListQuery,
+  duplicateDraft,
+  renameDraft,
+  segmentsForDraft,
+} from '@/db/drafts';
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import { librarySource } from '@/features/collab/catalog-source';
 import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
+import { LibraryCatalogScreen, useLibraryCatalog } from '@/features/library-catalog';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import { DestinationsFloat } from '@/features/upload/pairing/destinations-float';
@@ -55,6 +64,8 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
+  const catalog = useLibraryCatalog(librarySource);
+  const [browsing, setBrowsing] = useState(false);
   // What an unnamed draft recorded for a place is called: that place's label, live from the pool.
   const placeLabels = usePlaceLabels();
   // One clock for every card's date label, so "Just now" and "Today" move on (and roll over at
@@ -508,9 +519,60 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </Pressable>
       )}
 
-      {/* Bottom-left float for the paired upload-destination pool (view/delete); clears the +
-          FAB at bottom-right. Hidden during .pulse multi-select to avoid crowding that toolbar. */}
-      {!selectionMode && <DestinationsFloat />}
+      {!selectionMode && (
+        <>
+          <DestinationsFloat />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Browse library"
+            accessibilityHint="Find beats across projects and see files on this device"
+            testID="drafts.library"
+            onPress={() => {
+              setBrowsing(true);
+              catalog.refresh();
+            }}
+            style={({ pressed }) => [
+              styles.fab,
+              styles.fabSecondary,
+              {
+                bottom: insets.bottom + Spacing.four,
+                backgroundColor: theme.cardRaised,
+                opacity: pressed ? Opacity.pressed : 1,
+              },
+            ]}>
+            <Icon name="folder" size={24} tintColor={theme.accent} />
+          </Pressable>
+        </>
+      )}
+      <Modal visible={browsing} onRequestClose={() => setBrowsing(false)}>
+        <LibraryCatalogScreen
+          catalog={catalog}
+          onClose={() => setBrowsing(false)}
+          onOpenBeat={(draftId, clipId) => {
+            const draft = visibleDrafts.find((item) => item.id === draftId);
+            setBrowsing(false);
+            if (
+              !draft ||
+              draft.uploadStatus === 'uploading' ||
+              !segmentsForDraft(draftId)
+                .all()
+                .some((clip) => clip.id === clipId)
+            ) {
+              catalog.refresh();
+              showToast({
+                kind: 'error',
+                title: 'Couldn’t open beat',
+                message:
+                  draft?.uploadStatus === 'uploading'
+                    ? 'Wait for this project to finish uploading.'
+                    : 'This beat is no longer in the project.',
+              });
+              return;
+            }
+            onOpenDraft(draftId, clipId);
+          }}
+        />
+      </Modal>
     </ThemedView>
   );
 }
@@ -679,6 +741,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...FloatShadow,
   },
-  // Save to device (Android), just left of the Share button.
+  // Library beside New, or Save to device beside Share during selection.
   fabSecondary: { right: Spacing.four + FAB_SIZE + Spacing.three },
 });

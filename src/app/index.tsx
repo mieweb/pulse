@@ -7,7 +7,8 @@ import { DraftsScreen } from '@/features/drafts/drafts-screen';
 import { useOnboardingRedirect } from '@/features/onboarding/use-onboarding-redirect';
 
 const newProject = () => router.push('/new-project');
-const openDraft = (draftId: string) => router.push({ pathname: '/editor', params: { draftId } });
+const openDraft = (draftId: string, clipId?: string) =>
+  router.push({ pathname: '/editor', params: { draftId, ...(clipId ? { clipId } : {}) } });
 const openAbout = () => router.push('/about');
 
 /**
