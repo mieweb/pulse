@@ -1,4 +1,4 @@
-import { expect, it } from '@jest/globals';
+import { expect, it, jest } from '@jest/globals';
 
 import {
   normalizePlaybackRate,
@@ -9,6 +9,22 @@ import {
 
 it('offers the complete ascending set of playback speeds', () => {
   expect(PLAYBACK_RATES).toEqual([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]);
+});
+
+it('loads on Hermes without NumberFormat.formatToParts', () => {
+  const unsupported = jest
+    .spyOn(Intl.NumberFormat.prototype, 'formatToParts')
+    .mockImplementation(() => {
+      throw new Error('formatToParts is unavailable');
+    });
+  try {
+    jest.isolateModules(() => {
+      const rates = jest.requireActual<typeof import('./playback-rate')>('./playback-rate');
+      expect(rates.parsePlaybackRate(rates.playbackRateNumber(1.37))).toBe(1.37);
+    });
+  } finally {
+    unsupported.mockRestore();
+  }
 });
 
 it('accepts every supported custom value as prefilled in the current locale', () => {

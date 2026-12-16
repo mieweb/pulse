@@ -11,7 +11,8 @@ const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 export const playbackRateNumber = (rate: number) => decimal.format(rate);
 export const playbackRateLabel = (rate: number) => `${playbackRateNumber(rate)}×`;
 const localDigits = Array.from({ length: 10 }, (_, n) => decimal.format(n));
-const decimalMark = decimal.formatToParts(0.5).find((part) => part.type === 'decimal')?.value;
+// Hermes supports NumberFormat.format but not formatToParts on every platform.
+const decimalMark = decimal.format(1.5).replace(localDigits[1], '').replace(localDigits[5], '');
 
 /** Accept the prefilled local number, decimal keyboards and the stored ASCII preference. */
 export function parsePlaybackRate(input: string): number | null {
