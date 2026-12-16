@@ -116,9 +116,13 @@ flowchart TB
 - Tap the four corners beside **Cards** and **Tracks** to watch the editor preview full screen.
   Tap or drag the playback bar to seek. A playing video resumes there and a paused video stays paused.
   Tap the inward corners to return to editing with the same zoom and Snap setting.
-- Hold the full-screen picture to play at **2×**. Lift your finger to resume normal playback
-  or return to pause. Tap **2×** for hands-free fast playback and tap it again to slow down.
-  The speed change applies only to the preview.
+- Tap the speed beside **Play** to choose **0.5×**, **0.75×**, **1×**, **1.25×**, **1.5×**,
+  **1.75×**, **2×**, **2.5×** or **3×**. Choose **Custom** to enter a speed from 0.5× to 3×
+  with up to two decimal places. The editor, full-screen player and Export preview share
+  your choice across projects and app restarts. The initial speed is 1×.
+- Hold the full-screen picture for a temporary **2×**. Lift your finger to resume at the
+  selected speed or return to pause. Voiceover runs at 1×. Preview speed leaves clip speed
+  edits and the exported video unchanged.
 - Pinch the preview to zoom in up to 4× while playing or paused. Drag an empty part of the picture to look around.
   For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
   Zoom affects only the preview. Your crop, timeline scale and exported video stay the same.
@@ -240,9 +244,9 @@ npm run ios       # or: npm run android
 
 Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev build**, not Expo Go.
 
-The full-screen **2×** control uses the native `PulsePreview.setPlaybackRate` method.
+The editor speed menu and full-screen hold use the native `PulsePreview.setPlaybackRate` method.
 After pulling this change, run `git submodule update --init modules/pulse-editor` and rebuild
-with `npm run ios` or `npm run android` to pick up the new bindings.
+with `npm run ios` or `npm run android` to pick up fractional preview speeds.
 
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;

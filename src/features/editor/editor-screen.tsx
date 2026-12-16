@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExportButton } from '@/components/export-button';
 import { GlassPill } from '@/components/glass-pill';
+import { PlaybackRateButton, RATE_BUTTON_WIDTH } from '@/components/playback-rate-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
 import { beatDisplayName } from '@/utils/beat-name';
@@ -179,6 +180,7 @@ import {
 } from '@/features/transcription/compose';
 import { useDraftCaptions } from '@/features/transcription/use-draft-captions';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
+import { usePlaybackRate } from '@/hooks/use-playback-rate';
 import { useTheme } from '@/hooks/use-theme';
 import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
@@ -328,7 +330,12 @@ export function EditorScreen({
   const voiceoverMode = mode === 'voiceover';
   const [extendBeat, setExtendBeat] = useState(getVoiceoverExtendBeat);
   const narratingStill = voiceoverMode && extendBeat ? stillTarget : undefined;
-  const { ctl, values, playing, doubleSpeed, status } = usePreviewTransport(voiceoverMode, focused);
+  const { rate, chooseRate } = usePlaybackRate();
+  const { ctl, values, playing, holding, status } = usePreviewTransport(
+    voiceoverMode,
+    focused,
+    rate,
+  );
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
     data: draftRows,
@@ -373,7 +380,7 @@ export function EditorScreen({
   const focusScreenButton = useRef(false);
   const cardsReorderActive = useSharedValue(false);
   const exitFullScreen = useCallback(() => {
-    ctl.exitFullScreen();
+    ctl.endHold();
     focusScreenButton.current = true;
     setFullScreen(false);
   }, [ctl]);
@@ -1938,9 +1945,14 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
-  // Six 44 pt targets share the ribbon. Give the timer its own line before it crowds them.
+  // Keep Play centered when the timer moves above the ribbon. On the narrowest
+  // phones the speed button also moves out of the row of 44 pt targets.
   const ribbonInset = width < 400 ? 6 : 16;
-  const sideSpace = width - 2 * ribbonInset - 3 * 44;
+  const showRate = !voiceoverMode && !placing && !choosingShape;
+  const rateWithTimer =
+    !fullScreen && showRate && width - 2 * ribbonInset < 5 * 44 + 2 * RATE_BUTTON_WIDTH;
+  const sideSpace =
+    width - 2 * ribbonInset - 3 * 44 - (!fullScreen && showRate ? RATE_BUTTON_WIDTH : 0);
   const timeSlot = Math.min(sideSpace / 2, sideSpace - 3 * 44);
   const wrapTransport = timeSlot < (layout.totalMs >= 600_000 ? 116 : 98) * Math.max(1, fontScale);
   const previewBackground = fullScreen ? '#000' : theme.background;
@@ -1969,6 +1981,16 @@ export function EditorScreen({
       viewport={stage}
       picture={picture}
       onChange={zoom.apply}
+    />
+  );
+  const rateButton = showRate && (
+    <PlaybackRateButton
+      rate={rate}
+      onChange={chooseRate}
+      tintColor={previewTint}
+      holding={holding}
+      disabled={!playPicture || !!typing || !!trimmingId || !!cropping}
+      testID="editor.playbackRate"
     />
   );
   const play = (
@@ -2263,23 +2285,7 @@ export function EditorScreen({
               <View style={styles.fullScreenButtons}>
                 {zoomButton}
                 {play}
-                <Pressable
-                  testID="editor.doubleSpeed"
-                  accessibilityRole="button"
-                  accessibilityLabel="Double speed"
-                  accessibilityState={{ selected: doubleSpeed, disabled: !playPicture }}
-                  disabled={!playPicture}
-                  onPress={ctl.toggleDoubleSpeed}
-                  style={({ pressed }) => [
-                    styles.play,
-                    (pressed || !playPicture) && styles.playBlocked,
-                  ]}>
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.rate, doubleSpeed && styles.rateActive]}>
-                    2×
-                  </Text>
-                </Pressable>
+                {rateButton}
                 {screenButton}
               </View>
             </View>
@@ -2298,13 +2304,21 @@ export function EditorScreen({
             pointerEvents={placing ? 'none' : 'auto'}
             onPress={deselect}
             accessible={false}>
-            {times}
+            {rateWithTimer ? (
+              <View style={styles.timeAndRate}>
+                {times}
+                {rateButton}
+              </View>
+            ) : (
+              times
+            )}
             {wrapTransport ? (
               // Equal groups on either side of Play keep it centered below the timecode.
               <View style={styles.wrappedRow}>
                 <View style={styles.wrappedCellStart}>
                   {snap}
                   {zoomButton}
+                  {!rateWithTimer && rateButton}
                 </View>
                 {play}
                 <View style={styles.switchSlot}>{switcher}</View>
@@ -2312,6 +2326,7 @@ export function EditorScreen({
             ) : (
               <>
                 {zoomButton}
+                {rateButton}
                 {play}
                 {snap}
                 <View style={styles.switchSlot}>{switcher}</View>
@@ -2907,16 +2922,6 @@ const styles = StyleSheet.create({
   },
   fullScreenRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   fullScreenButtons: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
-  rate: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '700',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  rateActive: { color: '#000', backgroundColor: '#fff' },
   // Centred on the clip tiles, which both views draw under the ruler.
   add: { position: 'absolute', end: 12 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
@@ -2949,6 +2954,13 @@ const styles = StyleSheet.create({
   inlineTimes: { flexBasis: 3 * 44, flexGrow: 1, flexShrink: 1 },
   wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
   wrappedTimes: { justifyContent: 'center' },
+  timeAndRate: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    columnGap: 8,
+  },
   wrappedCellStart: { flexBasis: 3 * 44, flexGrow: 1, flexDirection: 'row', alignItems: 'center' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
   time: {

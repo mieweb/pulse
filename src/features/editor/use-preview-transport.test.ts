@@ -624,12 +624,12 @@ describe('full-screen playback', () => {
     expect(ref.seek).not.toHaveBeenCalled();
   });
 
-  it.each(['endHold', 'exitFullScreen'] as const)('%s restores a paused start', (finish) => {
+  it('release restores a paused start, even when ending a hold twice on exit', () => {
     const { ctl, ref } = useTestPlayback(false);
     ctl.startHold();
     expect(ref.play).toHaveBeenCalledTimes(1);
     ctl.onTime(2450, true);
-    ctl[finish]();
+    ctl.endHold();
     ctl.endHold();
     expect(ref.pause).toHaveBeenCalledTimes(1);
     expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
@@ -648,18 +648,67 @@ describe('full-screen playback', () => {
     expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
   });
 
-  it('the hands-free button survives a touch release and resets at end or exit', () => {
+  it.each([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 1.37])(
+    'keeps a %s× choice through a hold, scrub, pause, and a new player',
+    async (rate) => {
+      const { ctl, ref } = useTestPlayback(true);
+      ctl.selectRate(rate);
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2000 + 100 * rate);
+      ctl.startHold();
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2200 + 100 * rate);
+      ctl.endHold();
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2200 + 200 * rate);
+      expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(rate);
+      ctl.beginPreviewScrub();
+      ctl.endPreviewScrub(6500);
+      await drain();
+      ctl.pause();
+      expect(ctl.defaultRate).toBe(rate);
+      ctl.detach();
+      const next = preview().ref;
+      ctl.onReady(next);
+      if (rate === 1) expect(next.setPlaybackRate).not.toHaveBeenCalled();
+      else expect(next.setPlaybackRate).toHaveBeenCalledWith(rate);
+      expect(next.play).not.toHaveBeenCalled();
+    },
+  );
+
+  it('applies the preference before the first play and keeps a paused selection paused', () => {
+    const { ctl } = usePreviewTransport(false, true, 1.75);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    expect(ref.setPlaybackRate).toHaveBeenCalledWith(1.75);
+    ctl.selectRate(0.75);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(0.75);
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.seek).not.toHaveBeenCalled();
+  });
+
+  it('a native stop ends a hold and restores the chosen speed', () => {
     const { ctl, ref } = useTestPlayback(true);
-    ctl.toggleDoubleSpeed();
-    ctl.endHold();
-    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(2);
-    ctl.exitFullScreen();
-    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
-    expect(ctl.playing).toBe(true);
-    ctl.toggleDoubleSpeed();
+    ctl.selectRate(1.35);
+    ctl.startHold();
     ctl.onTime(10000, false);
-    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
-    expect(ctl.fast).toBeNull();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1.35);
+    expect(ctl.holdStart).toBeNull();
+  });
+
+  it('uses real time in Voiceover even with a saved playback speed', () => {
+    const { ctl } = usePreviewTransport(true, true, 2.5);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(1000, true);
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(1100);
+    expect(ref.setPlaybackRate).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

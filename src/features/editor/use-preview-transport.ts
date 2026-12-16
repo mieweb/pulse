@@ -10,7 +10,7 @@ import { claimAudioSession } from '@/utils/audio-session';
 /** What drives the preview's seeks: nothing, the strip's scrub, or a trim handle. */
 export const Mode = { idle: 0, scrub: 1, trim: 2 } as const;
 
-type FastPlayback = 'button' | 'hold' | 'holdFromPause' | null;
+type HoldStart = 'playing' | 'paused' | null;
 
 /** The playhead and the preview's state on the UI thread (read them in worklets, not in render). */
 export type PlayheadValues = {
@@ -77,20 +77,22 @@ export function previewBuildFailed(status: PreviewStatus | null): boolean {
  * Nothing on JS runs per frame. Also sets the audio session for playback (sound with the silent
  * switch on) and pauses when the app leaves the foreground.
  */
-export function usePreviewTransport(recordingSession = false, active = true) {
+export function usePreviewTransport(recordingSession = false, active = true, selectedRate = 1) {
+  // The recording session uses the microphone's real-time clock, regardless of the viewing preference.
+  const defaultRate = recordingSession ? 1 : selectedRate;
   const timeMs = useSharedValue(0);
   const totalMs = useSharedValue(0);
   const mode = useSharedValue<number>(Mode.idle);
   const trimTarget = useSharedValue(0);
   const playingNow = useSharedValue(false);
-  const playbackRate = useSharedValue(1);
+  const playbackRate = useSharedValue(defaultRate);
   const recordingEnd = useSharedValue<number | null>(null);
   const anchorMs = useSharedValue(0);
   const anchorAt = useSharedValue(0);
   const lastSent = useSharedValue(-1);
   const covered = useSharedValue(0);
   const [playing, setPlaying] = useState(false);
-  const [doubleSpeed, setDoubleSpeed] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [status, setStatus] = useState<PreviewStatus | null>(null);
 
   // JS-side controller, created once: the worklets capture its functions (never the object,
@@ -106,7 +108,8 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       /** Scrubbing or trimming: reported times don't move the playhead then. */
       dragging: false,
       playing: false,
-      fast: null as FastPlayback,
+      defaultRate,
+      holdStart: null as HoldStart,
       resumeAfterScrub: false,
       lastMs: 0,
       totalMs: 0,
@@ -136,7 +139,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
-        if (!p) c.setFast(null);
+        if (!p) c.clearHold();
         c.playing = p;
         playingNow.set(p);
         setPlaying(p);
@@ -294,11 +297,12 @@ export function usePreviewTransport(recordingSession = false, active = true) {
       },
       onReady: (ref: PulsePreviewRef) => {
         c.ref = ref;
+        if (c.defaultRate !== 1) ref.setPlaybackRate(c.defaultRate);
       },
       /** The preview view went away: Nitro never hands back a null ref, so drop it here (calls
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
-        c.setFast(null);
+        c.clearHold();
         c.cancelRetry();
         c.giveUp();
         c.cancelPlace();
@@ -360,7 +364,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         c.resumeAfterScrub = false;
         c.playAfterSeek = false;
         c.ref?.pause();
-        c.setFast(null);
+        c.clearHold();
         c.setPlayingState(false);
       },
       toggle: () => {
@@ -369,42 +373,41 @@ export function usePreviewTransport(recordingSession = false, active = true) {
         else c.play();
       },
       // The rate belongs to the preview clock, never to the clips or narration.
-      setFast: (next: FastPlayback) => {
-        if (c.fast === next) return;
-        c.fast = next;
-        const rate = next ? 2 : 1;
+      applyRate: (rate: number) => {
+        if (playbackRate.get() === rate) return;
         if (c.playing) {
           anchorMs.set(timeMs.get());
           anchorAt.set(Date.now());
         }
         playbackRate.set(rate);
         c.ref?.setPlaybackRate(rate);
-        setDoubleSpeed(!!next);
+      },
+      selectRate: (rate: number) => {
+        c.defaultRate = rate;
+        if (!c.holdStart) c.applyRate(rate);
       },
       startHold: () => {
-        if (!c.ref || c.fast || c.dragging) return;
+        if (!c.ref || c.holdStart || c.dragging) return;
         const paused = !c.playing && !c.playAfterSeek;
-        c.setFast(paused ? 'holdFromPause' : 'hold');
+        c.holdStart = paused ? 'paused' : 'playing';
+        setHolding(true);
+        c.applyRate(2);
         if (paused) c.play();
       },
+      clearHold: () => {
+        if (!c.holdStart) return;
+        c.holdStart = null;
+        setHolding(false);
+        c.applyRate(c.defaultRate);
+      },
       endHold: () => {
-        if (c.fast === 'holdFromPause') c.pause();
-        else if (c.fast === 'hold') c.setFast(null);
-      },
-      toggleDoubleSpeed: () => {
-        if (!c.ref || c.dragging) return;
-        c.setFast(c.fast ? null : 'button');
-        if (!c.playing && !c.playAfterSeek) c.play();
-      },
-      exitFullScreen: () => {
-        c.endHold();
-        c.setFast(null);
+        if (c.holdStart === 'paused') c.pause();
+        else c.clearHold();
       },
       // Unlike a timeline edit, a full-screen seek resumes an already playing video.
       beginPreviewScrub: () => {
         c.endHold();
         c.resumeAfterScrub = c.playing || c.playAfterSeek;
-        c.setFast(null);
         c.beginDrag();
         mode.set(Mode.scrub);
       },
@@ -503,6 +506,10 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     }
   });
 
+  useEffect(() => {
+    ctl.selectRate(defaultRate);
+  }, [ctl, defaultRate]);
+
   // Playback session: sound even with the silent switch on, other apps' audio paused. The
   // recorder re-applies its own (record) session when it's back on screen.
   useEffect(() => {
@@ -542,7 +549,7 @@ export function usePreviewTransport(recordingSession = false, active = true) {
     covered,
     playing: playingNow,
   };
-  return { ctl, values, playing, doubleSpeed, status };
+  return { ctl, values, playing, holding, status };
 }
 
 export type PreviewTransport = ReturnType<typeof usePreviewTransport>;

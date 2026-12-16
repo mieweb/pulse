@@ -214,7 +214,7 @@ with either hand, spoken VoiceOver, RTL and Android interaction remain unverifie
 
 Tap the [four corners beside Cards and Tracks](images/preview-zoom/ribbon.png) to expand
 the preview. The [full-screen controls](images/preview-zoom/full-screen.png) group **Preview zoom**,
-**Play** or **Pause**, **2×** and **Exit full screen** at the bottom. Tap the inward corners
+**Play** or **Pause**, **Playback speed** and **Exit full screen** at the bottom. Tap the inward corners
 to return to the same editor view. Android Back and accessibility escape also exit full screen.
 The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
 
@@ -223,9 +223,15 @@ Snap setting. Release to continue playing or stay paused on the selected frame. 
 can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
 the elapsed time and duration move above the buttons so all four remain centered.
 
-Hold the picture for **2×** playback. Release to return to normal speed or, if you started
-paused, to pause again. Tap **2×** to keep playing at double speed without holding the screen.
-Tap it again, pause, scrub or leave full screen to reset the speed. This changes only the preview.
+Tap the speed beside Play in the editor, full screen or the [Export preview](images/preview-zoom/export.png).
+The [speed menu](images/preview-zoom/speed-menu.png) has nine presets from 0.5× to 3×.
+Choose [Custom](images/preview-zoom/custom.png) to type a speed in that range with up to
+two decimal places. **Apply** and **Cancel** sit above the keyboard. The speed is shared
+across projects and app restarts. Voiceover keeps its 1× recording clock.
+
+Hold the full-screen picture for **2×** playback. Release to return to the selected speed
+or, if you started paused, to pause again. To keep playing at double speed, select **2×**
+in the menu. Preview speed leaves clip edits and the exported video unchanged.
 
 Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
 between 100% and 400%, then use the arrows to look around. **Done** closes the controls
@@ -243,15 +249,17 @@ Pinching during playback kept it running. At 250%, a pinch starting on a caption
 spotlight left its position unchanged, and one-finger drags moved each independently.
 With Snap on, a 77-point scrub landed on the 3.0 s cut. With Snap off, it stopped at 2.9 s.
 
-At default and [maximum Dynamic Type](images/preview-zoom/ribbon-large.png), the six ribbon
-buttons measured at least 44 × 44 pt and sat below the midpoint in the main editor. At maximum
-size the time moved above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
+At default and [maximum Dynamic Type](images/preview-zoom/ribbon-large.png), the seven ribbon
+buttons measured at least 44 × 44 pt and sat below the midpoint in the main editor. The time
+sat above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
 fit in the bottom panel. Entering and leaving full screen kept playback running, and a paused
 frame stayed paused. A pinch in full screen carried the new zoom level back to the editor.
-In full screen the adjustable bar measured 323 × 44 pt and the four centered buttons each
-measured 44 × 44 pt. Scrubbing near a cut landed at 3.0 s with Snap on and 3.1 s with it off.
-A moving marker in a simulator recording advanced at 2.00× during a hold and 1.00× after
-release. Holding from pause returned to a still frame. The **2×** button also toggled the rate.
+In full screen the adjustable bar measured 323 × 44 pt and each of the four centered buttons
+measured at least 44 × 44 pt. Scrubbing near a cut landed at 3.0 s with Snap on and 3.1 s with it off.
+A moving marker in a simulator recording advanced at 1.37× before a hold, 2.00× during it
+and 1.36× after release. Holding from pause returned to a still frame. Custom 1.37× survived
+relaunch and appeared in Export. Choosing 0.75× there updated the editor on return.
+The [custom keyboard at maximum text size](images/preview-zoom/custom-large.png) left both actions visible.
 In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
 
