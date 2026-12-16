@@ -166,6 +166,21 @@ test('submits exactly the selected build with manual release, and repeat dispatc
   assert.equal(s.writes.length, 5);
 });
 
+test('a queued build must have manual release even if someone submitted it outside the workflow', async () => {
+  const s = store();
+  s.versions.push(s.target);
+  for (const state of ['WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE']) {
+    s.target.attributes.appVersionState = state;
+    for (const type of ['AFTER_APPROVAL', 'SCHEDULED', undefined]) {
+      s.target.attributes.releaseType = type;
+      await assert.rejects(run(submit, s.request), /without confirmed manual release/);
+    }
+    s.target.attributes.releaseType = 'MANUAL';
+    assert.match((await run(submit, s.request)).status, /No changes made/);
+  }
+  assert.deepEqual(s.writes, []);
+});
+
 test('resumes partial work without duplicating versions, drafts, items or submissions', async () => {
   const s = store();
   s.target.attributes.releaseType = 'AFTER_APPROVAL';

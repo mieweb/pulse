@@ -44,7 +44,8 @@ inspect App Store Connect before rerunning. Writes can leave a partial draft. Th
 resume an editable version and a matching single-item review draft. It stops on a different
 attached build or unrelated review items. To replace saved notes in an editable version, enter
 the replacement explicitly. A ready review draft must already match the notes, build and manual
-release setting. A repeat run for the same build already in review makes no changes.
+release setting. A repeat run for the same build already in review makes no changes. It flags
+automatic or unconfirmed release settings so you can check them before Apple approves the build.
 
 ## Local checks
 

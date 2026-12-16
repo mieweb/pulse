@@ -139,6 +139,10 @@ export async function run(
       ['PENDING_DEVELOPER_RELEASE', 'READY_FOR_DISTRIBUTION'].includes(state)
     ) {
       requireThat(attached === buildId, 'Cannot confirm the build on this version.');
+      requireThat(
+        state === 'READY_FOR_DISTRIBUTION' || target.attributes.releaseType === 'MANUAL',
+        'This build is already submitted without confirmed manual release. Check the release setting in App Store Connect immediately.',
+      );
       return { status: `Already ${state}. No changes made.`, url: storeUrl };
     }
     requireThat(editable.includes(state), `Cannot edit version in state ${state}.`);
