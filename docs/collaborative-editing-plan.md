@@ -10,7 +10,7 @@ One person records on an iPhone while another rearranges beats on a Mac. A third
 
 | Decision                        | Proposed behavior                                                                                                                                                                             |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What does SQLite do?            | It lists document locations and caches a few fields for the library screen. The documents can rebuild the entire catalog.                                                                     |
+| What does SQLite do?            | It caches a library-wide view of every project, every beat and every file on disk. Rebuild it from the Pulse documents and their folders.                                                     |
 | Can I take my work elsewhere?   | Yes. A readable `pulse.yaml` and its media rebuild the editable project on a clean machine. Opening a copy starts an independent project. An authorized invitation rejoins the original.      |
 | What happens if edits disagree? | Merge independent changes. Preserve incompatible cuts for an editor to resolve. Undo affects only the local editor's own operations.                                                          |
 | What do we prove first?         | Test Yjs, the proposed library for merging edits, with three simulated devices. A lost or duplicated beat blocks adoption. Bring the failing example back for review before changing engines. |
@@ -26,7 +26,9 @@ For example, renaming a Pulse changes its document first. The library can refres
 ```mermaid
 flowchart LR
     Command["Phone or Mac edit"] --> Doc["Pulse document on this device"]
-    Doc -->|"Refresh listing"| Catalog["Optional SQLite catalog"]
+    Doc -->|"Projects and beats"| Catalog["Rebuildable SQLite catalog"]
+    Folders["Library folders and subfolders"] -->|"Files on disk"| Catalog
+    Catalog --> Browse["Browse all beats and files"]
     Doc --> View["Editor, playback and export"]
     Doc --> Copy["Independent copy with media"]
     Doc <-->|"When shared"| Relay["Sync service"] <--> Peers["Other document replicas"]
@@ -37,7 +39,20 @@ flowchart LR
 
 - **Pulse document.** Use a working folder or package with a readable, versioned `pulse.yaml`. It defines the committed revision, stable IDs, title, ordered beats, edits, captions, narration and media references. Its contents must suffice to reconstruct the editable cut with the referenced media. Today's [beat summary](../src/features/draft-transfer/beat-yaml.ts) covers only part of that state.
 - **Collaboration data inside that document.** The YAML points to the matching Yjs history, unresolved edits and updates awaiting delivery. Yjs uses these records to merge edits. Playback and export always read the committed document revision. If the history disagrees with the manifest, preserve both for recovery and offer the last verified revision read-only. Never pick a winner by file date.
-- **Optional SQLite catalog.** Limit each entry to a document location, document ID, cached title and last modified time. Everything here is disposable. No beat rows, media inventory, timeline, Undo, sync history or pending edits. Opening a document by location bypasses the catalog entirely.
+- **SQLite catalog.** Cache the project list, beats across projects and local files for fast browsing. Opening a Pulse directly bypasses the cache. Edits always go to the document first.
+
+### Browse all beats and files
+
+The catalog answers two questions without opening every project each time. Scope it to the current user's library on this device.
+
+| Library view                                                 | How to rebuild it                                                                                                                                                                                                                         |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **All beats** — which beats are in which Pulses?             | Read each document's ID, location, title and revision. Index every current beat by project ID and beat ID, including its title, duration and asset references. Keep beats visible even when their media is missing locally.               |
+| **On disk** — which files do I have and where are they used? | Scan every file in the current library's folders and subfolders. Cache the root, relative path, type, size and modification time. Match files to document references so the list includes both shared files and files with no known beat. |
+
+If two Pulses each reference the same file once, **All beats** shows two beats and **On disk** shows one file linked to both. Drop a new recording into a subfolder and it appears in **On disk** after the next scan. Only adding it to a Pulse creates a beat. Discovery alone never uploads it.
+
+Refresh affected entries after saves and file changes. Check for outside changes in the background on launch and resume, with a full rescan available on demand. Keep startup independent of scanning. If a folder is inaccessible, mark its status unknown. Never relink by filename alone or use a missing cache entry to justify [media deletion](persistence.md#media).
 
 ### One way to save
 
@@ -80,7 +95,8 @@ Repeat the proof in the phone's JavaScript engine (Hermes) and the Mac app's Jav
 
 ### 1. Save and recover on one device
 
-- [ ] **Prove the catalog is disposable.** In an isolated fixture, create personal and shared documents, edit offline, then remove only the new catalog. Restart without a network. Open both documents directly, edit, play and export with local media. Scan the document folders to rebuild the listing. Repair a stale entry from its document. Reconnect and retry pending changes, verifying each takes effect once.
+- [ ] **Prove the catalog is disposable.** In an isolated fixture, create personal and shared documents, edit offline, then remove only the new catalog. Restart without a network. Open both documents directly, edit, play and export with local media. Rebuild the catalog and compare beat IDs, file listings and links with the documents and folders. Repair stale entries from their sources. Reconnect and retry pending changes, verifying each takes effect once.
+- [ ] **Test library discovery.** Use two projects sharing one file, a beat awaiting download and an unreferenced recording. While Pulse is closed, add same-named files in different subfolders, rename one and remove another. Verify a refresh matches a clean rebuild. Interrupt a scan and disconnect a folder. Confirm that no timeline changes, uploads or file deletions result from scanning.
 - [ ] Save received bytes in the document before acknowledging them. Kill the app at each save boundary, including before the catalog refresh. Recover every saved edit and unresolved choice offline. Test a full disk, mismatched history and compaction with missing predecessors, a long-offline peer and pending deletions.
 - [ ] Migrate [existing drafts](../src/db/drafts.ts) one at a time. Prevent concurrent legacy writes during conversion. Reopen the staged document and verify IDs, edits, Undo, Redo and retained media. Switch ownership in one atomic step. From then on only the document accepts edits. Interrupt conversion on both sides of that step and retry without duplicates or reverting to old rows. Keep legacy data for recovery. Today's `pulse.db` contains user work and must never be treated as a disposable catalog.
 - [ ] Keep [v1 and v2 imports and legacy backups](persistence.md#pulse-files) readable. For new backups, restore the documents themselves. Repeat the offline [recovery](persistence.md#launch-and-recovery) test with unsent changes. Block media cleanup until all references are known. Keep private jobs, host context, credentials and settings separate. Restore without inheriting access or impersonating a replica. Refuse unsafe writes to newer formats. Verify that unrelated tables cannot block export and unknown project fields cannot disappear silently.
