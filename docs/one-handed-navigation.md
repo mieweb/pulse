@@ -26,10 +26,11 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 ## Still capture and narration
 
 The recorder groups still capture with Record and + in its lower controls. Repeated taps
-capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
-The + menu offers immediate narration, and the clip toolbar offers **Narrate** on a
-whole still. **Extend beat** sits beside **Narration** at default and accessibility text
-sizes. The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
+capture one shot each. **Tools** also offers **Capture still** and **Capture & narrate** near the center.
+Use **+ → Capture still and narrate** to open the microphone on a new photo. For an existing
+photo, use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
+**This beat** and **Across beats** beside **Narration** at default and accessibility text sizes.
+The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
 shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
 
 ## iOS quick capture setup
@@ -251,7 +252,7 @@ Tap the speed beside Play in the editor, full screen or the [Export preview](ima
 The [speed menu](images/preview-zoom/speed-menu.png) has nine presets from 0.5× to 3×.
 Choose [Custom](images/preview-zoom/custom.png) to type a speed in that range with up to
 two decimal places. **Apply** and **Cancel** sit above the keyboard. The speed is shared
-across projects and app restarts. Voiceover keeps its 1× recording clock.
+across projects and app restarts. Narration keeps its 1× recording clock.
 
 Hold the full-screen picture for **2×** playback. Release to return to the selected speed
 or, if you started paused, to pause again. To keep playing at double speed, select **2×**
@@ -261,8 +262,8 @@ On a supported iPhone or iPad, start playback in the standalone editor, full scr
 the Export preview and go Home. With **Start PiP Automatically** enabled, iOS can move
 the video into Picture in Picture. The floating window and its controls belong to iOS.
 Use the return control or reopen Pulse to get back to the lower playback controls.
-Closing the window while Pulse is in the background pauses playback. Paused previews,
-Voiceover and embedded editors stay out of automatic Picture in Picture.
+Closing the window while Pulse is in the background pauses playback. Automatic Picture in
+Picture stays off for paused previews, while narrating and in embedded editors.
 
 The editor sends the edited video and its soundtrack to the window. Inspection zoom
 and overlays rendered by the editor, including captions and callouts, stay in Pulse.
@@ -310,7 +311,7 @@ Export reported Picture in Picture starting and stopping on return, with playbac
 The physical test used an isolated player screen. The system window’s controls and audio
 output still need a hands-on check.
 
-In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
+With the narration controls open, the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
 
 ## TimeHuddle native return (#347)
@@ -381,11 +382,11 @@ remains a physical check.
 
 ## Voiceover correction and captions (#224, #345)
 
-The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
-are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
+The narration panel offers Start/Stop alongside hold-to-record. **Across beats** also offers
+**Fit to beat**. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
 Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
 words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
-Undo and Video audio. Narration and Extend beat stay visible together above Hold, Start/Stop and Done. After Undo,
+Undo and Video audio. Narration and both timing choices remain above Hold, Start/Stop and Done. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
@@ -397,7 +398,7 @@ In the editor, tapping a frame in the video strip opens the tools for that clip.
 **Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
 frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
 remain part of the editor audit below.
-The **Snap** magnet in the playback ribbon is available in both views and in Voiceover. With larger
+The **Snap** magnet in the playback ribbon is available in both views and while narrating. With larger
 text or a narrow screen, the time readout moves to its own row above the buttons. On the
 667-point iPhone SE simulator, build 4315 placed the magnet above the midpoint when the
 idle Voiceover panel was open. **Done** returned to the main editor, where the center of the
@@ -453,28 +454,43 @@ open. After the failure cleared, tapping **Delete transcript** again completed t
 
 ## Track buttons
 
-In **Tracks**, tap the target and plus to add a spotlight at the playhead. Tap the
-picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
-videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
-recording. In either view, the **+** menu at the other end of the video track follows the tracks
-from top to bottom. Dividers group the available video sources between **Add Spotlight** and **Voiceover**.
-**Capture** opens the camera for the current draft.
+In **Tracks** and **Cards**, **Camera** on the left opens the recorder for stills or video.
+The right side groups **Screen**, **Videos and photos** and **+** from top to bottom. Shortcuts
+and menu entries use the same insertion point. The full **+** menu also includes **Other Pulse**
+and **Paste** when available. iOS owns the broadcast confirmation and the Photos picker.
 
-The iOS menu keeps this top-to-bottom order when it opens above the button. The available video
-sources in the middle are **Capture**, **Screen**, **Videos and photos** and **Other Pulse**.
-[Previous menu](../screenshots/validation/timeline-shortcuts/menu-before.png) ·
-[Menu grouped by track](../screenshots/validation/timeline-shortcuts/menu.png)
+In **Tracks**, tap **Add Spotlight** above Camera to place a spotlight. Tap the picture or use
+**Aim with buttons** to choose its position. The microphone below Camera opens **Narrate**. After
+**+ → Narrate → Done**, a one-time tip points to the microphone if you have yet to use it.
+The tip lets touches through to the controls. Narration becomes available when the picture
+preview is ready. Cards reserves space on both edges so the scrolling thumbnails stay clear
+of the buttons and the playhead remains centered. In Tracks the filmstrip continues under
+the buttons. If a trim handle is behind a button, scroll that cut toward the playhead.
 
-On the iPhone 17 Pro simulator running iOS 26.0, the three shortcuts fit in the lower half of the
-screen at the default and XXL text sizes. Each had a separate 44 × 44 pt tap target. With empty
-callout and narration tracks, the timeline kept its original 138 pt height. It measured 166 pt
-with a callout, 168 pt with narration and 196 pt with both. One tap paused playback for callout
-placement. The video shortcut inserted a six-second movie inside a clip, and one Undo restored
-the original clip. The microphone opened Voiceover ready to record. Physical thumb reach with
-each hand and spoken VoiceOver remain unverified.
-[Before](../screenshots/validation/timeline-shortcuts/before.png) ·
-[Compact shortcuts](../screenshots/validation/timeline-shortcuts/compact.png) ·
-[Compact shortcuts at XXL](../screenshots/validation/timeline-shortcuts/compact-xxl.png)
+On an iPhone 17 Pro simulator running iOS 26.0, the six Tracks controls and the four Cards
+controls use matching 44 × 28 pt pills with separate 44 × 44 pt targets. The compact timeline
+stayed 138 pt high. We checked both views and both narration timing choices at default and
+maximum Dynamic Type. Camera opened the recorder and the picture button opened Photos.
+Close and Cancel returned to the editor. The + menu opened with all available actions. Cards
+scrolled to the last clip and back to the start. The simulator could not start a real broadcast.
+Camera capture, recording another app, physical reach with either hand and spoken VoiceOver
+still need a device check.
+
+On the iPhone SE (3rd generation) simulator at default text size on iOS 26.0, all six Tracks
+buttons fit below the screen midpoint. The menu and microphone opened the same panel. After
+returning with **Done**, we could tap the microphone with the [tip visible](images/timeline-capture/se-narrate-tip.png).
+In an empty project the microphone was disabled and **+** offered capture and import without
+**Narrate**.
+
+[Tracks before](images/timeline-capture/before-tracks.jpg) ·
+[Tracks after](images/timeline-capture/tracks.jpg) ·
+[Cards before](images/timeline-capture/before-cards.jpg) ·
+[Cards after](images/timeline-capture/cards.jpg) ·
+[Full menu](images/timeline-capture/menu.jpg) ·
+[Narration before](images/timeline-capture/before-narrate.jpg) ·
+[Narration after](images/timeline-capture/narrate.jpg) ·
+[Maximum text](images/timeline-capture/max-across.jpg) ·
+[Tracks at maximum text](images/timeline-capture/max-tracks.jpg)
 
 ## Editor toolbar follow-up (#337)
 

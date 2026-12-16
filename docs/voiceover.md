@@ -1,4 +1,4 @@
-# Voiceover
+# Narration
 
 Pulse records narration on the draft timeline. A take can span video clips. You can
 correct a take from the playhead, edit its transcript, or fit a short overrun to a beat.
@@ -9,52 +9,50 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 Tap the camera button beside Record once per shot. Each tap adds a separate still to the
 timeline. An unnarrated still plays for three seconds. To capture a shot and explain it
-right away, open the recorder’s **+** menu and choose **Capture still and narrate**. Both actions
-are also available under **Tools**.
+right away, choose **+ → Capture still and narrate** or **Tools → Capture & narrate**.
+Pulse opens the narration controls on that shot. Tap **Start** or press **Hold to record**.
+Wait for **Recording…** before you speak. Tap **Stop** or release to save the take.
 
-To narrate later, select a still in the editor and tap **Narrate**, or open **+ → Voiceover**
-and scrub to the shot. Both use the same controls. Press **Hold to record**, speak when
-**Recording…** appears, and release to save. You can also tap **Start** and **Stop**. Tap
-**Done** beside Start to return to the editor.
+To narrate later, move the playhead to the shot and choose **+ → Narrate** in **Cards** or
+**Tracks**. The microphone in **Tracks** opens the same controls.
 
-**Extend beat** sits beside **Narration**. It starts on and Pulse remembers your choice.
+Choose how the picture should follow your voice. Pulse starts with **This beat** and remembers
+your choice.
 
-- **On** keeps the take on its starting beat. The playhead advances to the cut on both a still
-  and a video. At the cut, the playhead and the last picture hold while the microphone keeps
-  recording. Release or tap **Stop** to save.
-- **Off** records across cuts at their existing times. For example, when a video is followed by
-  two stills, a take started on the video stays on that video with Extend on. Switch Extend off
-  to narrate across all three beats.
+- **This beat** keeps the take on the starting beat. A whole camera still or newly imported
+  photo starts narration at the beginning of the shot and resizes to the take, even when the
+  playhead is at the end of a project that ends in a photo. A video starts at the playhead
+  and holds its last frame if you keep speaking past the cut. For example,
+  a five-second take over a three-second video adds a two-second hold. A shorter retake can
+  remove a previous hold.
+- **Across beats** starts at the playhead and keeps the cuts in place. For example, you can
+  narrate a video and the two stills that follow it in one take. Leave **Fit to beat** off
+  to keep your recorded pace.
 
-A whole camera still or newly imported photo starts narration at the beginning of the shot and
-resizes to the recorded audio. A video starts at the playhead. For example, recording for
-five seconds from the beginning of a three-second video plays the three seconds of motion and
-holds its final frame for two more seconds. A shorter retake can remove a previous hold.
-If you narrate across an existing freeze with Extend off, the cuts stay in place while you
-record. Later changes to that hold keep the picture through the last word still audible on
-the frozen frame, including words from a correction recorded with Extend off.
 The video's original motion and source audio play at their edited speed. Only narration plays
 during the hold. Earlier photos stored as video and trimmed or split shots follow the video behavior.
 A photo with a narrated final-frame hold also follows the video behavior after you reset its
 speed. Replacing or undoing the take that needs the hold removes the extra time when no other
 take uses it. A whole photo can then resize to its next narration again.
+If you choose **Across beats** and speak over an existing freeze, later changes to that hold
+keep the picture through the last word still audible on the frozen frame, including corrections.
 
 When applying a project cut or creating an edited copy, a range that keeps part of a video hold
 must also include the end of its moving picture. Pulse asks you to adjust a range that starts
 and ends entirely inside the hold.
 
-The microphone stays ready when you switch Extend between takes. Later beats and their anchored
+The microphone stays ready when you switch timing between takes. Later beats and their anchored
 narration move with the cut. Timed callouts appear in preview and export.
 
 ## Using it
 
-Open a draft in the editor and tap the microphone in **Tracks** or choose **+ → Voiceover** in
-either view. Voiceover opens at the playhead. Scrub to change position.
-To return to saved narration, tap a take in the narration lane: the Voiceover controls reopen
+Open a draft in the editor and tap the microphone in **Tracks** or choose **+ → Narrate** in
+either view. Narration opens at the playhead. Scrub to change position.
+To return to saved narration, tap a take in the narration lane. The controls reopen
 and the playhead moves to the tapped position. Screen-reader activation opens at the take's start.
-In the timeline, tap a video thumbnail to leave **Captions** or an idle **Voiceover** panel.
+In the timeline, tap a video thumbnail to leave **Captions** or an idle narration panel.
 The editor pauses on the tapped picture and shows that clip’s tools. This also works after
-**Retake from word**. To move along the timeline while staying in Voiceover, drag the strip.
+**Retake from word**. To move along the timeline while keeping the narration controls open, drag the strip.
 
 The **Snap** magnet in the playback ribbon places the playhead on a nearby video cut or the start or end of a
 narration take as you drag. Drag farther to leave that edge. A take split by a picture edit
@@ -62,8 +60,10 @@ has an edge at each surviving piece. Tap the magnet to turn snapping off and scr
 **Tracks** and **Cards**, and Pulse remembers your choice the next time you open the editor.
 
 After the microphone is ready, hold **Hold to record** to narrate while the picture plays.
-Release to pause the picture and save one take. The playhead stays at that take's end. Repeat
-for several short takes, or hold for a continuous narration spanning clip boundaries.
+Release to pause the picture and save one take. With **This beat**, a still stays selected
+so you can record again to replace its take.
+With **Across beats**, the playhead stays at the end of the take. Repeat for several short
+takes, or hold for a continuous narration spanning clip boundaries.
 Alternatively, tap **Start**, then **Stop** to save the take. This standard
 button activation is also available to screen readers and Switch Control, without a sustained
 touch. Both controls use the same recording and save workflow.
@@ -74,19 +74,19 @@ The playhead returns to the left edge of the removed take’s timeline bar. If a
 take covers that position, the timeline selects it. You can tap Undo as you release
 a recording, while Pulse is still saving it.
 
-After Undo, **Redo** appears beside it in the lower Voiceover panel. Redo restores the same
+After Undo, **Redo** appears beside it in the lower narration panel. Redo restores the same
 audio, timing, speed and transcript, including any cut the recording made to an earlier take.
 The playhead moves to the end of the restored audio on the timeline, accounting for trims
 and **Fit to beat**. The restored take stays selected even if the next take starts there.
 **Transcript** opens its words, and pressing Undo again removes that same take.
 
 Repeated Redo restores recordings in the reverse order you undid them. Closing and reopening
-the Voiceover panel keeps Redo available. Saving a new recording or leaving the draft editor
+the narration panel keeps Redo available. Saving a new recording or leaving the draft editor
 clears it.
 
 Take numbers follow recording order and stay with each recording. Removing **Take 2**
 leaves **Take 3** labeled **Take 3**. To give a recording your own name, open
-**Voiceover → Transcript**, choose the take, and tap its name beside the pencil. The field starts
+**Narrate → Transcript**, choose the take, and tap its name beside the pencil. The field starts
 with the current name. Enter a name and tap **Save name** to use it on the timeline and in the transcript, or clear
 the field and save to restore the original number. You can name a take before its words
 are transcribed.
@@ -98,7 +98,7 @@ gap adds a take. When existing takes overlap, the newest take at the playhead is
 Other takes keep their placement. If a save fails, Retry uses the original correction point.
 
 The main editor’s **Transcript** shows words from the video clips. For narration, open
-**+ → Voiceover → Transcript**. Choose a word and use **Retake from word** to place the
+**+ → Narrate → Transcript**. Choose a word and use **Retake from word** to place the
 playhead and target that take, then press Record. **Edit word** changes its caption
 text. If a sound produced words nobody said, tap **Delete transcript** and confirm to clear
 all words for that take. If the save fails, the confirmation shows the error and you can tap
@@ -117,9 +117,9 @@ over the frozen ending. Preview and Send use these same timings.
 When you edit narration words in the editor’s **Captions** toolbar, **Undo** restores the previous
 wording and **Redo** reapplies the edit. For example, if you mute a video clip and then delete a
 narration word, the first Undo restores the word. The second Undo restores the clip’s audio.
-In **Voiceover**, **Undo take** still operates on entire recordings.
+In **Narrate**, **Undo take** still operates on entire recordings.
 
-With **Extend beat** off, **Fit to beat** targets the end of the beat containing the playhead when recording starts.
+With **Across beats** selected, **Fit to beat** targets the end of the beat containing the playhead when recording starts.
 Leave the switch off for a continuous take across beats. With fit on, Pulse divides the
 recorded duration by the time from the audio start to the beat end. An eleven-second take
 with ten seconds available plays at 1.10×. Fit preserves pitch and applies when the overrun
@@ -152,7 +152,7 @@ from a take’s timestamp alone.
 
 **Video audio** and **Narration** independently mute those tracks in preview and export.
 Unmuted video audio continues under narration and in gaps. Recording temporarily silences
-preview monitoring without changing either saved mute setting. Tap **Done** to leave Voiceover,
+preview monitoring without changing either saved mute setting. Tap **Done** to close the narration controls,
 then export normally. Takes and mute settings survive reopening the draft.
 
 ## Storage and rendering
@@ -201,7 +201,7 @@ Android plays and exports narration with no setting, so a draft made on an iPhon
 narration when it is opened, sent or exported on Android. The engine's rules are in
 pulse-editor's [voiceover notes](https://github.com/morepriyam/pulse-editor/blob/main/docs/voiceover.md).
 
-Android records narration too (**+ → Voiceover**, or tap a take). Takes are WAV files. The
+Android records narration too (**+ → Narrate**, or tap a take). Takes are WAV files. The
 microphone permission dialog doesn't cancel preparation. Device results and the timing rules
 are in [pulse-editor#31](https://github.com/morepriyam/pulse-editor/pull/31); a measured
 display-latency constant is still open

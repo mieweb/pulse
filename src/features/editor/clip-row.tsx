@@ -40,8 +40,8 @@ const ROW_HEIGHT = STRIP_HEIGHT;
 const BADGE = 18;
 const RADIUS = 10;
 
-// The row is padded half its width on each side, so the scroll offset IS the playhead's place
-// on the row: each clip spans its thumbnail and the gap after it, in proportion to its length.
+// Padding reaches from each edge of the scroll viewport to the centered playhead.
+// Each clip spans its thumbnail and the gap after it, in proportion to its length.
 
 /** Scroll offset for timeline time `t`. */
 function offsetOfTime(starts: readonly number[], total: number, t: number): number {
@@ -108,6 +108,8 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
 });
 
 type Props = {
+  /** Space on each side for shortcuts outside the scroll and reorder viewport. */
+  sideInset: number;
   clips: EditorClip[];
   beatTitles: ReadonlyMap<string, string | null>;
   covers: ReadonlyMap<string, string | null>;
@@ -306,6 +308,7 @@ export function ClipRow(props: Props) {
       }}>
       <Animated.ScrollView
         ref={scrollRef}
+        style={{ marginHorizontal: props.sideInset }}
         horizontal
         showsHorizontalScrollIndicator={false}
         onScroll={onScroll}
@@ -313,7 +316,10 @@ export function ClipRow(props: Props) {
         contentContainerStyle={[
           styles.content,
           // The row ends after the last thumbnail's full slot, including its trailing gap.
-          { paddingLeft: width / 2, paddingRight: width / 2 + (clips.length ? THUMB_GAP : 0) },
+          {
+            paddingStart: width / 2 - props.sideInset,
+            paddingEnd: width / 2 - props.sideInset + (clips.length ? THUMB_GAP : 0),
+          },
         ]}>
         <Animated.View style={thumbnails}>
           <Sortable.Grid

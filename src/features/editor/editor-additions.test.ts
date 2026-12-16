@@ -168,7 +168,7 @@ describe('editorAddActions', () => {
     });
   });
 
-  it('groups available video sources between the single Spotlight action and Voiceover in track order', () => {
+  it('groups available video sources between the single Spotlight action and Narrate in track order', () => {
     const base = { anchorNow, pause: () => {}, importMedia: () => {} };
     const openVoiceover = jest.fn();
     const available = editorAddSections(editorAddActions(base).actions, undefined, openVoiceover);
@@ -188,14 +188,66 @@ describe('editorAddActions', () => {
     const sections = editorAddSections(all, addSpotlight, openVoiceover);
     expect(sections.map((section) => section.map((action) => action.label))).toEqual([
       ['Add Spotlight'],
-      ['Capture', 'Screen', 'Videos and photos', 'Other Pulse'],
-      ['Voiceover'],
+      ['Camera', 'Screen', 'Videos and photos', 'Other Pulse'],
+      ['Narrate'],
     ]);
     sections[0][0].onPress();
     expect(addSpotlight).toHaveBeenCalledTimes(1);
     playhead = 0;
     all[0].onPress();
     expect(record).toHaveBeenCalledWith({ before: 'a', next: 'b' });
+  });
+
+  it('keeps capture and import available without Narrate when there is no preview', () => {
+    const { actions } = editorAddActions({
+      anchorNow,
+      pause: () => {},
+      record: () => {},
+      recordScreen: () => {},
+      importMedia: () => {},
+    });
+    expect(editorAddSections(actions, undefined, undefined)).toEqual([actions]);
+  });
+
+  it('shares camera and screen actions with + and pauses before reading the insertion point', () => {
+    const record = jest.fn();
+    const recordScreen = jest.fn();
+    const pause = jest.fn(() => {
+      playhead = 1200;
+    });
+    const { cameraAction, screenAction, actions } = editorAddActions({
+      anchorNow,
+      pause,
+      record,
+      recordScreen,
+      importMedia: () => {},
+    });
+    expect(cameraAction).toBe(actions.find((action) => action.key === 'record'));
+    expect(screenAction).toBe(actions.find((action) => action.key === 'screen'));
+    for (const action of [cameraAction, screenAction]) {
+      playhead = 0;
+      action!.onPress();
+    }
+    expect(pause).toHaveBeenCalledTimes(2);
+    for (const add of [record, recordScreen]) {
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith({
+        before: 'b',
+        next: 'c',
+        split: { sourceMs: 200, sourceKey: 'b.mp4', rightId: 'right', offsetMs: 200 },
+      });
+    }
+  });
+
+  it('omits unavailable capture shortcuts and their menu items together', () => {
+    const base = { anchorNow, pause: () => {}, importMedia: () => {} };
+    const noCapture = editorAddActions(base);
+    expect(noCapture.cameraAction).toBeUndefined();
+    expect(noCapture.screenAction).toBeUndefined();
+    expect(noCapture.actions).toEqual([noCapture.mediaAction]);
+    const cameraOnly = editorAddActions({ ...base, record: () => {} });
+    expect(cameraOnly.screenAction).toBeUndefined();
+    expect(cameraOnly.actions).toEqual([cameraOnly.cameraAction, cameraOnly.mediaAction]);
   });
 
   it('appends every media type when the playhead is at the end', () => {

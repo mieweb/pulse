@@ -114,7 +114,7 @@ export function planProjectEdit(
   const requireWords = (own: { words: TranscriptWord[]; failed: boolean } | null) => {
     if (!own || own.failed)
       throw new Error(
-        'Generate captions for the audible beats and voiceovers, then try the cue cut again.',
+        'Generate captions for the audible beats and narration, then try the cue cut again.',
       );
     return own.words;
   };
@@ -149,9 +149,7 @@ export function planProjectEdit(
       );
     if (source.voiceoverMuted)
       throw new Error('Unmute the narration track before creating a narration cut.');
-    throw new Error(
-      'Record a voiceover take on the current picture before creating a narration cut.',
-    );
+    throw new Error('Record a narration take on the current picture before creating a cut.');
   }
 
   const windows = joinWindows(ranges);

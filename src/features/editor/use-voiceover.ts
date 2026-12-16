@@ -471,7 +471,10 @@ export function useVoiceover(
     press: () => {
       if (undoing.current || session.current?.phase !== 'ready') return;
       const at = ctl.getPlayheadMs();
-      const startingBeat = recordingBeat(layout, at);
+      // The last photo stays selected at the exact end. A whole-photo take records from
+      // its start, even though there is no timeline left for an across-beats recording.
+      const beatPosition = stillId && at === layout.totalMs ? (layout.starts.at(-1) ?? at) : at;
+      const startingBeat = recordingBeat(layout, beatPosition);
       const segment = startingBeat && segments[startingBeat.index];
       const atStill =
         (extendBeat || stillId) && segment && canNarrateStill(segment) ? segment.id : undefined;

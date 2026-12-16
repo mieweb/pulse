@@ -432,7 +432,7 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   with its editor Undo step in the same transaction. Undo and Redo check the current take and its
   expected text before applying the correction. This keeps later changes made in the separate
   Voiceover transcript intact. A transferred draft remaps the saved caption edits to its own take
-  and recording file. Whole-take Undo in Voiceover holds the removed audio for Redo while that
+  and recording file. Whole-take Undo in the narration panel holds the removed audio for Redo while that
   draft editor is open. Redo restores the same row and any correction trim in one transaction.
   After a new recording or editor exit, the normal media ownership checks reclaim released
   audio. The held-file journal covers cleanup after an interrupted session. A rejected narration
@@ -529,7 +529,7 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 ## Voiceover takes
 
-iOS editor **+ → Voiceover** stores narration as independent draft-level audio takes with source
+The editor’s **+ → Narrate** action stores narration as independent draft-level audio takes with source
 trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, full-draft transfer
 and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
 later correction, to the original beats’ picture windows. Split descendants share their beat’s

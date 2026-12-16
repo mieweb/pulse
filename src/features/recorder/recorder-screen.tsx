@@ -1209,7 +1209,7 @@ export function RecorderScreen({
                   testID="recorder.tools.captureStill"
                 />
                 <RecorderCommandButton
-                  title="Still + voiceover"
+                  title="Capture & narrate"
                   label="Capture still and narrate"
                   icon="mic.fill"
                   disabled={!canCaptureStill}

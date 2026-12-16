@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 
 import { Icon, type IconName } from '@/components/icon';
-import { Accent } from '@/constants/theme';
+import { Accent, MaxTextScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { CommandButton } from './editor-controls';
@@ -76,8 +76,8 @@ export function voiceoverRecordingActions() {
           accessibilityLabel: cancelStartup
             ? 'Cancel microphone startup'
             : recording
-              ? 'Stop recording voiceover'
-              : 'Start recording voiceover',
+              ? 'Stop recording narration'
+              : 'Start recording narration',
           accessibilityHint: extendBeat
             ? cancelStartup
               ? 'Discards this attempt and keeps the beat ready for narration.'
@@ -127,7 +127,7 @@ export function VoiceoverControls({
   const historyActions = [
     {
       label: 'Undo',
-      accessibilityLabel: 'Undo voiceover take',
+      accessibilityLabel: 'Undo narration take',
       icon: 'arrow.uturn.backward' as const,
       id: 'voiceover.undo',
       run: voiceover.undo,
@@ -137,7 +137,7 @@ export function VoiceoverControls({
       ? [
           {
             label: 'Redo',
-            accessibilityLabel: 'Redo voiceover take',
+            accessibilityLabel: 'Redo narration take',
             icon: 'arrow.uturn.forward' as const,
             id: 'voiceover.redo',
             run: voiceover.redo,
@@ -180,12 +180,51 @@ export function VoiceoverControls({
       <PanelCell
         icon={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
         label={label}
+        singleLine
         onPress={() => voiceover.toggleMute(track)}
         disabled={busy}
         accessibilityLabel={`${muted ? 'Unmute' : 'Mute'} ${label.toLowerCase()}`}
         selected={muted}
         testID={`voiceover.mute.${track}`}
       />
+    );
+  };
+  const timingChoice = (thisBeat: boolean) => {
+    const selected = thisBeat === extendBeat;
+    const label = thisBeat ? 'This beat' : 'Across beats';
+    return (
+      <Pressable
+        testID={thisBeat ? 'voiceover.thisBeat' : 'voiceover.acrossBeats'}
+        accessibilityRole="radio"
+        accessibilityLabel={label}
+        accessibilityHint={
+          thisBeat
+            ? 'Matches a whole photo to your take or holds the last video frame while you speak.'
+            : 'Records from the playhead across cuts without changing beat lengths.'
+        }
+        accessibilityState={{ checked: selected, disabled: busy }}
+        disabled={busy}
+        onPress={() => {
+          if (!selected) onToggleExtendBeat();
+        }}
+        style={({ pressed }) => [
+          styles.cell,
+          styles.choice,
+          selected && { backgroundColor: theme.text },
+          (busy || pressed) && styles.dim,
+        ]}>
+        <Text
+          maxFontSizeMultiplier={MaxTextScale}
+          numberOfLines={2}
+          adjustsFontSizeToFit
+          style={[
+            styles.cellLabel,
+            styles.choiceLabel,
+            { color: selected ? theme.background : theme.text },
+          ]}>
+          {label}
+        </Text>
+      </Pressable>
     );
   };
   // Page the secondary tools at large text sizes. The recording choice and the
@@ -241,22 +280,18 @@ export function VoiceoverControls({
       <View style={styles.cells}>
         {!large && audioButton('source')}
         {audioButton('voiceover')}
-        <PanelCell
-          icon={extendBeat ? 'checkmark.circle.fill' : 'circle'}
-          label={`Extend beat · ${extendBeat ? 'On' : 'Off'}`}
-          onPress={onToggleExtendBeat}
-          disabled={busy}
-          accessibilityRole="switch"
-          accessibilityLabel="Extend beat"
-          accessibilityHint="Turn on to hold the final frame of this beat while you keep recording. Turn off to record across beats."
-          checked={extendBeat}
-          testID="voiceover.extendBeat"
-        />
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Narration timing"
+          style={[styles.timing, { backgroundColor: theme.backgroundElement }]}>
+          {timingChoice(true)}
+          {timingChoice(false)}
+        </View>
       </View>
       {large ? (
         <View style={styles.centerRow}>
           <CommandButton
-            label="Previous voiceover tool"
+            label="Previous narration tool"
             icon={I18nManager.isRTL ? 'chevron.right' : 'chevron.left'}
             onPress={() => setToolIndex((toolIndex + tools.length - 1) % tools.length)}
           />
@@ -271,14 +306,16 @@ export function VoiceoverControls({
               disabled={!enabled}
               onPress={tool.run}
               style={[styles.largeTool, !enabled && styles.dim]}>
-              <Text style={[styles.largeLabel, { color: theme.text }]}>
+              <Text
+                maxFontSizeMultiplier={MaxTextScale}
+                style={[styles.largeLabel, { color: theme.text }]}>
                 {tool.label}
                 {tool.value === undefined ? '' : tool.value ? ' · On' : ' · Off'}
               </Text>
             </Pressable>
           )}
           <CommandButton
-            label="Next voiceover tool"
+            label="Next narration tool"
             icon={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
             onPress={() => setToolIndex((toolIndex + 1) % tools.length)}
           />
@@ -310,9 +347,15 @@ export function VoiceoverControls({
           <Pressable
             onPress={voiceover.retry}
             accessibilityRole="button"
-            accessibilityLabel="Retry voiceover"
+            accessibilityLabel="Retry narration"
             style={[styles.record, styles.shortcut, { backgroundColor: theme.backgroundElement }]}>
-            <Text style={[styles.recordText, { color: theme.text }]}>Retry</Text>
+            <Text
+              maxFontSizeMultiplier={MaxTextScale}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.recordText, { color: theme.text }]}>
+              Retry
+            </Text>
           </Pressable>
         ) : (
           <>
@@ -334,6 +377,9 @@ export function VoiceoverControls({
                   />
                 ))}
               <Text
+                maxFontSizeMultiplier={MaxTextScale}
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 style={[
                   styles.recordText,
                   { color: highlightRecording ? '#fff' : theme.background },
@@ -355,6 +401,9 @@ export function VoiceoverControls({
                 />
               ) : (
                 <Text
+                  maxFontSizeMultiplier={MaxTextScale}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
                   style={[styles.recordText, { color: highlightRecording ? '#fff' : theme.text }]}>
                   {actions.toggleText}
                 </Text>
@@ -365,7 +414,7 @@ export function VoiceoverControls({
         <Pressable
           testID="voiceover.done"
           accessibilityRole="button"
-          accessibilityLabel="Done recording voiceover"
+          accessibilityLabel="Done recording narration"
           accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={onDone}
@@ -375,12 +424,19 @@ export function VoiceoverControls({
             { backgroundColor: theme.backgroundElement },
             busy && styles.dim,
           ]}>
-          <Text style={[styles.recordText, { color: theme.text }]}>Done</Text>
+          <Text
+            maxFontSizeMultiplier={MaxTextScale}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.recordText, { color: theme.text }]}>
+            Done
+          </Text>
         </Pressable>
       </View>
       {!!message && (
         <ScrollView style={styles.message}>
           <Text
+            maxFontSizeMultiplier={MaxTextScale}
             accessibilityLiveRegion="polite"
             style={[styles.hint, { color: theme.textSecondary }]}>
             {message}
@@ -404,6 +460,7 @@ function PanelCell({
   accessibilityLabel,
   accessibilityHint,
   selected,
+  singleLine,
   checked,
   testID,
 }: {
@@ -415,6 +472,7 @@ function PanelCell({
   accessibilityLabel?: string;
   accessibilityHint?: string;
   selected?: boolean;
+  singleLine?: boolean;
   checked?: boolean;
   testID?: string;
 }) {
@@ -430,7 +488,13 @@ function PanelCell({
       testID={testID}
       style={({ pressed }) => [styles.cell, (disabled || pressed) && styles.dim]}>
       {icon && <Icon name={icon} size={17} tintColor={theme.text} style={styles.cellIcon} />}
-      <Text style={[styles.cellLabel, { color: theme.text }]}>{label}</Text>
+      <Text
+        maxFontSizeMultiplier={MaxTextScale}
+        numberOfLines={singleLine ? 1 : 2}
+        adjustsFontSizeToFit
+        style={[styles.cellLabel, { color: theme.text }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -447,6 +511,9 @@ const styles = StyleSheet.create({
   largeLabel: { fontSize: 15, textAlign: 'center', fontWeight: '600' },
   root: { paddingHorizontal: 16, gap: 4 },
   cells: { flexDirection: 'row', alignItems: 'stretch' },
+  timing: { flex: 2.4, flexDirection: 'row', borderRadius: 16 },
+  choice: { borderRadius: 16 },
+  choiceLabel: { fontWeight: '600' },
   cell: {
     flex: 1,
     minHeight: TARGET,

@@ -39,6 +39,12 @@ export const TIPS = {
     symbol: 'scissors',
     kind: 'callout',
   },
+  narrate: {
+    title: 'Narrate in one tap',
+    message: 'Tap this microphone to open the same controls as + → Narrate.',
+    symbol: 'mic.fill',
+    kind: 'callout',
+  },
   captions: {
     title: 'Add captions',
     message:

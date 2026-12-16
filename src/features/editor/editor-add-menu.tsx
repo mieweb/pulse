@@ -1,21 +1,40 @@
+import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MenuAction } from '@/components/action-menu';
 import { Icon, type IconName } from '@/components/icon';
 import { ProgressRing } from '@/components/progress-ring';
-import { Opacity } from '@/constants/theme';
 import type { EditorView } from '@/db/settings';
 import { BatchCount } from '@/features/recorder/batch-count';
 import { PlusMenu } from '@/features/recorder/plus-menu';
 import { useTheme } from '@/hooks/use-theme';
 import { editorAddSections } from './editor-additions';
 
-/** The "+" circle's diameter: the recorder's, and a full touch target. */
+/** The full touch target around each compact timeline button. */
 export const ADD_SIZE = 44;
+export const ADD_INSET = 12;
+
+function TrackPill({ pressed, children }: { pressed: boolean; children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={[
+        styles.trackPill,
+        {
+          backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
+          borderColor: theme.border,
+        },
+      ]}>
+      {children}
+    </View>
+  );
+}
 
 /** A fixed 44 pt target beside its track, outside the timeline's scroll and trim gestures. */
 export function TrackButton({
   centerY,
+  edge = 'start',
+  tip,
   icon,
   label,
   hint,
@@ -25,6 +44,8 @@ export function TrackButton({
   plus,
 }: {
   centerY: number;
+  edge?: 'start' | 'end';
+  tip?: ReactNode;
   icon: IconName;
   label: string;
   hint: string;
@@ -43,16 +64,12 @@ export function TrackButton({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.trackTarget, { top: centerY - ADD_SIZE / 2 }]}>
+      style={[
+        styles.target,
+        { position: 'absolute', [edge]: ADD_INSET, top: centerY - ADD_SIZE / 2 },
+      ]}>
       {({ pressed }) => (
-        <View
-          style={[
-            styles.trackPill,
-            {
-              backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
-              borderColor: theme.border,
-            },
-          ]}>
+        <TrackPill pressed={pressed}>
           <Icon
             name={icon}
             size={16}
@@ -67,18 +84,14 @@ export function TrackButton({
               tintColor={disabled ? theme.textSecondary : theme.text}
             />
           )}
-        </View>
+          {tip}
+        </TrackPill>
       )}
     </Pressable>
   );
 }
 
-/**
- * The editor's sticky right-edge "+" adds at this view's playhead position, appending at the end.
- * Drawn like the recorder's "+" (a round 44 pt button with a plus), in the theme's inverted colours so it reads
- * over the clips and the background alike. While selected media is being added it shows a
- * spinner, or a ring once the conversion reports progress, and takes no taps.
- */
+/** The full Add menu shares the shortcut style and shows import progress while busy. */
 export function EditorAddMenu({
   videoActions,
   onAddSpotlight,
@@ -92,7 +105,7 @@ export function EditorAddMenu({
 }: {
   videoActions: MenuAction[];
   onAddSpotlight?: () => void;
-  onOpenVoiceover: () => void;
+  onOpenVoiceover?: () => void;
   /** The "+" was pressed, before the menu opens. */
   onOpen?: () => void;
   busy: boolean;
@@ -122,7 +135,6 @@ export function EditorAddMenu({
         <Pressable
           onPress={onPress}
           disabled={busy}
-          hitSlop={6}
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={hint}
@@ -133,21 +145,28 @@ export function EditorAddMenu({
               : undefined
           }
           testID="editor.addClips"
-          style={({ pressed }) => [
-            styles.button,
-            { backgroundColor: theme.text, borderColor: theme.background },
-            pressed && styles.pressed,
-          ]}>
-          {ring != null ? (
-            <ProgressRing progress={ring} color={theme.background} trackColor={theme.border} />
-          ) : busy ? (
-            <ActivityIndicator size="small" color={theme.background} />
-          ) : (
-            <Icon name="plus" size={24} weight="medium" tintColor={theme.background} />
+          style={styles.target}>
+          {({ pressed }) => (
+            <>
+              <TrackPill pressed={pressed}>
+                {ring != null ? (
+                  <ProgressRing
+                    progress={ring}
+                    size={20}
+                    color={theme.text}
+                    trackColor={theme.border}
+                  />
+                ) : busy ? (
+                  <ActivityIndicator size="small" color={theme.text} />
+                ) : (
+                  <Icon name="plus" size={16} weight="semibold" tintColor={theme.text} />
+                )}
+              </TrackPill>
+              {busy && progressCount ? (
+                <BatchCount text={progressCount} color={theme.text} background={theme.background} />
+              ) : null}
+            </>
           )}
-          {busy && progressCount ? (
-            <BatchCount text={progressCount} color={theme.text} background={theme.background} />
-          ) : null}
         </Pressable>
       )}
     />
@@ -155,9 +174,7 @@ export function EditorAddMenu({
 }
 
 const styles = StyleSheet.create({
-  trackTarget: {
-    position: 'absolute',
-    start: 12,
+  target: {
     width: ADD_SIZE,
     height: ADD_SIZE,
     justifyContent: 'center',
@@ -171,14 +188,4 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 2,
   },
-  button: {
-    width: ADD_SIZE,
-    height: ADD_SIZE,
-    borderRadius: ADD_SIZE / 2,
-    // A ring of the background, so the circle stands off the clip under it.
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pressed: { opacity: Opacity.pressed },
 });

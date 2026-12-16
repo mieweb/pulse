@@ -14,8 +14,8 @@ const pages = [
   {
     title: 'Narration only',
     instruction:
-      'Use this for a demo with a separately recorded voiceover. Pulse keeps the picture wherever a take plays, including pauses inside that take. The voiceover becomes the soundtrack.',
-    tip: 'Open a project with video. If it has no audible narration, add a voiceover in the editor or unmute the narration track.',
+      'Use this for a demo with separately recorded narration. Pulse keeps the picture wherever a take plays, including pauses inside that take. The narration becomes the soundtrack.',
+    tip: 'Open a project with video. If it has no audible narration, choose + → Narrate in the editor or unmute the narration track.',
     image: require('../../../screenshots/validation/ai-edit/project-modes/apply.png'),
     imageLabel: 'AI edit with Narration only selected above Apply to this project.',
     imagePosition: { top: '89%' },
@@ -24,7 +24,7 @@ const pages = [
   {
     title: 'Spoken cue',
     instruction: `Choose a single word from the saved captions. For each match, Pulse keeps the picture around the word’s midpoint. The defaults are “${DEFAULT_CUE_WORD}”, ${DEFAULT_CUE_BEFORE_MS} ms before and ${DEFAULT_CUE_AFTER_MS} ms after. Increase either time to keep more of the action.`,
-    tip: 'If captions are missing, generate them for the audible clips and voiceovers. If no cue matches, check the word in those captions. The edit runs offline using their timing.',
+    tip: 'If captions are missing, generate them for the audible clips and narration. If no cue matches, check the word in those captions. The edit runs offline using their timing.',
     image: require('../../../screenshots/validation/ai-edit/project-modes/cue-settings.png'),
     imageLabel: 'The cue word field and the two timing fields in milliseconds.',
     imagePosition: { top: '57%' },

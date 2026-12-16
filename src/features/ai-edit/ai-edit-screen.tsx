@@ -37,7 +37,7 @@ const PROJECT_MODES = [
     id: 'narration',
     label: 'Narration only',
     description:
-      'Keep the picture wherever a recorded voiceover plays. Use the narration as the audio.',
+      'Keep the picture wherever a narration take plays. Use only the narration as audio.',
   },
   {
     id: 'cue',
