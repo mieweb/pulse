@@ -1347,7 +1347,7 @@ async function commitSegments(
         .run();
     if (receipt) noteHeldFiles(tx, takenFiles(receipt.before));
     if (k > 0 || receipt) {
-      additionHistory = checkpointInsertedClips(
+      const history = checkpointInsertedClips(
         expoDb,
         tx,
         draftId,
@@ -1355,10 +1355,18 @@ async function commitSegments(
         newSegments.map((row) => row.id),
         receipt ? [receipt] : [],
       );
-      if (cut && receipt) assertCutHistoryRetained(tx, draftId, [receipt]);
+      additionHistory = history;
+      // Later inserts can grow the same split's Redo even without a new receipt.
+      if (history.step.splits?.length)
+        assertCutHistoryRetained(
+          tx,
+          draftId,
+          history.step.splits,
+          cut ? undefined : 'This split is too large to keep Undo and Redo. The beat is unchanged.',
+        );
       for (const row of newSegments)
         if (row.stabilization)
-          assertTrackingRetained(tx, draftId, row.id, row.stabilization, additionHistory.stacks);
+          assertTrackingRetained(tx, draftId, row.id, row.stabilization, history.stacks);
     }
     return receipt;
   });

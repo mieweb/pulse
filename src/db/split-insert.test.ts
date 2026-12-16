@@ -60,7 +60,11 @@ import {
   type ClipsAdded,
 } from '@/core/clip-anchor';
 import { env, File } from '@/test-support/expo-fs-node';
-import { registerUndoAdditionOwner } from '@/core/undo-additions';
+import {
+  clearUndoAdditionBatch,
+  markUndoAdditionBatch,
+  registerUndoAdditionOwner,
+} from '@/core/undo-additions';
 import { heldMediaPaths } from '@/core/media-holds';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 // eslint-disable-next-line import/no-restricted-paths -- exercise the real DB/history integration
@@ -2444,6 +2448,48 @@ it('replaces a beat in its slot with its edits and transcript, and replays both 
   expect(restored.callouts).toBe(callouts);
   expect(motion(restored)).toEqual(original);
 });
+
+it.each(['a split', 'a split with insertion', 'a batch extension'])(
+  'rejects %s before a large stabilization path can make Undo fail',
+  async (operation) => {
+    const t = await setup();
+    const batch = operation === 'a batch extension';
+    // Undo needs the original in two places plus both halves. The applied
+    // split stores just one copy, which fits even at 30,000 moving frames.
+    const frames = batch ? 24_000 : 30_000;
+    const crops = Array.from({ length: frames }, (_, i) => ({
+      ms: (i * 1000) / 30,
+      x: (i % 2) / 10,
+      y: 0,
+      w: 0.9,
+    }));
+    const stabilized = {
+      ...t.object('stabilized'),
+      durationMs: 1_000_000,
+      stabilizationSource: t.video,
+      stabilization: JSON.stringify(stabilizationGeometry(crops, 1920, 1080)),
+    };
+    await addSegment(t.d, stabilized);
+    const anchor = t.anchor((await segmentsForDraft(t.d)).at(-1)!, 500_000);
+    const insert = batch ? { ...stabilized, id: `${t.d}-copy` } : t.object('insert');
+    if (batch) {
+      const first = t.object('first');
+      cleanups.push(() => clearUndoAdditionBatch(t.d, 'batch'));
+      for (const row of [first, insert]) markUndoAdditionBatch(t.d, row.id, 'batch');
+      await addSegment(t.d, first, anchor);
+    }
+    const rows = await segmentsForDraft(t.d);
+    const draft = () => conn.getFirstSync('SELECT * FROM drafts WHERE id = ?', t.d);
+    const saved = draft();
+    const count = t.heard.length;
+    await expect(
+      operation === 'a split' ? splitSegment(t.d, anchor) : addSegment(t.d, insert, anchor),
+    ).rejects.toThrow(/split.*Undo and Redo/);
+    expect(await segmentsForDraft(t.d)).toEqual(rows);
+    expect(draft()).toEqual(saved);
+    expect(t.heard).toHaveLength(count);
+  },
+);
 
 it('rejects oversized tracking details even without a prior Undo step, leaving the beat removable', async () => {
   const t = await setup();

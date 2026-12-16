@@ -266,6 +266,11 @@ view, without inserting media or entering Edit. It is also available in the sele
 It is unavailable at existing clip boundaries or the end. This uses
 the same metadata transaction and retained original as split-and-insert: one Undo rejoins the
 original and one Redo restores the halves, including their captions, transcripts and settings.
+Before committing a split, Pulse checks that both the applied edit and its Redo data
+fit the [history limits](#undo-retention). Both halves retain the full stabilization
+recipe, so a long crop path can exceed the JSON budget on Undo. Pulse also checks
+each addition to a batch that started with a split. If the latest addition cannot
+fit, earlier additions stay in place.
 
 Split availability, captured insertion anchors and storage share a 1 ms timeline tolerance at
 both clip edges, after applying speed. Positions within that tolerance use the existing boundary;
