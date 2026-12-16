@@ -280,6 +280,10 @@ Apple's ITMS-90725 SDK warning and the April 2027 upload requirement. Run the wo
 with `upload_to_testflight=false` to validate an archive, then enable upload on `main`
 for the next TestFlight build. Signing continues to use the existing read-only match profiles.
 
+After testing, use [Submit to App Store](.github/workflows/submit-to-app-store.yml) on `main`
+to send the selected TestFlight build to Apple for review. The [release guide](docs/app-store.md)
+covers previewing What's New, submitting the update and releasing it manually after approval.
+
 The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this app is built against. It holds the protocol JSON Schemas that `src/features/upload/core/protocol.gen.ts` is generated from, and it is the server used by the integration suite (see [Testing](#testing)).
 
 **No camera? No problem.** In a dev build, the Home screen has `+ seed` / `clear` buttons that create a "Dev sample" draft from the bundled `assets/dev/` clips — including deliberately mismatched resolution/fps/codec/orientation clips that exercise the export-normalization path — so the full editor is drivable on a simulator. See [assets/dev/README.md](assets/dev/README.md).

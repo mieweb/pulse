@@ -1,0 +1,62 @@
+name: Submit to App Store
+run-name: ${{ inputs.mode }} Pulse ${{ inputs.version }} (${{ inputs.build }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'TestFlight version (for example 2.10.3)'
+        required: true
+        type: string
+      build:
+        description: 'Exact TestFlight build number (for example 84)'
+        required: true
+        type: string
+      mode:
+        description: 'Preview is read-only. Submit sends this build to Apple for review with manual release.'
+        required: true
+        type: choice
+        options:
+          - preview
+          - submit
+        default: preview
+      whats_new:
+        description: "Optional English (US) What's New. Leave blank to generate from merged PRs."
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+# Every version shares one App Store listing. Never interrupt a submission to start another.
+concurrency:
+  group: pulse-app-store-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.repository == 'mieweb/pulse' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check TestFlight build and prepare App Review
+        env:
+          PULSE_VERSION: ${{ inputs.version }}
+          PULSE_BUILD: ${{ inputs.build }}
+          PULSE_MODE: ${{ inputs.mode }}
+          PULSE_WHATS_NEW: ${{ inputs.whats_new }}
+          GH_TOKEN: ${{ github.token }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: node scripts/app-store/submit.mjs
