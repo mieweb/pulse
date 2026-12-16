@@ -69,8 +69,9 @@ jest.mock('@/db/drafts', () => ({
 jest.mock('@/features/recorder/from-another-pulse', () => ({
   useFromAnotherPulse: () => ({ action: null, sheet: null }),
 }));
+let mockScreen = { phase: 'idle', starting: false, importing: false };
 jest.mock('@/features/recorder/screen-take', () => ({
-  useScreenTake: () => ({ phase: 'idle', importing: false }),
+  useScreenTake: () => mockScreen,
 }));
 type ImportOptions = { onWriting: (id: string) => void };
 const mockImport =
@@ -152,6 +153,7 @@ beforeEach(() => {
   mockIndex = 0;
   mockEffects = [];
   mockId = 0;
+  mockScreen = { phase: 'idle', starting: false, importing: false };
   cleanups = [];
   converting = gate();
   mockImport.mockImplementation(() => converting.promise);
@@ -180,6 +182,58 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('paired Mac display', () => {
+  it('waits for openOver, preserves the exact cut and records the returned clip and split together', () => {
+    const onRecordMac = jest.fn();
+    const openOver = jest.fn<(go: () => void) => void>();
+    const pause = jest.fn();
+    props = { ...props, openOver, onRecordMac, pause };
+    const mac = render().actions.find((action) => action.label === 'Mac display')!;
+    expect(mac.icon).toBe('desktopcomputer');
+    mac.onPress();
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(onRecordMac).not.toHaveBeenCalled();
+    openOver.mock.calls[0][0]();
+    expect(onRecordMac).toHaveBeenCalledWith('d', {
+      before: 'a',
+      split: { sourceMs: 1000, sourceKey: 'a', rightId: 'id-1', offsetMs: 1000 },
+    });
+
+    props = { ...props, focused: false };
+    render();
+    const receipt = split('mac-take');
+    noteClipsAdded({ draftId: 'd', segmentIds: ['mac-take'], split: receipt });
+    expect(mockRecord).not.toHaveBeenCalled();
+    props = {
+      ...props,
+      focused: true,
+      clips: ['a', 'mac-take', 'right'].map(clip),
+      layout: { starts: [0, 1000, 3000], totalMs: 6000 },
+    };
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockRecord).toHaveBeenCalledWith(['mac-take'], [receipt], undefined);
+    expect(mockSeek).toHaveBeenCalledWith(3000);
+  });
+
+  it('omits Mac display without pairing and while a phone screen take is active', () => {
+    const mac = () => render().actions.find((action) => action.key === 'mac-display');
+    expect(mac()).toBeUndefined();
+    props.onRecordMac = jest.fn();
+    for (const busy of [
+      { starting: true },
+      { phase: 'live' },
+      { phase: 'stopping' },
+      { importing: true },
+    ]) {
+      mockScreen = { phase: 'idle', starting: false, importing: false, ...busy };
+      expect(mac()).toBeUndefined();
+    }
+    mockScreen = { phase: 'idle', starting: false, importing: false };
+    expect(mac()).toBeDefined();
+  });
 });
 
 describe('editor media batch ownership', () => {

@@ -45,6 +45,8 @@ export type EditorScreenProps = {
    * The editor offers Capture in its Add menu when the shell supplies this callback.
    */
   onAddClips?: (draftId: string, anchor: ClipAnchor) => void;
+  /** Open the paired Mac's capture controls at this editor's insertion point. */
+  onRecordMac?: (draftId: string, anchor: ClipAnchor) => void;
   mediaClipboard?: EditorMediaClipboard;
   /**
    * Screen recording, from the Pulse app (src/features/screen-capture), as the recorder gets it:

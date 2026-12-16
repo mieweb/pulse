@@ -1,5 +1,7 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
+import { Platform } from 'react-native';
 
+import { ScreenFocusProvider } from '@/core/navigation/focus';
 import { NewProjectScreen } from '@/features/project-summary/new-project-screen';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { closeToHome } from '@/shell/standalone/navigation';
@@ -15,12 +17,16 @@ const reviewSummary = (draftId: string) =>
   router.push({ pathname: '/editor', params: { draftId } });
 
 export default function NewProjectRoute() {
+  const focused = useIsFocused();
   return (
-    <NewProjectScreen
-      onClose={closeToHome}
-      onBlankProject={startBlank}
-      onCreated={openProject}
-      onOpenSummary={reviewSummary}
-    />
+    <ScreenFocusProvider focused={focused}>
+      <NewProjectScreen
+        onClose={closeToHome}
+        onBlankProject={startBlank}
+        onDesktopRemote={Platform.OS === 'ios' ? () => router.push('/desktop-remote') : undefined}
+        onCreated={openProject}
+        onOpenSummary={reviewSummary}
+      />
+    </ScreenFocusProvider>
   );
 }

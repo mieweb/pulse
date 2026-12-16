@@ -98,7 +98,14 @@ function ThemedNavigation() {
             <Stack.Screen name="ios-setup" options={fullScreen} />
             <Stack.Screen name="capture-beat" options={fullScreen} />
             <Stack.Screen name="recorder" options={fullScreen} />
-            <Stack.Screen name="new-project" options={{ ...fullScreen, gestureEnabled: false }} />
+            <Stack.Screen
+              name="new-project"
+              options={{
+                presentation: 'transparentModal',
+                animation: 'fade',
+                gestureEnabled: false,
+              }}
+            />
             <Stack.Screen name="export" options={fullScreen} />
             <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="ai-edit" options={{ ...fullScreen, gestureEnabled: false }} />
@@ -152,6 +159,10 @@ function ThemedNavigation() {
                 ),
                 sheetGrabberVisible: true,
               })}
+            />
+            <Stack.Screen
+              name="desktop-remote"
+              options={{ ...fullScreen, gestureEnabled: false }}
             />
             <Stack.Screen name="onboarding" options={{ ...fullScreen, gestureEnabled: false }} />
           </Stack>

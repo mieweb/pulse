@@ -76,6 +76,7 @@ import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
 import { useTip } from '@/features/tips/use-tip';
 import { haptics, muteHaptics } from '@/utils/haptics';
+import { userMessage } from '@/utils/user-message';
 
 /**
  * Lens chips from each lens's focal length, for Android, where CameraX names every lens
@@ -152,6 +153,8 @@ export function RecorderScreen({
   draftId: initialDraftId,
   newDraft: newDraftProp,
   onEdit,
+  onRecordMac,
+  hasPendingTransfer,
   onExport,
   onClose,
   screenCapture,
@@ -230,6 +233,7 @@ export function RecorderScreen({
   } = useRecorder(initialDraftId, newDraft, screenCapture, {
     insertAnchor: initialInsertAnchor,
     reserveForCapture,
+    hasPendingTransfer,
   });
   // Clips copied from another draft go in at the insert cursor, into this draft (made if needed).
   const anotherPulse = useFromAnotherPulse({
@@ -858,6 +862,27 @@ export function RecorderScreen({
     !recordingShownNow() &&
     !recordingShown.get();
 
+  const recordMac = () => {
+    if (!onRecordMac || !canChangePositionNow()) return;
+    const anchor = getInsertAnchor();
+    // A blank recorder and its first Mac take must share one draft, including link context.
+    open(() => {
+      void ensureDraft().then(
+        (id) => {
+          if (mounted.current?.focused()) onRecordMac(id, anchor);
+        },
+        (error: unknown) => {
+          opening.current = false;
+          showToast({
+            kind: 'error',
+            title: 'Couldn’t prepare this project',
+            message: userMessage(error, 'Try again.', 'prepare Mac capture'),
+          });
+        },
+      );
+    });
+  };
+
   const canCaptureStill =
     Boolean(device) &&
     recordEnabled &&
@@ -1129,6 +1154,7 @@ export function RecorderScreen({
                 onCaptureAndNarrate={canCaptureStill ? () => takeStill(true) : undefined}
                 onImport={importMedia}
                 onRecordScreen={recordScreen}
+                onRecordMac={onRecordMac && !historyDisabled ? recordMac : undefined}
                 onFromAnotherPulse={anotherPulse.action?.onPress}
                 // Importing works during a screen take; only a second screen take can't start.
                 screenAvailable={screenCapture != null && !screenLive}

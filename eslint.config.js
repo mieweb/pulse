@@ -51,7 +51,14 @@ const CORE_FEATURES = [
   'logs',
   'embed',
 ].map((f) => `./src/features/${f}`);
-const STANDALONE_FEATURES = ['onboarding', 'about', 'draft-transfer', 'screen-capture', 'ai-edit'];
+const STANDALONE_FEATURES = [
+  'onboarding',
+  'about',
+  'draft-transfer',
+  'screen-capture',
+  'desktop-remote',
+  'ai-edit',
+];
 
 /**
  * Pairing (links, the paired pool and its sheets): standalone-only, and out of the embed's bundle

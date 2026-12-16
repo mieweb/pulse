@@ -2,6 +2,7 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
+  I18nManager,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -16,7 +17,8 @@ import { PrimaryButton } from '@/components/primary-button';
 import { ProjectThumbnail } from '@/components/project-thumbnail';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { CardShadow, MaxTextScale, Opacity, Radius, Spacing } from '@/constants/theme';
+import { MaxTextScale, Opacity, Radius, Spacing, SystemColors } from '@/constants/theme';
+import { useScreenFocused } from '@/core/navigation/focus';
 import { draftDisplayName, draftListQuery } from '@/db/drafts';
 import {
   createSummary,
@@ -27,7 +29,7 @@ import {
 } from '@/db/summaries';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { useNow } from '@/hooks/use-now';
-import { useTheme } from '@/hooks/use-theme';
+import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
 import { formatCount, formatDuration } from '@/utils/format';
 import { formatDateTime } from '@/utils/relative-date';
@@ -39,6 +41,7 @@ import { formatSummaryDate, summaryDateRange, todayDate } from './summary-dates'
 type Props = {
   onClose: () => void;
   onBlankProject: () => void;
+  onDesktopRemote?: () => void;
   onCreated: (draftId: string) => void;
   onOpenSummary: (draftId: string) => void;
 };
@@ -50,9 +53,16 @@ const MODES = [
 ] as const;
 
 /** Standalone project kickoff. Summary copies are ordinary editable projects in the recorder. */
-export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSummary }: Props) {
+export function NewProjectScreen({
+  onClose,
+  onBlankProject,
+  onDesktopRemote,
+  onCreated,
+  onOpenSummary,
+}: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const focused = useScreenFocused();
   const now = useNow(60_000);
   const {
     data: beats,
@@ -116,12 +126,15 @@ export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSum
   const defaultName = `Summary · ${formatSummaryDate(todayDate(now))}`;
   const canCreate = loaded && !queryFailed && matches.length > 0 && !!selection;
 
-  // The full-screen route has no swipe-dismiss. Keep Android Back from leaving mid-copy too.
+  // Preserve the summary draft when returning to the chooser. Never leave mid-copy.
   useEffect(() => {
-    if (!busy) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => true);
+    if (!focused || !summaryOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) setSummaryOpen(false);
+      return true;
+    });
     return () => subscription.remove();
-  }, [busy]);
+  }, [focused, summaryOpen, busy]);
 
   const toggleProject = (id: string) => {
     setError(null);
@@ -153,93 +166,42 @@ export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSum
   };
 
   return (
-    <ThemedView type="groupedBackground" style={styles.fill}>
-      <KeyboardAvoidingView style={styles.fill} behavior="padding">
-        <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
-          <ThemedText type="headline">New project</ThemedText>
-          <Pressable
-            onPress={onClose}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="Close new project"
-            accessibilityState={{ disabled: busy }}
-            style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
-            <Icon name="xmark" size={22} tintColor={theme.text} />
-          </Pressable>
-        </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-          <View style={styles.section}>
-            <ThemedText type="largeTitle" accessibilityRole="header">
-              Start something new
-            </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              Start fresh, or bring your day’s work together.
-            </ThemedText>
-          </View>
-
-          <View style={styles.choices}>
-            {(
-              [
-                {
-                  value: 'blank',
-                  title: 'Blank project',
-                  detail: 'Start with a new recording.',
-                  icon: 'plus',
-                },
-                {
-                  value: 'summary',
-                  title: 'Summary',
-                  detail: 'Collect beats from your projects.',
-                  icon: 'rectangle.stack',
-                },
-              ] as const
-            ).map((option) => (
+    <View
+      style={styles.fill}
+      accessibilityViewIsModal
+      onAccessibilityEscape={() => {
+        if (busy) return;
+        if (summaryOpen) setSummaryOpen(false);
+        else onClose();
+      }}>
+      {!summaryOpen ? (
+        <ProjectChooser
+          onClose={onClose}
+          onBlankProject={onBlankProject}
+          onDesktopRemote={onDesktopRemote}
+          onSummary={() => {
+            setSummaryOpen(true);
+            setError(null);
+          }}
+        />
+      ) : (
+        <ThemedView type="groupedBackground" style={styles.fill}>
+          <KeyboardAvoidingView style={styles.fill} behavior="padding">
+            <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
+              <ThemedText type="headline" accessibilityRole="header">
+                Summary
+              </ThemedText>
               <Pressable
-                key={option.value}
-                onPress={() => {
-                  if (option.value === 'blank') {
-                    onBlankProject();
-                    return;
-                  }
-                  setSummaryOpen(true);
-                  setError(null);
-                }}
+                onPress={onClose}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel={option.title}
-                accessibilityHint={
-                  option.value === 'blank' ? 'Opens the recorder immediately' : option.detail
-                }
-                accessibilityState={{
-                  disabled: busy,
-                  expanded: option.value === 'summary' ? summaryOpen : undefined,
-                }}
-                testID={`new-project.${option.value}`}
-                style={({ pressed }) => [
-                  styles.choice,
-                  {
-                    backgroundColor: pressed ? theme.backgroundSelected : theme.card,
-                    borderColor:
-                      summaryOpen && option.value === 'summary' ? theme.accent : 'transparent',
-                  },
-                ]}>
-                <Icon
-                  name={option.icon}
-                  size={24}
-                  tintColor={
-                    summaryOpen && option.value === 'summary' ? theme.accent : theme.textSecondary
-                  }
-                />
-                <ThemedText type="headline">{option.title}</ThemedText>
-                <ThemedText type="footnote" themeColor="textSecondary">
-                  {option.detail}
-                </ThemedText>
+                accessibilityLabel="Close new project"
+                accessibilityState={{ disabled: busy }}
+                style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
+                <Icon name="xmark" size={22} tintColor={theme.text} />
               </Pressable>
-            ))}
-          </View>
-
-          {summaryOpen && (
-            <>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
               <View style={styles.section}>
                 <ThemedText type="headline" accessibilityRole="header">
                   Summary name
@@ -451,43 +413,148 @@ export function NewProjectScreen({ onClose, onBlankProject, onCreated, onOpenSum
                   Beats are copied into an editable summary. Your source projects stay as they are.
                 </ThemedText>
               </View>
-            </>
-          )}
-        </ScrollView>
+            </ScrollView>
 
-        {summaryOpen && (
-          <View
-            style={[
-              styles.footer,
-              {
-                paddingBottom: Math.max(insets.bottom, Spacing.three),
-                borderTopColor: theme.border,
-              },
-            ]}>
-            <ThemedText type="subheadlineEmphasized" accessibilityLiveRegion="polite">
-              {formatCount(matches.length, 'beat', 'beats')} from{' '}
-              {formatCount(matchingProjectCount, 'project', 'projects')}
-              {matches.length > 0
-                ? ` · ${formatDuration(matches.reduce((sum, beat) => sum + beat.durationMs, 0))}`
-                : ''}
-            </ThemedText>
-            {error && (
-              <ThemedText type="footnote" themeColor="accent" accessibilityRole="alert">
-                {error}
+            <View
+              style={[
+                styles.footer,
+                {
+                  paddingBottom: Math.max(insets.bottom, Spacing.three),
+                  borderTopColor: theme.border,
+                },
+              ]}>
+              <ThemedText type="subheadlineEmphasized" accessibilityLiveRegion="polite">
+                {formatCount(matches.length, 'beat', 'beats')} from{' '}
+                {formatCount(matchingProjectCount, 'project', 'projects')}
+                {matches.length > 0
+                  ? ` · ${formatDuration(matches.reduce((sum, beat) => sum + beat.durationMs, 0))}`
+                  : ''}
               </ThemedText>
+              {error && (
+                <ThemedText type="footnote" themeColor="accent" accessibilityRole="alert">
+                  {error}
+                </ThemedText>
+              )}
+              <PrimaryButton
+                label={busy ? 'Collecting beats…' : 'Create summary'}
+                icon="rectangle.stack"
+                onPress={() => void create()}
+                busy={busy}
+                disabled={busy || !canCreate}
+                testID="new-project.create"
+              />
+              <PrimaryButton
+                label="Back"
+                variant="card"
+                disabled={busy}
+                onPress={() => setSummaryOpen(false)}
+              />
+            </View>
+          </KeyboardAvoidingView>
+        </ThemedView>
+      )}
+    </View>
+  );
+}
+
+function ProjectChooser({
+  onClose,
+  onBlankProject,
+  onDesktopRemote,
+  onSummary,
+}: Pick<Props, 'onClose' | 'onBlankProject' | 'onDesktopRemote'> & { onSummary: () => void }) {
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const mode = useThemeMode();
+  const options = [
+    {
+      id: 'blank',
+      title: 'Blank project',
+      detail: 'Record a video or take a photo',
+      icon: 'camera.fill',
+      color: theme.accent,
+      onPress: onBlankProject,
+    },
+    {
+      id: 'summary',
+      title: 'Summary',
+      detail: 'Combine beats from your projects',
+      icon: 'rectangle.stack',
+      color: SystemColors.indigo[mode],
+      onPress: onSummary,
+    },
+    {
+      id: 'desktop',
+      title: 'Desktop remote',
+      detail: 'Record your Mac’s screen',
+      icon: 'desktopcomputer',
+      color: SystemColors.blue[mode],
+      onPress: onDesktopRemote,
+    },
+  ] as const;
+  return (
+    <View style={[styles.backdrop, { paddingTop: insets.top }]}>
+      <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
+      <View
+        style={[
+          styles.sheet,
+          {
+            backgroundColor: SystemColors.gray6[mode],
+            paddingBottom: Math.max(insets.bottom, Spacing.three),
+            paddingHorizontal: Math.max(insets.left, insets.right, Spacing.three),
+          },
+        ]}>
+        <ScrollView style={styles.chooserScroll} contentContainerStyle={styles.chooserContent}>
+          <ThemedText type="subtitle" accessibilityRole="header">
+            New project
+          </ThemedText>
+          <View style={[styles.choices, { backgroundColor: theme.card }]}>
+            {options.map(
+              ({ id, title, detail, icon, color, onPress }, index) =>
+                onPress && (
+                  <Pressable
+                    key={id}
+                    onPress={onPress}
+                    accessibilityRole="button"
+                    accessibilityLabel={title}
+                    accessibilityHint={detail}
+                    testID={`new-project.${id}`}
+                    style={({ pressed }) => [
+                      styles.choice,
+                      pressed && { backgroundColor: theme.backgroundSelected },
+                    ]}>
+                    <View style={[styles.choiceIcon, { backgroundColor: color }]}>
+                      <Icon name={icon} size={22} weight="medium" tintColor={theme.onAccent} />
+                    </View>
+                    <View
+                      style={[
+                        styles.choiceBody,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.border,
+                        },
+                      ]}>
+                      <View style={styles.choiceText}>
+                        <ThemedText type="headline">{title}</ThemedText>
+                        <ThemedText type="footnote" themeColor="textSecondary">
+                          {detail}
+                        </ThemedText>
+                      </View>
+                      <Icon
+                        name={I18nManager.isRTL ? 'chevron.left' : 'chevron.right'}
+                        size={15}
+                        weight="semibold"
+                        tintColor={theme.textSecondary}
+                      />
+                    </View>
+                  </Pressable>
+                ),
             )}
-            <PrimaryButton
-              label={busy ? 'Collecting beats…' : 'Create summary'}
-              icon="rectangle.stack"
-              onPress={() => void create()}
-              busy={busy}
-              disabled={busy || !canCreate}
-              testID="new-project.create"
-            />
           </View>
-        )}
-      </KeyboardAvoidingView>
-    </ThemedView>
+        </ScrollView>
+        <PrimaryButton label="Cancel" variant="card" onPress={onClose} />
+      </View>
+    </View>
   );
 }
 
@@ -503,15 +570,38 @@ const styles = StyleSheet.create({
   close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   content: { padding: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.four },
   section: { gap: Spacing.two },
-  choices: { flexDirection: 'row', gap: Spacing.two },
-  choice: {
+  backdrop: {
     flex: 1,
-    padding: Spacing.three,
-    gap: Spacing.two,
-    borderRadius: Radius.card,
-    borderWidth: 2,
-    ...CardShadow,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.48)',
   },
+  sheet: {
+    flexShrink: 1,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: Spacing.four,
+    gap: Spacing.three,
+  },
+  chooserScroll: { flexGrow: 0 },
+  chooserContent: { gap: Spacing.three },
+  choices: { borderRadius: Radius.card, overflow: 'hidden' },
+  choice: { flexDirection: 'row', alignItems: 'center', paddingStart: Spacing.three, gap: 12 },
+  choiceIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  choiceBody: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingEnd: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  choiceText: { flex: 1, gap: Spacing.half },
   input: {
     fontSize: 17,
     minHeight: 52,

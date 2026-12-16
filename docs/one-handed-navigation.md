@@ -601,15 +601,19 @@ survive repositioning; controls that already have sufficient target size can sti
   small route integration sends View last summary to Edit using the existing push, preserving
   the form underneath. Summary selection, copying, timestamps and data queries remain main's
   implementation; see [persistence](persistence.md#summary-projects).
-  **P1 under #310:** the chooser's Close is at the top with no lower Cancel; Blank/Summary,
-  name entry, last-summary review, mode selection and Select all occupy scrolling content.
-  The Summary count/error/Create footer is lower, but appears only with the Summary form open.
+  The [updated chooser](../screenshots/validation/desktop-remote/README.md#project-choices-and-scanner-preview)
+  puts Blank project, Summary and the optional Desktop remote in a bottom sheet with a fixed
+  Cancel. Summary has a lower Back button alongside the existing count/error/Create controls.
+  **P1 under #310:** name entry, last-summary review, mode selection and Select all occupy
+  scrolling content. Physical reach with both hands and screen-reader behavior remain unverified.
   The [inline date calendar](../src/features/project-summary/summary-date-range.tsx) is app-owned,
   including month arrows, day cells and Today/Yesterday shortcuts; it is not an OS-picker
   exception. Review lower reach, keyboard states, selection and date/month controls while
-  preserving the busy-copy dismissal lock. The route disables swipe-dismiss, so a reachable
-  button alternative is needed in that follow-up. The new chooser is not counted as a completed
-  one-handed flow merely because Blank eventually reaches the lower recorder controls.
+  preserving the busy-copy dismissal lock. Exercise Back and Cancel with the keyboard visible.
+  In **+ → Mac display**, the [audio choices](../screenshots/validation/desktop-remote/README.md#choose-an-audio-input)
+  sit above the fixed shutter. Start and Stop provide a tap alternative to holding. Back
+  remains at the bottom after the transfer. Both choices stacked at Accessibility Large
+  on iPhone 16e Simulator. Verify VoiceOver and physical thumb reach with each hand.
 - [PR #326](https://github.com/mieweb/pulse/pull/326) adds direct **Split at playhead** to both
   [MainToolbar and ClipToolbar](../src/features/editor/clip-toolbar.tsx), with availability and
   busy guards in the [editor](../src/features/editor/editor-screen.tsx). The integrated lower

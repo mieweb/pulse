@@ -68,6 +68,7 @@ export function useEditorAdditions({
   leaveEditMode,
   openOver,
   onAddClips,
+  onRecordMac,
   onNarrateStill,
   screenCapture,
   placeLabels,
@@ -93,7 +94,7 @@ export function useEditorAdditions({
   onNarrateStill?: (segmentId: string) => void;
   /** Open a screen over the editor, once its pending writes are stored. */
   openOver: (go: () => void) => void;
-} & Pick<EditorScreenProps, 'onAddClips' | 'screenCapture' | 'placeLabels'>) {
+} & Pick<EditorScreenProps, 'onAddClips' | 'onRecordMac' | 'screenCapture' | 'placeLabels'>) {
   // Not compiled by the React Compiler, as the editor screen it came out of isn't.
   'use no memo';
   // Capture this view's insertion position when an action is chosen, before media preparation.
@@ -102,6 +103,7 @@ export function useEditorAdditions({
   const media = useImportMedia();
   const screen = useScreenTake(screenCapture);
   const screenLive = screen.phase !== 'idle';
+  const screenFree = !screenLive && !screen.starting && !screen.importing;
   const otherAnchor = useRef<ClipAnchor>(END);
   const anotherPulse = useFromAnotherPulse({
     draftId,
@@ -125,8 +127,12 @@ export function useEditorAdditions({
     anchorNow,
     pause,
     record: onAddClips && ((anchor) => openOver(() => onAddClips(draftId, anchor))),
+    recordMac:
+      onRecordMac && screenFree
+        ? (anchor) => openOver(() => onRecordMac(draftId, anchor))
+        : undefined,
     recordScreen:
-      screenCapture && !screenLive && !screen.starting && !screen.importing
+      screenCapture && screenFree
         ? (anchor) => void screenCapture.start(async () => draftId, true, anchor)
         : undefined,
     importMedia: (anchor) =>

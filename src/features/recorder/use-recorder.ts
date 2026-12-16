@@ -101,7 +101,12 @@ export function useRecorder(
   {
     insertAnchor: initialAnchor = END,
     reserveForCapture = false,
-  }: { insertAnchor?: ClipAnchor; reserveForCapture?: boolean } = {},
+    hasPendingTransfer,
+  }: {
+    insertAnchor?: ClipAnchor;
+    reserveForCapture?: boolean;
+    hasPendingTransfer?: (draftId: string) => boolean;
+  } = {},
 ) {
   const cameraRef = useRef<CameraRef>(null);
   const [draftId, setDraftId] = useState<string | null>(initialDraftId ?? null);
@@ -308,8 +313,9 @@ export function useRecorder(
   const draftIdRef = useRef<string | null>(initialDraftId ?? null);
   const segmentCount = useRef(0);
   const everHadSegments = useRef(false);
-  // The shell's screen recording, read once (like the draft id) for the unmount below.
+  // Shell ports are stable for the recorder's lifetime. Query live transfers at unmount.
   const screenCaptureRef = useRef(screenCapture);
+  const hasPendingTransferRef = useRef(hasPendingTransfer);
   useEffect(() => {
     draftIdRef.current = draftId;
   }, [draftId]);
@@ -323,8 +329,14 @@ export function useRecorder(
     if (importRunningRef.current || stillWrites.current) return;
     const id = draftIdRef.current ?? sessionDraftId.current;
     const safeToDelete = sessionDraftId.current != null || everHadSegments.current;
-    // A screen take (or its import) for this draft still brings it a clip.
-    if (id && segmentCount.current === 0 && safeToDelete && !screenCaptureRef.current?.holds(id)) {
+    // An incoming screen take or Mac transfer can still supply the first clip.
+    if (
+      id &&
+      segmentCount.current === 0 &&
+      safeToDelete &&
+      !screenCaptureRef.current?.holds(id) &&
+      !hasPendingTransferRef.current?.(id)
+    ) {
       // The count can lag a clip that just landed (a screen recording's import): the db decides.
       void (async () => {
         // An editor can have taken its last clip out for Redo. Let that checkpoint finish before
