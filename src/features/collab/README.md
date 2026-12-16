@@ -1,18 +1,20 @@
 # Pulse working documents
 
-The [collaboration plan](https://github.com/mieweb/pulse/blob/20d4e23f65cafffe6ffdf5e920406ef5180ee540/docs/collaborative-editing-plan.md)
-makes each Pulse document authoritative. This implementation can save and reopen a subset of the
-editable cut, merge offline edits and populate the [library browser](../../../docs/persistence.md#browse-the-library).
-**Existing drafts still depend on `pulse.db`.** Recording, the editor, movie export, transfers and
-library backups still use their existing persistence paths. No automatic conversion runs.
+Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone
+and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
+keeps a replica. SQLite holds rebuildable library entries for these documents. The original
+[collaboration plan](https://github.com/mieweb/pulse/blob/20d4e23f65cafffe6ffdf5e920406ef5180ee540/docs/collaborative-editing-plan.md)
+also covers migration of personal drafts, which still depend on `pulse.db`.
 
 ## Reading and committing a revision
 
 [PulseDocument](document.ts) opens an app-owned working directory directly. The versioned
 `pulse.yaml` includes the title, stable beat and asset IDs, order, trims, conflicting proposals,
-plain caption text and SHA-256 keys for the required Yjs updates and pending deliveries.
-`history/<key>` holds the exact update bytes. The test format uses one original per beat under
-`media/<assetId>`. Never treat a transfer archive's supplemental YAML as a working revision.
+plain caption text, owner, validated editor metadata and SHA-256 keys for the required Yjs updates
+and pending deliveries. `history/<key>` holds the exact update bytes. `media/<assetId>` holds the
+originals, named by SHA-256 and extension. Multiple beats can reference one file. Keep the folder
+together. YAML alone cannot reconstruct concurrent edits. A transfer archive's supplemental YAML
+uses a different format.
 
 1. Open by verifying the supported format, update digests and agreement between YAML and replay.
    On damage, offer a verified `pulse.yaml.previous` read-only. Keep all recovery inputs.
@@ -31,22 +33,88 @@ the winning move then hid B entirely. [The regression tests](concurrent-undo.tes
 other move to survive Undo and the winning position to return on Redo. A delete remains effective
 until its author undoes it. A conflicting trim shows the last agreed range and stores both choices.
 
-## Verification and open work
+## Nearby connections
 
-Use Node 24.3 or later in the Node 24 series with the root lockfile.
+The owner's iPhone admits each new device. The [room](room.ts) advertises opaque channel IDs with
+Bonjour and uses the [same Swift transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
+on both platforms. TLS 1.2 uses a 256-bit pre-shared secret with AES-128-GCM. The code grants access
+to whoever redeems it first. Share it privately. Display names are chosen by participants, without
+account verification. The owner identity in the document is fixed. Permissions are per device.
+
+- A [pairing code](access.ts) is a ten-minute, single-use bearer credential. The owner creates a
+  separate key for each admitted device and a separate key for each linked Mac and editor pair.
+  Only the owner can issue invitations or revoke access. A Mac cannot admit new editors. Renewal
+  of alternate connections requires contact with the owner. Permissions last up to 24 hours and
+  refresh every six hours while connected. Stopping one host leaves the other hosts available.
+- The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
+  `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
+  Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
+  installation. There is no ownership recovery, transfer or automatic re-enrollment after leaving.
+  An offline device may learn only that its old connection no longer works.
+- On connection, devices exchange committed record IDs. Each requests missing records, checks the
+  digest, merges, validates and publishes before sending an acknowledgment. A peer's next inventory
+  also proves receipt if the connection dropped. Pending IDs track the first durable peer receipt.
+  Other peers independently request any records they lack. Keep downloads and saved edits when a
+  device leaves. Access control cannot withdraw copies already made by another editor.
+- [Originals](originals.ts) transfer only when missing, one 128 KiB chunk at a time. A first-chunk
+  probe recovers the file length, even after an interrupted final write. Verify the full digest
+  before publishing or advertising availability. An edit can arrive before its recording.
+  [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per inventory and
+  1,400,000 bytes of initial edit data per invitation. Large histories need further work.
+- [The draft bridge](draft-bridge.ts) copies a snapshot in either direction. It validates
+  [editor metadata](editor-metadata.ts), verifies media and uses the existing transactional copy
+  path for a private draft. Legacy Undo, jobs, settings and upload credentials stay private.
+  Original media, including hidden footage, can be recovered by an invited editor. Unsupported
+  cuts and incompatible legacy caption edits block copying. A shared edit never writes to the
+  source draft. Record into a personal draft or add existing video to the shared timeline.
+
+## Build and verify
+
+Use Node 24.3 or later in the Node 24 series, the root lockfile and Xcode on macOS. Rebuild the
+native iOS app with the new Expo module and Bonjour declarations. The simulator requires ad hoc
+signing for Keychain access. Its listener accepts connections only through the local Mac's
+loopback interface. Device builds restrict incoming connections to the local link.
 
 ```sh
 npm ci
+npm run ios
+node scripts/nearby-mac/build.mjs
+open "tmp/Pulse Nearby.app"
+```
+
+The [Mac builder](../../../scripts/nearby-mac/build.mjs) targets macOS 14 or later on the build
+machine's architecture. It bundles Node, a SwiftUI window and local transport and commit helpers.
+Use the official Node distribution with its LICENSE file. The app is ad hoc signed for development.
+The process runs with the app. It requires no daemon, remote server or PulseVault deployment.
+
+```sh
 npm test -- --runInBand src/features/collab src/features/library-catalog src/core/commit-pulse-revision.test.ts src/utils/file-store.test.ts
 modules/pulse-revision/tests/check.sh
 node scripts/collab-runtime/run.mjs
+python3 modules/pulse-nearby/tests/smoke.py
+node scripts/nearby-mac/check.mjs
 ```
 
-The [runtime instructions](../../../scripts/collab-runtime/README.md) include macOS prerequisites
-and an isolated reproduction of the **yorm 0.1.0 persistence failure**. In that test the peer saw
-the rename before storage started. After an injected append or snapshot failure, restart lost it.
-No relay is connected. A service must verify membership, durably persist and replay accepted updates,
-return idempotent receipts, and protect immutable originals before live editing is enabled.
+The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing
+and restart. The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
+and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
+offline restart, convergence and revocation. Fixture commands are excluded from production builds.
+The [runtime instructions](../../../scripts/collab-runtime/README.md) also include an isolated
+reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
+
+## Evidence and remaining work
+
+Two iOS 27.3 simulators (17 Pro and 16e) and the Mac service connected with a two-beat synthetic
+recording. With the owner in the background, the editor renamed a beat and the Mac trimmed it.
+After the Mac stopped hosting, a local caption survived an editor restart. Reconnecting the owner
+produced identical beats and revision digests, four verified records and one identical original on
+each replica, with no pending IDs. After revocation the editor made a private draft. A selection
+export with unrelated `endpoint_grants` and `endpoints` tables had both beats, the caption, one
+unchanged recording and no grants. See the [phone flow evidence](../../../docs/one-handed-navigation.md#nearby-editing).
+
+A separate SwiftUI harness drove the Mac service through Undo, Redo, adding a movie, saving and
+relaunching, and rendered the library offscreen. Visible Mac playback and interaction, physical
+device networking, background suspension on hardware and battery impact remain unverified.
 
 On the iPhone 17 Pro simulator with iOS 27.3 a temporary entry point ran the actual native writer
 against a synthetic recording. It saved a Unicode title and trim, refused a stale edit, then
@@ -56,16 +124,16 @@ All ten files had the same SHA-256 digests before and after. The host interrupti
 simulator run leave phone power loss and native Android runtime behavior unverified.
 
 The [host engine tests](../../../scripts/collab-runtime/suite.mjs) cover Hermes and JavaScriptCore,
-including a project transferred between engines. The desktop app, physical devices, live transport,
-full media editing and the 1 GB performance comparison remain unverified. Before switching ownership,
+including a project transferred between engines. Full editor and rendered movie parity on multiple devices and the 1 GB performance
+comparison remain unverified. Before switching ownership,
 protect all legacy write, recovery, retention and backup paths and prove lossless migration of the
 fields below. The legacy folder deletion guard retains recognizable document and recovery files.
 
 ## Proposed field ownership
 
-Today [SQLite holds the live drafts](../../../docs/persistence.md). This map groups the
-[current fields](../../db/schema.ts) by their intended destination. The proof does not migrate rows
-or change [existing transfers and backups](../../db/project.ts).
+Today [SQLite holds personal drafts](../../../docs/persistence.md). This map groups the
+[current fields](../../db/schema.ts) by their intended destination for future migration.
+[Existing transfers and backups](../../db/project.ts) cover personal drafts.
 
 - **Project.** Keep `drafts.id`, name, description and its generated flag, dates, summary marker
   and cutoff, creation source, caption placement and switches, and both audio mutes in the document.

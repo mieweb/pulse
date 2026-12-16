@@ -6,9 +6,15 @@ import { encodeUtf8 } from 'lib0/string';
 import { parse, stringify } from 'yaml';
 import * as Y from 'yjs';
 
+import { playbackDuration } from './editor-metadata';
+
 type Placement = { beatId: string; token: string };
 type Cut = { id: string; startMs: number; endMs: number; observed: string[] };
+export type Owner = { id: string; name: string };
 export type BeatInput = {
+  editor?: string;
+  startMs?: number;
+  endMs?: number;
   id: string;
   title: string;
   assetId: string;
@@ -21,6 +27,8 @@ export type Manifest = {
   version: 1;
   id: string;
   title: string;
+  owner?: Owner;
+  editor?: string;
   revision: string;
   beats: ReturnType<Replica['beat']>[];
   history: string[];
@@ -39,6 +47,14 @@ export function parseManifest(yaml: string): Manifest {
     typeof m.id !== 'string' ||
     !m.id ||
     typeof m.title !== 'string' ||
+    (m.owner !== undefined &&
+      (!m.owner ||
+        typeof m.owner.id !== 'string' ||
+        !/^[0-9a-f]{32}$/.test(m.owner.id) ||
+        typeof m.owner.name !== 'string' ||
+        !m.owner.name.trim() ||
+        m.owner.name.length > 60)) ||
+    (m.editor !== undefined && typeof m.editor !== 'string') ||
     !Array.isArray(m.beats) ||
     !Array.isArray(m.history) ||
     !m.history.length ||
@@ -71,7 +87,9 @@ export class Replica {
   private readonly doc = new Y.Doc();
   private readonly meta = this.doc.getMap<string>('project');
   private readonly sources =
-    this.doc.getMap<Pick<BeatInput, 'assetId' | 'sourceDurationMs' | 'title'>>('sources');
+    this.doc.getMap<Pick<BeatInput, 'assetId' | 'sourceDurationMs' | 'title' | 'editor'>>(
+      'sources',
+    );
   private readonly inserted = this.doc.getMap<boolean>('inserted');
   private readonly order = this.doc.getArray<Placement>('order');
   private readonly history = new Map<string, Uint8Array>();
@@ -104,11 +122,28 @@ export class Replica {
     });
   }
 
-  static create({ id, title, beats }: { id: string; title: string; beats: BeatInput[] }) {
+  static create({
+    id,
+    title,
+    beats,
+    owner,
+    editor,
+  }: {
+    id: string;
+    title: string;
+    beats: BeatInput[];
+    owner?: Owner;
+    editor?: string;
+  }) {
     if (!id) throw new Error('Missing project ID');
     const seed = new Replica();
     seed.meta.set('id', id);
     seed.meta.set('title', title);
+    if (owner) {
+      seed.meta.set('ownerId', owner.id);
+      seed.meta.set('ownerName', owner.name);
+    }
+    if (editor) seed.meta.set('editor', editor);
     beats.forEach((beat, i) => seed.insert(beat, beats[i - 1]?.id ?? null));
     const initial = Y.encodeStateAsUpdate(seed.doc);
     seed.history.set(digest(initial), initial);
@@ -116,20 +151,38 @@ export class Replica {
   }
 
   private insert(
-    { id, title, assetId, sourceDurationMs, caption }: BeatInput,
+    {
+      id,
+      title,
+      assetId,
+      sourceDurationMs,
+      caption,
+      editor,
+      startMs = 0,
+      endMs = sourceDurationMs,
+    }: BeatInput,
     after: string | null,
   ) {
     if (
       !id ||
       this.sources.has(id) ||
       !assetId ||
-      !Number.isSafeInteger(sourceDurationMs) ||
+      !Number.isFinite(sourceDurationMs) ||
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs) ||
+      startMs < 0 ||
+      endMs > sourceDurationMs ||
+      startMs >= endMs ||
       sourceDurationMs <= 0
     ) {
       throw new Error('Invalid or duplicate beat');
     }
     this.place(id, after);
-    this.sources.set(id, { assetId, sourceDurationMs, title });
+    this.sources.set(id, { assetId, sourceDurationMs, title, ...(editor ? { editor } : {}) });
+    if (startMs !== 0 || endMs !== sourceDurationMs) {
+      const op = uuidv4();
+      this.doc.getMap<Cut>('cuts:' + id).set(op, { id: op, startMs, endMs, observed: [] });
+    }
     this.inserted.set(id, true);
     if (caption) this.doc.getText('caption:' + id).insert(0, caption);
   }
@@ -170,6 +223,38 @@ export class Replica {
     this.edit(() => this.doc.getText('caption:' + id).insert(0, text));
   }
 
+  setCaption(id: string, text: string) {
+    if (!this.sources.has(id)) throw new Error('Unknown beat');
+    const caption = this.doc.getText('caption:' + id);
+    const prior = caption.toString();
+    if (prior === text) return;
+    // Keep unchanged runs and their Yjs identity so independent edits still merge.
+    const before = Array.from(prior),
+      after = Array.from(text);
+    let start = 0,
+      end = 0;
+    while (start < before.length && before[start] === after[start]) start++;
+    while (
+      end < Math.min(before.length, after.length) - start &&
+      before[before.length - 1 - end] === after[after.length - 1 - end]
+    )
+      end++;
+    const offset = before.slice(0, start).join('').length;
+    const remove = before.slice(start, before.length - end).join('').length;
+    const insert = after.slice(start, after.length - end).join('');
+    this.edit(() => {
+      if (remove) caption.delete(offset, remove);
+      if (insert) caption.insert(offset, insert);
+    });
+  }
+
+  get canUndo() {
+    return this.undoManager.canUndo();
+  }
+  get canRedo() {
+    return this.undoManager.canRedo();
+  }
+
   remove(id: string) {
     this.edit(() => this.doc.getArray<boolean>('deleted:' + id).push([true]));
   }
@@ -178,8 +263,8 @@ export class Replica {
     const source = this.sources.get(id);
     if (
       !source ||
-      !Number.isSafeInteger(startMs) ||
-      !Number.isSafeInteger(endMs) ||
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs) ||
       startMs < 0 ||
       startMs >= endMs ||
       endMs > source.sourceDurationMs
@@ -203,15 +288,17 @@ export class Replica {
     const source = this.sources.get(id);
     if (!source) throw new Error('Unknown beat');
     const cuts = this.doc.getMap<Cut>('cuts:' + id);
+    const cut = choices(
+      [...cuts.keys()].sort().map((k) => cuts.get(k)!),
+      source.sourceDurationMs,
+    );
     return {
       id,
       ...source,
       title: this.current('title:' + id) ?? source.title,
       caption: this.doc.getText('caption:' + id).toString(),
-      ...choices(
-        [...cuts.keys()].sort().map((k) => cuts.get(k)!),
-        source.sourceDurationMs,
-      ),
+      ...cut,
+      durationMs: playbackDuration(source.editor, cut.startMs, cut.endMs),
     };
   }
 
@@ -261,6 +348,10 @@ export class Replica {
       format: 'pulse-document',
       version: 1,
       id: this.meta.get('id')!,
+      ...(this.meta.has('ownerId')
+        ? { owner: { id: this.meta.get('ownerId')!, name: this.meta.get('ownerName')! } }
+        : {}),
+      ...(this.meta.has('editor') ? { editor: this.meta.get('editor')! } : {}),
       title: this.current('project-title') ?? this.meta.get('title')!,
       revision: digest([...history].sort().join('')),
       beats: this.beats,
@@ -274,6 +365,18 @@ export class Replica {
       yaml: stringify(this.manifest()),
       files: new Map([...this.history].map(([key, bytes]) => [key, bytes.slice()])),
     };
+  }
+
+  static fromUpdate(update: Uint8Array) {
+    const replica = new Replica();
+    replica.receive(update);
+    return replica;
+  }
+
+  update(key: string) {
+    const record = this.history.get(key);
+    if (!record) throw new Error('Unknown Pulse update');
+    return record.slice();
   }
 
   static open({ yaml, files }: Saved) {

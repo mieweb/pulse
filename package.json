@@ -64,7 +64,8 @@
     "react-native-zip-archive": "9.5.3",
     "whisper.rn": "0.7.4",
     "yaml": "2.9.0",
-    "yjs": "13.6.33"
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@jest/globals": "^29.7.0",

@@ -1,8 +1,12 @@
 # Persistence
 
-Pulse keeps its library in one place: the SQLite database `pulse.db`, plus the media files its
-rows point to under `Documents/drafts/`. A `.pulse` file is a complete copy of drafts or of the
-whole library, made on demand to share, back up or restore. The app never runs on that copy.
+A **shared Pulse** lives in its own folder. Its [working document](../src/features/collab/README.md)
+owns the timeline, edit history and references to recordings. The library's SQLite catalog can
+be rebuilt from the documents and files. [Nearby editing](#edit-a-pulse-together) works offline.
+
+**Existing drafts** still use `pulse.db` and the files its rows point to under `Documents/drafts/`.
+A `.pulse` export or library backup contains a snapshot of those drafts. It does **not** back up
+the separate shared documents, their pending edits or access permissions.
 
 PulseKit, Pulse inside another app, keeps one such library per signed-in person, each in a folder
 of its own (a namespace), and adds three tables that never leave the phone: the upload outbox, the
@@ -20,7 +24,8 @@ The [catalog](../src/features/library-catalog/catalog.ts) lives in `pulse-librar
 this library's cache directory. It contains project pointers and summaries, beat IDs and media
 references, file metadata and inaccessible paths. It can be rebuilt. Keep the separate `pulse.db`,
 which still owns existing drafts. A verified [working document](../src/features/collab/README.md)
-supplies its own listing and appears read-only in this browser until editor migration is complete.
+supplies its own listing. Tap a shared beat to open it when this device has a local membership
+record. Files discovered without that record stay visible in the catalog.
 
 The scanner checks the active library after launch, on resume, when opening the browser and
 after relevant database or root folder changes. Use **Rescan** for outside changes deep inside
@@ -32,6 +37,34 @@ The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-cat
 [On disk](images/library-catalog/files.png) and [search with extra-large accessibility text](images/library-catalog/search.png).
 The search field, view switches, Rescan and Close are at the bottom. The simulator covered default
 and enlarged text. VoiceOver, RTL, small phones and physical reach with either hand remain unverified.
+
+## Edit a Pulse together
+
+1. On iPhone, open a draft's **… → Collaborate**. Enter your display name and review which
+   recordings you'll share. **Create shared Pulse** makes an independent project. Your original
+   draft and its Undo history stay on this phone. Editors can keep copies of the source media,
+   including footage outside the visible trims.
+2. Open **Sharing** on the owner's iPhone. Use **Invite editor** for another person or **Link my Mac**
+   for a trusted Mac that can host while the phone is away. Send each single-use code privately.
+   It expires after ten minutes. Anyone who gets it first can claim its permissions.
+3. Keep the project open on the owner's phone and allow local network access. On another iPhone,
+   choose **Library → Shared Pulses → Join**. On a [Mac](../src/features/collab/README.md#build-and-verify),
+   choose **Join a Pulse**. Enter a display name, paste the invitation and join. Only one project
+   per app can sync at a time. Reopen the project after restarting the phone app.
+4. Rename, reorder, trim or remove beats, edit captions, or add video. Each device saves locally.
+   A linked Mac can continue hosting for authorized editors while its app is running and its
+   permission is current. If no host is available, keep editing. The next connection exchanges
+   the saved changes. When two people trim the same beat differently, choose a range to resolve it.
+5. For full editing or export, use **Copy to drafts** on iPhone. This creates an independent draft
+   from the selected revision once the originals are available and trim conflicts are resolved.
+   Later changes to the draft stay private. Keep the shared document for continued collaboration.
+
+**Owner** identifies the person who shared the project. **Host** identifies the device currently
+coordinating edits. Hosting can change without transferring ownership. The owner can revoke a
+device in **Sharing**. A disconnected Mac can continue serving an authorized editor until it
+reconnects or its 24-hour permission expires. Leaving or receiving a revocation saves a read-only
+local copy. Previously downloaded recordings remain on that device. Rejoining an ended membership
+on the same installation is currently unsupported. See the [access and recovery limits](../src/features/collab/README.md#nearby-connections).
 
 ## Captured still beats
 

@@ -1,0 +1,195 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { cutBounds } from '../../src/features/collab/editor-metadata';
+import { Room } from '../../src/features/collab/room';
+import { randomId, accessSchema } from '../../src/features/collab/access';
+import { PulseDocument } from '../../src/features/collab/document';
+import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
+import { resources, root } from './storage.mjs';
+
+const transport = spawn(join(resources, 'nearby'), [], { stdio: ['pipe', 'pipe', 'inherit'] });
+const send = (frame) => transport.stdin.write(JSON.stringify(frame) + '\n');
+const events = createInterface({ input: transport.stdout });
+const nearby = {
+  available: true,
+  subscribe(fn) {
+    const receive = (line) => fn(JSON.parse(line));
+    events.on('line', receive);
+    return () => events.off('line', receive);
+  },
+  start: (channel, secret, listen) => send({ op: 'start', channel, secret, listen }),
+  send: (channel, data) => send({ op: 'send', channel, data }),
+  stop: (channel) => send({ op: 'stop', channel }),
+};
+
+// A private directory outside drafts keeps membership out of project copies.
+const permissions = join(root, 'Access');
+fs.mkdirSync(permissions, { recursive: true, mode: 0o700 });
+const accessPath = (id) => {
+  if (!/^[a-f0-9]{32}$/.test(id)) throw new Error();
+  return join(permissions, id);
+};
+const store = {
+  save(value) {
+    const target = accessPath(value.id);
+    const temp = target + '.' + randomId();
+    fs.writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(temp, target);
+    const fd = fs.openSync(permissions, 'r');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  },
+  access(id) {
+    if (!fs.existsSync(accessPath(id))) return null;
+    const record = accessSchema.parse(JSON.parse(fs.readFileSync(accessPath(id), 'utf8')));
+    if (record.id !== id) throw new Error();
+    return record;
+  },
+  list: () => fs.readdirSync(permissions).filter((name) => /^[a-f0-9]{32}$/.test(name)),
+  open: (id) => PulseDocument.open(projectFolder(id)),
+  join(id, seed, check) {
+    const folder = projectFolder(id);
+    if (folder.exists) throw new Error('Project already exists.');
+    return PulseDocument.join(folder, seed, check);
+  },
+  media: originals,
+};
+const room = new Room(nearby, store);
+const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+function publish(error) {
+  const snapshot = room.getSnapshot();
+  const current = snapshot.current;
+  const state = { ...snapshot, error: error ?? snapshot.error };
+  if (current) {
+    const { title, beats } = current.revision;
+    state.current = {
+      ...current,
+      folder: projectFolder(current.id).path,
+      revision: {
+        title,
+        beats: beats.map(({ editor, ...beat }) => ({
+          ...beat,
+          bounds: cutBounds(editor, beat.sourceDurationMs),
+          uri: room.mediaUri(beat.assetId),
+        })),
+      },
+    };
+  }
+  output(state);
+}
+room.subscribe(() => publish());
+async function command(message) {
+  const { op } = message;
+  switch (op) {
+    case 'join':
+      return room.join(message.code, message.displayName);
+    case 'open':
+      return room.open(message.id);
+    case 'edit':
+      if (
+        ![
+          'renameProject',
+          'rename',
+          'placeAfter',
+          'trim',
+          'setCaption',
+          'remove',
+          'undo',
+          'redo',
+        ].includes(message.command[0])
+      )
+        throw new Error();
+      room.edit(message.command);
+      return;
+    case 'leave':
+      return room.leave();
+    case 'setHosting':
+      return room.setHosting(!!message.enabled);
+    case 'cancelJoin':
+      return room.cancelJoin();
+    case 'addVideo': {
+      const { id } = room.getSnapshot().current;
+      if (!Number.isFinite(message.durationMs) || message.durationMs <= 0) throw new Error();
+      const assetId = await stageOriginal(id, message.path);
+      const current = room.getSnapshot().current;
+      if (current.id !== id) throw new Error();
+      const beats = current.revision.beats;
+      room.edit(
+        [
+          'insertAfter',
+          {
+            id: randomId(),
+            assetId,
+            title: 'Beat ' + (beats.length + 1),
+            sourceDurationMs: message.durationMs,
+          },
+          beats.at(-1)?.id ?? null,
+        ],
+        ['media/' + assetId],
+      );
+      return;
+    }
+    default:
+      if (process.env.PULSE_FIXTURE_ROOT && process.env.PULSE_NEARBY_TEST === '1')
+        return fixture(message);
+      throw new Error();
+  }
+}
+async function fixture(message) {
+  if (message.op === 'fixture') {
+    const id = randomId();
+    const assetId = await stageOriginal(id, message.path);
+    room.useNew(
+      PulseDocument.create(
+        projectFolder(id),
+        {
+          id,
+          title: 'Interview',
+          owner: { id: randomId(), name: 'Test owner' },
+          beats: [{ id: 'A', title: 'Opening', assetId, sourceDurationMs: 10000 }],
+        },
+        ['media/' + assetId],
+      ),
+    );
+  } else if (message.op === 'invite') output({ invitation: await room.invite(message.role) });
+  else if (message.op === 'revoke') await room.revoke(message.channel);
+  else if (message.op === 'foreground') room.setActive(message.active);
+}
+async function main() {
+  await room.start();
+  const projects = room.getSnapshot().projects;
+  if (projects.length === 1) await room.open(projects[0].id);
+  const requests = createInterface({ input: process.stdin });
+  requests.on('line', (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    command(message).catch(() =>
+      publish(
+        message.op === 'join'
+          ? 'Couldn’t join. Check that the invitation is current and the owner is nearby.'
+          : 'Unable to complete the change. Check the project and storage space.',
+      ),
+    );
+  });
+  requests.on('close', () => {
+    room.dispose();
+    transport.stdin.end();
+  });
+}
+transport.stdin.on('error', () => {});
+transport.on('exit', () => {
+  if (!process.stdin.readableEnded) publish('The nearby service stopped. Reopen Pulse Nearby.');
+});
+main().catch(() => {
+  publish('The shared library could not be opened.');
+  transport.stdin.end();
+});

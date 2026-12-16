@@ -1,0 +1,750 @@
+import {
+  addMember,
+  displayName,
+  grantsFor,
+  key,
+  lease,
+  makeInvitation,
+  owned,
+  parseInvitation,
+  withoutMember,
+  type Access,
+  type Key,
+  type Member,
+} from './access';
+import type { Command, PulseDocument } from './document';
+import type { NearbyTransport, NearbyEvent } from './nearby';
+import type { originals } from './originals';
+import {
+  checkRevision,
+  decode,
+  encode,
+  parseMessage,
+  parsePairing,
+  wire,
+  type Message,
+  type Pairing,
+} from './protocol';
+import { digest, type Manifest } from './replica';
+import { cutBounds } from './editor-metadata';
+
+export type RoomStore = {
+  access(id: string): Access | null;
+  save(access: Access): void;
+  summary?(id: string): Pick<Manifest, 'id' | 'title' | 'owner'>;
+  open(id: string): PulseDocument;
+  join(id: string, seed: Uint8Array, validate: (m: Manifest) => void): PulseDocument;
+  list(): string[];
+  media: typeof originals;
+};
+
+type Link = {
+  channel: string;
+  name: string;
+  role: 'owner' | 'editor' | 'host';
+  listen: boolean;
+  expires?: number;
+};
+type Invitation = ReturnType<typeof makeInvitation> & { role: Member['role']; claimed?: boolean };
+type Session = { access: Access; doc: PulseDocument; revision: Manifest; assets: Set<string> };
+type Joining = ReturnType<typeof parseInvitation> & {
+  name: string;
+  failures: number;
+  resolve: () => void;
+  reject: (error: Error) => void;
+};
+
+export type SharingState = {
+  projects: readonly { id: string; title: string; owner: string }[];
+  current: null | {
+    id: string;
+    owner: string;
+    role: 'owner' | 'host' | 'editor';
+    host: string | null;
+    hosting: boolean;
+    left: boolean;
+    ownerConnected: boolean;
+    status: string;
+    peers: readonly {
+      channel: string;
+      name: string;
+      role: 'host' | 'editor';
+      connected: boolean;
+    }[];
+    revision: Manifest;
+    canUndo: boolean;
+    canRedo: boolean;
+  };
+  joining: boolean;
+  error: string | null;
+};
+
+// Transport connections are replaceable. Disk is the only source for the inventory and receipts.
+// Every direct editor/host pair has a distinct credential, provisioned by the project owner.
+export class Room {
+  private session?: Session;
+  private invitations = new Map<string, Invitation>();
+  private joining?: Joining;
+  private links = new Map<string, Link>();
+  private connected = new Set<string>();
+  private inventories = new Map<string, Set<string>>();
+  private requested = new Map<string, string>();
+  private download?: { channel: string; id: string; offset: number; total?: number };
+  private unavailable = new Map<string, Set<string>>();
+  private active = true;
+  private renewal = 0;
+  private snapshot: SharingState = { projects: [], current: null, joining: false, error: null };
+  private listeners = new Set<() => void>();
+  private unsubscribe?: () => void;
+  private timer?: ReturnType<typeof setInterval>;
+  private serial = Promise.resolve();
+  constructor(
+    private readonly net: NearbyTransport,
+    private readonly store: RoomStore,
+    private readonly now = () => Date.now(),
+  ) {}
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  getSnapshot = () => this.snapshot;
+  get available() {
+    return this.net.available;
+  }
+
+  start = async () => {
+    if (!this.available) return;
+    if (!this.unsubscribe) {
+      this.unsubscribe = this.net.subscribe((event) => {
+        // Finish a disk commit or a media hash before consuming the next frame.
+        this.serial = this.serial
+          .then(() => this.onEvent(event))
+          .catch(() => this.failLink(event.channel));
+      });
+      this.timer = setInterval(() => this.tick(), 5000);
+    }
+    const projects = [];
+    let damaged = false;
+    try {
+      for (const id of this.store.list()) {
+        try {
+          const access = this.store.access(id);
+          if (!access) continue;
+          const revision = this.store.summary?.(id) ?? this.store.open(id).revision;
+          if (revision.id !== id || revision.owner?.id !== access.owner.id) throw new Error();
+          projects.push({ id, title: revision.title, owner: access.owner.name });
+        } catch {
+          damaged = true;
+        }
+      }
+    } catch {
+      damaged = true;
+    }
+    this.snapshot = { ...this.snapshot, projects };
+    this.publish(
+      damaged ? 'Some shared projects could not be opened. Their files have been retained.' : null,
+    );
+  };
+  dispose() {
+    this.setActive(false);
+    this.cancelJoin();
+    clearInterval(this.timer);
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+  private publish(error: string | null = this.snapshot.error) {
+    const s = this.session;
+    let current: SharingState['current'] = null;
+    let projects = this.snapshot.projects;
+    if (s) {
+      const { access, revision, doc } = s;
+      const role = access.self?.role ?? 'owner';
+      const connected = [...this.links.values()].filter((l) => this.authorized(l.channel));
+      const host =
+        connected.find((l) => l.role === 'owner') ?? connected.find((l) => l.role === 'host');
+      const missing = [...s.assets].filter((id) => !this.store.media.has(access.id, id)).length;
+      const waiting = revision.pending.length;
+      const ready = connected.every((l) => {
+        const inventory = this.inventories.get(l.channel);
+        return inventory && revision.history.every((id) => inventory.has(id));
+      });
+      const status = access.left
+        ? 'Saved on this device · Sharing ended'
+        : !connected.length
+          ? access.hosting && this.active
+            ? 'Hosting · Waiting for a nearby device'
+            : 'Saved on this device · Waiting for a host'
+          : this.requested.size || waiting || !ready
+            ? 'Saved on this device · Syncing edits'
+            : missing
+              ? `Edits synced · Waiting for ${missing} recording${missing === 1 ? '' : 's'}`
+              : 'Edits synced with connected devices';
+      current = {
+        id: access.id,
+        owner: access.owner.name,
+        role,
+        hosting: access.hosting,
+        left: access.left,
+        ownerConnected: connected.some((l) => l.role === 'owner'),
+        status,
+        host:
+          access.hosting && this.active
+            ? (access.self?.name ?? access.owner.name + '’s iPhone')
+            : (host?.name ?? null),
+        peers: (access.self
+          ? access.grants
+              .filter((g) => g.expires > this.now())
+              .map((g) => ({
+                channel: g.channel,
+                name: g.name,
+                role: access.self?.role === 'host' ? ('editor' as const) : ('host' as const),
+              }))
+          : access.members
+        ).map(({ channel, name, role }) => ({
+          channel,
+          name,
+          role,
+          connected: this.authorized(channel),
+        })),
+        revision,
+        canUndo: doc.canUndo,
+        canRedo: doc.canRedo,
+      };
+      if (!projects.some((p) => p.id === access.id && p.title === revision.title)) {
+        projects = [
+          { id: access.id, title: revision.title, owner: access.owner.name },
+          ...projects.filter((p) => p.id !== access.id),
+        ];
+      }
+    }
+    this.snapshot = { projects, current, error, joining: !!this.joining };
+    this.listeners.forEach((listener) => listener());
+  }
+  private resetLinks() {
+    for (const id of [...this.links.keys(), ...this.invitations.keys()]) this.net.stop(id);
+    this.links.clear();
+    this.connected.clear();
+    this.requested.clear();
+    this.inventories.clear();
+    this.invitations.clear();
+    this.unavailable.clear();
+    this.download = undefined;
+  }
+  setActive = (active: boolean) => {
+    this.active = active;
+    if (!active) {
+      // Keep outstanding invite credentials in memory while the owner is in the share sheet.
+      const pending = new Map([...this.invitations].filter(([, v]) => !v.claimed));
+      this.resetLinks();
+      this.invitations = pending;
+      if (this.joining) this.net.stop(this.joining.channel);
+    } else {
+      this.tick();
+      this.configure();
+      for (const invite of this.invitations.values()) this.connect(invite, true);
+      if (this.joining) this.connect(this.joining, false);
+    }
+    this.publish();
+  };
+  private connect(k: Key, listen: boolean) {
+    this.net.start(k.channel, k.secret, listen);
+  }
+  private configure() {
+    const a = this.session?.access;
+    const wanted = new Map<string, Link & { secret: string }>();
+    if (a && !a.left && this.active) {
+      if (a.self) {
+        wanted.set(a.self.channel, {
+          ...a.self,
+          role: 'owner',
+          name: a.owner.name + '’s iPhone',
+          listen: false,
+        });
+        if (a.self.role === 'editor' || a.hosting) {
+          for (const grant of a.grants) {
+            if (grant.expires <= this.now()) continue;
+            const listen = a.self.role === 'host';
+            wanted.set(grant.channel, { ...grant, role: listen ? 'editor' : 'host', listen });
+          }
+        }
+      } else if (a.hosting) {
+        for (const member of a.members) wanted.set(member.channel, { ...member, listen: true });
+      }
+    }
+    for (const channel of this.links.keys()) {
+      if (!wanted.has(channel)) {
+        this.net.stop(channel);
+        this.links.delete(channel);
+        this.disconnected(channel);
+      }
+    }
+    for (const [channel, link] of wanted) {
+      const start = !this.links.has(channel);
+      this.links.set(channel, link);
+      if (start) this.connect(link, link.listen);
+    }
+  }
+  private disconnected(channel: string) {
+    this.connected.delete(channel);
+    this.inventories.delete(channel);
+    this.requested.delete(channel);
+    this.unavailable.delete(channel);
+    if (this.download?.channel === channel) this.download = undefined;
+  }
+  private failLink(channel: string) {
+    if (this.joining?.channel === channel)
+      return this.cancelJoin('Couldn’t join. Check the invitation and local network access.');
+    this.net.stop(channel);
+    this.disconnected(channel);
+    this.links.delete(channel);
+    this.invitations.delete(channel);
+    this.publish(
+      'Sync paused on one connection. Check your network and available storage, then reopen this Pulse.',
+    );
+  }
+  private activate(access: Access, doc: PulseDocument) {
+    if (doc.recovered)
+      throw new Error('This Pulse needs recovery. The verified revision is read-only.');
+    const revision = doc.revision;
+    const assets = new Set(checkRevision(revision, access.id, access.owner));
+    this.resetLinks();
+    this.session = { access, doc, revision, assets };
+    this.configure();
+    this.publish(null);
+  }
+  useNew = (doc: PulseDocument) => {
+    const { id, owner } = doc.revision;
+    if (!owner) throw new Error('The owner is missing.');
+    const access = owned(id, owner);
+    this.store.save(access);
+    this.activate(access, doc);
+  };
+  open = async (id: string) => {
+    if (this.session?.access.id === id && !this.snapshot.error) return;
+    const access = this.store.access(id);
+    if (!access) throw new Error('This device cannot open that shared Pulse.');
+    this.activate(access, this.store.open(id));
+  };
+  private require() {
+    if (!this.session) throw new Error('Open a shared Pulse first.');
+    return this.session;
+  }
+  private replaceAccess(access: Access) {
+    this.store.save(access);
+    this.require().access = access;
+    this.configure();
+    this.publish(null);
+  }
+  setHosting = async (hosting: boolean) => {
+    const { access } = this.require();
+    if (access.left || access.self?.role === 'editor')
+      throw new Error('Only an owner device can host.');
+    if (!hosting) {
+      for (const channel of this.invitations.keys()) this.net.stop(channel);
+      this.invitations.clear();
+    }
+    this.replaceAccess({ ...access, hosting });
+  };
+  invite = async (role: Member['role']) => {
+    const { access, doc, revision } = this.require();
+    if (access.self || !access.hosting || !this.active)
+      throw new Error('Start hosting on the owner’s phone first.');
+    if (doc.update(revision.history[0]).length > 1_400_000)
+      throw new Error('This project’s initial edit data is too large to share.');
+    const invite = { ...makeInvitation(this.now()), role };
+    this.invitations.set(invite.channel, invite);
+    this.connect(invite, true);
+    return invite.code;
+  };
+  join = (code: string, display: string) => {
+    const token = parseInvitation(code, this.now());
+    const name = displayName(display);
+    if (this.invitations.has(token.channel))
+      throw new Error('Use this invitation on another device.');
+    this.cancelJoin();
+    return new Promise<void>((resolve, reject) => {
+      this.joining = { ...token, name, failures: 0, resolve, reject };
+      this.publish(null);
+      this.connect(token, false);
+    });
+  };
+  cancelJoin = (reason = 'Joining was cancelled.') => {
+    const pending = this.joining;
+    if (!pending) return;
+    this.joining = undefined;
+    this.net.stop(pending.channel);
+    pending.reject(new Error(reason));
+    this.publish();
+  };
+  private pair(channel: string, frame: Pairing) {
+    const pending = this.joining;
+    if (pending?.channel === channel) {
+      if (
+        frame.type !== 'welcome' ||
+        pending.expires <= this.now() ||
+        frame.member.name !== pending.name
+      )
+        throw new Error();
+      if (this.store.access(frame.project))
+        return this.cancelJoin('This Pulse is already on this device. Open it from Shared Pulses.');
+      const doc = this.store.join(frame.project, decode(frame.seed), (m) =>
+        checkRevision(m, frame.project, frame.owner),
+      );
+      const access = {
+        ...owned(frame.project, frame.owner),
+        self: frame.member,
+        hosting: frame.member.role === 'host',
+      };
+      this.store.save(access);
+      this.net.send(channel, wire({ type: 'accepted' }));
+      this.joining = undefined;
+      this.net.stop(channel);
+      this.activate(access, doc);
+      pending.resolve();
+      return;
+    }
+    const invite = this.invitations.get(channel);
+    if (!invite || invite.expires <= this.now()) return;
+    if (frame.type === 'accepted' && invite.claimed) {
+      this.net.stop(channel);
+      this.invitations.delete(channel);
+      return;
+    }
+    if (invite.claimed || frame.type !== 'join') return;
+    const { access, doc, revision } = this.require();
+    const member = { ...key(), role: invite.role, name: displayName(frame.name) };
+    const welcome = wire({
+      type: 'welcome',
+      member,
+      owner: access.owner,
+      project: access.id,
+      seed: encode(doc.update(revision.history[0])),
+    });
+    invite.claimed = true;
+    this.replaceAccess(addMember(access, member));
+    this.net.send(channel, welcome);
+    this.refreshRoutes();
+  }
+  private refreshRoutes() {
+    const a = this.session?.access;
+    if (!a || a.self) return;
+    for (const channel of this.connected) this.routes(channel);
+    this.renewal = this.now() + lease / 4;
+  }
+  private routes(channel: string) {
+    const a = this.require().access;
+    if (!a.self) this.send(channel, { type: 'routes', grants: grantsFor(a, channel, this.now()) });
+  }
+  revoke = async (channel: string) => {
+    this.remove(channel);
+  };
+  private remove(channel: string) {
+    const { access } = this.require();
+    const next = withoutMember(access, channel);
+    if (this.connected.has(channel)) this.send(channel, { type: 'removed' });
+    this.replaceAccess(next);
+    this.refreshRoutes();
+  }
+  leave = async () => {
+    const { access } = this.require();
+    if (!access.self) throw new Error('Stop hosting or remove a device from Sharing.');
+    if (this.connected.has(access.self.channel)) this.send(access.self.channel, { type: 'leave' });
+    this.detach();
+  };
+  private detach() {
+    const { access } = this.require();
+    this.replaceAccess({
+      ...access,
+      hosting: false,
+      left: true,
+      grants: [],
+      self: access.self ? { ...access.self, ...key() } : null,
+    });
+  }
+  private tick() {
+    const time = this.now();
+    for (const [id, token] of this.invitations)
+      if (token.expires <= time) {
+        this.net.stop(id);
+        this.invitations.delete(id);
+      }
+    if (this.joining && this.joining.expires <= time)
+      this.cancelJoin('Invitation expired. Request a new one.');
+    if (!this.active) return;
+    if ([...this.links.values()].some((l) => l.expires && l.expires <= time)) {
+      this.configure();
+      this.fetchMedia();
+      this.publish();
+    }
+    if (this.renewal <= time) this.refreshRoutes();
+  }
+  // The cleanup timer may run late, especially after the app has been suspended.
+  private authorized(channel: string) {
+    const link = this.links.get(channel);
+    return (
+      !!link &&
+      this.connected.has(channel) &&
+      (link.expires === undefined || link.expires > this.now())
+    );
+  }
+  private send(channel: string, message: Message) {
+    if (this.authorized(channel))
+      this.net.send(channel, wire({ project: this.require().access.id, message }));
+  }
+  private announce(except?: string) {
+    for (const channel of this.connected)
+      if (channel !== except)
+        this.send(channel, { type: 'have', ids: this.require().revision.history });
+  }
+  private commit(command: Command, media: string[] = []) {
+    const s = this.require();
+    try {
+      s.doc.commit(command, media, (revision) =>
+        checkRevision(revision, s.access.id, s.access.owner),
+      );
+      s.revision = s.doc.revision;
+      s.assets = new Set(checkRevision(s.revision, s.access.id, s.access.owner));
+    } catch (error) {
+      // A failed or uncertain write poisons the mutable session. Recover from disk and
+      // require a fresh connection before acknowledging anything from that session.
+      this.resetLinks();
+      try {
+        this.activate(s.access, this.store.open(s.access.id));
+      } catch {
+        this.session = undefined;
+      }
+      this.publish('Couldn’t save the change. Check the local copy before retrying.');
+      throw error;
+    }
+  }
+  edit = (
+    command: Exclude<Command, ['receive' | 'acknowledge' | 'compact', ...unknown[]]>,
+    media: string[] = [],
+  ) => {
+    const { revision, access } = this.require();
+    if (access.left) throw new Error('You left this project. Make a local draft to edit it.');
+    if (command[0] === 'trim') {
+      const beat = revision.beats.find((b) => b.id === command[1]);
+      if (!beat) throw new Error('The beat is no longer in this Pulse.');
+      const bounds = cutBounds(beat.editor, beat.sourceDurationMs);
+      if (
+        bounds.locked ||
+        command[2] < bounds.startMs ||
+        command[3] > bounds.endMs ||
+        command[2] >= command[3]
+      )
+        throw new Error('Choose a range within the editable part of this recording.');
+    }
+    this.commit(command, media);
+    this.announce();
+    this.fetchMedia();
+    this.publish(null);
+  };
+  mediaUri = (assetId: string) => {
+    const s = this.session;
+    return s?.assets.has(assetId) && this.store.media.has(s.access.id, assetId)
+      ? this.store.media.uri(s.access.id, assetId)
+      : null;
+  };
+  private async onEvent({ channel, type, data }: NearbyEvent) {
+    if (!this.active) return;
+    if (this.invitations.has(channel) || this.joining?.channel === channel) {
+      if (type === 'open' && this.joining?.channel === channel)
+        this.net.send(channel, wire({ type: 'join', name: this.joining.name }));
+      if (type === 'message' && data) this.pair(channel, parsePairing(data));
+      // The native browser retries across interfaces. A temporary failure during
+      // discovery (including the local network prompt) must not consume the code.
+      if (type === 'error' && this.joining?.channel === channel && ++this.joining.failures >= 5)
+        this.failLink(channel);
+      return;
+    }
+    const link = this.links.get(channel);
+    if (!link || (link.expires && link.expires <= this.now())) return;
+    if (type === 'close' || type === 'error') {
+      this.disconnected(channel);
+      this.fetchMedia();
+      this.publish(
+        // A suspended phone is normal. A working Mac connection is enough to sync.
+        type === 'error' && link.listen && !this.connected.size
+          ? 'Hosting interrupted. Check Local Network access.'
+          : null,
+      );
+      return;
+    }
+    const { access, revision } = this.require();
+    if (type === 'open') {
+      this.disconnected(channel);
+      this.connected.add(channel);
+      this.routes(channel);
+      this.send(channel, { type: 'have', ids: revision.history });
+      this.publish(null);
+      return;
+    }
+    if (type === 'message' && data && this.connected.has(channel)) {
+      const message = parseMessage(access.id, data);
+      await this.handle(link, message);
+    }
+  }
+  private async handle(link: Link, frame: Message) {
+    const { channel } = link;
+    const s = this.require();
+    const { access, revision } = s;
+    switch (frame.type) {
+      case 'routes': {
+        const self = access.self;
+        if (
+          !self ||
+          self.channel !== channel ||
+          frame.grants.some(
+            (g) =>
+              (self.role === 'editor' ? g.editor : g.host) !== channel ||
+              g.expires > this.now() + lease + 60_000,
+          )
+        )
+          throw new Error();
+        this.replaceAccess({ ...access, grants: frame.grants });
+        break;
+      }
+      case 'leave':
+        if (!access.self) this.remove(channel);
+        break;
+      case 'removed':
+        if (access.self?.channel === channel) this.detach();
+        break;
+      case 'have': {
+        const inventory = new Set(frame.ids);
+        this.inventories.set(channel, inventory);
+        // If a receipt was lost the next authenticated inventory proves the other device
+        // reopened those exact bytes. Never acknowledge a sequence number or an entire batch.
+        const persisted = revision.pending.filter((id) => inventory.has(id));
+        if (persisted.length) this.commit(['acknowledge', persisted]);
+        this.fetchRecord(channel);
+        break;
+      }
+      case 'want':
+        if (!revision.history.includes(frame.id)) throw new Error();
+        this.send(channel, { type: 'record', id: frame.id, bytes: encode(s.doc.update(frame.id)) });
+        return;
+      case 'record': {
+        const bytes = decode(frame.bytes);
+        if (this.requested.get(channel) !== frame.id || digest(bytes) !== frame.id)
+          throw new Error();
+        this.requested.delete(channel);
+        if (!revision.history.includes(frame.id)) {
+          this.commit(['receive', bytes]);
+          this.announce(channel);
+        }
+        this.send(channel, { type: 'saved', id: frame.id });
+        this.fetchRecord(channel);
+        break;
+      }
+      case 'saved':
+        if (!revision.history.includes(frame.id)) throw new Error();
+        this.inventories.get(channel)?.add(frame.id);
+        if (revision.pending.includes(frame.id)) this.commit(['acknowledge', [frame.id]]);
+        break;
+      case 'read': {
+        const part = s.assets.has(frame.id)
+          ? this.store.media.read(access.id, frame.id, frame.offset)
+          : null;
+        this.send(
+          channel,
+          part
+            ? {
+                type: 'chunk',
+                id: frame.id,
+                offset: frame.offset,
+                total: part.total,
+                bytes: encode(part.bytes),
+              }
+            : { type: 'absent', id: frame.id },
+        );
+        return;
+      }
+      case 'absent':
+        if (this.download?.channel !== channel || this.download.id !== frame.id) return;
+        this.download = undefined;
+        if (!this.unavailable.has(channel)) this.unavailable.set(channel, new Set());
+        this.unavailable.get(channel)!.add(frame.id);
+        break;
+      case 'available':
+        this.unavailable.get(channel)?.delete(frame.id);
+        break;
+      case 'chunk': {
+        const transfer = this.download;
+        if (
+          !transfer ||
+          transfer.channel !== channel ||
+          transfer.id !== frame.id ||
+          transfer.offset !== frame.offset ||
+          (transfer.total !== undefined && transfer.total !== frame.total)
+        )
+          throw new Error();
+        if (!s.assets.has(frame.id)) {
+          this.download = undefined;
+          break;
+        }
+        const done = await this.store.media.write(
+          access.id,
+          frame.id,
+          frame.offset,
+          frame.total,
+          decode(frame.bytes),
+        );
+        if (this.session !== s || this.download !== transfer) return;
+        this.download = undefined;
+        if (!done) {
+          this.download = {
+            ...transfer,
+            offset: this.store.media.offset(access.id, frame.id),
+            total: frame.total,
+          };
+          this.send(channel, { type: 'read', id: frame.id, offset: this.download.offset });
+          return;
+        }
+        // Sync the verified original before advertising it to another peer. No new edit.
+        this.commit(['acknowledge', []], ['media/' + frame.id]);
+        for (const other of this.connected)
+          if (other !== channel) this.send(other, { type: 'available', id: frame.id });
+        break;
+      }
+    }
+    this.fetchMedia();
+    this.publish();
+  }
+  private fetchRecord(channel: string) {
+    const have = this.inventories.get(channel);
+    if (!have || this.requested.has(channel) || !this.authorized(channel)) return;
+    const local = new Set(this.require().revision.history);
+    for (const id of have) {
+      if (local.has(id)) continue;
+      this.requested.set(channel, id);
+      this.send(channel, { type: 'want', id });
+      return;
+    }
+  }
+  private fetchMedia() {
+    const session = this.session;
+    if (!session || this.download) return;
+    for (const id of session.assets) {
+      if (this.store.media.has(session.access.id, id)) continue;
+      for (const channel of this.connected) {
+        if (
+          !this.authorized(channel) ||
+          !this.inventories.has(channel) ||
+          this.requested.has(channel) ||
+          this.unavailable.get(channel)?.has(id)
+        )
+          continue;
+        // Probe the first chunk for the total length, even if a previous download
+        // reached its last byte just before a crash. The next request resumes the part.
+        const offset = 0;
+        this.download = { id, offset, channel };
+        this.send(channel, { type: 'read', id, offset });
+        return;
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 import { File } from 'expo-file-system';
 
 import { withDocuments, type DocumentReader } from '@/features/library-catalog/documents';
+import { beatDisplayName } from '@/utils/beat-name';
 import { documentDir } from '@/utils/storage-root';
 import { PulseDocument } from './document';
+import { beatMetadata, referencedAssets } from './editor-metadata';
 import { digest } from './replica';
 
 // This reader is scoped to working documents identified by the scanner. Transfer archives
@@ -21,7 +23,26 @@ export const readDocument: DocumentReader = (location, id, previous) => {
   if (revision === previous) return 'unchanged';
   const doc = PulseDocument.open(file.parentDirectory);
   if (doc.recovered || file.textSync() !== yaml) throw new Error('Unverified document revision');
-  return { ...doc.revision, revision };
+  // Ask the transfer/replication enumerator for each owner separately. Narration belongs
+  // to the project, while stills, baked originals and stabilization sources belong to beats.
+  const manifest = doc.revision;
+  return {
+    id: manifest.id,
+    title: manifest.title || 'Untitled',
+    revision,
+    assetIds: referencedAssets({ ...manifest, beats: [] }),
+    beats: manifest.beats.map((beat, index) => ({
+      id: beat.id,
+      title:
+        beat.title.trim() || beatDisplayName(beatMetadata(beat.editor)?.label || String(index + 1)),
+      durationMs: beat.durationMs,
+      // Early local documents used opaque IDs before editor metadata and hashed media.
+      assetIds:
+        !manifest.owner && beat.editor === undefined
+          ? [beat.assetId]
+          : referencedAssets({ ...manifest, editor: undefined, beats: [beat] }),
+    })),
+  };
 };
 
 // Asset IDs name immutable files inside this document. Never look for a matching basename

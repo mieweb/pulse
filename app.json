@@ -16,8 +16,8 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
-        "NSBonjourServices": ["_pulsecam-ptt._tcp"],
-        "NSLocalNetworkUsageDescription": "Connect to your paired Mac to control screen recording and add captured clips to your Pulse projects.",
+        "NSBonjourServices": ["_pulsecam-ptt._tcp", "_pulse-edit._tcp"],
+        "NSLocalNetworkUsageDescription": "Connect to nearby collaborators to sync edits and recordings, or to your paired Mac to control screen recording and add clips to your projects.",
         "NSCameraUsageDescription": "Use the camera to scan a pairing code from Pulse Desktop or record video clips for your drafts.",
         "NSMicrophoneUsageDescription": "Pulse needs microphone access to record sound with your video clips. For example, when you narrate a video note, your voice is captured alongside the footage and saved with the clip."
       }
