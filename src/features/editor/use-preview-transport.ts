@@ -406,7 +406,7 @@ export function usePreviewTransport(
         const watch = () =>
           setTimeout(() => {
             if (!c.playAfterSeek) return;
-            if (c.inflight && !c.stale()) return watch();
+            if (c.retry != null || (c.inflight && !c.stale())) return watch();
             if (c.inflight) {
               const next = c.pending;
               c.giveUp();

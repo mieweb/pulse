@@ -792,6 +792,26 @@ describe('full-screen playback', () => {
     expect(ctl.playing).toBe(false);
   });
 
+  it('waits for an iOS retry if a slow scrub lands on the wrong frame just before timeout', async () => {
+    mockPlatform.OS = 'ios';
+    const early = [gate(), gate(), gate()];
+    const { ctl, ref, seek } = useTestPlayback(true, ...early);
+    ctl.beginPreviewScrub();
+    ctl.endPreviewScrub(6500);
+    jest.advanceTimersByTime(1450);
+    for (const answer of early) {
+      answer.resolve(2000);
+      await drain();
+    }
+    jest.advanceTimersByTime(50);
+    expect(ref.play).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(50);
+    await drain();
+    expect(seek).toHaveBeenCalledTimes(4);
+    expect(ctl.getPlayheadMs()).toBe(6500);
+    expect(ref.play).toHaveBeenCalledTimes(1);
+  });
+
   it('still sends the last jump if an older seek goes unanswered', async () => {
     const stuck = gate();
     const final = gate();
