@@ -1213,6 +1213,86 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
 }
 
 describe('undo history in .pulse files', () => {
+  it('retains tracking details saved between Undo and Redo of a stabilization replacement', async () => {
+    (await openMigrated()).closeSync();
+    const app = appLibrary(true);
+    const conn = app.client.expoDb;
+    const id = await app.drafts.createDraft();
+    const source = P('source', '.mp4', id);
+    const picture = (name: string, stabilization: string) => {
+      const originalFilename = P(name, '.mp4', id);
+      media(originalFilename);
+      return {
+        id: name,
+        originalFilename,
+        durationMs: 1000,
+        stabilizationSource: source,
+        stabilization,
+      };
+    };
+    const original = JSON.stringify({ schemaVersion: 1 });
+    const stamped = (size: number) =>
+      JSON.stringify({ schemaVersion: 1, trackingDetails: 'x'.repeat(size) });
+    const replacement = stamped(700_000);
+    const failed = jest.fn();
+    let session = app.undo!.editorUndoSession(id);
+    let close = session.open(failed);
+    const current = async () => (await app.drafts.segmentsForDraft(id))[0];
+    const replay = async (action: 'undo' | 'redo') => {
+      const row = await current();
+      session.store[action](
+        {
+          clips: [{ id: row.id, editKey: row.editState }],
+          captions: new Map([[row.id, row.captionEdit]]),
+          captionY: null,
+        },
+        () => {
+          throw new Error('Expected a structural edit');
+        },
+      );
+      await app.flushUndo!();
+      expect(failed).not.toHaveBeenCalled();
+    };
+    try {
+      media(source);
+      await app.drafts.addSegment(id, picture('first', original));
+      await app.drafts.replaceBeatPicture(
+        id,
+        { id: 'first', sourceKey: renderKey(await current()) },
+        picture('second', replacement),
+        new AbortController().signal,
+      );
+      await replay('undo');
+      expect((await current()).id).toBe('first');
+      const before = savedUndo(conn, id);
+      const save = (size: number) =>
+        app.drafts.saveBeatTrackingDetails(id, 'first', original, stamped(size));
+      // Each stamp fits independently, but the saved Redo needs both copies of
+      // the first picture alongside the second picture's own measurements.
+      await expect(save(750_000)).rejects.toThrow(/Undo and Redo/);
+      expect(savedUndo(conn, id)).toEqual(before);
+      expect(session.store.getState().future).toEqual(before.future);
+      expect((await current()).stabilization).toBe(original);
+      await save(100);
+      const step = savedUndo(conn, id).future[0];
+      if (step.kind !== 'added') throw new Error('Missing replacement');
+      expect(step.splits?.[0].before.rows[0].stabilization).toBe(stamped(100));
+      expect(step.taken?.replaced?.[0].stabilization).toBe(stamped(100));
+      await replay('redo');
+      expect((await current()).stabilization).toBe(replacement);
+      close();
+      await app.flushUndo!();
+      session = app.undo!.editorUndoSession(id);
+      close = session.open(failed);
+      await replay('undo');
+      expect((await current()).stabilization).toBe(stamped(100));
+    } finally {
+      close();
+      await app.flushUndo!();
+      conn.closeSync();
+    }
+  });
+
   it('reopens and redoes a narration caption edit in an imported draft without changing its source', async () => {
     const conn = await openMigrated();
     seedFixture(conn);

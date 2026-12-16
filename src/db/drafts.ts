@@ -85,7 +85,11 @@ import {
 } from './schema';
 import { noteHeldFiles } from './held-files';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
-import { HISTORY_MAX_JSON_BYTES, parsePersistedHistory } from './persisted-history';
+import {
+  HISTORY_MAX_JSON_BYTES,
+  parsePersistedHistory,
+  serializePersistedHistory,
+} from './persisted-history';
 import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
 import { deleteSavedLink } from './secure-token';
 import {
@@ -335,7 +339,7 @@ export async function saveBeatTrackingDetails(
   await beginDraftMutation(draftId);
   await waitForClipWrites();
   await waitForUndoHistory();
-  db.transaction((tx) => {
+  const captured = db.transaction((tx) => {
     readUploadLock(draftId, tx);
     const changed = tx
       .update(segments)
@@ -351,9 +355,58 @@ export async function saveBeatTrackingDetails(
       .all();
     if (!changed.length)
       throw new Error('This beat changed. Reopen it before saving tracking details.');
-    assertTrackingRetained(tx, draftId, beatId, recipe, additionHistoryBefore(expoDb, draftId));
-    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+    const history = additionHistoryBefore(expoDb, draftId);
+    const staged = history && stageTrackingDetails(history, beatId, expectedRecipe, recipe);
+    let undoHistory: string | undefined;
+    if (staged?.captured.length) {
+      const next = trimAdditionHistory(expoDb, draftId, staged.stacks);
+      if (
+        next.past.length !== staged.stacks.past.length ||
+        next.future.length !== staged.stacks.future.length
+      )
+        throw new Error(trackingTooLarge);
+      undoHistory = serializePersistedHistory(next);
+    }
+    tx.update(drafts).set({ lastModified: now, undoHistory }).where(eq(drafts.id, draftId)).run();
+    assertTrackingRetained(tx, draftId, beatId, recipe, staged?.stacks);
+    return staged?.captured;
   });
+  // The open editor holds media by receipt identity. Publish the metadata only
+  // after the row and both stacks commit, without replacing those receipts.
+  for (const row of captured ?? []) row.stabilization = recipe;
+}
+
+// An undone replacement retains the original in both split.before and
+// taken.replaced. A split can also retain the same beat in taken.rows.
+function stageTrackingDetails(
+  history: UndoStacks,
+  beatId: string,
+  expectedRecipe: string,
+  recipe: string,
+) {
+  const captured: Segment[] = [];
+  const update = (row: Segment) => {
+    if (row.id !== beatId || row.stabilization !== expectedRecipe) return row;
+    captured.push(row);
+    return { ...row, stabilization: recipe };
+  };
+  const receipt = (taken: TakenOutClips) => ({
+    ...taken,
+    rows: taken.rows.map(update),
+    replaced: taken.replaced?.map(update),
+  });
+  const rebase = (step: Step): Step =>
+    step.kind === 'added'
+      ? {
+          ...step,
+          taken: step.taken && receipt(step.taken),
+          splits: step.splits?.map((s) => ({ ...s, before: receipt(s.before) })),
+        }
+      : step;
+  return {
+    captured,
+    stacks: { past: history.past.map(rebase), future: history.future.map(rebase) },
+  };
 }
 
 // A stamp can be added directly to an existing beat, or arrive with a fresh render.
@@ -1084,7 +1137,13 @@ function pictureReplacement(
       if (picture.stabilization && !readStabilizationGeometry(picture.stabilization))
         throw new Error('Recreate the stabilization preview to preserve tracked spotlights.');
     }
-    const before = additionHistoryBefore(expoDb, draftId);
+    // A capacity check runs inside the save transaction, before the editor
+    // adopts its updated receipts. Use the checkpoint staged by that save.
+    const before = additionHistoryBefore(
+      expoDb,
+      draftId,
+      checkingCapacity ? 'persisted' : 'active',
+    );
     const transcripts = tx
       .select()
       .from(clipTranscripts)

@@ -873,6 +873,9 @@ Follow paths intact, so it works without switching to **Stay fixed**.
 
 Before saving tracking details, Pulse checks that the 2 MiB history limit can
 accommodate Undo and Redo for the current beat and its next picture replacement.
+The save updates the beat and all matching copies of its recipe in Undo and Redo
+in one transaction. Saving after Undo therefore survives Redo and a later Undo,
+even after the editor closes.
 If the details would exceed that limit, the beat and its history stay unchanged.
 
 Project exports and library backups containing stabilized beats include a readable
