@@ -272,6 +272,7 @@ function usePlaybackSessionOnReturn(enabled = true) {
 export function EditorScreen({
   draftId,
   allowEmpty = false,
+  automaticPictureInPicture = false,
   clipId,
   narrateStillId,
   anchor: openAnchor,
@@ -332,10 +333,11 @@ export function EditorScreen({
   const [extendBeat, setExtendBeat] = useState(getVoiceoverExtendBeat);
   const narratingStill = voiceoverMode && extendBeat ? stillTarget : undefined;
   const { rate, chooseRate } = usePlaybackRate();
-  const { ctl, values, playing, holding, status } = usePreviewTransport(
+  const { ctl, values, playing, holding, status, pictureInPicture } = usePreviewTransport(
     voiceoverMode,
     focused,
     rate,
+    automaticPictureInPicture,
   );
   usePlaybackSessionOnReturn(!voiceoverMode);
   const {
@@ -2195,6 +2197,7 @@ export function EditorScreen({
                       style={StyleSheet.absoluteFill}
                       clips={recordingClips}
                       options={previewOptions!}
+                      automaticPictureInPicture={pictureInPicture}
                       onTime={voiceover.onTime}
                       onStatus={voiceover.onStatus}
                       onReady={ctl.onReady}

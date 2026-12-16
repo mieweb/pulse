@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { VideoPlayer } from 'expo-video';
+import type { VideoPlayer, VideoView } from 'expo-video';
 
 // Drive the actual export and parked-playback hooks through renders and native events. The
 // small harness keeps effect dependencies/cleanup; no video decoder or native renderer is used.
@@ -119,10 +119,17 @@ function render(
   blocked = false,
   rate = 1,
   chooseRate = jest.fn<(rate: number) => void>(),
+  automaticPictureInPicture = false,
 ) {
   mockIndex = 0;
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness.
-  const result = useExportPlayback(player as unknown as VideoPlayer, blocked, rate, chooseRate);
+  const result = useExportPlayback(
+    player as unknown as VideoPlayer,
+    blocked,
+    rate,
+    chooseRate,
+    automaticPictureInPicture,
+  );
   for (const effect of mockEffects.splice(0)) effect();
   return result;
 }
@@ -151,6 +158,105 @@ beforeEach(() => {
 afterEach(() => unmount());
 
 describe('export preview playback', () => {
+  it('hands playback to PiP, lets its native controls pause and resume, and pauses on background close', () => {
+    const player = makePlayer();
+    const playback = render(player, false, 1.5, undefined, true);
+    expect(playback.pictureInPicture.startsPictureInPictureAutomatically).toBe(false);
+    playback.togglePlay();
+    const pip = render(player, false, 1.5, undefined, true).pictureInPicture;
+    expect(pip.startsPictureInPictureAutomatically).toBe(true);
+    expect(pip.allowsPictureInPicture).toBe(true);
+    appState('inactive');
+    expect(player.playing).toBe(true); // The handoff starts before background.
+    pip.onPictureInPictureStart();
+    appState('background');
+    expect(player.playing).toBe(true);
+    player.pause();
+    playback.togglePlay(); // Only native PiP controls can restart it here.
+    expect(player.playing).toBe(false);
+    player.play();
+    expect(player.playing).toBe(true);
+    expect(player.playbackRate).toBe(1.5);
+
+    pip.onPictureInPictureStop();
+    expect(player.playing).toBe(false);
+    player.play(); // No audio-only background playback after PiP closes.
+    expect(player.playing).toBe(false);
+    appState('active');
+    expect(player.playing).toBe(false);
+  });
+
+  it('leaves a paused preview alone and rejects background play when PiP never starts', () => {
+    const player = makePlayer();
+    render(player, false, 1, undefined, true);
+    appState('inactive');
+    appState('background');
+    expect(player.play).not.toHaveBeenCalled();
+    player.play(); // Native controls cannot start background audio without a PiP window.
+    expect(player.playing).toBe(false);
+  });
+
+  it.each(['blur', 'sheet'])(
+    'pauses even active PiP on %s, then waits for manual Play',
+    (reason) => {
+      const player = makePlayer();
+      const active = render(player, false, 1, undefined, true);
+      active.togglePlay();
+      active.pictureInPicture.onPictureInPictureStart();
+      appState('background');
+      mockFocused = reason !== 'blur';
+      const blocked = render(player, reason === 'sheet', 1, undefined, true);
+      expect(blocked.pictureInPicture.allowsPictureInPicture).toBe(false);
+      expect(blocked.pictureInPicture.startsPictureInPictureAutomatically).toBe(false);
+      expect(player.playing).toBe(false);
+      player.play();
+      expect(player.playing).toBe(false);
+      appState('active');
+      mockFocused = true;
+      render(player, false, 1, undefined, true);
+      expect(player.playing).toBe(false);
+    },
+  );
+
+  it.each([true, false])(
+    'returns video to the Export view without changing play state (%s)',
+    (playing) => {
+      const player = makePlayer();
+      const { pictureInPicture, togglePlay } = render(player, false, 1, undefined, true);
+      const stopPictureInPicture = jest.fn(async () => {});
+      pictureInPicture.ref.current = { stopPictureInPicture } as unknown as VideoView;
+      togglePlay();
+      appState('inactive');
+      pictureInPicture.onPictureInPictureStart();
+      appState('background');
+      if (!playing) player.pause();
+      expect(stopPictureInPicture).not.toHaveBeenCalled();
+      appState('active');
+      expect(stopPictureInPicture).toHaveBeenCalledTimes(1);
+      pictureInPicture.onPictureInPictureStop();
+      expect(player.playing).toBe(playing);
+    },
+  );
+
+  it('keeps playing when PiP is restored to the foreground and releases its player on unmount', () => {
+    const player = makePlayer();
+    const playback = render(player, false, 1, undefined, true);
+    playback.togglePlay();
+    playback.pictureInPicture.onPictureInPictureStart();
+    appState('background');
+    appState('inactive');
+    playback.pictureInPicture.onPictureInPictureStop();
+    appState('active');
+    expect(player.playing).toBe(true);
+    playback.pictureInPicture.onPictureInPictureStart();
+    appState('background');
+    unmount(() => {
+      player.released = true;
+    });
+    expect(player.playing).toBe(false);
+    expect(() => playback.pictureInPicture.onPictureInPictureStop()).not.toThrow();
+  });
+
   it('applies the shared speed on either Play, changes it live, and leaves a paused position alone', () => {
     const player = makePlayer();
     player.currentTime = 12;

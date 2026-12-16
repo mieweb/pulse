@@ -10,6 +10,7 @@ import { rememberCaptureProject } from '@/features/screen-capture/active-project
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { useMediaClipboard } from '@/shell/standalone/media-clipboard';
+import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture';
 
 /** Back to the library or the recorder that opened this editor; links fall back to Home. */
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -60,6 +61,7 @@ export default function EditorRoute() {
       <EditorScreen
         draftId={draftId}
         allowEmpty
+        automaticPictureInPicture={automaticPictureInPicture}
         clipId={clipId}
         narrateStillId={narrateStillId}
         anchor={openAnchor}

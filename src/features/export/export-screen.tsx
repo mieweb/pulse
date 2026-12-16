@@ -168,6 +168,7 @@ export function ExportScreen({
   draftId,
   primaryAction,
   policy,
+  automaticPictureInPicture = false,
   photosAddPurpose = true,
   onClose,
   onTrim,
@@ -546,7 +547,10 @@ export function ExportScreen({
             uri={state.outputPath}
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
-            playbackBlocked={busy || sending}
+            playbackBlocked={
+              busy || sending || (automaticPictureInPicture && photos.status === 'saving')
+            }
+            automaticPictureInPicture={automaticPictureInPicture}
             meta={`${formatClipCount(clips.length)} · ${formatDuration(state.durationMs)}`}
             note={captionsOff ? null : <CaptionsNote captions={captions} />}
           />
@@ -972,6 +976,7 @@ function MergedPreview({
   width,
   availableHeight,
   playbackBlocked,
+  automaticPictureInPicture,
   meta,
   note,
 }: {
@@ -979,6 +984,7 @@ function MergedPreview({
   width: number;
   availableHeight: number;
   playbackBlocked: boolean;
+  automaticPictureInPicture: boolean;
   /** Clip-count · duration readout, a pill just above the video. */
   meta: string;
   /** Over the top of the video: what's missing from the captions, if anything. */
@@ -991,7 +997,6 @@ function MergedPreview({
   // The small speed label needs stronger contrast than an icon on the light backdrop.
   const playbackSurface = mode === 'light' ? styles.lightPlayback : ControlScrim.dark;
   const { rate, chooseRate } = usePlaybackRate();
-  const { isPlaying, togglePlay } = useExportPlayback(player, playbackBlocked, rate, chooseRate);
   // Measure the metadata too: Dynamic Type and wrapping change its actual height.
   const [metadataHeight, setMetadataHeight] = useState(0);
   const [playbackHeight, setPlaybackHeight] = useState(0);
@@ -1002,6 +1007,13 @@ function MergedPreview({
   );
   const cardWidth = card.width;
   const cardHeight = card.height;
+  const { isPlaying, togglePlay, pictureInPicture } = useExportPlayback(
+    player,
+    playbackBlocked,
+    rate,
+    chooseRate,
+    automaticPictureInPicture && cardWidth > 0,
+  );
 
   return (
     <View style={styles.previewFrame} testID="export.preview">
@@ -1023,7 +1035,7 @@ function MergedPreview({
               contentFit="contain"
               nativeControls
               fullscreenOptions={{ enable: false }}
-              allowsPictureInPicture={false}
+              {...pictureInPicture}
               // Android: the default SurfaceView ignores the card's clipping, so the video would
               // draw square corners over the rounded card. A TextureView clips like any view.
               surfaceType="textureView"

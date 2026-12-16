@@ -54,6 +54,8 @@ export type ExportScreenProps = {
   draftId: string;
   primaryAction: ExportPrimaryAction;
   policy: ExportPolicy;
+  /** Allow the standalone iOS preview to enter Picture in Picture when its playing app backgrounds. */
+  automaticPictureInPicture?: boolean;
   /**
    * Whether the app declares the purpose string Save to Photos needs (iOS
    * NSPhotoLibraryAddUsageDescription). Without it the request would crash, so the button is

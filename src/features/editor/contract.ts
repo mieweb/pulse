@@ -32,6 +32,8 @@ export type EditorScreenProps = {
   reviewCut?: { id: string; durationMs: number };
   /** Keep a persisted empty draft open so media can be added; otherwise it closes when empty. */
   allowEmpty?: boolean;
+  /** The standalone iOS shell opts in on devices that support Picture in Picture. */
+  automaticPictureInPicture?: boolean;
   /** Close, and the draft running out of clips when `allowEmpty` is false. */
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */

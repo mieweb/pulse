@@ -7,6 +7,7 @@ import type { ExportCloseResult, ExportPrimaryAction } from '@/features/export/c
 import { ExportScreen } from '@/features/export/export-screen';
 import { UploadTargetsScope } from '@/features/upload/core/target-provider';
 import { closeToHome } from '@/shell/standalone/navigation';
+import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture';
 
 const POLICY = { allowShare: true, allowSaveToPhotos: true };
 const UPLOAD_POOL: ExportPrimaryAction = { kind: 'upload-pool' };
@@ -29,6 +30,7 @@ export default function ExportRoute() {
           draftId={draftId ?? ''}
           primaryAction={UPLOAD_POOL}
           policy={POLICY}
+          automaticPictureInPicture={automaticPictureInPicture}
           onClose={onClose}
           onOpenWebReturn={openBrowserAsync}
         />

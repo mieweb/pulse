@@ -13,11 +13,16 @@ type ScrollHandlers = Record<
 let mockFrame: () => void;
 const mockScrollHandlers = jest.fn<(handlers: ScrollHandlers) => void>();
 
-// Exercise the hook's real controller with controlled native completions. React rendering,
-// worklet frames and the audio/device lifecycle aren't needed to reproduce seek ordering.
+// Exercise the controller with controlled native completions. Only the lifecycle tests
+// mount the effects and deliver AppState events.
+let mockMountEffects = false;
+let mockOnAppState: ((state: string) => void) | undefined;
+let mockCleanup: (() => void) | undefined;
 jest.mock('react', () => ({
   useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => {}],
-  useEffect: () => {},
+  useEffect: (effect: () => void | (() => void)) => {
+    if (mockMountEffects) mockCleanup = effect() || undefined;
+  },
 }));
 jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: unknown) => {
@@ -33,7 +38,15 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedScrollHandler: (handlers: ScrollHandlers) => mockScrollHandlers(handlers),
 }));
 // Android's seeks unless a test says otherwise (iOS lands on the exact time asked for).
-jest.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }));
+jest.mock('react-native', () => ({
+  AppState: {
+    addEventListener: (_: string, handler: (state: string) => void) => {
+      mockOnAppState = handler;
+      return { remove: () => (mockOnAppState = undefined) };
+    },
+  },
+  Platform: { OS: 'android' },
+}));
 const mockPlatform = jest.requireMock<{ Platform: { OS: string } }>('react-native').Platform;
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: () => {} }));
 jest.mock('expo-audio', () => ({ setAudioModeAsync: async () => {} }));
@@ -74,6 +87,7 @@ function preview(...landings: ReturnType<typeof gate>[]) {
     equals: () => false,
     dispose: () => {},
     clips: [],
+    automaticPictureInPicture: false,
     options: {
       width: 1080,
       height: 1920,
@@ -110,9 +124,77 @@ beforeEach(() => {
   jest.useFakeTimers();
 });
 afterEach(() => {
+  mockMountEffects = false;
+  mockCleanup?.();
+  mockCleanup = undefined;
   jest.clearAllTimers();
   jest.useRealTimers();
   mockPlatform.OS = 'android';
+});
+
+describe('editor Picture in Picture handoff', () => {
+  beforeEach(() => {
+    mockPlatform.OS = 'ios';
+    mockMountEffects = true;
+  });
+
+  it('lets AVKit take an already playing preview and keeps a native pause on return', () => {
+    const { ref } = preview();
+    const { ctl, pictureInPicture } = usePreviewTransport(false, true, 1.5, true);
+    expect(pictureInPicture).toBe(true);
+    ctl.onReady(ref);
+    ctl.onTime(2000, true);
+    ctl.startHold();
+    mockOnAppState!('inactive');
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1.5);
+    mockOnAppState!('background');
+    expect(ref.pause).not.toHaveBeenCalled();
+    ctl.onTime(6500, false);
+    mockOnAppState!('active');
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ctl.getPlayheadMs()).toBe(6500);
+    mockCleanup!();
+    expect(mockOnAppState).toBeUndefined();
+    expect(ref.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not turn a hold from pause into background playback', () => {
+    const { ctl } = usePreviewTransport(false, true, 1, true);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.startHold();
+    ctl.onTime(2200, true);
+    mockOnAppState!('inactive');
+    expect(ref.pause).toHaveBeenCalled();
+    expect(ctl.holdStart).toBeNull();
+  });
+
+  it('cancels a pending restart when backgrounded mid-seek', async () => {
+    const landing = gate();
+    const { ref } = preview(landing);
+    const { ctl } = usePreviewTransport(false, true, 1, true);
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(1000, true);
+    ctl.jumpPreviewTo(4000);
+    mockOnAppState!('inactive');
+    landing.resolve(4000);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('pauses without shell support and never opts in while recording or off screen', () => {
+    expect(usePreviewTransport(true, true, 1, true).pictureInPicture).toBe(false);
+    expect(usePreviewTransport(false, false, 1, true).pictureInPicture).toBe(false);
+    const { ctl, pictureInPicture } = usePreviewTransport();
+    expect(pictureInPicture).toBe(false);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.onTime(1000, true);
+    mockOnAppState!('inactive');
+    expect(ref.pause).toHaveBeenCalled();
+  });
 });
 
 it('snapshots the visible playhead between native playback reports', () => {

@@ -76,9 +76,15 @@ export function previewBuildFailed(status: PreviewStatus | null): boolean {
  * - scrubbing or trimming: the frame callback hands JS at most one new target per frame, and JS
  *   keeps one seek in flight, the newest waiting (the engine chases the latest one natively too).
  * Nothing on JS runs per frame. Also sets the audio session for playback (sound with the silent
- * switch on) and pauses when the app leaves the foreground.
+ * switch on). Only an opted-in, focused preview can hand playback to iOS on Home.
  */
-export function usePreviewTransport(recordingSession = false, active = true, selectedRate = 1) {
+export function usePreviewTransport(
+  recordingSession = false,
+  active = true,
+  selectedRate = 1,
+  automaticPictureInPicture = false,
+) {
+  const pictureInPicture = automaticPictureInPicture && active && !recordingSession;
   // The recording session uses the microphone's real-time clock, regardless of the viewing preference.
   const defaultRate = recordingSession ? 1 : selectedRate;
   const timeMs = useSharedValue(0);
@@ -617,7 +623,11 @@ export function usePreviewTransport(recordingSession = false, active = true, sel
     };
     apply(1);
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') ctl.pause();
+      if (s === 'active') return;
+      // iOS becomes inactive before AVKit can take the playing layer. A pending seek
+      // or a hold that began paused must never start playback behind another app.
+      if (pictureInPicture && ctl.playing && !ctl.dragging) ctl.endHold();
+      else ctl.pause();
     });
     return () => {
       live = false;
@@ -625,7 +635,7 @@ export function usePreviewTransport(recordingSession = false, active = true, sel
       sub.remove();
       ctl.pause();
     };
-  }, [ctl, recordingSession, active]);
+  }, [ctl, recordingSession, active, pictureInPicture]);
 
   const values: PlayheadValues = {
     timeMs,
@@ -635,7 +645,7 @@ export function usePreviewTransport(recordingSession = false, active = true, sel
     covered,
     playing: playingNow,
   };
-  return { ctl, values, playing, holding, status };
+  return { ctl, values, playing, holding, status, pictureInPicture };
 }
 
 export type PreviewTransport = ReturnType<typeof usePreviewTransport>;

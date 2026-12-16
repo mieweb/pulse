@@ -121,6 +121,11 @@ flowchart TB
   Tap the center to play or pause. The first jump reveals arrows on both sides. Tap one
   chevron for **5 seconds**, two for **10 seconds** or three for the **previous or next beat**.
   Quick taps add up. The total and arrows fade a second after the last tap.
+- On a supported iPhone or iPad, start playback in the editor, full screen or the Export
+  preview and go Home to keep watching in **Picture in Picture**. The editor's floating
+  window shows the edited video at its original framing. Preview zoom, captions and
+  callouts drawn over the editor stay in the app. Export shows the finished file.
+  If needed, enable **Settings → General → Picture in Picture → Start PiP Automatically**.
 - Tap the speed beside **Play** to choose **0.5×**, **0.75×**, **1×**, **1.25×**, **1.5×**,
   **1.75×**, **2×**, **2.5×** or **3×**. Choose **Custom** to enter a speed from 0.5× to 3×
   with up to two decimal places. The editor, full-screen player and Export preview share
@@ -249,9 +254,10 @@ npm run ios       # or: npm run android
 
 Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev build**, not Expo Go.
 
-The editor speed menu and full-screen hold use the native `PulsePreview.setPlaybackRate` method.
-After pulling this change, run `git submodule update --init modules/pulse-editor` and rebuild
-with `npm run ios` or `npm run android` to pick up fractional preview speeds.
+Preview speed and iOS Picture in Picture use the native `PulsePreview` bindings.
+Run `git submodule update --init modules/pulse-editor` after pulling this change.
+For an existing iOS project run `npx expo prebuild --platform ios` to pick up the audio
+background mode, then rebuild with `npm run ios`. On Android rebuild with `npm run android`.
 
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;

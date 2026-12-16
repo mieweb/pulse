@@ -257,6 +257,17 @@ Hold the full-screen picture for **2×** playback. Release to return to the sele
 or, if you started paused, to pause again. To keep playing at double speed, select **2×**
 in the menu. Preview speed leaves clip edits and the exported video unchanged.
 
+On a supported iPhone or iPad, start playback in the standalone editor, full screen or
+the Export preview and go Home. With **Start PiP Automatically** enabled, iOS can move
+the video into Picture in Picture. The floating window and its controls belong to iOS.
+Use the return control or reopen Pulse to get back to the lower playback controls.
+Closing the window while Pulse is in the background pauses playback. Paused previews,
+Voiceover and embedded editors stay out of automatic Picture in Picture.
+
+The editor sends the edited video and its soundtrack to the window. Inspection zoom
+and overlays rendered by the editor, including captions and callouts, stay in Pulse.
+The Export preview uses the finished file.
+
 Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
 between 100% and 400%, then use the arrows to look around. **Done** closes the controls
 and keeps the current view. **Fit** restores the full frame at the current playhead.
@@ -290,6 +301,14 @@ on the [previously unmarked bar](images/preview-zoom/breaks-before.png). Taps ne
 at 14, 26 and 43 seconds with Snap on and 14.1, 26.2 and 43.1 seconds with Snap off.
 Three quick taps added 30 seconds during playback and from pause. The bar, marks and
 [jump controls at maximum text size](images/preview-zoom/jump-large.png) stayed clear of one another.
+
+The SE simulator reported Picture in Picture unavailable. Returning from Home left the
+player paused [before](images/preview-zoom/pip-before.png) and
+[after](images/preview-zoom/pip-fallback.png) the update. With a sample clip on a physical
+iPhone, the editor and Export players both advanced at 1.25× while another app was active.
+Export reported Picture in Picture starting and stopping on return, with playback continuing.
+The physical test used an isolated player screen. The system window’s controls and audio
+output still need a hands-on check.
 
 In Voiceover the ribbon can sit higher. **Done** returns to the main editor.
 Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
