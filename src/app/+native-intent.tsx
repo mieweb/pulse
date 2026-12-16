@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
+import { isDesktopLink, receiveDesktopLink } from '@/features/desktop-remote/invitation';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import { LINK_HOST } from '@/features/upload/pairing/link-host';
 
@@ -11,6 +12,10 @@ import { LINK_HOST } from '@/features/upload/pairing/link-host';
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {
   try {
+    if (isDesktopLink(path)) {
+      receiveDesktopLink(path);
+      return '/desktop-remote';
+    }
     if (path === CAMERA_WIDGET_URL) {
       // Cold starts resolve the active project after the library has opened. While running, use the control intent's
       // listener so a tap over a recorder opened for a draft preserves its route and edits.

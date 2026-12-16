@@ -284,6 +284,7 @@ export function EditorScreen({
   onExport,
   onAiEdit,
   onAddClips,
+  onRecordMac,
   onOpenModelSheet,
   mediaClipboard,
   screenCapture,
@@ -1152,6 +1153,7 @@ export function EditorScreen({
     leaveEditMode: () => setMode((m) => (m === 'edit' ? 'main' : m)),
     openOver,
     onAddClips,
+    onRecordMac,
     screenCapture,
     placeLabels,
   });

@@ -3,7 +3,7 @@ import { RecorderRoundButton } from './recorder-round-button';
 import { PlusMenu } from './plus-menu';
 
 /**
- * The recorder's "+": Record screen where it's offered, Videos and photos,
+ * The recorder's "+": Screen and Mac display where offered, Videos and photos,
  * and From another Pulse while another draft has clips (the shared `PlusMenu`: the iOS system
  * menu, an Android popover).
  */
@@ -11,6 +11,7 @@ export function AddMenu({
   onImport,
   onCaptureAndNarrate,
   onRecordScreen,
+  onRecordMac,
   screenAvailable,
   onFromAnotherPulse,
   disabled,
@@ -26,6 +27,7 @@ export function AddMenu({
           onImport,
           onCaptureAndNarrate,
           onRecordScreen,
+          onRecordMac,
           screenAvailable,
           onFromAnotherPulse,
         }),

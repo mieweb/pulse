@@ -22,6 +22,11 @@ function read(key: string): string | null {
   );
 }
 
+/** A delivery can be acknowledged even after its imported clip has been removed. */
+export function hasLocalReceipt(key: string, id: string): boolean {
+  return read(key) === id;
+}
+
 /**
  * This install's id, a UUID made the first time it's asked for and the same from then on. Two
  * callers racing to make it both get the one that was stored.

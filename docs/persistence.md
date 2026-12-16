@@ -101,6 +101,18 @@ segment is saved, Pulse acknowledges just that movie and proceeds to the next re
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
 
+### Paired Mac recordings on iOS
+
+The iPhone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
+in the same SQLite transaction as the clip, any split and the Undo checkpoint. If that
+transaction fails, Retry can still import the take. If it succeeds but the app exits before
+updating Keychain, Retry uses the local receipt to finish acknowledgement. Undo or deletion
+cannot cause a second import. A live segment with the take ID also identifies a delivery
+from an older build that did not write a receipt.
+
+Only one Mac take can be pending. The next committed Mac take replaces the ID. This receipt
+stays on the recording phone across library restores and contains no media or credentials.
+
 ### Lock Screen recording sessions on iOS
 
 While the phone is locked, the capture extension writes each beat into its system-managed
@@ -767,7 +779,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, and camera, screen and Mac take receipts. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

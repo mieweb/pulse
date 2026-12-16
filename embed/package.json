@@ -59,7 +59,8 @@
     "autolinking": {
       "nativeModulesDir": "../modules",
       "exclude": [
-        "pulse-camera-capture"
+        "pulse-camera-capture",
+        "pulse-desktop-remote"
       ],
       "ios": {
         "buildFromSource": [

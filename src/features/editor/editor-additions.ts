@@ -9,6 +9,7 @@ import type { EditorView } from '@/db/settings';
 import {
   importMediaAction,
   fromAnotherPulseAction,
+  recordMacAction,
   recordScreenAction,
 } from '@/features/recorder/add-menu-actions';
 
@@ -45,6 +46,7 @@ export function editorAddActions({
   pause,
   record,
   recordScreen,
+  recordMac,
   importMedia,
   fromAnotherPulse,
 }: {
@@ -54,6 +56,7 @@ export function editorAddActions({
   record?: (anchor: ClipAnchor) => void;
   /** Pulse app only, one take at a time: the clip lands here once the take is stopped. */
   recordScreen?: (anchor: ClipAnchor) => void;
+  recordMac?: (anchor: ClipAnchor) => void;
   /** One clip per selected item, in the order picked. */
   importMedia: (anchor: ClipAnchor) => void;
   /** Copies of another draft's clips, with their edits and captions. */
@@ -78,6 +81,7 @@ export function editorAddActions({
     actions: [
       ...(cameraAction ? [cameraAction] : []),
       ...(screenAction ? [screenAction] : []),
+      ...(recordMac ? [recordMacAction(at(recordMac))] : []),
       mediaAction,
       ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
     ],

@@ -26,6 +26,7 @@ export type AddMenuProps = {
   onImport: () => void;
   onCaptureAndNarrate?: () => void;
   onRecordScreen: () => void;
+  onRecordMac?: () => void;
   /** False without screen recording (the embed) or while a screen take runs: no Record screen. */
   screenAvailable: boolean;
   /** "From another Pulse": copy clips of another draft here. Absent: no other draft has clips. */
@@ -52,6 +53,13 @@ export const recordScreenAction = (onPress: () => void): MenuAction => ({
   onPress,
 });
 
+export const recordMacAction = (onPress: () => void): MenuAction => ({
+  key: 'mac-display',
+  label: 'Mac display',
+  icon: 'desktopcomputer',
+  onPress,
+});
+
 /** "From another Pulse": copy clips of another draft here, with their edits and captions. */
 export const fromAnotherPulseAction = (onPress: () => void): MenuAction => ({
   key: 'another',
@@ -64,12 +72,18 @@ export const fromAnotherPulseAction = (onPress: () => void): MenuAction => ({
 export function addMenuActions({
   onImport,
   onRecordScreen,
+  onRecordMac,
   screenAvailable,
   onCaptureAndNarrate,
   onFromAnotherPulse,
 }: Pick<
   AddMenuProps,
-  'onImport' | 'onRecordScreen' | 'screenAvailable' | 'onCaptureAndNarrate' | 'onFromAnotherPulse'
+  | 'onImport'
+  | 'onRecordScreen'
+  | 'onRecordMac'
+  | 'screenAvailable'
+  | 'onCaptureAndNarrate'
+  | 'onFromAnotherPulse'
 >): MenuAction[] {
   return [
     ...(onCaptureAndNarrate
@@ -83,6 +97,7 @@ export function addMenuActions({
         ]
       : []),
     ...(screenAvailable ? [recordScreenAction(onRecordScreen)] : []),
+    ...(onRecordMac ? [recordMacAction(onRecordMac)] : []),
     importMediaAction(onImport),
     ...(onFromAnotherPulse ? [fromAnotherPulseAction(onFromAnotherPulse)] : []),
   ];
