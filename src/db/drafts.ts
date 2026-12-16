@@ -397,8 +397,7 @@ function assertTrackingRetained(
       stabilizationSource: row.stabilizationSource,
       stabilization: JSON.stringify(base),
     },
-    undefined,
-    trackingTooLarge,
+    { kind: 'checkCapacity' },
   );
   tx.run(sql`savepoint tracking_details_swap`);
   try {
@@ -1040,7 +1039,7 @@ export async function replaceBeatPicture(
   await beginClipMutation(draftId);
   await waitForClipWrites();
   await waitForUndoHistory();
-  const replace = pictureReplacement(draftId, target, picture, signal);
+  const replace = pictureReplacement(draftId, target, picture, { kind: 'replace', signal });
   const history = db.transaction((tx) => {
     const result = replace(tx);
     if (picture.stabilization)
@@ -1056,9 +1055,9 @@ function pictureReplacement(
   draftId: string,
   target: { id: string; sourceKey: string },
   picture: BeatPicture,
-  signal?: AbortSignal,
-  retentionError = 'This beat is too large to retain its stabilization undo.',
+  operation: { kind: 'replace'; signal: AbortSignal } | { kind: 'checkCapacity' },
 ) {
+  const checkingCapacity = operation.kind === 'checkCapacity';
   return (tx: Tx) => {
     readUploadLock(draftId, tx);
     const all = tx
@@ -1068,11 +1067,16 @@ function pictureReplacement(
       .orderBy(asc(segments.order))
       .all();
     const row = all.find((r) => r.id === target.id);
-    if (signal?.aborted || !row || renderKey(row) !== target.sourceKey)
+    if (
+      (!checkingCapacity && operation.signal.aborted) ||
+      !row ||
+      renderKey(row) !== target.sourceKey
+    )
       throw new Error('The beat changed. Reopen stabilization and try again.');
     // Follow paths are stored on the retained source and projected at playback.
-    // Earlier renders did not say which picture a spotlight was tracked against.
-    if (row.callouts && calloutsFromSegment(row).some((c) => c.follow)) {
+    // Saving diagnostics leaves that picture intact, even on older renders
+    // where we lack the geometry needed to move a target to a new picture.
+    if (!checkingCapacity && row.callouts && calloutsFromSegment(row).some((c) => c.follow)) {
       if (row.stabilization && !readStabilizationGeometry(row.stabilization))
         throw new Error(
           'Switch tracked spotlights to Stay fixed before changing this older stabilization.',
@@ -1125,7 +1129,14 @@ function pictureReplacement(
         .run();
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
     const history = checkpointInsertedClips(expoDb, tx, draftId, before, [picture.id], [split]);
-    assertCutHistoryRetained(tx, draftId, [split], retentionError);
+    assertCutHistoryRetained(
+      tx,
+      draftId,
+      [split],
+      checkingCapacity
+        ? trackingTooLarge
+        : 'This beat is too large to retain its stabilization undo.',
+    );
     return history;
   };
 }

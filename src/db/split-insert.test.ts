@@ -2538,8 +2538,9 @@ it('rejects a stamp that would push the prior stabilization Undo over its recipr
   expect(snapshot()).toEqual(before);
 });
 
-it('keeps an older stabilized beat and its Follow path intact when its crop geometry is unknown', async () => {
+it('allows diagnostics but protects picture changes on older stabilized beats with Follow', async () => {
   const t = await setup();
+  const source = t.object('source');
   const follow = makeFollowTrack(
     {
       startMs: 0,
@@ -2554,20 +2555,41 @@ it('keeps an older stabilized beat and its Follow path intact when its crop geom
   const callouts = JSON.stringify([
     { id: 'target', type: 'arrow', x: 0.5, y: 0.5, startMs: 0, endMs: 1000, follow },
   ]);
+  const recipe = JSON.stringify({ schemaVersion: 1 });
   conn.runSync(
     'UPDATE segments SET callouts=?, stabilization=?, stabilization_source=? WHERE id=?',
     callouts,
-    '{"schemaVersion":1}',
-    t.video,
+    recipe,
+    source.originalFilename,
     t.a,
   );
+  const [before] = await segmentsForDraft(t.d);
+  const history = () => conn.getFirstSync('SELECT undo_history FROM drafts WHERE id=?', t.d);
+  const priorHistory = history();
+  const oversized = JSON.stringify({
+    schemaVersion: 1,
+    trackingDetails: 'x'.repeat(HISTORY_MAX_JSON_BYTES / 2),
+  });
+  await expect(saveBeatTrackingDetails(t.d, t.a, recipe, oversized)).rejects.toThrow(
+    /Undo and Redo/,
+  );
+  expect((await segmentsForDraft(t.d))[0]).toEqual(before);
+  const stamped = JSON.stringify({
+    schemaVersion: 1,
+    trackingDetails: { version: 1, recalculated: true, crops: null },
+  });
+  await saveBeatTrackingDetails(t.d, t.a, recipe, stamped);
+  const [saved] = await segmentsForDraft(t.d);
+  expect(saved).toEqual({ ...before, stabilization: stamped });
+  expect(history()).toEqual(priorHistory);
   await expect(
     replaceBeatPicture(
       t.d,
-      { id: t.a, sourceKey: renderKey(t.before) },
-      { id: t.d + '-restored', originalFilename: t.video, thumbnail: null },
+      { id: t.a, sourceKey: renderKey(saved) },
+      { id: source.id, originalFilename: source.originalFilename, thumbnail: null },
       new AbortController().signal,
     ),
   ).rejects.toThrow(/Stay fixed/);
-  expect((await segmentsForDraft(t.d))[0]).toMatchObject({ id: t.a, callouts });
+  expect((await segmentsForDraft(t.d))[0]).toEqual(saved);
+  expect(history()).toEqual(priorHistory);
 });
