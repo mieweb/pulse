@@ -615,8 +615,15 @@ cause videos to be deleted.
 | Zip | native both ways (`react-native-zip-archive`; `native-zip.ts` writes): flat, each file under its base name; a second file with a taken name (a duplicated draft keeps a shared original's) goes in as a renamed copy. Import unzips beside `drafts/`, checks sizes and MD5s, then moves each file into place. Draft files from before entry names (`media/<path>`) still import | (same) |
 | Out | the share sheet; on Android also **Save to device** (`save-to-device.ts`): the system folder picker first, then a new `application/octet-stream` document in that folder (so the provider keeps the `.pulse` name), copied from the cache in 4 MiB pieces. A partial copy is deleted, and the cache copy is deleted either way | (same) |
 
-**Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
-if a schema column is missing from the export.
+**Export coverage.** A selected-draft export checks the columns of drafts, segments, draft and
+clip transcripts, and voiceover takes. It also stops if an unrecognized table has a foreign key
+to one of these tables or one of them references it. This protects project data that the exporter
+doesn't yet know how to carry. Unrelated tables, library settings, upload destinations and
+[device-local tables](#local-tables) stay outside the selection. The same rule applies to a
+PulseKit file-mode project.
+
+The whole-library `project.json` check still covers every application table and column. Library
+backups use the separate SQLite copy and manifest path described above.
 
 In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
 text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
@@ -765,8 +772,8 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
-- The export coverage check still covers their columns, so a new column needs a scope like any
-  other.
+- The whole-library schema check covers their columns. Selected drafts skip these tables even
+  when a local row references a draft, as an outbox job does.
 
 ## Upload outbox (PulseKit)
 

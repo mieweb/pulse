@@ -552,23 +552,74 @@ describe('schema-driven project document', () => {
     expect(doc.schemaVersion).toBe(APP_SCHEMA_VERSION);
   });
 
-  it('refuses to export when the database has a column schema.ts lacks', async () => {
+  it('exports the same selected draft when unrelated preview tables exist', async () => {
     const conn = await openMigrated();
-    conn.execSync('ALTER TABLE segments ADD COLUMN sneaky text');
+    seedFixture(conn);
+    const before = checkProject(buildProject(conn, { draftIds: [D], now: 1, byteLength }));
+    conn.execSync(`
+      CREATE TABLE endpoint_grants (id text PRIMARY KEY);
+      CREATE TABLE endpoints (grant_id text REFERENCES endpoint_grants(id));
+      INSERT INTO endpoint_grants VALUES ('private-grant');
+      INSERT INTO endpoints VALUES ('private-grant');
+    `);
+    const archive = unzipSync(readFileSync(new File(await exportDrafts(conn, [D], 1)).path));
+    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    expect(doc.tables).toEqual(before.tables);
+    expect(doc.media.map((m) => m.path)).toEqual(before.media.map((m) => m.path));
+    expect(conn.getFirstSync('SELECT grant_id FROM endpoints')).toEqual({
+      grant_id: 'private-grant',
+    });
     expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
-      'Export coverage: column segments.sneaky is not in schema.ts',
+      'Export coverage: table endpoint_grants is not in schema.ts',
     );
   });
 
-  it('checks a LOCAL table’s columns too, though it never travels', async () => {
+  it('refuses to omit an unknown table linked to a project clip', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
-    expect(() => assertSchemaCoverage(conn)).not.toThrow();
-    conn.execSync('ALTER TABLE upload_jobs ADD COLUMN sneaky text');
-    expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
-      'Export coverage: column upload_jobs.sneaky is not in schema.ts',
+    conn.execSync('CREATE TABLE clip_notes (clip_id text REFERENCES Segments(id), note text)');
+    conn.runSync("INSERT INTO clip_notes VALUES (?, 'Keep this note')", S1);
+    await expect(exportDrafts(conn, [D], 1)).rejects.toThrow(
+      'Export coverage: table clip_notes is not in schema.ts',
     );
   });
+
+  it('refuses an unknown parent referenced by a project table', async () => {
+    const conn = await openMigrated();
+    conn.execSync(`
+      CREATE TABLE project_descriptions (id text PRIMARY KEY);
+      ALTER TABLE drafts DROP COLUMN description;
+      ALTER TABLE drafts ADD COLUMN description text REFERENCES project_descriptions(id);
+    `);
+    expect(() => buildProject(conn, { draftIds: [D], now: 1, byteLength })).toThrow(
+      'Export coverage: table project_descriptions is not in schema.ts',
+    );
+  });
+
+  it('refuses to export a project column schema.ts lacks in either scope', async () => {
+    const conn = await openMigrated();
+    conn.execSync('ALTER TABLE segments ADD COLUMN sneaky text');
+    for (const draftIds of [[D], undefined]) {
+      expect(() => buildProject(conn, { draftIds, now: 1, byteLength })).toThrow(
+        'Export coverage: column segments.sneaky is not in schema.ts',
+      );
+    }
+  });
+
+  it.each(['upload_jobs', 'settings'])(
+    'checks extra columns on %s only for a whole-library document',
+    async (table) => {
+      const conn = await openMigrated();
+      seedFixture(conn);
+      conn.execSync(`ALTER TABLE ${table} ADD COLUMN sneaky text`);
+      const doc = buildProject(conn, { draftIds: [D, D2], now: 1, byteLength });
+      expect(doc.tables.drafts).toHaveLength(2);
+      expect(doc.tables).not.toHaveProperty(table);
+      expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
+        `Export coverage: column ${table}.sneaky is not in schema.ts`,
+      );
+    },
+  );
 
   it('exact restore into a fresh migrated database reproduces every row', async () => {
     const source = newDevice();

@@ -134,16 +134,37 @@ export function isNewerSchema(conn: SQLiteDatabase): boolean {
   return version != null && version > APP_SCHEMA_VERSION && !KNOWN_SCHEMA_VERSIONS.has(version);
 }
 
-/**
- * Fail closed when the database and schema.ts disagree: a table or column only the database has
- * (a migration without its schema change) would be left out of every export.
- */
-export function assertSchemaCoverage(conn: SQLiteDatabase): void {
-  const live = conn
-    .getAllSync<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'",
-    )
-    .map((r) => r.name);
+/** Check the tables we transfer and catch new project relationships before silently omitting
+ * them. An explicit local or library scope takes precedence (upload_jobs references drafts). */
+function draftCoverageTables(conn: SQLiteDatabase): Set<string> {
+  const names = new Set(DRAFT_TABLES);
+  const links = conn.getAllSync<{ child: string; parent: string }>(
+    `SELECT lower(t.name) AS child, lower(fk."table") AS parent
+     FROM sqlite_master AS t JOIN pragma_foreign_key_list(t.name) AS fk
+     WHERE t.type = 'table'`,
+  );
+  for (const { child, parent } of links) {
+    if (DRAFT_TABLES.has(parent)) names.add(child);
+    if (DRAFT_TABLES.has(child)) names.add(parent);
+  }
+  for (const name of LOCAL_TABLES) names.delete(name);
+  for (const name of LIBRARY_TABLES) names.delete(name);
+  return names;
+}
+
+/** Refuse to omit a table or column within the document's scope that schema.ts cannot represent. */
+export function assertSchemaCoverage(
+  conn: SQLiteDatabase,
+  scope: ProjectDocument['scope'] = 'library',
+): void {
+  const live =
+    scope === 'selection'
+      ? draftCoverageTables(conn)
+      : conn
+          .getAllSync<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'",
+          )
+          .map((r) => r.name);
   const known = new Map(TABLES.map((t) => [tableName(t), t]));
   for (const name of live) {
     const table = known.get(name);
@@ -257,8 +278,9 @@ export function buildProject(
   conn: SQLiteDatabase,
   opts: { draftIds?: string[]; now: number; byteLength: (rel: string) => number | null },
 ): ProjectDocument {
-  assertSchemaCoverage(conn);
   const { draftIds } = opts;
+  const scope = draftIds ? 'selection' : 'library';
+  assertSchemaCoverage(conn, scope);
   const tables: Record<string, Row[]> = {};
   for (const t of CARRIED) {
     const name = tableName(t);
@@ -305,7 +327,7 @@ export function buildProject(
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
-    scope: draftIds ? 'selection' : 'library',
+    scope,
     schemaVersion: schemaVersion(conn),
     exportedAt: opts.now,
     tables: projectSpotlightTables(tables, 'export'),
