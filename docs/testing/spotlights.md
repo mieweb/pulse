@@ -55,6 +55,13 @@ verify an initial candidate. After an actual loss the original appearance and
 the consecutive-picture return checks still govern reacquisition. Stabilization
 records this tracking change as algorithm version 5.
 
+Starting with algorithm version 9, a motion estimate must also match the detail
+in an 11 × 11 patch at its final position before it can refresh the recent
+reference. When recovering at the original scale, the tracker checks that patch
+against the original tap. The native regression removes a narrow mark from
+a textured background for six frames. Tracking stays lost until the mark
+returns and a second picture confirms it.
+
 For camera zooms, the tracker compares the marked detail and its surroundings against sparse copies of the original reference at sizes from 0.25× to 2×. It searches for a scale change near the last reliable position. After loss, the tracker searches across the frame for the original detail and its surroundings. It compares the strongest candidates, checks for a lookalike that was already present when the target left, and requires consistent matches at two successive source presentation timestamps. Once confirmed, each picture gets its own measured position and confidence, starting at the first sighting. A single sighting at the end of a clip stays lost.
 
 Each source frame stores confidence and lock state. During a temporary loss, preview and export hold the last reliable position for one second of edited playback, then hide the spotlight until the first reacquired picture. Select **Keep loss** on a tracked spotlight to show it throughout the gap. Toggling it updates the preview immediately and can be undone. An automatic spotlight ends at the first lost frame when the loss lasts through the analyzed interval. The picture, beat and captions continue on their own timelines. **Review loss** and confidence remain available in both cases.

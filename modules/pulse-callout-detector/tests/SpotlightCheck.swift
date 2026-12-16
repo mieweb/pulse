@@ -4,6 +4,7 @@ import Foundation
   static func main() throws {
     checkGridTranslation()
     checkChangingAppearance()
+    checkDisappearingDetail()
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let recording = root.appendingPathComponent("assets/callouts/spotlight.mp4")
     let fixtures = root.appendingPathComponent("modules/pulse-callout-detector/tests")
@@ -128,6 +129,39 @@ import Foundation
     let lost = spotlightLocate(tracker, blank, Int32(w), Int32(h), Int32(w), 1, 0)
     precondition(spotlightRecentFrame(tracker) == -1)
     precondition(lost.locked == 0, "Blank picture must break the adaptive lock")
+  }
+
+  static func checkDisappearingDetail() {
+    // A narrow mark disappears. Patches on either side still vote for zero motion.
+    let w = 128, h = 96, x = 60, y = 48
+    let background = (0..<(w * h)).map { i -> UInt8 in
+      let seed = UInt32(i) &* 0x9e3779b9
+      return UInt8(((seed ^ (seed >> 16)) &* 0x85ebca6b) >> 24)
+    }
+    var marked = background
+    for dy in -7...7 {
+      for dx in -2...2 {
+        let i = (y + dy) * w + x + dx
+        marked[i] = 255 - background[i]
+      }
+    }
+    let tracker = spotlightCreate(marked, Int32(w), Int32(h), Int32(w), 1,
+        Double(x) / Double(w - 1), Double(y) / Double(h - 1))!
+    defer { spotlightDestroy(tracker) }
+    func locate(_ picture: [UInt8], reference: Bool = false) -> SpotlightPoint {
+      spotlightLocate(tracker, picture, Int32(w), Int32(h), Int32(w), 1, reference ? 1 : 0)
+    }
+    precondition(locate(marked, reference: true).locked == 1)
+    for _ in 0..<6 {
+      let missing = locate(background)
+      precondition(missing.locked == 0 && missing.confidence < 0.5,
+                   "Locked onto the background after the mark disappeared")
+      precondition(spotlightRecentFrame(tracker) == -1)
+    }
+    precondition(locate(marked).locked == 0)
+    precondition(locate(marked).locked == 1)
+    var confirmed = SpotlightPoint()
+    precondition(spotlightConfirmedPrevious(tracker, &confirmed) == 1 && confirmed.locked == 1)
   }
 
   static func checkGridTranslation() {

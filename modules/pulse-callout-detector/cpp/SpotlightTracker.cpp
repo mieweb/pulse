@@ -363,6 +363,12 @@ struct SpotlightTracker {
     return p;
   }
 
+  // Sample every cell in an 11x11 patch centered on the target. The wider
+  // motion and recovery searches can agree on the surrounding texture alone.
+  bool matchesDetail(const Image &from, int px, int py, int cx, int cy) const {
+    return Patch(from, px, py, 1, 5, 5).correlation(flowImage, cx, cy) >= .55f;
+  }
+
   std::optional<SpotlightPoint> followMotion(const Image &from, int px, int py,
                                              int guessX, int guessY,
                                              double originX, double originY) {
@@ -420,6 +426,9 @@ struct SpotlightTracker {
         }
       }
     }
+    // Check the final, drift-corrected position before updating either template.
+    if (!matchesDetail(from, px, py, cx, cy))
+      return {};
     if (flowKeyFrame < 0 || frameIndex - flowKeyFrame >= 15) {
       flowKey = flowImage;
       flowKeyX = nx;
@@ -598,6 +607,10 @@ struct SpotlightTracker {
     if (!candidate)
       return {};
     const auto &best = candidate->match;
+    // A repeated background must not confirm its own return after a loss.
+    if (best.scale == 1 &&
+        !matchesDetail(referenceImage, startX, startY, best.x, best.y))
+      return {};
     // A newly appearing size needs stronger evidence: a coarse patch shrunk
     // onto unrelated texture can otherwise look alike for successive pictures.
     if ((best.scale < currentScale * .8f ||
