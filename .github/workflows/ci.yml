@@ -35,6 +35,8 @@ jobs:
         run: npm run lint
       - name: Protocol types match the pinned protocol and package.json
         run: node scripts/gen-protocol-types.mjs --check
+      - name: App Store submission tests (offline)
+        run: node --test scripts/app-store/*.test.mjs
       - name: Unit tests
         run: npx jest --ci
 
