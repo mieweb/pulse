@@ -1,0 +1,370 @@
+import { beforeEach, expect, it, jest } from '@jest/globals';
+import { edit, fileA, fileB, mic, words } from '@/test-support/project-cut-fixture';
+import { env } from '@/test-support/expo-fs-node';
+import { eq } from 'drizzle-orm';
+import { Directory, File } from 'expo-file-system';
+import { commitPulseRevision } from '@/core/commit-pulse-revision';
+import { isMediaHeld } from '@/core/media-holds';
+import { db, expoDb } from '@/db/client';
+import { drafts, segments, clipTranscripts, draftTranscripts, voiceoverTakes } from '@/db/schema';
+import { readCache, writeCache } from '@/features/library-catalog/cache';
+import { browse } from '@/features/library-catalog/catalog';
+import { discover } from '@/features/library-catalog/discovery';
+import { absolutize } from '@/utils/file-store';
+import { parseEdit, segmentSignature } from '@/utils/segment-window';
+import { documentDir } from '@/utils/storage-root';
+import { librarySource } from './catalog-source';
+import { PulseDocument } from './document';
+import { copyToDraft, shareDraft } from './draft-bridge';
+import { beatMetadata, cutBounds, referencedAssets } from './editor-metadata';
+import { originalUri, projectFolder } from './originals';
+
+jest.mock('@/core/commit-pulse-revision', () => ({ commitPulseRevision: jest.fn() }));
+jest.mock('./nearby', () => ({
+  hashFile: async (uri: string) => {
+    const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
+    const { readFileSync } = jest.requireActual<typeof import('node:fs')>('node:fs');
+    return createHash('sha256')
+      .update(readFileSync(new URL(uri)))
+      .digest('hex');
+  },
+}));
+
+const owner = { id: 'a'.repeat(32), name: 'Marta' };
+const legacy = 'drafts/test/segments/legacy.mov';
+const share = () => shareDraft('test', 'shared', owner);
+const clips = (id: string) =>
+  db.select().from(segments).where(eq(segments.draftId, id)).orderBy(segments.order).all();
+const draft = (id: string) => db.select().from(drafts).where(eq(drafts.id, id)).get()!;
+const folders = () =>
+  new Directory(documentDir(), 'drafts')
+    .list()
+    .map((f) => f.name)
+    .sort();
+const publish = jest.mocked(commitPulseRevision);
+
+beforeEach(() => {
+  new File(absolutize(legacy)).write('pristine');
+  publish.mockReset().mockImplementation((uri, expected, next, staged) => {
+    const current = new File(uri, 'pulse.yaml');
+    expect(current.exists ? current.textSync() : null).toBe(expected);
+    for (const path of staged) expect(new File(uri, path).exists).toBe(true);
+    current.write(next);
+  });
+});
+
+it('forks only live edits and media, reopens from disk and materializes a separate editable copy', async () => {
+  const spot = [{ id: 's1', type: 'arrow', x: 0.25, y: 0.5, startMs: 1600, endMs: 1840 }];
+  const anchor = {
+    version: 1,
+    beats: [{ lineage: 'a', startMs: 0, inMs: 1000, outMs: 3000, speed: 2 }],
+  };
+  db.update(drafts)
+    .set({
+      name: '🎙 Interview',
+      description: 'Episode',
+      sourceAudioMuted: true,
+      burnCaptions: true,
+      captionY: 0.33,
+      uploadServer: 'privateServer',
+      uploadRef: 'privateRef',
+      nativeReturnUrl: 'privateCallback',
+      contextJson: 'privateHost',
+      uploadArtifactId: 'privateGrant',
+      undoHistory: 'privateDormantBeat',
+      sentAt: 42,
+    })
+    .run();
+  db.update(segments)
+    .set({
+      label: '6',
+      title: 'Intro',
+      callouts: JSON.stringify(spot),
+      holdEndMs: 300,
+      editState: JSON.stringify({ ...edit, undo: ['privateEdit'] }),
+    })
+    .where(eq(segments.id, 'a'))
+    .run();
+  db.update(voiceoverTakes)
+    .set({ pictureAnchor: JSON.stringify(anchor), name: 'Voice' })
+    .run();
+  const original = { draft: draft('test'), clips: clips('test') };
+  const started = share();
+  expect(isMediaHeld(fileA)).toBe(true);
+  const shared = await started;
+  expect(isMediaHeld(fileA)).toBe(false);
+  const { revision } = shared;
+  expect(revision.owner).toEqual(owner);
+  expect(revision.beats[0]).toMatchObject({
+    id: 'a',
+    title: 'Intro',
+    startMs: 1000,
+    endMs: 3000,
+    durationMs: 1300,
+  });
+  expect(referencedAssets(revision)).toHaveLength(4);
+  expect(cutBounds(revision.beats[1].editor, 4000)).toEqual({
+    startMs: 0,
+    endMs: 4000,
+    locked: true,
+  });
+  const [uri, , yaml, staged] = publish.mock.calls[0];
+  expect(staged.filter((p) => p.startsWith('media/'))).toHaveLength(4);
+  for (const data of [yaml, ...revision.history.map((h) => new File(uri, 'history', h).textSync())])
+    expect(data).not.toMatch(/private|drafts\/test|uploadArtifactId|undoHistory/);
+  expect(db.select().from(drafts).all()).toHaveLength(1);
+  shared.commit(['renameProject', 'Interview — cut']);
+  shared.commit(['rename', 'a', 'Opening']);
+  shared.commit(['trim', 'a', 1200.5, 2800.5]);
+  shared.commit(['placeAfter', 'b', null]);
+  const restored = PulseDocument.open(projectFolder('shared'));
+  const id = await copyToDraft(restored.revision);
+  expect(draft(id)).toMatchObject({
+    name: 'Interview — cut',
+    description: 'Episode',
+    sourceAudioMuted: true,
+    burnCaptions: true,
+    captionY: 0.33,
+    uploadServer: null,
+    uploadRef: null,
+    contextJson: null,
+    nativeReturnUrl: null,
+    undoHistory: null,
+    sentAt: null,
+  });
+  const [b, a] = clips(id);
+  expect(a).toMatchObject({
+    title: 'Opening',
+    label: '6',
+    editedDurationMs: 800,
+    holdEndMs: null,
+    voiceoverLineage: 'a',
+  });
+  expect(a.id).not.toBe('a');
+  expect(JSON.parse(a.callouts!)).toEqual(spot);
+  expect(parseEdit(a.editState)).toMatchObject({
+    rotation: 1,
+    speed: 2,
+    flipped: true,
+    muted: true,
+    crop: edit.crop,
+    startMs: 1200.5,
+    endMs: 2800.5,
+  });
+  expect(JSON.parse(a.captionEdit!)).toEqual({ file: a.originalFilename, words });
+  expect(
+    db.select().from(clipTranscripts).where(eq(clipTranscripts.segmentId, a.id)).get(),
+  ).toMatchObject({ model: 'existing', words: JSON.stringify(words), file: a.originalFilename });
+  expect(b).toMatchObject({ durationMs: 8000, editedDurationMs: 4000, editState: null });
+  const narration = db.select().from(voiceoverTakes).where(eq(voiceoverTakes.draftId, id)).get()!;
+  expect(narration).toMatchObject({
+    name: 'Voice',
+    startMs: 500,
+    durationMs: 4000,
+    trimStartMs: 250,
+    trimEndMs: 2750,
+    playbackRate: 1.25,
+    sequence: 4,
+  });
+  expect(JSON.parse(narration.pictureAnchor!)).toEqual(anchor);
+  expect(JSON.parse(narration.captionEdit!)).toEqual({ file: narration.filename, words });
+  for (const [path, content] of [
+    [a.originalFilename, fileA],
+    [b.editedFilename!, fileB],
+    [b.originalFilename, 'pristine'],
+    [narration.filename, mic],
+  ]) {
+    expect(path.startsWith('drafts/' + id + '/')).toBe(true);
+    expect(new File(absolutize(path)).textSync()).toBe(content);
+  }
+  new File(absolutize(a.originalFilename)).delete();
+  expect(new File(originalUri('shared', revision.beats[0].assetId)).textSync()).toBe(fileA);
+  expect(new File(absolutize(fileA)).textSync()).toBe(fileA);
+  expect({ draft: draft('test'), clips: clips('test') }).toEqual(original);
+});
+
+it('retains split boundaries, still and stabilization sources and detects conflicting or unsafe edits', async () => {
+  const image = 'drafts/test/segments/photo.heic';
+  const input = 'drafts/test/segments/raw.mp4';
+  new File(absolutize(image)).write('photo');
+  new File(absolutize(input)).write('raw');
+  const baseWindow = { startMs: 800, endMs: 3200 };
+  const recipe = {
+    schemaVersion: 1,
+    algorithm: { name: 'pulse-landmark-stabilization', version: 10 },
+    fullSource: true,
+    referenceMs: 1000,
+  };
+  db.update(segments)
+    .set({
+      stillImage: image,
+      stabilization: JSON.stringify(recipe),
+      stabilizationSource: input,
+      editState: JSON.stringify({ ...edit, baseWindow }),
+    })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const { revision } = await share();
+  expect(referencedAssets(revision)).toHaveLength(6);
+  const [a] = clips(await copyToDraft(revision));
+  expect(parseEdit(a.editState)?.baseWindow).toEqual(baseWindow);
+  expect(new File(absolutize(a.stillImage!)).textSync()).toBe('photo');
+  expect(new File(absolutize(a.stabilizationSource!)).textSync()).toBe('raw');
+  expect(JSON.parse(a.stabilization!)).toEqual(recipe);
+  const beat = revision.beats[0];
+  const saved = folders();
+  beat.startMs = 0;
+  await expect(copyToDraft(revision)).rejects.toThrow('cut');
+  beat.startMs = 1000;
+  beat.conflicts = [{ id: 'choice', startMs: 1000, endMs: 2900, observed: [] }];
+  await expect(copyToDraft(revision)).rejects.toThrow('conflicting');
+  beat.conflicts = [];
+  const meta = beatMetadata(beat.editor)!;
+  for (const forged of [
+    { undoHistory: 'secret' },
+    { stillImage: '../credentials' },
+    { stabilization: { ...recipe, uri: '/secret' } },
+    {
+      spotlights: [
+        { id: 'x', type: 'arrow', x: 0.2, y: 0.2, startMs: 10, endMs: 20, unknown: 'private' },
+      ],
+    },
+  ]) {
+    beat.editor = JSON.stringify({ ...meta, ...forged });
+    await expect(copyToDraft(revision)).rejects.toThrow('editor settings');
+  }
+  expect(folders()).toEqual(saved);
+});
+
+it('retains valid merged caption timing only on the matching cut', async () => {
+  const editedLines = JSON.stringify([{ text: 'Spoken', t0: 100, t1: 120 }]);
+  db.update(segments).set({ captionEdit: null }).run();
+  db.insert(draftTranscripts)
+    .values({
+      draftId: 'test',
+      status: 'done',
+      signature: segmentSignature(clips('test')),
+      editedLines,
+    })
+    .run();
+  const shared = await share();
+  const id = await copyToDraft(shared.revision);
+  const merged = db.select().from(draftTranscripts).where(eq(draftTranscripts.draftId, id)).get();
+  expect(merged).toMatchObject({ editedLines, signature: segmentSignature(clips(id)) });
+  shared.commit(['trim', 'a', 1100, 2500]);
+  await expect(copyToDraft(shared.revision)).rejects.toThrow('merged captions');
+});
+
+it('refuses to overwrite either source, rolls back missing or corrupt copies and releases media holds', async () => {
+  await expect(shareDraft('test', 'test', owner)).rejects.toThrow('already exists');
+  new File(absolutize(legacy)).delete();
+  await expect(share()).rejects.toThrow('missing');
+  expect(folders()).toEqual(['test']);
+  expect(isMediaHeld(fileA)).toBe(false);
+  new File(absolutize(legacy)).write('pristine');
+  const { revision } = await share();
+  await expect(share()).rejects.toThrow('already exists');
+  new File(originalUri('shared', revision.beats[1].assetId)).write('damaged');
+  await expect(copyToDraft(revision)).rejects.toThrow('damaged');
+  expect(folders()).toEqual(['shared', 'test']);
+  expect(db.select().from(drafts).all()).toHaveLength(1);
+  expect(new File(absolutize(fileB)).textSync()).toBe(fileB);
+});
+
+it('rolls back a database insert failure after copying files', async () => {
+  const { revision } = await share();
+  expoDb.execSync(
+    "CREATE TRIGGER stopInsert BEFORE INSERT ON segments BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+  );
+  try {
+    await expect(copyToDraft(revision)).rejects.toThrow();
+  } finally {
+    expoDb.execSync('DROP TRIGGER stopInsert');
+  }
+  expect(folders()).toEqual(['shared', 'test']);
+  expect(db.select().from(drafts).all()).toHaveLength(1);
+});
+
+it('seeds only the cut’s caption, keeps hidden words and source times, and places new shared text on the cut', async () => {
+  const before = { text: 'Hidden', t0: 25, t1: 50 };
+  const after = { text: 'Later', t0: 320, t1: 350 };
+  const original = [before, ...words, after];
+  db.update(segments)
+    .set({ captionEdit: JSON.stringify({ file: fileA, words: original }) })
+    .where(eq(segments.id, 'a'))
+    .run();
+  const doc = await share();
+  expect(doc.revision.beats[0].caption).toBe('beep');
+  doc.commit(['setCaption', 'a', 'Hello']);
+  doc.commit(['setCaption', 'b', 'A new caption']);
+  const [a, b] = clips(await copyToDraft(doc.revision));
+  expect(JSON.parse(a.captionEdit!).words).toEqual([before, { ...words[0], text: 'Hello' }, after]);
+  expect(JSON.parse(b.captionEdit!)).toEqual({
+    file: b.editedFilename,
+    words: [{ text: 'A new caption', t0: 0, t1: 400, start: true }],
+  });
+  doc.commit(['setCaption', 'a', '']);
+  const [cleared] = clips(await copyToDraft(doc.revision));
+  expect(JSON.parse(cleared.captionEdit!).words).toEqual([before, after]);
+  expect(JSON.parse(clips('test')[0].captionEdit!).words).toEqual(original);
+});
+
+it('rejects a damaged edit or an unsafe path without publishing or modifying the source', async () => {
+  db.update(segments).set({ editState: 'unreadable' }).where(eq(segments.id, 'a')).run();
+  await expect(share()).rejects.toThrow('saved edit');
+  expect(clips('test')[0].editState).toBe('unreadable');
+  db.update(segments)
+    .set({ originalFilename: 'drafts/test/segments/%2e%2e/private.txt' })
+    .where(eq(segments.id, 'a'))
+    .run();
+  await expect(share()).rejects.toThrow('path');
+  expect(folders()).toEqual(['test']);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it('indexes every shared media owner without duplicating repeated narration sources', async () => {
+  env.cacheDir = env.docDir + '/catalog-cache';
+  const photo = 'drafts/test/segments/source.heic';
+  new File(absolutize(photo)).write('photo');
+  // One recording is both the stabilization input of A and the original behind baked edit B.
+  db.update(segments)
+    .set({
+      title: 'A',
+      stillImage: photo,
+      stabilizationSource: legacy,
+      stabilization: JSON.stringify({
+        schemaVersion: 1,
+        algorithm: { name: 'pulse-landmark-stabilization', version: 10 },
+      }),
+    })
+    .where(eq(segments.id, 'a'))
+    .run();
+  db.update(drafts).set({ name: null }).run();
+  db.update(segments).set({ label: '12' }).where(eq(segments.id, 'b')).run();
+  const take = db.select().from(voiceoverTakes).get()!;
+  db.insert(voiceoverTakes)
+    .values({ ...take, id: 'repeat', sequence: take.sequence + 1 })
+    .run();
+  const { revision } = await share();
+  const snapshot = await discover(librarySource, null, new AbortController().signal);
+  writeCache(snapshot!);
+  const cached = readCache()!;
+  const project = cached.projects.find((p) => p.id === revision.id)!;
+  const ids = [...project.assets!, ...project.beats.flatMap((b) => b.assets)].map((a) => a.id);
+  expect([...new Set(ids)].sort()).toEqual(referencedAssets(revision).sort());
+  expect(project.assets).toHaveLength(1);
+  const media = browse(cached).files.filter((row) => row.path.startsWith('drafts/shared/media/'));
+  const owners = (id: string) => media.find((entry) => entry.path.endsWith('/' + id))!.owners;
+  const meta = beatMetadata(revision.beats[0].editor)!;
+  expect(owners(project.assets![0].id)).toEqual(['Untitled']);
+  expect(owners(meta.stillImage!)).toEqual(['Untitled · A']);
+  expect(owners(meta.stabilizationSource!)).toEqual(['Untitled · A', 'Untitled · Beat 12']);
+  expect(owners(revision.beats[1].assetId)).toEqual(['Untitled · Beat 12']);
+  new File(originalUri('shared', meta.stillImage!)).delete();
+  const refreshed = await discover(librarySource, cached, new AbortController().signal);
+  expect(
+    browse(refreshed!)
+      .beats.filter((row) => row.projectId === 'shared')
+      .map((b) => b.availability),
+  ).toEqual(['missing', 'local']);
+});

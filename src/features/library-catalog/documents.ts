@@ -1,9 +1,11 @@
 import type { CatalogBeat, CatalogProject, CatalogSource } from './catalog';
 import { currentProjects } from './source';
 
-type Summary = Pick<CatalogProject, 'id' | 'title' | 'revision'> & {
-  beats: readonly (Pick<CatalogBeat, 'id' | 'title' | 'durationMs'> & { assetId: string })[];
-};
+type References = { assetIds: readonly string[] };
+type Summary = Pick<CatalogProject, 'id' | 'title' | 'revision'> &
+  References & {
+    beats: readonly (Pick<CatalogBeat, 'id' | 'title' | 'durationMs'> & References)[];
+  };
 type ReadResult = Summary | 'unchanged' | null;
 
 /**
@@ -43,16 +45,19 @@ export function withDocuments(
         next.set(id, previous);
       } else {
         if (doc.id !== id) throw new Error('Document does not match its project folder');
+        const assets = (ids: readonly string[]) =>
+          ids.map((assetId) => ({ id: assetId, path: resolveAsset(assetId, id) }));
         next.set(id, {
           id,
           title: doc.title,
           revision: doc.revision,
           location: path,
-          beats: doc.beats.map(({ id: beatId, title, durationMs, assetId }) => ({
+          assets: assets(doc.assetIds),
+          beats: doc.beats.map(({ id: beatId, title, durationMs, assetIds }) => ({
             id: beatId,
             title,
             durationMs,
-            assets: [{ id: assetId, path: resolveAsset(assetId, id) }],
+            assets: assets(assetIds),
           })),
         });
       }

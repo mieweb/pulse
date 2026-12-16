@@ -1,5 +1,5 @@
 import { Icon } from '@/components/icon';
-import { type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { ProgressRing } from '@/components/progress-ring';
@@ -72,6 +72,7 @@ export function DraftCard({
   onSubmitName,
 }: Props) {
   const theme = useTheme();
+  const [pressed, setPressed] = useState(false);
   const enlargedText = useWindowDimensions().fontScale > 1;
 
   // An upload in progress is a ring on the cover — from the live state, or the persisted status
@@ -83,91 +84,96 @@ export function DraftCard({
   const uploaded = uploadStatus === 'uploaded' && !uploading;
 
   return (
-    <Pressable
-      onPress={editing ? undefined : onPress}
-      onLongPress={selectionMode ? undefined : onLongPress}
-      testID="drafts.card"
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.card,
-        {
-          // Rows highlight by fill swap (action-menu rows, home header buttons), not by dimming.
-          backgroundColor: pressed && !editing ? theme.backgroundSelected : theme.card,
-        },
+        { backgroundColor: pressed && !editing ? theme.backgroundSelected : theme.card },
       ]}>
-      <ProjectThumbnail
-        filename={firstSegmentFilename}
-        thumbnail={firstSegmentThumbnail}
-        editState={firstSegmentEditState}>
-        {uploading && (
-          <View
-            style={styles.uploadScrim}
-            pointerEvents="none"
-            accessible
-            // The ring alone can't say WHAT is uploading; announce the phase so a
-            // backgrounded/resumed run is as legible here as on the export screen.
-            accessibilityLabel={live.status === 'uploading' ? uploadPhaseLabel(live) : 'Uploading'}>
-            <ProgressRing
-              progress={uploadProgress}
-              color="#fff"
-              trackColor="rgba(255,255,255,0.3)"
+      <Pressable
+        testID="drafts.card"
+        accessible={!editing}
+        accessibilityRole={selectionMode ? 'checkbox' : 'button'}
+        accessibilityState={selectionMode ? { checked: selected } : { disabled: uploading }}
+        disabled={editing || (!selectionMode && uploading)}
+        hitSlop={Spacing.two}
+        onPress={onPress}
+        onLongPress={selectionMode ? undefined : onLongPress}
+        onPressIn={() => setPressed(true)}
+        onPressOut={() => setPressed(false)}
+        style={styles.content}>
+        <ProjectThumbnail
+          filename={firstSegmentFilename}
+          thumbnail={firstSegmentThumbnail}
+          editState={firstSegmentEditState}>
+          {uploading && (
+            <View
+              style={styles.uploadScrim}
+              pointerEvents="none"
+              accessible
+              // The ring alone can't say WHAT is uploading; announce the phase so a
+              // backgrounded/resumed run is as legible here as on the export screen.
+              accessibilityLabel={
+                live.status === 'uploading' ? uploadPhaseLabel(live) : 'Uploading'
+              }>
+              <ProgressRing
+                progress={uploadProgress}
+                color="#fff"
+                trackColor="rgba(255,255,255,0.3)"
+              />
+            </View>
+          )}
+        </ProjectThumbnail>
+
+        <View style={styles.body}>
+          {editing ? (
+            <TextInput
+              defaultValue={name ?? ''}
+              placeholder="Name this draft"
+              placeholderTextColor={theme.textSecondary}
+              autoFocus
+              selectTextOnFocus
+              maxLength={DRAFT_NAME_MAX_LENGTH}
+              // The name it replaces stops at the app's text ceiling; so does the field.
+              maxFontSizeMultiplier={MaxTextScale}
+              returnKeyType="done"
+              onEndEditing={(e) => onSubmitName?.(dropSplitSurrogate(e.nativeEvent.text).trim())}
+              style={[styles.nameInput, { color: theme.text }]}
+            />
+          ) : (
+            <ThemedText type="headline" numberOfLines={1}>
+              {draftDisplayName(name, placeLabel)}
+            </ThemedText>
+          )}
+          {/* One line at the default text size, shrinking a little to fit a card narrowed by the
+            link button beside ⋯, so every card is the same height. Larger text wraps the date onto
+            a second line instead of cutting it off. */}
+          <ThemedText
+            themeColor="textSecondary"
+            type="subheadline"
+            numberOfLines={enlargedText ? 2 : 1}
+            adjustsFontSizeToFit={!enlargedText}
+            minimumFontScale={0.85}>
+            {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
+            {formatRelativeDate(lastModified, now)}
+          </ThemedText>
+        </View>
+
+        {selectionMode && (
+          <View style={styles.more}>
+            <Icon
+              name={selected ? 'checkmark.circle.fill' : 'circle'}
+              size={22}
+              tintColor={selected ? theme.accent : theme.textSecondary}
             />
           </View>
         )}
-      </ProjectThumbnail>
-
-      <View style={styles.body}>
-        {editing ? (
-          <TextInput
-            defaultValue={name ?? ''}
-            placeholder="Name this draft"
-            placeholderTextColor={theme.textSecondary}
-            autoFocus
-            selectTextOnFocus
-            maxLength={DRAFT_NAME_MAX_LENGTH}
-            // The name it replaces stops at the app's text ceiling; so does the field.
-            maxFontSizeMultiplier={MaxTextScale}
-            returnKeyType="done"
-            onEndEditing={(e) => onSubmitName?.(dropSplitSurrogate(e.nativeEvent.text).trim())}
-            style={[styles.nameInput, { color: theme.text }]}
-          />
-        ) : (
-          <ThemedText type="headline" numberOfLines={1}>
-            {draftDisplayName(name, placeLabel)}
-          </ThemedText>
-        )}
-        {/* One line at the default text size, shrinking a little to fit a card narrowed by the
-            link button beside ⋯, so every card is the same height. Larger text wraps the date onto
-            a second line instead of cutting it off. */}
-        <ThemedText
-          themeColor="textSecondary"
-          type="subheadline"
-          numberOfLines={enlargedText ? 2 : 1}
-          adjustsFontSizeToFit={!enlargedText}
-          minimumFontScale={0.85}>
-          {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
-          {formatRelativeDate(lastModified, now)}
-        </ThemedText>
-      </View>
-
-      {selectionMode ? (
-        <View
-          style={styles.more}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: selected }}>
-          <Icon
-            name={selected ? 'checkmark.circle.fill' : 'circle'}
-            size={22}
-            tintColor={selected ? theme.accent : theme.textSecondary}
-          />
+      </Pressable>
+      {!selectionMode && !editing && (
+        <View style={styles.trailing}>
+          {uploaded ? <UploadedTrailing draftId={id} name={name} menu={menu} /> : menu?.(null)}
         </View>
-      ) : (
-        !editing && (
-          <View style={styles.trailing}>
-            {uploaded ? <UploadedTrailing draftId={id} name={name} menu={menu} /> : menu?.(null)}
-          </View>
-        )
       )}
-    </Pressable>
+    </View>
   );
 }
 
@@ -262,6 +268,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     ...CardShadow,
   },
+  content: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   body: {
     flex: 1,
     gap: 2,

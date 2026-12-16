@@ -1,5 +1,11 @@
 import { Button, type ButtonProps, Host, Image, Menu } from '@expo/ui/swift-ui';
-import { contentShape, frame, shapes } from '@expo/ui/swift-ui/modifiers';
+import {
+  accessibilityIdentifier,
+  accessibilityLabel,
+  contentShape,
+  frame,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -14,20 +20,14 @@ export function DraftMenu(props: DraftMenuProps) {
   const theme = useTheme();
   const actions = draftMenuActions(props);
   return (
-    // The card around it is a Pressable, and React Native hands a touch to the deepest view that
-    // asks for it, else up to the card. The native menu isn't part of that system, so without
-    // this a tap opened the draft (the card's press) along with the menu, and a hold reached the
-    // card's long press too. Claiming the touch keeps the card out of it; the SwiftUI menu still
-    // gets the native touch and opens on a tap.
-    // Labelled here, as Android's ⋯ is: the SwiftUI glyph inside has no name of its own, so
-    // VoiceOver read it as an unlabelled image.
-    <View
-      style={styles.trigger}
-      onStartShouldSetResponder={() => true}
-      accessibilityRole="button"
-      accessibilityLabel="Draft options">
+    // The native Menu owns VoiceOver activation. A labelled RN wrapper would hide it.
+    <View style={styles.trigger} accessible={false}>
       <Host style={styles.fill}>
         <Menu
+          modifiers={[
+            accessibilityLabel('Draft options'),
+            accessibilityIdentifier('drafts.options'),
+          ]}
           label={
             // An 18 pt glyph in a 44 pt tappable frame (the HIG minimum); the whole frame hit-tests.
             <Image

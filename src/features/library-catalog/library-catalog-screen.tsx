@@ -24,14 +24,22 @@ import type { useLibraryCatalog } from './use-library-catalog';
 type Props = {
   catalog: ReturnType<typeof useLibraryCatalog>;
   onClose: () => void;
+  onSharedPulses?: () => void;
+  sharedIds?: ReadonlySet<string>;
   onOpenBeat?: (projectId: string, beatId: string) => void;
 };
-const tabs = ['All beats', 'On disk'] as const;
+const tabs = ['All beats', 'Shared Pulses', 'On disk'] as const;
 type Row = ReturnType<typeof browse>['beats' | 'files'][number];
 
-export function LibraryCatalogScreen({ catalog, onClose, onOpenBeat }: Props) {
+export function LibraryCatalogScreen({
+  catalog,
+  onClose,
+  onOpenBeat,
+  onSharedPulses,
+  sharedIds,
+}: Props) {
   const { data, refreshing, failed, refresh } = catalog;
-  const [tab, setTab] = useState<(typeof tabs)[number]>('All beats');
+  const [tab, setTab] = useState<'All beats' | 'On disk'>('All beats');
   const [query, setQuery] = useState('');
   const { top, bottom } = useSafeAreaInsets();
   const theme = useTheme();
@@ -51,6 +59,7 @@ export function LibraryCatalogScreen({ catalog, onClose, onOpenBeat }: Props) {
   function renderItem({ item }: { item: Row }) {
     if ('beat' in item) {
       const { beat, projectId, projectTitle, availability } = item;
+      const shared = sharedIds?.has(projectId);
       const status =
         availability === 'unknown'
           ? ' · Location unavailable'
@@ -63,11 +72,11 @@ export function LibraryCatalogScreen({ catalog, onClose, onOpenBeat }: Props) {
           <ThemedText type="subheadline" themeColor="textSecondary">
             {projectTitle} · {formatDuration(beat.durationMs)}
             {status}
-            {item.document ? ' · Read-only document' : ''}
+            {shared ? ' · Shared' : item.document ? ' · Read-only document' : ''}
           </ThemedText>
         </>
       );
-      return onOpenBeat && !item.document ? (
+      return onOpenBeat && (!item.document || shared) ? (
         <Pressable
           accessibilityRole="button"
           accessibilityHint="Open this beat in its project"
@@ -170,23 +179,45 @@ export function LibraryCatalogScreen({ catalog, onClose, onOpenBeat }: Props) {
           style={[styles.search, { color: theme.text, backgroundColor: theme.card }]}
         />
         <View style={styles.tabs}>
-          {tabs.map((label) => (
-            <Pressable
-              key={label}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: label === tab }}
-              onPress={() => {
-                setTab(label);
-                setQuery('');
-              }}
-              style={[styles.tab, { backgroundColor: label === tab ? theme.text : theme.card }]}>
-              <ThemedText
-                type="headline"
-                style={{ color: label === tab ? theme.background : theme.text }}>
-                {label}
-              </ThemedText>
-            </Pressable>
-          ))}
+          {tabs.map((label) => {
+            const shared = label === 'Shared Pulses';
+            if (shared && !onSharedPulses) return null;
+            return (
+              <Pressable
+                key={label}
+                accessibilityLabel={label}
+                accessibilityRole={shared ? 'button' : 'tab'}
+                accessibilityHint={
+                  shared ? 'Join with an invitation or open a shared Pulse' : undefined
+                }
+                accessibilityState={shared ? undefined : { selected: label === tab }}
+                testID={shared ? 'library.shared' : undefined}
+                onPress={() => {
+                  if (shared) onSharedPulses?.();
+                  else {
+                    setTab(label);
+                    setQuery('');
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.tab,
+                  shared && { flex: 1.35 },
+                  {
+                    backgroundColor:
+                      label === tab ? theme.text : pressed ? theme.backgroundSelected : theme.card,
+                  },
+                ]}>
+                <ThemedText
+                  type="headline"
+                  style={{
+                    textAlign: 'center',
+                    color: label === tab ? theme.background : theme.text,
+                  }}>
+                  {label}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
         </View>
         <ButtonPair
           primary={{ label: 'Close', onPress: onClose }}

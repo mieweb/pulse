@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -29,6 +29,8 @@ import {
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { librarySource } from '@/features/collab/catalog-source';
+import { sharing } from '@/features/collab/sharing';
+import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
 import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
 import { LibraryCatalogScreen, useLibraryCatalog } from '@/features/library-catalog';
@@ -66,6 +68,18 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   const { data: drafts } = useLiveQuery(draftListQuery);
   const catalog = useLibraryCatalog(librarySource);
   const [browsing, setBrowsing] = useState(false);
+  const [shared, setShared] = useState<SharingEntry | null>(null);
+  useEffect(() => {
+    if (sharing.available)
+      void sharing.start().catch(() => {
+        // The sharing screen reports service errors and lets the user retry.
+      });
+  }, []);
+  const closeSharing = () => {
+    if (sharing.getSnapshot().joining) sharing.cancelJoin();
+    setShared(null);
+    catalog.refresh();
+  };
   // What an unnamed draft recorded for a place is called: that place's label, live from the pool.
   const placeLabels = usePlaceLabels();
   // One clock for every card's date label, so "Just now" and "Today" move on (and roll over at
@@ -428,6 +442,16 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                     uploading={item.uploadStatus === 'uploading'}
                     besidePill={item.uploadStatus === 'uploaded'}
                     onRename={() => setEditingDraftId(item.id)}
+                    onCollaborate={
+                      sharing.available
+                        ? () =>
+                            setShared({
+                              kind: 'create',
+                              draftId: item.id,
+                              title: name || 'Untitled',
+                            })
+                        : undefined
+                    }
                     onDuplicate={() => copyDraft(item.id)}
                     onDelete={() => removeDraft(item.id)}
                   />
@@ -544,34 +568,61 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
           </Pressable>
         </>
       )}
-      <Modal visible={browsing} onRequestClose={() => setBrowsing(false)}>
-        <LibraryCatalogScreen
-          catalog={catalog}
-          onClose={() => setBrowsing(false)}
-          onOpenBeat={(draftId, clipId) => {
-            const draft = visibleDrafts.find((item) => item.id === draftId);
-            setBrowsing(false);
-            if (
-              !draft ||
-              draft.uploadStatus === 'uploading' ||
-              !segmentsForDraft(draftId)
-                .all()
-                .some((clip) => clip.id === clipId)
-            ) {
-              catalog.refresh();
-              showToast({
-                kind: 'error',
-                title: 'Couldn’t open beat',
-                message:
-                  draft?.uploadStatus === 'uploading'
-                    ? 'Wait for this project to finish uploading.'
-                    : 'This beat is no longer in the project.',
-              });
-              return;
+      <Modal
+        visible={browsing || shared !== null}
+        onRequestClose={shared ? closeSharing : () => setBrowsing(false)}>
+        {shared ? (
+          <SharingScreen
+            entry={shared}
+            onClose={closeSharing}
+            onOpenDraft={(id) => {
+              closeSharing();
+              setBrowsing(false);
+              onOpenDraft(id);
+            }}
+          />
+        ) : browsing ? (
+          <LibraryCatalogScreen
+            onSharedPulses={sharing.available ? () => setShared({ kind: 'list' }) : undefined}
+            sharedIds={
+              sharing.available
+                ? new Set(sharing.getSnapshot().projects.map((project) => project.id))
+                : undefined
             }
-            onOpenDraft(draftId, clipId);
-          }}
-        />
+            catalog={catalog}
+            onClose={() => setBrowsing(false)}
+            onOpenBeat={(draftId, clipId) => {
+              if (
+                sharing.available &&
+                sharing.getSnapshot().projects.some((project) => project.id === draftId)
+              ) {
+                setShared({ kind: 'open', projectId: draftId, beatId: clipId });
+                return;
+              }
+              const draft = visibleDrafts.find((item) => item.id === draftId);
+              setBrowsing(false);
+              if (
+                !draft ||
+                draft.uploadStatus === 'uploading' ||
+                !segmentsForDraft(draftId)
+                  .all()
+                  .some((clip) => clip.id === clipId)
+              ) {
+                catalog.refresh();
+                showToast({
+                  kind: 'error',
+                  title: 'Couldn’t open beat',
+                  message:
+                    draft?.uploadStatus === 'uploading'
+                      ? 'Wait for this project to finish uploading.'
+                      : 'This beat is no longer in the project.',
+                });
+                return;
+              }
+              onOpenDraft(draftId, clipId);
+            }}
+          />
+        ) : null}
       </Modal>
     </ThemedView>
   );

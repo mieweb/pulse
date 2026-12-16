@@ -7,6 +7,22 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Nearby editing
+
+The [existing library](images/library-catalog/after.png) now has a [Collaborate command](images/nearby/options.png)
+and [Shared Pulses in the browser](images/nearby/browser.png). Two iOS 27.3 simulators exercised
+the [owner confirmation](images/nearby/create.png) and [connected devices](images/nearby/everyone.png)
+on iPhone 17 Pro and [joining](images/nearby/join-final.png), [Mac hosting](images/nearby/mac-host.png)
+and [offline restart](images/nearby/reopened.png) on iPhone 16e. The [owner received the edits](images/nearby/converged.png).
+The iPhone 16e also completed [Copy to drafts](images/nearby/copylarge.png) at the extra-large
+accessibility text size. The other screens used the default size.
+
+Back, Cancel and confirmation actions stay at the bottom. Apple's Paste control, draft menu,
+picker and share sheet use system interaction. The app supplies buttons for moving beats.
+The draft options trigger, early beat rows, hosting switch and first device rows can sit above
+the lower half on short lists. Their reach needs follow-up. Physical reach with each hand,
+keyboard and focus at all text sizes, spoken VoiceOver and RTL remain open checks.
+
 ## Shared MP4 format guide
 
 In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.

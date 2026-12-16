@@ -2,7 +2,7 @@ import { Directory, File } from 'expo-file-system';
 import { uuidv4 } from 'lib0/random';
 
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
-import { digest, parseManifest, Replica, type Saved } from './replica';
+import { digest, parseManifest, Replica, type Manifest, type Saved } from './replica';
 
 const manifest = 'pulse.yaml';
 
@@ -43,6 +43,7 @@ type Edit = Pick<
   | 'placeAfter'
   | 'rename'
   | 'caption'
+  | 'setCaption'
   | 'remove'
   | 'trim'
   | 'undo'
@@ -52,7 +53,7 @@ type Edit = Pick<
   | 'compact'
 >;
 
-type Command = { [K in keyof Edit]: [K, ...Parameters<Edit[K]>] }[keyof Edit];
+export type Command = { [K in keyof Edit]: [K, ...Parameters<Edit[K]>] }[keyof Edit];
 
 /** A failed write ends this editing session. Reopen from disk before exposing or sending changes. */
 export class PulseDocument {
@@ -69,8 +70,23 @@ export class PulseDocument {
     initial: Parameters<typeof Replica.create>[0],
     media: string[] = [],
   ) {
-    const replica = Replica.create(initial);
+    return this.initialize(directory, Replica.create(initial), media);
+  }
+
+  static join(directory: Directory, initial: Uint8Array, validate: (revision: Manifest) => void) {
+    return this.initialize(directory, Replica.fromUpdate(initial), [], validate);
+  }
+
+  private static initialize(
+    directory: Directory,
+    replica: Replica,
+    media: string[],
+    validate?: (revision: Manifest) => void,
+  ) {
     const saved = replica.save();
+    const manifest = parseManifest(saved.yaml);
+    validate?.(manifest);
+    Replica.open(saved);
     const staged = stage(directory, saved, new Set());
     commitPulseRevision(directory.uri, null, saved.yaml, [...staged, ...media]);
     return new PulseDocument(directory, replica, saved.yaml, false);
@@ -95,20 +111,44 @@ export class PulseDocument {
     return parseManifest(this.yaml);
   }
 
+  get canUndo() {
+    return !this.closed && !this.recovered && this.replica.canUndo;
+  }
+  get canRedo() {
+    return !this.closed && !this.recovered && this.replica.canRedo;
+  }
+
+  update(key: string) {
+    if (this.closed || this.recovered) throw new Error('Reopen this Pulse before sending');
+    return this.replica.update(key);
+  }
+
   get pending() {
     const { pending } = this.revision;
     if (this.recovered) return [];
     return this.replica.pending.map((bytes, i) => ({ id: pending[i], bytes: bytes.slice() }));
   }
 
-  commit([method, ...args]: Command, media: string[] = []) {
+  commit(
+    [method, ...args]: Command,
+    media: string[] = [],
+    validate?: (revision: Manifest) => void,
+  ) {
     if (this.recovered) throw new Error('Recovered Pulse is read-only');
-    const { history, id } = this.revision;
+    const { history, id, owner, editor } = this.revision;
     this.closed = true;
     // Never hand out the mutable replica. A callback could retain it or mutate after an await.
     Reflect.apply(this.replica[method], this.replica, args);
     const saved = this.replica.save();
-    if (parseManifest(saved.yaml).id !== id) throw new Error('Pulse identity changed');
+    const next = parseManifest(saved.yaml);
+    if (
+      next.id !== id ||
+      next.owner?.id !== owner?.id ||
+      next.owner?.name !== owner?.name ||
+      next.editor !== editor
+    )
+      throw new Error('Pulse identity changed');
+    validate?.(next);
     // Do not rotate an externally damaged current revision over the recovery copy.
     for (const key of history) {
       if (digest(new File(this.directory, 'history', key).bytesSync()) !== key)
