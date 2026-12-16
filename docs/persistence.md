@@ -9,6 +9,30 @@ of its own (a namespace), and adds three tables that never leave the phone: the 
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
 
+## Browse the library
+
+Use the folder button beside **New project**. **All beats** searches beat and project titles across
+the active library, including beats with missing media. Tap an existing draft's beat to open it.
+**On disk** lists every file under `drafts/` and its subfolders. Search by path or owner. Two beats
+can use the same file. A dropped recording stays unassigned until someone adds it to a project.
+
+The [catalog](../src/features/library-catalog/catalog.ts) lives in `pulse-library-catalog-v1.db` in
+this library's cache directory. It contains project pointers and summaries, beat IDs and media
+references, file metadata and inaccessible paths. It can be rebuilt. Keep the separate `pulse.db`,
+which still owns existing drafts. A verified [working document](../src/features/collab/README.md)
+supplies its own listing and appears read-only in this browser until editor migration is complete.
+
+The scanner checks the active library after launch, on resume, when opening the browser and
+after relevant database or root folder changes. Use **Rescan** for outside changes deep inside
+a subfolder. An inaccessible folder keeps its last known listing with an unavailable status.
+Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
+
+The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
+[Home after](images/library-catalog/after.png), [All beats](images/library-catalog/beats.png),
+[On disk](images/library-catalog/files.png) and [search with extra-large accessibility text](images/library-catalog/search.png).
+The search field, view switches, Rescan and Close are at the bottom. The simulator covered default
+and enlarged text. VoiceOver, RTL, small phones and physical reach with either hand remain unverified.
+
 ## Captured still beats
 
 New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent

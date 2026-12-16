@@ -1,8 +1,8 @@
 import { expect, it } from '@jest/globals';
-import { Replica } from './replica.fixture';
+import { beat, Replica, seedReplica } from './replica.fixture';
 
 function devices() {
-  const seed = Replica.seed().save();
+  const seed = seedReplica().save();
   return [Replica.open(seed), Replica.open(seed), Replica.open(seed)];
 }
 
@@ -32,7 +32,7 @@ it('recovers an out-of-order trim on the Mac and undoes just that local command 
   one.placeAfter('E', null);
   one.trim('B', 2000, 8000);
   two.rename('B', 'Arrival');
-  two.placeAfter('F', 'C');
+  two.insertAfter(beat('F'), 'C');
   mac.caption('C', 'Corrected');
 
   const [move, trim] = one.pending;
@@ -71,15 +71,15 @@ it('selects one concurrent placement and accepts another insert at the winning p
   two.placeAfter('B', 'E');
   exchange([one, two, mac]);
   expect(['BACDE', 'ACDEB']).toContain(order(mac));
-  mac.placeAfter('F', 'B');
+  mac.insertAfter(beat('F'), 'B');
   exchange([one, two, mac]);
   for (const peer of reopen([one, two, mac])) expect(['BFACDE', 'ACDEBF']).toContain(order(peer));
 });
 
 it('keeps both same-gap inserts once in the same order', () => {
   const peers = devices();
-  peers[0].placeAfter('F', 'C');
-  peers[1].placeAfter('G', 'C');
+  peers[0].insertAfter(beat('F'), 'C');
+  peers[1].insertAfter(beat('G'), 'C');
   exchange(peers);
   for (const peer of reopen(peers)) expect(['ABCFGDE', 'ABCGFDE']).toContain(order(peer));
 });
@@ -126,7 +126,7 @@ it('previews the last agreed range and keeps a late proposal after a partial res
 });
 
 it('rejects YAML and referenced history that no longer agree', () => {
-  const saved = Replica.seed().save();
+  const saved = seedReplica().save();
   expect(() =>
     Replica.open({ ...saved, yaml: saved.yaml.replace('title: Pulse', 'title: Changed') }),
   ).toThrow('Document and history disagree');

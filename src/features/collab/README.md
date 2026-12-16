@@ -1,23 +1,65 @@
-# Pulse replica proof
+# Pulse working documents
 
-The [first assignment](https://github.com/mieweb/pulse/blob/20d4e23f65cafffe6ffdf5e920406ef5180ee540/docs/collaborative-editing-plan.md#first-assignment-after-approval)
-runs entirely in Jest with synthetic media. From the repository root on Node 24, run
-`npm test -- --runInBand src/features/collab` after `npm ci`.
+The [collaboration plan](https://github.com/mieweb/pulse/blob/20d4e23f65cafffe6ffdf5e920406ef5180ee540/docs/collaborative-editing-plan.md)
+makes each Pulse document authoritative. This implementation can save and reopen a subset of the
+editable cut, merge offline edits and populate the [library browser](../../../docs/persistence.md#browse-the-library).
+**Existing drafts still depend on `pulse.db`.** Recording, the editor, movie export, transfers and
+library backups still use their existing persistence paths. No automatic conversion runs.
 
-- [Three replicas](replica.test.ts) exchange duplicate and out-of-order Yjs updates. The simulated
-  Mac restarts between a trim and its missing predecessor. All three devices must end with
-  **E A B C F D**, “Arrival” on B and the corrected caption on C. Undo on Phone 1 restores
-  only B's range. Separate cases cover competing moves, inserts, deletion and conflicting cuts.
-- [Catalog recovery](catalog.test.ts) scans two temporary Pulse folders into one in-memory SQLite
-  database. Two beats share one recording, another beat awaits media, and a loose file has the
-  same basename. Rebuilding must preserve both listings. A saved rename and its pending update
-  also reopen from disk after losing the cache. Failed scans roll back.
+## Reading and committing a revision
 
-The [test model](replica.fixture.ts) uses readable YAML and the exact Yjs updates it references.
-It rejects inconsistent history. It keeps all updates and uses one synthetic asset per beat.
-The catalog test assumes a fixed asset layout and reads only the manifest to list beats. These
-fixtures leave the app and its database untouched. Crash durability, authenticated delivery,
-compaction, timed caption fidelity, playback and native compatibility remain untested.
+[PulseDocument](document.ts) opens an app-owned working directory directly. The versioned
+`pulse.yaml` includes the title, stable beat and asset IDs, order, trims, conflicting proposals,
+plain caption text and SHA-256 keys for the required Yjs updates and pending deliveries.
+`history/<key>` holds the exact update bytes. The test format uses one original per beat under
+`media/<assetId>`. Never treat a transfer archive's supplemental YAML as a working revision.
+
+1. Open by verifying the supported format, update digests and agreement between YAML and replay.
+   On damage, offer a verified `pulse.yaml.previous` read-only. Keep all recovery inputs.
+2. Apply a synchronous command. Stage new immutable records and pass newly added media paths to
+   the [native writer](../../../modules/pulse-revision/README.md). It compares the expected
+   manifest under a lock and publishes the new YAML atomically. Reopen after any failed or
+   uncertain write. Only a successful commit exposes its new pending updates.
+3. Refresh the separate catalog. A failed refresh cannot roll back a document. A delivery
+   receipt may clear only its named updates. Compact by merging encoded updates, preserving
+   both unacknowledged IDs and received edits waiting for a predecessor. Old files remain
+   available until a retention policy can safely reclaim them.
+
+[Replica](replica.ts) records competing placements and titles in Yjs order. An earlier version
+overwrote the losing value in a map. Moving B to opposite ends of A B C D E, syncing and undoing
+the winning move then hid B entirely. [The regression tests](concurrent-undo.test.ts) require the
+other move to survive Undo and the winning position to return on Redo. A delete remains effective
+until its author undoes it. A conflicting trim shows the last agreed range and stores both choices.
+
+## Verification and open work
+
+Use Node 24.3 or later in the Node 24 series with the root lockfile.
+
+```sh
+npm ci
+npm test -- --runInBand src/features/collab src/features/library-catalog src/core/commit-pulse-revision.test.ts src/utils/file-store.test.ts
+modules/pulse-revision/tests/check.sh
+node scripts/collab-runtime/run.mjs
+```
+
+The [runtime instructions](../../../scripts/collab-runtime/README.md) include macOS prerequisites
+and an isolated reproduction of the **yorm 0.1.0 persistence failure**. In that test the peer saw
+the rename before storage started. After an injected append or snapshot failure, restart lost it.
+No relay is connected. A service must verify membership, durably persist and replay accepted updates,
+return idempotent receipts, and protect immutable originals before live editing is enabled.
+
+On the iPhone 17 Pro simulator with iOS 27.3 a temporary entry point ran the actual native writer
+against a synthetic recording. It saved a Unicode title and trim, refused a stale edit, then
+reopened after process termination with identical YAML state and two pending IDs. Rebuilding after
+removing only the cache produced identical rows for three projects, four beats and ten files.
+All ten files had the same SHA-256 digests before and after. The host interruption tests and this
+simulator run leave phone power loss and native Android runtime behavior unverified.
+
+The [host engine tests](../../../scripts/collab-runtime/suite.mjs) cover Hermes and JavaScriptCore,
+including a project transferred between engines. The desktop app, physical devices, live transport,
+full media editing and the 1 GB performance comparison remain unverified. Before switching ownership,
+protect all legacy write, recovery, retention and backup paths and prove lossless migration of the
+fields below. The legacy folder deletion guard retains recognizable document and recovery files.
 
 ## Proposed field ownership
 
@@ -43,10 +85,3 @@ or change [existing transfers and backups](../../db/project.ts).
 - **Outside the shared document.** Keep library `settings`, upload destinations and credentials,
   draft upload and host context, callback permissions, Send timestamps, `upload_jobs`,
   `upload_receipts` and `local_settings` separate from the disposable catalog.
-
-## Rebuildable SQLite catalog
-
-Cache only project ID, location, title and revision, current beat IDs by project with titles,
-durations and asset references, and each local file's root, relative path, type, size, modification
-time and links to owners. Index missing-media beats and unreferenced files independently. A scan
-cannot create edits or authorize [media deletion](../../../docs/persistence.md#media).
