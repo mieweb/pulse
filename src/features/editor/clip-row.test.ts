@@ -58,6 +58,7 @@ it('guards full screen from pickup through drop or cancellation and ignores a pr
   const mount = () => {
     const row = ClipRow({
       sideInset: 68,
+      audioFor: () => 'on',
       clips: [{ id: 'a' }, { id: 'b' }] as EditorClip[],
       covers: new Map(),
       beatTitles: new Map(),

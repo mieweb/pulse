@@ -25,6 +25,7 @@ import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
 import { RULER_HEIGHT, STRIP_HEIGHT } from './timeline-strip';
 import { clamp, clipRowScrubPosition, type TimelineLayout } from './timeline-geometry';
+import { clipAudioLabel, type ClipAudio } from './track-audio';
 import type { EditorClip } from './use-editor-draft';
 import { usePlayheadScroll } from './use-playhead-scroll';
 import { Mode, type PlayheadValues } from './use-preview-transport';
@@ -57,6 +58,7 @@ function offsetOfTime(starts: readonly number[], total: number, t: number): numb
 
 type ThumbProps = {
   clip: EditorClip;
+  audio: ClipAudio;
   index: number;
   title: string | null;
   cover: string | null;
@@ -65,8 +67,17 @@ type ThumbProps = {
 };
 
 /** One clip as a thumbnail, in the recorder's look: number pill on top, length at the bottom. */
-const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }: ThumbProps) {
+const Thumb = memo(function Thumb({
+  clip,
+  audio,
+  index,
+  title,
+  cover,
+  selected,
+  onTap,
+}: ThumbProps) {
   const theme = useTheme();
+  const audioLabel = clipAudioLabel(audio);
   const label = clip.label || String(index + 1);
   return (
     <View
@@ -81,6 +92,7 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
         accessible
         accessibilityRole="button"
         accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs)}
+        accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
         accessibilityHint="Edits this clip. Hold to move it."
         accessibilityState={{ selected }}>
         {cover ? (
@@ -89,10 +101,10 @@ const Thumb = memo(function Thumb({ clip, index, title, cover, selected, onTap }
           <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
         )}
         <View style={[styles.glyphs, !!title && styles.titledGlyphs]} pointerEvents="none">
-          <EditCues edit={clip.edit} layout="stack" showMute part="glyphs" />
+          <EditCues edit={clip.edit} layout="stack" audio={audio} part="glyphs" />
         </View>
         <View style={styles.speedWrap} pointerEvents="none">
-          <EditCues edit={clip.edit} layout="stack" showMute={false} part="speed" />
+          <EditCues edit={clip.edit} layout="stack" part="speed" />
         </View>
         <View style={styles.durationWrap} pointerEvents="none">
           <Text style={styles.duration} numberOfLines={1} maxFontSizeMultiplier={1}>
@@ -111,6 +123,7 @@ type Props = {
   /** Space on each side for shortcuts outside the scroll and reorder viewport. */
   sideInset: number;
   clips: EditorClip[];
+  audioFor: (clip: EditorClip) => ClipAudio;
   beatTitles: ReadonlyMap<string, string | null>;
   covers: ReadonlyMap<string, string | null>;
   layout: TimelineLayout;
@@ -345,6 +358,7 @@ export function ClipRow(props: Props) {
             renderItem={({ item, index }) => (
               <Thumb
                 clip={item}
+                audio={props.audioFor(item)}
                 title={props.beatTitles.get(item.id) ?? null}
                 index={index}
                 cover={covers.get(item.id) ?? null}

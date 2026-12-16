@@ -6,6 +6,36 @@ import { clipSpans, composeCaptions, toFileCs, wordGripLimits, wordTimelineMs } 
 
 jest.mock('@/db/client', () => ({ db: {} }));
 
+it('shows the audible take beneath a muted one and ignores missing words on muted takes', () => {
+  const segment = { id: 'video', originalFilename: 'video.mp4', durationMs: 1000 } as Segment;
+  const take = {
+    id: 'first',
+    filename: 'audio.caf',
+    sequence: 1,
+    startMs: 0,
+    durationMs: 1000,
+    trimStartMs: 0,
+    trimEndMs: 1000,
+    playbackRate: 1,
+    captionEdit: JSON.stringify({
+      file: 'audio.caf',
+      words: [{ text: 'first', t0: 0, t1: 50 }],
+    }),
+  } as VoiceoverTake;
+  const composed = composeCaptions([segment], new Map(), undefined, {
+    takes: [
+      take,
+      { ...take, id: 'second', sequence: 2, muted: true },
+      { ...take, id: 'third', sequence: 3, muted: true, captionEdit: null },
+    ],
+    sourceMuted: true,
+    voiceoverMuted: false,
+    modelId: null,
+  });
+  expect(composed.lines.map((line) => line.clipId)).toEqual(['first']);
+  expect(composed.missing).toEqual([]);
+});
+
 it.each([
   { speed: 1, motionMs: 2000, audibleMs: 2000, measured: false },
   { speed: 2, motionMs: 990, audibleMs: 990, measured: true },

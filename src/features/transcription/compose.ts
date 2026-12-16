@@ -1,5 +1,6 @@
 import { readPictureLayout } from '@/core/media/voiceover-layout';
 import {
+  audibleVoiceoverParts,
   placeVoiceoverTakes,
   recordedPictureLayout,
   type VoiceoverPart,
@@ -137,7 +138,7 @@ export function composeCaptions(
     );
     let narrationLines: CaptionLine[] = [];
     for (const take of takes) {
-      const spans = voiceoverCaptionSpans(take.parts, totalMs);
+      const spans = voiceoverCaptionSpans(audibleVoiceoverParts(take), totalMs);
       if (!spans.length) continue;
       const own = voiceoverWords(take, narration.modelId);
       if (!own) missing.push(take.id);

@@ -36,7 +36,7 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
   const copy = readProjectCutSource(result.draftId);
   expect(result).toMatchObject({ clipCount: 3, durationMs: 1000 });
   expect(copy.draft).toMatchObject({
-    sourceAudioMuted: true,
+    sourceAudioMuted: false,
     voiceoverMuted: false,
     captionY: 0.43,
   });
@@ -51,8 +51,8 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     muted: true,
     crop: edit.crop,
   });
-  expect(clipRender(second)).toMatchObject({ inMs: 0, outMs: 500, speed: 1, muted: false });
-  expect(clipRender(third)).toMatchObject({ inMs: 1200, outMs: 1400 });
+  expect(clipRender(second)).toMatchObject({ inMs: 0, outMs: 500, speed: 1, muted: true });
+  expect(clipRender(third)).toMatchObject({ inMs: 1200, outMs: 1400, muted: true });
   expect(second.durationMs).toBe(4000);
   expect(third.originalFilename).toBe(second.originalFilename);
   expect(JSON.parse(first.editState!)).toMatchObject({
@@ -224,12 +224,26 @@ it('carries independent source-timed callouts and the draft caption choices into
   ]);
 });
 
-it('preserves the original channel mutes for cue edits', async () => {
-  db.update(drafts).set({ voiceoverMuted: true }).where(eq(drafts.id, 'test')).run();
-  const copy = readProjectCutSource((await save('cue')).draftId);
-  expect(copy.draft).toMatchObject({ sourceAudioMuted: false, voiceoverMuted: true });
-  expect(copy.takes).toHaveLength(2);
-});
+it.each(['take', 'legacy track'])(
+  'preserves a %s mute on each copied narration piece',
+  async (kind) => {
+    if (kind === 'take') db.update(voiceoverTakes).set({ muted: true }).run();
+    else db.update(drafts).set({ voiceoverMuted: true }).where(eq(drafts.id, 'test')).run();
+    const copy = readProjectCutSource((await save('cue')).draftId);
+    expect(copy.draft).toMatchObject({ sourceAudioMuted: false, voiceoverMuted: false });
+    expect(copy.segments.map((s) => clipRender(s).muted)).toEqual([true, false, false]);
+    expect(copy.takes.map((t) => t.muted)).toEqual([true, true]);
+    await expect(save('narration')).rejects.toThrow('no audible placed narration');
+    await expect(
+      applyProjectCut({
+        sourceDraftId: 'test',
+        expectedSourceSignature: readProjectCutSource('test').signature,
+        mode: 'narration',
+        windows: [{ startMs: 700, endMs: 1500 }],
+      }),
+    ).rejects.toThrow('no audible placed narration');
+  },
+);
 it('keeps the private audio recording until its last slice is removed', async () => {
   const { draftId } = await save('narration');
   const { takes } = readProjectCutSource(draftId);

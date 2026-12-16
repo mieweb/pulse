@@ -1,5 +1,6 @@
 import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
+import { migrateIndividualMutes } from './individual-mutes';
 import { bindLegacyPicture } from './voiceover-picture-migration';
 import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
@@ -443,7 +444,9 @@ export function checkProject(value: unknown): ProjectDocument {
     ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
-    (t.voiceover_takes ?? []).some((r) => !draftIds.has(r.draftId))
+    (t.voiceover_takes ?? []).some(
+      (r) => !draftIds.has(r.draftId) || (r.muted !== undefined && typeof r.muted !== 'boolean'),
+    )
   ) {
     throw new Error(DAMAGED_PROJECT);
   }
@@ -546,6 +549,7 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
       tx.delete(t).where(replacedRows).run();
     }
     insertAll(tx, projectSpotlightTables(doc.tables, 'import'));
+    migrateIndividualMutes(tx);
     if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
       for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
     }
@@ -832,5 +836,6 @@ export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
         .where(eq(schema.drafts.id, id))
         .run();
     }
+    migrateIndividualMutes(tx, new Set(plan.draftIds));
   });
 }

@@ -58,6 +58,8 @@ export type EditorClip = {
   sourceMs: number;
   /** The file the clip plays (`file://`). */
   uri: string;
+  /** Stills are encoded with silent padding, never recorded sound. */
+  stillImage?: string | null;
   /** Follow paths stay in the retained source's upright coordinates. */
   stabilization?: string | null;
   merge: MergeClip;
@@ -106,6 +108,7 @@ function toEditorClip(s: Segment): EditorClip {
     lengthMs: effMs(s),
     sourceMs: sourceMsOf(s),
     uri: merge.uri,
+    stillImage: s.stillImage,
     stabilization: s.stabilization,
     merge,
   };

@@ -271,6 +271,7 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         trimStartMs,
         trimEndMs,
         playbackRate,
+        muted: false,
         replacedSequence,
         replacedTrimEndMs,
         transcriptModel: null,
@@ -517,23 +518,6 @@ export async function undoVoiceoverTake(
   return result.undo;
 }
 
-export async function setAudioTrackMuted(
-  draftId: string,
-  track: 'source' | 'voiceover',
-  muted: boolean,
-): Promise<void> {
-  assertEditable();
-  const column = track === 'source' ? 'sourceAudioMuted' : 'voiceoverMuted';
-  const current = db.select().from(drafts).where(eq(drafts.id, draftId)).get();
-  if (!current) throw new LibraryError('not_found', 'The draft no longer exists.');
-  if (current[column] === muted) return;
-  await beginDraftMutation(draftId);
-  db.update(drafts)
-    .set({ [column]: muted, lastModified: Date.now() })
-    .where(eq(drafts.id, draftId))
-    .run();
-}
-
 function checkRate(rate: number) {
   if (!Number.isFinite(rate) || rate < 1 || rate > MAX_VOICEOVER_RATE) {
     throw new LibraryError(
@@ -547,7 +531,10 @@ function checkRate(rate: number) {
 async function updateActiveTake(
   draftId: string,
   takeId: string,
-  values: Pick<VoiceoverTake, 'playbackRate'> | Pick<VoiceoverTake, 'name'>,
+  values:
+    | Pick<VoiceoverTake, 'playbackRate'>
+    | Pick<VoiceoverTake, 'name'>
+    | Pick<VoiceoverTake, 'muted'>,
 ): Promise<void> {
   await beginDraftMutation(draftId);
   withPictureResizes(draftId, (tx, resizeStill) => {
@@ -563,6 +550,15 @@ async function updateActiveTake(
       restoreNarratedPictureLength(tx, draftId, { ...before, ...values }, resizeStill, [before]);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
   });
+}
+
+/** All placed pieces of one recording share its mute. No other recording changes. */
+export function setVoiceoverTakeMuted(
+  draftId: string,
+  takeId: string,
+  muted: boolean,
+): Promise<void> {
+  return updateActiveTake(draftId, takeId, { muted });
 }
 
 /** A blank name restores the take's default sequence-based label. */

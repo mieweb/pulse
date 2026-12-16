@@ -1,6 +1,11 @@
 import { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useDerivedValue,
+  type DerivedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import { Icon } from '@/components/icon';
 import { clipA11yLabel } from '@/constants/screen-reader';
@@ -8,10 +13,13 @@ import type { ParsedEdit } from '@/utils/segment-window';
 
 import { BeatBadge } from './beat-badge';
 import { EditCues } from './edit-cues';
+import { speakerInset, clipAudioLabel, type ClipAudio } from './track-audio';
+import { TimelineSpeaker } from './timeline-speaker';
 
 export const TILE_HEIGHT = 88;
 /** The film lane's height (the waveform lane starts just under it). */
 export const FILM_HEIGHT = 46;
+export const WAVE_TOP = FILM_HEIGHT + 2;
 export const TILE_GAP = 2;
 export const TILE_RADIUS = 6;
 
@@ -32,6 +40,9 @@ export type TilePalette = { tile: string; film: string; wave: string; line: stri
 
 type Props = {
   index: number;
+  id: string;
+  onMute: (id: string) => void;
+  audioDisabled: boolean;
   label: string;
   title: string | null;
   durationMs: number;
@@ -39,18 +50,23 @@ type Props = {
   startMs: number;
   onTap?: (ms: number) => void;
   edit: ParsedEdit;
+  audio: ClipAudio;
+  timeMs: SharedValue<number>;
   motion: TileMotion;
   palette: TilePalette;
 };
 
 /**
  * One clip on the strip, over the timeline canvas that draws its filmstrip and waveform
- * (timeline-canvas.tsx): its edits as cues, and a mute glyph in the sound lane. Placed from the
+ * (timeline-canvas.tsx): its edits as cues, and a speaker in the sound lane. Placed from the
  * strip's layout and scale on the UI thread, so a trim and a pinch move it live; it re-renders
  * only when its edit does.
  */
 export const ClipTile = memo(function ClipTile({
   index,
+  id,
+  onMute,
+  audioDisabled,
   label,
   title,
   durationMs,
@@ -58,6 +74,8 @@ export const ClipTile = memo(function ClipTile({
   startMs,
   onTap,
   edit,
+  audio,
+  timeMs,
   motion,
   palette,
 }: Props) {
@@ -80,35 +98,83 @@ export const ClipTile = memo(function ClipTile({
     return { left: s === 2 ? left + d : left, width: w };
   }, [index]);
 
+  const width = useDerivedValue(() =>
+    Math.max(2, (slots.get()[index * 2 + 1] ?? 0) * zoom.get() - TILE_GAP),
+  );
+  const cue = useAnimatedStyle(() => {
+    const x = (timeMs.get() - startMs) * zoom.get();
+    const left = speakerInset(x, width.get(), false);
+    return {
+      paddingLeft:
+        audio === 'missing' ? Math.min(left, Math.max(0, width.get() - NO_AUDIO_WIDTH)) : left,
+    };
+  });
+  const audioLabel = clipAudioLabel(audio);
   const select = onTap && (() => onTap(startMs));
   return (
-    <Animated.View
-      style={[styles.tile, frame]}
-      pointerEvents="none"
-      accessible
-      accessibilityRole={select ? 'button' : 'text'}
-      accessibilityLabel={clipA11yLabel(label, durationMs, title)}
-      accessibilityHint={select ? 'Opens the tools for this beat.' : undefined}
-      accessibilityState={{ selected }}
-      onAccessibilityTap={select}
-      accessibilityActions={
-        select && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
-      }
-      onAccessibilityAction={({ nativeEvent }) => {
-        if (nativeEvent.actionName === 'activate') select?.();
-      }}>
-      {edit.muted && (
-        <View style={styles.muted}>
-          <Icon name="speaker.slash.fill" size={11} tintColor={palette.dim} />
+    <Animated.View style={[styles.tile, frame]} pointerEvents="none">
+      <View
+        style={styles.picture}
+        accessible
+        accessibilityRole={select ? 'button' : 'text'}
+        accessibilityLabel={clipA11yLabel(label, durationMs, title)}
+        accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
+        accessibilityHint={select ? 'Opens the tools for this beat.' : undefined}
+        accessibilityState={{ selected }}
+        onAccessibilityTap={select}
+        accessibilityActions={
+          select && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'activate') select?.();
+        }}>
+        <View style={styles.badge}>
+          <BeatBadge label={label} title={title} />
         </View>
-      )}
-      <View style={styles.badge}>
-        <BeatBadge label={label} title={title} />
+        <EditCues edit={edit} layout="row" style={styles.cues} />
       </View>
-      <EditCues edit={edit} layout="row" showMute={false} style={styles.cues} />
+      <Animated.View style={[styles.audioLane, cue]}>
+        {audio === 'muted' && (
+          <View
+            style={[StyleSheet.absoluteFill, { backgroundColor: palette.wave, opacity: 0.7 }]}
+          />
+        )}
+        {audio === 'missing' ? (
+          <MissingAudio width={width} color={palette.dim} />
+        ) : (
+          <TimelineSpeaker
+            width={width}
+            muted={audio === 'muted'}
+            testID={`editor.clip.mute.${id}`}
+            label={`clip ${title || label}`}
+            disabled={audioDisabled}
+            onToggle={() => onMute(id)}
+          />
+        )}
+      </Animated.View>
     </Animated.View>
   );
 });
+
+const NO_AUDIO_WIDTH = 80;
+
+function MissingAudio({ width, color }: { width: DerivedValue<number>; color: string }) {
+  const label = useAnimatedStyle(() => ({ opacity: width.get() >= NO_AUDIO_WIDTH ? 1 : 0 }));
+  return (
+    <View
+      style={styles.noAudio}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants">
+      <Icon name="minus" size={14} tintColor={color} />
+      <Animated.Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.1}
+        style={[styles.noAudioLabel, { color }, label]}>
+        No audio
+      </Animated.Text>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   tile: {
@@ -118,13 +184,15 @@ const styles = StyleSheet.create({
     borderRadius: TILE_RADIUS,
     overflow: 'hidden',
   },
-  muted: {
-    position: 'absolute',
-    left: 8,
-    top: FILM_HEIGHT + 2,
-    bottom: 0,
-    justifyContent: 'center',
+  picture: { height: FILM_HEIGHT },
+  audioLane: {
+    ...StyleSheet.absoluteFill,
+    top: WAVE_TOP,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
+  noAudio: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 4 },
+  noAudioLabel: { fontSize: 10, fontWeight: '500' },
   badge: {
     position: 'absolute',
     top: 2,

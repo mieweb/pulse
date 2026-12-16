@@ -56,7 +56,7 @@ import {
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, RibbonButton, ViewSwitcher } from '@/features/editor/editor-controls';
-import { useFrameRates } from '@/features/editor/use-frame-rates';
+import { hasSourceAudio, useFrameRates } from '@/features/editor/use-frame-rates';
 import {
   flushDraftWrites,
   trackAtomicDraftWrite,
@@ -109,6 +109,7 @@ import {
   editorDraftQuery,
   segmentsForDraft,
   setDraftCaptionY,
+  setBakedClipMuted,
   splitSegment,
   type BeatTranscriptEdit,
   type TranscriptCutRequest,
@@ -187,6 +188,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { claimAudioSession } from '@/utils/audio-session';
 import { haptics } from '@/utils/haptics';
 import { userMessage } from '@/utils/user-message';
+import { clipAudio } from './track-audio';
 import { TILE_HEIGHT } from '@/features/editor/clip-tile';
 import {
   canNarrateStill,
@@ -386,7 +388,7 @@ export function EditorScreen({
     [frameRates],
   );
   const peaks = useWaveforms(
-    clips.map((c) => c.uri),
+    clips.filter((c) => !c.stillImage).map((c) => c.uri),
     !!status?.ready,
   );
 
@@ -1762,6 +1764,41 @@ export function EditorScreen({
   const addBusy = add.busy || history.busy || splitBusy;
   const voiceoverEntryDisabled = addBusy || voiceover.busy;
   const showVoiceovers = voiceoverMode || voiceover.takes.length > 0;
+  const audioFor = (clip: EditorClip) =>
+    clipAudio(clip.edit.muted, !clip.stillImage && hasSourceAudio(clip.uri));
+  const audioDisabled =
+    voiceoverEntryDisabled ||
+    (voiceoverMode && voiceover.phase === 'failed') ||
+    libraryNewerSchema() ||
+    !!trimmingId ||
+    placing ||
+    choosingShape ||
+    !!typing;
+  const audioFailure = (error: unknown) =>
+    showToast({
+      kind: 'error',
+      title: 'Couldn’t change audio',
+      message: userMessage(error, 'Try again.', 'change audio'),
+    });
+  const toggleClipMute = (clip: EditorClip) => {
+    if (audioDisabled || !voiceover.canChangeRecording() || audioFor(clip) === 'missing') return;
+    haptics.tap();
+    ctl.pause();
+    if (!clip.editable) {
+      // Saving a regular edit would discard a legacy clip's rendered picture.
+      void trackAtomicDraftWrite(draftId, () => setBakedClipMuted(clip.id, !clip.edit.muted)).catch(
+        audioFailure,
+      );
+      return;
+    }
+    history.record(null);
+    draft.setEdit(clip.id, { ...clip.edit, muted: !clip.edit.muted });
+  };
+  const toggleTakeMute = (takeId: string) => {
+    if (audioDisabled || !voiceover.canChangeRecording()) return;
+    haptics.tap();
+    void voiceover.toggleTakeMute(takeId).catch(audioFailure);
+  };
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
   const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
   const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
@@ -2466,6 +2503,10 @@ export function EditorScreen({
           {view === 'timeline' ? (
             <TimelineStrip
               clips={clips}
+              audioFor={audioFor}
+              audioDisabled={audioDisabled}
+              onClipMute={toggleClipMute}
+              onTakeMute={toggleTakeMute}
               frameMs={frameMs}
               canvasFrameMs={canvasFrameMs}
               covers={covers}
@@ -2510,6 +2551,7 @@ export function EditorScreen({
             />
           ) : (
             <ClipRow
+              audioFor={audioFor}
               sideInset={ADD_SIZE + 2 * ADD_INSET}
               snapTargets={snapTargets}
               clips={clips}
@@ -2855,6 +2897,7 @@ export function EditorScreen({
                   setNarrationTranscript(true);
                 }}
                 voiceover={voiceover}
+                onMuteTake={audioDisabled ? undefined : toggleTakeMute}
                 onDone={() => {
                   ctl.pause();
                   setMode('main');
@@ -2927,7 +2970,8 @@ export function EditorScreen({
                     key={textSizeKey}
                     beatTitle={beatTitles.get(sel.id) ?? null}
                     onTitle={canEditBeatTitle ? openBeatTitle : undefined}
-                    muted={sel.edit.muted}
+                    audio={audioFor(sel)}
+                    muteDisabled={audioDisabled}
                     speed={sel.edit.speed}
                     editable={sel.editable}
                     edited={sel.canReset}
@@ -2939,7 +2983,7 @@ export function EditorScreen({
                     onCrop={() => startCrop()}
                     stabilized={!!selectedSegment?.stabilization}
                     onStabilize={canStabilize ? () => startCrop(true) : undefined}
-                    onMute={() => edit(null, (e) => ({ ...e, muted: !e.muted }))}
+                    onMute={() => toggleClipMute(sel)}
                     onSpeed={() => setTools('speed')}
                     onCopy={copySelected}
                     onDuplicate={add.busy ? undefined : () => insertBeat('duplicate')}

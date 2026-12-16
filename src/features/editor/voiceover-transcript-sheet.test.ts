@@ -89,6 +89,7 @@ function sheet(
     id: 'take',
     draftId: 'draft',
     sequence: 4,
+    muted: false,
     name,
     parts,
     filename: 'voice.caf',
