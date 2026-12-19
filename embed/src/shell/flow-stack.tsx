@@ -285,6 +285,7 @@ function FlowScreen({
           draftId={draftId}
           clipId={item.clipId}
           narrateStillId={item.narrateStillId}
+          playOnOpen={item.playOnOpen}
           anchor={item.anchor}
           onClose={editorClose}
           onExport={editorExport}

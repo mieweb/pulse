@@ -38,11 +38,12 @@ const asView = (v: string | undefined): EditorView | undefined =>
  * re-render never hands the screen new callbacks) and tells it whether it is the one on top.
  */
 export default function EditorRoute() {
-  const { draftId, clipId, narrateStillId, view, anchor, reviewCut, reviewMs } =
+  const { draftId, clipId, narrateStillId, playOnOpen, view, anchor, reviewCut, reviewMs } =
     useLocalSearchParams<{
       draftId: string;
       clipId?: string;
       narrateStillId?: string;
+      playOnOpen?: string;
       view?: string;
       anchor?: string;
       reviewCut?: string;
@@ -71,6 +72,7 @@ export default function EditorRoute() {
         automaticPictureInPicture={automaticPictureInPicture}
         clipId={clipId}
         narrateStillId={narrateStillId}
+        playOnOpen={playOnOpen === '1'}
         anchor={openAnchor}
         view={asView(view)}
         reviewCut={

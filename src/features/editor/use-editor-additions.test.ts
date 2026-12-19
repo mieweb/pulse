@@ -4,6 +4,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import {
   expectClipsAdded,
   noteClipsAdded,
+  returnEditorTo,
   takeClipsAdded,
   takeClipSplits,
   type ClipAnchor,
@@ -95,6 +96,7 @@ const mockEnd = jest.fn<(key: string) => void>();
 const mockRecord =
   jest.fn<(ids: string[], splits?: readonly SplitReceipt[], key?: string) => void>();
 const mockSeek = jest.fn();
+const mockPlay = jest.fn();
 const clip = (id: string) => ({
   id,
   edit: {
@@ -167,6 +169,7 @@ beforeEach(() => {
     focused: true,
     view: 'timeline',
     previewReady: true,
+    play: mockPlay,
     pause: () => {},
     seekTo: mockSeek,
     recordAdded: mockRecord,
@@ -182,6 +185,86 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('recorder timeline preview', () => {
+  it('opens at zero and plays only once, after native readiness and focus', () => {
+    props = { ...props, playOnOpen: true, focused: false, previewReady: false };
+    render();
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(6000);
+    expect(mockPlay).not.toHaveBeenCalled();
+    props.previewReady = true;
+    render();
+    expect(mockSeek).toHaveBeenCalledWith(0);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+    expect(mockSeek.mock.invocationCallOrder[0]).toBeLessThan(mockPlay.mock.invocationCallOrder[0]);
+    props.focused = false;
+    render();
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to a mounted editor, waits for its new first beat and keeps Undo', () => {
+    props.focused = false;
+    render();
+    noteClipsAdded({ draftId: 'd', segmentIds: ['new'] });
+    returnEditorTo('d', { before: 'new', previewClipIds: ['new', 'a'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockRecord).toHaveBeenCalledWith(['new'], [], undefined);
+    expect(mockPlay).not.toHaveBeenCalled();
+    props = { ...props, clips: [clip('new'), clip('a')], previewReady: false };
+    render();
+    expect(mockPlay).not.toHaveBeenCalled();
+    props.previewReady = true;
+    render();
+    expect(mockSeek).toHaveBeenCalledWith(0);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start the old native item when the first beat is unchanged', () => {
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a', previewClipIds: ['a', 'b'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockPlay).not.toHaveBeenCalled();
+    props = { ...props, clips: [clip('a'), clip('b')] };
+    render();
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(2000);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays the latest native-ready list if an edit superseded the recorder order', () => {
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a', previewClipIds: ['a', 'gone'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(2000);
+    expect(mockSeek).toHaveBeenCalledWith(0);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a pending play request on blur, and an ordinary edit remains paused', () => {
+    props = { ...props, playOnOpen: true, previewReady: false };
+    render();
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a' });
+    props = { ...props, focused: true, previewReady: true };
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockSeek).toHaveBeenCalledWith(0);
+    expect(mockPlay).not.toHaveBeenCalled();
+  });
 });
 
 describe('paired Mac display', () => {

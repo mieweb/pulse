@@ -37,8 +37,12 @@ export type RecorderCloseResult = {
 /**
  * Where the recorder's Edit opens the editor: on the clip tapped in the bar (`clipId`), else at the
  * insert cursor (`anchor`), so the editor is where the person was in the recorder (#308).
+ * Play carries the visible order so an editor underneath can wait for its live rows.
  */
-export type RecorderEditAt = { clipId: string; voiceover?: true } | { anchor: ClipAnchor };
+export type RecorderEditAt =
+  | { clipId: string; voiceover?: true }
+  | { play: true; clipIds: readonly string[] }
+  | { anchor: ClipAnchor };
 
 export type HardwareShutterProps = {
   holdDurationMs: number;

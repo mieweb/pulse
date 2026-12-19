@@ -7,10 +7,14 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 ## Narrating a camera still
 
-Tap the camera button beside Record once per shot. Each tap adds a separate still to the
-timeline. An unnarrated still plays for three seconds. To capture a shot and explain it
-right away, choose **+ → Capture still and narrate** or **Tools → Capture & narrate**.
-Pulse opens the narration controls on that shot. Tap **Start** or press **Hold to record**.
+Tap the shutter to review a photo. **Retake** discards the shot and returns to the camera.
+**Done** adds it to the timeline as a three-second beat. **Record voice** saves the same
+beat and opens the narration controls at its start.
+
+To skip review, choose **+ → Capture still and narrate** or **More → Tools → Capture & narrate**.
+Both shortcuts save a new shot and open narration.
+
+In the narration panel, tap **Start** or press **Hold to record**.
 Wait for **Recording…** before you speak. Tap **Stop** or release to save the take.
 
 To narrate later, move the playhead to the shot and choose **+ → Narrate** in **Cards** or

@@ -11,6 +11,12 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 ## Captured still beats
 
+Tapping the recorder shutter keeps a temporary photo and its insertion point for review.
+**Retake** discards the file without adding a beat or an Undo step. **Done** and **Record voice**
+save the photo at that insertion point. If saving fails, the photo stays available for retry.
+**Record voice** opens narration on the saved beat, which stays in the draft even if the user
+closes narration without recording.
+
 New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
 MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
 voiceover and the new picture duration commit together. If the picture needs a longer movie,
@@ -434,8 +440,8 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
   it in the host result. Explicitly discarding a draft made by the current flow still deletes it.
   The recorder and editor share the draft's history. Either screen can redo the addition that
-  emptied a draft. On the recorder, Redo appears beside Undo and Edit remains available in the
-  bottom row. Video export requires live clips.
+  emptied a draft. On the recorder, Redo appears beside Undo and **More → Edit** remains
+  available. Video export requires live clips.
 - **Addition Undo/Redo:** the clip rows, their transcripts and the resulting stacks commit in the
   same SQLite transaction. A failed transaction leaves both at the previous state. Dormant Redo
   rows retain their edits, labels, captions and transcripts; split receipts also retain the

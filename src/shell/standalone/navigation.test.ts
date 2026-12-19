@@ -9,6 +9,13 @@ import { editorBelow, editorParams } from './navigation';
 /* eslint-enable import/first */
 
 describe('editorParams', () => {
+  it('opens the full-project preview without fitting the timeline to just one clip', () => {
+    expect(editorParams('draft', { play: true, clipIds: ['first', 'next'] })).toEqual({
+      draftId: 'draft',
+      playOnOpen: '1',
+    });
+  });
+
   it('opens Voiceover on the still that the recorder finished saving', () => {
     expect(editorParams('draft', { clipId: 'photo', voiceover: true })).toEqual({
       draftId: 'draft',

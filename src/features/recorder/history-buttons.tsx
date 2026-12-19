@@ -40,7 +40,7 @@ export function HistoryButtons({
             styles.target,
             disabled ? null : !canUndo ? styles.disabled : pressed && styles.pressed,
           ]}>
-          <Icon name="arrow.uturn.backward" size={22} weight="semibold" tintColor="#000" />
+          <Icon name="arrow.uturn.backward" size={22} weight="semibold" tintColor="#fff" />
         </Pressable>
         {canRedo && (
           <>
@@ -53,7 +53,7 @@ export function HistoryButtons({
               accessibilityState={{ disabled }}
               testID="recorder.redo"
               style={({ pressed }) => [styles.target, !disabled && pressed && styles.pressed]}>
-              <Icon name="arrow.uturn.forward" size={22} weight="semibold" tintColor="#000" />
+              <Icon name="arrow.uturn.forward" size={22} weight="semibold" tintColor="#fff" />
             </Pressable>
           </>
         )}
@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: 'rgba(18,18,18,0.64)',
     borderRadius: TARGET / 2,
   },
   target: { width: TARGET, height: TARGET, justifyContent: 'center', alignItems: 'center' },

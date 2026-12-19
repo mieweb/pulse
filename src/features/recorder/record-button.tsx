@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { StyleSheet, type AccessibilityActionEvent } from 'react-native';
+import { StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
 import { GestureDetector, type ComposedGesture } from 'react-native-gesture-handler';
 import Animated, {
+  interpolateColor,
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
@@ -9,24 +10,24 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { Icon } from '@/components/icon';
 import { Accent, Opacity } from '@/constants/theme';
 import { EaseOut, EaseOutCss } from '@/constants/motion';
 import { RECORD_BUTTON_SIZE } from '@/features/recorder/track-metrics';
 import recorderStyle from './recorder-style.json';
 
-const INNER_SIZE = recorderStyle.discSize;
+const RING_WIDTH = 3;
+const INNER_SIZE = RECORD_BUTTON_SIZE - 2 * (RING_WIDTH + 4);
 /** Touch-down squeeze of the inner disc, so the button answers the finger before tap or hold
  *  has been decided. */
 const PRESS_SCALE = 0.92;
 const PRESS_MS = 100;
-/** Recording: the 60 pt disc becomes a 30 pt rounded square (radius 16 at full size renders 8
- *  at half size). One fixed-size view scaled, so the morph never changes layout. */
+/** The hands-free stop square morphs without changing the shutter's touch target. */
 const RECORDING_SCALE = recorderStyle.recordingScale;
 const RECORDING_RADIUS = recorderStyle.recordingRadius;
 const MORPH_MS = 180;
-/** Hold-to-record: the ring grows and the disc shrinks; release settles a little faster. */
+/** Hold-to-record: the ring grows; release settles a little faster. */
 const HOLD_RING_SCALE = recorderStyle.holdRingScale;
-const HOLD_INNER_SCALE = recorderStyle.holdDiscScale;
 const HOLD_IN_MS = 150;
 const HOLD_OUT_MS = 120;
 
@@ -46,38 +47,47 @@ export const CONTROLS_FADE = {
   transitionTimingFunction: EaseOutCss,
 } as const;
 
-/**
- * The record button as a screen reader has it: one Start/Stop button whose activation (VoiceOver's
- * or TalkBack's double tap, which never reaches the gesture recognizers) calls `onActivate`, only
- * while the button's gestures are enabled (`enabled`), and is shown dimmed otherwise.
- */
+type ShutterActions = {
+  isRecording: boolean;
+  enabled: boolean;
+  onPhoto: () => void;
+  onStart: () => void;
+  onStop: () => void;
+};
+
+/** A screen reader's activation matches a tap. A custom action starts video without holding. */
 export function recordButtonA11y({
   isRecording,
   enabled,
-  onActivate,
-}: {
-  isRecording: boolean;
-  enabled: boolean;
-  onActivate: () => void;
-}) {
+  onPhoto,
+  onStart,
+  onStop,
+}: ShutterActions) {
   return {
     accessible: true,
     accessibilityRole: 'button' as const,
-    accessibilityLabel: isRecording ? 'Stop recording' : 'Start recording',
+    accessibilityLabel: isRecording ? 'Stop recording' : 'Take a photo',
+    accessibilityHint: isRecording
+      ? undefined
+      : 'Hold to record video or use the Record video action.',
     accessibilityState: { disabled: !enabled },
-    accessibilityActions: [{ name: 'activate' as const }],
+    accessibilityActions: isRecording
+      ? [{ name: 'activate' }]
+      : [{ name: 'activate' }, { name: 'recordVideo', label: 'Record video' }],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
-      if (event.nativeEvent.actionName === 'activate' && enabled) onActivate();
+      if (!enabled) return;
+      const action = event.nativeEvent.actionName;
+      if (action === 'activate') {
+        if (isRecording) onStop();
+        else onPhoto();
+      } else if (action === 'recordVideo' && !isRecording) onStart();
     },
   };
 }
 
 /**
- * The record button — render and press / hold / recording feedback only. All touch handling
- * (tap-to-toggle, hold-to-record, drag-zoom) lives in the composed gesture from
- * useRecorderGestures. The animations are feedback: recording starts and stops on the gesture,
- * never waiting for them. A screen reader's activation goes to `onToggle` instead, as the tap
- * does (see `recordButtonA11y`).
+ * All touch handling lives in useRecorderGestures. A held take shows a red disc until
+ * release. A hands-free take shows a red square to indicate that tapping stops it.
  */
 export function RecordButton({
   gesture,
@@ -88,23 +98,18 @@ export function RecordButton({
   cameraReady,
   dragging,
   enabled,
-  onToggle,
+  onPhoto,
+  onStart,
+  onStop,
   testID,
-}: {
+}: ShutterActions & {
   gesture: ComposedGesture;
   holdActive: SharedValue<boolean>;
   pressed: SharedValue<boolean>;
   /** What the button shows, flipped by the gestures on the UI thread (see recorder.tsx). */
   recordingShown: SharedValue<boolean>;
-  /** The take as the recorder has it; the button follows it whenever it changes. */
-  isRecording: boolean;
   cameraReady: boolean;
   dragging: boolean;
-  /** Whether the button's gestures are enabled; a screen reader's activation follows it. */
-  enabled: boolean;
-  /** The tap's toggle (start, or stop the take), for a screen reader's activation. */
-  onToggle: () => void;
-  /** For UI automation: start and stop are the same control. */
   testID?: string;
 }) {
   // Each state animates its own 0→1 progress and the styles multiply them, so a press, a hold
@@ -147,32 +152,32 @@ export function RecordButton({
   }));
   const innerStyle = useAnimatedStyle(() => {
     const r = recording.get();
-    const scale =
-      (1 - (1 - PRESS_SCALE) * press.get()) *
-      (1 - (1 - HOLD_INNER_SCALE) * hold.get()) *
-      (1 - (1 - RECORDING_SCALE) * r);
+    const stop = r * (1 - hold.get());
+    const scale = (1 - (1 - PRESS_SCALE) * press.get()) * (1 - (1 - RECORDING_SCALE) * stop);
     return {
-      borderRadius: INNER_SIZE / 2 - (INNER_SIZE / 2 - RECORDING_RADIUS) * r,
+      backgroundColor: interpolateColor(r, [0, 1], ['#fff', Accent]),
+      borderRadius: INNER_SIZE / 2 - (INNER_SIZE / 2 - RECORDING_RADIUS) * stop,
       transform: [{ scale }],
     };
   });
+  const cameraStyle = useAnimatedStyle(() => ({ opacity: 1 - recording.get() }));
 
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
-        {...recordButtonA11y({
-          isRecording,
-          enabled,
-          // As the tap does: the button flips at once, then the recorder acts and sets it.
-          onActivate: () => {
-            recordingShown.set(!recordingShown.get());
-            onToggle();
-          },
-        })}
+        {...recordButtonA11y({ isRecording, enabled, onPhoto, onStart, onStop })}
         testID={testID}
-        style={[CONTROLS_FADE, { opacity: dragging ? 0 : cameraReady ? 1 : Opacity.disabled }]}>
+        style={[
+          CONTROLS_FADE,
+          { opacity: dragging ? 0 : cameraReady && enabled ? 1 : Opacity.disabled },
+        ]}>
         <Animated.View style={[styles.recordOuter, ringStyle]}>
-          <Animated.View style={[styles.recordInner, innerStyle]} />
+          <Animated.View style={[styles.recordInner, innerStyle]}>
+            <Animated.View style={[styles.camera, cameraStyle]} pointerEvents="none">
+              <Icon name="camera.fill" size={26} tintColor="#111" />
+              <View style={styles.lens} />
+            </Animated.View>
+          </Animated.View>
         </Animated.View>
       </Animated.View>
     </GestureDetector>
@@ -184,8 +189,9 @@ const styles = StyleSheet.create({
     width: RECORD_BUTTON_SIZE,
     height: RECORD_BUTTON_SIZE,
     borderRadius: RECORD_BUTTON_SIZE / 2,
-    borderWidth: recorderStyle.ringWidth,
+    borderWidth: RING_WIDTH,
     borderColor: '#fff',
+    backgroundColor: 'rgba(0,0,0,0.3)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -193,6 +199,19 @@ const styles = StyleSheet.create({
     width: INNER_SIZE,
     height: INNER_SIZE,
     borderRadius: INNER_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  camera: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lens: {
+    position: 'absolute',
+    width: 7,
+    height: 7,
+    borderRadius: 4,
     backgroundColor: Accent,
+    transform: [{ translateY: 1 }],
   },
 });

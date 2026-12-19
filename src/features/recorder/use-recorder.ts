@@ -304,6 +304,10 @@ export function useRecorder(
   const importRunningRef = useRef(false);
   const stillWrites = useRef<Promise<void> | null>(null);
   const [savingStills, setSavingStills] = useState(false);
+  // A shutter tap owns just a temporary photo until the person accepts it. Keep the
+  // insertion point from exposure, even if an external beat arrives during review.
+  const pendingStill = useRef<{ uri: string | null; anchor: ClipAnchor } | null>(null);
+  const [stillPreview, setStillPreview] = useState<string | null>(null);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
   // session and never kept a clip in, or a resumed draft whose every clip was deleted.
@@ -358,6 +362,7 @@ export function useRecorder(
       // by startRecording's cleanup since we've unmounted), avoiding a dangling capture.
       if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
       if (isRecordingRef.current) void recorderRef.current?.stopRecording().catch(() => {});
+      discardStill();
       // An active import checks for an empty draft after its last clip write settles.
       if (!importRunningRef.current) dropEmptyDraft();
     };
@@ -506,7 +511,14 @@ export function useRecorder(
   }
 
   async function startRecording() {
-    if (!cameraRef.current || isRecordingRef.current || stillWrites.current || !cameraReady) return;
+    if (
+      !cameraRef.current ||
+      isRecordingRef.current ||
+      stillWrites.current ||
+      pendingStill.current ||
+      !cameraReady
+    )
+      return;
     // A control from a render before a failed take's new output (#314), such as a tap that waited
     // for audio focus while that take saved: queue the start, so it runs in a render that has it.
     if (outputGeneration !== wantedGenerationRef.current) {
@@ -667,9 +679,105 @@ export function useRecorder(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRecording, startQueued]);
 
+  function trackStill<T>(saving: Promise<T>) {
+    const tail = saving.then(() => {
+      if (stillWrites.current !== tail) return;
+      stillWrites.current = null;
+      if (unmountedRef.current) {
+        discardStill();
+        dropEmptyDraft();
+      } else setSavingStills(false);
+    });
+    stillWrites.current = tail;
+    setSavingStills(true);
+    return saving;
+  }
+
+  function stillFailed(error: unknown) {
+    showToast({
+      kind: 'error',
+      title: 'Couldn’t save the still',
+      message: userMessage(error, 'Try capturing the image again.', 'capture still'),
+    });
+    return null;
+  }
+
+  async function reviewStill() {
+    const camera = cameraRef.current;
+    if (
+      !camera ||
+      !cameraReady ||
+      recordingShownNow() ||
+      isRecordingRef.current ||
+      importRunningRef.current ||
+      stillWrites.current ||
+      pendingStill.current
+    )
+      return;
+    // Reserve the shutter synchronously so a second callback cannot expose another frame.
+    const shot = { uri: null as string | null, anchor: anchorRef.current };
+    pendingStill.current = shot;
+    await trackStill(
+      captureStillUri(camera, photoOutput)
+        .then((uri) => {
+          shot.uri = uri;
+          if (!unmountedRef.current) setStillPreview(uri);
+        })
+        .catch((error: unknown) => {
+          pendingStill.current = null;
+          stillFailed(error);
+        }),
+    );
+  }
+
+  function discardStill() {
+    if (stillWrites.current || !pendingStill.current?.uri) return;
+    deleteQuietly(pendingStill.current.uri);
+    pendingStill.current = null;
+    if (!unmountedRef.current) setStillPreview(null);
+  }
+
+  async function saveStill(uri: string, anchor: ClipAnchor) {
+    const result = await addMediaClips([{ type: 'image', uri }], ensureDraft, {
+      anchor: () => anchor,
+      signal: new AbortController().signal,
+      onAdded: noteSegmentAdded,
+    });
+    if (!result.draftId || !result.added.length) {
+      throw new Error(result.skipped[0]?.why ?? 'The still could not be added.');
+    }
+    return { draftId: result.draftId, clipId: result.added[0] };
+  }
+
+  async function acceptStill() {
+    const shot = pendingStill.current;
+    if (!shot?.uri || stillWrites.current) return null;
+    const uri = shot.uri;
+    // A failed conversion leaves the preview and its source available for retry.
+    return trackStill(
+      saveStill(uri, shot.anchor)
+        .catch(stillFailed)
+        .then((beat) => {
+          if (beat) {
+            deleteQuietly(uri);
+            pendingStill.current = null;
+            if (!unmountedRef.current) setStillPreview(null);
+          }
+          return beat;
+        }),
+    );
+  }
+
   async function captureStill() {
     const camera = cameraRef.current;
-    if (!camera || !cameraReady || isRecordingRef.current || importRunningRef.current) return null;
+    if (
+      !camera ||
+      !cameraReady ||
+      isRecordingRef.current ||
+      importRunningRef.current ||
+      pendingStill.current
+    )
+      return null;
     const anchor = anchorRef.current;
     // Expose at the tap. Only the slow image-to-movie conversion and insert wait for earlier
     // taps. Observe native rejection immediately, even when the preceding encode is still busy.
@@ -678,40 +786,23 @@ export function useRecorder(
         if (frame.status === 'rejected') throw frame.reason;
         const uri = frame.value;
         try {
-          const result = await addMediaClips([{ type: 'image', uri }], ensureDraft, {
-            anchor: () => anchor,
-            signal: new AbortController().signal,
-            onAdded: noteSegmentAdded,
-          });
-          if (!result.draftId || !result.added.length) {
-            throw new Error(result.skipped[0]?.why ?? 'The still could not be added.');
-          }
-          return { draftId: result.draftId, clipId: result.added[0] };
+          return await saveStill(uri, anchor);
         } finally {
           deleteQuietly(uri);
         }
       })
-      .catch((error: unknown) => {
-        showToast({
-          kind: 'error',
-          title: 'Couldn’t save the still',
-          message: userMessage(error, 'Try capturing the image again.', 'capture still'),
-        });
-        return null;
-      });
-    const tail = saving.then(() => {
-      if (stillWrites.current !== tail) return;
-      stillWrites.current = null;
-      if (unmountedRef.current) dropEmptyDraft();
-      else setSavingStills(false);
-    });
-    stillWrites.current = tail;
-    setSavingStills(true);
-    return saving;
+      .catch(stillFailed);
+    return trackStill(saving);
   }
 
   async function importMedia() {
-    if (isRecordingRef.current || importRunningRef.current || stillWrites.current) return;
+    if (
+      isRecordingRef.current ||
+      importRunningRef.current ||
+      stillWrites.current ||
+      pendingStill.current
+    )
+      return;
     importRunningRef.current = true;
     const key = randomUUID();
     let finishBatch: (() => void) | undefined;
@@ -874,6 +965,10 @@ export function useRecorder(
     videoOutput,
     photoOutput,
     captureStill,
+    reviewStill,
+    stillPreview,
+    acceptStill,
+    discardStill,
     savingStills,
     getDraftId: () => draftIdRef.current,
     draftId,

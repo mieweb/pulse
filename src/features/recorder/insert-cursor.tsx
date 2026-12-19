@@ -20,28 +20,9 @@ import {
   onClip,
   scrollToShow,
   stepBoundary,
-  type StripGeometry,
   TAP_SLOP,
 } from './insert-point';
-import {
-  BAR_LANE,
-  CURSOR_INSET,
-  CURSOR_TAG_HEIGHT,
-  CURSOR_TAG_WIDTH,
-  POP_LANE,
-  THUMB_HEIGHT,
-  THUMB_WIDTH,
-  TRACK_GAP,
-} from './track-metrics';
-
-/** The strip in the viewport's frame (x along the scrolled content), for the cursor and the bar. */
-export const STRIP: StripGeometry = {
-  pad: CURSOR_INSET,
-  tileWidth: THUMB_WIDTH,
-  gap: TRACK_GAP,
-  tileTop: BAR_LANE + POP_LANE,
-  tileHeight: THUMB_HEIGHT,
-};
+import { CURSOR_TAG_WIDTH, STRIP } from './track-metrics';
 
 /** The cursor's grab zone: the line's width plus the room either side its tags take. */
 const FRAME = 14;
@@ -51,11 +32,8 @@ const EDGE_PAD = FRAME;
 const A11Y_MARGIN = 40;
 
 /**
- * The insert cursor (#308) over the clip strip: the recorder's old playhead cursor (a white line
- * between two grip tags, riding the lanes above and below the thumbs), now marking a clip
- * boundary instead of a time. Dragging it snaps from boundary to boundary with a tick each
- * (`onMove`); held near an edge of the strip, the strip scrolls under it. It plays nothing. At the
- * end of the draft (adding appends) only a dim line shows, still draggable.
+ * The insert cursor (#308) marks a clip boundary. Dragging it snaps from boundary to boundary
+ * with a tick each (`onMove`). Held near an edge of the strip, the strip scrolls under it.
  *
  * Rendered OUTSIDE the ScrollView, positioned by content x − scroll offset, so its pan never
  * competes with the strip's scroll or the clips' hold-to-reorder. Its grab zone sits in the gap
@@ -215,10 +193,9 @@ export function InsertCursor({
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={onAccessibilityAction}
           testID="recorder.insertCursor">
-          {/* Always the old playhead's look: both grip tags, full line — at the end too. */}
-          <Tag />
+          <View style={styles.tag} />
           <View style={styles.line} />
-          <Tag />
+          <View style={styles.tag} />
         </View>
       </GestureDetector>
     </Animated.View>
@@ -226,7 +203,7 @@ export function InsertCursor({
 }
 
 /**
- * Around the strip's viewport: a tap off the clips — in a gap, or the lanes above and below them —
+ * Around the strip's viewport: a tap off the clips — in a gap or the space past the last clip —
  * moves the cursor to the nearest boundary (`onMove`, with a tick). It lets go of any touch that
  * starts on a clip at once, so the clip's tap, hold to reorder and drag to the trash are the
  * grid's, untouched, and fails once the finger slides (a scroll).
@@ -275,16 +252,6 @@ export function CursorTapArea({
   return <GestureDetector gesture={tap}>{children}</GestureDetector>;
 }
 
-/** A grip tag at each end of the line: the parts that say it can be dragged. */
-function Tag() {
-  return (
-    <View style={styles.tag}>
-      <View style={styles.gripTick} />
-      <View style={styles.gripTick} />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   cursor: {
     position: 'absolute',
@@ -294,26 +261,8 @@ const styles = StyleSheet.create({
     width: FRAME,
     alignItems: 'center',
   },
-  // Full height: line and tags drag as one piece. The 2 pt inset keeps the tags a hair off the
-  // bar's rounded edges; the top tag rides the lane above the clip labels, the bottom one the lane
-  // below the thumbs.
-  grabZone: { flex: 1, alignItems: 'center', paddingVertical: 2 },
+  // The full-height drag target stays wider than the caps even on the compact strip.
+  grabZone: { flex: 1, width: FRAME, alignItems: 'center', paddingVertical: 1 },
   line: { flex: 1, width: 2, backgroundColor: '#fff' },
-  // At the end (the default, appending): there, but quiet.
-  tag: {
-    width: CURSOR_TAG_WIDTH,
-    height: CURSOR_TAG_HEIGHT,
-    borderRadius: 4,
-    backgroundColor: '#fff',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  gripTick: {
-    width: 1.5,
-    height: 6,
-    borderRadius: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
+  tag: { width: CURSOR_TAG_WIDTH, height: 4, borderRadius: 2, backgroundColor: '#fff' },
 });

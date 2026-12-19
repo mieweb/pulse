@@ -1,7 +1,9 @@
 import style from './recorder-style.json';
 
-/** Both the touch and hardware shutters recognize a hold after this long. */
+/** Camera Control and the locked recorder use the original hardware threshold. */
 export const RECORD_HOLD_MS = style.holdMilliseconds;
+/** Allow a slightly longer photo tap before the on-screen shutter starts video. */
+export const TOUCH_HOLD_MS = 320;
 
 export type ShutterSource = 'touch' | 'hardware';
 

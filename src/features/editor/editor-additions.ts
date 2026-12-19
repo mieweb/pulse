@@ -3,6 +3,7 @@ import {
   anchorForExactPlayhead,
   anchorForPlayhead,
   type ClipAnchor,
+  type EditorReturn,
   timeAtAnchor,
 } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
@@ -161,13 +162,17 @@ export function groupAdditions(
  * Where the playhead goes as the editor takes the clips added (`groupAdditions`): right after the
  * last one (`after`), unless a recorder over the editor came back to it on its Edit (`returnTo`, see
  * `returnEditorTo`): then where that recorder's insert cursor was, or the clip tapped there.
+ * Play starts at zero. A mounted editor waits for the recorder's clip order, while a new
+ * editor can play its first ready timeline (`previewClipIds: null`).
  */
-export type PlayheadGoal = { after: string } | { at: ClipAnchor };
+export type PlayheadGoal =
+  { after: string } | { at: ClipAnchor } | { previewClipIds: readonly string[] | null };
 
 export function playheadGoal(
-  returnTo: ClipAnchor | null,
+  returnTo: EditorReturn | null,
   placeAfter: string | null,
 ): PlayheadGoal | null {
+  if (returnTo?.previewClipIds) return { previewClipIds: returnTo.previewClipIds };
   if (returnTo) return { at: returnTo };
   return placeAfter ? { after: placeAfter } : null;
 }
@@ -175,7 +180,7 @@ export function playheadGoal(
 /**
  * The goal's time on the timeline (`ids`, `starts`, `totalMs` as the editor lays the clips out):
  * the start of the clip after `after` (or the end), or the anchor's boundary (`timeAtAnchor`).
- * Null while `after` isn't among the clips yet (the list a beat behind the insert).
+ * Null while the list is still catching up with the requested placement or preview.
  */
 export function playheadGoalMs(
   goal: PlayheadGoal,
@@ -183,6 +188,13 @@ export function playheadGoalMs(
   starts: readonly number[],
   totalMs: number,
 ): number | null {
+  if ('previewClipIds' in goal) {
+    // A mounted editor's old native item may still look ready while live rows catch up.
+    const expected = goal.previewClipIds;
+    if (expected && (expected.length !== ids.length || expected.some((id, i) => id !== ids[i])))
+      return null;
+    return ids.length ? 0 : null;
+  }
   if ('at' in goal) return timeAtAnchor(goal.at, ids, starts, totalMs);
   const i = ids.indexOf(goal.after);
   if (i < 0) return null;
