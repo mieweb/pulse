@@ -11,12 +11,12 @@ import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
 import { absolutize } from '@/utils/file-store';
-import { parseEdit, segmentSignature } from '@/utils/segment-window';
+import { bakedAudioEdit, clipRender, parseEdit, segmentSignature } from '@/utils/segment-window';
 import { documentDir } from '@/utils/storage-root';
 import { librarySource } from './catalog-source';
 import { PulseDocument } from './document';
 import { copyToDraft, shareDraft } from './draft-bridge';
-import { beatMetadata, cutBounds, referencedAssets } from './editor-metadata';
+import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
 import { originalUri, projectFolder } from './originals';
 
 jest.mock('@/core/commit-pulse-revision', () => ({ commitPulseRevision: jest.fn() }));
@@ -63,7 +63,6 @@ it('forks only live edits and media, reopens from disk and materializes a separa
     .set({
       name: '🎙 Interview',
       description: 'Episode',
-      sourceAudioMuted: true,
       burnCaptions: true,
       captionY: 0.33,
       uploadServer: 'privateServer',
@@ -122,7 +121,7 @@ it('forks only live edits and media, reopens from disk and materializes a separa
   expect(draft(id)).toMatchObject({
     name: 'Interview — cut',
     description: 'Episode',
-    sourceAudioMuted: true,
+    sourceAudioMuted: false,
     burnCaptions: true,
     captionY: 0.33,
     uploadServer: null,
@@ -181,6 +180,64 @@ it('forks only live edits and media, reopens from disk and materializes a separa
   expect(new File(originalUri('shared', revision.beats[0].assetId)).textSync()).toBe(fileA);
   expect(new File(absolutize(fileA)).textSync()).toBe(fileA);
   expect({ draft: draft('test'), clips: clips('test') }).toEqual(original);
+});
+
+it('preserves individual baked and narration mutes and linked recording pieces without old history', async () => {
+  const [, baked] = clips('test');
+  db.update(segments)
+    .set({ editState: JSON.stringify({ ...edit, muted: false }) })
+    .where(eq(segments.id, 'a'))
+    .run();
+  db.update(segments)
+    .set({ editState: bakedAudioEdit({ ...baked, editState: 'privateHistory' }, true) })
+    .where(eq(segments.id, baked.id))
+    .run();
+  const take = db.select().from(voiceoverTakes).get()!;
+  const piece = { ...take, muted: true, recordingId: 'one-recording' };
+  db.insert(voiceoverTakes)
+    .values([
+      { ...piece, id: 'first', sequence: 5 },
+      { ...piece, id: 'second', sequence: 6 },
+    ])
+    .run();
+  await share();
+  const { revision } = PulseDocument.open(projectFolder('shared'));
+  expect(revision.beats[1].editor).not.toContain('privateHistory');
+  const id = await copyToDraft(revision);
+  const [a, b] = clips(id);
+  expect(clipRender(a).muted).toBe(false);
+  expect(clipRender(b)).toMatchObject({ file: b.editedFilename, muted: true });
+  expect(bakedAudioEdit(b, false)).toBeNull();
+  const takes = db
+    .select({ muted: voiceoverTakes.muted, recordingId: voiceoverTakes.recordingId })
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, id))
+    .orderBy(voiceoverTakes.sequence)
+    .all();
+  expect(takes).toEqual([
+    { muted: false, recordingId: null },
+    { muted: true, recordingId: 'one-recording' },
+    { muted: true, recordingId: 'one-recording' },
+  ]);
+});
+
+it('imports earlier Nearby snapshots through the draft-copy migration for project-wide mutes', async () => {
+  db.update(drafts).set({ sourceAudioMuted: true, voiceoverMuted: true }).run();
+  const { revision } = await share();
+  const [take] = projectMetadata(revision.editor)!.voiceovers;
+  expect(take).not.toHaveProperty('muted');
+  expect(take).not.toHaveProperty('recordingId');
+  expect(beatMetadata(revision.beats[1].editor)!.bakedFrom).not.toHaveProperty('muted');
+  const id = await copyToDraft(revision);
+  expect(draft(id)).toMatchObject({ sourceAudioMuted: false, voiceoverMuted: false });
+  expect(clips(id).map((clip) => clipRender(clip).muted)).toEqual([true, true]);
+  expect(
+    db.select().from(voiceoverTakes).where(eq(voiceoverTakes.draftId, id)).get(),
+  ).toMatchObject({
+    muted: true,
+    recordingId: null,
+  });
+  expect(draft('test')).toMatchObject({ sourceAudioMuted: true, voiceoverMuted: true });
 });
 
 it('retains split boundaries, still and stabilization sources and detects conflicting or unsafe edits', async () => {

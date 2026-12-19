@@ -198,6 +198,9 @@ const take = z
     trimStartMs: time,
     trimEndMs: time,
     playbackRate: number.check(z.gte(1), z.lte(MAX_VOICEOVER_RATE)),
+    // Earlier Nearby documents stored only the two project-wide switches.
+    muted: z.optional(flag),
+    recordingId: z.optional(text.check(z.refine((id) => !!id.trim()))),
     transcriptModel: z.nullable(text),
     transcriptStatus: z.nullable(transcript.status),
     transcriptWords: z.nullable(words),
@@ -240,7 +243,9 @@ const beat = z
     voiceoverLineage: z.nullable(text),
     edit: z.nullable(edit),
     hold: z.nullable(z.strictObject({ atMs: positive, ms: count })),
-    bakedFrom: z.nullable(z.strictObject({ assetId: asset, durationMs: positive })),
+    bakedFrom: z.nullable(
+      z.strictObject({ assetId: asset, durationMs: positive, muted: z.optional(flag) }),
+    ),
     stillImage: z.nullable(asset),
     stabilizationSource: z.nullable(asset),
     stabilization: z.nullable(stabilization),

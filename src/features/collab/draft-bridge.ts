@@ -27,6 +27,7 @@ import {
 } from '@/db/schema';
 import { absolutize, deleteDraftDir } from '@/utils/file-store';
 import {
+  bakedAudioEdit,
   clipRender,
   editTimelineMs,
   parseEdit,
@@ -147,10 +148,13 @@ function sharedBeat(
   asset: (path: string) => string,
 ) {
   const render = clipRender(s);
-  const parsed = parseEdit(s.editState);
+  // A baked movie already includes its visual edits. Only its live mute belongs
+  // in the shared snapshot, never the opaque history inside the mute marker.
+  const parsed = s.editedFilename ? null : parseEdit(s.editState);
   if (
     s.editState !== null &&
-    (!parsed || s.editedFilename || parsed.startMs !== render.inMs || parsed.endMs !== render.outMs)
+    !(s.editedFilename && render.muted) &&
+    (!parsed || parsed.startMs !== render.inMs || parsed.endMs !== render.outMs)
   ) {
     throw new Error('This beat has an unsupported or damaged saved edit.');
   }
@@ -163,7 +167,11 @@ function sharedBeat(
     edit: parsed ? settings : null,
     hold: s.holdEndMs === null ? null : { atMs: render.outMs, ms: s.holdEndMs },
     bakedFrom: s.editedFilename
-      ? { assetId: asset(s.originalFilename), durationMs: s.durationMs }
+      ? {
+          assetId: asset(s.originalFilename),
+          durationMs: s.durationMs,
+          ...(render.muted && { muted: true }),
+        }
       : null,
     stillImage: s.stillImage ? asset(s.stillImage) : null,
     stabilizationSource: s.stabilizationSource ? asset(s.stabilizationSource) : null,
@@ -232,6 +240,8 @@ function sharedRevision(
       trimStartMs: t.trimStartMs,
       trimEndMs: t.trimEndMs,
       playbackRate: t.playbackRate,
+      ...(t.muted && { muted: true }),
+      ...(t.recordingId != null && { recordingId: t.recordingId }),
       transcriptModel: t.transcriptModel,
       transcriptStatus: t.transcriptStatus,
       transcriptWords: decoded(t.transcriptWords),
@@ -332,7 +342,7 @@ function legacyBeat(
       : null;
   const file = path(b.assetId);
   const words = materializeCaption(b, meta?.captionEdit ?? null);
-  return {
+  const row: Segment = {
     id: b.id,
     draftId,
     order,
@@ -357,6 +367,8 @@ function legacyBeat(
     callouts: json(meta?.spotlights),
     captionEdit: words ? serializeCaptionEdit(file, words) : null,
   };
+  if (meta?.bakedFrom?.muted) row.editState = bakedAudioEdit(row, true);
+  return row;
 }
 
 // Adapt in memory to the existing selection-copy pipeline. It owns fresh IDs, all

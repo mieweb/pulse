@@ -2,8 +2,8 @@
 
 Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone
 and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
-keeps a replica. SQLite holds rebuildable library entries for these documents. The original
-[collaboration plan](https://github.com/mieweb/pulse/blob/20d4e23f65cafffe6ffdf5e920406ef5180ee540/docs/collaborative-editing-plan.md)
+keeps a replica. SQLite holds rebuildable library entries for these documents. The
+[collaboration plan](../../../docs/collaborative-editing-plan.md)
 also covers migration of personal drafts, which still depend on `pulse.db`.
 
 ## Reading and committing a revision
@@ -136,15 +136,17 @@ Today [SQLite holds personal drafts](../../../docs/persistence.md). This map gro
 [Existing transfers and backups](../../db/project.ts) cover personal drafts.
 
 - **Project.** Keep `drafts.id`, name, description and its generated flag, dates, summary marker
-  and cutoff, creation source, caption placement and switches, and both audio mutes in the document.
+  and cutoff, creation source, caption placement and switches. Apply legacy track mutes to the
+  existing recordings when converting older drafts.
 - **Beats.** Keep `segments.id`, project membership, addition time, title, placement, source duration,
-  edits, holds, stabilization recipe, picture lineage and overlays. Reference the original, still,
+  edits, source audio mute, holds, stabilization recipe, picture lineage and overlays. Reference the original, still,
   stabilization source and any baked edit by asset ID. Preserve legacy `label` and `lastClipNumber`
   during conversion. Derive dense order and resolve badge collisions without changing beat IDs.
 - **Words and narration.** Retain source IDs, timings, model and words from `clip_transcripts`,
   manual `captionEdit` values and legacy `draft_transcripts.lines` and `editedLines` with the
   exact timeline they describe. Preserve `voiceover_takes` IDs, names, sequence, dates, audio,
-  anchors, offsets, trims, speed, captions and replacement links, including hidden source audio.
+  anchors, offsets, trims, speed, recording groups, mutes, captions and replacement links,
+  including hidden source audio.
 - **Recovery.** Keep matching Yjs history, unresolved edits and pending deliveries with the document.
   Migration must preserve local `undoHistory`, dormant rows and held media. Local Undo in the proof
   does not convert legacy checkpoints.
