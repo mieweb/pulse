@@ -38,6 +38,8 @@ export function openRecorderFromControl(pathname: string) {
  * tapped, else at the insert cursor (`anchorToRouteParam`).
  */
 export function editorParams(draftId: string, at: RecorderEditAt): Record<string, string> {
+  // Play the full project. A clipId by itself would zoom the editor in on just one beat.
+  if ('play' in at) return { draftId, playOnOpen: '1' };
   return 'clipId' in at
     ? { draftId, clipId: at.clipId, ...(at.voiceover ? { narrateStillId: at.clipId } : {}) }
     : { draftId, anchor: anchorToRouteParam(at.anchor) };

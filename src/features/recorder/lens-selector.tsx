@@ -1,11 +1,9 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
-import Animated from 'react-native-reanimated';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { GlassPill } from '@/components/glass-pill';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Opacity } from '@/constants/theme';
 import { haptics } from '@/utils/haptics';
-import { CONTROLS_FADE } from './record-button';
 
 /**
  * A selectable lens, expressed as a zoom factor on the (possibly multi-camera) device.
@@ -16,11 +14,9 @@ export type LensPreset = { label: string; zoom: number };
 
 /** The label of the neutral 1x lens — the default selection and the reset target on flip. */
 export const DEFAULT_LENS_LABEL = '1x';
+const TARGET = Platform.OS === 'android' ? 48 : 44;
 
-/**
- * Lens chips above the record button (e.g. 0.5x · 1x · Tele). Renders nothing when the current
- * device exposes fewer than two presets (e.g. a single-lens front camera).
- */
+/** The bottom lens selector only appears on cameras with multiple zoom presets. */
 export function LensSelector({
   presets,
   selected,
@@ -34,67 +30,56 @@ export function LensSelector({
 }) {
   const textSizeKey = useTextSizeKey();
   if (presets.length < 2) return null;
-
   const active = selected ?? DEFAULT_LENS_LABEL;
 
   return (
-    <GlassPill style={styles.row}>
+    <View style={styles.row}>
+      {/* A compact background under full-height targets. Hit slop cannot extend past a parent. */}
+      <GlassPill style={styles.background} pointerEvents="none" />
       {presets.map((preset) => (
-        // The chips dim, never the pill: a partly transparent ancestor makes iOS draw the glass
-        // flat. The disabled dim fades with the record controls (a clip being dragged locks the
-        // lens); the press dim answers the finger at once.
-        <Animated.View
+        <Pressable
           key={preset.label}
-          style={[CONTROLS_FADE, { opacity: disabled ? Opacity.disabled : 1 }]}>
-          <Pressable
-            onPress={() => {
-              // The tap confirms a lens change; the chip that's already on changes nothing (it
-              // still re-centres a zoom that drifted inside that lens's range).
-              if (preset.label !== active) haptics.tap();
-              onSelect(preset);
-            }}
-            disabled={disabled}
-            // 28pt chip + 8 top/bottom = a 44pt tap target; sideways only half the 6pt gap, so
-            // neighbouring chips' targets never overlap.
-            hitSlop={{ top: 8, bottom: 8, left: 3, right: 3 }}
-            accessibilityRole="button"
-            accessibilityLabel={`Lens ${preset.label}`}
-            accessibilityState={{ selected: preset.label === active, disabled }}
-            style={({ pressed }) => [
-              styles.chip,
-              preset.label === active && styles.chipActive,
-              pressed && styles.pressed,
-            ]}>
-            {/* The chip is a fixed 28 pt over live video — it grows with the text only so far. */}
+          onPress={() => {
+            if (preset.label !== active) haptics.tap();
+            onSelect(preset);
+          }}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={`Lens ${preset.label}`}
+          accessibilityState={{ selected: preset.label === active, disabled }}
+          style={({ pressed }) => [
+            styles.target,
+            disabled ? styles.disabled : pressed && styles.pressed,
+          ]}>
+          <View style={[styles.chip, preset.label === active && styles.chipActive]}>
             <Text
               key={textSizeKey}
               style={[styles.label, preset.label === active && styles.labelActive]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
               maxFontSizeMultiplier={1.3}>
               {preset.label}
             </Text>
-          </Pressable>
-        </Animated.View>
+          </View>
+        </Pressable>
       ))}
-    </GlassPill>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    gap: 6,
-    padding: 4,
-    borderRadius: 20,
-  },
+  row: { flexShrink: 1, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' },
+  background: { position: 'absolute', left: 0, right: 0, top: 4, bottom: 4, borderRadius: 20 },
+  target: { width: TARGET, height: TARGET, alignItems: 'center', justifyContent: 'center' },
   chip: {
-    minWidth: 36,
+    width: TARGET - 6,
     height: 28,
     borderRadius: 14,
-    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chipActive: { backgroundColor: '#fff' },
+  disabled: { opacity: Opacity.disabled },
   pressed: { opacity: Opacity.pressed },
   label: { color: '#fff', fontSize: 12, fontWeight: '600' },
   labelActive: { color: '#000' },

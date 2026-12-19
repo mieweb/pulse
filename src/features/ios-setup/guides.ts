@@ -162,7 +162,7 @@ export function availableSetupGuides(): SetupGuide[] {
         {
           title: 'Capture a beat',
           instruction:
-            'Once the preview appears, hold the round shutter to record. Slide up to zoom in or back down to widen the shot. Release to finish the beat. You can also tap to start and tap again to stop.',
+            'Hold the round shutter to record video. Slide up to zoom in or down to zoom out. Release to finish. In the unlocked app, tap the shutter for a photo or choose More → Record video for hands-free recording.',
         },
         {
           title: 'Choose where the next beat goes',

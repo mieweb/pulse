@@ -73,6 +73,9 @@ flowchart TB
 
 ### Recording & camera
 
+- Tap the shutter to take a photo. Choose **Retake** to discard it, **Done** to keep it, or **Record voice** to keep it and open [narration](docs/voiceover.md#narrating-a-camera-still). Tap **Start** when you’re ready to speak.
+- Hold the shutter to record video and release to finish. For hands-free recording, tap **More → Record video**, then tap the shutter to stop.
+- The beat strip below the shutter shows the project duration. Tap **Play** to preview the project. The lens selector sits at the bottom between **Close** and **More**.
 - Open **About → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
 - On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, slide up or down to zoom, and release to add a beat to the bottom strip. Unlock and open Pulse to find the session’s beats in one new project.
 - To switch from Apple Camera to Pulse, add **Pulse Camera** to Control Center. With Apple Camera open, open Control Center and tap **Pulse Camera**. [iPhone Control Center guide](https://support.apple.com/guide/iphone/use-and-customize-control-center-iph59095ec58/27/ios/27)
@@ -80,14 +83,14 @@ flowchart TB
 - On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. The first hold opens the recorder. Release the button and wait for the live camera preview before starting a take.
 - On iPhones with a physical Camera Control, open **Settings → Camera → Camera Control** and select **Pulse**. Click the Camera Control using your configured single or double click to open the recorder. [Apple’s setup guide](https://support.apple.com/guide/iphone/iph3940f00d2/ios)
 - In the unlocked recorder, record at least one clip, then lightly press the lower-right Camera Control and slide to choose where the next take goes. The cursor in the clip strip follows your finger. You can also tap a gap in the strip. [Camera Control setup and gestures](docs/one-handed-navigation.md#ios-system-camera-controls)
-- With the camera live, hold the circular shutter or hardware shutter to record and release to finish. Quick taps or clicks start and stop a hands-free take.
+- With the camera live, hold the hardware shutter to record and release to finish. A quick click starts a hands-free take and a second click stops it.
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
 - Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, and lens selection
-- In the Pulse recorder, rear-camera stabilization defaults to **High** on iOS and **On** on Android for future takes on supported cameras. A previous **Off** uses the new default after updating. Before recording, open **Tools** and tap the globe to change the level. Pulse remembers that choice.
+- In the Pulse recorder, rear-camera stabilization defaults to **High** on iOS and **On** on Android for future takes on supported cameras. A previous **Off** uses the new default after updating. Before recording, open **More → Tools** and tap the globe to change the level. Pulse remembers that choice.
 - **High** requests iOS cinematic stabilization, which can crop the frame more and add capture latency. **Auto** lets the camera system choose a mode for the device and recording format.
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
 - In the recorder or editor, tap **+ → Videos and photos**. Select up to 20 videos and photos in the order you want them to play, then confirm once with **Add** (the checkmark on iPhone). Each video becomes a clip, and each photo becomes a three-second clip.
-- Tap **Undo** beside Record to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **Edit** in the bottom row to continue at the insert cursor. The recorder and editor share the draft’s history.
+- Tap **Undo** beside the shutter to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **More → Edit** to continue at the insert cursor. The recorder and editor share the draft’s history.
 
 ### Editing & export
 
@@ -137,7 +140,7 @@ flowchart TB
   For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
   Zoom affects only the preview. Your crop, timeline scale and exported video stay the same.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
-  Recorder Close/Export and export Close are lower too. See the
+  The recorder keeps **Close** and **More → Export** at the bottom. Export also has a lower **Close** button. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
   work and validation requirements.
 - Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Icon } from '@/components/icon';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   interpolateColor,
   ReduceMotion,
@@ -22,7 +22,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { GlassPill } from '@/components/glass-pill';
 import { EaseOut } from '@/constants/motion';
 import { clipA11yLabel } from '@/constants/screen-reader';
-import { Accent, Spacing } from '@/constants/theme';
+import { Accent, Opacity, Spacing } from '@/constants/theme';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { Segment } from '@/db/schema';
 import { TipClip } from '@/features/tips/tip-callout';
@@ -30,7 +30,7 @@ import { useThumbnail } from '@/hooks/use-thumbnail';
 import { formatDuration } from '@/utils/format';
 import { haptics } from '@/utils/haptics';
 import { effMs } from '@/utils/segment-window';
-import { CursorTapArea, InsertCursor, STRIP } from './insert-cursor';
+import { CursorTapArea, InsertCursor } from './insert-cursor';
 import {
   anchorAtBoundary,
   boundaryOf,
@@ -38,27 +38,22 @@ import {
   cursorA11yForAnchor,
   cursorPosition,
   cursorAfterReorder,
-  insertChipForAnchor,
+  type CursorClip,
   scrollToShow,
+  timeAtBoundary,
 } from './insert-point';
 import {
   BADGE_SIZE,
-  BAR_LANE,
-  CURSOR_INSET,
-  POP_LANE,
+  PREVIEW_WIDTH,
   RECORD_BAR_GAP,
   RECORD_BUTTON_SIZE,
-  THUMB_HEIGHT,
-  THUMB_WIDTH,
-  TRACK_GAP,
+  STRIP,
 } from './track-metrics';
 
 // Sits centered on the record button's spot (which is hidden during a drag), a little
 // smaller than it. Size is independent of RECORD_BUTTON_SIZE; the wrapper offset below keeps
 // it centered on the record button regardless.
 const TRASH_SIZE = 56;
-// Nudge the trash a little below the record button's exact center.
-const TRASH_DROP_OFFSET = 18;
 // Never skipped for Reduce Motion: what they drive is opacity and colour (the scale that rides
 // along is dropped under Reduce Motion, see trashStyle).
 const TRASH_FADE = { duration: 150, easing: EaseOut, reduceMotion: ReduceMotion.Never };
@@ -80,24 +75,19 @@ type TrashRect = { x: number; y: number; w: number; h: number };
 
 // Room kept either side of new clips when the strip scrolls them into view.
 const REVEAL_MARGIN = Spacing.three;
-// The chip over the strip: its height, and how far it overlaps the bar's top edge (it sits in the
-// gap between the record button and the bar, clear of the clip labels).
-const CHIP_HEIGHT = 20;
-const CHIP_OVERLAP = 6;
-// The chip's text grows a little with the text size, no more: there is no more room (VoiceOver
-// reads the same, and the time, from the cursor).
-const CHIP_TEXT_SCALE = 1.2;
 
 type Props = {
   segments: Segment[];
   ids: readonly string[];
   shownIds: readonly string[];
+  clipInfo: readonly CursorClip[];
   onDropOrderChange: (order: { base: Segment[]; ids: string[] } | null) => void;
   revealCursorRequest?: number;
   keepEmptySpace: boolean;
   onReorder: (ids: string[]) => Promise<boolean>;
   onDelete: (id: string) => void;
   onSelect: (id: string) => void;
+  onPreview?: () => void;
   /** Fired true when a drag begins, false when it ends — lets the recorder hide its record
    *  button so the floating trash above the bar has clear space. */
   onDragActiveChange?: (active: boolean) => void;
@@ -117,12 +107,12 @@ export function SegmentBar(props: Props) {
   // Gate BEFORE the hooks mount: useScrollOffset warns on every empty-draft render
   // while its ref has no ScrollView attached, so the hooks live in Bar below.
   if (props.segments.length === 0) {
-    // Keep both shutters under the same thumb on the first and subsequent taps. The empty
+    // Keep the shutter under the same thumb on the first and subsequent taps. The empty
     // track only needs a visible surface when history has clips it can bring back.
-    if (!props.keepEmptySpace) return <View pointerEvents="none" style={styles.emptyBar} />;
+    if (!props.keepEmptySpace) return <View pointerEvents="none" style={styles.bar} />;
     return (
       <GlassPill
-        style={[styles.bar, styles.emptyBar]}
+        style={styles.bar}
         pointerEvents="none"
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
@@ -136,11 +126,13 @@ function Bar({
   segments,
   ids,
   shownIds,
+  clipInfo,
   onDropOrderChange,
   revealCursorRequest,
   onReorder,
   onDelete,
   onSelect,
+  onPreview,
   onDragActiveChange,
   firstClipOverlay,
   insertAnchor,
@@ -182,13 +174,9 @@ function Bar({
   // (CursorTapArea) or VoiceOver's adjust. Moving it plays nothing. It goes by the order on screen:
   // after a drop, the grid shows the new order a beat before the draft's clips catch up.
   const [gridVersion, setGridVersion] = useState(0);
-  const byId = new Map(segments.map((s) => [s.id, s]));
-  const clipInfo = shownIds.flatMap((id) => {
-    const s = byId.get(id);
-    return s ? [{ label: s.label, title: s.title, durationMs: effMs(s) }] : [];
-  });
   const cursorAt = cursorPosition(insertAnchor, shownIds, clipInfo);
-  const chip = insertChipForAnchor(insertAnchor, shownIds, clipInfo);
+  const totalMs = timeAtBoundary(clipInfo.length, clipInfo);
+  const total = formatDuration(totalMs > 0 ? Math.max(1000, totalMs) : 0);
   const showCursorOnce = (content: number) => {
     const viewport = viewportW.get();
     if (!revealCursor.current || viewport <= 0 || content <= 0) return;
@@ -217,6 +205,7 @@ function Bar({
   const [reordering, setReordering] = useState(false);
   const [cursorDragging, setCursorDragging] = useState(false);
   const cursorLive = cursorEnabled && !reordering;
+  const previewDisabled = !onPreview || !cursorLive || cursorDragging || totalMs <= 0;
 
   // Drag-to-trash. The trash floats above the bar, shown only while dragging; dropping a clip
   // on it deletes that clip — otherwise the drag just reorders. Hit-testing runs on the UI
@@ -398,25 +387,6 @@ function Bar({
           </View>
         </View>
 
-        {/* Where new clips go, over the strip; none at the end (adding appends). Read by VoiceOver
-            from the cursor instead. */}
-        {chip && !reordering && (
-          <View
-            style={styles.chipWrap}
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants">
-            <View style={styles.chip} testID="recorder.insertChip">
-              <Text
-                style={styles.chipText}
-                numberOfLines={1}
-                maxFontSizeMultiplier={CHIP_TEXT_SCALE}>
-                {chip}
-              </Text>
-            </View>
-          </View>
-        )}
-
         {/* Also bounds the clips tip: its callout shows only while the first clip is in here. */}
         <CursorTapArea
           at={cursorAt}
@@ -466,8 +436,8 @@ function Bar({
                 key={gridVersion}
                 sortEnabled={sortEnabled}
                 rows={1}
-                rowHeight={THUMB_HEIGHT}
-                columnGap={TRACK_GAP}
+                rowHeight={STRIP.tileHeight}
+                columnGap={STRIP.gap}
                 data={segments}
                 keyExtractor={(s) => s.id}
                 scrollableRef={scrollRef}
@@ -505,6 +475,27 @@ function Bar({
             )}
           </TipClip>
         </CursorTapArea>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Play project, ${total}`}
+          accessibilityState={{ disabled: previewDisabled }}
+          testID="recorder.preview"
+          disabled={previewDisabled}
+          onPress={onPreview}
+          style={({ pressed }) => [
+            styles.preview,
+            previewDisabled ? styles.disabled : pressed && styles.pressed,
+          ]}>
+          <Icon name="play.fill" size={12} tintColor="#fff" />
+          <Text
+            style={styles.total}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+            maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
+            {total}
+          </Text>
+        </Pressable>
       </View>
     </Sortable.PortalProvider>
   );
@@ -553,13 +544,23 @@ function SegmentThumb({
         {thumbnail ? (
           <Image source={thumbnail} style={styles.thumbImage} contentFit="cover" />
         ) : (
-          <Icon name="video.fill" size={18} tintColor="rgba(255,255,255,0.8)" />
+          <View style={styles.thumbImage}>
+            <Icon
+              name={segment.stillImage ? 'camera.fill' : 'video.fill'}
+              size={18}
+              tintColor="rgba(255,255,255,0.8)"
+            />
+          </View>
         )}
       </Sortable.Touchable>
 
-      {/* Clip length, bottom-center. pointerEvents none so it never steals taps from the thumb. */}
+      {/* Keep both labels inside the image so the full strip height is one touch target. */}
       {durationMs > 0 && (
-        <View style={styles.durationWrap} pointerEvents="none">
+        <View
+          style={styles.durationWrap}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants">
           <View style={styles.duration}>
             {/* Shrinks to fit rather than overflow the 48 pt thumb: an hour-long clip's
                 "1:02:03". */}
@@ -571,7 +572,7 @@ function SegmentThumb({
               maxFontSizeMultiplier={THUMB_TEXT_SCALE}>
               {/* Under a second still reads as one: "00:00" looks like an empty or broken clip
                   (the draft card does the same). */}
-              {formatDuration(Math.max(durationMs, 1000), { pad: true })}
+              {formatDuration(Math.max(durationMs, 1000))}
             </Text>
           </View>
         </View>
@@ -594,22 +595,20 @@ function SegmentThumb({
   );
 }
 
-/** Matches the draft card's thumbnail (draft-card.tsx). */
-const THUMB_RADIUS = 10;
+const THUMB_RADIUS = 8;
 
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'stretch',
-    gap: Spacing.two,
+    height: STRIP.tileHeight,
+    gap: Spacing.one,
     marginHorizontal: Spacing.three,
-    paddingHorizontal: Spacing.two,
+    paddingEnd: Spacing.one,
     borderRadius: Spacing.three,
     borderCurve: 'continuous',
   },
-  // Keep the shutter and Undo in place after the last clip is undone.
-  emptyBar: { height: THUMB_HEIGHT + 2 * (BAR_LANE + POP_LANE) },
   // The bar's glass background (dark-scrim fallback via GlassPill) — fills the bar behind
   // its content and carries the rounding.
   barSurface: {
@@ -630,7 +629,7 @@ const styles = StyleSheet.create({
     // TRASH_SIZE/2 so the (smaller) circle's center lands there too. Horizontally: span the
     // bar (left/right 0) and center the circle with alignItems — robust against the bar's
     // padding (a plain left:'50%' lands ~one padding off because % is measured from the edge).
-    top: -(RECORD_BAR_GAP + RECORD_BUTTON_SIZE / 2 + TRASH_SIZE / 2) + TRASH_DROP_OFFSET,
+    top: -(RECORD_BAR_GAP + RECORD_BUTTON_SIZE / 2 + TRASH_SIZE / 2),
     left: 0,
     right: 0,
     alignItems: 'center',
@@ -644,51 +643,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Room above and below the thumbs, symmetric so they sit on the bar's centerline; the insert
-  // cursor's tags ride it.
-  viewport: { flex: 1, overflow: 'hidden', paddingVertical: BAR_LANE },
+  viewport: { flex: 1, height: STRIP.tileHeight, overflow: 'hidden' },
   content: {
     alignItems: 'center',
-    // Room at each end for the insert cursor's tags (before the first clip, after the last).
-    paddingHorizontal: CURSOR_INSET,
-    // Symmetric top/bottom room inside the scroll frame so the badge pill's protruding half
-    // isn't clipped by the ScrollView. Symmetric → thumbs stay vertically centered, keeping
-    // the export-button alignment.
-    paddingVertical: POP_LANE,
+    paddingHorizontal: STRIP.pad,
   },
-  // Over the bar's top edge, in the gap under the record button and clear of the clip labels.
-  chipWrap: {
-    position: 'absolute',
-    top: -(CHIP_HEIGHT - CHIP_OVERLAP),
-    left: 0,
-    right: 0,
+  preview: {
+    flexDirection: 'row',
+    width: PREVIEW_WIDTH,
+    height: STRIP.tileHeight,
+    gap: Spacing.half,
     alignItems: 'center',
-  },
-  // The clip labels' look (badge below), as a wider pill.
-  chip: {
-    minHeight: CHIP_HEIGHT,
-    maxWidth: '100%',
-    paddingHorizontal: Spacing.two,
-    borderRadius: CHIP_HEIGHT / 2,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.5)',
     justifyContent: 'center',
   },
-  chipText: {
+  disabled: { opacity: Opacity.disabled },
+  pressed: { opacity: Opacity.pressed },
+  total: {
+    flexShrink: 1,
     color: '#fff',
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  thumb: {
-    width: THUMB_WIDTH,
-    height: THUMB_HEIGHT,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    // The same corners as the home screen's draft thumbnails (a thumbnail, not the video).
-    borderRadius: THUMB_RADIUS,
-    borderCurve: 'continuous',
-  },
+  thumb: { width: STRIP.tileWidth, height: STRIP.tileHeight },
   thumbTouch: {
     flex: 1,
     alignItems: 'center',
@@ -696,48 +673,50 @@ const styles = StyleSheet.create({
   },
   thumbImage: {
     position: 'absolute',
-    top: 0,
+    top: Spacing.one,
     left: 0,
     right: 0,
-    bottom: 0,
+    bottom: Spacing.one,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     borderRadius: THUMB_RADIUS,
     borderCurve: 'continuous',
   },
-  // Full-width wrapper so the badge centers horizontally regardless of its text width.
   durationWrap: {
     position: 'absolute',
-    bottom: 3,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
+    bottom: 5,
+    left: 2,
+    right: 2,
+    alignItems: 'flex-end',
   },
   duration: {
     maxWidth: '100%',
     paddingHorizontal: 3,
-    paddingVertical: 1,
-    borderRadius: 3,
+    borderRadius: 4,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   durationText: {
     color: '#fff',
     fontSize: 11,
+    lineHeight: 14,
+    includeFontPadding: false,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  // Positions the label pill half above the thumb's top edge; decoration only (see JSX).
   badgeWrap: {
     position: 'absolute',
-    top: -BADGE_SIZE / 2,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
+    top: 5,
+    left: 2,
+    right: 2,
+    alignItems: 'flex-start',
   },
   badge: {
     maxWidth: '100%',
     height: BADGE_SIZE,
     minWidth: BADGE_SIZE,
-    paddingHorizontal: 5,
+    paddingHorizontal: 3,
     borderRadius: BADGE_SIZE / 2,
     backgroundColor: 'rgba(0,0,0,0.75)',
     borderWidth: 1,
@@ -753,6 +732,8 @@ const styles = StyleSheet.create({
   badgeText: {
     color: '#fff',
     fontSize: 11,
+    lineHeight: 13,
+    includeFontPadding: false,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },

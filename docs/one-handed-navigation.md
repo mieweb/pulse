@@ -25,13 +25,48 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 
 ## Still capture and narration
 
-The recorder groups still capture with Record and + in its lower controls. Repeated taps
-capture one shot each. **Tools** also offers **Capture still** and **Capture & narrate** near the center.
-Use **+ → Capture still and narrate** to open the microphone on a new photo. For an existing
-photo, use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
+Tap the shutter to review a photo. The lower controls offer **Retake** to discard it,
+**Done** to save it and **Record voice** to save it and open narration at that beat.
+To skip review, use **More → Tools → Capture still** or **Capture & narrate**.
+**+ → Capture still and narrate** also goes straight to narration. For an existing photo,
+use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
 **This beat** and **Across beats** together at default and accessibility text sizes.
 The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
 shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+
+## In-app camera controls
+
+Hold the shutter to record video and release to finish. For a tap alternative, choose
+**More → Record video**, then tap the shutter to stop. Screen readers also offer a
+**Record video** action on the shutter. **More → Tools** opens controls above the shutter.
+During a take, the same ellipsis button opens **Camera tools** directly.
+
+The beat strip below the shutter shows thumbnails and durations. Tap a thumbnail to edit
+that beat, or tap **Play** beside the total duration to play from the start in the editor.
+The lens selector sits between **Close** and **More** at the bottom.
+
+On the iPhone 17 simulator at 402 × 874 pt, the shutter center moved from 602 to 703 pt
+below the top edge. The strip went from 108 to 44 pt tall. The same five beats fit on an
+iPhone SE (3rd generation). The SE also showed the menu, camera tools and photo review
+at the largest accessibility text size.
+
+[Before](../screenshots/validation/compact-camera/before.jpg) ·
+[After](../screenshots/validation/compact-camera/after.jpg) ·
+[More](../screenshots/validation/compact-camera/menu.jpg) ·
+[Photo review](../screenshots/validation/compact-camera/review.jpg)
+
+The iOS 27.3 simulator ran the 2.10.3 JavaScript bundle in a 2.10.2 simulator shell.
+The test harness simulated VisionCamera using [sample clips](../assets/dev/README.md#current-clips)
+from [Big Buck Bunny](https://peach.blender.org/)
+© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Retake left the draft unchanged. Done saved one still and brought it into view in a
+12-beat project. Record voice opened narration on the new photo. Holding and releasing
+the shutter and using **More → Record video** each added one video. Play started from
+the beginning in both a new and an already-open editor on app-created projects.
+A manually seeded test project showed a black preview with both Play controls.
+The 4× target reported selection, but the simulated viewfinder stayed static.
+Physical capture, microphone quality, reach with either hand, spoken screen-reader
+feedback and the Android layout still need device checks.
 
 ## iOS quick capture setup
 
@@ -67,8 +102,8 @@ Open Pulse once while unlocked and allow camera and microphone access. The first
 button hold launches the camera. Release the button and wait for the live preview.
 
 With the camera live, hold the circular shutter to record and release to finish the clip.
-A fresh hardware shutter press delivered to Pulse supports the same push-to-talk gesture.
-A quick click starts a hands-free take, and a second quick click stops it. The on-screen
+A fresh hardware shutter press delivered to Pulse supports the same hold gesture.
+A quick hardware click starts a hands-free take, and a second quick click stops it. The on-screen
 shutter is near the bottom. The locked recorder keeps the numbered beats from the current
 session in a strip below it. **Open Pulse** below the strip asks iOS to unlock the app.
 After unlock, the library imports the beats into one new local project in recording order.
@@ -80,8 +115,8 @@ the lower-right Camera Control to show **Insert Position**. If another adjustmen
 lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
 Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
 For example, to add a take before a clip named **Crossing**, slide to **Before Crossing**, then
-fully press and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
-below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
+fully press and hold Camera Control to record. Release to finish. You can also tap a gap
+between thumbnails or drag the insertion cursor. VoiceOver can adjust it one position at a time.
 
 On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
 Importing a one-second video there produced clips 1, 4, 2, 3 and left the cursor after clip 4.
@@ -362,15 +397,13 @@ at the same time. Actual thumb reach and spoken VoiceOver navigation still need 
 
 ## Recorder Undo and Redo
 
-Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
-has a 44 pt target on iOS and a 48 dp target on Android (#368), and the recorder reserves space
-for both so neither Undo nor Record moves. The bottom row reads Close, Edit, Tools, Export, with
-Tools under Record where the row has room. Where it doesn't (narrow screens, large text), the
-commands form one centred group, with narrower buttons on a 320 dp screen at the largest text
-size so Export stays on the same line (#368). Edit opens the editor at the insert cursor and
-stays available when Undo removes the last clip. Redo can restore that clip on either screen.
+Undo sits beside the shutter. After an undo, Redo appears between Undo and the shutter. Each
+arrow has a 44 pt target on iOS and a 48 dp target on Android (#368). The recorder reserves
+space for both so neither Undo nor the shutter moves. **More → Edit** opens the editor at the
+insert cursor and stays available when Undo removes the last clip. Redo can restore that clip
+on either screen. **More → Export** requires at least one clip.
 
-The [approved design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
+The [previous design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
 arrows over the camera preview. The iPhone SE (3rd generation) simulator at 375 × 667 points on
 iOS 26.0 shows the recorder
 [before](../screenshots/validation/recorder-history/before.png) and
@@ -682,7 +715,7 @@ must preserve drafts, respect active operations and avoid changing edits before 
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Standalone [navigation](../src/app/_layout.tsx)          | Recorder/export use full-screen modal presentation. Editor and onboarding explicitly disable navigation gestures. There is no explicit common swipe-to-return implementation.                   | P1: verify actual native behavior before claiming swipe support. Add a reserved gesture region only where it can invoke the existing close path safely. Keep lower button alternative. |
 | [Embedded flow stack](../embed/src/shell/flow-stack.tsx) | Flow screens disable gestures; back/escape and native host dismissal have flow-specific behavior.                                                                                               | P1: review JS back together with native host dismissal and send/recording guards; never equate closing a sheet with canceling a host request.                                          |
-| Recorder preview/shutter                                 | Preview tap focuses and pinch zooms; shutter tap toggles, hold records and vertical drag zooms.                                                                                                 | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
+| Recorder preview/shutter                                 | Tap the preview to focus or pinch to zoom. Tap the shutter for a photo or to stop a hands-free take. Hold to record and drag vertically to zoom.                                                | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
 | Recorder strip/cursor                                    | Horizontal scroll, hold-to-reorder, drag-to-trash and insertion-cursor drag share the lower region.                                                                                             | Reorder/insertion/button operations must not accidentally dismiss or start recording. Test long projects and edge scrolling.                                                           |
 | Editor playback preview                                  | Pinch the picture to magnify it and drag to inspect another part of the frame.                                                                                                                  | The magnifying glass beside Play opens lower, centered controls for zoom, four pan directions, Fit and Done.                                                                           |
 | Editor timeline/clips                                    | [TimelineStrip](../src/features/editor/timeline-strip.tsx) scrolls/seeks, pinches, trims and moves captions; [ClipRow](../src/features/editor/clip-row.tsx) scrolls/seeks and holds to reorder. | Reserve navigation gestures away from editing surfaces. Provide explicit lower return and later precision/zoom/reorder alternatives.                                                   |
