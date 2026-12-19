@@ -122,11 +122,11 @@ it.each(['mute', 'delete'])(
   },
 );
 
-it('uses the recorded clip speech when narration is muted and ignores another project and a stale transcript', async () => {
-  db.update(drafts).set({ voiceoverMuted: true }).run();
+it('uses the recorded clip speech when the take is muted and ignores another project and a stale transcript', async () => {
   db.insert(voiceoverTakes)
     .values({
       id: 'muted',
+      muted: true,
       draftId,
       filename: 'take.caf',
       sequence: 1,

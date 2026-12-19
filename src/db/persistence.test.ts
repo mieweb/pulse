@@ -49,6 +49,7 @@ import {
   assertSchemaCoverage,
   buildProject,
   checkProject,
+  commitCopy,
   isNewerSchema,
   LOCAL_TABLES,
   planCopy,
@@ -59,7 +60,13 @@ import {
 } from './project';
 import * as schema from './schema';
 import { openLibrary, takeSnapshot } from './snapshots';
-import { renderKey, splitSegmentAt } from '@/utils/segment-window';
+import {
+  bakedAudioEdit,
+  clipRender,
+  parseEdit,
+  renderKey,
+  splitSegmentAt,
+} from '@/utils/segment-window';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock(
@@ -195,8 +202,6 @@ function seedFixture(conn: SQLiteDatabase) {
         mergedDurationMs: 4321,
         burnCaptions: true,
         captionY: 0.37,
-        sourceAudioMuted: true,
-        voiceoverMuted: true,
         captionsOff: true,
         voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
@@ -311,6 +316,8 @@ function seedFixture(conn: SQLiteDatabase) {
       draftId: D,
       filename: VOICEOVER,
       name: 'Opening narration',
+      recordingId: 'opening-recording',
+      muted: true,
       pictureAnchor: captureVoiceoverAnchor(
         { startMs: 350, recordStartMs: 349.75, durationMs: 2000, trimStartMs: 100 },
         d
@@ -1476,6 +1483,7 @@ describe('undo history in .pulse files', () => {
       .where(eq(schema.voiceoverTakes.draftId, copy))
       .get()!;
     expect(copiedVoice.id).not.toBe(V1);
+    expect(copiedVoice.recordingId).toBe('opening-recording');
     expect(copiedVoice.filename.startsWith(`drafts/${copy}/voiceovers/`)).toBe(true);
     expect(readMedia(copiedVoice.filename)).toBe(readMedia(VOICEOVER));
     const history = savedUndo(conn, copy);
@@ -2551,6 +2559,240 @@ describe('snapshots and launch recovery', () => {
     const rows = drizzle(opened.conn, { schema }).select().from(schema.drafts).all();
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect([r.mergedSignature, r.mergedDurationMs]).toEqual([null, null]);
+  });
+});
+
+it('upgrades 0036 without guessing recording links from shared filenames or changing saved mutes', async () => {
+  const conn = await openMigrated(36);
+  conn.runSync("INSERT INTO drafts(id) VALUES('demo')");
+  for (const seq of [1, 2]) {
+    conn.runSync(
+      "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,muted) VALUES(?,'demo',?,0,1000,0,1000,?,?)",
+      `piece-${seq}`,
+      'drafts/demo/voiceovers/recording.caf',
+      seq,
+      seq - 1,
+    );
+  }
+  await migrateSchema(conn);
+  expect(
+    conn.getAllSync('SELECT recording_id, muted FROM voiceover_takes ORDER BY sequence'),
+  ).toEqual([
+    { recording_id: null, muted: 0 },
+    { recording_id: null, muted: 1 },
+  ]);
+});
+
+describe('0036 individual mutes', () => {
+  it.each(['past', 'future'])(
+    'migrates snapshots on both sides of a baked split in %s',
+    async (stack) => {
+      const src = await openMigrated(35);
+      src.runSync("INSERT INTO drafts(id,source_audio_muted) VALUES('demo',1)");
+      src.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_filename,edited_duration_ms) VALUES('clip','demo',0,'drafts/demo/orig.mp4',2000,'drafts/demo/baked.mp4',1000)",
+      );
+      const db = drizzle(src);
+      const original = db.select().from(schema.segments).get()!;
+      const { left, right } = splitSegmentAt(original, 400, 'right');
+      const pieces = [left, { ...right, order: 1 }];
+      if (stack === 'past') {
+        db.delete(schema.segments).run();
+        db.insert(schema.segments).values(pieces).run();
+      }
+      const before = { draftId: 'demo', order: ['clip'], rows: [original], transcripts: [] };
+      const taken = { ...before, order: ['clip', 'right'], rows: pieces, replaced: [original] };
+      const split = {
+        kind: 'added' as const,
+        ids: [],
+        splits: [{ before, rightId: 'right', fullyRemoved: false }],
+        taken: stack === 'past' ? null : taken,
+      };
+      const baked = {
+        kind: 'state' as const,
+        snapshot: {
+          order: before.order,
+          edits: { clip: null },
+          captions: { clip: null },
+          captionY: null,
+        },
+      };
+      const halves = {
+        kind: 'state' as const,
+        snapshot: {
+          order: taken.order,
+          edits: { clip: left.editState, right: right.editState },
+          captions: { clip: null, right: null },
+          captionY: null,
+        },
+      };
+      const history: PersistedHistory = {
+        version: 1,
+        checkpoint: historyCheckpoint(src, 'demo'),
+        past: stack === 'past' ? [baked, split, halves] : [],
+        future: stack === 'future' ? [halves, split, baked] : [],
+      };
+      src.runSync('UPDATE drafts SET undo_history=?', JSON.stringify(history));
+      await migrateSchema(src);
+      const saved = savedUndo(src, 'demo');
+      const [whole, receipt, parts] = stack === 'past' ? saved.past : saved.future.reverse();
+      expect(whole).toMatchObject({ snapshot: { edits: { clip: null } } });
+      expect(
+        receipt.kind === 'added' && clipRender(receipt.splits![0].before.rows[0]),
+      ).toMatchObject({
+        file: original.editedFilename,
+        muted: true,
+      });
+      expect(parts.kind === 'state' && parseEdit(parts.snapshot.edits.clip)).toMatchObject({
+        baseWindow: { startMs: 0, endMs: 400 },
+        muted: true,
+      });
+      expect(parts.kind === 'state' && parseEdit(parts.snapshot.edits.right)?.muted).toBe(true);
+    },
+  );
+
+  it('upgrades a muted library and backup including baked media, snapshots and dormant additions', async () => {
+    const src = await openMigrated(35);
+    src.runSync("INSERT INTO drafts(id,source_audio_muted,voiceover_muted) VALUES('demo',1,1)");
+    const video = 'drafts/demo/segments/one.mp4';
+    const baked = 'drafts/demo/segments/baked.mp4';
+    const narration = 'drafts/demo/voiceovers/first.caf';
+    const dormant = 'drafts/demo/segments/later.mp4';
+    for (const path of [video, baked, narration, dormant]) media(path);
+    src.runSync(
+      "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES('one','demo',0,?,1500)",
+      video,
+    );
+    src.runSync(
+      "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_filename,edited_duration_ms,edit_state) VALUES('bake','demo',1,?,2000,?,500,?)",
+      video,
+      baked,
+      LEGACY_EDIT,
+    );
+    src.runSync(
+      "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES('first','demo',?,0,1000,0,1000,1)",
+      narration,
+    );
+    const [row] = drizzle(src).select().from(schema.segments).all();
+    const history: PersistedHistory = {
+      version: 1,
+      checkpoint: historyCheckpoint(src, 'demo'),
+      past: [
+        {
+          kind: 'state',
+          snapshot: {
+            order: ['one'],
+            edits: { one: null },
+            captions: { one: null },
+            captionY: null,
+          },
+        },
+      ],
+      future: [
+        {
+          kind: 'added',
+          ids: ['later'],
+          taken: {
+            draftId: 'demo',
+            order: ['one', 'bake', 'later'],
+            rows: [{ ...row, id: 'later', order: 2, originalFilename: dormant }],
+            transcripts: [],
+          },
+        },
+      ],
+    };
+    src.runSync('UPDATE drafts SET undo_history=?', JSON.stringify(history));
+    const backup = oldBackup(src, [video, baked, narration, dormant]);
+    const verify = async (conn: SQLiteDatabase) => {
+      await migrateSchema(conn);
+      const current = drizzle(conn);
+      expect(current.select().from(schema.drafts).get()).toMatchObject({
+        sourceAudioMuted: false,
+        voiceoverMuted: false,
+      });
+      const picture = current.select().from(schema.segments).orderBy(schema.segments.order).all();
+      expect(picture.map(clipRender)).toMatchObject([
+        { file: video, muted: true, outMs: 1500 },
+        { file: baked, muted: true, outMs: 500 },
+      ]);
+      expect(bakedAudioEdit(picture[1], false)).toBe(LEGACY_EDIT);
+      const saved = savedUndo(conn, 'demo');
+      expect(saved.checkpoint).toBe(historyCheckpoint(conn, 'demo'));
+      const snapshot = saved.past[0];
+      expect(snapshot.kind === 'state' && parseEdit(snapshot.snapshot.edits.one)?.muted).toBe(true);
+      const redo = saved.future[0];
+      expect(redo.kind === 'added' && clipRender(redo.taken!.rows[0]).muted).toBe(true);
+      conn.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES('new','demo',2,?,1500)",
+        video,
+      );
+      conn.runSync(
+        "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES('new','demo',?,2000,1000,0,1000,2)",
+        narration,
+      );
+      await migrateSchema(conn);
+      expect(
+        current
+          .select()
+          .from(schema.segments)
+          .orderBy(schema.segments.order)
+          .all()
+          .map((s) => clipRender(s).muted),
+      ).toEqual([true, true, false]);
+      expect(
+        current
+          .select()
+          .from(schema.voiceoverTakes)
+          .orderBy(schema.voiceoverTakes.sequence)
+          .all()
+          .map((t) => t.muted),
+      ).toEqual([true, false]);
+    };
+    await verify(src);
+    use(newDevice());
+    const dest = await openMigrated();
+    await restoreLibraryBackup(dest, backup, 100);
+    dest.closeSync();
+    const restored = openLibrary(200);
+    expect(restored.restored).toBe(true);
+    await verify(restored.conn);
+  });
+
+  it('translates old project mutes inside the copy and restore transactions', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const doc = buildProject(conn, { now: 1, byteLength });
+    doc.schemaVersion = migrations.journal.entries[35].when;
+    delete doc.tables.voiceover_takes[0].muted;
+    delete doc.tables.voiceover_takes[0].recordingId;
+    const draft = doc.tables.drafts.find((r) => r.id === D)!;
+    draft.voiceoverMuted = true;
+    draft.sourceAudioMuted = true;
+    const verify = (id: string) => {
+      const d = drizzle(conn);
+      expect(d.select().from(schema.drafts).where(eq(schema.drafts.id, id)).get()).toMatchObject({
+        sourceAudioMuted: false,
+        voiceoverMuted: false,
+      });
+      expect(
+        d.select().from(schema.voiceoverTakes).where(eq(schema.voiceoverTakes.draftId, id)).get()
+          ?.muted,
+      ).toBe(true);
+      expect(
+        d
+          .select()
+          .from(schema.segments)
+          .where(eq(schema.segments.draftId, id))
+          .all()
+          .map((r) => clipRender(r).muted),
+      ).toEqual([true, true, true]);
+    };
+    restoreProject(conn, checkProject(doc));
+    verify(D);
+    let n = 0;
+    const plan = planCopy(checkProject(doc), () => `legacy-${++n}`);
+    commitCopy(conn, plan);
+    verify(plan.draftIds[0]);
   });
 });
 

@@ -8,10 +8,12 @@ import { env, File } from '@/test-support/expo-fs-node';
 import { captureVoiceoverAnchor, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import { calloutsFromSegment } from '@/core/media/callout';
 import { clipRender } from '@/utils/segment-window';
-import { db } from './client';
+import { db, expoDb } from './client';
+import { duplicateDraft } from './drafts';
+import { buildProject, checkProject, commitCopy, planCopy } from './project';
 import { drafts, segments, settings, clipTranscripts, voiceoverTakes } from './schema';
 import { applyProjectCut, createProjectCut, readProjectCutSource } from './project-cut';
-import { undoVoiceoverTake } from './voiceovers';
+import { renameVoiceoverTake, setVoiceoverTakeMuted, undoVoiceoverTake } from './voiceovers';
 
 const save = (
   mode: 'cue' | 'narration',
@@ -36,7 +38,7 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
   const copy = readProjectCutSource(result.draftId);
   expect(result).toMatchObject({ clipCount: 3, durationMs: 1000 });
   expect(copy.draft).toMatchObject({
-    sourceAudioMuted: true,
+    sourceAudioMuted: false,
     voiceoverMuted: false,
     captionY: 0.43,
   });
@@ -51,8 +53,8 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     muted: true,
     crop: edit.crop,
   });
-  expect(clipRender(second)).toMatchObject({ inMs: 0, outMs: 500, speed: 1, muted: false });
-  expect(clipRender(third)).toMatchObject({ inMs: 1200, outMs: 1400 });
+  expect(clipRender(second)).toMatchObject({ inMs: 0, outMs: 500, speed: 1, muted: true });
+  expect(clipRender(third)).toMatchObject({ inMs: 1200, outMs: 1400, muted: true });
   expect(second.durationMs).toBe(4000);
   expect(third.originalFilename).toBe(second.originalFilename);
   expect(JSON.parse(first.editState!)).toMatchObject({
@@ -224,12 +226,92 @@ it('carries independent source-timed callouts and the draft caption choices into
   ]);
 });
 
-it('preserves the original channel mutes for cue edits', async () => {
-  db.update(drafts).set({ voiceoverMuted: true }).where(eq(drafts.id, 'test')).run();
-  const copy = readProjectCutSource((await save('cue')).draftId);
-  expect(copy.draft).toMatchObject({ sourceAudioMuted: false, voiceoverMuted: true });
-  expect(copy.takes).toHaveLength(2);
+it.each(['take', 'legacy track'])(
+  'preserves a %s mute on each copied narration piece',
+  async (kind) => {
+    if (kind === 'take') db.update(voiceoverTakes).set({ muted: true }).run();
+    else db.update(drafts).set({ voiceoverMuted: true }).where(eq(drafts.id, 'test')).run();
+    const copy = readProjectCutSource((await save('cue')).draftId);
+    expect(copy.draft).toMatchObject({ sourceAudioMuted: false, voiceoverMuted: false });
+    expect(copy.segments.map((s) => clipRender(s).muted)).toEqual([true, false, false]);
+    expect(copy.takes.map((t) => t.muted)).toEqual([true, true]);
+    await expect(save('narration')).rejects.toThrow('no audible placed narration');
+    await expect(
+      applyProjectCut({
+        sourceDraftId: 'test',
+        expectedSourceSignature: readProjectCutSource('test').signature,
+        mode: 'narration',
+        windows: [{ startMs: 700, endMs: 1500 }],
+      }),
+    ).rejects.toThrow('no audible placed narration');
+  },
+);
+it('shares a mute across disjoint pieces of one recording, even when another take uses the same file', async () => {
+  const original = readProjectCutSource('test').takes[0];
+  db.insert(voiceoverTakes)
+    .values({ ...original, id: 'independent', sequence: 5, trimEndMs: 1000 })
+    .run();
+  const { draftId } = await save('cue');
+  const pieces = readProjectCutSource(draftId).takes;
+  expect(pieces).toHaveLength(3);
+  expect(new Set(pieces.map((t) => t.filename)).size).toBe(1);
+  const mix = () => readProjectCutSource(draftId).takes.map((t) => t.muted);
+  await setVoiceoverTakeMuted(draftId, pieces[1].id, true);
+  expect(mix()).toEqual([true, true, false]);
+  expect(readProjectCutSource('test').takes.map((t) => t.muted)).toEqual([false, false]);
+  await setVoiceoverTakeMuted(draftId, pieces[0].id, false);
+  expect(mix()).toEqual([false, false, false]);
 });
+
+it('uses the current mute when restoring a piece from Redo and keeps names independent', async () => {
+  const { draftId } = await save('narration');
+  const [first, second] = readProjectCutSource(draftId).takes;
+  await renameVoiceoverTake(draftId, first.id, 'Opening');
+  const receipt = await undoVoiceoverTake(draftId, true, second.id);
+  await setVoiceoverTakeMuted(draftId, first.id, true);
+  expect(await receipt?.redo()).toMatchObject({ id: second.id, muted: true });
+  expect(readProjectCutSource(draftId).takes).toMatchObject([
+    { name: 'Opening', muted: true },
+    { name: null, muted: true },
+  ]);
+});
+
+it.each(['another cut', 'duplication', 'project transfer'])(
+  'preserves linked pieces within the destination draft after %s',
+  async (operation) => {
+    const { draftId, durationMs } = await save('narration');
+    const source = readProjectCutSource(draftId);
+    let copyId: string;
+    if (operation === 'another cut') {
+      const copy = await createProjectCut({
+        sourceDraftId: draftId,
+        expectedSourceSignature: source.signature,
+        name: 'Second edit',
+        windows: [{ startMs: 0, endMs: durationMs }],
+        mode: 'cue',
+      });
+      copyId = copy.draftId;
+    } else if (operation === 'duplication') {
+      copyId = await duplicateDraft(draftId);
+    } else {
+      const doc = buildProject(expoDb, {
+        draftIds: [draftId],
+        now: 1,
+        byteLength: (file) => new File(join(env.docDir, file)).size,
+      });
+      let id = 0;
+      const plan = planCopy(checkProject(doc), () => `copy-${++id}`);
+      commitCopy(expoDb, plan);
+      copyId = plan.draftIds[0];
+    }
+    const [first, second] = readProjectCutSource(copyId).takes;
+    if (operation === 'duplication') expect(first.filename).not.toBe(second.filename);
+    await setVoiceoverTakeMuted(copyId, second.id, true);
+    expect(readProjectCutSource(copyId).takes.map((t) => t.muted)).toEqual([true, true]);
+    expect(readProjectCutSource(draftId)).toEqual(source);
+  },
+);
+
 it('keeps the private audio recording until its last slice is removed', async () => {
   const { draftId } = await save('narration');
   const { takes } = readProjectCutSource(draftId);

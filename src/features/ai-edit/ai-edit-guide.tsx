@@ -15,7 +15,7 @@ const pages = [
     title: 'Narration only',
     instruction:
       'Use this for a demo with separately recorded narration. Pulse keeps the picture wherever a take plays, including pauses inside that take. The narration becomes the soundtrack.',
-    tip: 'Open a project with video. If it has no audible narration, choose + → Narrate in the editor or unmute the narration track.',
+    tip: 'Open a project with video. If it has no audible narration, choose + → Narrate in the editor or unmute a narration take.',
     image: require('../../../screenshots/validation/ai-edit/project-modes/apply.png'),
     imageLabel: 'AI edit with Narration only selected above Apply to this project.',
     imagePosition: { top: '89%' },

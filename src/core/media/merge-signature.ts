@@ -1,7 +1,7 @@
 import type { Segment } from '@/db/schema';
 import { segmentSignature } from '@/utils/segment-window';
 
-import { voiceoverParts } from './voiceover-placement';
+import { audibleVoiceoverParts } from './voiceover-placement';
 import type { VoiceoverMix } from './voiceover';
 
 // The app's export contract: reels-style portrait 1080×1920 H.264 30fps, on every platform.
@@ -48,23 +48,20 @@ export const exportSignature = (
 ): string =>
   `${mergedSignature(segments)}|audio ${audio.sampleRate}x${audio.channels}${voiceoverSignature(voiceover)}${overlayKey}`;
 
-/** Leave pre-narration exports reusable when the draft's audio is unchanged. Source paths are
- * immutable, like video files; placement, source trims and both track mute settings affect sound. */
+/** Key the same audible windows as the native mix, including legacy track settings. */
 export function voiceoverSignature(mix?: VoiceoverMix): string {
-  if (!mix || (!mix.takes.length && !mix.sourceMuted && !mix.voiceoverMuted)) return '';
-  return `|voiceover ${JSON.stringify([
-    mix.sourceMuted,
-    mix.voiceoverMuted,
-    mix.takes.flatMap((take) =>
-      voiceoverParts(take).map((part) => [
-        take.filename,
-        part.startMs,
-        part.trimStartMs,
-        part.trimEndMs,
-        ...((part.playbackRate ?? 1) !== 1 ? [part.playbackRate] : []),
-      ]),
-    ),
-  ])}`;
+  if (!mix) return '';
+  const windows = mix.takes.flatMap((take) =>
+    audibleVoiceoverParts(take).map((part) => [
+      take.filename,
+      part.startMs,
+      part.trimStartMs,
+      part.trimEndMs,
+      ...((part.playbackRate ?? 1) !== 1 ? [part.playbackRate] : []),
+    ]),
+  );
+  if (!windows.length && !mix.sourceMuted && !mix.voiceoverMuted) return '';
+  return `|voiceover ${JSON.stringify([mix.sourceMuted, mix.voiceoverMuted, windows])}`;
 }
 
 /** What's on record for a draft's persisted export (the `drafts` row + whether the file exists). */
