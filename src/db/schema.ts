@@ -184,6 +184,8 @@ export const voiceoverTakes = sqliteTable(
     trimEndMs: real('trim_end_ms').notNull(),
     playbackRate: real('playback_rate').notNull().default(1),
     muted: integer('muted', { mode: 'boolean' }).notNull().default(false),
+    // Pieces of a copied recording share a mute within this draft. Null means an independent take.
+    recordingId: text('recording_id'),
     transcriptModel: text('transcript_model'),
     transcriptStatus: text('transcript_status', { enum: ['done', 'error'] }),
     transcriptWords: text('transcript_words'),

@@ -480,6 +480,14 @@ spoken VoiceOver and Android interaction remain unverified.
 [Recording](images/track-audio/recording.jpg) ·
 [Narration at maximum text](images/track-audio/se-large.jpg)
 
+On an iPhone 17 simulator with iOS 27.3, we placed a separate “Bird” recording between
+two pieces of “Walk”. [Build 4423](images/track-audio/pieces-before.jpg) muted only the
+first piece. With [linked pieces](images/track-audio/pieces-after.jpg), either speaker
+controlled both “Walk” pieces. We checked the speaker labels after relaunch and measured
+the test tones in exported MP4s. “Bird” remained independent. The simulator used a fixture
+with explicit recording IDs. The [copy tests](../src/db/project-cut.test.ts) check how
+the editor assigns those IDs when it keeps separate ranges.
+
 ## Track buttons
 
 In **Tracks** and **Cards**, **Camera** on the left opens the recorder for stills or video.

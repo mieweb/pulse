@@ -316,6 +316,7 @@ function seedFixture(conn: SQLiteDatabase) {
       draftId: D,
       filename: VOICEOVER,
       name: 'Opening narration',
+      recordingId: 'opening-recording',
       muted: true,
       pictureAnchor: captureVoiceoverAnchor(
         { startMs: 350, recordStartMs: 349.75, durationMs: 2000, trimStartMs: 100 },
@@ -1482,6 +1483,7 @@ describe('undo history in .pulse files', () => {
       .where(eq(schema.voiceoverTakes.draftId, copy))
       .get()!;
     expect(copiedVoice.id).not.toBe(V1);
+    expect(copiedVoice.recordingId).toBe('opening-recording');
     expect(copiedVoice.filename.startsWith(`drafts/${copy}/voiceovers/`)).toBe(true);
     expect(readMedia(copiedVoice.filename)).toBe(readMedia(VOICEOVER));
     const history = savedUndo(conn, copy);
@@ -2560,6 +2562,27 @@ describe('snapshots and launch recovery', () => {
   });
 });
 
+it('upgrades 0036 without guessing recording links from shared filenames or changing saved mutes', async () => {
+  const conn = await openMigrated(36);
+  conn.runSync("INSERT INTO drafts(id) VALUES('demo')");
+  for (const seq of [1, 2]) {
+    conn.runSync(
+      "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,muted) VALUES(?,'demo',?,0,1000,0,1000,?,?)",
+      `piece-${seq}`,
+      'drafts/demo/voiceovers/recording.caf',
+      seq,
+      seq - 1,
+    );
+  }
+  await migrateSchema(conn);
+  expect(
+    conn.getAllSync('SELECT recording_id, muted FROM voiceover_takes ORDER BY sequence'),
+  ).toEqual([
+    { recording_id: null, muted: 0 },
+    { recording_id: null, muted: 1 },
+  ]);
+});
+
 describe('0036 individual mutes', () => {
   it.each(['past', 'future'])(
     'migrates snapshots on both sides of a baked split in %s',
@@ -2741,6 +2764,7 @@ describe('0036 individual mutes', () => {
     const doc = buildProject(conn, { now: 1, byteLength });
     doc.schemaVersion = migrations.journal.entries[35].when;
     delete doc.tables.voiceover_takes[0].muted;
+    delete doc.tables.voiceover_takes[0].recordingId;
     const draft = doc.tables.drafts.find((r) => r.id === D)!;
     draft.voiceoverMuted = true;
     draft.sourceAudioMuted = true;

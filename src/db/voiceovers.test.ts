@@ -724,6 +724,35 @@ describe('voiceover take storage', () => {
     expect(await getVoiceoverTake(second.id)).toBeNull();
   });
 
+  it('updates a linked piece hidden by a correction without muting the replacement', async () => {
+    const draft = await draftWithVideo();
+    const first = await take(draft, 0);
+    const second = await take(draft, 800);
+    conn.runSync('UPDATE voiceover_takes SET recording_id=? WHERE draft_id=?', 'group', draft);
+    const correction = await addVoiceoverTake({
+      draftId: draft,
+      cacheUri: cache(),
+      startMs: 800,
+      recordStartMs: 800,
+      durationMs: 700,
+      replaceTakeId: second.id,
+      replaceSourceMs: second.trimStartMs,
+    });
+    await expect(setVoiceoverTakeMuted(draft, second.id, true)).rejects.toThrow(
+      'no longer available',
+    );
+    await setVoiceoverTakeMuted(draft, first.id, true);
+    expect((await getVoiceover(draft)).takes).toMatchObject([
+      { id: first.id, muted: true },
+      { id: correction.id, muted: false },
+    ]);
+    await undoVoiceoverTake(draft);
+    expect((await getVoiceover(draft)).takes).toMatchObject([
+      { id: first.id, muted: true },
+      { id: second.id, muted: true },
+    ]);
+  });
+
   it('mutes one take, keeps that choice across Undo and Redo, and records new takes unmuted', async () => {
     const draft = await draftWithVideo();
     const first = await take(draft, 0);
@@ -1147,7 +1176,17 @@ describe('voiceover take storage', () => {
           exists(relative) ? readFileSync(join(env.docDir, relative)).length : null,
       }),
     );
-    expect(document.tables.voiceover_takes).toEqual([{ ...first, name: 'Outro', muted: true }]);
+    const { recordingId, ...independent } = first;
+    expect(recordingId).toBeNull();
+    expect(document.tables.voiceover_takes).toEqual([
+      { ...independent, name: 'Outro', muted: true },
+    ]);
+    expect(() =>
+      checkProject({
+        ...document,
+        tables: { ...document.tables, voiceover_takes: [{ ...first, recordingId: 1 }] },
+      }),
+    ).toThrow('damaged');
     expect([...referencedMediaPaths(expoDb, [draft])]).toContain(first.filename);
     let next = 0;
     const plan = planCopy(document, () => `import-${++next}`);
@@ -1168,7 +1207,7 @@ describe('voiceover take storage', () => {
     }
     commitCopy(expoDb, plan);
     expect(await getVoiceover(plan.draftIds[0])).toEqual({
-      takes: [copied],
+      takes: [{ ...copied, recordingId: null }],
       sourceMuted: false,
       voiceoverMuted: false,
     });
@@ -1544,6 +1583,7 @@ describe('existing voiceover library upgrade', () => {
           ...row,
           record_start_ms: null,
           muted: 0,
+          recording_id: null,
           name: null,
           picture_anchor: expect.any(String),
           playback_rate: 1,
@@ -1979,7 +2019,9 @@ describe('phone persistent-Undo library upgrade', () => {
         new Set([live, retained, first.filename]),
       );
       expect(doc.tables.drafts[0].undoHistory).toBe(history);
-      expect(doc.tables.voiceover_takes).toEqual([{ ...first, muted: true }]);
+      expect(doc.tables.voiceover_takes).toEqual([
+        { ...first, recordingId: undefined, muted: true },
+      ]);
     } finally {
       conn.node.close();
       conn.node = original.node;

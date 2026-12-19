@@ -563,7 +563,14 @@ edit settings. [The conversion](../src/db/individual-mutes.ts) applies old track
 existing items, including recoverable Undo and Redo media and recordings hidden by corrections.
 It clears the old switches in the same transaction. Launch retries any pending conversion.
 Importing an older project or restoring a backup runs the same conversion. New recordings and
-ordinary imports start unmuted. Use a reader with migration `0036` for new transfers and backups.
+ordinary imports start unmuted.
+
+Migration `0037` adds a nullable `recording_id` to narration takes. Edited copies preserve
+the link between pieces of one recording through subsequent cuts, duplication and transfer.
+Muting a piece updates its siblings in the same draft, including pieces hidden by corrections.
+Redo picks up the current mute from any surviving sibling. Existing rows stay independent
+because separate recordings can share a filename. Projects omit unset recording IDs. A project
+carrying linked pieces or a new library backup needs a reader with migration `0037`.
 
 Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
 words and caption edits in source time. Speed and trim affect where those words land in the draft.

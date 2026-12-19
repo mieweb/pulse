@@ -244,6 +244,9 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
 // Older readers can also open projects with no overlays or caption burn-in.
 function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
+  // Projects without linked pieces remain readable by builds with individual mutes.
+  if (table === schema.voiceoverTakes)
+    return rows.map(({ recordingId, ...r }) => (recordingId == null ? r : { ...r, recordingId }));
   if (table === schema.drafts)
     return rows.map(({ captionsOff, burnCaptions, ...r }) => ({
       ...r,
@@ -445,7 +448,10 @@ export function checkProject(value: unknown): ProjectDocument {
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
     (t.voiceover_takes ?? []).some(
-      (r) => !draftIds.has(r.draftId) || (r.muted !== undefined && typeof r.muted !== 'boolean'),
+      (r) =>
+        !draftIds.has(r.draftId) ||
+        (r.muted !== undefined && typeof r.muted !== 'boolean') ||
+        (r.recordingId != null && (typeof r.recordingId !== 'string' || !r.recordingId.trim())),
     )
   ) {
     throw new Error(DAMAGED_PROJECT);

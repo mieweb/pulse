@@ -156,7 +156,9 @@ from a take’s timestamp alone.
 In **Tracks**, tap the speaker on a video waveform to mute just that beat. Tap the speaker
 on a narration bar to mute just that recording. Tap again to restore the sound. A take can
 span several beats or appear in several pieces after a cut. Its speakers all control the
-same recording. To mute just part of the video, split the beat first.
+same recording. In a new edited copy, muting either side of a cut changes both pieces
+in that copy. The original project keeps its own mix. To mute just part of the video,
+split the beat first.
 
 A crossed-out speaker marks a mute. The waveform dims for video and the bar turns gray for
 narration. A dash means the beat has no audio stream, as with a photo. Wider beats also say
@@ -205,14 +207,16 @@ speeds. An edited project copy keeps a continuous recording as one take, includi
 crosses a speed change or the transition to a frozen frame. The take's anchor stores the picture
 time and ratio at each change, so its captions and transcript seek points follow the whole word
 after reopening or editing the picture again. Removing an interval of picture or microphone audio
-creates separate takes in the copy. Previously saved copies retain their existing take names and edits.
+creates separate takes in the copy. Their names, trims and speeds can be edited separately,
+but pieces of one recording share a mute. Copies made before Pulse saved recording IDs
+keep their existing take settings because the original grouping cannot be recovered reliably.
 The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
 editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
 Export and Send. The export cache signature includes each clip’s mute setting and the
 placement, source trims and playback rate of audible take portions. Muted recordings keep
-their timing and transcripts for editing. See [migration 0036](persistence.md#voiceover-takes).
+their timing and transcripts for editing. See [how recording mutes are stored](persistence.md#voiceover-takes).
 AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
 and encodes one continuous audio stream while preserving the existing video merge paths.
 On Android, Media3 mixes the same takes in the preview and the export, including CAF takes

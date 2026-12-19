@@ -246,6 +246,8 @@ function narrationRows(
   const rows: VoiceoverTake[] = [];
   for (const { parts, ...take } of placeVoiceoverTakes(source.takes, source.segments, layout)) {
     const owner = narratedVideoEnd(take.pictureAnchor);
+    // Keep the link across disjoint windows and later copies, even if media paths change.
+    const recordingId = take.recordingId ?? Crypto.randomUUID();
     let firstPart = 0;
     for (const run of runs) {
       const groups: VoiceoverPart[][] = [];
@@ -285,6 +287,7 @@ function narrationRows(
         files.set(take.filename, filename);
         const row: VoiceoverTake = {
           ...take,
+          recordingId,
           muted: source.draft.voiceoverMuted || take.muted,
           id,
           draftId,
