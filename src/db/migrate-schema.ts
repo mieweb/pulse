@@ -3,6 +3,7 @@ import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import migrations from '../../drizzle/migrations';
+import { migrateIndividualMutes } from './individual-mutes';
 import {
   BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
   CALLOUT_PREVIEW_SCHEMA_VERSION,
@@ -25,5 +26,7 @@ export async function migrateSchema(conn: SQLiteDatabase): Promise<void> {
     if (!columns.some((c) => c.name === 'hold_end_ms')) repair.push(sql.m0033);
     sql.m0034 = repair.join('\n--> statement-breakpoint\n');
   }
-  await migrate(drizzle(conn), { ...migrations, migrations: sql });
+  const db = drizzle(conn);
+  await migrate(db, { ...migrations, migrations: sql });
+  db.transaction((tx) => migrateIndividualMutes(tx));
 }

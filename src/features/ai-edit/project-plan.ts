@@ -1,5 +1,5 @@
 import { projectEditLayout } from '@/core/media/voiceover-layout';
-import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { audibleVoiceoverParts, placeVoiceoverTakes } from '@/core/media/voiceover-placement';
 import type { TranscriptWord } from '@/core/types/transcription';
 import type { ClipWords } from '@/db/clip-transcripts';
 import type { Segment, VoiceoverTake } from '@/db/schema';
@@ -128,7 +128,7 @@ export function planProjectEdit(
     }
   }
   for (const take of takes) {
-    const audible = take.parts
+    const audible = audibleVoiceoverParts(take)
       .map((part) => voiceoverSpan(part, sourceDurationMs))
       .filter((span) => span.lengthMs > 0);
     if (!audible.length) continue;
@@ -147,8 +147,8 @@ export function planProjectEdit(
       throw new Error(
         `No audible caption matches “${cue.word}”. Check the cue word and saved captions.`,
       );
-    if (source.voiceoverMuted)
-      throw new Error('Unmute the narration track before creating a narration cut.');
+    if (source.voiceoverMuted || takes.some((take) => take.muted))
+      throw new Error('Unmute a narration take before creating a narration cut.');
     throw new Error('Record a narration take on the current picture before creating a cut.');
   }
 

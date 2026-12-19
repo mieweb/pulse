@@ -101,6 +101,18 @@ segment is saved, Pulse acknowledges just that movie and proceeds to the next re
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
 
+### Paired Mac recordings on iOS
+
+The iPhone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
+in the same SQLite transaction as the clip, any split and the Undo checkpoint. If that
+transaction fails, Retry can still import the take. If it succeeds but the app exits before
+updating Keychain, Retry uses the local receipt to finish acknowledgement. Undo or deletion
+cannot cause a second import. A live segment with the take ID also identifies a delivery
+from an older build that did not write a receipt.
+
+Only one Mac take can be pending. The next committed Mac take replaces the ID. This receipt
+stays on the recording phone across library restores and contains no media or credentials.
+
 ### Lock Screen recording sessions on iOS
 
 While the phone is locked, the capture extension writes each beat into its system-managed
@@ -540,11 +552,25 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 ## Voiceover takes
 
 The editor’s **+ → Narrate** action stores narration as independent draft-level audio takes with source
-trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, full-draft transfer
+trims. Migration `0023`, whole-take Undo, full-draft transfer
 and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
 later correction, to the original beats’ picture windows. Split descendants share their beat’s
 identity. Copies of selected video clips start independently, while full-draft duplication and
 transfer preserve the narration attachments.
+
+Migration `0036` adds a `muted` flag to each narration take. Video mutes live in each clip’s
+edit settings. [The conversion](../src/db/individual-mutes.ts) applies old track mutes to
+existing items, including recoverable Undo and Redo media and recordings hidden by corrections.
+It clears the old switches in the same transaction. Launch retries any pending conversion.
+Importing an older project or restoring a backup runs the same conversion. New recordings and
+ordinary imports start unmuted.
+
+Migration `0037` adds a nullable `recording_id` to narration takes. Edited copies preserve
+the link between pieces of one recording through subsequent cuts, duplication and transfer.
+Muting a piece updates its siblings in the same draft, including pieces hidden by corrections.
+Redo picks up the current mute from any surviving sibling. Existing rows stay independent
+because separate recordings can share a filename. Projects omit unset recording IDs. A project
+carrying linked pieces or a new library backup needs a reader with migration `0037`.
 
 Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
 words and caption edits in source time. Speed and trim affect where those words land in the draft.
@@ -767,7 +793,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and receipts for camera and screen captures. | Kept.                           |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, and camera, screen and Mac take receipts. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

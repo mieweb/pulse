@@ -96,6 +96,11 @@ describe('lint zones', () => {
       'export const O = OnboardingScreen;\n';
     for (const [file, code, name] of [
       ['src/features/editor/x.tsx', transfer, 'draft-transfer'],
+      [
+        'src/features/recorder/x.tsx',
+        "export { remote } from '@/features/desktop-remote/session';\n",
+        'desktop-remote',
+      ],
       ['src/features/recorder/x.tsx', onboarding, 'onboarding'],
       ['src/features/upload/core/x.tsx', about, 'about'],
       ['src/features/export/x.tsx', about, 'about'],

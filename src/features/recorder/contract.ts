@@ -61,6 +61,10 @@ export type RecorderScreenProps = {
    * tap until the recorder is focused again.
    */
   onEdit: (draftId: string, at: RecorderEditAt) => void;
+  /** Offer the paired Mac as a source at this recorder's insert cursor. */
+  onRecordMac?: (draftId: string, anchor: ClipAnchor) => void;
+  /** A pending transfer can still supply the first clip after the recorder has closed. */
+  hasPendingTransfer?: (draftId: string) => boolean;
   /** Open Export for the draft; same timing as `onEdit`. */
   onExport: (draftId: string) => void;
   /** Leave the recorder (its ✕, after the take in flight is saved). */

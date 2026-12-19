@@ -77,12 +77,20 @@ jest.mock('expo-crypto', () => {
 import { anchorAtSlot, type ClipAnchor, onClipsAdded } from '@/core/clip-anchor';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 import { expoDb } from '@/db/client';
-import { addSegment, createDraft, deleteDraft, segmentsForDraft } from '@/db/drafts';
+import {
+  addSegment,
+  createDraft,
+  deleteDraft,
+  dropTakenOut,
+  segmentsForDraft,
+  takeOutSegments,
+} from '@/db/drafts';
+import { hasLocalReceipt } from '@/db/local-settings';
 import { env } from '@/test-support/expo-fs-node';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import { canNarrateStill, renderKey } from '@/utils/segment-window';
 import { isStillImagePath } from '@/utils/media-paths';
-import { storeClip } from './add-external-clip';
+import { addExternalClip, storeClip } from './add-external-clip';
 import { addMediaClips, type PickedMedia } from './add-media-clips';
 /* eslint-enable import/first */
 
@@ -150,6 +158,52 @@ function video(name: string): PickedMedia {
   return { uri: `file://${path}`, type: 'video' };
 }
 const signal = () => new AbortController().signal;
+
+describe('retriable clip deliveries', () => {
+  it('retains the last committed delivery across Undo and replaces it only with the next delivery', async () => {
+    const draft = await createDraft();
+    const key = 'test.lastTake';
+    const deliver = (id: string) =>
+      addExternalClip(video(id).uri, draft, id, {
+        signal: signal(),
+        localReceiptKey: key,
+      });
+    await deliver('first-take');
+    const taken = await takeOutSegments(['first-take']);
+    expect(ids(draft)).toEqual([]);
+    expect(hasLocalReceipt(key, 'first-take')).toBe(true);
+    await dropTakenOut(taken!);
+    await addExternalClip(video('ordinary').uri, draft, 'ordinary', { signal: signal() });
+    expect(hasLocalReceipt(key, 'first-take')).toBe(true);
+    await deliver('next-take');
+    expect(hasLocalReceipt(key, 'first-take')).toBe(false);
+    expect(hasLocalReceipt(key, 'next-take')).toBe(true);
+  });
+
+  it('rolls back the clip and does not announce an addition when the receipt cannot commit', async () => {
+    const draft = await abc();
+    const before = await segmentsForDraft(draft);
+    const added = jest.fn();
+    const stop = onClipsAdded(added);
+    conn.runSync(`CREATE TRIGGER reject_receipt BEFORE INSERT ON local_settings
+      WHEN NEW.key = 'test.failedTake' BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END`);
+    try {
+      await expect(
+        addExternalClip(video('failed').uri, draft, 'failed', {
+          signal: signal(),
+          localReceiptKey: 'test.failedTake',
+          anchor: { before: before[1].id },
+        }),
+      ).rejects.toThrow(/receipt write failed|local_settings/);
+      expect(await segmentsForDraft(draft)).toEqual(before);
+      expect(hasLocalReceipt('test.failedTake', 'failed')).toBe(false);
+      expect(added).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      conn.runSync('DROP TRIGGER reject_receipt');
+    }
+  });
+});
 
 describe('addMediaClips', () => {
   it('retains each full photo after the picker releases it and leaves videos at their own length', async () => {

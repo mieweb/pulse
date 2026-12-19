@@ -104,6 +104,7 @@ describe('bundleProblems (rule 5)', () => {
         '/../src/features/upload/pairing-sheet.tsx',
         '/../src/features/upload/pairing/listener.ts',
         '/../src/features/draft-transfer/pack.ts',
+        '/../src/features/desktop-remote/session.ts',
       ],
     };
     const problems = bundleProblems(map, shippedRules());
@@ -113,6 +114,7 @@ describe('bundleProblems (rule 5)', () => {
       'src/features/upload/pairing-sheet.tsx',
       'src/features/upload/pairing/',
       'src/features/draft-transfer/',
+      'src/features/desktop-remote/',
     ]);
   });
 

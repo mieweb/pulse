@@ -12,6 +12,7 @@ import {
 import { extendStillVideo } from '@/utils/video';
 import {
   canNarrateStill,
+  pictureBaseWindow,
   retainedPictureHold,
   editWithPictureHold,
   parseEdit,
@@ -246,7 +247,7 @@ export function applyNarratedStill(
  * before a new edit has a chance to erase that evidence. */
 function bindRetainedVideoHolds(tx: Tx, draftId: string) {
   const picture = tx.select().from(segments).where(eq(segments.draftId, draftId)).all();
-  const structural = picture.filter((s) => parseEdit(s.editState)?.baseWindow);
+  const structural = picture.filter(pictureBaseWindow);
   if (!structural.length && !picture.some((s) => s.holdEndMs)) return;
   const holds = videoHolds(tx, draftId);
   const baselines = picture.flatMap((row) => {
@@ -382,7 +383,7 @@ const heldFrame = (s: Segment) => JSON.stringify([s.voiceoverLineage ?? s.id, cl
  * also identify their structural out-point, even when all the pictured time has audio. */
 function legacyPictureHold(s: Segment, holds: ReturnType<typeof videoHolds>): number | undefined {
   if (!s.holdEndMs) return;
-  const base = parseEdit(s.editState)?.baseWindow;
+  const base = pictureBaseWindow(s);
   if (base?.holdEndMs !== undefined) return;
   const key = heldFrame(s);
   const editedCopy = !s.voiceoverLineage && base?.endMs === clipRender(s).outMs;

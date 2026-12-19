@@ -24,6 +24,7 @@ import type { AddedStep, LegacyCutAnchors, Step } from '@/core/types/editor-hist
 import type { CaptionWord } from '@/core/types/transcription';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
+  bakedAudioEdit,
   canonicalEdit,
   canStabilizeBeat,
   clipRender,
@@ -64,6 +65,7 @@ import {
   type AdditionHistory,
 } from './addition-history';
 import { referencedMediaPaths } from './media-refs';
+import { historyCheckpoint } from './undo-history';
 import { bindOpenDraftForPlace, takeNativeReturn, type PairedDestination } from './destinations';
 import {
   assertEditable,
@@ -111,6 +113,8 @@ const now = sql`(unixepoch('subsec') * 1000)`;
  * draft (`copyClipsInto`) also brings its edit and captions. */
 export type NewSegment = {
   id: string;
+  /** For a retriable delivery, remember this id on this device even after Undo. */
+  localReceiptKey?: string;
   title?: string | null;
   originalFilename: string;
   stillImage?: string | null;
@@ -1364,9 +1368,11 @@ async function commitSegments(
           history.splits,
           cut ? undefined : 'This split is too large to keep Undo and Redo. The beat is unchanged.',
         );
-      for (const row of newSegments)
+      for (const row of newSegments) {
         if (row.stabilization)
           assertTrackingRetained(tx, draftId, row.id, row.stabilization, history.stacks);
+        if (row.localReceiptKey) writeLocalReceipt(tx, { key: row.localReceiptKey, value: row.id });
+      }
     }
     return receipt;
   });
@@ -1387,6 +1393,13 @@ async function commitSegments(
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function writeLocalReceipt(tx: Tx, receipt: { key: string; value: string }) {
+  tx.insert(localSettings)
+    .values(receipt)
+    .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
+    .run();
+}
 
 /**
  * A cut promises durable Undo and Redo. Inspect the saved (possibly trimmed) applied stack,
@@ -2141,6 +2154,34 @@ export async function setEditState(segmentId: string, editState: string): Promis
   await saveEdit(segmentId, editState);
 }
 
+/** Change only the sound of a legacy rendered movie, without replacing it or its cover. */
+export async function setBakedClipMuted(segmentId: string, muted: boolean): Promise<void> {
+  const source = db.select().from(segments).where(eq(segments.id, segmentId)).get();
+  if (!source?.editedFilename) throw new Error('The edited video is no longer available.');
+  if (clipRender(source).muted === muted) return;
+  const { draftId } = source;
+  await beginClipMutation(draftId);
+  db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const row = tx.select().from(segments).where(eq(segments.id, segmentId)).get();
+    if (!row || row.draftId !== draftId || row.editedFilename !== source.editedFilename)
+      throw new Error('The edited video changed. Select it again.');
+    const history = additionHistoryBefore(expoDb, draftId, 'persisted');
+    tx.update(segments)
+      .set({ editState: bakedAudioEdit(row, muted) })
+      .where(eq(segments.id, segmentId))
+      .run();
+    // Baked movies are not editable snapshots. Keep unrelated Undo and Redo attached.
+    let undoHistory: string | undefined;
+    if (history) {
+      history.checkpoint = historyCheckpoint(expoDb, draftId);
+      undoHistory = serializePersistedHistory(history);
+      parsePersistedHistory(undoHistory, draftId);
+    }
+    tx.update(drafts).set({ lastModified: now, undoHistory }).where(eq(drafts.id, draftId)).run();
+  });
+}
+
 /** `setEditState` for a typed edit, stored in its canonical form (which `parseEdit` reads). */
 export async function setClipEdit(segmentId: string, edit: ParsedEdit): Promise<void> {
   const editState = canonicalEdit(JSON.stringify(edit));
@@ -2561,9 +2602,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           descriptionGenerated: source.draft.descriptionGenerated,
           burnCaptions: source.draft.burnCaptions,
           captionY: source.draft.captionY,
-          sourceAudioMuted: source.draft.sourceAudioMuted,
           voiceoverLayout: source.draft.voiceoverLayout,
-          voiceoverMuted: source.draft.voiceoverMuted,
           captionsOff: source.draft.captionsOff,
           isSummary: source.draft.isSummary,
           lastClipNumber: source.draft.lastClipNumber,
@@ -3003,11 +3042,6 @@ export async function insertImportedDraft(
           })),
         )
         .run();
-    if (receipt) {
-      tx.insert(localSettings)
-        .values(receipt)
-        .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
-        .run();
-    }
+    if (receipt) writeLocalReceipt(tx, receipt);
   });
 }

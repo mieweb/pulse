@@ -144,6 +144,7 @@ flowchart TB
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
 - In **Tracks** and **Cards**, tap **Camera** on the left to take photos or record video. On the right, the picture button opens **Videos and photos**. Tap **Screen** above it to record another app. On iPhone, confirm **Start Broadcast** in the iOS sheet and return to Pulse to stop recording.
 - In **Tracks**, **Add Spotlight** sits above Camera and **Narrate** below it. The microphone opens [narration controls](docs/voiceover.md). Choose **This beat** to hold the picture as you speak or **Across beats** to keep cuts in place.
+- In **Tracks**, tap the speaker on a waveform or narration bar to [mute that beat or recording](docs/voiceover.md#controlling-audio). A crossed-out speaker means muted. A dash means there’s no audio.
 - The **+** below the picture button opens the full menu in either view, including **Other Pulse** and **Paste** when available. Shortcuts and menu items use the same insertion point. **Cards** inserts at the nearest clip boundary, with a midpoint tie going after the clip. **Tracks** inserts at the exact playhead. At the end, either view appends a new beat.
 - In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
@@ -279,6 +280,10 @@ are both version 27 or later; an older fallback stops the build. This addresses
 Apple's ITMS-90725 SDK warning and the April 2027 upload requirement. Run the workflow
 with `upload_to_testflight=false` to validate an archive, then enable upload on `main`
 for the next TestFlight build. Signing continues to use the existing read-only match profiles.
+
+After testing, use [Submit to App Store](.github/workflows/submit-to-app-store.yml) on `main`
+to send the selected TestFlight build to Apple for review. The [release guide](docs/app-store.md)
+covers previewing What's New, submitting the update and releasing it manually after approval.
 
 The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this app is built against. It holds the protocol JSON Schemas that `src/features/upload/core/protocol.gen.ts` is generated from, and it is the server used by the integration suite (see [Testing](#testing)).
 

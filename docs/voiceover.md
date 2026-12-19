@@ -151,10 +151,32 @@ When upgrading an existing project, Pulse attaches its saved recordings to the p
 current positions. Earlier edits whose original alignment was never saved cannot be reconstructed
 from a take’s timestamp alone.
 
-**Video audio** and **Narration** independently mute those tracks in preview and export.
-Unmuted video audio continues under narration and in gaps. Recording temporarily silences
-preview monitoring without changing either saved mute setting. Tap **Done** to close the narration controls,
-then export normally. Takes and mute settings survive reopening the draft.
+## Controlling audio
+
+In **Tracks**, tap the speaker on a video waveform to mute just that beat. Tap the speaker
+on a narration bar to mute just that recording. Tap again to restore the sound. A take can
+span several beats or appear in several pieces after a cut. Its speakers all control the
+same recording. In a new edited copy, muting either side of a cut changes both pieces
+in that copy. The original project keeps its own mix. To mute just part of the video,
+split the beat first.
+
+A crossed-out speaker marks a mute. The waveform dims for video and the bar turns gray for
+narration. A dash means the beat has no audio stream, as with a photo. Wider beats also say
+**No audio**. Dragging across a speaker still scrubs.
+
+For a small target, move the playhead to the item. In **Tracks** or **Cards**, tap **Edit**
+and use **Mute** or **Unmute** for the selected beat. In **Tracks**, open **Narrate** and
+use **Mute take** or **Unmute take** for the selected recording. With large text, use the
+arrows to step through the narration tools.
+
+Preview, export and the composed captions follow these choices. When you open a project
+saved with a whole track muted, its existing clips or takes stay muted individually. New
+imports and new recordings start unmuted.
+
+Opening **Narrate** leaves the mix alone. While you record, **Preview audio temporarily
+muted** explains why playback goes quiet. Stopping or canceling restores the previous mix.
+Video sound normally continues beneath narration and in gaps. The separate
+[Narration only edit](ai-editing.md) mutes the retained video clips individually.
 
 ## Storage and rendering
 
@@ -185,13 +207,17 @@ speeds. An edited project copy keeps a continuous recording as one take, includi
 crosses a speed change or the transition to a frozen frame. The take's anchor stores the picture
 time and ratio at each change, so its captions and transcript seek points follow the whole word
 after reopening or editing the picture again. Removing an interval of picture or microphone audio
-creates separate takes in the copy. Previously saved copies retain their existing take names and edits.
+creates separate takes in the copy. Their names, trims and speeds can be edited separately,
+but pieces of one recording share a mute. Copies made before Pulse saved recording IDs
+keep their existing take settings because the original grouping cannot be recovered reliably.
 The editor saves the current picture’s measured frame boundaries so export and captions can use the same timing after reopening. Opening the
 editor, exporting, sending, copying a draft and restoring a backup use the same mapping.
 
 `core/media/voiceover.ts` maps saved takes into the same native options for editor preview,
-Export and Send. The export cache signature includes take placement, source trims, playback rate and both track
-mutes. AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
+Export and Send. The export cache signature includes each clip’s mute setting and the
+placement, source trims and playback rate of audible take portions. Muted recordings keep
+their timing and transcripts for editing. See [how recording mutes are stored](persistence.md#voiceover-takes).
+AVFoundation inserts narration after video speed retiming, mixes independent audio tracks,
 and encodes one continuous audio stream while preserving the existing video merge paths.
 On Android, Media3 mixes the same takes in the preview and the export, including CAF takes
 recorded on an iPhone.

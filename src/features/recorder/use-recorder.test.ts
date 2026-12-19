@@ -158,7 +158,11 @@ const anchor: ClipAnchor = {
 };
 
 const blank = { name: 'Project from link', context: { server: 'https://pulse.test', ref: 'room' } };
-function renderRecorder(initial: string | null = 'draft', reserveForCapture = false) {
+function renderRecorder(
+  initial: string | null = 'draft',
+  reserveForCapture = false,
+  hasPendingTransfer?: (id: string) => boolean,
+) {
   mockSlot = 0;
   mockEffects = [];
   mockEffectDeps = [];
@@ -166,6 +170,7 @@ function renderRecorder(initial: string | null = 'draft', reserveForCapture = fa
   return useRecorder(initial ?? undefined, initial ? undefined : blank, undefined, {
     insertAnchor: anchor,
     reserveForCapture,
+    hasPendingTransfer,
   });
 }
 
@@ -293,6 +298,21 @@ describe('leaving a recorder whose last clip was taken out', () => {
   async function finishCleanup() {
     for (let turn = 0; turn < 5; turn++) await Promise.resolve();
   }
+
+  it.each([true, false])(
+    'keeps a blank draft only while its own Mac clip is pending (%s)',
+    async (pending) => {
+      mockCreateDraft.mockResolvedValueOnce('blank-project');
+      const hasPendingTransfer = jest.fn((id: string) => pending && id === 'blank-project');
+      const recorder = renderRecorder(null, false, hasPendingTransfer);
+      await recorder.ensureDraft();
+      renderRecorder(null, false, hasPendingTransfer);
+      unmount();
+      await finishCleanup();
+      expect(hasPendingTransfer).toHaveBeenCalledWith('blank-project');
+      expect(mockDeleteDraft).toHaveBeenCalledTimes(pending ? 0 : 1);
+    },
+  );
 
   it('waits for the editor checkpoint and retains an empty draft with Redo', async () => {
     await recordTake();

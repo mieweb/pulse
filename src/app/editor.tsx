@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import type { EditorView } from '@/db/settings';
+import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
 import { EditorScreen } from '@/features/editor/editor-screen';
 import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
@@ -19,6 +20,11 @@ const openExport = (draftId: string) => router.push({ pathname: '/export', param
 const addClips = (draftId: string, anchor: ClipAnchor) =>
   router.push({
     pathname: '/recorder',
+    params: { draftId, returnTo: 'editor', anchor: anchorToRouteParam(anchor) },
+  });
+const recordMac = (draftId: string, anchor: ClipAnchor) =>
+  router.push({
+    pathname: '/desktop-remote',
     params: { draftId, returnTo: 'editor', anchor: anchorToRouteParam(anchor) },
   });
 const openAiEdit = (draftId: string) => router.push({ pathname: '/ai-edit', params: { draftId } });
@@ -46,6 +52,7 @@ export default function EditorRoute() {
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
   const mediaClipboard = useMediaClipboard(focused);
+  const pairedMac = usePairedMac();
   useEffect(() => {
     if (focused && draftId) rememberCaptureProject(draftId);
   }, [focused, draftId]);
@@ -75,6 +82,7 @@ export default function EditorRoute() {
         onExport={openExport}
         onAiEdit={aiEditing ? openAiEdit : undefined}
         onAddClips={addClips}
+        onRecordMac={pairedMac ? recordMac : undefined}
         // Screen recording is the Pulse app's: the embed's editor has no Record screen.
         mediaClipboard={mediaClipboard}
         screenCapture={screenCapturePort}

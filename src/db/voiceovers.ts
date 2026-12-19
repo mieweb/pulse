@@ -43,6 +43,10 @@ import { drafts, segments, voiceoverTakes, type VoiceoverTake } from './schema';
 // Fully replaced takes retain their source and transcript for Undo.
 const activeTake = () => gt(voiceoverTakes.trimEndMs, voiceoverTakes.trimStartMs);
 
+// Include pieces hidden by corrections. Undo can make them audible again.
+const recordingPieces = (draftId: string, recordingId: string) =>
+  and(eq(voiceoverTakes.draftId, draftId), eq(voiceoverTakes.recordingId, recordingId));
+
 export async function getVoiceoverTake(takeId: string): Promise<VoiceoverTake | null> {
   return (
     db
@@ -271,6 +275,8 @@ export async function addVoiceoverTake(input: NewVoiceoverTake): Promise<Voiceov
         trimStartMs,
         trimEndMs,
         playbackRate,
+        muted: false,
+        recordingId: null,
         replacedSequence,
         replacedTrimEndMs,
         transcriptModel: null,
@@ -431,11 +437,20 @@ function retainVoiceoverRedo(
           !tx.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, draftId)).get() ||
           !relFileExists(filename)
         )
-          return false;
+          return null;
         const byId = new Map(current.map((row) => [row.id, row]));
-        if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return false;
+        if (changes.some(({ after }) => !sameCorrection(byId.get(after.id)!, after))) return null;
         for (const change of changes) writeCorrection(tx, change.before);
-        tx.insert(voiceoverTakes).values(removed).run();
+        // Another piece may have been muted or unmuted while this one was in Redo.
+        const sibling = removed.recordingId
+          ? tx
+              .select({ muted: voiceoverTakes.muted })
+              .from(voiceoverTakes)
+              .where(recordingPieces(draftId, removed.recordingId))
+              .get()
+          : undefined;
+        const take = sibling ? { ...removed, muted: sibling.muted } : removed;
+        tx.insert(voiceoverTakes).values(take).run();
         restoreNarratedPictureLength(
           tx,
           draftId,
@@ -446,11 +461,11 @@ function retainVoiceoverRedo(
           ),
         );
         tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
-        return true;
+        return take;
       });
       // After commit the restored row protects the same immutable file.
       await discard();
-      return restored ? removed : null;
+      return restored;
     },
   };
 }
@@ -517,23 +532,6 @@ export async function undoVoiceoverTake(
   return result.undo;
 }
 
-export async function setAudioTrackMuted(
-  draftId: string,
-  track: 'source' | 'voiceover',
-  muted: boolean,
-): Promise<void> {
-  assertEditable();
-  const column = track === 'source' ? 'sourceAudioMuted' : 'voiceoverMuted';
-  const current = db.select().from(drafts).where(eq(drafts.id, draftId)).get();
-  if (!current) throw new LibraryError('not_found', 'The draft no longer exists.');
-  if (current[column] === muted) return;
-  await beginDraftMutation(draftId);
-  db.update(drafts)
-    .set({ [column]: muted, lastModified: Date.now() })
-    .where(eq(drafts.id, draftId))
-    .run();
-}
-
 function checkRate(rate: number) {
   if (!Number.isFinite(rate) || rate < 1 || rate > MAX_VOICEOVER_RATE) {
     throw new LibraryError(
@@ -543,11 +541,14 @@ function checkRate(rate: number) {
   }
 }
 
-/** Update only the selected live recording, preserving its placement and edit history. */
+/** The selected take owns its name and speed. Only the mute belongs to the whole recording. */
 async function updateActiveTake(
   draftId: string,
   takeId: string,
-  values: Pick<VoiceoverTake, 'playbackRate'> | Pick<VoiceoverTake, 'name'>,
+  values:
+    | Pick<VoiceoverTake, 'playbackRate'>
+    | Pick<VoiceoverTake, 'name'>
+    | Pick<VoiceoverTake, 'muted'>,
 ): Promise<void> {
   await beginDraftMutation(draftId);
   withPictureResizes(draftId, (tx, resizeStill) => {
@@ -556,13 +557,30 @@ async function updateActiveTake(
       eq(voiceoverTakes.id, takeId),
       activeTake(),
     );
-    const before = tx.select(correctionColumns).from(voiceoverTakes).where(where).get();
+    const before = tx
+      .select({ ...correctionColumns, recordingId: voiceoverTakes.recordingId })
+      .from(voiceoverTakes)
+      .where(where)
+      .get();
     if (!before) throw new LibraryError('not_found', 'The narration take is no longer available.');
-    tx.update(voiceoverTakes).set(values).where(where).run();
+    const target =
+      'muted' in values && before.recordingId
+        ? recordingPieces(draftId, before.recordingId)
+        : where;
+    tx.update(voiceoverTakes).set(values).where(target).run();
     if ('playbackRate' in values)
       restoreNarratedPictureLength(tx, draftId, { ...before, ...values }, resizeStill, [before]);
     tx.update(drafts).set({ lastModified: Date.now() }).where(eq(drafts.id, draftId)).run();
   });
+}
+
+/** All placed pieces of one recording share its mute. No other recording changes. */
+export function setVoiceoverTakeMuted(
+  draftId: string,
+  takeId: string,
+  muted: boolean,
+): Promise<void> {
+  return updateActiveTake(draftId, takeId, { muted });
 }
 
 /** A blank name restores the take's default sequence-based label. */

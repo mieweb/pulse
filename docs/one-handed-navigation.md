@@ -29,7 +29,7 @@ The recorder groups still capture with Record and + in its lower controls. Repea
 capture one shot each. **Tools** also offers **Capture still** and **Capture & narrate** near the center.
 Use **+ → Capture still and narrate** to open the microphone on a new photo. For an existing
 photo, use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
-**This beat** and **Across beats** beside **Narration** at default and accessibility text sizes.
+**This beat** and **Across beats** together at default and accessibility text sizes.
 The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
 shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
 
@@ -383,10 +383,8 @@ remains a physical check.
 ## Voiceover correction and captions (#224, #345)
 
 The narration panel offers Start/Stop alongside hold-to-record. **Across beats** also offers
-**Fit to beat**. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
-Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
-words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
-Undo and Video audio. Narration and both timing choices remain above Hold, Start/Stop and Done. After Undo,
+**Fit to beat**. At default sizes Undo/Redo, Mute take, Fit to beat and Transcript share
+a row of tools. At large text sizes, Previous/Next tool pages through the available actions. Both timing choices stay above Hold, Start/Stop and Done. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
@@ -451,6 +449,44 @@ second word. One press of **Previous** reached the first word and disabled **Pre
 For narration, a simulated storage failure kept the original words and the confirmation
 open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
 [Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
+
+## Clip and narration audio
+
+In **Tracks**, the waveform and narration speakers control individual items. You can drag
+from a speaker to scrub. The speaker targets are at most 40 × 40 pt on video and 40 × 24 pt
+on narration. They shrink with short items so a tap cannot toggle a neighboring clip.
+Near the edge of the strip, a shortcut can cover part of an item.
+
+For either hand, the lower toolbar offers a labeled alternative. At the playhead, tap
+**Edit → Mute** or **Unmute** in **Tracks** or **Cards**. A clip without sound shows a
+disabled **No audio**. For a recording, open **Narrate** and tap **Mute take** or
+**Unmute take**. At maximum text size, use **Next narration tool** to reach the action.
+Use the checkmark to close the beat tools or **Done** to close Narrate.
+See the [audio guide](voiceover.md#controlling-audio).
+
+We checked the upgrade from build 4421 on the iPhone 17 simulator (iOS 27.3) and the
+iPhone SE (3rd generation) simulator (iOS 17.5). The SE checks included short items and
+the labeled controls at maximum Dynamic Type. We checked accessibility labels, scrubbing
+and reopening. A Photos import and a new narration recording both started unmuted in
+projects with old track mutes. We measured audio in four MP4 exports with the first clip
+and first take independently muted and unmuted. A fifth export from a project with both
+tracks previously muted had no audio stream. Physical thumb reach with either hand,
+spoken VoiceOver and Android interaction remain unverified.
+
+[Before](images/track-audio/before.jpg) · [After upgrade](images/track-audio/after.jpg) ·
+[First clip restored](images/track-audio/clip.jpg) ·
+[Muted and missing audio](images/track-audio/no-audio.jpg) ·
+[Short items](images/track-audio/short.jpg) · [Selected beat](images/track-audio/edit.jpg) ·
+[Recording](images/track-audio/recording.jpg) ·
+[Narration at maximum text](images/track-audio/se-large.jpg)
+
+On an iPhone 17 simulator with iOS 27.3, we placed a separate “Bird” recording between
+two pieces of “Walk”. [Build 4423](images/track-audio/pieces-before.jpg) muted only the
+first piece. With [linked pieces](images/track-audio/pieces-after.jpg), either speaker
+controlled both “Walk” pieces. We checked the speaker labels after relaunch and measured
+the test tones in exported MP4s. “Bird” remained independent. The simulator used a fixture
+with explicit recording IDs. The [copy tests](../src/db/project-cut.test.ts) check how
+the editor assigns those IDs when it keeps separate ranges.
 
 ## Track buttons
 
@@ -601,15 +637,19 @@ survive repositioning; controls that already have sufficient target size can sti
   small route integration sends View last summary to Edit using the existing push, preserving
   the form underneath. Summary selection, copying, timestamps and data queries remain main's
   implementation; see [persistence](persistence.md#summary-projects).
-  **P1 under #310:** the chooser's Close is at the top with no lower Cancel; Blank/Summary,
-  name entry, last-summary review, mode selection and Select all occupy scrolling content.
-  The Summary count/error/Create footer is lower, but appears only with the Summary form open.
+  The [updated chooser](../screenshots/validation/desktop-remote/README.md#project-choices-and-scanner-preview)
+  puts Blank project, Summary and the optional Desktop remote in a bottom sheet with a fixed
+  Cancel. Summary has a lower Back button alongside the existing count/error/Create controls.
+  **P1 under #310:** name entry, last-summary review, mode selection and Select all occupy
+  scrolling content. Physical reach with both hands and screen-reader behavior remain unverified.
   The [inline date calendar](../src/features/project-summary/summary-date-range.tsx) is app-owned,
   including month arrows, day cells and Today/Yesterday shortcuts; it is not an OS-picker
   exception. Review lower reach, keyboard states, selection and date/month controls while
-  preserving the busy-copy dismissal lock. The route disables swipe-dismiss, so a reachable
-  button alternative is needed in that follow-up. The new chooser is not counted as a completed
-  one-handed flow merely because Blank eventually reaches the lower recorder controls.
+  preserving the busy-copy dismissal lock. Exercise Back and Cancel with the keyboard visible.
+  In **+ → Mac display**, the [audio choices](../screenshots/validation/desktop-remote/README.md#choose-an-audio-input)
+  sit above the fixed shutter. Start and Stop provide a tap alternative to holding. Back
+  remains at the bottom after the transfer. Both choices stacked at Accessibility Large
+  on iPhone 16e Simulator. Verify VoiceOver and physical thumb reach with each hand.
 - [PR #326](https://github.com/mieweb/pulse/pull/326) adds direct **Split at playhead** to both
   [MainToolbar and ClipToolbar](../src/features/editor/clip-toolbar.tsx), with availability and
   busy guards in the [editor](../src/features/editor/editor-screen.tsx). The integrated lower

@@ -383,7 +383,7 @@ export function parsePersistedHistory(
   return history;
 }
 
-function takenFrom(step: Step): TakenOutClips[] {
+export function takenFrom(step: Step): TakenOutClips[] {
   return step.kind === 'added'
     ? [...(step.taken ? [step.taken] : []), ...(step.splits ?? []).map((split) => split.before)]
     : [];

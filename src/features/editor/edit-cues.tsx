@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 import { Icon } from '@/components/icon';
 import type { ParsedEdit } from '@/utils/segment-window';
 
+import type { ClipAudio } from './track-audio';
 import { speedLabel } from './timeline-geometry';
 
 const FLIP_ICON = 'arrow.left.and.right.righttriangle.left.righttriangle.right';
@@ -16,13 +17,13 @@ const FLIP_ICON = 'arrow.left.and.right.righttriangle.left.righttriangle.right';
 export function EditCues({
   edit,
   layout,
-  showMute,
+  audio = 'on',
   part = 'all',
   style,
 }: {
   edit: ParsedEdit;
   layout: 'row' | 'stack';
-  showMute: boolean;
+  audio?: ClipAudio;
   /** Only the speed, or only the glyphs (a thumbnail places them apart). */
   part?: 'all' | 'speed' | 'glyphs';
   style?: StyleProp<ViewStyle>;
@@ -35,7 +36,7 @@ export function EditCues({
           edit.rotation !== 0 && 'rotate.left',
           edit.flipped && FLIP_ICON,
           !!edit.crop && 'crop',
-          showMute && edit.muted && 'speaker.slash.fill',
+          audio === 'missing' ? 'minus' : audio !== 'on' && 'speaker.slash.fill',
         ]
   ).filter((g): g is string => !!g);
   if (!speed && glyphs.length === 0) return null;

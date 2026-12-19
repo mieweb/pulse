@@ -20,6 +20,7 @@ import { CommandButton } from './editor-controls';
 import type { useVoiceover } from './use-voiceover';
 
 export const VOICEOVER_CONTROLS_HEIGHT = 160;
+const PREVIEW_MUTED = 'Preview audio temporarily muted';
 
 /** Keep touch release events separate from the standard Start/Stop activation. */
 export function voiceoverRecordingActions() {
@@ -31,15 +32,15 @@ export function voiceoverRecordingActions() {
     forVoiceover: (
       voiceover: Pick<
         ReturnType<typeof useVoiceover>,
-        'phase' | 'undoBusy' | 'press' | 'release' | 'stillId'
+        'phase' | 'mixBusy' | 'press' | 'release' | 'stillId'
       >,
       extendBeat = !!voiceover.stillId,
     ) => {
-      const { phase, undoBusy, press, release } = voiceover;
+      const { phase, mixBusy, press, release } = voiceover;
       const recording = phase === 'starting' || phase === 'recording';
       const cancelStartup = extendBeat && phase === 'starting';
       const waiting = phase === 'preparing' || phase === 'saving';
-      const disabled = !recording && (phase !== 'ready' || undoBusy);
+      const disabled = !recording && (phase !== 'ready' || mixBusy);
       const toggleText = cancelStartup ? 'Cancel' : recording ? 'Stop' : 'Start';
       const releaseHold = () => {
         if (!held) return;
@@ -50,7 +51,7 @@ export function voiceoverRecordingActions() {
         toggleText,
         hold: {
           onPressIn: () => {
-            if (phase !== 'ready' || undoBusy) return;
+            if (phase !== 'ready' || mixBusy) return;
             held = true;
             press();
           },
@@ -78,6 +79,7 @@ export function voiceoverRecordingActions() {
             : recording
               ? 'Stop recording narration'
               : 'Start recording narration',
+          accessibilityValue: phase === 'recording' ? { text: PREVIEW_MUTED } : undefined,
           accessibilityHint: extendBeat
             ? cancelStartup
               ? 'Discards this attempt and keeps the beat ready for narration.'
@@ -99,12 +101,14 @@ export function VoiceoverControls({
   voiceover,
   extendBeat,
   onToggleExtendBeat,
+  onMuteTake,
   onDone,
   onTranscript,
 }: {
   voiceover: ReturnType<typeof useVoiceover>;
   extendBeat: boolean;
   onToggleExtendBeat: () => void;
+  onMuteTake?: (takeId: string) => void;
   onDone: () => void;
   onTranscript: () => void;
 }) {
@@ -173,22 +177,6 @@ export function VoiceoverControls({
     if (Platform.OS === 'ios' && voiceover.notice)
       AccessibilityInfo.announceForAccessibility(voiceover.notice);
   }, [voiceover.notice]);
-  const audioButton = (track: 'source' | 'voiceover') => {
-    const muted = track === 'source' ? voiceover.sourceMuted : voiceover.voiceoverMuted;
-    const label = track === 'source' ? 'Video audio' : 'Narration';
-    return (
-      <PanelCell
-        icon={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-        label={label}
-        singleLine
-        onPress={() => voiceover.toggleMute(track)}
-        disabled={busy}
-        accessibilityLabel={`${muted ? 'Unmute' : 'Mute'} ${label.toLowerCase()}`}
-        selected={muted}
-        testID={`voiceover.mute.${track}`}
-      />
-    );
-  };
   const timingChoice = (thisBeat: boolean) => {
     const selected = thisBeat === extendBeat;
     const label = thisBeat ? 'This beat' : 'Across beats';
@@ -227,6 +215,15 @@ export function VoiceoverControls({
       </Pressable>
     );
   };
+  // A labeled alternative for short or overlapping takes, when the speaker is hard to reach.
+  const selected = takes.find((take) => take.id === voiceover.selectedTakeId);
+  const muteTool = {
+    value: undefined,
+    id: 'voiceover.selectedMute',
+    label: selected?.muted ? 'Unmute take' : 'Mute take',
+    disabled: !selected || !onMuteTake || busy,
+    run: () => selected && onMuteTake?.(selected.id),
+  };
   // Page the secondary tools at large text sizes. The recording choice and the
   // Start/Stop and Done buttons stay in place when tools change.
   const tools = [
@@ -241,29 +238,27 @@ export function VoiceoverControls({
         ]
       : []),
     { label: 'Transcript', id: 'voiceover.transcript', run: onTranscript },
+    ...(takes.length ? [muteTool] : []),
     {
       label: 'Undo take',
       id: 'voiceover.undo',
       run: voiceover.undo,
       disabled: !voiceover.canUndo,
     },
-    {
-      label: 'Video audio',
-      value: !voiceover.sourceMuted,
-      id: 'voiceover.mute.source',
-      run: () => voiceover.toggleMute('source'),
-    },
   ];
   const tool = tools[toolIndex % tools.length];
   const enabled = tool.disabled === undefined ? !busy : !tool.disabled;
-  const liveMessage =
-    large && extendBeat && (starting ? 'Starting microphone…' : recording && 'Recording…');
+  const liveMessage = recording
+    ? large
+      ? `Recording… · ${PREVIEW_MUTED}`
+      : PREVIEW_MUTED
+    : large && extendBeat && starting && 'Starting microphone…';
   const takeHint = still
     ? 'The still lasts as long as your take. Record again to replace it.'
     : extendBeat
       ? 'Keep speaking past the end to hold the final frame.'
       : `${takes.length} ${takes.length === 1 ? 'take' : 'takes'} · Record inside a take to replace its ending`;
-  const message = error || voiceover.notice || liveMessage || (!large && takeHint);
+  const message = error || liveMessage || voiceover.notice || (!large && takeHint);
   const holdText = large
     ? 'Hold'
     : phase === 'preparing'
@@ -277,16 +272,12 @@ export function VoiceoverControls({
             : 'Hold to record';
   return (
     <View style={styles.root}>
-      <View style={styles.cells}>
-        {!large && audioButton('source')}
-        {audioButton('voiceover')}
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel="Narration timing"
-          style={[styles.timing, { backgroundColor: theme.backgroundElement }]}>
-          {timingChoice(true)}
-          {timingChoice(false)}
-        </View>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Narration timing"
+        style={[styles.timing, { backgroundColor: theme.backgroundElement }]}>
+        {timingChoice(true)}
+        {timingChoice(false)}
       </View>
       {large ? (
         <View style={styles.centerRow}>
@@ -332,6 +323,14 @@ export function VoiceoverControls({
               accessibilityLabel="Fit narration to end of starting beat"
               checked={voiceover.fitEnabled}
               testID="voiceover.fit"
+            />
+          )}
+          {takes.length > 0 && (
+            <PanelCell
+              label={muteTool.label}
+              onPress={muteTool.run}
+              disabled={muteTool.disabled}
+              testID={muteTool.id}
             />
           )}
           <PanelCell
@@ -438,7 +437,7 @@ export function VoiceoverControls({
           <Text
             maxFontSizeMultiplier={MaxTextScale}
             accessibilityLiveRegion="polite"
-            style={[styles.hint, { color: theme.textSecondary }]}>
+            style={[styles.hint, { color: recording ? theme.text : theme.textSecondary }]}>
             {message}
           </Text>
         </ScrollView>
@@ -458,9 +457,6 @@ function PanelCell({
   disabled,
   accessibilityRole = 'button',
   accessibilityLabel,
-  accessibilityHint,
-  selected,
-  singleLine,
   checked,
   testID,
 }: {
@@ -470,9 +466,6 @@ function PanelCell({
   disabled?: boolean;
   accessibilityRole?: 'button' | 'switch';
   accessibilityLabel?: string;
-  accessibilityHint?: string;
-  selected?: boolean;
-  singleLine?: boolean;
   checked?: boolean;
   testID?: string;
 }) {
@@ -483,14 +476,13 @@ function PanelCell({
       disabled={disabled}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: !!disabled, selected, checked }}
+      accessibilityState={{ disabled: !!disabled, checked }}
       testID={testID}
       style={({ pressed }) => [styles.cell, (disabled || pressed) && styles.dim]}>
       {icon && <Icon name={icon} size={17} tintColor={theme.text} style={styles.cellIcon} />}
       <Text
         maxFontSizeMultiplier={MaxTextScale}
-        numberOfLines={singleLine ? 1 : 2}
+        numberOfLines={2}
         adjustsFontSizeToFit
         style={[styles.cellLabel, { color: theme.text }]}>
         {label}
@@ -511,7 +503,7 @@ const styles = StyleSheet.create({
   largeLabel: { fontSize: 15, textAlign: 'center', fontWeight: '600' },
   root: { paddingHorizontal: 16, gap: 4 },
   cells: { flexDirection: 'row', alignItems: 'stretch' },
-  timing: { flex: 2.4, flexDirection: 'row', borderRadius: 16 },
+  timing: { flexDirection: 'row', borderRadius: 16 },
   choice: { borderRadius: 16 },
   choiceLabel: { fontWeight: '600' },
   cell: {

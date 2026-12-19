@@ -25,6 +25,7 @@ import {
   TILE_GAP,
   TILE_HEIGHT,
   TILE_RADIUS,
+  WAVE_TOP,
   type TileMotion,
   type TilePalette,
 } from './clip-tile';
@@ -43,7 +44,6 @@ import {
 // re-renders only when what's drawn changes (an edit, frames landing, a caption change). The
 // clips' outlines, edit cues, the selection frame and the gestures stay views over it.
 
-const WAVE_TOP = FILM_HEIGHT + 2;
 const WAVE_HEIGHT = TILE_HEIGHT - WAVE_TOP;
 /** One waveform line per this many dp. */
 const WAVE_STEP = 2;
@@ -59,7 +59,6 @@ export type CanvasClip = {
   speed: number;
   sourceMs: number;
   heldFrame?: { sourceMs: number; durationMs: number };
-  muted: boolean;
   peaks: Peaks | null;
   /** The clip's cover, already drawn with its edit (or the last one, while a new one decodes). */
   cover: SkImage | null;
@@ -409,7 +408,7 @@ export function TimelineCanvas(props: Props) {
       const wy = tilesTop + WAVE_TOP;
       c.drawRect(Skia.XYWHRect(x0, wy, w, WAVE_HEIGHT), paints.wave);
       const peaks = clip.peaks;
-      if (peaks && !clip.muted) {
+      if (peaks) {
         const mid = wy + WAVE_HEIGHT / 2;
         const halfH = WAVE_HEIGHT / 2 - 2;
         c.drawLine(visFrom, mid, visTo, mid, paints.center);
