@@ -40,13 +40,35 @@ function git(args: string): string | null {
  */
 const LINK_HOST = 'mieweb.github.io';
 
+// These extensions share the production recording group or open the production camera URL.
+const productionExtensions = new Set([
+  './plugins/with-ios-camera-controls',
+  './plugins/with-broadcast-extension-name',
+  'react-native-nitro-screen-recorder',
+]);
+
 export default ({ config }: ConfigContext): ExpoConfig => {
   const ci = !!process.env.GITHUB_SHA;
+  const nearby = process.env.PULSE_NEARBY_IOS === '1';
   return {
     ...(config as ExpoConfig),
+    ...(nearby && {
+      // Keep the Xcode target distinct from the PulseNearby native module.
+      name: 'Pulse Nearby Test',
+      scheme: 'pulsenearby',
+      plugins: config.plugins?.filter(
+        (plugin) =>
+          !productionExtensions.has(typeof plugin === 'string' ? plugin : (plugin[0] ?? '')),
+      ),
+    }),
     ios: {
       ...config.ios,
-      associatedDomains: [`applinks:${LINK_HOST}`],
+      ...(nearby
+        ? {
+            bundleIdentifier: 'com.mieweb.pulse.nearby.ios',
+            infoPlist: { ...config.ios?.infoPlist, CFBundleDisplayName: 'Pulse Nearby' },
+          }
+        : { associatedDomains: [`applinks:${LINK_HOST}`] }),
     },
     android: {
       ...config.android,
@@ -64,7 +86,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       ...config.extra,
       aiEditing: process.env.PULSE_AI_EDIT !== '0',
-      linkHost: LINK_HOST,
+      linkHost: nearby ? null : LINK_HOST,
       // Generated from this checkout, never fetched on the phone: notes match the build offline.
       releaseNotes: collectReleaseNotes({
         version: config.version ?? 'unknown',

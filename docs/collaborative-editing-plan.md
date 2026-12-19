@@ -1,6 +1,10 @@
 # Edit one Pulse together on iPhones and Macs
 
-**Proposed for [#177](https://github.com/mieweb/pulse/issues/177).** Doug reviews and approves a specific revision in the draft PR before anyone assigns or starts implementation. Only then does this plan replace the earlier checklist. All checks below are pending.
+**Implementation in review for [#177](https://github.com/mieweb/pulse/issues/177).** [Try nearby editing](persistence.md#edit-a-pulse-together) or review the [implementation and evidence](../src/features/collab/README.md#evidence-and-remaining-work).
+
+**What works today.** Collaborate creates an independent shared Pulse from a draft. Each device saves a working document with `pulse.yaml`, Yjs history and media. The owner's iPhone coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Neither device needs a Vault server.
+
+**What remains.** The design below also covers personal projects. Personal drafts still depend on `pulse.db`. Keep that database and the shared document folders. Current library backups omit shared Pulses. Use **Copy to drafts** for the full editor or movie export. The release checklist tracks the broader rollout.
 
 One person records on an iPhone while another rearranges beats on a Mac. A third edits on a second phone without a connection. When that phone reconnects, everyone sees the same cut, captions and narration. Nobody has to keep a particular Mac running or check out the project.
 
@@ -15,7 +19,7 @@ One person records on an iPhone while another rearranges beats on a Mac. A third
 | What happens if edits disagree? | Merge independent changes. Preserve incompatible cuts for an editor to resolve. Undo affects only the local editor's own operations.                                                          |
 | What do we prove first?         | Test Yjs, the proposed library for merging edits, with three simulated devices. A lost or duplicated beat blocks adoption. Bring the failing example back for review before changing engines. |
 
-The first release targets the full editable project. All collaborators can edit directly. The service is trusted with project content. End-to-end encryption, a review queue for edits and a separate server-side SQL model of the timeline are outside this proposal.
+The target is the full editable project. All collaborators can edit directly. Trust each invited device with the original recordings, including footage outside the selected trims. Only the owner admits new devices or revokes access. Changing the host preserves ownership.
 
 ## One document per Pulse
 
@@ -31,8 +35,8 @@ flowchart LR
     Catalog --> Browse["Browse all beats and files"]
     Doc --> View["Editor, playback and export"]
     Doc --> Copy["Independent copy with media"]
-    Doc <-->|"When shared"| Relay["Sync service"] <--> Peers["Other document replicas"]
-    Doc <-->|"Referenced media"| Vault["PulseVault"]
+    Doc <-->|"Edits and missing media"| Host["Owner’s iPhone or linked Mac"]
+    Host <--> Peers["Other document replicas"]
 ```
 
 ### What lives where
@@ -77,9 +81,9 @@ Start with beats keyed by stable ID in a Yjs map. Keep their positions separate.
 | Two people edit captions                                        | Follow [#426](https://github.com/mieweb/pulse/issues/426) in this room. Keep collaborative text per beat with stable timed source references. Editing text alone leaves footage intact.                                                                                   |
 | Undo or Redo after remote work                                  | Track local command origins. Undoing my trim preserves your rename. Skip an obsolete inverse safely and explain why. Never restore an old project over teammates' work.                                                                                                   |
 
-## First assignment after approval
+## Three-device merge proof
 
-Build a headless Jest test in `src/features/collab/` using in-memory Yjs documents and synthetic media IDs. Limit this step to the model, fixtures and test dependencies. Leave the app, database, server and user files untouched.
+The [replica tests](../src/features/collab/replica.test.ts) reproduce this scenario with in-memory Yjs documents and synthetic media IDs. Run `npm test -- --runInBand src/features/collab`.
 
 1. Seed **A B C D E** once. Clone its encoded state into two phone replicas and one Mac replica. Give each its own writer identity.
 2. Disconnect all three. Phone 1 moves E before A, then trims B from 0–10 s to 2–8 s. Keep these as separate [Undo steps](https://docs.yjs.dev/api/undo-manager) with `stopCapturing()` between commands. Phone 2 names B “Arrival” and inserts F after C. The Mac corrects C's caption.
@@ -87,11 +91,11 @@ Build a headless Jest test in `src/features/collab/` using in-memory Yjs documen
 4. Assert **E A B C F D** on all three, B named “Arrival” at 2–8 s, and C's corrected caption. Undo the trim on Phone 1 and sync again. On all three, only B's range returns to 0–10 s.
 5. Add the two-move, same-gap insert, delete versus move and competing trim cases above. Save and reopen each replica in memory using only its YAML and referenced history. Check that the replicas agree on the cut and conflicts and that each retains its pending changes without SQLite.
 
-Return the focused test command, passing cases, smallest failing sequence if any, and a mapping from [current fields](../src/db/schema.ts) to document content, derived values or private device data. Identify the few fields the catalog can cache. Check gaps against the [earlier design review](https://github.com/mieweb/pulse/issues/177#issuecomment-5369362708).
+The [concurrent Undo tests](../src/features/collab/concurrent-undo.test.ts) cover a failure where undoing the winning move hid the beat entirely. See [field ownership](../src/features/collab/README.md#proposed-field-ownership) and the [earlier design review](https://github.com/mieweb/pulse/issues/177#issuecomment-5369362708) for migration scope.
 
 ## From proof to release
 
-Repeat the proof in the phone's JavaScript engine (Hermes) and the Mac app's JavaScript engine before integrating the editors. Open a phone fixture read-only on the Mac. Verify beat identity, timing and media references before enabling writes.
+The [runtime checks](../scripts/collab-runtime/README.md) exercise the phone's JavaScript engine (Hermes) and JavaScriptCore. The [Mac companion test](../scripts/nearby-mac/check.mjs) runs three local processes using Node and the native transport. An unchecked item below may have partial coverage. It stays open until the whole scenario is verified.
 
 ### 1. Save and recover on one device
 
@@ -104,7 +108,7 @@ Repeat the proof in the phone's JavaScript engine (Hermes) and the Mac app's Jav
 ### 2. Join and reconnect
 
 - [ ] Follow [#434](https://github.com/mieweb/pulse/issues/434) for **… → Collaborate**. Exchange an expiring link or QR invitation for renewable project access over TLS. Distinguish participants from their devices. Test leaving and revocation. Playback links remain read-only. Deny unauthorized room and media access, including on an existing connection. Offer a private recovery copy for unsent work after access ends.
-- [ ] Evaluate the WebSocket service in the [earlier yorm proposal](https://github.com/mieweb/pulse/issues/177#issuecomment-5383684059) alongside PulseVault. The relay must persist document replicas without introducing a SQLite project store. Prove authorization and durable receipts before adopting an adapter. Clear pending changes only after durable confirmation. Test dropped acknowledgments, service restart, iOS suspension and reconnect. Presence expires without changing the project.
+- [ ] Verify [owner and linked Mac hosting](../src/features/collab/README.md#nearby-connections) on physical devices. Test dropped acknowledgments, host restart, iOS suspension, permission expiry and reconnect. Clear pending changes only after durable confirmation. The [yorm persistence experiment](../scripts/collab-runtime/README.md#reproduce-the-yorm-010-persistence-gap) explains why the prototype uses local document commits for receipts.
 
 ### 3. Transfer media and prove portability
 

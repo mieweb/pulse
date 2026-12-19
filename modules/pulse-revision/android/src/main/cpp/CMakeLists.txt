@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(pulse_revision LANGUAGES CXX)
+set(module "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+add_library(pulse_revision SHARED RevisionJni.cpp "${module}/cpp/PulseRevision.cpp")
+target_include_directories(pulse_revision PRIVATE "${module}/ios")
+target_compile_features(pulse_revision PRIVATE cxx_std_17)
+target_link_options(pulse_revision PRIVATE "-Wl,-z,max-page-size=16384")
