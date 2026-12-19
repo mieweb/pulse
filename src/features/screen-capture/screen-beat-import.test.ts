@@ -9,6 +9,9 @@ import { addExternalClip } from '@/features/recorder/add-external-clip';
 import { screenBeatInbox } from './active-project';
 import { reconcile } from './screen-capture';
 
+jest.mock('@/features/ios-setup/capabilities', () => ({
+  getIOSSetupCapabilities: () => ({ screenRecording: true }),
+}));
 jest.mock('./active-project', () => ({
   screenBeatInbox: {
     waitingScreenBeats: jest.fn(),

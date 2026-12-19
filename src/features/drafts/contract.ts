@@ -5,8 +5,8 @@
 export type DraftsScreenProps = {
   /** + : choose a blank project or gather beats into a summary. */
   onRecord: () => void;
-  /** A draft's card was tapped (never while it uploads): open it for editing. */
-  onOpenDraft: (draftId: string) => void;
+  /** Open an editable draft, optionally at a beat selected in the library. */
+  onOpenDraft: (draftId: string, clipId?: string) => void;
   /** The About button. */
   onAbout: () => void;
   /** When set, the header shows Close: back to the app Pulse is embedded in, without a video. */

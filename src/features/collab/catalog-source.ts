@@ -1,0 +1,52 @@
+import { File } from 'expo-file-system';
+
+import { withDocuments, type DocumentReader } from '@/features/library-catalog/documents';
+import { beatDisplayName } from '@/utils/beat-name';
+import { documentDir } from '@/utils/storage-root';
+import { PulseDocument } from './document';
+import { beatMetadata, referencedAssets } from './editor-metadata';
+import { digest } from './replica';
+
+// This reader is scoped to working documents identified by the scanner. Transfer archives
+// have their own supplemental pulse.yaml. Neither loose files nor backups grant edit access.
+export const readDocument: DocumentReader = (location, id, previous) => {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id) || location !== `drafts/${id}/pulse.yaml`)
+    throw new Error('Invalid document location');
+  const file = new File(documentDir(), location);
+  const yaml = file.textSync();
+  if (!/^format: pulse-document\r?$/m.test(yaml)) {
+    if (previous) throw new Error('Document marker has disappeared');
+    return null;
+  }
+  // Hash the exact manifest. A hand-edited title can leave the history digest unchanged.
+  const revision = digest(yaml);
+  if (revision === previous) return 'unchanged';
+  const doc = PulseDocument.open(file.parentDirectory);
+  if (doc.recovered || file.textSync() !== yaml) throw new Error('Unverified document revision');
+  // Ask the transfer/replication enumerator for each owner separately. Narration belongs
+  // to the project, while stills, baked originals and stabilization sources belong to beats.
+  const manifest = doc.revision;
+  return {
+    id: manifest.id,
+    title: manifest.title || 'Untitled',
+    revision,
+    assetIds: referencedAssets({ ...manifest, beats: [] }),
+    beats: manifest.beats.map((beat, index) => ({
+      id: beat.id,
+      title:
+        beat.title.trim() || beatDisplayName(beatMetadata(beat.editor)?.label || String(index + 1)),
+      durationMs: beat.durationMs,
+      // Early local documents used opaque IDs before editor metadata and hashed media.
+      assetIds:
+        !manifest.owner && beat.editor === undefined
+          ? [beat.assetId]
+          : referencedAssets({ ...manifest, editor: undefined, beats: [beat] }),
+    })),
+  };
+};
+
+// Asset IDs name immutable files inside this document. Never look for a matching basename
+// elsewhere in the library. A remote asset can be listed before the corresponding file arrives.
+export const librarySource = withDocuments(readDocument, (assetId, id) =>
+  /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(assetId) ? `drafts/${id}/media/${assetId}` : null,
+);

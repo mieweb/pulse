@@ -12,6 +12,11 @@ the rules that keep them apart, and the checks that enforce those rules. How dat
 recovered is in [persistence.md](persistence.md); how a host app uses PulseKit is in
 [embedding/](embedding/README.md).
 
+The standalone iPhone app and the [Pulse Nearby Mac companion](../src/features/collab/README.md)
+use the same document, merge engine, synchronization protocol and atomic writer. The companion
+runs a local process for its SwiftUI window. Neither a hosted service nor a PulseVault account
+is required. PulseKit keeps its existing host-controlled editing and export flow.
+
 ## Layers
 
 ```mermaid
