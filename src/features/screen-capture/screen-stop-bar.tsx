@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { MaxTextScale, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import { db } from '@/db/client';
 import { draftDisplayName, draftPlaceQuery } from '@/db/drafts';
 import { uploadJobs } from '@/db/schema';
@@ -12,9 +12,6 @@ import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { useTheme } from '@/hooks/use-theme';
 
 import { ScreenStopPill, useCountStop } from './screen-stop-pill';
-
-/** The destination's narrowest width beside Stop at the default text size: about 12 characters. */
-const LABEL_MIN_WIDTH = 80;
 
 /**
  * A screen take's Stop as a bar: how long it has run, the project it goes to, and Stop. The
@@ -41,7 +38,6 @@ export function ScreenStopBar({
 }) {
   useCountStop(!inDock);
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
   const placeLabels = usePlaceLabels();
   const { data, updatedAt } = useLiveQuery(draftPlaceQuery(draftId ?? ''), [draftId]);
   const { data: jobs } = useLiveQuery(
@@ -72,21 +68,18 @@ export function ScreenStopBar({
         },
       ]}>
       {destination != null && (
-        // Beside Stop while it has room for about a dozen characters at the person's text size;
-        // with less (large text, or a narrow phone), the bar wraps it onto its own full-width row
-        // above Stop, up to two lines. At Android's largest font size (text capped at
-        // MaxTextScale) a 360 dp phone's row fits roughly 25 characters a line, so "Saves to" and
-        // a name of about 40 characters show whole, and a longer name ends in "…" on the second
-        // line; beside Stop it was cut to "Saves to …". Either way the bar's height is the inset
-        // the screens above get, so it covers none of their controls (Home's +).
+        // Beside Stop only when it fits there whole on one line: with no flex basis of its own,
+        // the bar sizes it by its text (up to the bar's width) before wrapping, so a label that
+        // doesn't fit beside Stop (a long name, large text, a narrow phone) takes its own
+        // full-width row above Stop, up to two lines, and ends in "…" only past that. A fixed
+        // basis kept it beside Stop at the largest font size, cut to "Saves / to Alph…". Either
+        // way the bar's height is the inset the screens above get, so it covers none of their
+        // controls (Home's +).
         <ThemedText
           type="footnote"
           themeColor="textSecondary"
           numberOfLines={2}
-          style={[
-            styles.project,
-            { flexBasis: LABEL_MIN_WIDTH * Math.min(fontScale, MaxTextScale) },
-          ]}
+          style={styles.project}
           // The pill's label says it.
           importantForAccessibility="no"
           accessibilityElementsHidden>
