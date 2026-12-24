@@ -683,6 +683,8 @@ export function EditorScreen({
     mode !== 'edit' ? -1 : tracked >= 0 ? tracked : editOn < clips.length ? editOn : -1;
   // After a reorder, the moved clip is still at its old index in this render.
   const enterEdit = (i: number, clip = clips[i]) => {
+    // Selecting the beat under the playhead enters its tools without sending a seek.
+    ctl.cancelPendingPreview();
     setEditOn(i);
     setMode('edit');
     const label = clip?.label || String(i + 1);
@@ -952,6 +954,7 @@ export function EditorScreen({
   // layout's are the clips' exact lengths. A Split places it on its cut the same way, on both.
   const keepOn = useRef<KeptPlayhead | null>(null);
   const keepPlayhead = () => {
+    ctl.cancelPendingPreview();
     const t = target();
     if (!t) return;
     const { start } = slotOf(t.index);
@@ -1148,6 +1151,7 @@ export function EditorScreen({
       !builtStatus.error &&
       builtStatus.clipStartsMs.length === clips.length,
     playOnOpen,
+    getTransportIntent: ctl.getTransportIntent,
     pause: ctl.pause,
     seekTo: ctl.seekTo,
     onNarrateStill: setPendingStill,
@@ -1329,6 +1333,7 @@ export function EditorScreen({
   );
 
   const openCaptions = () => {
+    ctl.cancelPendingPreview();
     haptics.tap();
     captionsTip.retire();
     if (captionStatus === 'no-model') {

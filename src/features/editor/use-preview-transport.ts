@@ -105,6 +105,7 @@ export function usePreviewTransport(
   // JS-side controller, created once: the worklets capture its functions (never the object,
   // which a worklet would copy and freeze).
   const [ctl] = useState(() => {
+    let intentSequence = 0;
     const c = {
       ref: null as PulsePreviewRef | null,
       inflight: false,
@@ -133,6 +134,12 @@ export function usePreviewTransport(
       placeSeq: 0,
       /** Play once the seeks in flight have landed (play from the start, at the end). */
       playAfterSeek: null as 'resume' | 'target' | null,
+      /** A recorder preview can still be waiting for live rows before it even sends a seek. */
+      getTransportIntent: () => intentSequence,
+      cancelPendingPreview: () => {
+        intentSequence++;
+        if (c.playAfterSeek === 'target') c.playAfterSeek = null;
+      },
       /** Where the playhead was last sent while paused: the preview settles on a whole frame, up
        * to one earlier, and the playhead stays here rather than following it there (on a word's
        * or a clip's exact start, the frame before is the end of the one before it). */
@@ -372,7 +379,7 @@ export function usePreviewTransport(
         c.ref?.play();
       },
       play: () => {
-        if (c.playAfterSeek === 'target') c.playAfterSeek = null;
+        c.cancelPendingPreview();
         c.cancelRetry();
         const ref = c.ref;
         if (!ref) return;
@@ -433,6 +440,7 @@ export function usePreviewTransport(
       },
       /** Pauses, and stops the playhead at once (the preview's own report follows). */
       pause: () => {
+        c.cancelPendingPreview();
         c.resumeAfterScrub = false;
         c.playAfterSeek = null;
         c.playRequestedAt = null;
@@ -533,7 +541,7 @@ export function usePreviewTransport(
       /** Move the playhead and the preview to `ms` (a tap, a selection). */
       seekTo: (ms: number, { allowEnd = false, playOnLanding = false } = {}) => {
         // A later selection supersedes a one-shot preview, even at the same time.
-        if (c.playAfterSeek === 'target') c.playAfterSeek = null;
+        c.cancelPendingPreview();
         c.jump = null;
         c.cancelPlace();
         const t = Math.max(0, Math.min(ms, allowEnd ? c.totalMs : c.totalMs - 1));
@@ -545,6 +553,7 @@ export function usePreviewTransport(
       },
       beginDrag: () => {
         const playing = c.wantsPlayback();
+        c.cancelPendingPreview();
         c.jump = null;
         c.playRequestedAt = null;
         c.cancelRetry();

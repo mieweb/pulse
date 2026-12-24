@@ -429,6 +429,27 @@ describe('preview initial placement', () => {
 });
 
 describe('preview seek reconciliation', () => {
+  it('distinguishes a newer transport or edit command from native readiness while awaiting Play', () => {
+    const { ctl } = usePreviewTransport();
+    const initial = ctl.getTransportIntent();
+    ctl.onReady(preview().ref);
+    ctl.setTotal(12000);
+    ctl.onStatus(ready(12000));
+    ctl.onTime(3000, false);
+    expect(ctl.getTransportIntent()).toBe(initial);
+    for (const act of [
+      ctl.play,
+      ctl.pause,
+      () => ctl.seekTo(4000),
+      ctl.beginDrag,
+      ctl.cancelPendingPreview,
+    ]) {
+      const before = ctl.getTransportIntent();
+      act();
+      expect(ctl.getTransportIntent()).not.toBe(before);
+    }
+  });
+
   it('waits for the recorder preview to reach zero through immediate and delayed swap retries', async () => {
     mockPlatform.OS = 'ios';
     const old = [gate(), gate(), gate()];
@@ -454,7 +475,7 @@ describe('preview seek reconciliation', () => {
     expect(native.ref.play).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['blur', 'seek', 'pause', 'timeout'] as const)(
+  it.each(['blur', 'seek', 'edit', 'pause', 'timeout'] as const)(
     'does not start a superseded recorder preview after %s',
     async (next) => {
       mockMountEffects = true;
@@ -466,6 +487,7 @@ describe('preview seek reconciliation', () => {
       ctl.seekTo(0, { playOnLanding: true });
       if (next === 'blur') mockCleanup!();
       if (next === 'seek') ctl.seekTo(3000);
+      if (next === 'edit') ctl.cancelPendingPreview();
       if (next === 'pause') ctl.toggle();
       if (next === 'timeout') jest.advanceTimersByTime(2000);
       landing.resolve(0);

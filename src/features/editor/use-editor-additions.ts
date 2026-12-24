@@ -66,6 +66,7 @@ export function useEditorAdditions({
   view,
   previewReady,
   playOnOpen,
+  getTransportIntent,
   pause,
   seekTo,
   recordAdded,
@@ -90,6 +91,7 @@ export function useEditorAdditions({
   /** The native preview is ready with this clip list, rather than the pre-insert timeline. */
   previewReady: boolean;
   playOnOpen?: boolean;
+  getTransportIntent: () => number;
   pause: () => void;
   seekTo: (ms: number, options?: { playOnLanding: boolean }) => void;
   /** One undo step for an addition. */
@@ -175,8 +177,20 @@ export function useEditorAdditions({
   const pendingGoal = useRef<{ goal: PlayheadGoal; until?: number } | null>(
     playOnOpen ? { goal: { previewClipIds: null } } : null,
   );
-  /** The playhead to `goal` (`playheadGoalMs`); false while its clip isn't in the list yet. */
+  // Snapshot once per visit, before the delayed return drain. An empty editor resets its
+  // transport while the first rows load, before there is a beat to select or scrub.
+  const previewIntent = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!focused) previewIntent.current = null;
+    else if (clips.length) previewIntent.current ??= getTransportIntent();
+  }, [focused, clips.length, getTransportIntent]);
+  const previewSuperseded = (goal: PlayheadGoal) =>
+    'previewClipIds' in goal &&
+    previewIntent.current !== null &&
+    previewIntent.current !== getTransportIntent();
+  /** A completed or superseded goal is consumed. Only a still-pending placement needs a retry. */
   const placeGoal = (goal: PlayheadGoal) => {
+    if (previewSuperseded(goal)) return true;
     const at = playheadGoalMs(goal, clipIds, layout.starts, layout.totalMs);
     if (at == null || !previewReady || !focused) return false;
     // Rows can arrive before the native timeline has rebuilt. Seeking its old item loses this
@@ -209,7 +223,7 @@ export function useEditorAdditions({
       return;
     }
     const goal = playheadGoal(returning, grouped.placeAfter);
-    if (!goal) return;
+    if (!goal || previewSuperseded(goal)) return;
     leaveEditMode();
     const placed = placeGoal(goal);
     // A place from the recorder resolves with any list, but one behind the clips just added puts
