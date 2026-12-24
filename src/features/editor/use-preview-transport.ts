@@ -132,7 +132,7 @@ export function usePreviewTransport(
       placing: false,
       placeSeq: 0,
       /** Play once the seeks in flight have landed (play from the start, at the end). */
-      playAfterSeek: false,
+      playAfterSeek: null as 'resume' | 'target' | null,
       /** Where the playhead was last sent while paused: the preview settles on a whole frame, up
        * to one earlier, and the playhead stays here rather than following it there (on a word's
        * or a clip's exact start, the frame before is the end of the one before it). */
@@ -221,10 +221,7 @@ export function usePreviewTransport(
                 c.jump.landedAt = Date.now();
               }
             }
-            if (c.playAfterSeek) {
-              c.playAfterSeek = false;
-              c.requestPlay();
-            }
+            c.finishLanding(landed);
           });
       },
       /** The seek in flight has gone unanswered too long. */
@@ -312,7 +309,7 @@ export function usePreviewTransport(
         c.buildFailed = previewBuildFailed(st);
         if (c.buildFailed) {
           c.jump = null;
-          c.playAfterSeek = false;
+          c.playAfterSeek = null;
           c.playRequestedAt = null;
         }
         setStatus(st);
@@ -344,7 +341,7 @@ export function usePreviewTransport(
        * until the next one is ready are no-ops instead of reaching a released view). */
       detach: () => {
         c.jump = null;
-        c.playAfterSeek = false;
+        c.playAfterSeek = null;
         c.playRequestedAt = null;
         c.clearHold();
         c.cancelRetry();
@@ -368,13 +365,14 @@ export function usePreviewTransport(
       },
       wantsPlayback: (): boolean =>
         c.playing ||
-        c.playAfterSeek ||
+        c.playAfterSeek != null ||
         (c.playRequestedAt != null && Date.now() - c.playRequestedAt < SEEK_GIVE_UP_MS),
       requestPlay: () => {
         c.playRequestedAt = Date.now();
         c.ref?.play();
       },
       play: () => {
+        if (c.playAfterSeek === 'target') c.playAfterSeek = null;
         c.cancelRetry();
         const ref = c.ref;
         if (!ref) return;
@@ -399,10 +397,24 @@ export function usePreviewTransport(
         }
         c.requestPlay();
       },
-      /** Play once the seeks in flight land, or once one of them goes unanswered too long. */
-      playAfterLanding: () => {
-        if (c.playAfterSeek) return;
-        c.playAfterSeek = true;
+      finishLanding: (landed: number | null) => {
+        const intent = c.playAfterSeek;
+        c.playAfterSeek = null;
+        // A requested start position must actually land. Ordinary resume can still play
+        // from the current frame if a seek fails or goes unanswered too long.
+        if (
+          intent === 'target' &&
+          (landed == null || c.target == null || missedSeek(landed, c.target, c.totalMs))
+        )
+          return;
+        if (intent) c.requestPlay();
+      },
+      /** Keep the seek's target through immediate and delayed native swap corrections. */
+      playAfterLanding: (intent: 'resume' | 'target' = 'resume') => {
+        if (!c.ref) return;
+        const watching = c.playAfterSeek != null;
+        c.playAfterSeek = intent;
+        if (watching) return;
         const watch = () =>
           setTimeout(() => {
             if (!c.playAfterSeek) return;
@@ -415,15 +427,14 @@ export function usePreviewTransport(
                 return watch();
               }
             }
-            c.playAfterSeek = false;
-            c.requestPlay();
+            c.finishLanding(null);
           }, SEEK_GIVE_UP_MS);
         watch();
       },
       /** Pauses, and stops the playhead at once (the preview's own report follows). */
       pause: () => {
         c.resumeAfterScrub = false;
-        c.playAfterSeek = false;
+        c.playAfterSeek = null;
         c.playRequestedAt = null;
         if (c.jump) c.jump.resume = false;
         c.ref?.pause();
@@ -520,7 +531,9 @@ export function usePreviewTransport(
         covered.set(1);
       },
       /** Move the playhead and the preview to `ms` (a tap, a selection). */
-      seekTo: (ms: number, { allowEnd = false } = {}) => {
+      seekTo: (ms: number, { allowEnd = false, playOnLanding = false } = {}) => {
+        // A later selection supersedes a one-shot preview, even at the same time.
+        if (c.playAfterSeek === 'target') c.playAfterSeek = null;
         c.jump = null;
         c.cancelPlace();
         const t = Math.max(0, Math.min(ms, allowEnd ? c.totalMs : c.totalMs - 1));
@@ -528,6 +541,7 @@ export function usePreviewTransport(
         c.afterBuild = null;
         timeMs.set(t);
         c.seek(t);
+        if (playOnLanding && AppState.currentState === 'active') c.playAfterLanding('target');
       },
       beginDrag: () => {
         const playing = c.wantsPlayback();
@@ -538,7 +552,7 @@ export function usePreviewTransport(
         c.dragging = true;
         c.target = null;
         c.afterBuild = null;
-        c.playAfterSeek = false;
+        c.playAfterSeek = null;
         if (playing) {
           c.ref?.pause();
           c.setPlayingState(false);

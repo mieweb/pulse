@@ -190,6 +190,7 @@ export function RecorderScreen({
     captureStill,
     reviewStill,
     stillPreview,
+    hasPendingStill,
     discardStill,
     acceptStill,
     savingStills,
@@ -673,15 +674,12 @@ export function RecorderScreen({
       recordingShown.set(recordingShownNow());
       return;
     }
-    // Only a tap that starts (or queues) a take waits: one that stops a take or takes back a
-    // queued one must act at once, or the queued take could start during the wait and this tap
-    // then stop it, leaving a short clip.
     if (starting && panel === 'more') setPanel(null);
-    if (starting && !micOff && !callActive) {
+    const prepareStart = async () => {
       await acquireForShutter();
-      if (opening.current || recordingShownNow()) return;
-    }
-    toggleRecording();
+      return !opening.current;
+    };
+    await toggleRecording(micOff || callActive ? undefined : prepareStart);
     recordingShown.set(recordingShownNow());
   }, [
     toggleRecording,
@@ -879,7 +877,14 @@ export function RecorderScreen({
   const handleClose = () => {
     if (opening.current) return;
     opening.current = true;
-    void finalizeRecording().then(() => onClose({ draftId: getDraftId() }));
+    void finalizeRecording().then(() => {
+      // Leaving would delete the only copy if the accepted photo failed to save.
+      if (stillPreview && hasPendingStill()) {
+        opening.current = false;
+        return;
+      }
+      onClose({ draftId: getDraftId() });
+    });
   };
   const historyDisabled =
     history.busy ||
@@ -1214,6 +1219,7 @@ export function RecorderScreen({
             <View style={styles.review}>
               <StillReview
                 saving={savingStills}
+                onClose={handleClose}
                 onRetake={discardStill}
                 onNarrate={() => void savePhoto('narrate')}
                 onDone={() => void savePhoto('save')}

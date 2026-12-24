@@ -5,7 +5,6 @@ import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  AppState,
   Dimensions,
   KeyboardAvoidingView,
   PixelRatio,
@@ -1149,9 +1148,6 @@ export function EditorScreen({
       !builtStatus.error &&
       builtStatus.clipStartsMs.length === clips.length,
     playOnOpen,
-    play: () => {
-      if (AppState.currentState === 'active') ctl.play();
-    },
     pause: ctl.pause,
     seekTo: ctl.seekTo,
     onNarrateStill: setPendingStill,

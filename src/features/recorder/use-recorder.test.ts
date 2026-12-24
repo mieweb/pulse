@@ -254,6 +254,50 @@ it('cleans up an empty reservation if the recorder closes while the project is b
   expect(mockDeleteDraft).toHaveBeenCalledTimes(1);
 });
 
+it('applies both hardware clicks when both arrive before audio focus is ready', async () => {
+  const recorder = readyRecorder();
+  const focus = Promise.withResolvers<boolean>();
+  const prepareStart = jest.fn(() => focus.promise);
+  const stop = jest.fn(async () => finish('/camera/quick.mov'));
+  let finish: (path: string) => void;
+  mockCreateRecorder.mockResolvedValueOnce({
+    filePath: '/camera/quick.mov',
+    startRecording: async (finished: (path: string) => void) => {
+      finish = finished;
+    },
+    stopRecording: stop,
+  });
+
+  const first = recorder.toggleRecording(prepareStart);
+  const second = recorder.toggleRecording(prepareStart);
+  expect(prepareStart).toHaveBeenCalledTimes(2);
+  expect(mockCreateRecorder).not.toHaveBeenCalled();
+  focus.resolve(true);
+  await Promise.all([first, second]);
+  expect(recorder.recordingShownNow()).toBe(false);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(mockCreateRecorder).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(mockAddSegment).toHaveBeenCalledTimes(1);
+});
+
+it('drops a pending start when navigation wins and never waits for focus to stop', async () => {
+  const recorder = readyRecorder();
+  const focus = Promise.withResolvers<boolean>();
+  const prepareStart = jest.fn(() => focus.promise);
+  const start = recorder.toggleRecording(prepareStart);
+  focus.resolve(false);
+  await start;
+  expect(mockCreateRecorder).not.toHaveBeenCalled();
+
+  recorder.toggleRecording();
+  expect(recorder.recordingShownNow()).toBe(true);
+  recorder.toggleRecording(prepareStart);
+  expect(recorder.recordingShownNow()).toBe(false);
+  expect(prepareStart).toHaveBeenCalledTimes(1);
+  await recorder.finalizeRecording();
+});
+
 it.each(['hold', 'tap'] as const)(
   'a hardware hold release only saves a take started by that hold (%s)',
   async (startedBy) => {
@@ -591,7 +635,10 @@ describe('capturing stills', () => {
     expect(renderRecorder().savingStills).toBe(false);
     await recorder.reviewStill();
     mockAddMediaClips.mockRejectedValueOnce(new Error('Disk full'));
-    await expect(recorder.acceptStill()).resolves.toBeNull();
+    const failed = recorder.acceptStill();
+    await recorder.finalizeRecording();
+    await expect(failed).resolves.toBeNull();
+    expect(recorder.hasPendingStill()).toBe(true);
     expect(mockShowToast).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     expect(renderRecorder().stillPreview).toBe('file:///retry.jpg');
@@ -635,6 +682,7 @@ describe('capturing stills', () => {
     conversion.resolve({ draftId: 'draft', added: ['saved'], skipped: [], cancelled: false });
     await closing;
     await expect(save).resolves.toEqual({ draftId: 'draft', clipId: 'saved' });
+    expect(recorder.hasPendingStill()).toBe(false);
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///wait.jpg']]);
   });
 

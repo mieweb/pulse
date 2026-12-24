@@ -132,23 +132,40 @@ export function StillShortcuts({
 }
 
 export function StillReview({
+  onClose,
   onRetake,
   onNarrate,
   onDone,
   saving,
 }: {
+  onClose: () => void;
   onRetake: () => void;
   onNarrate: () => void;
   onDone: () => void;
   saving: boolean;
 }) {
   return saving ? (
-    <ActivityIndicator
-      color="#fff"
-      accessible
-      accessibilityLabel="Saving photo"
-      accessibilityState={{ busy: true }}
-    />
+    <View style={styles.review}>
+      <GlassPill
+        style={[styles.pill, styles.action]}
+        accessible
+        accessibilityLabel="Saving photo"
+        accessibilityState={{ busy: true }}>
+        <ActivityIndicator color="#fff" />
+        <Text style={styles.title} maxFontSizeMultiplier={1.3}>
+          Saving photo
+        </Text>
+      </GlassPill>
+      <GlassPill style={styles.pill}>
+        <ActionButton
+          title="Close"
+          label="Close recorder"
+          icon="xmark"
+          onPress={onClose}
+          testID="recorder.closeWhileSaving"
+        />
+      </GlassPill>
+    </View>
   ) : (
     <View style={styles.review}>
       <GlassPill style={styles.pill}>

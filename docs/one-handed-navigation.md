@@ -27,6 +27,8 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 
 Tap the shutter to review a photo. The lower controls offer **Retake** to discard it,
 **Done** to save it and **Record voice** to save it and open narration at that beat.
+While the photo saves, **Close** stays beside **Saving photo**. It waits for the save
+and skips narration. If the save fails, the photo stays open for retry.
 To skip review, use **More → Tools → Capture still** or **Capture & narrate**.
 **+ → Capture still and narrate** also goes straight to narration. For an existing photo,
 use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
@@ -53,9 +55,10 @@ at the largest accessibility text size.
 [Before](../screenshots/validation/compact-camera/before.jpg) ·
 [After](../screenshots/validation/compact-camera/after.jpg) ·
 [More](../screenshots/validation/compact-camera/menu.jpg) ·
-[Photo review](../screenshots/validation/compact-camera/review.jpg)
+[Photo review](../screenshots/validation/compact-camera/review.jpg) ·
+[Saving photo](../screenshots/validation/compact-camera/saving.jpg)
 
-The iOS 27.3 simulator ran the 2.10.3 JavaScript bundle in a 2.10.2 simulator shell.
+The initial iOS 27.3 simulator checks ran the 2.10.3 JavaScript bundle in a 2.10.2 shell.
 The test harness simulated VisionCamera using [sample clips](../assets/dev/README.md#current-clips)
 from [Big Buck Bunny](https://peach.blender.org/)
 © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
@@ -65,6 +68,12 @@ the shutter and using **More → Record video** each added one video. Play start
 the beginning in both a new and an already-open editor on app-created projects.
 A manually seeded test project showed a black preview with both Play controls.
 The 4× target reported selection, but the simulated viewfinder stayed static.
+
+On an iPhone 17 simulator with the 2.10.3 shell, the harness delayed photo conversion
+by ten seconds. The accessibility tree showed a busy status and an 81 × 44 pt **Close**
+button at default text size. Tapping it during the delay kept the review visible until
+the photo was saved, then returned to the library with one new beat.
+
 Physical capture, microphone quality, reach with either hand, spoken screen-reader
 feedback and the Android layout still need device checks.
 

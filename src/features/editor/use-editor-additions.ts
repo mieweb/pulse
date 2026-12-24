@@ -66,7 +66,6 @@ export function useEditorAdditions({
   view,
   previewReady,
   playOnOpen,
-  play,
   pause,
   seekTo,
   recordAdded,
@@ -91,9 +90,8 @@ export function useEditorAdditions({
   /** The native preview is ready with this clip list, rather than the pre-insert timeline. */
   previewReady: boolean;
   playOnOpen?: boolean;
-  play: () => void;
   pause: () => void;
-  seekTo: (ms: number) => void;
+  seekTo: (ms: number, options?: { playOnLanding: boolean }) => void;
   /** One undo step for an addition. */
   recordAdded: (ids: string[], splits?: readonly SplitReceipt[], batchKey?: string) => void;
   /** Prevent Undo/Redo while preparing a batch; its first commit creates the history step. */
@@ -183,9 +181,9 @@ export function useEditorAdditions({
     if (at == null || !previewReady || !focused) return false;
     // Rows can arrive before the native timeline has rebuilt. Seeking its old item loses this
     // position when it is replaced; retain the goal until this clip list is ready to seek.
-    seekTo(at);
-    // The existing transport waits for the seek to land before starting playback.
-    if ('previewClipIds' in goal) play();
+    // A separate Play would supersede the paused seek, including its native swap retries.
+    if ('previewClipIds' in goal) seekTo(at, { playOnLanding: true });
+    else seekTo(at);
     return true;
   };
   const drainNow = (finishBatch = false) => {

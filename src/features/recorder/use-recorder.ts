@@ -874,7 +874,10 @@ export function useRecorder(
   // A tap acts on what the button shows. A queued start shows as recording, so a tap takes it
   // back, even once the clip ahead of it is in: until the queued start runs, `isRecordingRef`
   // can already read idle, and starting there would leave the queued take to follow.
-  function toggleRecording() {
+  async function toggleRecording(prepareStart?: () => Promise<boolean>) {
+    // Only a start waits for audio focus. Two hardware clicks can both arrive while idle.
+    // After focus, apply each toggle to the current take so the second click still stops it.
+    if (prepareStart && !recordingShownNow() && !(await prepareStart())) return;
     if (queuedStartRef.current) queueStart(null);
     else if (!isRecordingRef.current) recordingPromiseRef.current = startRecording();
     else if (!stopRequestedRef.current) stopRecording();
@@ -967,6 +970,7 @@ export function useRecorder(
     captureStill,
     reviewStill,
     stillPreview,
+    hasPendingStill: () => pendingStill.current != null,
     acceptStill,
     discardStill,
     savingStills,
