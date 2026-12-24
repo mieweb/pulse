@@ -42,6 +42,9 @@ PulseEditor `ac0e65e5` and the source Cordova plugin. Both ran at default text s
   to the AAR, the host needed only its Cordova rules. A new recording produced a JPEG poster.
   The Export preview played through the end and the completed result matched across the
   promise, event and inbox. Debug and Release APKs passed 16 KB ZIP alignment.
+  Compare the [0.1.0 stub response](../images/pulsekit-cordova/android-stub.png) with the
+  [recorder](../images/pulsekit-cordova/android-recorder.png) and
+  [editor](../images/pulsekit-cordova/android-editor.png) in the minified host.
 - **iOS 26.0, iPhone 17 Pro simulator, cordova-ios 8.2.0.** Imported an 18-second video,
   played and paused full screen at 1.5×, and returned to the editor with the same speed.
   The exported MP4 retained 18 seconds of video and audio. Relaunch recovered the result.
