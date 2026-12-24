@@ -4,7 +4,7 @@
 #
 # Release: the zip on the GitHub Release of PulseKit 0.0.0-dev that holds every *.xcframework at
 # its top level, checked against its SHA-256 from that release's SHA256SUMS. The committed file is
-# the 0.0.0-dev placeholder, which can't download; the release workflow writes the published one.
+# a local-only placeholder for the 0.0.0-dev npm package. The release workflow replaces it.
 #
 # Development: PULSEKIT_LOCAL=<folder of *.xcframework> (or a .zip of them) builds against a local
 # PulseKit. A folder is zipped into the system temp folder under a name that fingerprints every
@@ -14,12 +14,10 @@
 require 'digest'
 require 'tmpdir'
 
-PULSEKIT_RELEASE_URL = 'https://github.com/mieweb/pulse/releases/download/pulsekit-v0.0.0-dev/PulseKit-xcframeworks.zip'
-PULSEKIT_RELEASE_SHA256 = '0000000000000000000000000000000000000000000000000000000000000000'
-
-def pulsekit_source
+# CocoaPods evaluates this file inside the Pod module. Keep the picker and release data local.
+pulsekit_source = lambda do
   local = ENV.fetch('PULSEKIT_LOCAL', '')
-  return { :http => PULSEKIT_RELEASE_URL, :sha256 => PULSEKIT_RELEASE_SHA256 } if local.empty?
+  return { :http => 'https://github.com/mieweb/pulse/releases/download/pulsekit-v0.0.0-dev/PulseKit-xcframeworks.zip', :sha256 => '0000000000000000000000000000000000000000000000000000000000000000' } if local.empty?
 
   path = File.expand_path(local)
   return { :http => "file://#{path}" } if File.file?(path)
@@ -53,12 +51,12 @@ end
 
 Pod::Spec.new do |s|
   s.name = 'PulseKit'
-  # Lockstep with the embed packages (AD18).
-  s.version = '0.0.0-dev'
+  # Published pods use the embed package version (AD18).
+  s.version = '0.0.0'
   s.summary = 'Pulse, the video recorder and editor, as frameworks a host app presents.'
   s.homepage = 'https://github.com/mieweb/pulse'
   s.author = 'mieweb'
-  s.source = pulsekit_source
+  s.source = pulsekit_source.call
   # Capacitor's floor; Pulse's own (iOS 16.4, iPhone) is checked at run time by info().supported.
   s.platform = :ios, '15.0'
   s.vendored_frameworks = '*.xcframework'

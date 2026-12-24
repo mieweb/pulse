@@ -25,3 +25,45 @@
 # whisper.rn: its JNI callbacks resolve these classes by name (the rule app.json's
 # expo-build-properties `extraProguardRules` gives the standalone app).
 -keep class com.rnwhisper.** { *; }
+
+# VisionCamera registers this helper by its JNI descriptor when the recorder opens. R8 can
+# otherwise remove the entire class even when the native method names are preserved.
+-keep class com.margelo.nitro.camera.utils.NativeBufferHelper { *; }
+
+# The fused build joins project rules but omits consumer rules from prebuilt AARs. CameraX
+# looks up the default provider by its manifest name, and the GIF decoder calls Java via JNI.
+# Mirror camera-camera2, camera-core and com.github.penfeizhou.android.animation:gif.
+-keep public class androidx.camera.camera2.Camera2Config$DefaultProvider { *; }
+-keepclassmembers class * extends android.hardware.camera2.CameraCaptureSession$CaptureCallback {
+    public void onReadoutStarted(android.hardware.camera2.CameraCaptureSession,android.hardware.camera2.CaptureRequest,long,long);
+}
+-keep,allowshrinking class ** extends androidx.camera.core.impl.Quirk
+-keep class com.github.penfeizhou.animation.io.Reader { *; }
+-keep class com.github.penfeizhou.animation.gif.io.GifReader { *; }
+-keep class com.github.penfeizhou.animation.gif.decode.GifFrame { *; }
+
+# Media3's PlayerView and PlayerControlView reflect on these ExoPlayer methods. Without
+# media3-ui's rules the preview can crash as playback ends and the controls reappear.
+-keep interface androidx.media3.exoplayer.ExoPlayer {
+    void setImageOutput(androidx.media3.exoplayer.image.ImageOutput);
+    void setScrubbingModeEnabled(boolean);
+    boolean isScrubbingModeEnabled();
+}
+-keep interface androidx.media3.exoplayer.image.ImageOutput {
+    void onImageAvailable(long, android.graphics.Bitmap);
+}
+-keep class androidx.media3.transformer.CompositionPlayer {
+    void setScrubbingModeEnabled(boolean);
+    boolean isScrubbingModeEnabled();
+}
+
+# Media3's frame extractor loads these video effects by reflection to make thumbnails.
+# Keep the members from media3-exoplayer even when a host never calls setVideoEffects.
+-keep class androidx.media3.effect.SingleInputVideoGraph$Factory {
+    <init>(androidx.media3.common.VideoFrameProcessor$Factory);
+}
+-keep class androidx.media3.effect.DefaultVideoFrameProcessor$Factory$Builder {
+    <init>();
+    androidx.media3.effect.DefaultVideoFrameProcessor$Factory build();
+    androidx.media3.effect.DefaultVideoFrameProcessor$Factory$Builder setEnableReplayableCache(boolean);
+}

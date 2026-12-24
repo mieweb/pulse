@@ -25,7 +25,12 @@ function nativePulse(cap: unknown): boolean {
 function registerPulse(cap: object): unknown {
   if (registered.has(cap)) return registered.get(cap);
   const register = read(cap, 'registerPlugin');
-  if (typeof register !== 'function') return null;
+  // Capacitor 8's injected bridge already exposes native plugins. A minimal page that
+  // hasn't bundled @capacitor/core has Plugins.Pulse but no registerPlugin helper.
+  if (typeof register !== 'function') {
+    const native = read(read(cap, 'Plugins'), PLUGIN);
+    return typeof read(native, 'call') === 'function' ? native : null;
+  }
   let plugin: unknown;
   try {
     plugin = (register as (name: string) => unknown).call(cap, PLUGIN);

@@ -312,22 +312,23 @@ PulseKit is Pulse packaged for other apps: a Capacitor or Cordova app opens Puls
 record, edit or export one video, and gets one result back. Pulse then uploads the video to the
 app's own server through PulseVault, carrying on after Pulse closes and with the phone locked, or
 hands the app the finished MP4 instead. The app's own screens list each signed-in person's drafts
-and their upload states without opening Pulse. It runs on iPhone with iOS 16.4 or later, and, in a
-Capacitor app, on Android phones with Android 7.0 or later ([Android setup](docs/embedding/android.md)).
-The Cordova plugin's Android side is still a stub: `isAvailable()` is false there, and the app shows
-its own fallback.
+and their upload states without opening Pulse. Both plugins support iPhone with iOS 16.4 or later
+and Android phones with Android 10 or later ([Android setup](docs/embedding/android.md)).
+For Cordova, use the [source packages](docs/embedding/cordova.md) until the next release.
+The 0.1.0 plugin has an Android stub and a CocoaPods loading error.
 
-| Package                                                        | Used by        | What it is                                                         |
-| -------------------------------------------------------------- | -------------- | ------------------------------------------------------------------ |
-| [`@mieweb/pulse-embed`](embed/packages/pulse-embed/)           | Every host     | The client your page calls, its types, React hooks and a test fake |
-| [`@mieweb/capacitor-pulse`](embed/packages/capacitor-pulse/)   | Capacitor 8    | The native plugin: Swift Package Manager on iOS, Maven on Android  |
-| [`cordova-plugin-pulse`](embed/packages/cordova-plugin-pulse/) | cordova-ios 8+ | The native plugin, through CocoaPods                               |
+| Package                                                        | Used by     | What it is                                                         |
+| -------------------------------------------------------------- | ----------- | ------------------------------------------------------------------ |
+| [`@mieweb/pulse-embed`](embed/packages/pulse-embed/)           | Every host  | The client your page calls, its types, React hooks and a test fake |
+| [`@mieweb/capacitor-pulse`](embed/packages/capacitor-pulse/)   | Capacitor 8 | The native plugin: Swift Package Manager on iOS, Maven on Android  |
+| [`cordova-plugin-pulse`](embed/packages/cordova-plugin-pulse/) | Cordova     | The native plugin through CocoaPods on iOS and Maven on Android    |
 
-The three are published together, at one version, as release candidates (prereleases) on the npm
-`rc` tag. In a Capacitor app:
+Keep the client and plugin at the same version. Until npm publication, install from the
+[GitHub Release](docs/embedding/README.md#versions). For Capacitor 8 with PulseKit 0.1.0:
 
 ```sh
-npm install --save-exact @mieweb/pulse-embed@rc @mieweb/capacitor-pulse@rc
+BASE=https://github.com/mieweb/pulse/releases/download/pulsekit-v0.1.0
+npm install --save-exact "$BASE/mieweb-pulse-embed-0.1.0.tgz" "$BASE/mieweb-capacitor-pulse-0.1.0.tgz"
 npx cap sync ios
 ```
 
