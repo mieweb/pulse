@@ -32,6 +32,8 @@ export type RecorderCloseResult = {
    * into it before `onClose` runs. An empty draft stays available if its history can restore clips.
    */
   draftId: string | null;
+  /** A saved beat remains after the final take and pending edits have settled. */
+  hasClips: boolean;
 };
 
 /**

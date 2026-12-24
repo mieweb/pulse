@@ -96,8 +96,10 @@ flowchart TB
 
 - On iPhone, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
-  project**: **Blank project** opens the camera, while creating a new **Summary** opens its
-  collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
+  project**. Choose **Blank project** to open the camera. After your first video or saved photo,
+  tap **✕** at the lower left to start editing. If the project is empty, **✕** takes you back
+  to the library. A new **Summary** opens its collected beats in the recorder.
+  Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
 - Tap the project title or its pencil above the preview to open **Project details**. The lower
   toolbar’s **Description** button opens the same sheet with the description ready to edit.

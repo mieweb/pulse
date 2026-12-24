@@ -47,6 +47,12 @@ The beat strip below the shutter shows thumbnails and durations. Tap a thumbnail
 that beat, or tap **Play** beside the total duration to play from the start in the editor.
 The lens selector sits between **Close** and **More** at the bottom.
 
+From **New project → Blank project**, tap the lower-left **✕** to finish recording.
+If a take is still running, Pulse saves it first. A project with a saved beat opens in
+Edit, paused at the beginning. Closing Edit returns to the library. If no beats remain,
+**✕** returns directly to the library. When you open the camera from Edit, **✕** returns
+to that same editor.
+
 On the iPhone 17 simulator at 402 × 874 pt, the shutter center moved from 602 to 703 pt
 below the top edge. The strip went from 108 to 44 pt tall. The same five beats fit on an
 iPhone SE (3rd generation). The SE also showed the menu, camera tools and photo review
@@ -72,7 +78,16 @@ The 4× target reported selection, but the simulated viewfinder stayed static.
 On an iPhone 17 simulator with the 2.10.3 shell, the harness delayed photo conversion
 by ten seconds. The accessibility tree showed a busy status and an 81 × 44 pt **Close**
 button at default text size. Tapping it during the delay kept the review visible until
-the photo was saved, then returned to the library with one new beat.
+the photo was saved, then left the recorder with one new beat.
+
+On the same simulator at default text size, **✕** opened Edit after a video, during a
+hands-free take, immediately after release and after **Done** on a photo. It returned to
+the library with an empty strip, including immediately after Undo removed the only beat.
+Opening the camera from Edit and closing it returned to that editor with or without a new beat.
+
+[Recorder with one beat](../screenshots/validation/compact-camera/close-camera.jpg) ·
+[Before ✕ opened the library](../screenshots/validation/compact-camera/close-before.jpg) ·
+[After ✕ opens Edit](../screenshots/validation/compact-camera/close-after.jpg)
 
 Physical capture, microphone quality, reach with either hand, spoken screen-reader
 feedback and the Android layout still need device checks.

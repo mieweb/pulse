@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 
 import { anchorToRouteParam } from '@/core/clip-anchor';
-import type { RecorderEditAt } from '@/features/recorder/contract';
+import type { RecorderCloseResult, RecorderEditAt } from '@/features/recorder/contract';
 
 /** The stack as this route sees it: enough to tell which screen is under this one. */
 type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
@@ -26,6 +26,12 @@ export function editorBelow(state: StackState | undefined, draftId: string): boo
 export function closeToHome() {
   if (router.canGoBack()) router.back();
   else router.replace('/');
+}
+
+/** Finish a new project in Edit. Closing that editor should lead back to the library. */
+export function closeBlankProject({ draftId, hasClips }: RecorderCloseResult) {
+  if (draftId && hasClips) router.replace({ pathname: '/editor', params: { draftId } });
+  else closeToHome();
 }
 
 /** Preserve a visible recorder's draft and insert point. Coalesce taps queued from another screen. */

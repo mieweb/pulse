@@ -25,6 +25,7 @@ import { insertionPicker, type InsertionSelection } from '@/features/recorder/in
 import { useScreenFocusEffect, useScreenFocused } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
+import { segmentsForDraft } from '@/db/drafts';
 import { getSetting, setSetting } from '@/db/settings';
 import type { Segment } from '@/db/schema';
 import { GlassPill } from '@/components/glass-pill';
@@ -847,7 +848,7 @@ export function RecorderScreen({
   if (!permissions.ready) return <ThemedView style={styles.fill} />;
   if (!permissions.granted) {
     return (
-      <CloseAction.Provider value={() => onClose({ draftId })}>
+      <CloseAction.Provider value={() => onClose({ draftId, hasClips: false })}>
         <PermissionGate blocked={permissions.blocked} onRequest={permissions.request} />
       </CloseAction.Provider>
     );
@@ -876,17 +877,27 @@ export function RecorderScreen({
   // Close: finalize any in-flight clip (saving it into the draft) before the shell leaves, so the
   // segment isn't lost when the camera unmounts. (Hooks above the early returns register the same
   // finalize for navigation from outside, see `registerRecorder`.)
-  const handleClose = () => {
+  const handleClose = async () => {
     if (opening.current) return;
     opening.current = true;
-    void finalizeRecording().then(() => {
-      // Leaving would delete the only copy if the accepted photo failed to save.
-      if (stillPreview && hasPendingStill()) {
+    try {
+      if (!(await finalizeRecording())) {
         opening.current = false;
         return;
       }
-      onClose({ draftId: getDraftId() });
-    });
+      await flushDraftWrites();
+      // A blank project can have a reserved ID. The live strip can also lag a first
+      // take saved by this very tap, or an Undo that removed the last beat.
+      const id = getDraftId();
+      onClose({ draftId: id, hasClips: !!id && !!segmentsForDraft(id).limit(1).get() });
+    } catch (error) {
+      opening.current = false;
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t close the recorder',
+        message: userMessage(error, 'Try again.', 'close recorder'),
+      });
+    }
   };
   const historyDisabled =
     history.busy ||
