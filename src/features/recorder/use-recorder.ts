@@ -896,13 +896,13 @@ export function useRecorder(
     }
   }
 
-  // Stop an in-flight recording and wait for its clip to be persisted into the draft. Called before
-  // leaving the screen (the close button) so the segment is saved instead of being lost when the
-  // camera tears down. No-op when idle.
+  // All exits must leave the review mounted if a photo still needs a decision or a failed
+  // save left its only copy here. Read the ref after the writes, even on an external exit.
   async function finalizeRecording() {
     queueStart(null);
     if (isRecordingRef.current) stopRecording();
     await Promise.all([recordingPromiseRef.current, stillWrites.current]);
+    return pendingStill.current == null;
   }
 
   function endHoldRecording() {

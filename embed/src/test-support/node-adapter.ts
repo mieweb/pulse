@@ -511,8 +511,8 @@ export async function createNodePulse(o: NodePulseOptions): Promise<NodePulse> {
     const store = createFlowStore({ requestId, request, onEnd: (s) => void finish(f, s) });
     const controller = createFlowController(store, requestId);
     const letGo = holdFlowDraft(() => store.state().draftId);
-    const stopClose = embedChannel().handle('close', async (args) => {
-      await controller.hostClose(args.discard === true);
+    const stopClose = embedChannel().handle('close', async (args, callId) => {
+      await controller.hostClose(args.discard === true, callId);
       return null;
     });
     f.cleanup = () => {

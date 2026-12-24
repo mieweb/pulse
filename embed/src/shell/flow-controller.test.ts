@@ -28,7 +28,8 @@ import { createUiSender, type UiFields } from './messaging';
 const mockDrafts = new Map<string, DraftRead>();
 let mockLibrary: typeof import('./library') | null = null;
 let mockOnScreen: { place: null; draftId: string | null } | null = null;
-let mockFinalize: () => Promise<void> = async () => {};
+let mockFinalize: () => Promise<boolean> = async () => true;
+let mockPendingPhoto = false;
 let mockUndoCheckpoint: () => Promise<void> = async () => {};
 const mockSave =
   jest.fn<(opts: { requestId: string; exportPath: string }) => Promise<Record<string, FileRef>>>();
@@ -39,6 +40,7 @@ jest.mock('@/core/undo-write-barrier', () => ({
 }));
 jest.mock('@/features/recorder/recorder-presence', () => ({
   finalizeRecorders: () => mockFinalize(),
+  recorderHasPendingStill: () => mockPendingPhoto,
   recorderOnScreen: () => mockOnScreen,
 }));
 jest.mock('./library', () => ({
@@ -81,9 +83,9 @@ const draft = (
 });
 const ref = (rel: string): FileRef => ({ rel, path: `/docs/${rel}`, webUrl: '', bytes: 1 });
 
-function flow() {
+function flow(ui?: (fields: UiFields) => void) {
   const store = createFlowStore({ requestId: 'r1', request: record, onEnd: () => {} });
-  const controller = createFlowController(store, 'r1');
+  const controller = createFlowController(store, 'r1', ui);
   controller.attach(null);
   store.dispatch({ type: 'mounted' });
   return { store, controller };
@@ -98,6 +100,7 @@ function takeInFlight(draftId: string) {
     await landed;
     mockDrafts.set(draftId, draft(draftId, 1));
     mockOnScreen = { place: null, draftId };
+    return true;
   };
   return land;
 }
@@ -105,7 +108,8 @@ function takeInFlight(draftId: string) {
 beforeEach(() => {
   mockDrafts.clear();
   mockOnScreen = null;
-  mockFinalize = async () => {};
+  mockFinalize = async () => true;
+  mockPendingPhoto = false;
   mockUndoCheckpoint = async () => {};
   mockSave.mockReset();
 });
@@ -143,6 +147,86 @@ describe('a failure', () => {
 });
 
 describe("the host's close", () => {
+  it('renews only a slow photo save, cancels that close on failure and lets a retry close', async () => {
+    jest.useFakeTimers();
+    const sent: UiFields[] = [];
+    const { store, controller } = flow(createUiSender((fields) => sent.push(fields)));
+    mockPendingPhoto = true;
+    let finish!: (saved: boolean) => void;
+    mockFinalize = () => new Promise((resolve) => (finish = resolve));
+    const closing = controller.hostClose(false, 'n-1');
+    expect(sent).toEqual([{ photoClose: { callId: 'n-1', state: 'saving' } }]);
+    await jest.advanceTimersByTimeAsync(5100);
+    expect(sent).toEqual([
+      { photoClose: { callId: 'n-1', state: 'saving' } },
+      { photoClose: { callId: 'n-1', state: 'saving' } },
+      { photoClose: { callId: 'n-1', state: 'saving' } },
+    ]);
+    finish(false);
+    await closing;
+    expect(sent.at(-1)).toEqual({ photoClose: { callId: 'n-1', state: 'blocked' } });
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(sent).toHaveLength(4);
+    expect(store.state().end).toBeNull();
+
+    const retry = controller.hostClose(false, 'n-2');
+    expect(sent.at(-1)).toEqual({ photoClose: { callId: 'n-2', state: 'saving' } });
+    mockPendingPhoto = false;
+    mockDrafts.set('d1', draft('d1', 1));
+    mockOnScreen = { place: null, draftId: 'd1' };
+    finish(true);
+    await retry;
+    expect(store.state().end).toMatchObject({ status: 'closed', reason: 'host', draftId: 'd1' });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the normal watchdog for a recorder that never answers without a pending photo', async () => {
+    jest.useFakeTimers();
+    const sent: UiFields[] = [];
+    const { controller } = flow((fields) => sent.push(fields));
+    const land = takeInFlight('d1');
+    const closing = controller.hostClose(false, 'n-1');
+    await jest.advanceTimersByTimeAsync(6000);
+    expect(sent).toEqual([]);
+    land();
+    await closing;
+  });
+
+  it('honors an explicit shared-phone discard even when the photo could not save', async () => {
+    const sent: UiFields[] = [];
+    const { store, controller } = flow((fields) => sent.push(fields));
+    mockPendingPhoto = true;
+    mockFinalize = async () => false;
+    mockOnScreen = { place: null, draftId: 'd1' };
+    mockDrafts.set('d1', draft('d1', 1));
+    await controller.hostClose(true, 'n-1');
+    expect(sent).toEqual([]);
+    expect(store.state().end).toMatchObject({ status: 'canceled', reason: 'host' });
+    expect(store.state().deleteDraft).toBe('d1');
+  });
+
+  it('immediately renews a replacement close and gives a later discard priority', async () => {
+    jest.useFakeTimers();
+    const sent: UiFields[] = [];
+    const { store, controller } = flow((fields) => sent.push(fields));
+    mockPendingPhoto = true;
+    let finish!: (saved: boolean) => void;
+    const save = new Promise<boolean>((resolve) => (finish = resolve));
+    mockFinalize = () => save;
+    const first = controller.hostClose(false, 'n-1');
+    await jest.advanceTimersByTimeAsync(4900);
+    const second = controller.hostClose(false, 'n-2');
+    expect(sent.at(-1)).toEqual({ photoClose: { callId: 'n-2', state: 'saving' } });
+    const discard = controller.hostClose(true, 'n-3');
+    mockPendingPhoto = false;
+    mockOnScreen = { place: null, draftId: 'd1' };
+    mockDrafts.set('d1', draft('d1', 1));
+    finish(true);
+    await Promise.all([first, second, discard]);
+    expect(store.state().deleteDraft).toBe('d1');
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('waits for an addition Undo checkpoint before observing the final draft and ending', async () => {
     const { store, controller } = flow();
     mockDrafts.set('d1', draft('d1', 2));
@@ -156,7 +240,7 @@ describe("the host's close", () => {
       await pending;
       mockDrafts.set('d1', { ...draft('d1', 0), retainedUndo: true });
     };
-    const closing = controller.hostClose(false);
+    const closing = controller.hostClose(false, 'n-1');
     for (let turn = 0; turn < 8; turn++) await Promise.resolve();
     expect(store.state().end).toBeNull();
     expect(store.state().clipCount).toBe(2);
@@ -172,7 +256,7 @@ describe("the host's close", () => {
   it('saves the take first; with discard the new draft goes', async () => {
     const { store, controller } = flow();
     const land = takeInFlight('d1');
-    const closing = controller.hostClose(true);
+    const closing = controller.hostClose(true, 'n-1');
     land();
     await closing;
     expect(store.state().end).toMatchObject({ status: 'canceled', reason: 'host' });
@@ -182,7 +266,7 @@ describe("the host's close", () => {
   it('keeps the take without discard', async () => {
     const { store, controller } = flow();
     const land = takeInFlight('d1');
-    const closing = controller.hostClose(false);
+    const closing = controller.hostClose(false, 'n-1');
     land();
     await closing;
     expect(store.state().end).toMatchObject({ status: 'closed', reason: 'host', draftId: 'd1' });
@@ -195,7 +279,7 @@ describe("the host's close", () => {
     store.dispatch({ type: 'edit' });
     store.dispatch({ type: 'export' });
     controller.sending(true);
-    await controller.hostClose(false);
+    await controller.hostClose(false, 'n-1');
     expect(store.state().end).toBeNull();
     controller.sent({ draftId: 'd1', sentAt: 5, clientKey: 'i:d1:ab', draftKey: 'i:d1' });
     expect(store.state().end).toMatchObject({ status: 'completed', mode: 'pulse' });
@@ -229,7 +313,7 @@ describe("the host's close", () => {
     store.dispatch({ type: 'edit' });
     store.dispatch({ type: 'export' });
     controller.sending(true);
-    await controller.hostClose(false);
+    await controller.hostClose(false, 'n-1');
     controller.sending(false);
     expect(store.state().end).toMatchObject({ status: 'closed', reason: 'host', draftId: 'd1' });
   });
@@ -370,7 +454,7 @@ describe('attach', () => {
       const controller = createFlowController(store, 'r3');
       expect(controller.attach('d1')).toBe(true);
       store.dispatch({ type: 'mounted' });
-      await controller.hostClose(false);
+      await controller.hostClose(false, 'n-1');
       expect(flowResult(store.state(), 9)).toMatchObject({ draftId: 'd1', context });
     },
   );
@@ -427,7 +511,7 @@ describe('record → Keep draft → edit, on the real library', () => {
     const controller = createFlowController(store, 'r4');
     expect(controller.attach(id)).toBe(true);
     store.dispatch({ type: 'mounted' });
-    await controller.hostClose(false);
+    await controller.hostClose(false, 'n-1');
     expect(flowResult(store.state(), 9)?.context).toEqual(placed);
   });
 
@@ -455,6 +539,26 @@ describe('back and native pops', () => {
     return f;
   }
   const screens = (f: ReturnType<typeof flow>) => f.store.getSnapshot().items.map((i) => i.screen);
+
+  it('keeps photo review open for Back, Close and a native pop until the shot is resolved', async () => {
+    const f = flow();
+    mockDrafts.set('d1', draft('d1', 1));
+    f.controller.observe('d1');
+    f.store.dispatch({ type: 'edit' });
+    f.store.dispatch({ type: 'addClips', anchor: { at: 'end' } });
+    const key = f.store.getSnapshot().items[2].key;
+    mockPendingPhoto = true;
+    mockFinalize = async () => !mockPendingPhoto;
+    await f.controller.back();
+    await f.controller.close();
+    await f.controller.nativePopped(key);
+    expect(screens(f)).toEqual(['recorder', 'editor', 'recorder']);
+    expect(f.store.state().sheet).toBeNull();
+    expect(f.store.state().end).toBeNull();
+    mockPendingPhoto = false;
+    await f.controller.back();
+    expect(screens(f)).toEqual(['recorder', 'editor']);
+  });
 
   it('moves one level for a double tap', async () => {
     const f = deep();

@@ -372,6 +372,7 @@ export function RecorderScreen({
   useEffect(() => {
     mounted.current = {
       finalize: finalizeRecording,
+      hasPendingStill,
       place: () => newDraft.context,
       draftId: getDraftId,
       ensureDraft,
@@ -382,7 +383,8 @@ export function RecorderScreen({
   useEffect(
     () =>
       registerRecorder({
-        finalize: () => mounted.current?.finalize() ?? Promise.resolve(),
+        finalize: () => mounted.current?.finalize() ?? Promise.resolve(true),
+        hasPendingStill: () => mounted.current?.hasPendingStill() ?? false,
         place: () => mounted.current?.place() ?? null,
         draftId: () => mounted.current?.draftId() ?? null,
         ensureDraft: () => mounted.current?.ensureDraft() ?? Promise.reject(new Error('unmounted')),

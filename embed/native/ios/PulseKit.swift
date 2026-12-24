@@ -168,6 +168,8 @@ public final class PulseKit: NSObject {
     /// Every `open` waiting for this request: the first, and any with the same requestId.
     var waiters: [(callId: String, reply: (PulseReply) -> Void)]
     var forceClose: DispatchWorkItem?
+    /// Only the current non-discard close may wait for a photo or refuse to leave it behind.
+    var photoCloseId: String?
     /// The last `pulse.ui` `sending`: a Send (merge, then the host's confirm) is running.
     var sending = false
     /// The `pulse.cmd` callIds sent while this flow was open; `finish` drops the ones still
@@ -740,7 +742,8 @@ public final class PulseKit: NSObject {
     guard let flow else { return respond(.success(req.callId)) }
     var args = req.args
     if args["reason"] == nil { args["reason"] = .string("host") }
-    sendCommand("close", args: .object(args))
+    let id = sendCommand("close", args: .object(args))
+    flow.photoCloseId = args["discard"]?.bool == true ? nil : id
     if flow.forceClose == nil { armForceClose(flow) }
     respond(.success(req.callId))
   }
@@ -965,6 +968,17 @@ public final class PulseKit: NSObject {
       if let sending = message["sending"]?.bool, sending != flow.sending {
         flow.sending = sending
         if flow.forceClose != nil { armForceClose(flow) }
+      }
+      if let photo = message["photoClose"], let id = photo["callId"]?.string,
+        id == flow.photoCloseId, flow.forceClose != nil
+      {
+        switch photo["state"]?.string {
+        case "saving": armForceClose(flow)
+        case "blocked":
+          flow.forceClose?.cancel()
+          flow.forceClose = nil
+        default: break
+        }
       }
     default:
       break

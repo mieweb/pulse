@@ -20,6 +20,7 @@ import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { offerRecorderPlace } from '@/features/recorder/link-place';
 import {
   finalizeRecorders,
+  recorderHasPendingStill,
   recorderOnScreen,
   recordersGone,
 } from '@/features/recorder/recorder-presence';
@@ -139,6 +140,7 @@ type PlaceLink = UploadDeepLink & { place: LinkPlace };
 const openRecorder = createRecorderOpener({
   sheetGone: () => pairingSheetPresence.whenGone(SCREEN_GONE_TIMEOUT_MS),
   finalizeRecorders,
+  recorderHasPendingStill,
   flushDraftWrites,
   findOpenDraft: findOpenDraftForContext,
   recorderOnScreen,

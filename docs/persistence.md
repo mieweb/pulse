@@ -14,6 +14,9 @@ receipts of sent videos and this install's own settings. Those are covered from
 Tapping the recorder shutter keeps a temporary photo and its insertion point for review.
 **Retake** discards the file without adding a beat or an Undo step. **Done** and **Record voice**
 save the photo at that insertion point. If saving fails, the photo stays available for retry.
+A pairing link or a normal PulseKit close waits for the save and leaves the review open
+if the photo still needs a decision. An explicit [host discard](embedding/contract.md#closeoptions)
+still ends the flow.
 **Record voice** opens narration on the saved beat, which stays in the draft even if the user
 closes narration without recording.
 

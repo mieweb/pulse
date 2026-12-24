@@ -596,6 +596,7 @@ describe('capturing stills', () => {
     await Promise.all([recorder.reviewStill(), recorder.reviewStill(), recorder.captureStill()]);
     expect(mockCapturePhoto).toHaveBeenCalledTimes(1);
     expect(renderRecorder().stillPreview).toBe('file:///review.jpg');
+    await expect(recorder.finalizeRecording()).resolves.toBe(false);
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     recorder.importMedia();
     recorder.toggleRecording();
@@ -603,6 +604,7 @@ describe('capturing stills', () => {
     expect(mockCreateRecorder).not.toHaveBeenCalled();
     recorder.discardStill();
     expect(renderRecorder().stillPreview).toBeNull();
+    await expect(recorder.finalizeRecording()).resolves.toBe(true);
     expect(mockAddMediaClips).not.toHaveBeenCalled();
     expect(mockCreateDraft).not.toHaveBeenCalled();
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///review.jpg']]);
@@ -636,9 +638,10 @@ describe('capturing stills', () => {
     await recorder.reviewStill();
     mockAddMediaClips.mockRejectedValueOnce(new Error('Disk full'));
     const failed = recorder.acceptStill();
-    await recorder.finalizeRecording();
+    await expect(recorder.finalizeRecording()).resolves.toBe(false);
     await expect(failed).resolves.toBeNull();
     expect(recorder.hasPendingStill()).toBe(true);
+    await expect(recorder.finalizeRecording()).resolves.toBe(false);
     expect(mockShowToast).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     expect(renderRecorder().stillPreview).toBe('file:///retry.jpg');
@@ -646,6 +649,7 @@ describe('capturing stills', () => {
       draftId: 'draft',
       clipId: 'retry.jpg',
     });
+    await expect(recorder.finalizeRecording()).resolves.toBe(true);
     expect(mockCapturePhoto).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///retry.jpg']]);
   });
@@ -681,6 +685,7 @@ describe('capturing stills', () => {
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     conversion.resolve({ draftId: 'draft', added: ['saved'], skipped: [], cancelled: false });
     await closing;
+    expect(closed).toHaveBeenCalledWith(true);
     await expect(save).resolves.toEqual({ draftId: 'draft', clipId: 'saved' });
     expect(recorder.hasPendingStill()).toBe(false);
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///wait.jpg']]);

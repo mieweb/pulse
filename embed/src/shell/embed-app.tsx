@@ -76,8 +76,8 @@ function EmbedFlow({ plan, namespace }: { plan: OpenPlan; namespace: string | un
   // The host's close (`pulse.cmd close {reason, discard?}`), for as long as this flow is up.
   useEffect(
     () =>
-      embedChannel().handle('close', async (args) => {
-        await controller.hostClose(args.discard === true);
+      embedChannel().handle('close', async (args, callId) => {
+        await controller.hostClose(args.discard === true, callId);
         return null;
       }),
     [controller],

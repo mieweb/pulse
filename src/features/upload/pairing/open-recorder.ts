@@ -19,7 +19,8 @@ export type RecorderTarget = {
 export type OpenRecorderDeps = {
   /** Resolves once the pairing sheet has finished closing (or a timeout has passed). */
   sheetGone(): Promise<void>;
-  finalizeRecorders(): Promise<void>;
+  finalizeRecorders(): Promise<boolean>;
+  recorderHasPendingStill(): boolean;
   flushDraftWrites(): Promise<void>;
   findOpenDraft(context: DraftContext): Promise<string | null>;
   /** The recorder on top of the stack, if one is (`recorderOnScreen`). */
@@ -78,7 +79,8 @@ export async function showRecorder(target: RecorderTarget, deps: OpenRecorderDep
   const context: DraftContext = { server: target.server, ref: target.ref };
   const draftId = await within(
     (async () => {
-      await deps.finalizeRecorders();
+      // A failed photo save leaves the only copy on the recorder's review screen.
+      if (!(await deps.finalizeRecorders())) throw new Error('Recorder is not ready to close');
       await deps.flushDraftWrites();
       return deps.findOpenDraft(context);
     })(),
@@ -91,6 +93,8 @@ export async function showRecorder(target: RecorderTarget, deps: OpenRecorderDep
       ? onScreen.draftId === draftId
       : draftId === null && samePlace(onScreen.place, context));
   if (!alreadyThere) {
+    // The user can still take a photo while the database lookup is running.
+    if (deps.recorderHasPendingStill()) throw new Error('Recorder is not ready to close');
     if (deps.canDismiss()) {
       deps.dismissAll();
       await deps.recordersGone();
