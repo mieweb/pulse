@@ -1,4 +1,6 @@
 import { expect, it } from '@jest/globals';
+import { stringify } from 'yaml';
+import { digest, parseManifest } from './replica';
 import { beat, Replica, seedReplica } from './replica.fixture';
 
 function devices() {
@@ -122,6 +124,28 @@ it('previews the last agreed range and keeps a late proposal after a partial res
       [2500, 7500],
       [4000, 6000],
     ]);
+  }
+});
+
+it('preserves pending order and rejects duplicate or untracked history IDs', () => {
+  const seed = parseManifest(seedReplica().save().yaml);
+  const history = Array.from({ length: 128 }, (_, index) => digest(String(index)));
+  const pending = [...history].reverse();
+  const revision = digest([...history].sort().join(''));
+  const manifest = { ...seed, history, pending, revision };
+  expect(parseManifest(stringify(manifest))).toEqual(manifest);
+
+  const [first] = history;
+  for (const change of [
+    { history: null },
+    { history: [], pending: [], revision: digest('') },
+    { history: [first, first], pending: [], revision: digest(first + first) },
+    { pending: [first, first] },
+    { pending: [first, digest('unknown')] },
+  ]) {
+    expect(() => parseManifest(stringify({ ...manifest, ...change }))).toThrow(
+      'Invalid Pulse document history',
+    );
   }
 });
 

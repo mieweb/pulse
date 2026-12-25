@@ -76,6 +76,7 @@ export function parseManifest(yaml: string): Manifest {
   const m = parse(yaml, { maxAliasCount: 0 }) as Manifest;
   if (m?.format !== 'pulse-document' || m.version !== 1)
     throw new Error('Unsupported Pulse document version');
+  const historyIds = Array.isArray(m.history) ? new Set(m.history) : null;
   if (
     typeof m.id !== 'string' ||
     !m.id ||
@@ -89,13 +90,12 @@ export function parseManifest(yaml: string): Manifest {
         m.owner.name.length > 60)) ||
     (m.editor !== undefined && typeof m.editor !== 'string') ||
     !Array.isArray(m.beats) ||
-    !Array.isArray(m.history) ||
-    !m.history.length ||
+    !historyIds?.size ||
+    historyIds.size !== m.history.length ||
     !Array.isArray(m.pending) ||
     m.history.some((key) => typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) ||
-    new Set(m.history).size !== m.history.length ||
     new Set(m.pending).size !== m.pending.length ||
-    m.pending.some((key) => typeof key !== 'string' || !m.history.includes(key)) ||
+    m.pending.some((key) => typeof key !== 'string' || !historyIds.has(key)) ||
     digest([...m.history].sort().join('')) !== m.revision
   )
     throw new Error('Invalid Pulse document history');
