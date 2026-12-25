@@ -2,7 +2,12 @@ package expo.modules.pulsedesktopremote
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
+import com.margelo.nitro.pulseeditor.ConformOptions
+import com.margelo.nitro.pulseeditor.MergeAudio
+import com.margelo.nitro.pulseeditor.conform.Conform
+import com.margelo.nitro.pulseeditor.merge.MergeProgress
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -10,6 +15,7 @@ import java.nio.file.Files
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -123,5 +129,19 @@ class DesktopAudioTest {
     assertTrue(abs(input.timesUs.first() - output.timesUs.first()) < 25_000)
     assertTrue(abs(input.durationUs - output.durationUs) < 55_000)
     assertEquals(louder to "ok", DesktopAudio.prepare(louder, microphone = true))
+  }
+
+  @Test fun importingNarrationLongerThanTheScreenKeepsTheFinalHold() = runBlocking {
+    val input = narrate(16_000, durationMs = 3800, leadUs = 200_000L)
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val options = ConformOptions(360.0, 640.0, 0.0, 30.0, 2_000_000.0, MergeAudio(48000.0, 1.0), false)
+    val result = Conform.run(context, Uri.fromFile(input).toString(), options, MergeProgress {})
+    val output = File(requireNotNull(Uri.parse(result.uri).path))
+    try {
+      assertTrue(abs(track(output, MediaFormat.MIMETYPE_VIDEO_AVC).durationUs - 3_800_000L) < 40_000)
+      assertTrue(abs(track(output, MediaFormat.MIMETYPE_AUDIO_AAC).durationUs - 3_800_000L) < 55_000)
+    } finally {
+      output.delete()
+    }
   }
 }

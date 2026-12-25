@@ -34,13 +34,14 @@ Both devices need access to one another over a private IPv4 LAN.
   JPEGs stay in memory. Completed MP4 downloads reach the shared import path through
   app-private temporary files. The shared controller records the commit in SQLite
   before acknowledging a take so a retry cannot import a second copy.
-
 - [Phone narration](android/src/main/java/expo/modules/pulsedesktopremote/PulsePhoneNarrationModule.kt)
   stops on backgrounding and retains completed samples for [Retry](../../docs/persistence.md#paired-mac-recordings-on-ios-and-android).
   The [audio processor](android/src/main/java/expo/modules/pulsedesktopremote/DesktopAudio.kt)
   keeps the compressed screen frames and uses the phone microphone’s clock. It holds
   the first frame through startup, trims or extends the last frame, and boosts quiet
   microphone speech on a separate copy. Mac system audio keeps its original level.
+  When the editor converts an Android import, it passes the source picture duration
+  to the MP4 writer so the last frame stays on screen through the end of the take.
 
 ## Verification
 
@@ -53,7 +54,8 @@ npm test -- --runInBand src/features/desktop-remote
 
 For Android media checks, build the test APK and target a running test emulator by
 its verified serial in `ANDROID_SERIAL`. These tests use synthetic PCM and a four-frame
-video. They check timing, silence detection and the duration of a boosted copy.
+video. They check timing, silence detection, the duration of a boosted copy and
+the editor’s conversion of a recording whose narration outlasts the screen video.
 
 ```sh
 (cd android && ./gradlew :pulse-desktop-remote:assembleDebugAndroidTest)
