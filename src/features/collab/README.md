@@ -87,6 +87,9 @@ account verification. The owner identity in the document is fixed. Permissions a
 - **Nearby offers** are optional on iOS. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
   (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
+  [Sharing](sharing-access.tsx) starts the two-minute announcement only when the hosting owner
+  taps **Offer nearby**. The owner can edit the public name before tapping. Stopping the offer
+  returns to the same screen and preserves the private link and its original expiry.
   Browsing runs only in the invitation chooser without a link. Either session ends on dismissal,
   backgrounding or after two minutes. The owner stops advertising while reviewing one request.
 - **Compare codes in person.** The guest commits to an ephemeral public key before receiving the

@@ -2,10 +2,10 @@
   "version": "2.10.3",
   "date": "2026-12-24",
   "notes": [
-    "Pulse Nearby remembers the name you use when you share or join. You can change it for the next project. Your existing credits stay the same.",
-    "On a draft, tap … → Collaborate. Review the recordings and tap Invite editor. Choose Offer nearby, check the name people on your Wi-Fi will see and tap Announce. Private links still work.",
-    "On the other device, tap + → Collaborate. Allow Local Network access on both devices and choose the offer within two minutes. Compare both codes in person. Only tap Codes match if they agree.",
-    "Try a trim and a rename from different devices in the regular editor. Check that both timelines update. Export waits for pending edits and flags unresolved changes.",
-    "Close and reopen the project from Home without another invite. Please test discovery and reconnection on real Wi-Fi. Keep both apps open nearby for syncing, or leave a linked Mac running."
+    "Build 5 • On a draft, tap … → Collaborate, review the recordings and tap Invite editor. You’ll see Done, Share privately and Offer nearby together.",
+    "Check the name people on your Wi-Fi will see. Tap Offer nearby once to announce for two minutes. Stop offering ends it early. Share privately still sends a private link.",
+    "On the other device, tap + → Collaborate and choose the offer. Compare all six digits in person. Only tap Codes match if they agree.",
+    "While joining, look for the project title and download progress in Sharing. Tap Done to follow it on Home. The percentage is for the current file.",
+    "Open the downloading project to see details. When the files arrive, it opens in the regular editor. Please test reconnecting on real Wi-Fi and check that the project appears only once."
   ]
 }

@@ -67,10 +67,11 @@ Physical reach with either hand, spoken VoiceOver, RTL and Wi-Fi between devices
 
 ### Nearby offers
 
-The hosting owner can choose **Offer nearby** after recording consent on **Invite editor**
-or later in **Sharing**. Both paths put the option near the bottom of the form. The owner can
-edit the name visible on the network, then use **Announce** or **Cancel** above the safe area.
-**Stop offering** stays at the bottom while waiting. On a request, compare the six digits on
+After recording consent, **Invite editor** shows **Done**, **Share privately** and
+**Offer nearby** in the bottom row. The buttons stack at large text sizes. Review or edit the name
+visible on the network. Tapping **Offer nearby** here or in **Sharing** starts the two-minute
+announcement immediately. **Stop offering** stays at the bottom while waiting and returns to
+the same screen without extending the private link. On a request, compare the six digits on
 both devices before tapping **Codes match**. **Decline** sits alongside it. The buttons stack
 when the labels wrap. **Done** closes the confirmation after delivery.
 
@@ -87,11 +88,16 @@ accessibility identifiers and labels. All codes in these captures have expired.
 
 | Operation | Simulator evidence |
 | --- | --- |
-| Offer on iPhone | [Previous invitation](images/nearby/timeline/invite.png) → [Invite editor](images/nearby/offers/invite.png) → [Public name](images/nearby/offers/announce.png) → [Compare](images/nearby/offers/phone-owner.png). Declining let the guest search again. Approving opened the [iPad editor](images/nearby/offers/ipad-joined.png). |
-| Offer again | [Previous Sharing](images/nearby/timeline/owner-sharing.png) → [Sharing](images/nearby/offers/manage.png). The iPad renamed the project, [reconnected on Home](images/nearby/offers/reopened.png) and [recognized a repeat offer](images/nearby/offers/duplicate.png). One editor remained on the owner. |
+| Offer on iPhone | Previously, [Invite editor](images/nearby/offers/invite.png) led to a [separate confirmation](images/nearby/offers/announce.png). Now the [three buttons](images/nearby/offers/invite-actions.png) lead directly to [waiting for a request](images/nearby/offers/waiting.png) with one tap on **Offer nearby**. See the [large text layout](images/nearby/offers/invite-actions-large.png). |
+| Approve an editor | In the earlier two-simulator test, [Compare codes](images/nearby/offers/phone-owner.png) let the owner decline so the guest could search again. Approving opened the [iPad editor](images/nearby/offers/ipad-joined.png). |
+| Offer again | [Previous Sharing](images/nearby/timeline/owner-sharing.png) → [Sharing with the public name](images/nearby/offers/offer-direct.png). The iPad renamed the project, [reconnected on Home](images/nearby/offers/reopened.png) and [recognized a repeat offer](images/nearby/offers/duplicate.png). One editor remained on the owner. |
 | Join on iPhone | [New project](images/nearby/offers/menu.png) → [Nearby offers](images/nearby/offers/offer.png) → [Guest code](images/nearby/offers/guest.png) matches the [iPad owner's code](images/nearby/offers/owner.png) → [Regular editor](images/nearby/offers/reverse-join.png). |
 | Enlarge text | At Accessibility Medium, **Show more tools → Sharing** reached [the stacked confirmation buttons](images/nearby/offers/approve-large.png). Decline and [guest cancellation](images/nearby/offers/browse-large.png) both ended the request. |
 | Reuse the display name | [Previous Join](images/nearby/timeline/final-join-prompt.png) → [Private link with a remembered name](images/nearby/offers/join-link.png). The iPhone joined a Mac running the previous link protocol. The Mac join sheet also changed from [a placeholder](images/nearby/offers/mac-before.png) to [an editable suggestion](images/nearby/offers/mac-after.png). |
+
+On the iPhone 17 simulator a local Bonjour observer found no offer on opening **Invite editor**.
+One tap made the chosen name discoverable. **Stop offering** removed it. Clearing the name disabled
+the nearby button. Editing the name and tapping again advertised the edited name.
 
 Real network discovery, physical reach with each hand, small screens, long names, keyboard reach,
 RTL and spoken VoiceOver remain unverified. In particular, review the first offer with wrapping

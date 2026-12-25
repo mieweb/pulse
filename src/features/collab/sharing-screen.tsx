@@ -144,6 +144,7 @@ function SelectedProject({ entry, onClose, onOpenDraft }: Props & { entry: Selec
   if (session && (entry.kind === 'manage' || session.left || session.recovered || !draftId)) {
     return (
       <Access
+        key={session.id}
         session={session}
         hasDraft={!!draftId}
         syncError={problem}

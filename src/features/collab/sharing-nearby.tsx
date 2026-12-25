@@ -1,24 +1,34 @@
-import { useState } from 'react';
 import { View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { validOfferName } from './access';
-import { Field, Page, Row, type Session } from './sharing-controls';
-import { nearbyOffersAvailable, useNearbyOffer } from './use-nearby-offer';
+import { Field, Page, Row } from './sharing-controls';
+import type { useNearbyOffer } from './use-nearby-offer';
 
 type Nearby = ReturnType<typeof useNearbyOffer>;
 
-export function OfferNearbyRow({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
-  if (!nearbyOffersAvailable) return null;
+export function OfferName({ name, setName }: { name: string; setName: (value: string) => void }) {
   return (
-    <Row
-      testID="sharing.offerNearby"
-      title="Offer nearby"
-      detail="Invite an editor on the same Wi-Fi."
-      icon="person.2"
-      disabled={disabled}
-      onPress={onPress}
-    />
+    <>
+      <Field
+        testID="sharing.offerName"
+        label="Name visible nearby"
+        value={name}
+        onChangeText={setName}
+        maxLength={60}
+        autoCapitalize="words"
+        returnKeyType="done"
+      />
+      <ThemedText type="footnote" themeColor="textSecondary">
+        Tap Offer nearby to show this name to anyone on this network for two minutes. Your project
+        title stays private.
+      </ThemedText>
+      {!validOfferName(name.trim()) && (
+        <ThemedText type="footnote" accessibilityRole="alert">
+          Use a name with 1–60 characters and no formatting controls.
+        </ThemedText>
+      )}
+    </>
   );
 }
 
@@ -36,20 +46,17 @@ function VerificationCode({ code }: { code: string }) {
 }
 
 export function OfferNearby({
-  session,
-  onBack,
+  nearby,
+  name,
+  onRetry,
   onDone,
 }: {
-  session: Session;
-  onBack: () => void;
+  nearby: Nearby;
+  name: string;
+  onRetry: () => void;
   onDone: () => void;
 }) {
-  const [name, setName] = useState(session.owner);
-  const { state, offer, approve, decline, stop } = useNearbyOffer();
-  const cancel = () => {
-    stop();
-    onBack();
-  };
+  const { state, approve, decline, stop } = nearby;
   if (state.kind === 'request') {
     return (
       <Page
@@ -84,7 +91,7 @@ export function OfferNearby({
   }
   if (state.kind === 'offering' || state.kind === 'sending') {
     return (
-      <Page title="Offer nearby" backLabel="Stop offering" back={cancel}>
+      <Page title="Offer nearby" backLabel="Stop offering" back={stop}>
         <ThemedText type="headline" accessibilityLiveRegion="polite">
           {state.kind === 'sending' ? 'Sending your response…' : 'Waiting for a request…'}
         </ThemedText>
@@ -101,39 +108,12 @@ export function OfferNearby({
     <Page
       title="Offer nearby"
       backLabel="Cancel"
-      back={cancel}
-      error={
-        name.trim() && !validOfferName(name.trim())
-          ? 'Remove formatting controls from the name.'
-          : state.kind === 'error'
-            ? state.message
-            : undefined
-      }
-      action={{
-        label: 'Announce',
-        disabled: !validOfferName(name.trim()),
-        onPress: () => offer(session.id, name.trim()),
-      }}>
-      <ThemedText>
-        Nearby devices and anyone on this network can see this name for up to two minutes. Your
-        project title stays private.
+      back={stop}
+      error={state.kind === 'error' ? state.message : undefined}
+      action={{ label: 'Offer nearby', onPress: onRetry }}>
+      <ThemedText accessibilityLiveRegion="polite">
+        The offer ended. You can offer again as {name.trim()} for two minutes.
       </ThemedText>
-      <ThemedText>Compare codes in person before you approve an editor.</ThemedText>
-      <View style={{ flexGrow: 1 }} />
-      {state.kind === 'ended' && (
-        <ThemedText accessibilityLiveRegion="polite">
-          The offer ended. You can announce again.
-        </ThemedText>
-      )}
-      <Field
-        testID="sharing.offerName"
-        label="Name visible nearby"
-        value={name}
-        onChangeText={setName}
-        maxLength={60}
-        autoCapitalize="words"
-        returnKeyType="done"
-      />
     </Page>
   );
 }

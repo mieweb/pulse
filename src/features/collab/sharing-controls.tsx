@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TextInput,
   type TextInputProps,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +54,7 @@ export function Page({
   back,
   backLabel = 'Back',
   action,
+  additionalAction,
   error,
   children,
 }: {
@@ -60,6 +62,7 @@ export function Page({
   back: () => void;
   backLabel?: string;
   action?: Action;
+  additionalAction?: Action;
   error?: string | null;
   children: ReactNode;
 }) {
@@ -97,13 +100,36 @@ export function Page({
             {error}
           </ThemedText>
         )}
-        {action ? (
+        {action && additionalAction ? (
+          <InvitationActions back={previous} share={action} offer={additionalAction} />
+        ) : action ? (
           <ButtonPair secondary={previous} primary={{ testID: 'sharing.primary', ...action }} />
         ) : (
           <PrimaryButton {...previous} />
         )}
       </KeyboardAvoidingView>
     </ThemedView>
+  );
+}
+
+function InvitationActions({ back, share, offer }: { back: Action; share: Action; offer: Action }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width / fontScale < 320;
+  return (
+    <View style={[styles.actions, !stacked && styles.inline]}>
+      <PrimaryButton {...back} truncate="never" style={!stacked && styles.compact} />
+      <PrimaryButton
+        testID="sharing.primary"
+        {...share}
+        truncate="never"
+        style={!stacked && [styles.fill, styles.compact]}
+      />
+      <PrimaryButton
+        {...offer}
+        truncate="never"
+        style={!stacked && [styles.fill, styles.compact]}
+      />
+    </View>
   );
 }
 
@@ -202,6 +228,9 @@ export function Status({ session, preparing = false }: { session: Session; prepa
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: Spacing.three },
   fill: { flex: 1 },
+  actions: { gap: Spacing.two, marginTop: Spacing.two },
+  inline: { flexDirection: 'row' },
+  compact: { minWidth: 60, paddingHorizontal: Spacing.one },
   content: { flexGrow: 1, gap: Spacing.two, paddingVertical: Spacing.three },
   error: { paddingVertical: Spacing.two },
   row: {

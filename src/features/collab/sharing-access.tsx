@@ -1,13 +1,14 @@
 import Constants from 'expo-constants';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Share, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { useNow } from '@/hooks/use-now';
 import { copyToClipboard } from '@/utils/clipboard';
-import { parseInvitation } from './access';
+import { parseInvitation, validOfferName } from './access';
 import { sharing } from './sharing';
-import { OfferNearby, OfferNearbyRow } from './sharing-nearby';
+import { OfferName, OfferNearby } from './sharing-nearby';
+import { useNearbyOffer } from './use-nearby-offer';
 import { ResolveTrim } from './sharing-trim';
 import { Page, Row, Status, useOperation, type Session } from './sharing-controls';
 
@@ -29,7 +30,6 @@ export async function createInvitation(role: 'editor' | 'host'): Promise<Invitat
 
 type Panel =
   | { kind: 'invite'; role: 'editor' | 'host' }
-  | { kind: 'nearby'; previous?: InvitationDetails }
   | InvitationDetails
   | { kind: 'trim'; id: string }
   | { kind: 'revoke'; name: string; channel: string }
@@ -64,6 +64,20 @@ export function Access({
   const [recoveredId, setRecoveredId] = useState<string>();
   const owner = session.role === 'owner';
   const cancel = () => setPanel(null);
+  const nearby = useNearbyOffer();
+  const [name, setName] = useState(session.owner);
+  const canOffer =
+    owner && nearby.available && session.hosting && !session.left && !session.recovered;
+  const { stop } = nearby;
+  useEffect(() => {
+    if (!canOffer && nearby.state.kind !== 'idle') stop();
+  }, [canOffer, nearby.state.kind, stop]);
+  const offer = () => nearby.offer(session.id, name.trim());
+  const finish = () => {
+    stop();
+    if (panel && panel === initialInvitation) onBack();
+    else cancel();
+  };
   if (session.recovered) {
     const saved = recoveredId === session.id;
     const { title, beats } = session.revision;
@@ -125,21 +139,10 @@ export function Access({
       </Page>
     );
   }
-  if (panel?.kind === 'nearby') {
-    if (!owner || !session.hosting)
-      return (
-        <Page title="Offer ended" back={cancel}>
-          <ThemedText>Only the hosting owner can offer this Pulse nearby.</ThemedText>
-        </Page>
-      );
-    return (
-      <OfferNearby
-        key={session.id}
-        session={session}
-        onBack={() => setPanel(panel.previous ?? null)}
-        onDone={panel.previous && panel.previous === initialInvitation ? onBack : cancel}
-      />
-    );
+  // Keep the private invitation available when the owner stops offering.
+  // Only an explicit button press starts (or restarts) an announcement.
+  if (canOffer && nearby.state.kind !== 'idle') {
+    return <OfferNearby nearby={nearby} name={name} onRetry={offer} onDone={finish} />;
   }
   if (panel?.kind === 'code')
     return (
@@ -147,11 +150,7 @@ export function Access({
         invitation={panel}
         onBack={panel === initialInvitation ? onBack : cancel}
         hosting={session.hosting}
-        onOffer={
-          owner && panel.role === 'editor'
-            ? () => setPanel({ kind: 'nearby', previous: panel })
-            : undefined
-        }
+        nearby={canOffer && panel.role === 'editor' ? { name, setName, offer } : undefined}
       />
     );
   if (panel) {
@@ -296,10 +295,18 @@ export function Access({
             disabled={busy || !session.hosting}
             onPress={() => setPanel({ kind: 'invite', role: 'host' })}
           />
-          <OfferNearbyRow
-            disabled={busy || !session.hosting}
-            onPress={() => setPanel({ kind: 'nearby' })}
-          />
+          {nearby.available && (
+            <>
+              {canOffer && <OfferName name={name} setName={setName} />}
+              <Row
+                testID="sharing.offerNearby"
+                title="Offer nearby"
+                icon="person.2"
+                disabled={busy || !canOffer || !validOfferName(name.trim())}
+                onPress={offer}
+              />
+            </>
+          )}
           <Row
             title="End sharing"
             destructive
@@ -319,7 +326,7 @@ export function Access({
   );
 }
 
-function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' | 'nearby' }>) {
+function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' }>) {
   switch (panel.kind) {
     case 'invite':
       return panel.role === 'host'
@@ -364,18 +371,25 @@ function Invitation({
   invitation,
   hosting,
   onBack,
-  onOffer,
+  nearby,
 }: {
   hosting: boolean;
   invitation: Extract<Panel, { kind: 'code' }>;
   onBack: () => void;
-  onOffer?: () => void;
+  nearby?: { name: string; setName: (value: string) => void; offer: () => void };
 }) {
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useOperation();
   const now = useNow(1000);
   const expired = !hosting || now >= invitation.expires;
   const mac = invitation.role === 'host';
+  const nearbyAction = nearby && {
+    testID: 'sharing.offerNearby',
+    label: 'Offer nearby',
+    accessibilityHint: `Shows ${nearby.name.trim()} to anyone on this network for two minutes.`,
+    disabled: busy || !validOfferName(nearby.name.trim()),
+    onPress: nearby.offer,
+  };
   return (
     <Page
       title={mac ? 'Link my Mac' : 'Invite editor'}
@@ -386,7 +400,7 @@ function Invitation({
         !expired
           ? {
               label: 'Share privately',
-              icon: 'square.and.arrow.up',
+              icon: nearby ? undefined : 'square.and.arrow.up',
               busy,
               disabled: busy,
               onPress: () =>
@@ -394,24 +408,28 @@ function Invitation({
                   await Share.share(mac ? { message: invitation.code } : { url: invitation.code });
                 }),
             }
-          : undefined
-      }>
+          : nearbyAction
+      }
+      additionalAction={expired ? undefined : nearbyAction}>
       <ThemedText>
         {mac
           ? 'Paste this single-use code on your own Mac only.'
-          : 'Send this private link to one editor. Anyone with the link can use it first. Once joined, they keep access until you revoke it or they leave.'}
+          : 'Keep Pulse open while the editor joins. They keep access until you revoke it or they leave.'}
       </ThemedText>
-      <ThemedText>
-        The invitation expires after 10 minutes or when you stop hosting. Keep Pulse open while they
-        join.
-      </ThemedText>
+      <View style={{ flexGrow: 1 }} />
+      {nearby && <OfferName name={nearby.name} setName={nearby.setName} />}
+      {!expired && (
+        <ThemedText>
+          {mac
+            ? 'Keep Pulse open while linking. The code expires after 10 minutes or when you stop hosting.'
+            : 'Send the private link to one editor. Anyone with the link can use it first. It expires when you stop hosting or after 10 minutes.'}
+        </ThemedText>
+      )}
       <ThemedText type="headline">
         {expired
           ? 'Code expired. Create a new one to try again.'
-          : `Expires at ${new Date(invitation.expires).toLocaleTimeString()}`}
+          : `${mac ? 'Code' : 'Private link'} expires at ${new Date(invitation.expires).toLocaleTimeString()}`}
       </ThemedText>
-      <View style={{ flexGrow: 1 }} />
-      {onOffer && <OfferNearbyRow disabled={busy || !hosting} onPress={onOffer} />}
       {!expired && (
         <Row
           testID="sharing.copy"

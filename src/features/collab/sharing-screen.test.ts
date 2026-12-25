@@ -11,7 +11,6 @@ import { seedReplica } from './replica.fixture';
 import { sharing } from './sharing';
 import { Access, createInvitation } from './sharing-access';
 import type { Session } from './sharing-controls';
-import { OfferNearby } from './sharing-nearby';
 import { useNearbyOffer } from './use-nearby-offer';
 import { parseTime } from './sharing-trim';
 import {
@@ -511,40 +510,72 @@ function mockNearby(state: Nearby['state']) {
   return nearby;
 }
 
-it('offers nearby access alongside private editor links and never alongside a Mac credential', async () => {
-  const invite = async (role: 'editor' | 'host') => {
-    const initialInvitation = await createInvitation(role);
-    const markup = render(
-      createElement(Access, { session, initialInvitation, onBack: noop, onLeave: noop }),
-    );
-    expect(markup).toContain('Share privately');
-    expect(markup).toContain('sharing.copy');
-    expect(markup).not.toContain(initialInvitation.code);
-    return markup;
-  };
-  expect(await invite('editor')).toContain('sharing.offerNearby');
-  expect(await invite('host')).not.toContain('sharing.offerNearby');
+it('offers immediately from the editor invitation footer without exposing the private link', async () => {
+  const initialInvitation = await createInvitation('editor');
+  const idle = mockNearby({ kind: 'idle' });
+  const markup = render(
+    createElement(Access, { session, initialInvitation, onBack: noop, onLeave: noop }),
+  );
+  expect(markup).toContain('sharing.copy');
+  expect(markup).not.toContain(initialInvitation.code);
+  expect(markup).toContain('value="Olivia"');
+  expect(markup).toContain('anyone on this network');
+  expect(markup).toContain('project title stays private');
+  expect(markup).toContain(
+    'id="sharing.back">Done</button><button id="sharing.primary">Share privately</button><button id="sharing.offerNearby">Offer nearby</button>',
+  );
+  expect(idle.offer).not.toHaveBeenCalled();
+  mockButtons.get('sharing.offerNearby')!();
+  expect(idle.offer).toHaveBeenCalledTimes(1);
+  expect(idle.offer).toHaveBeenCalledWith(session.id, session.owner);
+  expect(idle.approve).not.toHaveBeenCalled();
 });
 
-it('requires the owner to announce and then explicitly match a request before sending access', () => {
-  const panel = () => render(createElement(OfferNearby, { session, onBack: noop, onDone: noop }));
-  const idle = mockNearby({ kind: 'idle' });
-  const preview = panel();
-  expect(preview).toContain('value="Olivia"');
-  expect(preview).toContain('anyone on this network');
-  expect(preview).toContain('project title stays private');
-  expect(idle.offer).not.toHaveBeenCalled();
-  mockButtons.get('sharing.primary')!();
-  expect(idle.offer).toHaveBeenCalledWith(session.id, session.owner);
+it('keeps private sharing independent of nearby availability and public names', async () => {
+  const invite = async (role: 'editor' | 'host', changes: Partial<Session> = {}) =>
+    render(
+      createElement(Access, {
+        session: { ...session, ...changes },
+        initialInvitation: await createInvitation(role),
+        onBack: noop,
+        onLeave: noop,
+      }),
+    );
+  const mac = await invite('host');
+  expect(mac).toContain('Share privately');
+  expect(mac).not.toMatch(/sharing.offerNearby|sharing.offerName/);
+  mockNearby({ kind: 'idle' }).available = false;
+  const unavailable = await invite('editor');
+  expect(unavailable).toContain('Share privately');
+  expect(unavailable).not.toMatch(/sharing.offerNearby|sharing.offerName/);
+  const invalid = await invite('editor', { owner: '  ' });
+  expect(invalid).toContain('id="sharing.offerNearby" disabled=""');
+  expect(invalid).toContain('id="sharing.primary">Share privately');
+  expect(await invite('editor', { hosting: false })).not.toContain('sharing.offerNearby');
+});
 
+it('starts from Sharing in one tap and waits for an explicit restart after an offer ends', () => {
+  const idle = mockNearby({ kind: 'idle' });
+  expect(access()).toContain('Name visible nearby');
+  expect(idle.offer).not.toHaveBeenCalled();
+  mockButtons.get('sharing.offerNearby')!();
+  expect(idle.offer).toHaveBeenCalledWith(session.id, session.owner);
+  const ended = mockNearby({ kind: 'ended' });
+  expect(access()).toContain('The offer ended');
+  expect(ended.offer).not.toHaveBeenCalled();
+  mockButtons.get('sharing.primary')!();
+  expect(ended.offer).toHaveBeenCalledWith(session.id, session.owner);
+});
+
+it('lets the owner stop an offer and requires explicit code matching before sending access', () => {
   const waiting = mockNearby({ kind: 'offering' });
-  expect(panel()).toContain('Stop offering');
+  expect(access()).toContain('Stop offering');
   expect(mockButtons.has('sharing.primary')).toBe(false);
   mockButtons.get('sharing.back')!();
   expect(waiting.stop).toHaveBeenCalledTimes(1);
 
   const request = mockNearby({ kind: 'request', code: '015689', name: 'Sam' });
-  const review = panel();
+  const review = access();
   expect(review).toContain('Sam wants to edit');
   expect(review).toContain('015689');
   expect(review).toContain('Decline');
@@ -554,7 +585,7 @@ it('requires the owner to announce and then explicitly match a request before se
   expect(request.decline).toHaveBeenCalledTimes(1);
   expect(request.approve).not.toHaveBeenCalled();
   const next = mockNearby({ kind: 'request', code: '483621', name: 'Sam' });
-  panel();
+  access();
   mockButtons.get('sharing.primary')!();
   expect(next.approve).toHaveBeenCalledTimes(1);
 });

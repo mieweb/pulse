@@ -53,13 +53,15 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
    starting copy. Editors receive the originals, including footage outside your trims.
 2. Keep both apps open on the same Wi-Fi and allow Local Network access. Choose how to invite an editor.
-   - **In person on iPhone or iPad**, choose **Offer nearby**, review the public name and tap
-     **Announce**. The other person taps **+ → Collaborate**, enters their name and taps the offer.
+   - **In person on iPhone or iPad**, check the public name on **Invite editor** or **Sharing**.
+     Tap **Offer nearby** once to start announcing. **Stop offering** ends the announcement early.
+     The other person taps **+ → Collaborate**, enters their name and taps the offer.
      Compare all six digits on both screens in person. Tap **Codes match** only for the intended
      person with the same code. Otherwise tap **Decline**. Anyone nearby may see the name you
      announce. The offer closes after two minutes, when you leave or when someone requests it.
-   - **By private link**, send the invitation to one person. They can open it directly or paste it
-     in **+ → Collaborate** or **Library → Shared Pulses → Join**, enter their name and tap **Join**.
+   - **By private link**, tap **Share privately** and send the invitation to one person. They can
+     open it directly or paste it in **+ → Collaborate** or **Library → Shared Pulses → Join**,
+     enter their name and tap **Join**.
      A device with this project already in its library leaves the invitation available for
      someone else. The first new participant to join claims it. Unused links expire after ten
      minutes. Update both devices before joining so they can check membership first.
