@@ -37,8 +37,8 @@ function audioWarning(take: RemoteTake) {
   if (take.macAudio === 'system')
     return 'No clear Mac sound detected. Check that an app is playing audio on the Mac.';
   return take.phoneMic
-    ? 'Little or no sound detected. Check the iPhone microphone or try the Mac input.'
-    : 'Little or no sound detected. Check the Mac microphone or try the iPhone mic.';
+    ? 'Little or no sound detected. Check your phone microphone or try the Mac input.'
+    : 'Little or no sound detected. Check the Mac microphone or try the phone mic.';
 }
 
 export default function DesktopRemoteRoute() {
@@ -124,16 +124,16 @@ export default function DesktopRemoteRoute() {
 
   const descriptions = {
     loading: 'Opening desktop remote…',
-    unavailable: 'Could not open the saved pairing. Unlock your iPhone and try again.',
+    unavailable: 'Could not open the saved pairing. Unlock your phone and try again.',
     unpaired: invite
       ? `Pair with the Mac at ${invite.host}. Both devices must be on the same local network.`
       : 'On your Mac, open Pair iPhone and choose Show QR code. Scan it here once to remember this Mac.',
     reconnecting: 'Reconnecting to your Mac…',
-    revoked: 'This Mac no longer recognizes this iPhone. Forget this Mac to pair again.',
+    revoked: 'This Mac no longer recognizes this phone. Forget this Mac to pair again.',
     ready: phoneMic
-      ? 'The iPhone mic goes into this project. The Mac copy is video only.'
+      ? 'The phone mic goes into this project. The Mac copy is video only.'
       : input === 'off'
-        ? 'Video only. Choose iPhone mic or turn on audio on your Mac.'
+        ? 'Video only. Choose Phone mic or turn on audio on your Mac.'
         : input === 'system'
           ? 'Records sound from other apps across the Mac. The preview is silent.'
           : input === 'microphone'
@@ -141,7 +141,7 @@ export default function DesktopRemoteRoute() {
             : 'Check the audio input on your Mac. The preview is silent.',
     starting: 'Starting the capture…',
     recording: phoneMic
-      ? 'Recording with iPhone mic'
+      ? 'Recording with phone mic'
       : input === 'off'
         ? 'Recording video only'
         : `Recording with ${macLabel}`,
@@ -152,7 +152,7 @@ export default function DesktopRemoteRoute() {
   };
   const description = supportsDesktop
     ? descriptions[phase]
-    : 'Open this code with the Pulse iPhone app.';
+    : 'Open this code with the native Pulse app.';
   async function chooseMic(phone: boolean) {
     if (!phone) {
       setMicChoice(false);
@@ -245,7 +245,7 @@ export default function DesktopRemoteRoute() {
         {confirmForget ? (
           <ThemedText>
             {session?.take
-              ? 'Forget this Mac and discard the pending transfer and any iPhone narration? The original video stays on the Mac.'
+              ? 'Forget this Mac and discard the pending transfer and any phone narration? The original video stays on the Mac.'
               : 'Forget this Mac? You’ll need to scan its code to pair again. Close keeps the pairing.'}
           </ThemedText>
         ) : choosing ? (
@@ -278,7 +278,7 @@ export default function DesktopRemoteRoute() {
           <>
             {session && invite && (
               <ThemedText>
-                This iPhone is already paired. Forget this Mac to use a different code.
+                This phone is already paired. Forget this Mac to use a different code.
               </ThemedText>
             )}
             {showShutter && !project && (
@@ -339,7 +339,7 @@ export default function DesktopRemoteRoute() {
                 variant="card"
                 onPress={() =>
                   void Linking.openSettings().catch(() =>
-                    setScanError('Open iPhone Settings, choose Pulse and enable Camera.'),
+                    setScanError('Open your phone settings and allow camera access for Pulse.'),
                   )
                 }
               />
@@ -381,7 +381,7 @@ export default function DesktopRemoteRoute() {
                   }}
                   primary={{
                     variant: 'card',
-                    label: 'iPhone mic',
+                    label: 'Phone mic',
                     icon: phoneMic ? 'checkmark.circle.fill' : 'mic.fill',
                     accessibilityState: {
                       selected: phoneMic,

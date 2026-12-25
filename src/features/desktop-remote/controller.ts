@@ -111,7 +111,7 @@ export class RemoteController {
   }
   private async persist(session: PairedDesktop | null) {
     // A rediscovered address can be saved just as the user chooses Forget.
-    // Keep Keychain changes ordered so the last action wins.
+    // Keep secure storage changes ordered so the last action wins.
     const write = this.writes.then(() => this.ports.save(session));
     this.writes = write.catch(() => {});
     await write;
@@ -139,7 +139,7 @@ export class RemoteController {
   async pair(invite: DesktopInvite) {
     if (this.state.phase !== 'unpaired') return;
     this.cancelPair = false;
-    this.publish('pairing', 'Approve this iPhone on the Mac.');
+    this.publish('pairing', 'Approve this phone on the Mac.');
     try {
       const { invite: secret, ...address } = invite;
       const raw = await this.ports.request(address, 'pair', secret);
@@ -258,7 +258,7 @@ export class RemoteController {
         if (this.state.phase === 'ready' || this.state.phase === 'reconnecting')
           this.publish(
             'reconnecting',
-            'Open Pulse Desktop on the same local network. Check that the iPhone remote is enabled on the Mac.',
+            'Open Pulse Desktop on the same local network. Check that remote control is enabled on the Mac.',
           );
       }
     } finally {

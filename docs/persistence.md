@@ -233,17 +233,24 @@ segment is saved, Pulse acknowledges just that movie and proceeds to the next re
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
 
-### Paired Mac recordings on iOS
+### Paired Mac recordings on iOS and Android
 
-The iPhone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
+The phone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
 in the same SQLite transaction as the clip, any split and the Undo checkpoint. If that
 transaction fails, Retry can still import the take. If it succeeds but the app exits before
-updating Keychain, Retry uses the local receipt to finish acknowledgement. Undo or deletion
+updating SecureStore, Retry uses the local receipt to finish acknowledgement. Undo or deletion
 cannot cause a second import. A live segment with the take ID also identifies a delivery
 from an older build that did not write a receipt.
 
 Only one Mac take can be pending. The next committed Mac take replaces the ID. This receipt
 stays on the recording phone across library restores and contains no media or credentials.
+
+With **Phone mic**, Android writes mono 48 kHz PCM and the Mac start offset into a
+per-take folder under the app’s private, backup-excluded storage. A retry can read the
+completed samples after a process exit. The app treats a missing offset as zero. The
+download and mixed MP4 are temporary. Pulse removes the saved narration after a
+successful import or when you discard the pending take with **Forget Mac**.
+[Desktop remote setup and recovery](../modules/pulse-desktop-remote/README.md)
 
 ### Lock Screen recording sessions on iOS
 

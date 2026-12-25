@@ -23,7 +23,7 @@ type Narration = {
 const native = requireOptionalNativeModule<Narration>('PulsePhoneNarration');
 
 function narration(): Narration {
-  if (!native) throw new Error('iPhone narration needs the native Pulse app.');
+  if (!native) throw new Error('Phone narration needs the native Pulse app.');
   return native;
 }
 
