@@ -77,10 +77,12 @@ export type TusUploadOptions = {
   /**
    * The upload this artifact already has (its URL from an earlier `onResourceCreated`, kept across
    * launches): nothing is created, and the transfer resumes from the server's `HEAD` offset. A
-   * `404` there means the server no longer has it (terminal, `statusCode` 404).
+   * `404` or `410` there means the server no longer has the upload resource.
    */
   resumeUrl?: string;
   signal?: AbortSignal;
+  /** Time after cancellation to receive an in-flight create's Location for cleanup. */
+  createCancelGraceMs?: number;
   onProgress?: (progress: TusUploadProgress) => void;
   /**
    * Size of each byte-carrying PATCH; must be a positive integer if provided.
@@ -227,10 +229,11 @@ async function withRetry<T>(
 ): Promise<T> {
   let attempt = 0;
   for (;;) {
+    if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
     try {
       return await fn();
     } catch (err) {
-      if (isAbortError(err)) throw err;
+      if (signal?.aborted || isAbortError(err)) throw err;
       if (err instanceof TusUploadError && (!err.retryable || err.retryAfterMs !== undefined))
         throw err;
       attempt += 1;
@@ -392,10 +395,34 @@ function sameOriginUrl(url: string, base: string): string | null {
 }
 
 async function createUpload(opts: TusUploadOptions, fetchImpl: typeof fetch): Promise<string> {
+  const { signal, createCancelGraceMs } = opts;
+  if (!signal || !createCancelGraceMs) return postUpload(opts, fetchImpl, signal);
+
+  // A dispatched POST can return a Location even after Cancel. Keep the grace timer and its
+  // abort listener until the Location or error body has been read, including a stalled body.
+  const create = new AbortController();
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const onCancel = () => {
+    grace = setTimeout(() => create.abort(), createCancelGraceMs);
+  };
+  signal.addEventListener('abort', onCancel, { once: true });
+  try {
+    return await postUpload(opts, fetchImpl, create.signal);
+  } finally {
+    signal.removeEventListener('abort', onCancel);
+    clearTimeout(grace);
+  }
+}
+
+async function postUpload(
+  opts: TusUploadOptions,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<string> {
   const res = await fetchImpl(`${opts.server}/upload`, {
     method: 'POST',
     redirect: 'manual',
-    signal: opts.signal,
+    signal,
     headers: {
       'Tus-Resumable': TUS_VERSION,
       'Upload-Length': String(opts.file.size ?? 0),

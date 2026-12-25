@@ -1586,6 +1586,69 @@ describe('outbox jobs', () => {
     ).toBeNull();
   });
 
+  it.each([false, true])(
+    'reconciles a saved TUS URL that returns 410 (artifact complete: %s)',
+    async (complete) => {
+      const { manager, library } = launchWithLibrary();
+      jest.mocked(mockReserve).mockClear();
+      const id = 'gone-upload';
+      const artifactId = 'video-reservation';
+      const resource = PUBLIC_VAULT_SERVER + '/upload/expired';
+      const link = PUBLIC_VAULT_SERVER + '/watch';
+      addDraft(library, id, null);
+      mockPrepareFiles.mockResolvedValueOnce(sendFiles(id));
+      acceptPackedMp4().mockResolvedValueOnce({
+        mode: 'mp4-v1',
+        file: `drafts/${id}/send/published.mp4`,
+        bytes: 1024,
+      });
+      mockRequestViewLink.mockResolvedValueOnce({ url: link, expiresAt: Date.now() + 60000 });
+      mockUploadViaTus.mockImplementationOnce(async (opts) => {
+        opts.onResourceCreated?.(resource);
+        throw new Error('Connection lost');
+      });
+      await publish(manager, id);
+      await eventually(() => manager.getDraftState(id).status === 'paused');
+
+      const transport = jest.requireActual<typeof import('./tus-client')>('./tus-client');
+      mockUploadViaTus.mockImplementationOnce((opts) =>
+        transport.uploadViaTus(opts as Parameters<typeof transport.uploadViaTus>[0]),
+      );
+      const http = jest.mocked(jest.requireMock<{ fetch: typeof fetch }>('expo/fetch').fetch);
+      http
+        .mockReset()
+        .mockResolvedValueOnce(new Response(null, { status: 410 }))
+        .mockResolvedValueOnce(
+          complete
+            ? Response.json({ artifactId, kind: 'video', state: 'ready', size: 1024 })
+            : new Response(null, { status: 404 }),
+        );
+      await manager.retry(id);
+      if (complete) {
+        await eventually(() => manager.getWatchLink(id)?.url === link);
+        expect(mockUploadViaTus).toHaveBeenCalledTimes(2);
+      } else {
+        await eventually(() => manager.getDraftState(id).status === 'paused');
+        const reopened = launchWithLibrary(false).manager;
+        mockUploadViaTus.mockImplementationOnce(async (opts) => ({ resourceUrl: created(opts) }));
+        await reopened.prepareLaunch();
+        await eventually(() => reopened.getWatchLink(id)?.url === link);
+        expect(
+          mockUploadViaTus.mock.calls.map(([opts]) => [opts.artifactId, opts.resumeUrl]),
+        ).toEqual([
+          [artifactId, undefined],
+          [artifactId, resource],
+          [artifactId, undefined],
+        ]);
+      }
+      expect(http.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url])).toEqual([
+        ['HEAD', resource],
+        ['GET', PUBLIC_VAULT_SERVER + '/artifacts/' + artifactId + '/status'],
+      ]);
+      expect(mockReserve).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('cancel from a paused anonymous publish unlocks the draft for an explicit alternative Vault', async () => {
     const { manager, library } = launchWithLibrary();
     addDraft(library, 'publish2', null);

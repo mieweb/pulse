@@ -18,7 +18,6 @@ import {
   checkPublishCancelled,
   PUBLISH_CHUNK_BYTES,
   publishFetch,
-  publishTusFetch,
   uploadPublishChunk,
 } from './publish-chunk';
 import {
@@ -417,7 +416,8 @@ export async function transferPublish(
         checksum: info && info.exists && info.md5 ? 'md5:' + info.md5 : undefined,
         resumeUrl: part.tusUrl ?? undefined,
         signal,
-        fetchImpl: publishTusFetch,
+        fetchImpl: publishFetch,
+        createCancelGraceMs: 15000,
         uploadChunk: uploadPublishChunk,
         chunkSizeBytes: PUBLISH_CHUNK_BYTES,
         onResourceCreated(url) {
@@ -448,13 +448,11 @@ export async function transferPublish(
       });
     } catch (error) {
       checkPublishCancelled(signal);
-      if (!(
-        error instanceof TusUploadError &&
-        (error.statusCode === 409 || error.statusCode === 404)
-      ))
-        throw error;
+      if (!(error instanceof TusUploadError)) throw error;
+      const gone = error.statusCode === 404 || error.statusCode === 410;
+      if (!gone && error.statusCode !== 409) throw error;
       if (!(await alreadyReceived(transfer, part, signal))) {
-        if (error.statusCode === 404 && part.tusUrl && !signal.aborted) {
+        if (gone && part.tusUrl && !signal.aborted) {
           // Recreate the same artifact on the same reservation when retention removed it.
           part.tusUrl = null;
           save(transfer);
