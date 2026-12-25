@@ -50,7 +50,6 @@ const GestureExclusion =
 
 function PlayerScreen({
   onClose,
-  onAccessibilityEscape = onClose,
   preview,
   ...props
 }: ViewProps & {
@@ -60,7 +59,7 @@ function PlayerScreen({
   const swipe = usePlayerDismiss(useIsFocused(), onClose, preview);
   return (
     <GestureDetector gesture={swipe}>
-      <View onAccessibilityEscape={onAccessibilityEscape} {...props} />
+      <View {...props} onAccessibilityEscape={onClose} />
     </GestureDetector>
   );
 }
@@ -189,14 +188,11 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
     pending.current?.abort();
     onClose();
   }, [onClose]);
-  const dismiss = useCallback(() => {
-    if (preparing) {
-      pending.current?.abort();
-      pending.current = null;
-      setPreparing(false);
-    } else if (expanded) setExpanded(false);
-    else close();
-  }, [expanded, preparing, close]);
+  const cancelReply = () => {
+    pending.current?.abort();
+    pending.current = null;
+    setPreparing(false);
+  };
   const reply = async () => {
     if (!ready || pending.current) return;
     ctl.pause();
@@ -254,7 +250,6 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
         thread: expanded ? thread : undefined,
       }}
       onClose={close}
-      onAccessibilityEscape={dismiss}
       onLayout={({
         nativeEvent: {
           layout: { width, height },
@@ -282,7 +277,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
       )}
       {preparing && (
         <View style={[styles.cancel, { bottom }]}>
-          <PrimaryButton label="Cancel reply" onPress={dismiss} />
+          <PrimaryButton label="Cancel reply" onPress={cancelReply} />
         </View>
       )}
       <PlayerThread

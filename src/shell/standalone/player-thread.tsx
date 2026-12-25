@@ -176,21 +176,24 @@ export function PlayerThread({
                   accessibilityState={{ selected, disabled: !ready }}
                   disabled={!ready}
                   onPress={() => {
-                    onSeek(item.startMs);
-                    if ('sharedIndex' in item && shared) {
+                    if ('beat' in item) onSeek(item.startMs);
+                    else if ('sharedIndex' in item && shared) {
                       // A push keeps the paused parent underneath its reply, even for
                       // two consecutive player screens. Only the opaque request enters history.
                       navigate(() => {
+                        onSeek(item.startMs);
                         const request = preparePlayback(shared.replies[item.sharedIndex].url);
                         router.push({ pathname: '/player', params: { request, playOnOpen: '1' } });
                       });
-                    } else if ('draftId' in item)
-                      navigate(() =>
+                    } else if ('draftId' in item) {
+                      navigate(() => {
+                        onSeek(item.startMs);
                         router.push({
                           pathname: '/editor',
                           params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
-                        }),
-                      );
+                        });
+                      });
+                    }
                   }}>
                   <View style={styles.name}>
                     <Text numberOfLines={2} style={[styles.text, selected && styles.selected]}>

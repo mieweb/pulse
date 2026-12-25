@@ -8,17 +8,21 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { usePlayerDismiss, usePlayerNavigation, type PlayerPreview } from './player-dismiss';
 
 let mockIsFocused = () => true;
-let mockRefocus: () => void;
+const mockFocusListeners = new Set<() => void>();
+function mockRefocus() {
+  for (const listener of mockFocusListeners) listener();
+}
 beforeEach(() => {
   mockIsFocused = () => true;
+  mockFocusListeners.clear();
   jest.clearAllMocks();
 });
 jest.mock('expo-router', () => ({
   useNavigation: () => ({
     isFocused: mockIsFocused,
     addListener: (event: string, listener: () => void) => {
-      if (event === 'focus') mockRefocus = listener;
-      return jest.fn();
+      if (event === 'focus') mockFocusListeners.add(listener);
+      return () => mockFocusListeners.delete(listener);
     },
   }),
   router: { canGoBack: jest.fn(() => true), back: jest.fn(), replace: jest.fn() },
@@ -53,7 +57,9 @@ jest.mock('react-native-reanimated', () => ({
   }),
 }));
 jest.mock('react-native-worklets', () => ({
-  scheduleOnRN: jest.fn((callback: () => void) => callback()),
+  scheduleOnRN: jest.fn((callback: (generation: number) => void, generation: number) =>
+    callback(generation),
+  ),
 }));
 
 function usePlayer(
@@ -191,7 +197,7 @@ it.each(['button', 'Android Back'])(
     const { down, end } = usePlayer(true, close);
     down(4);
     end(125);
-    const [swipe] = queue.mock.lastCall!;
+    const [swipe, ...args] = queue.mock.lastCall!;
     expect(back).not.toHaveBeenCalled();
     if (exit === 'button') close();
     else {
@@ -200,7 +206,7 @@ it.each(['button', 'Android Back'])(
     }
     // Expo can still report focus until it processes the first Back request.
     expect(back).toHaveBeenCalledTimes(1);
-    swipe();
+    swipe(...args);
     expect(back).toHaveBeenCalledTimes(1);
   },
 );
@@ -253,17 +259,31 @@ it('keeps a queued swipe from popping the editor and re-enables Close on return'
   const { down, end } = usePlayer(true, close);
   down(8);
   end(120);
-  const [swipe] = queue.mock.lastCall!;
+  const [swipe, ...args] = queue.mock.lastCall!;
   const openEditor = jest.fn();
   navigate(openEditor);
-  swipe();
+  swipe(...args);
   navigate(openEditor);
   expect(openEditor).toHaveBeenCalledTimes(1);
   expect(router.back).not.toHaveBeenCalled();
 
   mockRefocus();
-  close();
+  swipe(...args);
+  expect(router.back).not.toHaveBeenCalled();
+  down(8);
+  end(120);
   expect(router.back).toHaveBeenCalledTimes(1);
+});
+
+it('ignores a drag that started before focus returned even if it ends afterwards', () => {
+  const { down, end, close } = usePlayer();
+  down(8);
+  mockRefocus();
+  end(120);
+  expect(close).not.toHaveBeenCalled();
+  down(8);
+  end(120);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 it('ignores late frame preparation if Close already won', () => {

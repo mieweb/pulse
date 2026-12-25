@@ -47,9 +47,37 @@ export function usePlayerNavigation() {
   return { close, navigate };
 }
 
+function useSwipeClose(close: () => void) {
+  const navigation = useNavigation();
+  const generation = useSharedValue(0);
+  const currentGeneration = useRef(0);
+
+  // A swipe can stay queued until after a round trip to a reply or the editor.
+  // Invalidate it synchronously on JS, then update the touch-down value on the UI thread.
+  useLayoutEffect(() => {
+    const invalidate = () => {
+      currentGeneration.current += 1;
+      generation.set(currentGeneration.current);
+    };
+    const unsubscribe = navigation.addListener('focus', invalidate);
+    return () => {
+      unsubscribe();
+      invalidate();
+    };
+  }, [generation, navigation]);
+  const closeSwipe = useCallback(
+    (startGeneration: number) => {
+      if (startGeneration === currentGeneration.current) close();
+    },
+    [close],
+  );
+  return { generation, closeSwipe };
+}
+
 export function usePlayerDismiss(focused: boolean, close: () => void, preview?: PlayerPreview) {
   const navigation = useNavigation();
-  const origin = useSharedValue<{ x: number; y: number } | null>(null);
+  const origin = useSharedValue<{ x: number; y: number; generation: number } | null>(null);
+  const { generation, closeSwipe } = useSwipeClose(close);
   const { pan, pinch, bottom = Infinity, thread } = preview ?? {};
 
   // Android can claim the edge swipe before the player sees it.
@@ -94,7 +122,7 @@ export function usePlayerDismiss(focused: boolean, close: () => void, preview?: 
             return;
           }
         }
-        origin.set({ x: touch.x, y: touch.y });
+        origin.set({ x: touch.x, y: touch.y, generation: generation.get() });
       })
       .onEnd(({ x, y, velocityX }, success) => {
         // Native pan translation resets at activation, after the finger has already moved.
@@ -102,10 +130,10 @@ export function usePlayerDismiss(focused: boolean, close: () => void, preview?: 
         if (!success || !start) return;
         const dx = x - start.x;
         if (dx <= Math.abs(y - start.y)) return;
-        if (dx >= 64 || (dx >= 24 && velocityX >= 600)) scheduleOnRN(close);
+        if (dx >= 64 || (dx >= 24 && velocityX >= 600)) scheduleOnRN(closeSwipe, start.generation);
       });
     if (pan) swipe.blocksExternalGesture(pan);
     if (pinch) swipe.simultaneousWithExternalGesture(pinch);
     return swipe;
-  }, [focused, close, origin, pan, pinch, bottom, thread]);
+  }, [focused, closeSwipe, origin, generation, pan, pinch, bottom, thread]);
 }
