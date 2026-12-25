@@ -338,6 +338,59 @@ it('retries a failed cancellation write so a cancelled stage cannot reconnect', 
   expect(store.load()).toEqual({ version: 1, devices: [] });
 });
 
+it('keeps a cancelled stage offline until storage accepts its removal', async () => {
+  const { links, store, emit, net } = endpoint();
+  const code = makeDeviceInvitation();
+  const { channel } = parseDeviceInvitation(code);
+  const pending = links.link(code, 'Tablet', false);
+  const peer = 'device/2/' + randomId();
+  emit(channel, 'open');
+  emit(channel, 'message', peer);
+  emit(channel, 'close');
+  const locked = () => {
+    throw new Error('locked');
+  };
+  store.save
+    .mockImplementationOnce(locked)
+    .mockImplementationOnce(locked)
+    .mockImplementationOnce(locked);
+  links.cancelLink(code);
+  await expect(pending).rejects.toThrow();
+  expect(links.getSnapshot().error).toBeTruthy();
+  links.start();
+  expect(links.getSnapshot().error).toBeTruthy();
+  expect(net.start).toHaveBeenCalledTimes(1);
+  emit(channel, 'open');
+  for (const data of [peer, 'ready', 'committed']) emit(channel, 'message', data);
+  expect(links.getSnapshot().devices).toEqual([]);
+
+  links.setActive(false);
+  links.setActive(true);
+  expect(links.getSnapshot()).toEqual({ devices: [], error: null });
+  expect(store.load()).toEqual({ version: 1, devices: [] });
+  new DeviceLinks(net, store).start();
+  expect(net.start).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a pending handshake through transient inactivity and stops only in background', async () => {
+  const { phone, tablet, stage, deliver, linked } = pair();
+  stage();
+  phone.links.onAppStateChange('inactive');
+  phone.links.onAppStateChange('active');
+  deliver(phone, tablet);
+  deliver(tablet, phone);
+  deliver(phone, tablet);
+  await linked;
+  expect(phone.net.stop).not.toHaveBeenCalled();
+  expect(phone.net.start).toHaveBeenCalledTimes(1);
+  phone.links.onAppStateChange('background');
+  phone.links.onAppStateChange('inactive');
+  expect(phone.net.stop).toHaveBeenCalledTimes(1);
+  expect(phone.net.start).toHaveBeenCalledTimes(1);
+  phone.links.onAppStateChange('active');
+  expect(phone.net.start).toHaveBeenCalledTimes(2);
+});
+
 it('rejects project credentials, invalid messages, expired invitations and self-links', async () => {
   jest.useFakeTimers();
   const { links, emit, store, net, id } = endpoint();
@@ -369,7 +422,7 @@ it('rolls back unacknowledged links on cancel, background or timeout and ignores
     links.cancelLink(makeDeviceInvitation());
     expect(net.stop).not.toHaveBeenCalled();
     if (reason === 'cancel') links.cancelLink(code);
-    else if (reason === 'background') links.setActive(false);
+    else if (reason === 'background') links.onAppStateChange('background');
     else jest.advanceTimersByTime(120_001);
     await expect(pending).rejects.toThrow();
     emit(channel, 'message', 'ready');

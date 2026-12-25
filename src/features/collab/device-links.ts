@@ -1,3 +1,4 @@
+import type { AppStateStatus } from 'react-native';
 import * as z from 'zod/v4-mini';
 
 import { identifier, key, memberSchema, validOfferName, type Key } from './access';
@@ -56,6 +57,7 @@ export function parseDeviceInvitation(code: string) {
 // This protocol has no project, media, capture or model commands.
 export class DeviceLinks {
   private devices?: Device[];
+  private cleanupPending = false;
   private pending?: Pending;
   private active = true;
   private unsubscribe?: () => void;
@@ -114,6 +116,7 @@ export class DeviceLinks {
           this.store.save({ version: 1, devices: live });
         this.devices = live;
       }
+      if (this.cleanupPending) this.save(this.devices);
       this.unsubscribe ??= this.net.subscribe(this.receive);
       for (const peer of this.devices) {
         if (this.connections.has(peer.channel)) continue;
@@ -130,6 +133,11 @@ export class DeviceLinks {
     } catch {
       this.publish(storageError);
     }
+  };
+
+  onAppStateChange = (state: AppStateStatus) => {
+    // System alerts and Control Center briefly interrupt an otherwise live offer.
+    if (state === 'active' || state === 'background') this.setActive(state === 'active');
   };
 
   setActive(active: boolean) {
@@ -177,6 +185,7 @@ export class DeviceLinks {
   private save(devices: Device[]) {
     this.store.save({ version: 1, devices });
     this.devices = devices;
+    this.cleanupPending = false;
   }
 
   private cancelRecovery(channel: string) {
@@ -216,18 +225,19 @@ export class DeviceLinks {
         try {
           this.save(remaining);
         } catch {
-          // Retry a transient failure to remove abandoned credentials. Even if
-          // storage remains locked the staged record cannot outlive its offer.
+          // Retry once now. If storage stays locked, keep the cancelled key out
+          // of reconnects and all subsequent saves until cleanup succeeds.
           try {
             this.save(remaining);
           } catch {
-            this.publish(storageError);
+            this.devices = remaining;
+            this.cleanupPending = true;
           }
         }
       }
     }
     this.stop(channel);
-    this.publish();
+    this.publish(this.cleanupPending ? storageError : this.snapshot.error);
   }
 
   private notifyUnlink(channel: string) {

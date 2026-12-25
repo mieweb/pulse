@@ -101,9 +101,8 @@ function ThemedNavigation() {
       void sharing.start().catch(() => {
         // Sharing surfaces the service error and provides a retry.
       });
-    const updateLinks = (state: string) => deviceLinks.setActive(state === 'active');
-    updateLinks(AppState.currentState);
-    const subscription = AppState.addEventListener('change', updateLinks);
+    deviceLinks.onAppStateChange(AppState.currentState);
+    const subscription = AppState.addEventListener('change', deviceLinks.onAppStateChange);
     return () => {
       subscription.remove();
       deviceLinks.setActive(false);

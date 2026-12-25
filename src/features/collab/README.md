@@ -137,6 +137,10 @@ account verification. The owner identity in the document is fixed. Permissions a
   deadline applies until the local commit. A committed key survives a lost receipt because the
   peer may have completed the link. A fresh pairing can replace an unfinished attempt after
   both devices accept the retry. Completed links check the peer ID again on every reconnect.
+  A brief interruption such as Control Center keeps the handshake running. Backgrounding
+  cancels a pending attempt. If private storage is locked during cancellation, Pulse drops
+  the staged key from memory and retries its removal before reconnecting. Until a write
+  succeeds, a process restart can still recover the stage within the original offer deadline.
   The channel accepts only identification, acknowledgement and unlink messages. It grants no
   project membership, file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
   either use of Nearby from replacing the other’s connections.
