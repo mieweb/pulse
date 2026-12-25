@@ -1,6 +1,7 @@
 import { afterEach, expect, it, jest } from '@jest/globals';
 import { AppState } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { focusAtPlayhead, type EditorPresence, type PresenceTimeline } from './presence';
 import { EditorActivity, useEditorPresence } from './use-editor-presence';
@@ -45,7 +46,7 @@ jest.mock('react-native-reanimated', () => ({
   },
 }));
 jest.mock('react-native-worklets', () => ({
-  scheduleOnRN: (fn: (sample: unknown) => void, sample: unknown) => fn(sample),
+  scheduleOnRN: jest.fn((fn: (sample: unknown) => void, sample: unknown) => fn(sample)),
 }));
 jest.mock('./use-preview-transport', () => ({ Mode: { idle: 0, scrub: 1, trim: 2 } }));
 
@@ -79,6 +80,8 @@ function adapter() {
 }
 afterEach(() => {
   mockCleanups.splice(0).forEach((cleanup) => cleanup());
+  AppState.currentState = 'active';
+  jest.mocked(scheduleOnRN).mockClear();
   mockRef = undefined;
   jest.useRealTimers();
 });
@@ -183,6 +186,71 @@ it('samples motion at 5 Hz, sends final positions immediately and clears on back
   mockCleanups.splice(0).forEach((cleanup) => cleanup());
   mockStep();
   expect(presence.setLocal).toHaveBeenLastCalledWith(null);
+});
+
+it.each([
+  { mode: Mode.scrub, activity: 'scrubbing', target: 'timeMs' as const },
+  { mode: Mode.trim, activity: 'trimming', target: 'trimTarget' as const },
+])(
+  'publishes the latest held $activity position when the sample window ends',
+  ({ mode, activity, target }) => {
+    jest.useFakeTimers();
+    const presence = adapter();
+    const values = playheadValues();
+    EditorActivity({
+      local: { presence, timeline, activity: 'viewing', trimmingId: 'clip' },
+      values,
+    });
+    values.mode.set(mode);
+    values[target].set(400);
+    mockStep();
+    for (let ms = 1; ms <= 100; ms++) {
+      jest.advanceTimersByTime(1);
+      values[target].set(400 + ms);
+      mockStep();
+    }
+    jest.advanceTimersByTime(99);
+    expect(scheduleOnRN).toHaveBeenCalledTimes(2);
+    expect(presence.setLocal).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(1);
+    expect(presence.setLocal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ activity, sourceMs: 500 }),
+    );
+    values[target].set(700);
+    mockStep();
+    jest.advanceTimersByTime(1000);
+    expect(presence.setLocal).toHaveBeenCalledTimes(4);
+    expect(presence.setLocal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ activity, sourceMs: 700 }),
+    );
+    expect(jest.getTimerCount()).toBe(0);
+  },
+);
+
+it.each(['release', 'background', 'unmount'])('cancels a pending scrub on %s', (end) => {
+  jest.useFakeTimers();
+  const presence = adapter();
+  const values = playheadValues();
+  EditorActivity({ local: { presence, timeline, activity: 'viewing', trimmingId: null }, values });
+  values.mode.set(Mode.scrub);
+  mockStep();
+  values.timeMs.set(1200);
+  mockStep();
+  expect(jest.getTimerCount()).toBe(1);
+  if (end === 'release') {
+    values.timeMs.set(1400);
+    values.mode.set(Mode.idle);
+    mockStep();
+  } else if (end === 'background') {
+    AppState.currentState = 'background';
+    mockAppState('background');
+  } else mockCleanups.splice(0).forEach((cleanup) => cleanup());
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(1000);
+  expect(presence.setLocal).toHaveBeenCalledTimes(3);
+  expect(presence.setLocal).toHaveBeenLastCalledWith(
+    end === 'release' ? expect.objectContaining({ activity: 'viewing', sourceMs: 1400 }) : null,
+  );
 });
 
 it('only a requested jump seeks once on return, after rechecking the timeline and clearing a held projection', () => {

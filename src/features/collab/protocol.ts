@@ -68,7 +68,9 @@ const envelope = z.strictObject({
       seq: offset,
       focus: z.nullable(roomFocus),
       // Only the owner or linked Mac may supply the identity of another editor.
-      origin: z.optional(z.strictObject({ id: identifier, name: label })),
+      origin: z.optional(
+        z.strictObject({ id: identifier, name: label, routeClosed: z.optional(z.literal(true)) }),
+      ),
     }),
     z.strictObject({
       type: z.literal('have'),

@@ -50,7 +50,9 @@ export function useEditorPresence(
 }
 
 type Sample = { ms: number; mode: number; playing: boolean };
+type Update = Sample | { due: number };
 type Local = NonNullable<ReturnType<typeof useEditorPresence>>;
+const sampleInterval = 200;
 
 /** Mounted only over the visible shared draft. No polling, frame-rate JS or playhead state in React. */
 export function EditorActivity({
@@ -62,9 +64,9 @@ export function EditorActivity({
   values: PreviewTransport['values'];
   targetId?: string;
 }) {
-  const publish = useRef<((sample: Sample) => void) | null>(null);
-  const send = useCallback((sample: Sample) => publish.current?.(sample), []);
-  const last = useSharedValue(0);
+  const publish = useRef<((sample: Update) => void) | null>(null);
+  const send = useCallback((sample: Update) => publish.current?.(sample), []);
+  const nextSample = useSharedValue<number | null>(0);
   useAnimatedReaction(
     () => {
       const m = mode.get();
@@ -77,20 +79,32 @@ export function EditorActivity({
     (sample, before) => {
       const now = Date.now();
       const moving = sample.playing || sample.mode !== Mode.idle;
-      if (
-        moving &&
-        before?.mode === sample.mode &&
-        before.playing === sample.playing &&
-        now - last.get() < 200
-      )
-        return;
-      last.set(now);
+      if (moving && before?.mode === sample.mode && before.playing === sample.playing) {
+        const due = nextSample.get();
+        if (due === null) return; // A trailing read is already queued.
+        if (now < due) {
+          // A held gesture may never move again. Read the live target at the deadline.
+          if (sample.mode !== Mode.idle) {
+            nextSample.set(null);
+            scheduleOnRN(send, { due });
+          }
+          return;
+        }
+      }
+      nextSample.set(now + sampleInterval);
       scheduleOnRN(send, sample);
     },
   );
   useLayoutEffect(() => {
+    let trailing: ReturnType<typeof setTimeout> | undefined;
     publish.current = (sample) => {
       if (AppState.currentState !== 'active') return;
+      if ('due' in sample) {
+        trailing ??= setTimeout(refresh, Math.max(0, sample.due - Date.now()));
+        return;
+      }
+      clearTimeout(trailing);
+      trailing = undefined;
       // A transcript or project sheet has its own selection, even during an audition.
       if (activity === 'project') return presence.setLocal({ activity: 'editing' });
       const trimming = sample.mode === Mode.trim && trimmingId;
@@ -109,6 +123,7 @@ export function EditorActivity({
       } else presence.setLocal(focus);
     };
     const refresh = () => {
+      nextSample.set(Date.now() + sampleInterval);
       const m = mode.get();
       send({
         ms: m === Mode.trim ? trimTarget.get() : timeMs.get(),
@@ -119,13 +134,29 @@ export function EditorActivity({
     refresh();
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'active') refresh();
-      else presence.setLocal(null);
+      else {
+        clearTimeout(trailing);
+        presence.setLocal(null);
+      }
     });
     return () => {
+      clearTimeout(trailing);
       publish.current = null;
       sub.remove();
     };
-  }, [activity, mode, playing, presence, send, targetId, timeMs, timeline, trimTarget, trimmingId]);
+  }, [
+    activity,
+    mode,
+    nextSample,
+    playing,
+    presence,
+    send,
+    targetId,
+    timeMs,
+    timeline,
+    trimTarget,
+    trimmingId,
+  ]);
   useLayoutEffect(() => () => presence.setLocal(null), [presence]);
   return null;
 }

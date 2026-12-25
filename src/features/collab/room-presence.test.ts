@@ -26,6 +26,54 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+function parallelRoutes() {
+  const reader = guest(b);
+  const phone = b.channel;
+  const linked = reader.grants.find((grant) => grant.host === mac.channel)!.channel;
+  const receiver = new RoomPresence(() => {}, now);
+  receiver.open({ channel: phone, name: owner.name, role: 'owner' }, reader);
+  receiver.open({ channel: linked, name: mac.name, role: 'host' }, reader);
+  const origin = { id: randomId(), name: a.name };
+  const send = (channel: string, seq: number, sourceMs: number | null) =>
+    receiver.receive(channel, {
+      type: 'presence',
+      origin,
+      seq,
+      focus: sourceMs === null ? null : { activity: 'scrubbing', sourceMs },
+    });
+  return { receiver, phone, linked, send };
+}
+
+it('keeps an explicit departure ahead of delayed focus on every route until a newer sample', () => {
+  const { receiver, phone, linked, send } = parallelRoutes();
+  send(phone, 10, 900);
+  send(phone, 20, null);
+  const left = receiver.getSnapshot();
+  expect(left.peers).toHaveLength(0);
+  send(linked, 10, 900);
+  send(linked, 20, 950);
+  send(phone, 19, 1100);
+  expect(receiver.getSnapshot()).toBe(left);
+  send(linked, 21, 1400);
+  send(phone, 20, null);
+  expect(receiver.getSnapshot().peers.map((p) => p.focus.sourceMs)).toEqual([1400]);
+  expect(receiver.getSnapshot().events.map((e) => e.action)).toEqual(['joined', 'left', 'joined']);
+});
+
+it('clears copies on slower routes immediately without withdrawing a newer return', () => {
+  const { receiver, phone, linked, send } = parallelRoutes();
+  send(linked, 9, 500);
+  send(phone, 10, 750);
+  send(phone, 20, null);
+  expect(receiver.getSnapshot().peers).toHaveLength(0);
+  send(linked, 21, 1200);
+  send(phone, 23, 1450);
+  send(linked, 22, null);
+  expect(receiver.getSnapshot().peers.map((p) => p.focus.sourceMs)).toEqual([1450]);
+  receiver.close(phone);
+  expect(receiver.getSnapshot().peers).toHaveLength(0);
+});
+
 it('keeps one editor through parallel owner and Mac relays, including the owner going away', () => {
   const host = guest(mac);
   const reader = guest(b);
@@ -56,7 +104,8 @@ it('keeps one editor through parallel owner and Mac relays, including the owner 
     'started editing captions',
     'joined',
   ]);
-  receiver.close(b.channel);
+  // The owner's connection to Lee drops. Its withdrawal only applies to that relay.
+  phone.close(a.channel);
   expect(receiver.getSnapshot().peers).toMatchObject([{ name: a.name, focus: latest.focus }]);
   linked.close(routeA.channel);
   expect(receiver.getSnapshot().peers).toHaveLength(0);

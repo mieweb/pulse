@@ -18,6 +18,7 @@ type Route = {
 
 const expiry = 15_000;
 const recent = 5 * 60_000;
+const maxRelayedPeers = 128;
 const actions: Partial<Record<RoomFocus['activity'], string>> = {
   trimming: 'started trimming',
   captions: 'started editing captions',
@@ -32,6 +33,7 @@ const alias = (project: string, member: string) => digest(project + ':' + member
 export class RoomPresence {
   private routes = new Map<string, Route>();
   private latest = new Map<string, { peer: Peer; seq: number }>();
+  private departures = new Map<string, number>();
   private listeners = new Set<() => void>();
   private snapshot: PresenceSnapshot = { peers: [], events: [] };
   private self?: string;
@@ -110,9 +112,24 @@ export class RoomPresence {
 
   // Relay direct samples exactly once. Editors cannot supply a name or another
   // editor's identity. A linked Mac can relay even while its editor is closed.
-  private relay(source: string, origin: Identity, frame: Frame) {
+  private relay(source: string, origin: NonNullable<Frame['origin']>, frame: Frame) {
     for (const [channel, route] of this.routes)
       if (route.sendRelay && channel !== source) this.deliver(channel, { ...frame, origin });
+  }
+
+  private depart(id: string, seq: number) {
+    if (seq <= (this.departures.get(id) ?? -1)) return;
+    // Keep the sequence after removing the marker. A copy of its last sample
+    // can arrive on a slower route, even after the first connection closes.
+    this.departures.delete(id);
+    this.departures.set(id, seq);
+    // Bound the retained IDs even if a relay keeps introducing new names.
+    if (this.departures.size > maxRelayedPeers * this.routes.size)
+      this.departures.delete(this.departures.keys().next().value!);
+    for (const route of this.routes.values()) {
+      const seen = route.seen.get(id);
+      if (seen && seen.seq <= seq) route.seen.delete(id);
+    }
   }
 
   receive(channel: string, frame: Frame) {
@@ -121,15 +138,19 @@ export class RoomPresence {
     const { id, name } = frame.origin ?? route.peer;
     if (id === this.self || (frame.origin && id === route.peer.id)) return;
     const prior = route.seen.get(id);
-    if (prior && (prior.seq > frame.seq || (prior.seq === frame.seq && frame.focus))) return;
     if (frame.focus) {
-      if (frame.origin && !prior && route.seen.size >= 128) return;
+      if (frame.origin?.routeClosed || (prior && frame.seq <= prior.seq)) return;
+      if (frame.seq <= (this.departures.get(id) ?? -1)) return;
+      if (frame.origin && !prior && route.seen.size >= maxRelayedPeers) return;
       route.seen.set(id, { seq: frame.seq, at: this.now() });
       // A lagging secondary route keeps a person connected without moving their
       // marker backwards if the faster path drops.
       if ((this.latest.get(id)?.seq ?? -1) < frame.seq)
         this.latest.set(id, { peer: { id, name, focus: frame.focus }, seq: frame.seq });
-    } else route.seen.delete(id);
+    } else if (frame.origin?.routeClosed) {
+      // A relay lost contact. Another connection can still carry this editor.
+      if (prior && prior.seq <= frame.seq) route.seen.delete(id);
+    } else this.depart(id, frame.seq);
     if (!frame.origin) this.relay(channel, route.peer, frame);
     this.publish();
   }
@@ -139,13 +160,17 @@ export class RoomPresence {
     if (!route) return;
     this.routes.delete(channel);
     const direct = route.seen.get(route.peer.id);
-    if (direct) this.relay(channel, route.peer, { type: 'presence', seq: direct.seq, focus: null });
+    if (direct) {
+      const origin = { ...route.peer, routeClosed: true as const };
+      this.relay(channel, origin, { type: 'presence', seq: direct.seq, focus: null });
+    }
     this.publish();
   }
 
   reset(keepLocal: boolean) {
     this.routes.clear();
     this.latest.clear();
+    this.departures.clear();
     clearTimeout(this.trailing);
     this.trailing = undefined;
     if (!keepLocal) this.local = null;

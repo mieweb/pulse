@@ -96,9 +96,11 @@ Both ends opt in through TLS application protocol negotiation (`pulse-media-pres
 Rebuild the native iOS, Android and Mac apps to enable it. A legacy route still carries
 edits and media. Invitations never carry presence.
 
-Movement samples coalesce over 200 ms. Activity changes and departures are sent immediately.
+Movement samples coalesce over 200 ms. Holding a scrubber or trim handle still sends the
+latest frame when the interval ends. Activity changes and departures are sent immediately.
 The five-second room tick refreshes stationary editors and removes routes silent for at least
-15 seconds. Closing a connection removes that route immediately. A room keeps up to 20 recent
+15 seconds. An editor's departure clears older samples on all routes and suppresses delayed
+copies. A relay that loses a connection withdraws only its own route. A room keeps up to 20 recent
 arrival, departure and editing-start events in memory for five minutes. The list describes
 observed activity and can include reconnects. There are no edit receipts, playback trails,
 Yjs updates, SQLite writes or changes to Undo for presence.

@@ -209,7 +209,10 @@ it('relays the admitted name once, rejects editor impersonation and withdraws a 
   expect(radio.presence(editor.channel)).toEqual([]);
   await room.revoke(editor.channel);
   expect(presence.getSnapshot().peers).toHaveLength(0);
-  expect(radio.presence(mac.channel).at(-1)?.focus).toBeNull();
+  expect(radio.presence(mac.channel).at(-1)).toMatchObject({
+    focus: null,
+    origin: { id: peer.id, routeClosed: true },
+  });
   await radio.deliver(editor.channel, { ...frame, seq: 2 });
   expect(presence.getSnapshot().peers).toHaveLength(0);
   expect(radio.presence(mac.channel)).toHaveLength(2);
