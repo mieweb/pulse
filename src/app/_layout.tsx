@@ -1,5 +1,6 @@
 import { reloadAppAsync } from 'expo';
 import Constants from 'expo-constants';
+import { getLinkingURL } from 'expo-linking';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -25,6 +26,7 @@ import { ToastProvider, useToast } from '@/features/toast/toast-provider';
 import { setClientIdentity } from '@/features/upload/core/client-identity';
 import { startUploads } from '@/features/upload/core/start-uploads';
 import { UploadStrategyContext } from '@/features/upload/core/target-provider';
+import { MP4_EXAMPLE_URL } from '@/features/upload/pairing/deep-link';
 import { destinationsSheetOptions } from '@/features/upload/pairing/destinations-sheet';
 import { pairingSheetOptions } from '@/features/upload/pairing/pairing-sheet';
 import { poolProvider } from '@/features/upload/pairing/pool-provider';
@@ -34,6 +36,10 @@ import { LockedCaptureLifecycle } from '@/shell/standalone/locked-camera/lifecyc
 import { CameraLaunchListener } from '@/shell/standalone/camera-controls';
 import { copyToClipboard } from '@/utils/clipboard';
 import { tallSheetOptions } from '@/utils/sheet-fit';
+
+// Give a cold example link the same library underneath it as an in-app presentation.
+// Replacing a root player with Home can otherwise strand the first-run welcome over later links.
+export const unstable_settings = getLinkingURL() === MP4_EXAMPLE_URL ? { anchor: 'index' } : {};
 
 /** The Pulse app's start-up, run by PulseCore before anything renders. */
 function bootStandalone() {
@@ -107,6 +113,7 @@ function ThemedNavigation() {
               }}
             />
             <Stack.Screen name="export" options={fullScreen} />
+            <Stack.Screen name="mp4-example" options={fullScreen} />
             <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="ai-edit" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen

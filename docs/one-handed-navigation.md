@@ -39,6 +39,37 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 [Before](images/mp4-format/about-before.jpg) · [After](images/mp4-format/about-after.jpg) ·
 [Maximum text](images/mp4-format/about-large.jpg)
 
+### Play the example in Pulse Camera
+
+Under [Try a chaptered MP4](https://mieweb.github.io/pulse/mp4-format.html#example),
+tap **Open in Pulse Camera**. The link (`pulsecam:///mp4-example`) opens a read-only
+player for the [bundled example](../pages/examples/pulse-beats/example.mp4). It reads
+the three names and start times from the MP4’s `chpl` chapter list. It accepts no
+external file, creates no draft and pairs no server. To send the example to another
+Apple device, open the link to the guide above in Safari and use **Share → AirDrop**.
+The recipient can use all three beat buttons in the browser, even without the app.
+
+Tap **Introduction**, **Demonstration** or **Credits** to seek. A checkmark follows
+the current beat. The rows, **Play** or **Pause**, and the centered **Close** button
+are in the lower half of the player. **Close** remains available during loading and
+beside the retry option if playback fails.
+
+On the iPhone 16e simulator running iOS 26.0, the link opened the player from Safari
+both on a cold start and after closing and reopening the example. Playback advanced
+the selection from **Demonstration** to **Credits**. Closing a cold launch returned to
+the library. Opening the link over About and closing it returned to About. A normal
+first launch still showed Welcome.
+
+All three buttons spanned 358 of 390 points at default and accessibility extra-large
+text. Chrome checks covered keyboard selection and playback at 320, 375 and 1260
+pixels wide. Physical reach with either hand, spoken VoiceOver, AirDrop transfer
+and Android playback remain unverified.
+
+[Page before](images/mp4-format/example-before.png) ·
+[Page after](images/mp4-format/example-after.png) ·
+[Player](images/mp4-format/example-player.png) ·
+[Larger text](images/mp4-format/example-large.png)
+
 ## Still capture and narration
 
 Tap the shutter to review a photo. The lower controls offer **Retake** to discard it,

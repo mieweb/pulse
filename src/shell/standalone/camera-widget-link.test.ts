@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { requireOptionalNativeModule } from 'expo';
 import { router } from 'expo-router';
 
@@ -57,4 +59,15 @@ it('opens setup topics without offering to pair a server', () => {
     expect(redirectSystemPath({ path, initial: false })).toBe(path);
   }
   expect(pairingLinkParams('pulsecam:///ios-setup?v=1')).toBe('v=1');
+});
+
+it('opens the MP4 page’s exact example link on cold and warm launches without pairing', () => {
+  Object.assign(globalThis, { __DEV__: false });
+  const page = readFileSync(resolve(__dirname, '../../../pages/mp4-format.html'), 'utf8');
+  const path = 'pulsecam:///mp4-example';
+  expect(page).toContain(`href="${path}"`);
+  expect(pairingLinkParams(path)).toBeNull();
+  expect(redirectSystemPath({ path, initial: true })).toBe(path);
+  expect(redirectSystemPath({ path, initial: false })).toBe(path);
+  expect(pairingLinkParams(`${path}?v=1`)).toBe('v=1');
 });

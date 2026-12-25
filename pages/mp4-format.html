@@ -55,6 +55,7 @@
         margin: 1rem 0;
       }
       .format video {
+        margin-inline: auto;
         width: 10.5rem;
         max-width: 100%;
         height: auto;
@@ -64,6 +65,40 @@
       }
       .format figcaption {
         flex: 1 1 15rem;
+      }
+      .beats {
+        display: grid;
+        gap: 0.35rem;
+        margin: 0.8rem 0;
+      }
+      .beats button {
+        min-height: 44px;
+        padding: 0.5rem 0.9rem;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        color: var(--text);
+        text-align: start;
+        font: inherit;
+        cursor: pointer;
+      }
+      .beats button:hover {
+        background: var(--bg-card-2);
+      }
+      .beats button[aria-current] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        font-weight: 650;
+      }
+      .beats time {
+        margin-inline-end: 1rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .format .btn {
+        width: 100%;
+        margin-bottom: 0.5rem;
+        text-align: center;
+        background: #c32f30;
       }
       .format .jump {
         display: flex;
@@ -112,6 +147,7 @@
         <h2 id="example">Try a chaptered MP4</h2>
         <figure>
           <video
+            id="example-video"
             controls
             playsinline
             preload="metadata"
@@ -120,25 +156,52 @@
             src="examples/pulse-beats/example.mp4"></video>
           <figcaption>
             <p id="sample-description">
-              The 36-second example shows three silent title cards.
-              <strong>Introduction</strong> starts at 0:00, <strong>Demonstration</strong> at 0:12,
-              and <strong>Credits</strong> at 0:24. A player with a chapter menu lets you jump to
-              each by name. The file’s English captions describe the cards. Two phrases in the
-              middle caption have their own timestamps. This preview plays the MP4 directly. If your
-              browser has no caption menu, you can read the captions below.
+              Choose a beat to jump to its title card in this 36-second video.
             </p>
+            <div class="beats" role="group" aria-label="Example beats">
+              <button type="button" value="0" aria-current="true">
+                <time datetime="PT0S">0:00</time> Introduction
+              </button>
+              <button type="button" value="12">
+                <time datetime="PT12S">0:12</time> Demonstration
+              </button>
+              <button type="button" value="24"><time datetime="PT24S">0:24</time> Credits</button>
+            </div>
+            <a class="btn" id="open-example" href="pulsecam:///mp4-example">Open in Pulse Camera</a>
             <p>
-              The middle beat credits a passage from another publication. The example registry is
-              <code>https://pulse.os.mieweb.org</code>. The creators, publications, and beats in
-              this demonstration are fictional.
-            </p>
-            <p>
-              <a href="examples/pulse-beats/example.mp4" download>Download the example MP4</a> ·
-              <a href="examples/pulse-beats/captions.vtt">Read its captions</a> ·
-              <a href="examples/pulse-beats/pulse.xmp">Inspect its XMP packet</a>
+              The app reads the beats from its offline copy of this MP4. If your phone doesn’t open
+              the example, use the player here.
             </p>
           </figcaption>
         </figure>
+        <p>
+          The English captions describe the silent cards. Two phrases in the middle caption have
+          their own timestamps. The middle beat credits another publication on the example registry
+          <code>https://pulse.os.mieweb.org</code>. The creators, publications, and beats are
+          fictional.
+        </p>
+        <p>
+          <a href="examples/pulse-beats/example.mp4" download>Download the example MP4</a> ·
+          <a href="examples/pulse-beats/captions.vtt">Read its captions</a> ·
+          <a href="examples/pulse-beats/pulse.xmp">Inspect its XMP packet</a>
+        </p>
+        <script>
+          const video = document.getElementById('example-video');
+          const beats = Array.from(document.querySelectorAll('.beats button'));
+          for (const beat of beats) {
+            beat.addEventListener('click', () => {
+              video.currentTime = Number(beat.value);
+            });
+          }
+          video.addEventListener('timeupdate', () => {
+            const current = beats.filter((beat) => Number(beat.value) <= video.currentTime).pop();
+            for (const beat of beats) {
+              if (beat === current) beat.setAttribute('aria-current', 'true');
+              else beat.removeAttribute('aria-current');
+            }
+          });
+          document.getElementById('open-example').addEventListener('click', () => video.pause());
+        </script>
 
         <h2 id="export">How Pulse uploads to a server</h2>
         <p>
