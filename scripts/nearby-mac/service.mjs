@@ -71,6 +71,7 @@ function publish(error) {
       ...current,
       folder: projectFolder(current.id).path,
       revision: {
+        version: current.revision.revision,
         title,
         beats: beats.map(({ editor, ...beat }) => ({
           ...beat,
@@ -90,7 +91,20 @@ async function command(message) {
       return room.join(message.code, message.displayName);
     case 'open':
       return room.open(message.id);
-    case 'edit':
+    case 'edit': {
+      const { requestId, project, version } = message;
+      const current = room.getSnapshot().current;
+      // A peer can commit between the sheet's last snapshot and this command.
+      // Check and edit in the same synchronous turn, with no intervening I/O.
+      if (
+        requestId &&
+        (!current || current.id !== project || current.revision.revision !== version)
+      )
+        return output({
+          requestId,
+          saved: false,
+          error: 'The timeline changed. Review the latest version and try again.',
+        });
       if (
         ![
           'renameProject',
@@ -105,7 +119,10 @@ async function command(message) {
       )
         throw new Error();
       room.edit(message.command);
+      // Room.edit returns only after the native writer has committed the document.
+      if (requestId) output({ requestId, saved: true });
       return;
+    }
     case 'leave':
       return room.leave();
     case 'setHosting':
@@ -172,13 +189,20 @@ async function main() {
     } catch {
       return;
     }
-    command(message).catch(() =>
+    command(message).catch(() => {
+      if (message.op === 'edit' && message.requestId)
+        return output({
+          requestId: message.requestId,
+          saved: false,
+          error:
+            'Could not save your edit. Check the project and available storage, then try again.',
+        });
       publish(
         message.op === 'join'
           ? 'Couldn’t join. Check that the invitation is current and the owner is nearby.'
           : 'Unable to complete the change. Check the project and storage space.',
-      ),
-    );
+      );
+    });
   });
   requests.on('close', () => {
     room.dispose();

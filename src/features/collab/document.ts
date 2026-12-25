@@ -139,13 +139,20 @@ export class PulseDocument {
     [method, ...args]: Command,
     media: string[] = [],
     validate?: (revision: Manifest) => void,
+    validateLocalUpdate?: (byteLength: number) => void,
   ) {
     if (this.recovered) throw new Error('Recovered Pulse is read-only');
-    const { history, id, owner } = this.revision;
+    const { history, id, owner, pending } = this.revision;
     const initialEditor = this.replica.initialEditor;
     this.closed = true;
     // Never hand out the mutable replica. A callback could retain it or mutate after an await.
     Reflect.apply(this.replica[method], this.replica, args);
+    // Local edits append to the outbox. Check their actual Yjs bytes before
+    // staging anything, including when no peers are currently connected.
+    if (validateLocalUpdate) {
+      for (const update of this.replica.pending.slice(pending.length))
+        validateLocalUpdate(update.byteLength);
+    }
     const saved = this.replica.save();
     const next = parseManifest(saved.yaml);
     if (

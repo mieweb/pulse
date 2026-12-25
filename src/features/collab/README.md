@@ -18,7 +18,8 @@ together. YAML alone cannot reconstruct concurrent edits. A transfer archive's s
 uses a different format.
 
 1. Open by verifying the supported format, update digests and agreement between YAML and replay.
-   On damage, offer a verified `pulse.yaml.previous` read-only. Keep all recovery inputs.
+   On damage, offer a verified `pulse.yaml.previous` read-only. A private recovery draft takes
+   the last agreed cut and leaves the original proposals, files and access records untouched.
 2. Apply a synchronous command. Stage new immutable records and pass newly added media paths to
    the [native writer](../../../modules/pulse-revision/README.md). It compares the expected
    manifest under a lock and publishes the new YAML atomically. Reopen after any failed or
@@ -85,7 +86,10 @@ account verification. The owner identity in the document is fixed. Permissions a
   probe recovers the file length, even after an interrupted final write. Verify the full digest
   before publishing or advertising availability. An edit can arrive before its recording.
   [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per inventory and
-  1,400,000 bytes of initial edit data per invitation. Large histories need further work.
+  1,400,000 bytes of initial edit data per invitation. A single update can contain at most
+  1,425,000 bytes before base64 encoding. Check this before publishing even when offline.
+  An oversized editor change stays in the local draft. Undo it or reduce it to resume sync.
+  These limits apply to edit history. Original recordings transfer separately.
 
 ## Build and verify
 
@@ -105,6 +109,10 @@ The [Mac builder](../../../scripts/nearby-mac/build.mjs) targets macOS 14 or lat
 machine's architecture. It bundles Node, a SwiftUI window and local transport and commit helpers.
 Use the official Node distribution with its LICENSE file. The app is ad hoc signed for development.
 The process runs with the app. It requires no daemon, remote server or PulseVault deployment.
+The Mac measures imported movies by the video track so a longer audio track cannot extend a
+beat beyond its last frame. A Save identifies the current project, document revision and
+request. The edit sheet keeps the input until that request commits. If another edit wins the
+race, review the latest version and retry.
 
 ```sh
 npm test -- --runInBand src/features/collab src/features/library-catalog src/core/commit-pulse-revision.test.ts src/utils/file-store.test.ts
@@ -117,7 +125,9 @@ node scripts/nearby-mac/check.mjs
 The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing
 and restart. The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
 and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
-offline restart, convergence and revocation. Fixture commands are excluded from production builds.
+offline restart, convergence and revocation. It also checks the picture duration of a movie with
+longer audio, a failed save and retry, and stale save replies. Fixture commands are excluded
+from production builds.
 The [runtime instructions](../../../scripts/collab-runtime/README.md) also include an isolated
 reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
 

@@ -418,6 +418,9 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
             const project = projectForDraft(projects, item.id);
             const linked = project && isLinked(project);
+            const recover = project?.recovered
+              ? () => setShared({ kind: 'manage', projectId: project.id })
+              : undefined;
             return (
               <DraftCard
                 id={item.id}
@@ -432,16 +435,19 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 durationMs={item.durationMs}
                 lastModified={item.lastModified}
                 now={now}
-                editing={editingDraftId === item.id}
+                editing={!recover && editingDraftId === item.id}
                 selectionMode={selectionMode}
                 selected={selectedIds.has(item.id)}
                 onPress={() => {
                   if (selectionMode) toggleSelected(item.id);
+                  else if (recover) recover();
                   // Locked while uploading — the card shows the ring; ⋯ offers Cancel.
                   else if (item.uploadStatus !== 'uploading') onOpenDraft(item.id);
                 }}
                 onLongPress={
-                  item.uploadStatus === 'uploading' ? undefined : () => setEditingDraftId(item.id)
+                  item.uploadStatus === 'uploading' || recover
+                    ? undefined
+                    : () => setEditingDraftId(item.id)
                 }
                 menu={(watchLink) => (
                   <DraftMenu
@@ -451,6 +457,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                     besidePill={item.uploadStatus === 'uploaded'}
                     onRename={() => setEditingDraftId(item.id)}
                     shared={linked}
+                    onRecover={recover}
                     onCollaborate={
                       sharing.available
                         ? () =>
@@ -469,7 +476,9 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                     onDelete={() => removeDraft(item.id)}
                   />
                 )}
-                onSubmitName={(input) => submitRename(item.id, item.name, input)}
+                onSubmitName={
+                  recover ? undefined : (input) => submitRename(item.id, item.name, input)
+                }
               />
             );
           }}

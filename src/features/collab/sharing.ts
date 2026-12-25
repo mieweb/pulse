@@ -4,10 +4,11 @@ import { AppState } from 'react-native';
 import { db } from '@/db/client';
 import { findLinkedProject, readEditorLink, saveEditorLink } from '@/db/editor-link';
 import { displayName, randomId } from './access';
-import { prepareSharedDraft, readEditorRows } from './draft-bridge';
+import { prepareSharedDraft, readEditorRows, recoverPrivateDraft } from './draft-bridge';
 import { initialLink, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
+import { OversizedUpdateError } from './protocol';
 import type { Room, SharingState as Rooms } from './room';
 import { RoomFamily } from './room-family';
 
@@ -43,7 +44,8 @@ function publish() {
       status,
       activity,
       recovered,
-      draftId: projection?.link?.draftId,
+      // A damaged archive from a former membership cannot lock a now-private draft.
+      draftId: recovered && projection?.link?.left ? undefined : projection?.link?.draftId,
       waiting: !!projection?.waiting,
       conflicts: revision.beats.some((beat) => beat.conflicts.length > 0),
       error: projection?.error ?? error,
@@ -80,11 +82,13 @@ function synchronize(room: Room) {
             previous?.link?.draftId !== result.link?.draftId
           )
             publish();
-        } catch {
+        } catch (error) {
           projections.set(id, {
             ...previous,
             error:
-              'Couldn’t sync this timeline. Your local edits are saved. Check storage and try again.',
+              error instanceof OversizedUpdateError
+                ? error.message
+                : 'Couldn’t sync this timeline. Your local edits are saved. Check storage and try again.',
           });
           publish();
           dirty.delete(room);
@@ -198,6 +202,11 @@ export const sharing = {
     const revision = family.get(id)?.getSnapshot().current?.revision;
     if (!revision?.beats.some((b) => b.id === beat)) return;
     return projections.get(id)?.link?.clips.find(([wire]) => wire === beat)?.[1];
+  },
+  async recover(id: string) {
+    const session = family.get(id)?.getSnapshot().current;
+    if (!session?.recovered) throw new Error('Open a verified recovery revision first.');
+    await recoverPrivateDraft(session.revision);
   },
   invite: family.invite,
   cancelJoin: () => family.cancelJoin(),

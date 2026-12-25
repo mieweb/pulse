@@ -23,7 +23,16 @@ import { PulseDocument } from './document';
 import { localStore } from './local-access';
 import type { NearbyEvent, NearbyTransport } from './nearby';
 import { originals } from './originals';
-import { encode, parseMessage, parsePairing, wire, type Message, type Pairing } from './protocol';
+import {
+  checkRecordSize,
+  encode,
+  OversizedUpdateError,
+  parseMessage,
+  parsePairing,
+  wire,
+  type Message,
+  type Pairing,
+} from './protocol';
 import { RoomFamily } from './room-family';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
@@ -238,6 +247,48 @@ it('does not disclose unrelated media or accept a request from another project',
   expect(radio.sent(editor.channel)).toEqual([]);
   expect(radio.links.has(editor.channel)).toBe(false);
 });
+
+it('checks the peer’s base64 limit including padding, even below the wire frame limit', () => {
+  expect(() => checkRecordSize(1_425_000, true)).not.toThrow();
+  expect(() => checkRecordSize(1_425_001, true)).toThrow(OversizedUpdateError);
+});
+
+it.each([false, true])(
+  'keeps an oversized local edit out of history and syncs the next smaller edit (connected = %s)',
+  async (connected) => {
+    await room.open(project);
+    room.edit(['renameProject', 'Prior pending edit']);
+    if (connected) await radio.deliver(editor.channel, 'open');
+    const before = reopened().revision;
+    const baseline = { ...before, submission: 'batch' };
+    const count = publish.mock.calls.length;
+    radio.send.mockClear();
+    expect(() =>
+      room.edit(['applyEditor', baseline, { ...before, title: 'a'.repeat(1_425_001) }]),
+    ).toThrow('saved on this device');
+    expect(room.getSnapshot().error).toBeNull();
+    expect(room.getSnapshot().current?.revision).toEqual(before);
+    expect(reopened().revision).toEqual(before);
+    expect(publish).toHaveBeenCalledTimes(count);
+    expect(radio.sent(editor.channel)).toEqual([]);
+    if (!connected) await radio.deliver(editor.channel, 'open');
+    room.edit(['applyEditor', baseline, { ...before, title: 'Smaller' }]);
+    const saved = reopened();
+    expect(saved.revision.title).toBe('Smaller');
+    expect(saved.pending).toHaveLength(2);
+    expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({
+      type: 'have',
+      ids: saved.revision.history,
+    });
+    const { id, bytes } = saved.pending[1];
+    await radio.deliver(editor.channel, { type: 'want', id });
+    expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({
+      type: 'record',
+      id,
+      bytes: encode(bytes),
+    });
+  },
+);
 
 it.each(['bad digest', 'disk full'])(
   'never acknowledges an uncommitted record (%s)',

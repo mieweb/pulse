@@ -24,6 +24,7 @@ simulator, including during the frame comparison and offline export.
 | Follow a remote edit | The iPhone paused [1.9 seconds into the first clip](images/nearby/timeline/final-01-paused.png). The Mac moved the eight-second clip ahead of it. [At 9.9 seconds](images/nearby/timeline/final-02-reordered.png) the preview pixels matched and the editor stayed paused. |
 | Add a recording | [The compact camera](images/nearby/timeline/final-camera.png) showed the current beats and insertion point. Close [returned to the paused editor](images/nearby/timeline/final-camera-return.png) at 9.9 seconds. The simulator had no capture device. |
 | Export while offline | With the Mac disconnected, [the normal export](images/nearby/timeline/export-complete.png) produced a 14.000-second MP4 from both clips. The test stopped before sharing or saving to Photos. |
+| Recover after a damaged save | [Save private draft](images/nearby/timeline/recovery.png) copied the verified previous cut to [Home](images/nearby/timeline/recovered-home.png). The [private copy](images/nearby/timeline/recovered-editor.png) opened with three covers and matching media. The original opened recovery from its card and menu. All seven shared files stayed intact. |
 | End access | [Sharing](images/nearby/timeline/owner-sharing.png) → [End sharing confirmation](images/nearby/timeline/end-confirm.png) → [Private draft](images/nearby/timeline/end-private.png). The owner's original ID and three clips remained. |
 
 **Collaborate** and **Sharing** are in the regular tool row. **More** pages through controls

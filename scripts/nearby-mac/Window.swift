@@ -27,7 +27,7 @@ private struct Session: Decodable, Identifiable {
     let connected: Bool
   }
   struct Revision: Decodable {
-    let title: String
+    let title, version: String
     let beats: [Beat]
   }
 }
@@ -54,6 +54,48 @@ private func timecode(_ milliseconds: Double) -> String {
   return String(format: "%ld:%02ld.%03ld", ms / 60_000, ms / 1000 % 60, ms % 1000)
 }
 
+func pictureDurationMs(_ asset: AVAsset) async throws -> Double {
+  // The container can keep playing audio after the last picture.
+  guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+    throw CocoaError(.fileReadCorruptFile)
+  }
+  let ms = try await video.load(.timeRange).duration.seconds * 1000
+  guard ms.isFinite, ms > 0 else { throw CocoaError(.fileReadCorruptFile) }
+  return ms
+}
+
+struct EditReply: Decodable {
+  let requestId: String
+  let saved: Bool
+  let error: String?
+}
+
+// A snapshot may arrive before the writer replies, including one from a peer.
+// Only the reply for this particular Save can close its sheet.
+@MainActor
+final class PendingSave {
+  private var pending: (id: String, finish: (String?) -> Void)?
+
+  func begin(_ finish: @escaping (String?) -> Void) -> String {
+    let id = UUID().uuidString
+    pending = (id, finish)
+    return id
+  }
+
+  func receive(_ reply: EditReply) {
+    guard reply.requestId == pending?.id else { return }
+    complete(reply.saved ? nil : (reply.error ?? "Could not save this edit. Try again."))
+  }
+
+  func fail(_ error: String) { complete(error) }
+
+  private func complete(_ error: String?) {
+    let finish = pending?.finish
+    pending = nil
+    finish?(error)
+  }
+}
+
 // The bundled service owns the document and all credentials. Never echo either pipe.
 @MainActor
 private final class DesktopService: ObservableObject {
@@ -63,6 +105,12 @@ private final class DesktopService: ObservableObject {
   private let input = Pipe()
   private let writes = DispatchQueue(label: "com.mieweb.pulse.desktop.commands")
   private var reader: Task<Void, Never>?
+  private let save = PendingSave()
+
+  private func fail(_ message: String) {
+    failure = message
+    save.fail(message)
+  }
 
   func start() {
     guard process == nil else { return }
@@ -93,15 +141,20 @@ private final class DesktopService: ObservableObject {
       do {
         for try await line in output.fileHandleForReading.bytes.lines {
           guard !Task.isCancelled else { return }
-          guard let state = try? JSONDecoder().decode(Snapshot.self, from: Data(line.utf8)) else {
-            self?.failure = "Could not read an update from the nearby service."
+          let data = Data(line.utf8)
+          if let reply = try? JSONDecoder().decode(EditReply.self, from: data) {
+            self?.save.receive(reply)
+            continue
+          }
+          guard let state = try? JSONDecoder().decode(Snapshot.self, from: data) else {
+            self?.fail("Could not read an update from the nearby service.")
             continue
           }
           self?.state = state
           self?.failure = nil
         }
       } catch {}
-      if !Task.isCancelled { self?.failure = "The nearby service stopped. Reopen Pulse Nearby." }
+      if !Task.isCancelled { self?.fail("The nearby service stopped. Reopen Pulse Nearby.") }
     }
   }
 
@@ -112,27 +165,32 @@ private final class DesktopService: ObservableObject {
   }
 
   func send(_ op: String, _ fields: [String: Any] = [:]) {
-    guard process?.isRunning == true else { return }
+    guard process?.isRunning == true else { return fail("The nearby service stopped. Reopen Pulse Nearby.") }
     var command = fields
     command["op"] = op
-    guard var line = try? JSONSerialization.data(withJSONObject: command) else { return }
+    guard var line = try? JSONSerialization.data(withJSONObject: command) else {
+      return fail("Could not prepare the change. Check the values and try again.")
+    }
     line.append(0x0a)
     let message = line
     writes.async { [weak self, handle = input.fileHandleForWriting] in
       do { try handle.write(contentsOf: message) } catch {
-        Task { @MainActor in self?.failure = "Could not send the command. Reopen Pulse Nearby." }
+        Task { @MainActor in self?.fail("Could not send the command. Reopen Pulse Nearby.") }
       }
     }
   }
 
   func edit(_ command: [Any]) { send("edit", ["command": command]) }
 
+  func saveEdit(_ command: [Any], in session: Session, finish: @escaping (String?) -> Void) {
+    let id = save.begin(finish)
+    send("edit", ["command": command, "requestId": id, "project": session.id,
+                  "version": session.revision.version])
+  }
+
   func addVideo(_ url: URL, project: String) async {
     do {
-      let asset = AVURLAsset(url: url)
-      let duration = try await asset.load(.duration).seconds * 1000
-      guard duration.isFinite, duration > 0, try await !asset.loadTracks(withMediaType: .video).isEmpty
-      else { throw CocoaError(.fileReadCorruptFile) }
+      let duration = try await pictureDurationMs(AVURLAsset(url: url))
       guard state.current?.id == project, state.current?.left == false else { return }
       send("addVideo", ["path": url.path, "durationMs": duration])
     } catch {
@@ -141,7 +199,9 @@ private final class DesktopService: ObservableObject {
   }
 }
 
+#if !PULSE_NEARBY_CHECK
 @main
+#endif
 struct PulseNearbyApp: App {
   @StateObject private var service = DesktopService()
 
@@ -162,6 +222,7 @@ struct PulseNearbyApp: App {
 private struct LibraryView: View {
   @EnvironmentObject var service: DesktopService
   @State private var joining = false
+  @State private var editing: EditTarget?
 
   var body: some View {
     NavigationSplitView {
@@ -198,7 +259,9 @@ private struct LibraryView: View {
           Divider()
         }
         if let session = service.state.current {
-          ProjectView(session: session).id(session.id)
+          ProjectView(session: session) { panel in
+            editing = EditTarget(project: session.id, panel: panel)
+          }.id(session.id)
         } else {
           ContentUnavailableView {
             Label("Edit together nearby", systemImage: "person.2.wave.2")
@@ -211,6 +274,9 @@ private struct LibraryView: View {
       }
     }
     .sheet(isPresented: $joining) { JoinView() }
+    // A failed commit can temporarily remove the current session. Keep its
+    // unsaved input above ProjectView so the user can still copy or retry it.
+    .sheet(item: $editing) { EditSheet(project: $0.project, panel: $0.panel) }
   }
 }
 
@@ -271,8 +337,8 @@ private struct JoinView: View {
 private struct ProjectView: View {
   @EnvironmentObject var service: DesktopService
   let session: Session
+  let edit: (EditPanel) -> Void
   @State private var selected: String?
-  @State private var editing: EditPanel?
   @State private var importing = false
   @State private var leaving = false
   @State private var removing: Beat?
@@ -310,7 +376,6 @@ private struct ProjectView: View {
       guard service.state.current?.id == session.id, service.state.current?.left == false else { return }
       if case .success(let file) = result { Task { await service.addVideo(file, project: session.id) } }
     }
-    .sheet(item: $editing) { EditSheet(panel: $0) }
     .confirmationDialog("Leave this Pulse on this Mac?", isPresented: $leaving) {
       Button("Leave Pulse", role: .destructive) { service.send("leave") }
     } message: {
@@ -352,7 +417,7 @@ private struct ProjectView: View {
           }
         }
         Menu {
-          Button("Rename Pulse…") { editing = .project(session.revision.title) }
+          Button("Rename Pulse…") { edit(.project(session.revision.title)) }
           if !session.peers.isEmpty {
             Section("Collaborators") {
               ForEach(session.peers, id: \.channel) { peer in
@@ -418,7 +483,7 @@ private struct ProjectView: View {
       HStack {
         Text(item.title.isEmpty ? "Untitled beat" : item.title).font(.title2.bold()).lineLimit(1)
         Spacer()
-        Button("Rename…") { editing = .beat(item) }.disabled(session.left)
+        Button("Rename…") { edit(.beat(item)) }.disabled(session.left)
       }
       if let uri = item.uri, let url = URL(string: uri), url.isFileURL {
         ClipPlayer(url: url, start: item.startMs, end: item.endMs)
@@ -435,7 +500,7 @@ private struct ProjectView: View {
         if item.bounds?.locked == true {
           Label("Trim locked", systemImage: "lock").foregroundStyle(.secondary)
         } else {
-          Button(item.conflicts.isEmpty ? "Trim…" : "Resolve Trims…") { editing = .trim(item) }
+          Button(item.conflicts.isEmpty ? "Trim…" : "Resolve Trims…") { edit(.trim(item)) }
             .disabled(session.left)
         }
       }
@@ -443,7 +508,7 @@ private struct ProjectView: View {
       HStack {
         Text("Caption").font(.headline)
         Spacer()
-        Button("Edit Caption…") { editing = .caption(item) }.disabled(session.left)
+        Button("Edit Caption…") { edit(.caption(item)) }.disabled(session.left)
       }
       ScrollView {
         Text(item.caption.isEmpty ? "No caption" : item.caption)
@@ -476,7 +541,13 @@ private struct ClipPlayer: View {
   }
 }
 
-private enum EditPanel: Identifiable {
+private struct EditTarget: Identifiable {
+  let id = UUID()
+  let project: String
+  let panel: EditPanel
+}
+
+private enum EditPanel {
   case project(String), beat(Beat), caption(Beat), trim(Beat)
   var id: String {
     switch self {
@@ -489,14 +560,18 @@ private enum EditPanel: Identifiable {
 }
 
 private struct EditSheet: View {
+  let project: String
   @State private var panel: EditPanel
   @EnvironmentObject var service: DesktopService
   @Environment(\.dismiss) var dismiss
   @State private var text = ""
   @State private var start = ""
   @State private var end = ""
+  @State private var saving = false
+  @State private var error: String?
 
-  init(panel: EditPanel) {
+  init(project: String, panel: EditPanel) {
+    self.project = project
     _panel = State(initialValue: panel)
     switch panel {
     case .project(let title): _text = State(initialValue: title)
@@ -510,7 +585,7 @@ private struct EditSheet: View {
 
   // A sheet may outlive a remote edit to this field. Never apply a stale full-field replacement.
   private var changed: Bool {
-    guard let current = service.state.current, !current.left else { return true }
+    guard let current = service.state.current, current.id == project, !current.left else { return true }
     let revision = current.revision
     switch panel {
     case .project(let title): return revision.title != title
@@ -523,7 +598,7 @@ private struct EditSheet: View {
   }
 
   private var latest: (panel: EditPanel, value: String)? {
-    guard let current = service.state.current, !current.left else { return nil }
+    guard let current = service.state.current, current.id == project, !current.left else { return nil }
     let revision = current.revision
     switch panel {
     case .project: return (.project(revision.title), revision.title)
@@ -585,28 +660,38 @@ private struct EditSheet: View {
       default:
         TextField("Title", text: $text)
       }
-      if changed {
+      if let error {
+        Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+      }
+      if changed && !saving {
         if let latest {
           Text("Another editor changed this field. Review their version before saving yours.")
             .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
           ScrollView {
             Text(latest.value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
           }.frame(maxHeight: 80)
-          Button("Keep My Draft") { panel = latest.panel }
+          Button("Keep My Draft") { panel = latest.panel; error = nil }
         } else {
           Text("This field can no longer be edited. You can still copy your draft.")
             .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
       }
       HStack {
+        if saving { ProgressView().controlSize(.small); Text("Saving…") }
         Spacer()
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         Button("Save") {
-          guard !changed, let command else { return }
-          service.edit(command)
-          dismiss()
+          guard !saving, !changed, let command, let current = service.state.current else { return }
+          saving = true
+          error = nil
+          service.saveEdit(command, in: current) { failure in
+            saving = false
+            if let failure { error = failure } else { dismiss() }
+          }
         }.keyboardShortcut(.defaultAction).disabled(changed || command == nil)
       }
     }.padding(24).frame(width: 440)
+      .disabled(saving)
+      .interactiveDismissDisabled(saving)
   }
 }

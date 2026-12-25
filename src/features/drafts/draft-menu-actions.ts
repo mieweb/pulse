@@ -11,6 +11,7 @@ export type DraftMenuProps = {
   onRename: () => void;
   shared?: boolean;
   onCollaborate?: () => void;
+  onRecover?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   /** Sits right after the card's link button: a narrower left hit area keeps taps off it. */
@@ -25,6 +26,7 @@ export function draftMenuActions({
   onRename,
   shared,
   onCollaborate,
+  onRecover,
   onDuplicate,
   onDelete,
 }: DraftMenuProps): MenuAction[] {
@@ -40,6 +42,8 @@ export function draftMenuActions({
       },
     ];
   }
+  if (onRecover)
+    return [{ key: 'recover', label: 'Recover draft', icon: 'doc.on.doc', onPress: onRecover }];
   return [
     ...(watchLink?.shareable
       ? [

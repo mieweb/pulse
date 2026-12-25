@@ -3,12 +3,12 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const root = mkdtempSync(join(tmpdir(), 'pulse-nearby-'));
@@ -23,9 +23,11 @@ function device(name) {
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   let state, invitation;
+  const replies = new Map();
   createInterface({ input: child.stdout }).on('line', (line) => {
     const frame = JSON.parse(line);
     if (frame.invitation) invitation = frame.invitation;
+    else if (frame.requestId) replies.set(frame.requestId, frame);
     else state = frame;
   });
   const d = {
@@ -34,6 +36,15 @@ function device(name) {
     },
     send(op, fields = {}) {
       child.stdin.write(JSON.stringify({ op, ...fields }) + '\n');
+    },
+    async save(command, version = d.state.revision.version) {
+      const requestId = randomUUID();
+      d.send('edit', { command, requestId, project: d.state.id, version });
+      for (let n = 0; n < 200; n++) {
+        if (replies.has(requestId)) return replies.get(requestId);
+        await delay(25);
+      }
+      throw new Error('Missing correlated edit reply');
     },
     async until(label, check) {
       for (let i = 0; i < 600; i++) {
@@ -76,6 +87,27 @@ function device(name) {
 }
 
 try {
+  const windowCheck = join(root, 'window-check');
+  execFileSync(
+    'swiftc',
+    [
+      '-swift-version',
+      '5',
+      '-parse-as-library',
+      '-D',
+      'PULSE_NEARBY_CHECK',
+      '-framework',
+      'AVKit',
+      '-target',
+      `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.0`,
+      fileURLToPath(new URL('./Window.swift', import.meta.url)),
+      fileURLToPath(new URL('./WindowCheck.swift', import.meta.url)),
+      '-o',
+      windowCheck,
+    ],
+    { stdio: 'inherit' },
+  );
+  execFileSync(windowCheck, [], { stdio: 'inherit' });
   execFileSync(
     process.execPath,
     [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, '--test'],
@@ -86,6 +118,33 @@ try {
   let editor = device('editor');
   phone.send('fixture', { path: movie });
   await phone.until('start', (s) => s?.role === 'owner');
+  const originalVersion = phone.state.revision.version;
+  assert.ok(originalVersion);
+  const committed = await phone.save(['renameProject', 'Saved title']);
+  assert.equal(committed.saved, true);
+  const manifest = join(phone.state.folder, 'pulse.yaml');
+  const saved = readFileSync(manifest, 'utf8');
+  assert.match(saved, /Saved title/);
+  const stale = await phone.save(['renameProject', 'Old title'], originalVersion);
+  assert.equal(stale.saved, false);
+  assert.match(stale.error, /timeline changed/);
+  assert.equal(readFileSync(manifest, 'utf8'), saved);
+
+  // Unavailable native writer, after validation succeeds. Only this throwaway
+  // app is affected. The failed Save must not look like a successful publication.
+  const writer = join(app, 'Contents/Resources/commit');
+  renameSync(writer, writer + '.offline');
+  try {
+    const failed = await phone.save(['renameProject', 'Interview']);
+    assert.equal(failed.saved, false);
+    assert.ok(failed.error);
+    assert.equal(readFileSync(manifest, 'utf8'), saved);
+  } finally {
+    renameSync(writer + '.offline', writer);
+  }
+  assert.equal((await phone.save(['renameProject', 'Interview'])).saved, true);
+  assert.match(readFileSync(manifest, 'utf8'), /Interview/);
+  console.log('Verified correlated durable saves, stale rejection, writer failure and retry.');
   await phone.pair(mac, 'host', 'Studio Mac');
   await phone.pair(editor, 'editor', 'Editor');
   await mac.until('alternate link', (s) => s.peers.some((p) => p.connected));

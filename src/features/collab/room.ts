@@ -16,9 +16,11 @@ import type { Command, PulseDocument } from './document';
 import type { NearbyTransport, NearbyEvent } from './nearby';
 import type { originals } from './originals';
 import {
+  checkRecordSize,
   checkRevision,
   decode,
   encode,
+  OversizedUpdateError,
   parseMessage,
   parsePairing,
   wire,
@@ -501,21 +503,35 @@ export class Room {
   private commit(command: Command, media: string[] = []) {
     const s = this.require();
     try {
-      s.doc.commit(command, media, (revision) =>
-        checkRevision(revision, s.access.id, s.access.owner),
+      s.doc.commit(
+        command,
+        media,
+        (revision) => checkRevision(revision, s.access.id, s.access.owner),
+        (bytes) => checkRecordSize(bytes, command[0] === 'applyEditor'),
       );
       s.revision = s.doc.revision;
       s.assets = new Set(checkRevision(s.revision, s.access.id, s.access.owner));
     } catch (error) {
-      // A failed or uncertain write poisons the mutable session. Recover from disk and
-      // require a fresh connection before acknowledging anything from that session.
-      this.resetLinks();
+      // A failed write poisons the mutable session. A size rejection happens
+      // before any disk write, so an unchanged reopen can keep its live links.
       try {
-        this.activate(s.access, this.store.open(s.access.id));
+        const doc = this.store.open(s.access.id);
+        if (
+          error instanceof OversizedUpdateError &&
+          !doc.recovered &&
+          doc.revision.revision === s.revision.revision
+        )
+          s.doc = doc;
+        else this.activate(s.access, doc);
       } catch {
+        this.resetLinks();
         this.session = undefined;
       }
-      this.publish('Couldn’t save the change. Check the local copy before retrying.');
+      if (error instanceof OversizedUpdateError) {
+        // The editor sync pass owns its error. Undo can restore the exact old
+        // draft, clearing that error without issuing another room command.
+        this.publish(command[0] === 'applyEditor' ? null : error.message);
+      } else this.publish('Couldn’t save the change. Check the local copy before retrying.');
       throw error;
     }
   }

@@ -23,7 +23,7 @@ import { bakedAudioEdit, clipRender, parseEdit, segmentSignature } from '@/utils
 import { documentDir } from '@/utils/storage-root';
 import { librarySource } from './catalog-source';
 import { PulseDocument } from './document';
-import { copyToDraft, shareDraft, prepareSharedDraft } from './draft-bridge';
+import { copyToDraft, shareDraft, prepareSharedDraft, recoverPrivateDraft } from './draft-bridge';
 import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
 import { initialLink, syncEditor } from './editor-sync';
 import { Room } from './room';
@@ -567,4 +567,50 @@ it('publishes new camera footage once, and will not replace a local change arriv
   expect(
     publish.mock.calls.flatMap((c) => c[3]).filter((p) => p === 'media/' + last.assetId),
   ).toHaveLength(1);
+});
+
+it('recovers a verified previous cut to Home without changing its shared files or resolving its proposals', async () => {
+  await linkedOwner();
+  const folder = projectFolder(projectId);
+  const yaml = new File(folder, 'pulse.yaml');
+  const previous = new File(folder, 'pulse.yaml.previous');
+  const verified = yaml.textSync();
+  previous.write(verified);
+  yaml.write('broken');
+  const room = openRoom();
+  expect(room.getSnapshot().current?.recovered).toBe(true);
+  const baseline = readEditorLink(projectId);
+  await syncEditor(room);
+  const revision = room.getSnapshot().current!.revision;
+  revision.beats[0].conflicts = [{ id: 'choice', startMs: 1200, endMs: 2800, observed: [] }];
+  const id = await recoverPrivateDraft(revision);
+  expect(id).not.toBe('test');
+  expect(draft(id).name).toBe('Original (Recovered)');
+  expect(parseEdit(clips(id)[0].editState)).toMatchObject({ startMs: 1000, endMs: 3000 });
+  expect(revision.beats[0].conflicts).toHaveLength(1);
+  expect(readEditorLink(projectId)).toEqual(baseline);
+  expect(previous.textSync()).toBe(verified);
+  expect(yaml.textSync()).toBe('broken');
+});
+
+it('retains an editable agreed cut when a guest leaves during a trim conflict', async () => {
+  await shareDraft('test', projectId, owner);
+  const guest = openRoom(true);
+  const { link } = await syncEditor(guest);
+  const localId = link!.draftId;
+  const [clip] = clips(localId);
+  db.update(segments)
+    .set({ editState: JSON.stringify({ ...edit, startMs: 1500 }), editedDurationMs: 750 })
+    .where(eq(segments.id, clip.id))
+    .run();
+  guest.edit(['trim', 'a', 1000, 2500]);
+  await syncEditor(guest);
+  expect(guest.getSnapshot().current!.revision.beats[0].conflicts).toHaveLength(2);
+  await guest.leave();
+  await syncEditor(guest);
+  expect(parseEdit(clips(localId)[0].editState)).toMatchObject({ startMs: 1000, endMs: 3000 });
+  db.update(segments).set({ title: 'New private title' }).where(eq(segments.id, clip.id)).run();
+  await syncEditor(guest);
+  expect(clips(localId)[0].title).toBe('New private title');
+  expect(guest.getSnapshot().current!.revision.beats[0].title).not.toBe('New private title');
 });

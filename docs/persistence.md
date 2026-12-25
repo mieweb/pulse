@@ -60,9 +60,9 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
 
 **Ownership and access.** Changing hosts keeps the same owner. Use **End sharing** to revoke
-everyone and return the owner's draft to private editing. **Stop hosting** only pauses this host. Membership survives relaunch until
-revocation or leaving. A disconnected Mac can serve authorized editors until it reconnects to the
-owner or its 24-hour permission expires. A device that is offline at revocation may only see that
+everyone and return the owner's draft to private editing. **Stop hosting** only pauses this host.
+Membership survives relaunch until revocation or leaving. A disconnected Mac can serve authorized
+editors until it reconnects to the owner or its 24-hour permission expires. A device that is offline at revocation may only see that
 it cannot reconnect. Previously downloaded originals remain on that device. After leaving or
 receiving a revocation, the last available draft becomes private. Rejoining an ended membership on
 the same installation is currently unsupported. See the [connection limits](../src/features/collab/README.md#nearby-connections).
@@ -70,6 +70,14 @@ the same installation is currently unsupported. See the [connection limits](../s
 **Upgrading the early preview.** The previous build created a distinct shared project and kept
 the source draft private. Both remain available. Look for the owner under the project title to
 identify the shared one. Pulse never assumes two projects belong together based on their names.
+
+**Sync errors.** Open **Sharing** for details. If a single edit is too large to send, it stays
+on this device. Undo it or make a smaller change to resume syncing. Recordings transfer separately.
+
+**Recovery.** Tap **Recovery required** on Home or select the project in **Library → Shared Pulses**.
+When Pulse can verify the previous revision, it lists its beats and pauses sync.
+Choose **Save private draft** to put that cut on Home. Conflicting trims use the last agreed range.
+The shared files, proposals and membership stay intact. Keep all original media for recovery.
 
 ## Captured still beats
 

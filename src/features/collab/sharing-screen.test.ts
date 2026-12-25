@@ -167,6 +167,27 @@ it('offers collaboration on unlocked drafts separately from sharing a playback l
   expect(collaborate).toHaveBeenCalledTimes(1);
 });
 
+it('offers only recovery on a damaged Home draft while retaining the upload lock', () => {
+  const props = {
+    draftId: 'local',
+    uploading: false,
+    shared: true,
+    watchLink: null,
+    onRecover: jest.fn(),
+    onRename: noop,
+    onCollaborate: noop,
+    onDelete: noop,
+    onDuplicate: noop,
+  };
+  const actions = draftMenuActions(props);
+  expect(actions.map((a) => a.key)).toEqual(['recover']);
+  actions[0].onPress();
+  expect(props.onRecover).toHaveBeenCalledTimes(1);
+  expect(draftMenuActions({ ...props, uploading: true }).map((a) => a.key)).toEqual([
+    'cancel-upload',
+  ]);
+});
+
 it('keeps Join reachable in an empty library and shows explicit consent before sharing footage', () => {
   const library = render(
     createElement(LibraryCatalogScreen, {
@@ -221,6 +242,8 @@ it('removes membership controls after revocation and on recovery', () => {
   expect(local).not.toMatch(/Copy to drafts|Invite editor|Revoke access|Leave Pulse|Stop hosting/);
   const recovered = access({ left: true, recovered: true });
   expect(recovered).toContain('Recovery required');
+  expect(recovered).toContain('Save private draft');
+  expect(recovered).toContain('leaves the shared files untouched');
   expect(recovered).not.toMatch(/Invite editor|Revoke access|Leave Pulse|Stop hosting/);
 });
 
@@ -258,7 +281,7 @@ it('opens the same editor at the mapped clip after the first local media is read
   });
   const open = (current: SharedProject) => {
     snapshot.mockReturnValue({
-      current: session,
+      current: { ...session, recovered: current.recovered, left: current.left },
       projects: [current],
       error: null,
       joining: false,
@@ -280,6 +303,8 @@ it('opens the same editor at the mapped clip after the first local media is read
     expect(open({ ...project, draftId: undefined, waiting: true })).toContain(
       'Waiting for recordings',
     );
+    expect(onOpenDraft).not.toHaveBeenCalled();
+    expect(open({ ...project, left: true, recovered: true })).toContain('Save private draft');
     expect(onOpenDraft).not.toHaveBeenCalled();
     expect(open(project)).not.toContain('Copy to drafts');
     expect(onOpenDraft).toHaveBeenCalledTimes(1);

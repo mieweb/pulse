@@ -7,8 +7,26 @@ import type { Manifest, Owner } from './replica';
 const hash = z.string().check(z.regex(/^[a-f0-9]{64}$/));
 const media = z.string().check(z.refine(validAssetId));
 const offset = z.int().check(z.gte(0));
-const data = z.string().check(z.maxLength(1_900_000), z.regex(/^[A-Za-z0-9+/]+={0,2}$/));
+const maxEncodedData = 1_900_000;
+const data = z.string().check(z.maxLength(maxEncodedData), z.regex(/^[A-Za-z0-9+/]+={0,2}$/));
 export const maxFrame = 2 * 1024 * 1024;
+
+export class OversizedUpdateError extends Error {
+  constructor(editor: boolean) {
+    super(
+      editor
+        ? 'This edit is saved on this device but is too large to sync. Undo it or make a smaller change to resume sharing.'
+        : 'This edit is too large to sync. Try a smaller change.',
+    );
+  }
+}
+
+// One immutable history record must fit a single message. The base64 field
+// limit is tighter than the frame limit, including its fixed-size envelope.
+export function checkRecordSize(bytes: number, editor: boolean) {
+  if (4 * Math.ceil(bytes / 3) > maxEncodedData) throw new OversizedUpdateError(editor);
+}
+
 export function encode(bytes: Uint8Array) {
   return Buffer.from(bytes).toString('base64');
 }

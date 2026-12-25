@@ -6,6 +6,7 @@ import { holdMediaPaths } from '@/core/media-holds';
 import { mergedSignature } from '@/core/media/merge-signature';
 import { parseCaptionEdit, serializeCaptionEdit } from '@/db/captions';
 import { db, expoDb } from '@/db/client';
+import { queueMissingCovers } from '@/db/drafts';
 import { isEditorMediaPath } from '@/db/editor-link';
 import { assertEditable } from '@/db/host-context';
 import {
@@ -479,6 +480,20 @@ export function forEditor(
     }),
   });
   return { project, sources, tables };
+}
+
+/** Recover only the last agreed cut. Competing proposals remain in the untouched history. */
+export async function recoverPrivateDraft(revision: Manifest) {
+  const id = await copyToDraft({
+    ...revision,
+    title: (revision.title || 'Untitled') + ' (Recovered)',
+    beats: revision.beats.map((beat) => ({ ...beat, conflicts: [] })),
+  });
+  queueMissingCovers(
+    readEditorRows(id).clips.map((clip) => clip.id),
+    'projection',
+  );
+  return id;
 }
 
 /** Make an independent, editable local draft. Never publish rows pointing at missing media. */

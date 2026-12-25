@@ -59,17 +59,58 @@ export function Access({
   const [panel, setPanel] = useState<Panel | null>(initialInvitation ?? null);
   const [invitationError, setInvitationError] = useState(inviteError);
   const { busy, error, run } = useOperation();
+  const [recoveredId, setRecoveredId] = useState<string>();
   const owner = session.role === 'owner';
   const cancel = () => setPanel(null);
-  if (session.left || session.recovered)
+  if (session.recovered) {
+    const saved = recoveredId === session.id;
+    const { title, beats } = session.revision;
     return (
-      <Page title={session.recovered ? 'Recovery required' : 'Sharing ended'} back={onBack}>
+      <Page
+        title="Recovery required"
+        back={onBack}
+        error={error}
+        action={
+          !saved && beats.length
+            ? {
+                label: 'Save private draft',
+                busy,
+                disabled: busy,
+                truncate: 'never',
+                onPress: () =>
+                  void run(async () => {
+                    await sharing.recover(session.id);
+                    setRecoveredId(session.id);
+                  }),
+              }
+            : undefined
+        }>
+        <ThemedText type="headline">{title || 'Untitled'}</ThemedText>
+        <ThemedText accessibilityLiveRegion="polite">
+          {saved
+            ? 'Your recovered draft is on Home. It is private and ready to edit.'
+            : 'Sharing is paused. Pulse found an earlier verified revision. Saving a private draft leaves the shared files untouched.'}
+        </ThemedText>
+        {beats.some((beat) => beat.conflicts.length > 0) && (
+          <ThemedText>
+            The private draft uses the last agreed trim. Other proposals stay in the shared history.
+          </ThemedText>
+        )}
+        {beats.map((beat, index) => (
+          <ThemedText key={beat.id}>
+            {beat.title || 'Beat ' + (index + 1)} · {(beat.durationMs / 1000).toLocaleString()} s
+          </ThemedText>
+        ))}
+      </Page>
+    );
+  }
+  if (session.left)
+    return (
+      <Page title="Sharing ended" back={onBack}>
         <ThemedText>
-          {session.recovered
-            ? 'This Pulse was recovered from a previous revision. Sharing is paused to protect your edits.'
-            : hasDraft
-              ? 'You can keep editing your private copy. Changes no longer sync with other devices.'
-              : 'Sharing ended before this project finished downloading. No further changes will sync.'}
+          {hasDraft
+            ? 'You can keep editing your private copy. Changes no longer sync with other devices.'
+            : 'Sharing ended before this project finished downloading. No further changes will sync.'}
         </ThemedText>
       </Page>
     );

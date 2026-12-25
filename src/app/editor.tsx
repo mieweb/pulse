@@ -84,8 +84,8 @@ export default function EditorRoute() {
   const mediaClipboard = useMediaClipboard(focused);
   const pairedMac = usePairedMac();
   useEffect(() => {
-    if (focused && draftId) rememberCaptureProject(draftId);
-  }, [focused, draftId]);
+    if (focused && draftId && !project?.recovered) rememberCaptureProject(draftId);
+  }, [focused, draftId, project?.recovered]);
   const openModelSheet = useCallback(
     () => router.push({ pathname: '/on-device-ai', params: { draftId } }),
     [draftId],
@@ -93,6 +93,15 @@ export default function EditorRoute() {
   const placeLabels = usePlaceLabels();
   const aiEditing = isAiEditingEnabled();
   const reviewDurationMs = Number(reviewMs);
+  // A beat link or restored route can bypass Home's read-only recovery card.
+  if (project?.recovered)
+    return (
+      <SharingScreen
+        entry={{ kind: 'manage', projectId: project.id }}
+        onClose={close}
+        onOpenDraft={close}
+      />
+    );
   return (
     <ScreenFocusProvider focused={focused && !access}>
       <EditorScreen
