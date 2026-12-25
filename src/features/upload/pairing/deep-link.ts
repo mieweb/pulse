@@ -6,6 +6,7 @@ import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
 
 import { parseAllowedUrl } from './allowed-url';
 import { readNativeReturnUrl } from './native-return';
+import { isWatchLink } from './watch-link';
 
 // Bump when the pairing link shape changes incompatibly — a client that
 // doesn't recognize `v` refuses the link outright instead of misparsing it.
@@ -115,7 +116,7 @@ export const MP4_EXAMPLE_URL = 'pulsecam:///mp4-example';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
-  if (isDesktopLink(url) || url === MP4_EXAMPLE_URL) return null;
+  if (isDesktopLink(url) || url === MP4_EXAMPLE_URL || isWatchLink(url, linkHost)) return null;
   // The guide's public links share the original pairing scheme. Reserve only its
   // documented route and topic parameter so historical pairing links still work.
   if (url === CAMERA_WIDGET_URL || /^pulsecam:\/\/\/ios-setup(?:\?topic=[a-z-]+)?$/.test(url))

@@ -1,13 +1,13 @@
 import { AppState } from 'react-native';
 
-import { uploads } from './upload-manager';
+import { type CopyLink, uploads } from './upload-manager';
 
 /** What a shell hands the upload manager when it starts it. */
 export type UploadShell = {
   /** The foreground failure surface (the shell's toast). */
   showToast: (message: string, kind?: 'success' | 'error') => void;
   /** How a finished upload's link reaches the clipboard; null where there is none (the embed). */
-  copyLink: ((text: string) => Promise<boolean>) | null;
+  copyLink: CopyLink | null;
 };
 
 /**

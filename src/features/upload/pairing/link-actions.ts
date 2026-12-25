@@ -1,12 +1,17 @@
-import * as Linking from 'expo-linking';
+import { router } from 'expo-router';
 import { Platform, Share } from 'react-native';
 
-/**
- * Opens an uploaded video in the browser. Not an in-app browser: tapped from a menu that's still
- * closing, iOS would close that along with the menu.
- */
+import { parseAllowedUrl } from './allowed-url';
+import { LINK_HOST } from './link-host';
+import { preparePlayback, sharedPlaybackUrl } from './watch-link';
+
+/** Watch the stored, read-only Vault URL directly, even when the Vault is local. */
 export async function watchUpload(url: string): Promise<void> {
-  await Linking.openURL(url);
+  const parsed = parseAllowedUrl(url);
+  const valid =
+    parsed && !parsed.username && !parsed.password && /\/artifacts\/[^/]+$/.test(parsed.pathname);
+  const request = preparePlayback(valid ? url : null);
+  router.navigate({ pathname: '/watch', params: { request } });
 }
 
 /**
@@ -14,6 +19,7 @@ export async function watchUpload(url: string): Promise<void> {
  * and the rest. iOS takes the link as a URL; Android only shares text, so it gets the link as text.
  */
 export async function shareUploadLink(url: string, title?: string): Promise<void> {
+  url = await sharedPlaybackUrl(url, LINK_HOST);
   await Share.share(Platform.OS === 'ios' ? { url } : { message: url, title }, {
     dialogTitle: title,
     subject: title,

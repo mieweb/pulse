@@ -117,6 +117,9 @@ class UploadStoppedError extends Error {
 /** Stable idle reference so `useSyncExternalStore`'s `getSnapshot` returns `===` for untouched drafts. */
 const IDLE: LiveUploadState = { status: 'idle' };
 
+/** Re-check ownership after preparing the link, immediately before writing the clipboard. */
+export type CopyLink = (url: string, isCurrent: () => boolean) => Promise<boolean>;
+
 /**
  * A finished upload's watch link. A shareable one is kept across restarts: a read-only view link
  * (protocol 2.2) until it expires, or the plain link from a server without tokens, which carries
@@ -293,8 +296,8 @@ class BackgroundUploadManager {
    * whether it got there. The embed sets none (it has no clipboard), so nothing is copied there.
    * Injected, like the toast, so this module never imports the clipboard.
    */
-  private copyLink: ((text: string) => Promise<boolean>) | null = null;
-  setCopyLink(copyLink: ((text: string) => Promise<boolean>) | null): void {
+  private copyLink: CopyLink | null = null;
+  setCopyLink(copyLink: CopyLink | null): void {
     this.copyLink = copyLink;
   }
 
@@ -922,7 +925,7 @@ class BackgroundUploadManager {
       current() &&
       link?.shareable === true &&
       copy !== null &&
-      (await copy(link.url).catch(() => false));
+      (await copy(link.url, current).catch(() => false));
     uploadLog.info(`${draftLabel(draftId)}: link ${copied ? 'copied' : 'not copied'}`);
     this.showToast?.(copied ? 'Share link copied to clipboard' : 'Uploaded');
     void uploadNotify.complete(copied);
