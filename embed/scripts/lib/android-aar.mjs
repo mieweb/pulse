@@ -484,6 +484,16 @@ export const REQUIRED_KEEP_RULES = /** @type {const} */ ([
   'com.mieweb.pulse.kit.PulseKit',
   'expo.modules.brownfield.**',
   'com.rnwhisper.**',
+  'com.margelo.nitro.camera.utils.NativeBufferHelper',
+  'androidx.camera.camera2.Camera2Config$DefaultProvider',
+  'com.github.penfeizhou.animation.io.Reader',
+  'com.github.penfeizhou.animation.gif.io.GifReader',
+  'com.github.penfeizhou.animation.gif.decode.GifFrame',
+  'androidx.media3.exoplayer.ExoPlayer',
+  'androidx.media3.exoplayer.image.ImageOutput',
+  'androidx.media3.transformer.CompositionPlayer',
+  'androidx.media3.effect.SingleInputVideoGraph$Factory',
+  'androidx.media3.effect.DefaultVideoFrameProcessor$Factory$Builder',
 ]);
 
 /**
@@ -501,7 +511,8 @@ export function r8Problems(rules) {
   const keeps = rules
     .split('\n')
     .map((line) => line.replace(/#.*$/, '').trim())
-    .filter((line) => line.startsWith('-keep'));
+    // A -keepnames or -keepclassmembers rule still lets R8 remove the class itself.
+    .filter((line) => /^-keep\s/.test(line));
   return REQUIRED_KEEP_RULES.filter(
     (cls) => !keeps.some((line) => line.split(/\s+/).includes(cls)),
   ).map((cls) => `${AAR_CONSUMER_RULES} has no -keep rule for ${cls}`);

@@ -1,16 +1,13 @@
-# Add Pulse to an Android Capacitor app
+# Add Pulse to an Android app
 
-On Android, `@mieweb/capacitor-pulse` runs Pulse from PulseKit's Android library: the same calls,
-results, events and error codes as on an iPhone, so your page code doesn't change. This page has
-what is different on Android: the library's repository, the settings your app's Android project
-needs, and how Pulse behaves when Android stops or restarts your app.
-
-Do [README.md](README.md#add-pulse-step-by-step) and [capacitor.md](capacitor.md) first; they cover
-the page code. Cordova apps on Android still get a stub ([cordova.md](cordova.md#android)).
+Capacitor and Cordova use the same PulseKit Android library. Start with the
+[page code](README.md#add-pulse-step-by-step), then follow the setup for
+[Capacitor](capacitor.md) or [Cordova](cordova.md#android). The Cordova 0.1.0 tarball still
+contains a stub. Use the [source plugin](cordova.md#install) until the next release.
 
 **Before you start:**
 
-- Capacitor 8, with your Android project's `minSdkVersion` at 24 (Android 7.0) or higher. Pulse
+- Capacitor 8 or cordova-android 15+, with your Android project's `minSdkVersion` at 24 (Android 7.0) or higher. Pulse
   itself opens on Android 10 (API 29) or later; below that, `getInfo()` answers `supported: false`
   with `unsupportedReason: 'os'`, so show your fallback.
 - **Phones only.** On a tablet, `getInfo()` answers `supported: false` with
@@ -35,7 +32,8 @@ PulseKit's Android library isn't on Maven Central yet. Each PulseKit GitHub Rele
    shasum -a 256 -c SHA256SUMS --ignore-missing
    ```
 
-2. Unzip it into your app's Android project, for example into `android/pulsekit-maven/`:
+2. **Cordova** hosts can now follow [Cordova's Android steps](cordova.md#android).
+   **Capacitor** hosts should unzip it into the Android project and continue below.
 
    ```sh
    unzip PulseKit-android-maven.zip -d android/pulsekit-maven
@@ -164,9 +162,9 @@ Pulse's caches go in `cache/PulseKit/`, which Android never backs up.
 | Pulse was uploading when your app was killed or force-stopped                                                     | The upload resumes from the server's offset the next time Pulse runs; the bytes already sent aren't sent again. Android doesn't restart it on its own.                                                                       |
 | Your app goes to the background during an upload                                                                  | The upload continues in `PulseUploadService`. With the screen locked for a long time, or after the person swipes your app away in Recents, it is meant to continue too; both are UNTESTED.                                   |
 
-Capacitor's `appRestoredResult` (from `@capacitor/app`) isn't a way to get Pulse's result on
-Android: Pulse runs in its own task, so Android answers the plugin's Activity result before the
-flow ends. Use `flowResult` and `pendingResults()`, as on iOS.
+Pulse runs in its own task. Android can deliver an Activity result before the flow ends.
+Use `flowResult` and `pendingResults()` for recovery. Neither Capacitor's `appRestoredResult`
+nor Cordova's `resume.pendingResult` carries the final result reliably.
 
 ### A link or a notification tap during a take
 
@@ -194,7 +192,7 @@ on Android.
 
 ## Opt out on Android
 
-To ship your app without Pulse on Android, for example before you set up the repository above, set
+To ship a Capacitor app without Pulse on Android, for example before you set up the repository above, set
 `pulsekitAndroid=false` in `android/gradle.properties` (or `ext { pulsekitAndroid = false }` in
 `android/build.gradle`) and run `npx cap sync android`. The plugin then builds without PulseKit: no
 dependency, no permissions, no repository needed. `getInfo()` answers `supported: false` with
@@ -203,11 +201,20 @@ dependency, no permissions, no repository needed. `getInfo()` answers `supported
 
 ## Release builds and R8
 
-PulseKit's library carries its own R8 keep rules, so a release build with `minifyEnabled true`
-needs no rules from you. UNTESTED: no minified host build has run yet.
+For both Capacitor and Cordova, the **0.1.0 Maven zip** needs extra rules when the host
+minifies its Release build. Copy the [PulseKit consumer rules](../../embed/native/android/consumer-rules.pro)
+into the ProGuard file used by your app's Release build. Keep the host framework's own
+reflection rules as well. A new AAR built from this checkout includes the PulseKit rules.
+
+With 0.1.0 alone, a successful build and `getInfo()` can hide a runtime crash. R8 can remove
+VisionCamera's JNI helper or CameraX's default provider, or rename the ExoPlayer methods
+that Media3 calls when playback ends. Media3 also loads video effects by name to generate
+thumbnails. Test the minified APK by recording a short clip, checking its thumbnail in the
+editor, letting the Export preview finish, and tapping **Use this video**. Verify the result
+in the host's inbox. See the [support matrix](support-matrix.md).
 
 ## Use a PulseKit you built
 
 Build PulseKit for Android on your Mac ([dev-loop.md](dev-loop.md#build-pulsekit-for-android)), set
-`PULSEKIT_ANDROID_LOCAL` to the Maven repository it wrote, and list the same folder in
-`android/build.gradle` as above ([dev-loop.md](dev-loop.md#android-capacitor)).
+`PULSEKIT_ANDROID_LOCAL` to the Maven repository it wrote and rebuild. Capacitor hosts must also
+list the same folder in [`android/build.gradle`](dev-loop.md#android-capacitor).

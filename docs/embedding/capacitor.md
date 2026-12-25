@@ -9,18 +9,17 @@ The whole path, from install to a first result, is in [README.md](README.md#add-
 This page has what is specific to Capacitor.
 
 **Before you start:** Capacitor 8 with its iOS project on Swift Package Manager, an iOS deployment
-target of 16.4 or later, Node 22 or later, and Xcode 26. None of the steps on this page have been
-run from a published package yet; see the [support matrix](support-matrix.md).
+target of 16.4 or later, Node 22 or later, and Xcode 26. See the [support matrix](support-matrix.md) for tested hosts.
 
 ## Install
 
 ```sh
-npm install --save-exact @mieweb/pulse-embed@rc @mieweb/capacitor-pulse@rc
+BASE=https://github.com/mieweb/pulse/releases/download/pulsekit-v0.1.0
+npm install --save-exact "$BASE/mieweb-pulse-embed-0.1.0.tgz" "$BASE/mieweb-capacitor-pulse-0.1.0.tgz"
 npx cap sync ios
 ```
 
-- Release candidates are prereleases on the npm `rc` tag. Use `@latest` instead once a final
-  release exists; `npm view @mieweb/pulse-embed dist-tags` lists both.
+- Until [npm publishing](releasing.md#the-first-npm-version-of-a-new-package) starts, install the release tarballs.
 - Keep both packages at the same exact version. They are released together, and each version of
   `@mieweb/capacitor-pulse` names the PulseKit release its frameworks come from.
 - `npx cap sync ios` adds the plugin to `ios/App/CapApp-SPM/Package.swift` as the product
@@ -41,11 +40,14 @@ npx cap sync ios
 2. For Pulse uploads, forward background URLSession events to PulseKit from
    `ios/App/App/AppDelegate.swift`. The code is in
    [uploads.md](uploads.md#forward-background-upload-events); a file-mode-only app can skip it.
-3. Call the client from your page. The client uses the plugin when
+3. With the 0.1.0 client, load `@capacitor/core` in your page before calling `getPulse()`.
+   It installs `Capacitor.registerPlugin`. The source client can also use the native bridge's
+   injected `Capacitor.Plugins.Pulse` directly. The client uses the plugin when
    `Capacitor.isNativePlatform()` and `Capacitor.isPluginAvailable('Pulse')` are both true, so the
    same page code runs in a desktop browser, where `isAvailable()` is false.
 
 ```ts
+import '@capacitor/core';
 import { getPulse } from '@mieweb/pulse-embed';
 
 const pulse = getPulse();
@@ -68,7 +70,7 @@ next `draftsChanged` naming it.
 
 `@mieweb/capacitor-pulse` runs Pulse on Android phones too, with the same page code. Your app's
 Android project needs PulseKit's Maven repository, `minSdkVersion` 24, and backup rules that leave
-Pulse's folder out; [android.md](android.md) has the steps and what differs from iOS.
+Pulse's folder out. See [Android setup](android.md) and the [R8 rules for 0.1.0](android.md#release-builds-and-r8).
 
 To keep Pulse off Android for now, set `pulsekitAndroid=false` in `android/gradle.properties`
 ([android.md](android.md#opt-out-on-android)): the plugin then builds a stub that answers

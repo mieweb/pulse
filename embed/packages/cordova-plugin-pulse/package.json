@@ -1,7 +1,7 @@
 {
   "name": "cordova-plugin-pulse",
   "version": "0.0.0-dev",
-  "description": "Cordova plugin \"Pulse\": the native transport between @mieweb/pulse-embed and PulseKit (iOS; an Android stub that reports unsupported).",
+  "description": "Cordova plugin \"Pulse\" connects @mieweb/pulse-embed to PulseKit on iOS and Android.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mieweb/pulse.git",

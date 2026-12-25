@@ -1,0 +1,32 @@
+// cordova-android applies this script to the app in platforms/android/app. Cordova installs
+// package.json alongside plugin.xml in the host's plugins directory, outside generated platforms/.
+def host = rootProject.file('../..')
+def manifest = new File(host, 'plugins/cordova-plugin-pulse/package.json')
+def pulseVersion = new groovy.json.JsonSlurper().parse(manifest).version
+def local = System.getenv('PULSEKIT_ANDROID_LOCAL')
+def repo = local ? file(local) : new File(host, 'pulsekit-maven')
+
+if (pulseVersion == '0.0.0-dev') {
+    // A source checkout has no published version. Require exactly one local build.
+    def versions = new File(repo, 'com/mieweb/pulse/pulsekit').listFiles()?.findAll { it.isDirectory() }
+    if (versions?.size() != 1) {
+        throw new GradleException("Set PULSEKIT_ANDROID_LOCAL to an unpacked Maven repository " +
+                "with one version of com.mieweb.pulse:pulsekit (checked ${repo}).")
+    }
+    pulseVersion = versions.first().name
+}
+
+repositories {
+    maven {
+        url = uri(repo)
+        content { includeModule 'com.mieweb.pulse', 'pulsekit' }
+    }
+}
+
+dependencies {
+    // CordovaLib supplies WebViewAssetLoader at runtime, but keeps it off the app's compile path.
+    compileOnly "androidx.webkit:webkit:${cordovaConfig.ANDROIDX_WEBKIT_VERSION}"
+    implementation('com.mieweb.pulse:pulsekit') {
+        version { strictly pulseVersion }
+    }
+}

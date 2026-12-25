@@ -10,6 +10,19 @@ import { fileUrl, invoke, pageGlobals, read, type PageGlobals } from './globals'
  */
 
 const SERVICE = 'Pulse';
+const ANDROID_ROOT = '/files/PulseKit/';
+
+/** PulseFiles.java handles this path at the Cordova WebView's own origin. */
+function androidWebUrl(path: string, origin: unknown): string {
+  // An HTML <base> can point off-device. Bind the URL to the WebView itself.
+  if (typeof origin !== 'string' || !/^https?:\/\/[^/]+$/.test(origin)) return '';
+  const root = path.indexOf(ANDROID_ROOT);
+  if (root < 0 || !path.startsWith('/')) return '';
+  const parts = path.slice(root + ANDROID_ROOT.length).split('/');
+  // The browser normalizes dot segments before the native handler sees the request.
+  if (parts.some((part) => !part || part === '.' || part === '..')) return '';
+  return origin + '/__pulsekit__/' + parts.map(encodeURIComponent).join('/');
+}
 
 export interface CordovaAdapterOptions {
   /** How long `present()` waits for deviceready before it answers false. Default 10 s. */
@@ -102,7 +115,7 @@ export function createCordovaAdapter(
     },
     subscribe,
     toWebUrl(path) {
-      // Meteor's local server first (it serves the WebView), then cordova-ios ≥ 6's scheme handler.
+      // Meteor serves its own WebView. Otherwise use the platform's local scheme handler.
       const meteor = invoke(
         read(g, 'WebAppLocalServer'),
         'localFileSystemUrl',
@@ -110,6 +123,9 @@ export function createCordovaAdapter(
         null,
       );
       if (typeof meteor === 'string' && meteor !== '') return meteor;
+      if (read(cordova, 'platformId') === 'android') {
+        return androidWebUrl(path, read(read(g, 'location'), 'origin'));
+      }
       const wk = invoke(read(g, 'WkWebView'), 'convertFilePath', [path], null);
       if (typeof wk === 'string' && wk !== '') return wk;
       return fileUrl(path);

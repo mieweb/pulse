@@ -11,6 +11,7 @@ export interface PageGlobals {
   PulseKit?: unknown;
   WkWebView?: unknown;
   WebAppLocalServer?: unknown;
+  location?: unknown;
   document?: unknown;
 }
 

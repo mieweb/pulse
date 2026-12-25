@@ -4,7 +4,7 @@ Pulse runs in two shells from one codebase:
 
 - **The Pulse app** (the standalone shell): the App Store and Play Store app, with Home, pairing,
   deep links, onboarding, About and `.pulse` transfers.
-- **PulseKit** (the embed shell): Pulse inside another iOS app, opened by a Capacitor or Cordova
+- **PulseKit** (the embed shell): Pulse inside another iOS or Android app, opened by a Capacitor or Cordova
   plugin for one task at a time (record, edit or export) and closed with one result.
 
 Both shells run the same feature screens, database and media code. This page describes the layers,
@@ -53,6 +53,7 @@ db and utils never import a feature.
 | Core                | `src/core/`                                                          | `PulseCore` (gesture root, safe area, theme, status-bar port, migrations with the shell's recovery screen), the focus port, recovery, `resetSession`, types the database shares with features.                                               |
 | Data and files      | `src/db/`, `src/utils/`                                              | SQLite through Drizzle, migrations, snapshots, `.pulse` documents; `storage-root.ts`, through which every path goes.                                                                                                                         |
 | Native facade (iOS) | `embed/native/ios/`                                                  | `PulseKit*.swift`: the JSON transport, presentation in a container view controller, the results inbox, `info()`. It never opens SQLite.                                                                                                      |
+| Android facade      | `embed/native/android/`                                              | The Kotlin facade, `PulseActivity`, the results inbox and the background upload service. See the [Android library](../embed/native/android/README.md). |
 | Host packages       | `embed/packages/`                                                    | `@mieweb/pulse-embed` (types, client, React hooks, test fake), `@mieweb/capacitor-pulse` and `cordova-plugin-pulse` (transport only).                                                                                                        |
 | Build and release   | `embed/scripts/`, `embed/plugins/`, `scripts/check-embed-bundle.mjs` | Packaging, release generators, the prebuild plugin that adds the facade to the PulseKit target, and the embed bundle check.                                                                                                                  |
 | Test hosts          | `embed/hosts/`                                                       | `cap-host` and `cordova-host`, small apps for trying the plugins on a Simulator or phone. Nothing in them ships.                                                                                                                             |
@@ -68,7 +69,7 @@ sequenceDiagram
   participant Page as Host web page
   participant Client as pulse-embed client
   participant Plugin as Capacitor or Cordova plugin
-  participant Facade as PulseKit facade (Swift)
+  participant Facade as PulseKit facade (Swift or Kotlin)
   participant Shell as PulseKit shell (JS)
   Page->>Client: record(context)
   Client->>Plugin: request envelope (JSON)
@@ -81,8 +82,9 @@ sequenceDiagram
   Client->>Page: FlowResult
 ```
 
-- The plugins move JSON and nothing else. A new contract method needs no plugin change unless the
-  facade itself has to answer it.
+- The plugins forward JSON envelopes unchanged. On Android the Cordova plugin also serves
+  [file references](embedding/cordova.md#files-your-page-can-load) at the WebView's origin.
+  It tracks the account and log access from facade replies and drops callbacks on page reload.
 - The facade answers `info`, `configure`, `isOpen`, `pendingResults`, `acknowledge` and `logFile`
   from memory and files, without starting Pulse's JavaScript.
 - The result file is written before the facade is told, so a killed process or a reloaded page

@@ -218,6 +218,16 @@ describe('the Capacitor adapter', () => {
     expect(cap.Capacitor.registerPlugin).toHaveBeenCalledWith('Pulse');
   });
 
+  it('uses the injected native plugin in a page without the Capacitor JS runtime', async () => {
+    const cap = fakeCapacitor();
+    const { registerPlugin: _unused, ...bridge } = cap.Capacitor;
+    const Capacitor = { ...bridge, Plugins: { Pulse: cap.plugin } };
+    const adapter = createCapacitorAdapter({ Capacitor })!;
+    await expect(adapter.call('isOpen', {}, 'c-1')).resolves.toMatchObject({ result: false });
+    expect(createCapacitorAdapter({ Capacitor: bridge })).toBeNull();
+    expect(createCapacitorAdapter({ Capacitor: { ...bridge, Plugins: { Pulse: {} } } })).toBeNull();
+  });
+
   it('a registerPlugin stub that throws gives no adapter, and selection falls back to null', () => {
     const cap = fakeCapacitor();
     const Capacitor = {

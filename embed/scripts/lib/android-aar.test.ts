@@ -456,6 +456,14 @@ describe('R8 rules and the facade classes', () => {
     expect(r8Problems(rules)).toEqual([]);
   });
 
+  it('rejects rules that preserve a JNI name but allow removal of its class', () => {
+    const rules = fs.readFileSync(path.join(embed, 'native/android/consumer-rules.pro'), 'utf8');
+    const helper = 'com.margelo.nitro.camera.utils.NativeBufferHelper';
+    expect(
+      r8Problems(rules.replace(`-keep class ${helper}`, `-keepnames class ${helper}`)),
+    ).toEqual([`proguard.txt has no -keep rule for ${helper}`]);
+  });
+
   it('refuses an AAR without consumer rules, or rules that miss a keep', () => {
     expect(r8Problems(null)).toEqual([
       "no proguard.txt: a host that minifies would strip PulseKit and Expo's modules",
@@ -467,6 +475,16 @@ describe('R8 rules and the facade classes', () => {
     ).toEqual([
       'proguard.txt has no -keep rule for expo.modules.brownfield.**',
       'proguard.txt has no -keep rule for com.rnwhisper.**',
+      'proguard.txt has no -keep rule for com.margelo.nitro.camera.utils.NativeBufferHelper',
+      'proguard.txt has no -keep rule for androidx.camera.camera2.Camera2Config$DefaultProvider',
+      'proguard.txt has no -keep rule for com.github.penfeizhou.animation.io.Reader',
+      'proguard.txt has no -keep rule for com.github.penfeizhou.animation.gif.io.GifReader',
+      'proguard.txt has no -keep rule for com.github.penfeizhou.animation.gif.decode.GifFrame',
+      'proguard.txt has no -keep rule for androidx.media3.exoplayer.ExoPlayer',
+      'proguard.txt has no -keep rule for androidx.media3.exoplayer.image.ImageOutput',
+      'proguard.txt has no -keep rule for androidx.media3.transformer.CompositionPlayer',
+      'proguard.txt has no -keep rule for androidx.media3.effect.SingleInputVideoGraph$Factory',
+      'proguard.txt has no -keep rule for androidx.media3.effect.DefaultVideoFrameProcessor$Factory$Builder',
     ]);
   });
 

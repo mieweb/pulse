@@ -1,6 +1,6 @@
 # cordova-host
 
-A cordova-ios 8 app for trying the Pulse Cordova plugin (`embed/packages/cordova-plugin-pulse`). It
+An iOS and Android app for trying `embed/packages/cordova-plugin-pulse`. It
 shows the transport test page `cap-host` started with (`www/host.js` is an earlier copy of cap-host's,
 without its test-server host services, open/close ×10 run and deep-link queue), reaching the plugin
 through `window.PulseKit` after `deviceready`.
@@ -9,7 +9,38 @@ Only the sources are committed. `node_modules/`, `platforms/` and `plugins/` are
 `embed/hosts/.gitignore`). The plugin comes from this repo through a relative `file:` dependency, and
 `config.xml` adds the Info.plist keys PulseKit needs.
 
-None of the steps below have been run from this folder yet; they follow the spike's runs.
+Use Node 24. Run `npm ci` in the Pulse root first. Each platform copies the native plugin
+during installation. Reinstall it after changing its native code.
+
+## Android
+
+Use cordova-android 15 and the [Android prerequisites](../../../docs/embedding/cordova.md#android).
+Point Gradle at the unpacked PulseKit Maven repository. The source plugin accepts one version,
+including the checked [0.1.0 release](https://github.com/mieweb/pulse/releases/tag/pulsekit-v0.1.0).
+
+```sh
+cd embed/hosts/cordova-host
+npm install
+export PULSEKIT_ANDROID_LOCAL=/absolute/path/to/pulsekit-maven
+npx cordova platform add android@15
+npx cordova build android
+```
+
+Install the debug APK on a dedicated ARM64 phone emulator (API 29+). Tap **Configure**,
+**Set account**, then **Record**. With a current source build, choose **More → Record video**,
+tap the shutter to stop, then choose **More → Export**. With the 0.1.0 native library, tap
+the record button to start and stop, then tap **Export**. In both versions, tap **Use this
+video** and leave the result unacknowledged. From this directory, pass the emulator serial
+to the file check.
+
+```sh
+node check-android.mjs emulator-5554
+```
+
+The check runs the source client in the debug host's WebView. It reads the MP4 and v2 project,
+checks that private metadata stays inaccessible, signs the test account out and back in to check
+access, then reloads the page. It leaves the result in the inbox. Tap **Configure**, **Set account**,
+**Pending**, **Acknowledge all**, then **Pending** again to check cleanup.
 
 ## iOS
 
@@ -30,7 +61,9 @@ open platforms/ios/App.xcworkspace
 - After rebuilding PulseKit, run `pod cache clean PulseKit --all` and `npx cordova prepare ios`, so
   CocoaPods takes the new zip instead of its cached copy.
 
-What to look for: the page logs `ready (Cordova)` and an `info` reply. Tap **Set account**, then
+## Check either host
+
+The page logs `ready (Cordova)` and an `info` reply. Tap **Configure**, **Set account**, then
 **Record**: Pulse opens, and when the flow ends, its reply and a `flowResult` event arrive. Without an
 account, **Record** and **Pending** answer `no_account`. The data API buttons work as in
 [cap-host](../cap-host/README.md#ios). **Reload page** while a result is
