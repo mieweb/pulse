@@ -21,8 +21,8 @@ import {
 } from './access';
 import { PulseDocument } from './document';
 import { localStore } from './local-access';
-import type { NearbyEvent, NearbyTransport } from './nearby';
-import { originals } from './originals';
+import { hashFile, type NearbyEvent, type NearbyTransport } from './nearby';
+import { chunkSize, originals } from './originals';
 import * as protocol from './protocol';
 import {
   checkRecordSize,
@@ -38,6 +38,7 @@ import { RoomFamily } from './room-family';
 import { digest, Replica } from './replica';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
+jest.mock('./nearby', () => ({ hashFile: jest.fn() }));
 jest.mock('expo-secure-store', () => {
   const secrets = new Map<string, string>();
   return {
@@ -101,6 +102,7 @@ let radio: Radio;
 let room: RoomFamily;
 let access: Access;
 const saveAccess = jest.fn<(next: Access) => void>();
+const has = jest.fn(originals.has);
 const read = jest.fn<typeof originals.read>();
 const publish = jest.mocked(commitPulseRevision);
 const reopened = () => PulseDocument.open(folder);
@@ -116,6 +118,7 @@ beforeEach(async () => {
     access = next;
   });
   read.mockReset().mockReturnValue(null);
+  jest.mocked(hashFile).mockImplementation(async (uri) => digest(new File(uri).bytesSync()));
   // Only the native publication syscall is replaced. Reopen real YAML and Yjs files.
   publish
     .mockReset()
@@ -129,7 +132,7 @@ beforeEach(async () => {
       throw new Error('Unexpected join');
     },
     list: () => [],
-    media: { ...originals, read },
+    media: { ...originals, has, read },
   });
   await room.start();
 });
@@ -420,6 +423,89 @@ it('does not disclose unrelated media or accept a request from another project',
   );
   expect(radio.sent(editor.channel)).toEqual([]);
   expect(radio.links.has(editor.channel)).toBe(false);
+});
+
+async function openDownload(assets: string[]) {
+  access = { ...owned(project, owner), self: editor, hosting: false };
+  folder = new Directory(root, 'recipient');
+  const doc = PulseDocument.create(folder, {
+    id: project,
+    owner,
+    title: 'Downloading',
+    beats: assets.map((assetId, i) => ({
+      id: String(i),
+      title: 'Clip',
+      sourceDurationMs: 1000,
+      assetId,
+    })),
+  });
+  await room.open(project);
+  return async () => {
+    await radio.deliver(editor.channel, 'open');
+    await radio.deliver(editor.channel, { type: 'have', ids: doc.revision.history });
+  };
+}
+
+function deliverChunk(id: string, data: Uint8Array, offset = 0) {
+  return radio.deliver(editor.channel, {
+    type: 'chunk',
+    id,
+    offset,
+    total: data.length,
+    bytes: encode(data.subarray(offset, offset + chunkSize)),
+  });
+}
+
+it('reports unique originals and throttled saved bytes through disconnect, resume and verification', async () => {
+  const movie = new Uint8Array(3 * chunkSize + 17);
+  const sound = new Uint8Array([1, 2]);
+  const id = digest(movie) + '.mov';
+  const next = digest(sound) + '.m4a';
+  const connect = await openDownload([id, id, next]);
+  const progress = () => room.getSnapshot().current!.download;
+  expect(progress()).toEqual({ total: 2, completed: 0 });
+  await connect();
+  expect(progress()?.active).toEqual({ received: 0, total: 0 });
+  const revision = room.getSnapshot().current!.revision;
+  const changed = jest.fn();
+  room.subscribe(changed);
+  has.mockClear();
+  await deliverChunk(id, movie);
+  expect(progress()?.active).toEqual({ received: chunkSize, total: movie.length });
+  await deliverChunk(id, movie, chunkSize);
+  expect(changed).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(250);
+  await deliverChunk(id, movie, 2 * chunkSize);
+  expect(progress()?.active?.received).toBe(3 * chunkSize);
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(has).not.toHaveBeenCalled();
+  expect(room.getSnapshot().current!.revision).toBe(revision);
+
+  await radio.deliver(editor.channel, 'close');
+  expect(progress()).toEqual({ total: 2, completed: 0 });
+  await connect();
+  await deliverChunk(id, movie);
+  expect(progress()?.active).toEqual({ received: 3 * chunkSize, total: movie.length });
+  await deliverChunk(id, movie, 3 * chunkSize);
+  expect(progress()).toEqual({ total: 2, completed: 1, active: { received: 0, total: 0 } });
+  await deliverChunk(next, sound);
+  expect(progress()).toBeUndefined();
+  expect(room.getSnapshot().current?.activity).toBe('Synced');
+});
+
+it('keeps an unavailable or damaged original pending without reporting an active download', async () => {
+  const id = digest('expected') + '.mov';
+  const connect = await openDownload([id]);
+  await connect();
+  await radio.deliver(editor.channel, { type: 'absent', id });
+  expect(room.getSnapshot().current?.download).toEqual({ total: 1, completed: 0 });
+  await radio.deliver(editor.channel, { type: 'available', id });
+  expect(room.getSnapshot().current?.download?.active).toBeDefined();
+  await deliverChunk(id, new Uint8Array([7]));
+  expect(room.getSnapshot().error).toBeTruthy();
+  expect(room.getSnapshot().current?.download).toEqual({ total: 1, completed: 0 });
+  await room.leave();
+  expect(room.getSnapshot().current?.download).toBeUndefined();
 });
 
 it('checks the peer’s base64 limit including padding, even below the wire frame limit', () => {

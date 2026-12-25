@@ -29,10 +29,12 @@ import {
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { librarySource } from '@/features/collab/catalog-source';
+import { IncomingProjectCard } from '@/features/collab/project-download';
 import { sharing } from '@/features/collab/sharing';
 import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
 import {
   catalogVisibility,
+  incomingProjects,
   isLinked,
   projectForDraft,
   sharingLabel,
@@ -137,6 +139,8 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   }
 
   const visibleDrafts = drafts.filter((d) => !deletingIds.has(d.id));
+  // Pending memberships have no exportable draft or draft menu yet.
+  const incoming = selectionMode ? [] : incomingProjects(projects, drafts);
   const allSelected = visibleDrafts.length > 0 && visibleDrafts.every((d) => selectedIds.has(d.id));
 
   const exitSelection = () => {
@@ -397,7 +401,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </View>
       )}
 
-      {visibleDrafts.length === 0 ? (
+      {visibleDrafts.length === 0 && !incoming.length ? (
         <View style={styles.empty}>
           <StateMessage
             icon="video.badge.plus"
@@ -407,13 +411,20 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </View>
       ) : (
         <FlatList
-          data={visibleDrafts}
-          keyExtractor={(item) => item.id}
+          data={[...incoming, ...visibleDrafts]}
+          keyExtractor={(item) => ('owner' in item ? 'incoming:' + item.id : item.id)}
           contentContainerStyle={[
             styles.list,
             { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
           ]}
           renderItem={({ item }) => {
+            if ('owner' in item)
+              return (
+                <IncomingProjectCard
+                  project={item}
+                  onPress={() => setShared({ kind: 'open', projectId: item.id })}
+                />
+              );
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
             const project = projectForDraft(projects, item.id);
             const linked = project && isLinked(project);

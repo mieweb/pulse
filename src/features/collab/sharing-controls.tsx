@@ -17,6 +17,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { DownloadProgress } from './project-download';
 import type { SharingState } from './sharing';
 
 export type Session = NonNullable<SharingState['current']>;
@@ -173,10 +174,13 @@ export function Field({ label, ...input }: TextInputProps & { label: string }) {
   );
 }
 
-export function Status({ session }: { session: Session }) {
+export function Status({ session, preparing = false }: { session: Session; preparing?: boolean }) {
   const { owner, host, hosting, status } = session;
   return (
     <ThemedView type="card" style={styles.card}>
+      {(preparing || session.download) && (
+        <ThemedText type="headline">{session.revision.title || 'Untitled'}</ThemedText>
+      )}
       <ThemedText type="subheadlineEmphasized">
         Owner · {owner}
         {session.role === 'owner' ? ' (you)' : ''}
@@ -184,9 +188,13 @@ export function Status({ session }: { session: Session }) {
       <ThemedText type="subheadline">
         Host · {host || (hosting ? 'This device' : 'None connected')}
       </ThemedText>
-      <ThemedText type="footnote" accessibilityLiveRegion="polite" themeColor="textSecondary">
-        {status}
-      </ThemedText>
+      {session.download || preparing ? (
+        <DownloadProgress project={session} />
+      ) : (
+        <ThemedText type="footnote" accessibilityLiveRegion="polite" themeColor="textSecondary">
+          {status}
+        </ThemedText>
+      )}
     </ThemedView>
   );
 }

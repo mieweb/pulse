@@ -90,6 +90,12 @@ export type SharingState = {
     ownerConnected: boolean;
     status: string;
     activity?: 'Hosting' | 'Offline' | 'Syncing' | 'Synced';
+    // Count unique originals. Only the active file has a known byte length after its first chunk.
+    download?: {
+      total: number;
+      completed: number;
+      active?: { received: number; total: number };
+    };
     peers: readonly {
       channel: string;
       name: string;
@@ -113,6 +119,7 @@ export class Room {
   private links = new Map<string, Link>();
   private connected = new Map<string, Connection>();
   private download?: { channel: string; id: string; offset: number; total?: number };
+  private nextProgressAt = 0;
   private unavailable = new Map<string, Set<string>>();
   private active = true;
   private renewal = 0;
@@ -147,6 +154,15 @@ export class Room {
     this.listeners.clear();
     this.setActive(false);
     this.cancelJoin();
+  }
+  private activeDownload() {
+    const transfer = this.download;
+    if (transfer && this.session?.assets.has(transfer.id) && this.authorized(transfer.channel))
+      return { received: transfer.offset, total: transfer.total ?? 0 };
+  }
+  private notify(current: SharingState['current'], error = this.snapshot.error) {
+    this.snapshot = { current, error, joining: !!this.joining };
+    this.listeners.forEach((listener) => listener());
   }
   private publish(error: string | null = this.snapshot.error) {
     const s = this.session;
@@ -190,6 +206,14 @@ export class Room {
         recovered: doc.recovered,
         ownerConnected: connected.some((l) => l.role === 'owner'),
         status,
+        download:
+          missing && !access.left
+            ? {
+                total: s.assets.size,
+                completed: s.assets.size - missing,
+                active: this.activeDownload(),
+              }
+            : undefined,
         activity: !connected.length
           ? access.hosting && this.active
             ? 'Hosting'
@@ -221,8 +245,7 @@ export class Room {
         canRedo: doc.canRedo,
       };
     }
-    this.snapshot = { current, error, joining: !!this.joining };
-    this.listeners.forEach((listener) => listener());
+    this.notify(current, error);
   }
   private resetLinks() {
     for (const id of [...this.links.keys(), ...this.invitations.keys()]) this.net.stop(id);
@@ -819,6 +842,17 @@ export class Room {
             total: frame.total,
           };
           this.send(channel, { type: 'read', id: frame.id, offset: this.download.offset });
+          // The probe may resume a saved prefix. Report that offset immediately, then
+          // update only the byte counters without rescanning files or projecting edits.
+          const { current } = this.snapshot;
+          const now = this.now();
+          if (current?.download && (transfer.total === undefined || now >= this.nextProgressAt)) {
+            this.nextProgressAt = now + 200;
+            this.notify({
+              ...current,
+              download: { ...current.download, active: this.activeDownload() },
+            });
+          }
           return;
         }
         // Sync the verified original before advertising it to another peer. No new edit.

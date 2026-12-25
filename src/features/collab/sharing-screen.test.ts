@@ -5,6 +5,7 @@ import React, { createElement, type ReactElement, type ReactNode } from 'react';
 import { DraftCard } from '@/features/drafts/draft-card';
 import { draftMenuActions } from '@/features/drafts/draft-menu-actions';
 import { LibraryCatalogScreen } from '@/features/library-catalog/library-catalog-screen';
+import { IncomingProjectCard } from './project-download';
 import { parseManifest } from './replica';
 import { seedReplica } from './replica.fixture';
 import { sharing } from './sharing';
@@ -15,6 +16,8 @@ import { useNearbyOffer } from './use-nearby-offer';
 import { parseTime } from './sharing-trim';
 import {
   catalogVisibility,
+  downloadProgress,
+  incomingProjects,
   projectForDraft,
   sharingIssue,
   sharingLabel,
@@ -303,6 +306,65 @@ const project: SharedProject = {
   status: 'Waiting for a host',
 };
 
+const downloading: SharedProject = {
+  ...project,
+  draftId: undefined,
+  waiting: true,
+  activity: 'Syncing',
+  download: { total: 3, completed: 1, active: { received: 128, total: 512 } },
+};
+
+it('shows a joined project on Home through the handoff to the real draft, never as another draft', () => {
+  const other = { ...downloading, id: 'next' };
+  const projects = [
+    downloading,
+    { ...downloading, id: 'ended', left: true },
+    { ...downloading, id: 'damaged', recovered: true },
+    other,
+  ];
+  expect(incomingProjects(projects, [])).toEqual([downloading, other]);
+  const unrelated = { id: 'unrelated' };
+  expect(incomingProjects([project], [unrelated])).toEqual([project]);
+  const drafts = [unrelated, { id: 'local' }];
+  expect(incomingProjects([project, other], drafts)).toEqual([other]);
+  expect(incomingProjects([{ ...downloading, draftId: 'local' }], drafts)).toEqual([]);
+  expect(projectForDraft([project], 'local')).toBe(project);
+});
+
+it('shows real file progress on the incoming card and opens details without draft actions', () => {
+  const open = jest.fn();
+  const card = (p: SharedProject) =>
+    render(createElement(IncomingProjectCard, { project: p, onPress: open }));
+  const markup = card(downloading);
+  expect(markup).toContain('Interview');
+  expect(markup).toContain('Owned by Olivia');
+  expect(markup).toContain('Downloading file 2 of 3 · 25%');
+  expect(sharingLabel(downloading)).toContain('Downloading file 2 of 3 · 25%');
+  expect(sharingIssue(downloading)).toBe('Waiting for media');
+  expect(markup).not.toContain('drafts.card');
+  mockButtons.get('drafts.incoming')!();
+  expect(open).toHaveBeenCalledTimes(1);
+  const failed = card({ ...downloading, error: 'Sync failed' });
+  expect(failed).toContain('Sync error');
+  expect(failed).not.toContain('25%');
+  expect(card({ ...downloading, download: undefined })).toContain('Preparing timeline');
+});
+
+it('distinguishes waiting, unknown size, one file and verification from completion', () => {
+  const download = { total: 3, completed: 1 };
+  expect(downloadProgress({ activity: 'Offline', download }).label).toBe(
+    'Waiting for a host · 1 of 3 ready',
+  );
+  expect(downloadProgress({ activity: 'Syncing', download }).label).toBe(
+    'Waiting for recordings · 1 of 3 ready',
+  );
+  const single = (received: number, total: number) =>
+    downloadProgress({ download: { total: 1, completed: 0, active: { received, total } } });
+  expect(single(0, 0)).toEqual({ label: 'Downloading file' });
+  expect(single(128, 1024)).toEqual({ label: 'Downloading file · 12%', value: 12 });
+  expect(single(9999, 10000).value).toBe(99);
+});
+
 it('opens the same editor at the mapped clip after the first local media is ready', () => {
   const onOpenDraft = jest.fn();
   const snapshot = jest.spyOn(sharing, 'getSnapshot');
@@ -314,7 +376,14 @@ it('opens the same editor at the mapped clip after the first local media is read
   });
   const open = (current: SharedProject) => {
     snapshot.mockReturnValue({
-      current: { ...session, recovered: current.recovered, left: current.left },
+      current: {
+        ...session,
+        revision: { ...session.revision, title: current.title },
+        recovered: current.recovered,
+        left: current.left,
+        activity: current.activity,
+        download: current.download,
+      },
       projects: [current],
       error: null,
       joining: false,
@@ -333,9 +402,15 @@ it('opens the same editor at the mapped clip after the first local media is read
     return markup;
   };
   try {
-    expect(open({ ...project, draftId: undefined, waiting: true })).toContain(
+    const inProgress = open(downloading);
+    expect(inProgress).toContain('Interview');
+    expect(inProgress).toContain('Downloading file 2 of 3 · 25%');
+    expect(inProgress).toContain('follow progress on Home');
+    expect(inProgress).not.toContain('before export');
+    expect(open({ ...downloading, download: { total: 3, completed: 1 } })).toContain(
       'Waiting for recordings',
     );
+    expect(open({ ...downloading, download: undefined })).toContain('Preparing timeline');
     expect(onOpenDraft).not.toHaveBeenCalled();
     expect(open({ ...project, left: true, recovered: true })).toContain('Save private draft');
     expect(onOpenDraft).not.toHaveBeenCalled();

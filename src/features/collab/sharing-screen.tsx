@@ -141,13 +141,7 @@ function SelectedProject({ entry, onClose, onOpenDraft }: Props & { entry: Selec
       await sharing.open(projectId);
     });
   const problem = error || project?.error || (!session ? state.error : null);
-  if (
-    session &&
-    (entry.kind === 'manage' ||
-      session.left ||
-      session.recovered ||
-      (!draftId && (project?.conflicts || project?.waiting || problem)))
-  ) {
+  if (session && (entry.kind === 'manage' || session.left || session.recovered || !draftId)) {
     return (
       <Access
         session={session}

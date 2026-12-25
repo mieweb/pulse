@@ -47,6 +47,13 @@ permissions to manage. Leaving the sheet, changing projects and relaunching requ
 The owner's draft keeps its ID. Each enrolled guest gets one local draft after all required media
 arrives. Older independent projects stay separate from similarly named private drafts.
 
+While the first recordings download, [Home](../drafts/drafts-screen.tsx) lists the saved
+membership until its linked draft appears in the live query. The [download card](project-download.tsx)
+opens Sharing and has no edit, delete or export actions. It creates no temporary draft.
+The room counts distinct originals, including shared files only once. The progress bar uses the
+saved offset and size of the current file. A reconnect learns that size again from the first chunk.
+Progress notifications keep the same revision so the editor does not reapply the timeline.
+
 - [The bridge](draft-bridge.ts) maps the editor's allowlisted fields to stable document IDs.
   Upload, host and callback details, derived files, jobs and private Undo stay local. Originals
   include hidden footage. Incompatible legacy caption edits can block sharing.

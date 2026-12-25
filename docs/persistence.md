@@ -63,7 +63,13 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
      A device with this project already in its library leaves the invitation available for
      someone else. The first new participant to join claims it. Unused links expire after ten
      minutes. Update both devices before joining so they can check membership first.
-3. From then on, open the project from Home like any other video. Record more footage with the
+3. Once you join, **Sharing** shows the project title, owner and download progress. The
+   percentage is for the current file. It starts again when the next file begins. Keep Pulse
+   open on both devices. Stay in Sharing to open the editor automatically, or tap **Done** to
+   [follow the download on Home](one-handed-navigation.md#joining-while-recordings-download).
+   If the connection drops, reopen Pulse on both devices to resume without another invitation.
+   When the recordings are ready, the same project appears as a regular draft.
+4. From then on, open the project from Home like any other video. Record more footage with the
    normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
    under **More** on a narrow screen. Export from the camera or editor checks the latest saved
    edits first. If trims conflict or recordings are still arriving, **Sharing** opens instead.
@@ -72,10 +78,10 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    arrived, return and tap **Export** again. If an upload is already running, you can still see
    its progress, cancel it or close to Home. After the upload releases the draft, use **Try again**
    if prompted to check the latest edits before sharing or saving another copy.
-4. All enrolled projects reconnect while Pulse is open, even when you view another project.
+5. All enrolled projects reconnect while Pulse is open, even when you view another project.
    If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
    edits and recordings. Incoming edits appear in place when the recordings are available.
-5. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
+6. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
    On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
 

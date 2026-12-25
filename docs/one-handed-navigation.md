@@ -47,6 +47,24 @@ Small screens, the full range of text sizes, keyboard focus, spoken VoiceOver an
 The earlier [browser](images/nearby/browser.png) and [joining](images/nearby/join-final.png)
 screenshots predate this change.
 
+### Joining while recordings download
+
+On an iPhone 17 simulator running iOS 27.3, a temporary Mac owner sent three test recordings
+over loopback. The sender paused at known offsets. Previously [Sharing omitted the title](images/nearby/download/before-sharing.png)
+and [Home said “No drafts yet”](images/nearby/download/before.png) during the transfer.
+
+After joining, [Sharing](images/nearby/download/joining.png) and [Home](images/nearby/download/home.png)
+both showed Interview, its owner and 31% of file 1 of 3. The percentage advanced to 77%
+before the next file began. At Accessibility Medium, tapping the [incoming card](images/nearby/download/large-home.png)
+opened [details with Done at the bottom](images/nearby/download/large-details.png). Returning to
+Home kept the download running. The card became [one editable draft](images/nearby/download/completed.png)
+with three clips. Tapping it opened the regular timeline.
+
+The first Home card can sit above thumb reach. Reopening details is optional. After joining,
+you can stay on Sharing until the editor opens or use the bottom **Done** button and watch
+progress on Home. The test used accessibility controls at default text and Accessibility Medium.
+Physical reach with either hand, spoken VoiceOver, RTL and Wi-Fi between devices remain unverified.
+
 ### Nearby offers
 
 The hosting owner can choose **Offer nearby** after recording consent on **Invite editor**

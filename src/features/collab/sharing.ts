@@ -16,7 +16,10 @@ import { RoomFamily } from './room-family';
 import { sharingIssue } from './sharing-view';
 
 type Project = Rooms['projects'][number] &
-  Pick<NonNullable<Rooms['current']>, 'role' | 'left' | 'status' | 'activity' | 'recovered'> & {
+  Pick<
+    NonNullable<Rooms['current']>,
+    'role' | 'left' | 'status' | 'activity' | 'recovered' | 'download'
+  > & {
     draftId?: string;
     waiting: boolean;
     conflicts: boolean;
@@ -38,7 +41,7 @@ function publish() {
   const state = family.getSnapshot();
   const projects = state.projects.map((project) => {
     const { current, error } = family.get(project.id)!.getSnapshot();
-    const { role, left, status, activity, recovered, revision } = current!;
+    const { role, left, status, activity, recovered, revision, download } = current!;
     const projection = projections.get(project.id);
     return {
       ...project,
@@ -46,6 +49,7 @@ function publish() {
       left,
       status,
       activity,
+      download,
       recovered,
       // A damaged archive from a former membership cannot lock a now-private draft.
       draftId: recovered && projection?.link?.left ? undefined : projection?.link?.draftId,

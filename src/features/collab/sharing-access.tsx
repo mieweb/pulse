@@ -204,12 +204,14 @@ export function Access({
           : undefined
       }
       error={error || syncError || invitationError}>
-      <Status session={session} />
-      {waiting && (
-        <ThemedText accessibilityLiveRegion="polite">
-          Waiting for recordings. Keep Pulse open on both devices to finish syncing before export.
+      <Status session={session} preparing={!hasDraft && !syncError} />
+      {!hasDraft && !syncError ? (
+        <ThemedText>
+          Keep Pulse open on both devices. You can tap Done and follow progress on Home.
         </ThemedText>
-      )}
+      ) : waiting && hasDraft ? (
+        <ThemedText>Keep Pulse open on both devices to finish syncing before export.</ThemedText>
+      ) : null}
       <View style={{ flexGrow: 1 }} />
       {!!syncError && onRetry && <Row title="Try again" icon="arrow.clockwise" onPress={onRetry} />}
       {session.revision.beats.map((beat, index) =>
