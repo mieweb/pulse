@@ -97,9 +97,22 @@ The earlier [Home comparison](images/library-catalog/before.png) and
 5. All enrolled projects reconnect while Pulse is open, even when you view another project.
    If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
    edits and recordings. Incoming edits appear in place when the recordings are available.
-6. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
+6. In **Sharing**, choose **Manage access** if the activity sheet appears. The owner can invite
+   another editor, revoke a device or choose **Link my Mac**.
    On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
+
+**Who’s editing.** While you have a shared project open in the foreground, other editors can see
+your display name, activity and playhead position. Their initials appear beside the title.
+Look for the matching marker on the Tracks ruler or a dot on a beat in Cards. A quiet hint
+appears when someone is trimming or editing captions on your beat. You can keep editing.
+
+Open **Sharing** in the lower tools or tap the initials to see **Here now** and recent activity.
+Tap **Go to** to pause at that person’s current frame once. Your playheads stay independent.
+On Mac, click the initials and look for the time within the selected beat. If the recording is
+unavailable or the frame falls outside your cut, the jump is unavailable. A device can keep
+syncing without anyone in the editor. Closing the editor removes your marker. Recent arrivals,
+departures and editing activity disappear after five minutes and stay out of the project history.
 
 **Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
 they sync. On Android, iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)

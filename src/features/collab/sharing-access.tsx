@@ -6,7 +6,9 @@ import { ThemedText } from '@/components/themed-text';
 import { useNow } from '@/hooks/use-now';
 import { copyToClipboard } from '@/utils/clipboard';
 import { parseInvitation, validOfferName } from './access';
+import type { SharedEditorPresence } from './editor-presence';
 import { sharing } from './sharing';
+import { SharingActivity } from './sharing-activity';
 import { OfferName, OfferNearby } from './sharing-nearby';
 import { useNearbyOffer } from './use-nearby-offer';
 import { ResolveTrim } from './sharing-trim';
@@ -30,6 +32,7 @@ export async function createInvitation(role: 'editor' | 'host'): Promise<Invitat
 }
 
 type Panel =
+  | { kind: 'activity' }
   | { kind: 'invite'; role: 'editor' | 'host' }
   | InvitationDetails
   | { kind: 'trim'; id: string }
@@ -40,6 +43,8 @@ type Panel =
 
 export function Access({
   session,
+  presence,
+  fromEditor,
   hasDraft = true,
   initialInvitation,
   inviteError,
@@ -50,6 +55,8 @@ export function Access({
   onLeave,
 }: {
   session: Session;
+  presence?: SharedEditorPresence;
+  fromEditor?: boolean;
   hasDraft?: boolean;
   initialInvitation?: InvitationDetails;
   inviteError?: string;
@@ -59,7 +66,21 @@ export function Access({
   onBack: () => void;
   onLeave: () => void;
 }) {
-  const [panel, setPanel] = useState<Panel | null>(initialInvitation ?? null);
+  const nextTrim = session.revision.beats.find((beat) => beat.conflicts.length);
+  // Choose the entry screen once. Someone arriving never displaces controls mid-tap.
+  const [panel, setPanel] = useState<Panel | null>(() => {
+    if (initialInvitation) return initialInvitation;
+    if (
+      fromEditor &&
+      presence &&
+      !nextTrim &&
+      !syncError &&
+      !waiting &&
+      (presence.getSnapshot().length || presence.getEvents().length)
+    )
+      return { kind: 'activity' };
+    return null;
+  });
   const [invitationError, setInvitationError] = useState(inviteError);
   const { busy, error, run } = useOperation();
   const [recoveredId, setRecoveredId] = useState<string>();
@@ -131,6 +152,17 @@ export function Access({
         </ThemedText>
       </Page>
     );
+  if (panel?.kind === 'activity' && presence) {
+    return (
+      <SharingActivity
+        session={session}
+        presence={presence}
+        sheet={fromEditor}
+        onDone={onBack}
+        onManage={cancel}
+      />
+    );
+  }
   if (panel?.kind === 'trim') {
     const beat = session.revision.beats.find((beat) => beat.id === panel.id);
     if (beat?.conflicts.length) return <ResolveTrim beat={beat} onBack={cancel} />;
@@ -154,7 +186,7 @@ export function Access({
         nearby={canOffer && panel.role === 'editor' ? { name, setName, offer } : undefined}
       />
     );
-  if (panel) {
+  if (panel && panel.kind !== 'activity') {
     const [title, message, confirm] = confirmation(panel);
     return (
       <Page
@@ -188,7 +220,6 @@ export function Access({
   }
   // The list can extend above thumb reach. Keep a path through every conflict
   // in the footer, including when Export opens this screen on a long project.
-  const nextTrim = session.revision.beats.find((beat) => beat.conflicts.length);
   return (
     <Page
       title="Sharing"
@@ -201,10 +232,25 @@ export function Access({
               disabled: busy,
               onPress: () => setPanel({ kind: 'trim', id: nextTrim.id }),
             }
-          : undefined
+          : presence && hasDraft
+            ? {
+                testID: 'sharing.activity',
+                label: 'Here now',
+                disabled: busy,
+                variant: 'card',
+                onPress: () => setPanel({ kind: 'activity' }),
+              }
+            : undefined
       }
       error={error || syncError || invitationError}>
       <Status session={session} preparing={!hasDraft && !syncError} />
+      {nextTrim && presence && hasDraft && (
+        <Row
+          title="Here now"
+          testID="sharing.activity"
+          onPress={() => setPanel({ kind: 'activity' })}
+        />
+      )}
       {!hasDraft && !syncError ? (
         <ThemedText>
           Keep Pulse open on both devices. You can tap Done and follow progress on Home.
@@ -323,7 +369,7 @@ export function Access({
   );
 }
 
-function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' }>) {
+function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' | 'activity' }>) {
   switch (panel.kind) {
     case 'invite':
       return panel.role === 'host'

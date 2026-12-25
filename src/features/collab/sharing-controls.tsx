@@ -55,6 +55,7 @@ export function Page({
   backLabel = 'Back',
   action,
   additionalAction,
+  sheet = false,
   error,
   children,
 }: {
@@ -63,6 +64,7 @@ export function Page({
   backLabel?: string;
   action?: Action;
   additionalAction?: Action;
+  sheet?: boolean;
   error?: string | null;
   children: ReactNode;
 }) {
@@ -73,15 +75,20 @@ export function Page({
     variant: 'card' as const,
     onPress: back,
   };
-  return (
+  const content = (
     <ThemedView
       type="groupedBackground"
       style={[
-        styles.screen,
-        { paddingTop: insets.top, paddingBottom: insets.bottom + Spacing.two },
+        sheet ? styles.sheet : styles.fill,
+        {
+          paddingHorizontal: Spacing.three,
+          paddingTop: sheet ? 0 : insets.top,
+          paddingBottom: insets.bottom + Spacing.two,
+        },
       ]}>
-      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+      <KeyboardAvoidingView behavior="padding" style={sheet ? styles.shrink : styles.fill}>
         <ScrollView
+          style={sheet && styles.shrink}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
@@ -109,6 +116,15 @@ export function Page({
         )}
       </KeyboardAvoidingView>
     </ThemedView>
+  );
+  if (!sheet) return content;
+  return (
+    <View
+      style={[styles.backdrop, { paddingTop: insets.top }]}
+      onAccessibilityEscape={back}
+      accessibilityViewIsModal>
+      {content}
+    </View>
   );
 }
 
@@ -226,7 +242,14 @@ export function Status({ session, preparing = false }: { session: Session; prepa
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: Spacing.three },
+  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' },
+  sheet: {
+    flexShrink: 1,
+    maxHeight: '100%',
+    borderTopLeftRadius: Radius.card,
+    borderTopRightRadius: Radius.card,
+  },
+  shrink: { flexShrink: 1, flexGrow: 0 },
   fill: { flex: 1 },
   actions: { gap: Spacing.two, marginTop: Spacing.two },
   inline: { flexDirection: 'row' },

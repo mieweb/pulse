@@ -115,6 +115,29 @@ Small screens, the full range of text sizes, keyboard focus, spoken VoiceOver an
 The earlier [browser](images/nearby/browser.png) and [joining](images/nearby/join-final.png)
 screenshots predate this change.
 
+### Live editor presence
+
+The [previous editor](images/nearby/timeline/final-01-paused.png) showed sync status.
+On an iPhone 17 simulator with iOS 27.3, a connected Mac service with no active editor left
+[the timeline clear](images/nearby/presence/alone.png). Opening an editor added an initial,
+a [dot in Cards](images/nearby/presence/cards.png) and a [position on the Tracks ruler](images/nearby/presence/tracks.png).
+The indicators leave editing gestures available. The header initial is an optional shortcut.
+The lower **Sharing** tool opens the same [activity sheet](images/nearby/presence/room.png).
+At Accessibility Medium, **More → Sharing** exposed [Go to, Manage access and Done](images/nearby/presence/large.png).
+The labeled buttons also returned from access management through **Here now**. Longer lists
+provide **Next editor** or **More editors**.
+
+The Mac service sent focus samples over loopback for a synthetic two-beat project. A jump
+paused at 2.85 s. Further samples left the local playhead alone. Moving the other ten-second
+beat ahead of it preserved the frame at 12.85 s. Trimming away the target removed **Go to**.
+With a five-second trim, the source frame at 6.13 s landed at 1.13 s. The service observed
+playback, the phone leaving on background or editor close and its return on foreground.
+
+On macOS 27.2.1, offscreen SwiftUI renders with synthetic peers show the project
+[before](images/nearby/presence/mac-before.png) and [with initials and dots](images/nearby/presence/mac-after.png).
+Physical reach with either hand, spoken VoiceOver, RTL, small screens, device-to-device Wi-Fi
+and live Mac window interaction remain unverified.
+
 ### Joining while recordings download
 
 On an iPhone 17 simulator running iOS 27.3, a temporary Mac owner sent three test recordings

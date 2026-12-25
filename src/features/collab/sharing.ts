@@ -7,6 +7,7 @@ import { collaboratorName, setCollaboratorName } from '@/db/local-settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { displayName, randomId } from './access';
 import { prepareSharedDraft, readEditorRows, recoverPrivateDraft } from './draft-bridge';
+import { editorPresence } from './editor-presence';
 import { initialLink, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
@@ -251,6 +252,27 @@ export const sharing = {
     const revision = family.get(id)?.getSnapshot().current?.revision;
     if (!revision?.beats.some((b) => b.id === beat)) return;
     return projections.get(id)?.link?.clips.find(([wire]) => wire === beat)?.[1];
+  },
+  editorPresence(id: string, draftId?: string) {
+    const room = family.get(id);
+    if (!room) return;
+    return editorPresence(
+      room.presence,
+      () => {
+        const current = room.getSnapshot().current;
+        const link = projections.get(id)?.link;
+        if (
+          current &&
+          !current.left &&
+          !current.recovered &&
+          link &&
+          link.draftId === draftId &&
+          !link.left
+        )
+          return link;
+      },
+      sharing.subscribe,
+    );
   },
   async recover(id: string) {
     const session = family.get(id)?.getSnapshot().current;

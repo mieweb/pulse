@@ -52,8 +52,10 @@ internal class NearbyTransport @JvmOverloads constructor(
 
   fun start(channel: String, secret: String, listen: Boolean) = start(channel, secret, listen, false)
   fun startMedia(channel: String, secret: String, listen: Boolean) = start(channel, secret, listen, true)
+  fun startWithPresence(channel: String, secret: String, listen: Boolean) =
+    start(channel, secret, listen, media = true, presence = true)
 
-  private fun start(channel: String, secret: String, listen: Boolean, media: Boolean) {
+  private fun start(channel: String, secret: String, listen: Boolean, media: Boolean, presence: Boolean = false) {
     post {
       links.remove(channel)?.stop()
       val key = NearbyWire.key(secret)
@@ -61,7 +63,7 @@ internal class NearbyTransport @JvmOverloads constructor(
         emit(mapOf("channel" to channel.takeIf(NearbyWire.channelPattern::matches).orEmpty(), "type" to "error"))
         return@post
       }
-      val link = Link(channel, key, listen, media && files != null)
+      val link = Link(channel, key, listen, media && files != null, presence)
       links[channel] = link
       link.begin()
     }
@@ -98,7 +100,9 @@ internal class NearbyTransport @JvmOverloads constructor(
     }
   }
 
-  private inner class Link(val channel: String, val key: ByteArray, val listen: Boolean, val media: Boolean) {
+  private inner class Link(
+    val channel: String, val key: ByteArray, val listen: Boolean, val media: Boolean, val presence: Boolean,
+  ) {
     private var discovery: NearbyDiscovery? = null
     private var server: ServerSocket? = null
     private var retry: ScheduledFuture<*>? = null
@@ -110,6 +114,7 @@ internal class NearbyTransport @JvmOverloads constructor(
       val fields = mutableMapOf("channel" to channel, "type" to type)
       if (data != null) fields["data"] = data
       if (type == "open" && peer?.session?.binary == true) fields["binary"] = "1"
+      if (type == "open" && peer?.session?.presence == true) fields["presence"] = "1"
       emit(fields)
     }
 
@@ -198,7 +203,7 @@ internal class NearbyTransport @JvmOverloads constructor(
           else require(direct || lan.isLocal(socket.inetAddress))
           socket.tcpNoDelay = true
           socket.keepAlive = true
-          val session = NearbyWire.authenticate(socket, channel, key, listen, media)
+          val session = NearbyWire.authenticate(socket, channel, key, listen, media, presence)
           post {
             if (peer !== current) return@post
             current.timeout?.cancel(false)

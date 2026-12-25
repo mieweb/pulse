@@ -40,6 +40,33 @@ struct WindowCheck {
     precondition(blocked == nil)
     print("Preview removed muted audio, bounded trims and scaled picture and sound together.")
 
+    let window = PreviewWindow(beatId: "A", assetId: "asset", start: 100, end: 900, speed: 2)
+    let sample = window.focus("playing", position: 150)
+    precondition(sample.sourceMs == 400 && window.position(sample) == 150)
+    let otherCut = PreviewWindow(beatId: "A", assetId: "asset", start: 200, end: 800, speed: 0.5)
+    precondition(otherCut.position(sample) == 400)
+    precondition(otherCut.position(window.focus("viewing", position: 0)) == nil)
+    precondition(otherCut.position(window.focus("viewing", position: 350)) == nil)
+    precondition(window.focus("viewing", position: .nan).sourceMs == nil)
+    precondition(window.focus("viewing", position: 400).sourceMs == nil)
+    precondition(window.focus("editing", position: nil).fields["sourceMs"] == nil)
+    var moved = sample
+    moved.assetId = "replacement"
+    precondition(window.position(moved) == nil)
+    moved = sample
+    moved.beatId = "B"
+    precondition(window.position(moved) == nil)
+    let cursor = PreviewCursor()
+    var reported = [EditorFocus?]()
+    func report(_ value: EditorFocus?) { reported.append(value) }
+    let captions = PreviewCursor.Selection(window: window, activity: "captions")
+    cursor.select(captions, report: report)
+    cursor.select(captions, report: report)
+    cursor.select(nil, report: report)
+    cursor.select(nil, report: report)
+    precondition(reported == [window.focus("captions", position: nil), nil])
+    print("Presence mapped source time through speed and trim, hiding stale or unavailable frames.")
+
     let save = PendingSave()
     var failures = [String]()
     var dismissals = 0

@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -7,6 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { label, parseInvitation, validOfferName } from './access';
+import type { SharedEditorPresence } from './editor-presence';
 import { sharing } from './sharing';
 import { Access, createInvitation, type InvitationDetails } from './sharing-access';
 import { Field, Page, Row, useOperation } from './sharing-controls';
@@ -29,9 +30,10 @@ type Props = {
   entry: SharingEntry;
   onClose: () => void;
   onOpenDraft: (id: string, clipId?: string) => void;
+  presence?: SharedEditorPresence;
 };
 
-export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
+export function SharingScreen({ entry, onClose, onOpenDraft, presence }: Props) {
   const state = useSyncExternalStore(sharing.subscribe, sharing.getSnapshot, sharing.getSnapshot);
   const [selected, setSelected] = useState<Selection | null>(
     entry.kind === 'open' || entry.kind === 'manage' ? entry : null,
@@ -54,7 +56,14 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
       else if (entry.kind === 'create') onOpenDraft(entry.draftId);
       else onClose();
     };
-    return <SelectedProject entry={selected} onClose={back} onOpenDraft={onOpenDraft} />;
+    return (
+      <SelectedProject
+        entry={selected}
+        onClose={back}
+        onOpenDraft={onOpenDraft}
+        presence={presence}
+      />
+    );
   }
   if (entry.kind === 'create' || entry.kind === 'join' || joining) {
     return (
@@ -109,12 +118,17 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
 }
 
 /** Once a local draft is available, every path to editing uses the ordinary editor route. */
-function SelectedProject({ entry, onClose, onOpenDraft }: Props & { entry: Selection }) {
+function SelectedProject({ entry, onClose, onOpenDraft, presence }: Props & { entry: Selection }) {
   const state = useSyncExternalStore(sharing.subscribe, sharing.getSnapshot, sharing.getSnapshot);
   const { run, error, busy } = useOperation();
   const { projectId } = entry;
   const project = state.projects.find((project) => project.id === projectId);
   const session = state.current?.id === projectId ? state.current : null;
+  const sessionId = session?.id;
+  const activity = useMemo(
+    () => presence ?? (sessionId ? sharing.editorPresence(sessionId) : undefined),
+    [presence, sessionId],
+  );
   const opened = useRef(false);
   const beatId = entry.kind === 'open' ? entry.beatId : undefined;
   const clipId = beatId && project?.draftId ? sharing.localBeatId(projectId, beatId) : undefined;
@@ -147,6 +161,8 @@ function SelectedProject({ entry, onClose, onOpenDraft }: Props & { entry: Selec
       <Access
         key={session.id}
         session={session}
+        presence={activity}
+        fromEditor={!!presence}
         hasDraft={!!draftId}
         syncError={problem}
         inviteError={entry.kind === 'manage' ? entry.inviteError : undefined}
@@ -349,6 +365,9 @@ function Connect({
           directly on compatible devices. After joining, open the project from Home.
         </ThemedText>
       )}
+      <ThemedText type="footnote" themeColor="textSecondary">
+        While you edit, other editors can see your name, activity and playhead position.
+      </ThemedText>
       <View style={styles.space} />
       {findOffers && (
         <NearbyOffers

@@ -1,5 +1,12 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Modal } from 'react-native';
 
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
@@ -41,6 +48,24 @@ const openAiEdit = (draftId: string) => router.push({ pathname: '/ai-edit', para
 const asView = (v: string | undefined): EditorView | undefined =>
   v === 'clips' || v === 'timeline' ? v : undefined;
 
+function useSharedEditorPresence(
+  roomId: string | undefined,
+  draftId: string,
+  showingSharing: boolean,
+) {
+  const presence = useMemo(
+    () => (roomId ? sharing.editorPresence(roomId, draftId) : undefined),
+    [roomId, draftId],
+  );
+  // The sheet belongs to this editor, but covers the timeline and pauses its transport.
+  useLayoutEffect(() => {
+    if (!presence || !showingSharing) return;
+    presence.port.setLocal({ activity: 'viewing' });
+    return () => presence.port.setLocal(null);
+  }, [presence, showingSharing]);
+  return presence;
+}
+
 /**
  * The editor route: reads the params (`anchor`, `anchorToRouteParam`'s, is where the recorder's
  * insert cursor was on its Edit; `clipId` a clip tapped there), maps the screen's exits to router pushes (stable, so a
@@ -68,6 +93,8 @@ export default function EditorRoute() {
   );
   const project = projectForDraft(projects, draftId);
   const [access, setAccess] = useState<SharingEntry | null>(null);
+  const roomId = project && !project.left && !project.recovered ? project.id : undefined;
+  const presence = useSharedEditorPresence(roomId, draftId, focused && !!access);
   const showSharing = useCallback(
     (title: string) => {
       // Re-read after the editor has flushed its writes. Access may have changed in the meantime.
@@ -125,6 +152,7 @@ export default function EditorRoute() {
           sharing.available
             ? {
                 label: project && sharingLabel(project),
+                presence: presence?.port,
                 blockedExport: !!project && !!sharingIssue(project),
                 onPress: showSharing,
               }
@@ -140,8 +168,18 @@ export default function EditorRoute() {
         placeLabels={placeLabels}
       />
       {access && (
-        <Modal onRequestClose={closeSharing}>
-          <SharingScreen entry={access} onClose={closeSharing} onOpenDraft={closeSharing} />
+        <Modal transparent onRequestClose={closeSharing}>
+          <SharingScreen
+            entry={access}
+            onClose={closeSharing}
+            onOpenDraft={closeSharing}
+            presence={
+              (access.kind === 'manage' && access.projectId === roomId) ||
+              (access.kind === 'create' && access.draftId === draftId)
+                ? presence
+                : undefined
+            }
+          />
         </Modal>
       )}
     </ScreenFocusProvider>

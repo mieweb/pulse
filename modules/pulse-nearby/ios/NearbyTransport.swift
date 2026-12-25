@@ -18,7 +18,8 @@ final class NearbyTransport {
     self.emit = emit
   }
 
-  func start(channel: String, secret: String, listen: Bool, media: Bool = false) {
+  func start(channel: String, secret: String, listen: Bool, media: Bool = false,
+             presence: Bool = false) {
     queue.sync {
       links.removeValue(forKey: channel)?.stop()
       guard isHex(channel, count: 32), isHex(secret, count: 64) else {
@@ -26,7 +27,8 @@ final class NearbyTransport {
         return
       }
       let link = NearbyLink(channel: channel, secret: secret, listen: listen,
-                            media: media && mediaRoot != nil, queue: queue, aware: aware, emit: emit)
+                            media: media && mediaRoot != nil, presence: presence,
+                            queue: queue, aware: aware, emit: emit)
       links[channel] = link
       link.begin()
     }
@@ -61,18 +63,22 @@ private let maxFrame = 2 * 1024 * 1024
 private let pskSuite: UInt16 = 0x00a8 // TLS_PSK_WITH_AES_128_GCM_SHA256
 
 private let mediaProtocol = "pulse-media/1"
+// ALPN selects exactly one protocol. Keep the existing binary protocol as a
+// fallback, and require both JS bundles to opt in to the extra room messages.
+private let presenceProtocol = "pulse-media-presence/1"
 
-private func selectedMedia(_ metadata: sec_protocol_metadata_t) -> Bool {
+private func selectedProtocol(_ metadata: sec_protocol_metadata_t) -> String? {
   if #available(iOS 18.5, macOS 15.5, *) {
-    guard let value = sec_protocol_metadata_copy_negotiated_protocol(metadata) else { return false }
+    guard let value = sec_protocol_metadata_copy_negotiated_protocol(metadata) else { return nil }
     defer { free(UnsafeMutableRawPointer(mutating: value)) }
-    return String(cString: value) == mediaProtocol
+    return String(cString: value)
   } else {
-    return sec_protocol_metadata_get_negotiated_protocol(metadata).map { String(cString: $0) } == mediaProtocol
+    return sec_protocol_metadata_get_negotiated_protocol(metadata).map { String(cString: $0) }
   }
 }
 
-func nearbyParameters(channel: String, secret: String, media: Bool) -> NWParameters {
+func nearbyParameters(channel: String, secret: String, media: Bool,
+                      presence: Bool = false) -> NWParameters {
   let tls = NWProtocolTLS.Options()
   let options = tls.securityProtocolOptions
   let bytes = stride(from: 0, to: 64, by: 2).map { offset in
@@ -86,7 +92,10 @@ func nearbyParameters(channel: String, secret: String, media: Bool) -> NWParamet
   sec_protocol_options_append_tls_ciphersuite(options, tls_ciphersuite_t(rawValue: pskSuite)!)
   sec_protocol_options_set_tls_tickets_enabled(options, false)
   sec_protocol_options_set_tls_resumption_enabled(options, false)
-  if media { sec_protocol_options_add_tls_application_protocol(options, mediaProtocol) }
+  if media {
+    if presence { sec_protocol_options_add_tls_application_protocol(options, presenceProtocol) }
+    sec_protocol_options_add_tls_application_protocol(options, mediaProtocol)
+  }
 
   let tcp = NWProtocolTCP.Options()
   tcp.noDelay = true
@@ -122,20 +131,21 @@ private final class NearbyLink {
   private var incoming: NearbyMedia?
   private var outgoing: NearbyMedia?
 
-  init(channel: String, secret: String, listen: Bool, media: Bool, queue: DispatchQueue,
-       aware: NearbyAwareRouting?, emit: @escaping (NearbyTransport.Event) -> Void) {
+  init(channel: String, secret: String, listen: Bool, media: Bool, presence: Bool,
+       queue: DispatchQueue, aware: NearbyAwareRouting?, emit: @escaping (NearbyTransport.Event) -> Void) {
     self.aware = aware
     self.channel = channel
     self.listen = listen
     self.queue = queue
     self.emit = emit
-    configuration = nearbyParameters(channel: channel, secret: secret, media: media)
+    configuration = nearbyParameters(channel: channel, secret: secret, media: media, presence: presence)
   }
 
-  private func event(_ type: String, _ data: String? = nil) {
+  private func event(_ type: String, _ data: String? = nil, presence: Bool = false) {
     guard !stopped else { return }
     var message = ["channel": channel, "type": type]
     if type == "open" && binary { message["binary"] = "1" }
+    if presence { message["presence"] = "1" }
     message["data"] = data
     emit(message)
   }
@@ -233,12 +243,13 @@ private final class NearbyLink {
           return
         }
         self.open = true
-        self.binary = selectedMedia(tls.securityProtocolMetadata)
+        let negotiated = selectedProtocol(tls.securityProtocolMetadata)
+        self.binary = negotiated == mediaProtocol || negotiated == presenceProtocol
         self.routes?.stop()
         self.routes = nil
         self.publisher?.setBusy(true)
         self.delay = 0.5
-        self.event("open")
+        self.event("open", presence: negotiated == presenceProtocol)
         self.receive(peer)
       case .failed, .cancelled, .waiting: self.drop(peer)
       default: break

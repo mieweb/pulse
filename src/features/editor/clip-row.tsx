@@ -23,6 +23,8 @@ import { haptics } from '@/utils/haptics';
 import { BeatBadge } from './beat-badge';
 import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
+import type { EditorPresence } from './presence';
+import { CardPresence } from './presence-markers';
 import { RULER_HEIGHT, STRIP_HEIGHT } from './timeline-strip';
 import { clamp, clipRowScrubPosition, type TimelineLayout } from './timeline-geometry';
 import { clipAudioLabel, type ClipAudio } from './track-audio';
@@ -57,6 +59,7 @@ function offsetOfTime(starts: readonly number[], total: number, t: number): numb
 }
 
 type ThumbProps = {
+  presence?: EditorPresence;
   clip: EditorClip;
   audio: ClipAudio;
   index: number;
@@ -68,6 +71,7 @@ type ThumbProps = {
 
 /** One clip as a thumbnail, in the recorder's look: number pill on top, length at the bottom. */
 const Thumb = memo(function Thumb({
+  presence,
   clip,
   audio,
   index,
@@ -114,12 +118,14 @@ const Thumb = memo(function Thumb({
       </Sortable.Touchable>
       <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
         <BeatBadge label={label} title={title} cards />
+        {presence && <CardPresence presence={presence} clip={clip} />}
       </View>
     </View>
   );
 });
 
 type Props = {
+  presence?: EditorPresence;
   /** Space on each side for shortcuts outside the scroll and reorder viewport. */
   sideInset: number;
   clips: EditorClip[];
@@ -357,6 +363,7 @@ export function ClipRow(props: Props) {
             onActiveItemDropped={onDropped}
             renderItem={({ item, index }) => (
               <Thumb
+                presence={props.presence}
                 clip={item}
                 audio={props.audioFor(item)}
                 title={props.beatTitles.get(item.id) ?? null}

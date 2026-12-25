@@ -47,6 +47,9 @@ public final class PulseNearbyModule: Module {
     Function("startMedia") { (channel: String, secret: String, listen: Bool) in
       self.transport.start(channel: channel, secret: secret, listen: listen, media: true)
     }
+    Function("startWithPresence") { (channel: String, secret: String, listen: Bool) in
+      self.transport.start(channel: channel, secret: secret, listen: listen, media: true, presence: true)
+    }
     Function("receiveMedia") { (channel: String, transfer: String, uri: String, offset: String, total: String) in
       self.transport.media(channel: channel, transfer: transfer, uri: uri, offset: offset, total: total)
     }

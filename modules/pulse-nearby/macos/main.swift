@@ -5,6 +5,7 @@ private struct Command: Decodable {
   let channel: String
   var secret: String?
   var listen: Bool?
+  var presence: Bool?
   var data: String?
   var transfer: String?
   var uri: String?
@@ -25,7 +26,8 @@ while let line = readLine() {
   switch command.op {
   case "start", "startMedia":
     guard let key = command.secret, let listen = command.listen else { continue }
-    transport.start(channel: command.channel, secret: key, listen: listen, media: command.op == "startMedia")
+    transport.start(channel: command.channel, secret: key, listen: listen,
+                    media: command.op == "startMedia", presence: command.presence == true)
   case "receiveMedia", "sendMedia":
     guard let token = command.transfer, let uri = command.uri, let offset = command.offset,
           let total = command.total else { continue }

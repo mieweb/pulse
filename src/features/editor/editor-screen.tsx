@@ -135,6 +135,8 @@ import {
   registerEditorPlayhead,
   type EditorPlayhead,
 } from './projection-playhead';
+import { EditorAvatars, SameBeatHint } from './presence-markers';
+import { EditorActivity, useEditorPresence } from './use-editor-presence';
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
 import {
   FullScreenControls,
@@ -948,6 +950,23 @@ export function EditorScreen({
   // once the rebuilt preview reports its clip starts, which sit on whole source frames: the first
   // layout's are the clips' exact lengths. A Split places it on its cut the same way, on both.
   const keepOn = useRef<EditorPlayhead | null>(null);
+  const presence = collaboration?.presence;
+  const presenceTimeline = useMemo(() => ({ clips, layout, frameMs }), [clips, layout, frameMs]);
+  const localPresence = useEditorPresence(
+    presence,
+    presenceTimeline,
+    focused,
+    transcriptSession || narrationTranscript || textField?.kind === 'project-details'
+      ? 'project'
+      : captionTools
+        ? 'captions'
+        : mode === 'main' && !textField
+          ? 'viewing'
+          : 'editing',
+    trimmingId,
+    ctl,
+    keepOn,
+  );
   // Only a committed incoming timeline can arm this path. Local gestures and
   // narration retain their own placement, including during a preview rebuild.
   const stationary =
@@ -2175,6 +2194,17 @@ export function EditorScreen({
   return (
     // The portal lifts a picked-up clip above everything (preview, controls) while it's dragged.
     <Sortable.PortalProvider>
+      {localPresence && (
+        <EditorActivity
+          local={localPresence}
+          values={values}
+          targetId={
+            textField?.kind === 'beat-title'
+              ? textField.segmentId
+              : (typing?.clipId ?? lines[selLine]?.clipId ?? cropping?.id)
+          }
+        />
+      )}
       {/* Typing a caption lifts the strip and the text bar above the keyboard (the preview gives
           up the room). */}
       <KeyboardAvoidingView
@@ -2193,6 +2223,7 @@ export function EditorScreen({
         ]}>
         {!fullScreen && !voiceoverMode && !typing && !choosingShape && project && (
           <View
+            style={styles.titleBar}
             importantForAccessibility={behindCrop}
             accessibilityElementsHidden={inlineStabilize}
             pointerEvents={inlineStabilize ? 'none' : 'auto'}>
@@ -2238,6 +2269,13 @@ export function EditorScreen({
                 </Pressable>
               )}
             </Pressable>
+            {presence && (
+              <EditorAvatars
+                presence={presence}
+                disabled={addBusy || placing || !!trimmingId || !!cropping}
+                onPress={openSharing}
+              />
+            )}
           </View>
         )}
         {/* Keep the picker outside the playback zoom and gesture handlers.
@@ -2439,6 +2477,7 @@ export function EditorScreen({
           }>
           {view === 'timeline' ? (
             <TimelineStrip
+              presence={presence}
               clips={clips}
               audioFor={audioFor}
               audioDisabled={audioDisabled}
@@ -2488,6 +2527,7 @@ export function EditorScreen({
             />
           ) : (
             <ClipRow
+              presence={presence}
               audioFor={audioFor}
               sideInset={ADD_SIZE + 2 * ADD_INSET}
               snapTargets={snapTargets}
@@ -2622,6 +2662,15 @@ export function EditorScreen({
             </View>
           )}
         </Animated.View>
+
+        {presence && showShortcuts && !fullScreen && !cropping && (
+          <SameBeatHint
+            presence={presence}
+            timeline={presenceTimeline}
+            timeMs={values.timeMs}
+            playing={playing}
+          />
+        )}
 
         {/* The take's Stop has its own lower row, clear of the clip gestures and sticky "+". */}
         {screenCapture && add.screenHere && (
@@ -2887,7 +2936,10 @@ export function EditorScreen({
                     sharing={
                       collaboration && {
                         label: collaboration.label ? 'Sharing' : 'Collaborate',
-                        hint: collaboration.label ?? 'Invite someone to edit this project',
+                        hint:
+                          presence && collaboration.label
+                            ? `${collaboration.label}. See who’s here and jump to their position.`
+                            : (collaboration.label ?? 'Invite someone to edit this project'),
                         onPress: openSharing,
                         disabled: !project || add.busy || history.busy || splitBusy,
                       }
@@ -3033,7 +3085,9 @@ export function EditorScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   hidden: { display: 'none' },
+  titleBar: { flexDirection: 'row', alignItems: 'center' },
   titleRow: {
+    flex: 1,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',

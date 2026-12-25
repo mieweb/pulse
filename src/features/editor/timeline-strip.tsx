@@ -32,6 +32,8 @@ import {
   type TilePalette,
 } from './clip-tile';
 import { lastFrameAt } from './clip-split';
+import type { EditorPresence } from './presence';
+import { RulerPresence } from './presence-markers';
 import {
   anyFrame,
   frameStep,
@@ -158,6 +160,7 @@ export type CaptionDrag = {
 };
 
 type Props = {
+  presence?: EditorPresence;
   clips: EditorClip[];
   audioFor: (clip: EditorClip) => ClipAudio;
   audioDisabled: boolean;
@@ -1053,6 +1056,15 @@ export function TimelineStrip(props: Props) {
           pointerEvents="none"
           style={[styles.playhead, { left: width / 2 - 2, backgroundColor: theme.text }]}
         />
+        {props.presence && trimming < 0 && (
+          <RulerPresence
+            presence={props.presence}
+            timeline={{ clips, layout, frameMs: props.frameMs }}
+            zoom={zoomNow}
+            timeMs={timeMs}
+            width={width}
+          />
+        )}
       </View>
     </GestureDetector>
   );
