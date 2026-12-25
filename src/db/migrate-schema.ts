@@ -10,9 +10,38 @@ import {
   schemaVersion,
 } from './project';
 
+// The endpoint preview shipped its own 0035 just after the timestamp of main's stabilization
+// migration. An intervening build can already have run 0036 and 0037, so check the journal
+// for the skipped migration even when the preview is no longer its last entry.
+const endpointPreviewVersion = 1796979139665;
+function repairEndpointPreview(conn: SQLiteDatabase, version: number | null): void {
+  if (version == null || version < endpointPreviewVersion) return;
+  const stabilizationVersion = migrations.journal.entries[35].when;
+  conn.withTransactionSync(() => {
+    const missed = conn.getFirstSync(
+      `SELECT 1 FROM __drizzle_migrations WHERE created_at = ?
+       AND NOT EXISTS (SELECT 1 FROM __drizzle_migrations WHERE created_at = ?)`,
+      endpointPreviewVersion,
+      stabilizationVersion,
+    );
+    if (!missed) return;
+    const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(segments)');
+    for (const name of ['stabilization_source', 'stabilization']) {
+      if (!columns.some((column) => column.name === name)) {
+        conn.execSync(`ALTER TABLE segments ADD COLUMN ${name} text`);
+      }
+    }
+    conn.runSync(
+      "INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',?)",
+      stabilizationVersion,
+    );
+  });
+}
+
 /** The same migration plan verifies staged backups and upgrades live libraries. */
 export async function migrateSchema(conn: SQLiteDatabase): Promise<void> {
   const version = schemaVersion(conn);
+  repairEndpointPreview(conn, version);
   const sql = { ...migrations.migrations };
   if (version === CALLOUT_PREVIEW_SCHEMA_VERSION) {
     // The callout preview falls between main's 0030 and 0031. It already has 0031 and missed 0030.

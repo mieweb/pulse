@@ -657,6 +657,12 @@ doesn't yet know how to carry. Unrelated tables, library settings, upload destin
 [device-local tables](#local-tables) stay outside the selection. The same rule applies to a
 PulseKit file-mode project.
 
+Selected drafts also export from libraries opened by the endpoint-manager preview. The preview’s
+Vault registrations, grants and pending disconnects stay outside the draft file. Its later build
+used migration number 0035 for those tables. On launch, Pulse checks the migration history and
+adds any missing beat stabilization columns from main’s 0035, including after an intervening
+build applied 0036 or 0037.
+
 The whole-library `project.json` check still covers every application table and column. Library
 backups use the separate SQLite copy and manifest path described above.
 
