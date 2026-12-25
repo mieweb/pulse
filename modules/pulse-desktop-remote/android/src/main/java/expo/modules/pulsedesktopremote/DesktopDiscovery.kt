@@ -9,11 +9,13 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import java.net.InetAddress
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class DesktopLink(
@@ -59,6 +61,40 @@ internal fun Context.desktopNetworks(host: String? = null): List<Network> {
   })
 }
 
+internal data class DesktopResolution(val endpoint: Map<String, Any>? = null, val busy: Boolean = false)
+
+// Through Android 13, NSD accepts only one resolution per client and has no
+// stopServiceResolution. The native request can outlive a cancelled waiter.
+internal class LegacyDesktopResolver {
+  private val slot = Mutex()
+  private var pending: CompletableDeferred<DesktopResolution>? = null
+
+  suspend fun <T> resolve(
+    lans: List<T>, start: (T?, CompletableDeferred<DesktopResolution>) -> Unit,
+  ): Map<String, Any>? {
+    var backoff = 100L
+    while (true) {
+      val reply = slot.withLock {
+        // Allow a late callback to finish. If it was lost, let Android tell
+        // us whether the client is still busy instead of blocking forever.
+        pending?.let { withTimeoutOrNull(500L) { it.join() } }
+        val result = CompletableDeferred<DesktopResolution>()
+        // A null network lets Android search all interfaces in one request.
+        // A quiet first LAN could otherwise consume every discovery timeout.
+        start(lans.singleOrNull(), result)
+        pending = result
+        result.await().also { pending = null }
+      }
+      if (!reply.busy) return reply.endpoint
+      // Another NSD user (e.g. nearby invitations) can own the same client.
+      delay(backoff)
+      backoff = minOf(500L, backoff * 2)
+    }
+  }
+}
+
+private val legacyResolver = LegacyDesktopResolver()
+
 /** Resolve only the previously paired service. Every result still needs a pinned, authenticated probe. */
 internal suspend fun Context.discoverDesktop(pin: String): Map<String, Any>? {
   if (!desktopPin.matches(pin)) return null
@@ -71,12 +107,21 @@ internal suspend fun Context.discoverDesktop(pin: String): Map<String, Any>? {
   lock?.acquire()
   try {
     return withTimeoutOrNull(3000L) {
-      // Before Android 13 a single lookup covers all interfaces.
-      if (Build.VERSION.SDK_INT < 33 || lans.size == 1) {
-        return@withTimeoutOrNull nsd.resolveDesktop(pin, lans.first())
+      if (Build.VERSION.SDK_INT < 34) {
+        return@withTimeoutOrNull legacyResolver.resolve(lans) { lan, result ->
+          nsd.startResolution(pin, lan, lans, result)
+        }
       }
       channelFlow<Map<String, Any>> {
-        for (lan in lans) launch { nsd.resolveDesktop(pin, lan)?.let { send(it) } }
+        for (lan in lans) launch {
+          val result = CompletableDeferred<DesktopResolution>()
+          val listener = nsd.startResolution(pin, lan, lans, result)
+          try {
+            result.await().endpoint?.let { send(it) }
+          } finally {
+            if (!result.isCompleted) runCatching { nsd.stopServiceResolution(listener) }
+          }
+        }
       }.firstOrNull()
     }
   } finally {
@@ -85,29 +130,29 @@ internal suspend fun Context.discoverDesktop(pin: String): Map<String, Any>? {
 }
 
 @Suppress("DEPRECATION") // Single-shot resolution also covers Android 10–13.
-private suspend fun NsdManager.resolveDesktop(pin: String, lan: Network): Map<String, Any>? =
-  suspendCancellableCoroutine { result ->
-    val service = NsdServiceInfo().apply {
-      serviceName = "Pulse-" + pin.take(24)
-      serviceType = "_pulsecam-ptt._tcp."
-      if (Build.VERSION.SDK_INT >= 33) network = lan
+private fun NsdManager.startResolution(
+  pin: String, lan: Network?, lans: List<Network>, result: CompletableDeferred<DesktopResolution>,
+): NsdManager.ResolveListener {
+  val service = NsdServiceInfo().apply {
+    serviceName = "Pulse-" + pin.take(24)
+    serviceType = "_pulsecam-ptt._tcp."
+    if (Build.VERSION.SDK_INT >= 33) network = lan
+  }
+  val listener = object : NsdManager.ResolveListener {
+    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+      result.complete(DesktopResolution(busy = errorCode == NsdManager.FAILURE_ALREADY_ACTIVE))
     }
-    val listener = object : NsdManager.ResolveListener {
-      override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-        if (result.isActive) result.resume(null)
-      }
 
-      override fun onServiceResolved(info: NsdServiceInfo) {
-        if (!result.isActive) return
-        val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
-        val host = addresses.mapNotNull { it.hostAddress }.firstOrNull(::isLanAddress)
-        result.resume(if (host != null && info.port in 1..65535) {
-          mapOf("host" to host, "port" to info.port)
-        } else null)
-      }
-    }
-    resolveService(service, listener)
-    result.invokeOnCancellation {
-      if (Build.VERSION.SDK_INT >= 34) runCatching { stopServiceResolution(listener) }
+    override fun onServiceResolved(info: NsdServiceInfo) {
+      val eligible = Build.VERSION.SDK_INT < 33 || lan != null || info.network in lans
+      val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
+      val host = addresses.mapNotNull { it.hostAddress }.firstOrNull(::isLanAddress)
+      val endpoint = if (eligible && host != null && info.port in 1..65535) {
+        mapOf("host" to host, "port" to info.port)
+      } else null
+      result.complete(DesktopResolution(endpoint))
     }
   }
+  resolveService(service, listener)
+  return listener
+}

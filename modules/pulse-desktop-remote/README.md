@@ -30,8 +30,10 @@ Both devices need access to one another over a private IPv4 LAN.
   network on the Mac’s subnet, even when Android uses cellular or a VPN by default.
   It verifies the exact SHA-256 fingerprint of the leaf certificate and refuses
   redirects. Each request has its own TLS context. Android Network Service Discovery
-  looks for the saved service name across eligible LANs. A new endpoint is saved
-  after an authenticated reply.
+  looks for the saved service name across eligible LANs. On Android 13, a single
+  lookup covers multiple interfaces and Pulse checks the responding network.
+  On Android 10–13, Pulse serializes lookups and retries a busy resolver within
+  the three-second discovery window. It saves a new endpoint after an authenticated reply.
 - Expo SecureStore keeps pairing and pending-take metadata on the phone. Preview
   JPEGs stay in memory. Completed MP4 downloads reach the shared import path through
   app-private temporary files. Downloads can run longer than a minute while data
