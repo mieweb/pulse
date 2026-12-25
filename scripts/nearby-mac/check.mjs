@@ -23,13 +23,13 @@ function device(name) {
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   let state, invitation;
-  let importErrors;
+  let projectErrors;
   const replies = new Map();
   createInterface({ input: child.stdout }).on('line', (line) => {
     const frame = JSON.parse(line);
     if (frame.invitation) invitation = frame.invitation;
     else if (frame.requestId) replies.set(frame.requestId, frame);
-    else if (frame.error && importErrors) importErrors.push(frame);
+    else if (frame.error && projectErrors) projectErrors.push(frame);
     else state = frame;
   });
   const d = {
@@ -39,22 +39,23 @@ function device(name) {
     send(op, fields = {}) {
       child.stdin.write(JSON.stringify({ op, ...fields }) + '\n');
     },
-    async rejectImport(fields, switchTo) {
-      const commands = [{ op: 'addVideo', ...fields }];
-      // Deliver both lines in one turn so the selection changes while staging awaits I/O.
-      if (switchTo) commands.push({ op: 'open', id: switchTo });
-      importErrors = [];
+    edit(command) {
+      d.send('edit', { command, project: d.state.id });
+    },
+    async rejectStale(...commands) {
+      // Deliver the switch and action in one turn, before the UI could see the new selection.
+      projectErrors = [];
       child.stdin.write(commands.map((m) => JSON.stringify(m) + '\n').join(''));
       for (let n = 0; n < 200; n++) {
-        if (importErrors.length) {
-          const [failure] = importErrors;
-          importErrors = undefined;
-          assert.match(failure.error, /Unable to complete/);
+        if (projectErrors.length) {
+          const [failure] = projectErrors;
+          projectErrors = undefined;
+          assert.match(failure.error, /project changed/);
           return failure.current;
         }
         await delay(25);
       }
-      throw new Error('Import into a different project was not rejected');
+      throw new Error('Action on a different project was not rejected');
     },
     async request(op, fields) {
       const requestId = randomUUID();
@@ -245,16 +246,16 @@ try {
   console.log('Paired and verified identical multi-chunk media on three devices.');
   phone.send('foreground', { active: false });
   await editor.until('host switch', (s) => s.host === 'Studio Mac' && !s.ownerConnected);
-  editor.send('edit', { command: ['rename', 'A', 'Arrival'] });
-  mac.send('edit', { command: ['trim', 'A', 1000, 9000] });
+  editor.edit(['rename', 'A', 'Arrival']);
+  mac.edit(['trim', 'A', 1000, 9000]);
   const merged = (s) =>
     s?.revision.beats[0].title === 'Arrival' && s.revision.beats[0].startMs === 1000;
   await editor.until('Mac hosted edits', merged);
   await mac.until('Mac hosted edits', merged);
   console.log('Mac hosted a concurrent rename and trim while the owner was disconnected.');
-  mac.send('setHosting', { enabled: false });
+  mac.send('setHosting', { project: mac.state.id, enabled: false });
   await editor.until('offline', (s) => !s.host);
-  editor.send('edit', { command: ['setCaption', 'A', 'Saved offline 🎬'] });
+  editor.edit(['setCaption', 'A', 'Saved offline 🎬']);
   const edited = (s) => merged(s) && s.revision.beats[0].caption === 'Saved offline 🎬';
   await editor.until('saved', edited);
   await editor.stop();
@@ -281,8 +282,8 @@ try {
   editor.send('open', { id: second });
   await phone.until('first project', (s) => s?.id === first);
   await editor.until('other project', (s) => s?.id === second);
-  phone.send('edit', { command: ['renameProject', 'First project'] });
-  editor.send('edit', { command: ['renameProject', 'Second project'] });
+  phone.edit(['renameProject', 'First project']);
+  editor.edit(['renameProject', 'Second project']);
   for (const d of [phone, editor]) {
     await d.until(
       'automatic reconnect',
@@ -294,6 +295,42 @@ try {
   assert.equal(phone.state.id, first);
   assert.equal(editor.state.id, second);
   console.log('Both projects resumed after restart and synced away from the selected timeline.');
+  // Both fixtures contain beat A. A stale action must be rejected even when the new
+  // selection could carry out the command and no Save reply was requested.
+  phone.send('open', { id: second });
+  await phone.until('second toolbar', (s) => s?.id === second);
+  const staleUndo = await phone.rejectStale(
+    { op: 'open', id: first },
+    { op: 'edit', project: second, command: ['undo'] },
+  );
+  assert.equal(staleUndo.id, first);
+  assert.equal(staleUndo.canUndo, true);
+  assert.equal(staleUndo.revision.title, 'First project');
+  const before = staleUndo.revision.version;
+  for (const message of [
+    { op: 'edit', command: ['undo'] },
+    { op: 'edit', project: second, command: ['remove', 'A'] },
+    { op: 'setHosting', project: second, enabled: false },
+  ]) {
+    const unchanged = await phone.rejectStale(message);
+    assert.equal(unchanged.revision.version, before);
+    assert.equal(unchanged.hosting, true);
+  }
+  const wrongProject = await phone.request('edit', {
+    project: second,
+    version: before,
+    command: ['undo'],
+  });
+  assert.equal(wrongProject.saved, false);
+  assert.match(wrongProject.error, /project changed/);
+  phone.edit(['undo']);
+  await phone.until('valid Undo', (s) => s.id === first && s.revision.title === 'Interview');
+  phone.edit(['redo']);
+  await phone.until('valid Redo', (s) => s.id === first && s.revision.title === 'First project');
+  const staleLeave = await editor.rejectStale({ op: 'leave', project: first });
+  assert.equal(staleLeave.id, second);
+  assert.equal(staleLeave.left, false);
+  console.log('Stale toolbar, Save, hosting and leave actions preserved the selected project.');
   editor.send('open', { id: first });
   await editor.until('return to first project', (s) => s?.id === first && s.ownerConnected);
   const peer = phone.state.peers.find((p) => p.name === 'Editor');
@@ -309,11 +346,14 @@ try {
   const fields = { path, durationMs: 2000, project: first };
   const secondMedia = join(phone.state.folder, 'media');
   const originalFiles = readdirSync(secondMedia).sort();
-  const staleImport = await phone.rejectImport(fields);
+  const staleImport = await phone.rejectStale({ op: 'addVideo', ...fields });
   assert.equal(staleImport.id, second);
   assert.equal(staleImport.revision.beats.length, 1);
   assert.deepEqual(readdirSync(secondMedia).sort(), originalFiles);
-  const interrupted = await phone.rejectImport({ ...fields, project: second }, first);
+  const interrupted = await phone.rejectStale(
+    { op: 'addVideo', ...fields, project: second },
+    { op: 'open', id: first },
+  );
   assert.equal(interrupted.id, first);
   assert.equal(interrupted.revision.beats.length, 1);
   phone.send('addVideo', fields);

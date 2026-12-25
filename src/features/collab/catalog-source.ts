@@ -9,6 +9,8 @@ import { PulseDocument } from './document';
 import { beatMetadata, referencedAssets } from './editor-metadata';
 import { digest } from './replica';
 
+const documentMarker = /^format: pulse-document\r?$/m;
+
 // This reader is scoped to working documents identified by the scanner. Transfer archives
 // have their own supplemental pulse.yaml. Neither loose files nor backups grant edit access.
 export const readDocument: DocumentReader = (location, id, previous) => {
@@ -16,7 +18,12 @@ export const readDocument: DocumentReader = (location, id, previous) => {
     throw new Error('Invalid document location');
   const file = new File(documentDir(), location);
   const yaml = file.textSync();
-  if (!/^format: pulse-document\r?$/m.test(yaml)) return null;
+  if (!documentMarker.test(yaml)) {
+    // A truncated manifest may have lost even its marker. The previous marker
+    // only identifies a candidate. PulseDocument.open still verifies the cut.
+    const recovery = new File(file.parentDirectory, 'pulse.yaml.previous');
+    if (!recovery.exists || !documentMarker.test(recovery.textSync())) return null;
+  }
   // Hash the exact manifest. A hand-edited title can leave the history digest unchanged.
   const revision = digest(yaml);
   if (revision === previous) return 'unchanged';
@@ -58,8 +65,12 @@ export const librarySource: CatalogSource = async (files, signal, scan) => {
   const projections = new Set<string>();
   for (const project of projects) {
     if (!project.location.endsWith('/pulse.yaml')) continue;
-    const link = readEditorLink(project.id);
-    if (link && !link.left) projections.add(link.draftId);
+    try {
+      const link = readEditorLink(project.id);
+      if (link && !link.left) projections.add(link.draftId);
+    } catch {
+      // Without a verified checkpoint, keep the document and all potential editor rows.
+    }
   }
   return projects.filter(
     (project) => project.location.endsWith('/pulse.yaml') || !projections.has(project.id),

@@ -249,7 +249,9 @@ private final class DesktopService: ObservableObject {
     }
   }
 
-  func edit(_ command: [Any]) { send("edit", ["command": command]) }
+  func edit(_ command: [Any], in session: Session) {
+    send("edit", ["command": command, "project": session.id])
+  }
 
   func join(code: String, name: String, finish: @escaping (String?) -> Void) {
     let id = save.beginJoin(name: name, finish: finish)
@@ -439,9 +441,9 @@ private struct ProjectView: View {
     .navigationTitle(session.revision.title.isEmpty ? "Untitled" : session.revision.title)
     .toolbar {
       ToolbarItemGroup {
-        Button("Undo", systemImage: "arrow.uturn.backward") { service.edit(["undo"]) }
+        Button("Undo", systemImage: "arrow.uturn.backward") { service.edit(["undo"], in: session) }
           .disabled(session.left || !session.canUndo).help("Undo my last edit")
-        Button("Redo", systemImage: "arrow.uturn.forward") { service.edit(["redo"]) }
+        Button("Redo", systemImage: "arrow.uturn.forward") { service.edit(["redo"], in: session) }
           .disabled(session.left || !session.canRedo).help("Redo my edit")
         Button("Add Video", systemImage: "plus.rectangle.on.rectangle") { importing = true }
           .disabled(session.left).help("Add a video to this Pulse")
@@ -452,14 +454,16 @@ private struct ProjectView: View {
       if case .success(let file) = result { Task { await service.addVideo(file, project: session.id) } }
     }
     .confirmationDialog("Leave this Pulse on this Mac?", isPresented: $leaving) {
-      Button("Leave Pulse", role: .destructive) { service.send("leave") }
+      Button("Leave Pulse", role: .destructive) { service.send("leave", ["project": session.id]) }
     } message: {
       Text("Syncing will stop permanently. A read-only copy and downloaded media will remain on this Mac.")
     }
     .confirmationDialog("Remove this beat for everyone?", isPresented: Binding(
       get: { removing != nil }, set: { if !$0 { removing = nil } }
     ), presenting: removing) { item in
-      Button("Remove Beat", role: .destructive) { service.edit(["remove", item.id]) }.disabled(session.left)
+      Button("Remove Beat", role: .destructive) {
+        service.edit(["remove", item.id], in: session)
+      }.disabled(session.left)
     }
   }
 
@@ -488,7 +492,7 @@ private struct ProjectView: View {
       } else {
         if session.role == "host" || session.role == "owner" {
           Button(session.hosting ? "Stop Hosting" : "Host on This Mac") {
-            service.send("setHosting", ["enabled": !session.hosting])
+            service.send("setHosting", ["project": session.id, "enabled": !session.hosting])
           }
         }
         Menu {
@@ -542,12 +546,12 @@ private struct ProjectView: View {
           guard let i = index, i > 0 else { return }
           let after: Any = i > 1 ? beats[i - 2].id as Any : NSNull()
           selected = beats[i].id
-          service.edit(["placeAfter", beats[i].id, after])
+          service.edit(["placeAfter", beats[i].id, after], in: session)
         }.disabled((index ?? 0) == 0).help("Move beat up")
         Button("Move down", systemImage: "arrow.down") {
           guard let i = index, i + 1 < beats.count else { return }
           selected = beats[i].id
-          service.edit(["placeAfter", beats[i].id, beats[i + 1].id])
+          service.edit(["placeAfter", beats[i].id, beats[i + 1].id], in: session)
         }.disabled((index ?? 0) + 1 >= beats.count).help("Move beat down")
         Spacer()
         Button("Remove beat", systemImage: "trash") { removing = beat }.help("Remove beat")

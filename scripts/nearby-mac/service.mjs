@@ -112,9 +112,12 @@ function publish(error) {
   output(state);
 }
 room.subscribe(() => publish());
-function importTarget(project) {
+
+// The sidebar can open a different project before SwiftUI replaces the old toolbar.
+const projectChanged = new Error('The project changed. Review the current project and try again.');
+function editTarget(project) {
   const current = room.getSnapshot().current;
-  if (!current || current.left || current.id !== project) throw new Error('Project changed.');
+  if (!current || current.left || current.id !== project) throw projectChanged;
   return current;
 }
 
@@ -129,13 +132,10 @@ async function command(message) {
       return room.open(message.id);
     case 'edit': {
       const { requestId, project, version } = message;
-      const current = room.getSnapshot().current;
+      const current = editTarget(project);
       // A peer can commit between the sheet's last snapshot and this command.
       // Check and edit in the same synchronous turn, with no intervening I/O.
-      if (
-        requestId &&
-        (!current || current.id !== project || current.revision.revision !== version)
-      )
+      if (requestId && current.revision.revision !== version)
         return output({
           requestId,
           saved: false,
@@ -160,17 +160,19 @@ async function command(message) {
       return;
     }
     case 'leave':
+      editTarget(message.project);
       return room.leave();
     case 'setHosting':
+      editTarget(message.project);
       return room.setHosting(!!message.enabled);
     case 'cancelJoin':
       return room.cancelJoin();
     case 'addVideo': {
       const { project } = message;
-      importTarget(project);
+      editTarget(project);
       if (!Number.isFinite(message.durationMs) || message.durationMs <= 0) throw new Error();
       const assetId = await stageOriginal(project, message.path);
-      const { beats } = importTarget(project).revision;
+      const { beats } = editTarget(project).revision;
       room.edit(
         [
           'insertAfter',
@@ -235,23 +237,17 @@ async function main() {
     } catch {
       return;
     }
-    command(message).catch(() => {
-      const joinError =
-        'Couldn’t join. Check that the invitation is current and the owner is nearby.';
+    command(message).catch((cause) => {
+      let error = 'Unable to complete the change. Check the project and storage space.';
+      if (cause === projectChanged) error = projectChanged.message;
+      else if (message.op === 'join')
+        error = 'Couldn’t join. Check that the invitation is current and the owner is nearby.';
+      else if (message.op === 'edit' && message.requestId)
+        error =
+          'Could not save your edit. Check the project and available storage, then try again.';
       if ((message.op === 'edit' || message.op === 'join') && message.requestId)
-        return output({
-          requestId: message.requestId,
-          saved: false,
-          error:
-            message.op === 'join'
-              ? joinError
-              : 'Could not save your edit. Check the project and available storage, then try again.',
-        });
-      publish(
-        message.op === 'join'
-          ? joinError
-          : 'Unable to complete the change. Check the project and storage space.',
-      );
+        return output({ requestId: message.requestId, saved: false, error });
+      publish(error);
     });
   });
   requests.on('close', () => {

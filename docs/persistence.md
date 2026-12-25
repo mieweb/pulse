@@ -34,7 +34,10 @@ after relevant database or root folder changes. Use **Rescan** for outside chang
 a subfolder. An inaccessible folder keeps its last known listing with an unavailable status.
 If a document fails verification, the scanner marks that document unavailable and continues
 checking other projects and files. It keeps the last verified listing or, without a cached listing,
-uses a verified recovery revision when available. A successful rescan clears the warning.
+uses a verified recovery revision when available. Even if a truncated `pulse.yaml` has lost its
+format marker, the scanner can identify the project through `pulse.yaml.previous`. If the local
+link to the editor is unreadable, both listings may appear until the link is repaired. Other
+projects and loose files still refresh. A successful rescan clears the document warning.
 Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
 
 The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
@@ -64,13 +67,27 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    edits first. If trims conflict or recordings are still arriving, **Sharing** opens instead.
    Use **Choose trim** at the bottom to review each conflict. Selecting a proposal keeps its
    exact timing, even between milliseconds. Once conflicts are resolved and recordings have
-   arrived, return and tap **Export** again.
+   arrived, return and tap **Export** again. If an upload is already running, you can still see
+   its progress, cancel it or close to Home. After the upload releases the draft, use **Try again**
+   if prompted to check the latest edits before sharing or saving another copy.
 4. All enrolled projects reconnect while Pulse is open, even when you view another project.
    If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
    edits and recordings. Incoming edits appear in place when the recordings are available.
 5. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
    On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
+
+**Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
+they sync. On iPhone and iPad, supported steps survive reopening the draft. **Delete clip** skips
+history, even offline. Undo can reverse an earlier edit instead. Redo can bring back an addition
+you just undid. On Mac, **Remove Beat** can be undone in the same session. Restarting the Mac app
+clears its Undo and Redo history.
+
+If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
+opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before
+reconnecting. A previously shared original may still appear under **Library → On disk** in the
+project's `media/` folder, even with **No known references**. This view only lists files. Preserve
+the app and project while checking for a recoverable copy.
 
 **Your name.** Pulse remembers the last name you used to share or join on this device. Change
 the suggestion before sharing or joining another project. Previous names and credits stay intact.

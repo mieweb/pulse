@@ -883,10 +883,9 @@ export function ExportScreen({
                     <ActivityIndicator color={theme.text} />
                     {/* Phase-aware label — names the step in flight (preparing, captions,
                     manifest, thumbnail, video) instead of sitting at a
-                    generic "Uploading… 0%" through all the pre-video work. It fills the row
-                    (one line, tabular digits), so the spinner stays left and the ✕ stays put
-                    as the percentage ticks. */}
-                    <ThemedText numberOfLines={1} style={styles.uploadingLabel}>
+                    generic "Uploading… 0%" through all the pre-video work. Allow the percentage
+                    to wrap at larger text sizes while keeping Cancel beside it. */}
+                    <ThemedText style={styles.uploadingLabel}>
                       {uploadPhaseLabel(uState)}
                     </ThemedText>
                     <Pressable
@@ -1229,7 +1228,7 @@ const styles = StyleSheet.create({
   },
   uploadSection: { alignSelf: 'stretch', gap: Spacing.two, marginTop: Spacing.two },
   uploadHeader: { paddingHorizontal: 0 },
-  // The in-flight upload, in the Upload button's place: the same 52pt card, so nothing moves.
+  // Match the Upload button's height unless the progress label needs more room.
   uploadingBar: {
     flexDirection: 'row',
     alignItems: 'center',

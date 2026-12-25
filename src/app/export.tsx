@@ -13,11 +13,9 @@ import type { ExportCloseResult, ExportPrimaryAction } from '@/features/export/c
 import { ExportScreen } from '@/features/export/export-screen';
 import { UploadTargetsScope } from '@/features/upload/core/target-provider';
 import { useDraftUploadState } from '@/features/upload/core/use-uploads';
-import { closeToHome } from '@/shell/standalone/navigation';
+import { closeToHome, exportDestination, type ExportCheck } from '@/shell/standalone/navigation';
 import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture';
 
-const POLICY = { allowShare: true, allowSaveToPhotos: true };
-const NO_NEW_OUTPUTS = { allowShare: false, allowSaveToPhotos: false };
 const UPLOAD_POOL: ExportPrimaryAction = { kind: 'upload-pool' };
 
 /** The export route: params in, ✕ back (home, while an upload holds the draft). */
@@ -29,9 +27,7 @@ export default function ExportRoute() {
 function DraftExport({ draftId }: { draftId: string }) {
   const focused = useIsFocused();
   const uploading = useDraftUploadState(draftId).status === 'uploading';
-  const [target, setTarget] = useState<'checking' | 'retry' | 'ready' | { projectId: string }>(
-    'checking',
-  );
+  const [target, setTarget] = useState<ExportCheck>('checking');
   useEffect(() => {
     if (target === 'ready') {
       // A later conflict or missing recording invalidates the preview. Stay in
@@ -64,29 +60,28 @@ function DraftExport({ draftId }: { draftId: string }) {
     else if (router.canDismiss()) router.dismissAll();
     else router.replace('/');
   }, []);
-  if (target === 'checking' || target === 'retry')
+  const destination = exportDestination(target, uploading);
+  if (destination === 'checking' || destination === 'retry')
     return (
       <Page
         title="Preparing export"
         back={closeToHome}
         action={
-          target === 'retry'
+          destination === 'retry'
             ? { label: 'Try again', onPress: () => setTarget('checking') }
             : undefined
         }>
-        {target === 'retry' ? (
+        {destination === 'retry' ? (
           <ThemedText accessibilityRole="alert">Couldn’t verify the latest edits.</ThemedText>
         ) : (
           <ActivityIndicator accessibilityLabel="Checking the latest edits" />
         )}
       </Page>
     );
-  // An active upload owns the file. Keep its progress, Cancel and locked Close
-  // behavior available while preventing another Share or Save to Photos.
-  if (target !== 'ready' && !uploading)
+  if ('projectId' in destination)
     return (
       <SharingScreen
-        entry={{ kind: 'manage', projectId: target.projectId }}
+        entry={{ kind: 'manage', projectId: destination.projectId }}
         onClose={closeToHome}
         onOpenDraft={closeToHome}
       />
@@ -98,7 +93,7 @@ function DraftExport({ draftId }: { draftId: string }) {
         <ExportScreen
           draftId={draftId}
           primaryAction={UPLOAD_POOL}
-          policy={target === 'ready' ? POLICY : NO_NEW_OUTPUTS}
+          policy={destination.policy}
           automaticPictureInPicture={automaticPictureInPicture}
           onClose={onClose}
           onOpenWebReturn={openBrowserAsync}

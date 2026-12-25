@@ -32,8 +32,11 @@ uses a different format.
 [Replica](replica.ts) records competing placements and titles in Yjs order. An earlier version
 overwrote the losing value in a map. Moving B to opposite ends of A B C D E, syncing and undoing
 the winning move then hid B entirely. [The regression tests](concurrent-undo.test.ts) require the
-other move to survive Undo and the winning position to return on Redo. A delete remains effective
-until its author undoes it. A conflicting trim shows the last agreed range and stores both choices.
+other move to survive Undo and the winning position to return on Redo. Each writer can reverse
+only its own deletion, so a concurrent deletion still hides the beat. The Mac uses the replica's
+in-memory Undo manager. The [iOS editor](../editor/use-editor-history.ts) has separate, persistent
+history and records no step for **Delete clip**. See [recovery options](../../../docs/persistence.md#edit-a-pulse-together).
+A conflicting trim shows the last agreed range and stores both choices.
 
 ## The ordinary editor
 
@@ -140,9 +143,10 @@ machine's architecture. It bundles Node, a SwiftUI window and local transport an
 Use the official Node distribution with its LICENSE file. The app is ad hoc signed for development.
 The process runs with the app. It requires no daemon, remote server or PulseVault deployment.
 The Mac measures imported movies by the video track so a longer audio track cannot extend a
-beat beyond its last frame. The service checks the initiating project before copying a movie
-and again before inserting it. A Save identifies the current project, document revision and
-request. The edit sheet keeps the input until that request commits. If another edit wins the
+beat beyond its last frame. The service checks the initiating project for every edit, hosting
+change and leave request. It checks movie imports both before copying and before inserting the
+movie. Save also checks the document revision and identifies the request. The edit sheet keeps
+the input until that request commits. If another edit wins the
 race, review the latest version and retry.
 
 The Mac preview includes only the trimmed interval. Mute removes the audio track, and speed

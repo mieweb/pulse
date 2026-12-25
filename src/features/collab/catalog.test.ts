@@ -6,7 +6,7 @@ import '@/test-support/project-cut-fixture';
 import { Directory, env } from '@/test-support/expo-fs-node';
 import { db } from '@/db/client';
 import { saveEditorLink } from '@/db/editor-link';
-import { drafts, localSettings } from '@/db/schema';
+import { drafts, EDITOR_LINK_PREFIX, localSettings } from '@/db/schema';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -22,6 +22,15 @@ const sourcePath = (assetId: string) => `drafts/media/${assetId}/source.mov`;
 const shared = sourcePath('asset-A');
 const first = 'drafts/p1/pulse.yaml';
 const second = 'drafts/p2/pulse.yaml';
+const link = {
+  draftId: 'view',
+  writerId: 'owner',
+  history: [],
+  stamp: 'cut',
+  files: [],
+  clips: [],
+  takes: [],
+};
 
 function drop(path: string, content: string | Uint8Array) {
   mkdirSync(dirname(join(env.docDir, path)), { recursive: true });
@@ -110,15 +119,6 @@ describe('Pulse documents in the production library catalog', () => {
 
   it('shows a shared Pulse once and falls back to the editor draft if the document is missing', async () => {
     db.insert(drafts).values({ id: 'view', name: 'Local editor copy' }).run();
-    const link = {
-      draftId: 'view',
-      writerId: 'owner',
-      history: [],
-      stamp: 'cut',
-      files: [],
-      clips: [],
-      takes: [],
-    };
     saveEditorLink('p2', link);
     const listed = async () => {
       const catalog = await discover(librarySource, null, new AbortController().signal);
@@ -131,6 +131,35 @@ describe('Pulse documents in the production library catalog', () => {
     rmSync(join(env.docDir, second));
     expect(await listed()).toEqual(['Interview', 'Local editor copy']);
   });
+
+  it.each(['{', JSON.stringify({ draftId: 'view' })])(
+    'keeps both listings and continues discovery when an editor checkpoint is damaged (%s)',
+    async (value) => {
+      db.insert(drafts)
+        .values([
+          { id: 'view', name: 'Local editor copy' },
+          { id: 'other', name: 'Healthy editor copy' },
+        ])
+        .run();
+      db.insert(localSettings)
+        .values({ key: EDITOR_LINK_PREFIX + 'p1', value })
+        .run();
+      saveEditorLink('p2', { ...link, draftId: 'other' });
+      const loose = 'drafts/incoming/day-2/new.mov';
+      drop(loose, 'new recording');
+      const scanned = await discover(librarySource, null, new AbortController().signal);
+      expect(scanned!.projects.map((p) => p.title).sort()).toEqual([
+        'Highlights',
+        'Interview',
+        'Local editor copy',
+      ]);
+      expect(browse(scanned!).files.find((f) => f.path === loose)).toMatchObject({
+        unknown: false,
+        owners: [],
+      });
+      expect(scanned!.unknown).toEqual([]);
+    },
+  );
 
   it('does not let a hand edit reuse the verification of the same history', async () => {
     const yaml = readFileSync(join(env.docDir, first), 'utf8');
@@ -188,6 +217,27 @@ describe('Pulse documents in the production library catalog', () => {
       beat: { title: 'Recent' },
     });
   });
+
+  it.each(['', 'broken: pulse-document\ninvalid: ['])(
+    'recovers a marked previous cut on a cold scan after losing the current format marker (%s)',
+    async (damaged) => {
+      const original = readFileSync(join(env.docDir, second));
+      drop(second + '.previous', original);
+      drop(second, damaged);
+      loseCatalog();
+      const scanned = await discover(librarySource, null, new AbortController().signal);
+      expect(scanned!.unknown).toEqual([second]);
+      expect(browse(scanned!).beats).toContainEqual(
+        expect.objectContaining({
+          projectTitle: 'Highlights',
+          document: true,
+          availability: 'unknown',
+        }),
+      );
+      expect(readFileSync(join(env.docDir, second), 'utf8')).toBe(damaged);
+      expect(readFileSync(join(env.docDir, second + '.previous'))).toEqual(original);
+    },
+  );
 
   it('keeps the library browsable on a cold scan without a recoverable cut', async () => {
     // The same source instance may have scanned another library with this ID.
@@ -258,8 +308,10 @@ describe('Pulse documents in the production library catalog', () => {
   it('ignores loose or supplemental YAML and keeps the last listing on verification failure', async () => {
     drop('drafts/copying/subfolder/pulse.yaml', 'beats: [');
     drop('drafts/legacy/pulse.yaml', 'beats: []\nhistory: []');
+    drop('drafts/legacy/pulse.yaml.previous', 'beats: []');
     const before = await rebuild();
     expect(before.beats).toHaveLength(3);
+    expect(readCache()?.unknown).toEqual([]);
     saveProject(first, seedReplica('wrong-id', 'Another project', ['A']));
     const partial = await rebuild();
     expect(partial.beats[0]).toMatchObject({ projectTitle: 'Interview', availability: 'unknown' });
