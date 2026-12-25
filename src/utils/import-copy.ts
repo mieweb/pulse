@@ -83,6 +83,14 @@ export function mediaBatchFailureTitle(total: number, added: number): string {
   return total === 1 ? 'Couldn’t add the clip' : 'Couldn’t add clips';
 }
 
+function nativeErrorCode(
+  why: string,
+  domain: 'PHPhotosErrorDomain' | 'NSURLErrorDomain' | 'NSCocoaErrorDomain',
+): string | undefined {
+  // A localized separator can start with a hyphen ("-Fehler"). Keep the code’s own sign.
+  return new RegExp(String.raw`\b${domain}\b[^\d\n]{0,32}?(-?\d+)\b`).exec(why)?.[1];
+}
+
 /**
  * Before the iOS picker delivers the selection, Pulse knows neither its size nor which item
  * failed. Expo wraps NSError in UnexpectedException. Match the domain and code, independent of
@@ -92,7 +100,7 @@ export function photosPickerFailure(
   why: string,
   checkingAccess = false,
 ): { title: string; message: string } | null {
-  const code = /\bPHPhotosErrorDomain\b[^\d\n-]{0,32}(-?\d+)\b/.exec(why)?.[1];
+  const code = nativeErrorCode(why, 'PHPhotosErrorDomain');
   switch (code) {
     case '3072':
       return null;
@@ -109,7 +117,8 @@ export function photosPickerFailure(
       return { title: 'Photos access is restricted', message: 'Check Photos access in Settings.' };
   }
   // Photos can also forward a timeout, lost connection or offline error from URL loading.
-  if (code === '3169' || /\bNSURLErrorDomain\b[^\d\n-]{0,32}-100[159]\b/.test(why)) {
+  const urlCode = nativeErrorCode(why, 'NSURLErrorDomain');
+  if (code === '3169' || urlCode === '-1001' || urlCode === '-1005' || urlCode === '-1009') {
     return {
       title: 'Photos couldn’t download the original',
       message: 'Check your connection and try again.',
@@ -118,7 +127,7 @@ export function photosPickerFailure(
   if (
     code === '3305' ||
     isOutOfSpace(why) ||
-    /\bNSCocoaErrorDomain\b[^\d\n-]{0,32}640\b/.test(why)
+    nativeErrorCode(why, 'NSCocoaErrorDomain') === '640'
   ) {
     return { title: 'Not enough storage', message: 'Free up space on this device and retry.' };
   }

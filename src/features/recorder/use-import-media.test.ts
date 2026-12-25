@@ -149,6 +149,12 @@ it.each<[number, string, string]>([
 it.each([
   ['Error Domain=PHPhotosErrorDomain Code=3303', 'Photos can’t find the original'],
   ['Impossible de terminer (PHPhotosErrorDomain erreur 3305.)', 'Not enough storage'],
+  ['(PHPhotosErrorDomain-Fehler 3164.)', 'Original is in iCloud'],
+  ['(NSURLErrorDomain-Fehler -1009.)', 'Photos couldn’t download the original'],
+  ['(NSCocoaErrorDomain-Fehler 640.)', 'Not enough storage'],
+  ['NSCocoaErrorDomain error -640', 'Photos couldn’t load the selection'],
+  ['NSURLErrorDomain error 1009', 'Photos couldn’t load the selection'],
+  ['PHPhotosErrorDomain error -3072', 'Photos couldn’t load the selection'],
   ['NSCocoaErrorDomain error 640', 'Not enough storage'],
   ['PHPhotosErrorDomain error 3311', 'Photos access is restricted'],
   ['Error Domain=NSURLErrorDomain Code=-1009', 'Photos couldn’t download the original'],
@@ -174,14 +180,17 @@ it('keeps a failed background download visible on return, with a structured Phot
   expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('private.mov');
 });
 
-it('treats Photos cancelling a resource request as a cancellation', async () => {
-  mockPick.mockRejectedValueOnce(new Error('PHPhotosErrorDomain error 3072'));
-  await picker()('d', anchor);
-  expect(mockToast).not.toHaveBeenCalled();
-  expect(mockAlert).not.toHaveBeenCalled();
-  expect(mockAdd).not.toHaveBeenCalled();
-  expect(mockSetProgress).toHaveBeenLastCalledWith(null);
-});
+it.each(['PHPhotosErrorDomain error 3072', '(PHPhotosErrorDomain-Fehler 3072.)'])(
+  'keeps a cancelled Photos request silent for %s',
+  async (why) => {
+    mockPick.mockRejectedValueOnce(new Error(why));
+    await picker()('d', anchor);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(mockAlert).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(mockSetProgress).toHaveBeenLastCalledWith(null);
+  },
+);
 
 it('explains an empty selection returned without cancellation', async () => {
   mockPick.mockResolvedValueOnce({ canceled: false, assets: [] });
