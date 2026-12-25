@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassPill } from '@/components/glass-pill';
 import { Icon } from '@/components/icon';
 import { PlaybackRateButton, RATE_BUTTON_WIDTH } from '@/components/playback-rate-button';
+import { MaxTextScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 
@@ -140,19 +141,38 @@ type Playback = Pick<Scrubber, 'layout' | 'values' | 'disabled'> & {
   holding: boolean;
 };
 
-function PlayheadTime({ timeMs, tint }: { timeMs: Scrubber['values']['timeMs']; tint: string }) {
+function PlayheadTime({
+  timeMs,
+  tint,
+  reserveFor,
+}: {
+  timeMs: Scrubber['values']['timeMs'];
+  tint: string;
+  reserveFor?: string;
+}) {
   const timeProps = useAnimatedProps(() => {
     const text = formatTime(timeMs.get());
     return { text, defaultValue: text } as object;
   });
-  return (
+  const elapsed = (
     <AnimatedTextInput
       editable={false}
       underlineColorAndroid="transparent"
-      style={[styles.time, styles.timeNow, { color: tint }]}
+      maxFontSizeMultiplier={reserveFor ? MaxTextScale : undefined}
+      style={[styles.time, reserveFor ? styles.playerElapsed : styles.timeNow, { color: tint }]}
       animatedProps={timeProps}
       defaultValue={formatTime(0)}
     />
+  );
+  if (!reserveFor) return elapsed;
+  // Reserve the duration's width so adding a minute digit can't move the buttons mid-playback.
+  return (
+    <View>
+      <Text style={[styles.time, styles.measure]} maxFontSizeMultiplier={MaxTextScale}>
+        {reserveFor}
+      </Text>
+      {elapsed}
+    </View>
   );
 }
 
@@ -168,12 +188,14 @@ export function usePlaybackRow({
   holding,
   disabled,
   fullScreen = false,
+  timeAtEnd = false,
   showRate = true,
   narration = false,
   rateDisabled = disabled,
   dimmed = disabled,
 }: Playback & {
   fullScreen?: boolean;
+  timeAtEnd?: boolean;
   showRate?: boolean;
   narration?: boolean;
   rateDisabled?: boolean;
@@ -190,26 +212,33 @@ export function usePlaybackRow({
     width - 2 * ribbonInset - 3 * 44 - (!fullScreen && showRate ? RATE_BUTTON_WIDTH : 0);
   const timeSlot = Math.min(sideSpace / 2, sideSpace - 3 * 44);
   const wrapTransport = timeSlot < (layout.totalMs >= 600_000 ? 116 : 98) * Math.max(1, fontScale);
-  const splitTimes = fullScreen && !wrapTransport;
+  const splitTimes = fullScreen && !timeAtEnd && !wrapTransport;
+  const duration = formatTime(layout.totalMs);
   // Narration has no view switcher. Give both sides equal space so zoom clears the timer.
   const inlineTimes = narration ? styles.narrationSide : styles.inlineTimes;
+  const timeStyle = wrapTransport ? styles.wrappedTimes : inlineTimes;
   const times = (
     <View
       style={[
         styles.times,
-        splitTimes ? styles.splitTimes : wrapTransport ? styles.wrappedTimes : inlineTimes,
+        timeAtEnd ? styles.endTimes : splitTimes ? styles.splitTimes : timeStyle,
       ]}
       pointerEvents="none"
       accessibilityElementsHidden={fullScreen}
       importantForAccessibility={fullScreen ? 'no-hide-descendants' : 'auto'}>
-      <PlayheadTime timeMs={values.timeMs} tint={tint} />
+      <PlayheadTime
+        timeMs={values.timeMs}
+        tint={tint}
+        reserveFor={timeAtEnd ? duration : undefined}
+      />
       <Text
+        maxFontSizeMultiplier={timeAtEnd ? MaxTextScale : undefined}
         style={[
           styles.time,
           { color: fullScreen ? 'rgba(255,255,255,0.8)' : theme.textSecondary },
         ]}>
         {!splitTimes && ' / '}
-        {formatTime(layout.totalMs)}
+        {duration}
       </Text>
     </View>
   );
@@ -243,14 +272,29 @@ export function usePlaybackRow({
 /** The last slot exits to the editor or starts a reply, depending on who opened the player. */
 export function FullScreenControls({
   onHeight,
+  leadingAction,
   action,
   ...controls
-}: Scrubber & Playback & { onHeight: (height: number) => void; action: ReactNode }) {
+}: Scrubber &
+  Playback & {
+    onHeight: (height: number) => void;
+    leadingAction?: ReactNode;
+    action: ReactNode;
+  }) {
   const insets = useSafeAreaInsets();
   const { wrapTransport, times, zoomButton, play, rateButton } = usePlaybackRow({
     ...controls,
     fullScreen: true,
+    timeAtEnd: !!leadingAction,
   });
+  const buttons = (
+    <View style={[styles.row, !!leadingAction && styles.playerButtons]}>
+      {zoomButton}
+      {play}
+      {rateButton}
+      {action}
+    </View>
+  );
   return (
     <GlassPill
       key={useTextSizeKey()}
@@ -258,15 +302,20 @@ export function FullScreenControls({
       onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}
       style={[styles.controls, { bottom: Math.max(insets.bottom, 12) }]}>
       <FullScreenScrubber {...controls} />
-      <View style={[styles.row, wrapTransport && styles.wrapped]}>
-        {times}
-        <View style={styles.row}>
-          {zoomButton}
-          {play}
-          {rateButton}
-          {action}
+      {leadingAction ? (
+        <View style={[styles.row, styles.playerRow]}>
+          <View style={[styles.row, styles.playerCommands]}>
+            {leadingAction}
+            {buttons}
+          </View>
+          {times}
         </View>
-      </View>
+      ) : (
+        <View style={[styles.row, wrapTransport && styles.wrapped]}>
+          {times}
+          {buttons}
+        </View>
+      )}
     </GlassPill>
   );
 }
@@ -287,6 +336,13 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  // Keep all buttons together below the timer if it no longer fits beside them.
+  playerRow: { flexWrap: 'wrap-reverse', marginStart: -8 },
+  playerCommands: { flexGrow: 1 },
+  playerButtons: { marginHorizontal: 'auto' },
+  endTimes: { direction: 'ltr' },
+  measure: { opacity: 0 },
+  playerElapsed: { ...StyleSheet.absoluteFill, textAlign: 'right' },
   wrapped: { flexDirection: 'column', alignItems: 'stretch' },
   times: { flexDirection: 'row', alignItems: 'center' },
   splitTimes: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },

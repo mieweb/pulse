@@ -51,7 +51,15 @@ From Export, the full-width **Publish** button opens a bottom sheet. The sheet n
 
 ### Full-screen playback and frame replies
 
-On the iPhone 17 simulator (iOS 26.0, 402 × 874 points), a 1080 × 1920 MP4 from a local test Vault filled the available portrait video area. The simulator used the app’s existing media engine with the Vault origin pointed at the test server. Tap the beat name above the scrubber to see chapters and replies. The list scrolls separately from the bottom row, where the back arrow closes Watch and the chevron collapses the list.
+In Watch and the bundled MP4 example, tap the lower-left **×** (Close video) or swipe right from the left edge to return to the previous screen. Tap the beat name above the scrubber to show or hide chapters and replies. The timer shows elapsed time / total length on the right and moves above the buttons when space is tight.
+
+- On the iPhone 17 (iOS 27.3) and third-generation iPhone SE (iOS 26.0) simulators, **Close video** measured at least 44 × 44 points at default and maximum text sizes. With the list open, tapping Close or swiping from the edge returned to the library. The swipe also closed a playing video, a zoomed video and an invalid link. Short, vertical and mid-screen drags kept the player open. Dragging the scrubber moved playback into the second beat. Dragging the picture at 150% zoom panned it. [Before](images/publishing/watch-close-before.png) · [After](images/publishing/watch-close-after.png) · [Maximum text on SE](images/publishing/watch-close-large.png)
+- On the iPhone 17 simulator, opening the example from About and swiping back restored the About sheet. Seeking from the start to minute 120 in a 125-minute fixture kept the controls in place. A frame reply opened the editor, where the same swipe left the preview open. Closing the editor returned to the paused original.
+- On an Android 16 emulator, both the **×** and the edge swipe returned to the library. At 2× text size, choosing **Demonstration** showed the complete timer above the controls. [Android at 0:12](images/publishing/watch-close-android.png)
+
+These checks used the current JavaScript in local iOS 2.10.3 and Android 3.0.0 native builds. Both ways to close start on the left in the tested layout. Check right-thumb reach on a physical phone before accepting that placement for either hand.
+
+In the earlier iPhone 17 simulator check (iOS 26.0, 402 × 874 points), a 1080 × 1920 MP4 from a local test Vault filled the available portrait video area. The simulator used the app’s existing media engine with the Vault origin pointed at the test server.
 
 - **Reply** beside Speed opened the existing editor on the frame at 0:02. The draft contained one 1080 × 1920 still. Entering and exiting full screen in the editor retained the regular expand and collapse controls. Closing the editor returned to the paused original.
 - The overlay showed one local reply under its beat. Tapping its title played the reply full screen. After seeking to the third beat, tapping the reply’s underlined timestamp returned to the original at 0:02. Reopening with a refreshed token found the same reply. Malformed and unavailable links left the library unchanged.

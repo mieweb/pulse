@@ -15,7 +15,6 @@ import {
 import { preparePlayback } from '@/features/upload/pairing/watch-link';
 import { formatCount, formatDuration } from '@/utils/format';
 import type { ExampleBeat } from './example-beats';
-import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
 import { applyReplyPage, type SharedThread, threadEntries } from './thread-entries';
 
@@ -76,7 +75,7 @@ export function WatchThread({
     [beats, drafts, shared, durationMs],
   );
   const { fontScale } = useWindowDimensions();
-  if (preparing) return null;
+  if (preparing || (!entries.length && !publicVideo)) return null;
   const replyCount = entries.length - beats.length;
   const more = shared?.nextBefore !== undefined;
   const compact = fontScale > 1.3;
@@ -204,45 +203,36 @@ export function WatchThread({
         />
       )}
       <View style={styles.row}>
-        <CommandButton
-          icon="chevron.left"
-          label="Close video"
-          onPress={closeToHome}
-          tintColor="#fff"
-          testID="watch.close"
-        />
-        {(entries.length > 0 || publicVideo) && (
-          <Pressable
-            testID="watch.thread"
-            style={styles.toggle}
-            accessibilityRole="button"
-            disabled={!expanded && !ready}
-            accessibilityState={{ expanded, disabled: !expanded && !ready }}
-            accessibilityLabel={[
-              expanded ? 'Collapse' : 'Show',
-              'beats and replies',
-              title,
-              replyCount ? count : null,
-            ]
-              .filter(Boolean)
-              .join(', ')}
-            onPress={() => onExpand(!expanded)}>
-            {!!title && (
-              <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.text}>
-                {title}
+        <Pressable
+          testID="watch.thread"
+          style={styles.toggle}
+          accessibilityRole="button"
+          disabled={!expanded && !ready}
+          accessibilityState={{ expanded, disabled: !expanded && !ready }}
+          accessibilityLabel={[
+            expanded ? 'Collapse' : 'Show',
+            'beats and replies',
+            title,
+            replyCount ? count : null,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          onPress={() => onExpand(!expanded)}>
+          {!!title && (
+            <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.text}>
+              {title}
+            </Text>
+          )}
+          {replyCount > 0 && (
+            <>
+              <Icon name="text.bubble" size={15} tintColor="#fff" />
+              <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
+                {compact ? number : count}
               </Text>
-            )}
-            {replyCount > 0 && (
-              <>
-                <Icon name="text.bubble" size={15} tintColor="#fff" />
-                <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
-                  {compact ? number : count}
-                </Text>
-              </>
-            )}
-            <Icon name={expanded ? 'chevron.down' : 'chevron.up'} size={15} tintColor="#fff" />
-          </Pressable>
-        )}
+            </>
+          )}
+          <Icon name={expanded ? 'chevron.down' : 'chevron.up'} size={15} tintColor="#fff" />
+        </Pressable>
         {expanded && publicVideo && (
           <CommandButton
             icon="arrow.clockwise"

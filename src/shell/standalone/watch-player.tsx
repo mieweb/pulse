@@ -10,7 +10,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, StyleSheet, View, type ViewProps } from 'react-native';
+import { GestureDetector, type PanGesture } from 'react-native-gesture-handler';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -38,7 +39,28 @@ import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
+import { watchDismissGesture } from './watch-dismiss';
 import { WatchThread } from './watch-thread';
+
+function PlayerScreen({
+  onClose = closeToHome,
+  onAccessibilityEscape = onClose,
+  previewPan,
+  ...props
+}: ViewProps & { onClose?: () => void; previewPan?: PanGesture }) {
+  const focused = useIsFocused();
+  const swipe = useMemo(() => {
+    const gesture = watchDismissGesture(focused, onClose);
+    // Reserve the very edge for Close even while the rest of the picture pans.
+    if (previewPan) gesture.blocksExternalGesture(previewPan);
+    return gesture;
+  }, [focused, onClose, previewPan]);
+  return (
+    <GestureDetector gesture={swipe}>
+      <View onAccessibilityEscape={onAccessibilityEscape} {...props} />
+    </GestureDetector>
+  );
+}
 
 export function PlayerMessage({
   message,
@@ -52,8 +74,7 @@ export function PlayerMessage({
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   return (
-    <View
-      onAccessibilityEscape={closeToHome}
+    <PlayerScreen
       style={[
         styles.message,
         { backgroundColor: theme.groupedBackground, paddingBottom: insets.bottom + Spacing.two },
@@ -65,8 +86,8 @@ export function PlayerMessage({
       )}
       {retry && <PrimaryButton label="Try again" onPress={retry} />}
       {children}
-      <CloseButton onClose={closeToHome} label="Close video" />
-    </View>
+      <CloseButton onClose={closeToHome} label="Close video" testID="watch.close" />
+    </PlayerScreen>
   );
 }
 
@@ -149,14 +170,18 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
       ctl.pause();
     };
   }, [focused, ctl]);
+  const close = useCallback(() => {
+    pending.current?.abort();
+    closeToHome();
+  }, []);
   const dismiss = useCallback(() => {
     if (preparing) {
       pending.current?.abort();
       pending.current = null;
       setPreparing(false);
     } else if (expanded) setExpanded(false);
-    else closeToHome();
-  }, [expanded, preparing]);
+    else close();
+  }, [expanded, preparing, close]);
   useEffect(() => {
     if (!focused || (!expanded && !preparing)) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -206,8 +231,10 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   });
   const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
   return (
-    <View
+    <PlayerScreen
       style={styles.screen}
+      previewPan={gestures.zoom.overlay.pan}
+      onClose={close}
       onAccessibilityEscape={dismiss}
       onLayout={({
         nativeEvent: {
@@ -277,6 +304,16 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
         rate={rate}
         onRate={chooseRate}
         holding={holding}
+        leadingAction={
+          <CommandButton
+            testID="watch.close"
+            icon="xmark"
+            size={22}
+            tintColor="#fff"
+            label="Close video"
+            onPress={close}
+          />
+        }
         action={
           <CommandButton
             testID="watch.reply"
@@ -290,7 +327,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
           />
         }
       />
-    </View>
+    </PlayerScreen>
   );
 }
 
