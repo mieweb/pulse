@@ -21,6 +21,25 @@ struct WindowCheck {
     precondition(container == 3 && picture == 1000)
     print("A three-second container imported its one-second picture duration.")
 
+    let muted = try await previewComposition(asset, start: 100, end: 900,
+      settings: PreviewSettings(muted: true, speed: 2, unavailable: nil))
+    let mutedAudio = try await muted.loadTracks(withMediaType: .audio)
+    let fastVideo = try await muted.loadTracks(withMediaType: .video).first!
+    let segment = try await fastVideo.load(.segments).first!.timeMapping
+    precondition(mutedAudio.isEmpty && segment.source.start.seconds == 0.1)
+    precondition(segment.source.duration.seconds == 0.8 && segment.target.duration.seconds == 0.4)
+
+    let slow = try await previewComposition(asset, start: 100, end: 900,
+      settings: PreviewSettings(muted: false, speed: 0.5, unavailable: nil))
+    let audio = try await slow.loadTracks(withMediaType: .audio).first!
+    let soundDuration = try await audio.load(.timeRange).duration.seconds
+    let slowDuration = try await slow.load(.duration).seconds
+    precondition(slowDuration == 1.6 && soundDuration == slowDuration)
+    let unsupported = PreviewSettings(muted: false, speed: 1, unavailable: "Unsupported effect")
+    let blocked = try? await previewComposition(asset, start: 0, end: 1000, settings: unsupported)
+    precondition(blocked == nil)
+    print("Preview removed muted audio, bounded trims and scaled picture and sound together.")
+
     let save = PendingSave()
     var failures = [String]()
     var dismissals = 0

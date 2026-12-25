@@ -44,7 +44,8 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
 
 1. On iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
    editor's tools. Enter your name, review the recording access and tap **Invite editor**.
-   The draft stays in place. Editors receive the originals, including footage outside your trims.
+   Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
+   starting copy. Editors receive the originals, including footage outside your trims.
 2. Send the private link to one person. Keep Pulse open on the same Wi-Fi and allow Local Network
    access. Open the link on the other device, enter a name and tap **Join**. If the app cannot open
    the link directly, paste it in **Library → Shared Pulses → Join**. The first device to use the

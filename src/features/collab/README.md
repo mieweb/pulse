@@ -52,7 +52,9 @@ arrives. Older independent projects stay separate from similarly named private d
   merge with those changes. A missing recording delays publication into the open timeline.
 - Before replacing rows, recheck the membership, observed revision, local rows and active writes.
   Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
-  transaction. Keep stable local IDs, preserve unaffected Undo and remove stale conflicting steps.
+  transaction. [Rebase private Undo and Redo](../editor/projection-history.ts) on the incoming order.
+  Undoing a move keeps a collaborator’s independent reorder. When undoing an added recording,
+  keep its current title and position for Redo, even when another editor changed them.
   Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.
   Library restore excludes these checkpoints so old backups cannot publish over a live timeline.
 - The working document uses immutable media. The editor retains its conventional playback paths.
@@ -72,6 +74,8 @@ account verification. The owner identity in the document is fixed. Permissions a
   Only the owner can issue invitations or revoke access. A Mac cannot admit new editors. Renewal
   of alternate connections requires contact with the owner. Alternate host routes last up to 24 hours and
   refresh every six hours while connected. Direct membership persists until revoked or left.
+  Save access changes before notifying peers or closing links. If storage rejects a revocation
+  or departure, the existing membership stays connected and the user can retry.
 - The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
   `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
   Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
@@ -114,6 +118,11 @@ beat beyond its last frame. A Save identifies the current project, document revi
 request. The edit sheet keeps the input until that request commits. If another edit wins the
 race, review the latest version and retry.
 
+The Mac preview includes only the trimmed interval. Mute removes the audio track, and speed
+changes apply to picture and sound together. Use iPhone or iPad to preview crops, rotations,
+flips, stabilization, stills, held frames, callouts, burned captions and narration mixes.
+The Mac explains which effect prevents preview and keeps editing available.
+
 ```sh
 npm test -- --runInBand src/features/collab src/features/library-catalog src/core/commit-pulse-revision.test.ts src/utils/file-store.test.ts
 modules/pulse-revision/tests/check.sh
@@ -126,8 +135,8 @@ The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorr
 and restart. The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
 and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
 offline restart, convergence and revocation. It also checks the picture duration of a movie with
-longer audio, a failed save and retry, and stale save replies. Fixture commands are excluded
-from production builds.
+longer audio, a failed save and retry, stale save replies, remote mute and speed changes,
+and the edited composition's track durations. Fixture commands are excluded from production builds.
 The [runtime instructions](../../../scripts/collab-runtime/README.md) also include an isolated
 reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
 
@@ -150,8 +159,14 @@ export with unrelated `endpoint_grants` and `endpoints` tables had both beats, t
 unchanged recording and no grants. See the [phone flow evidence](../../../docs/one-handed-navigation.md#nearby-editing).
 
 A separate SwiftUI harness drove the Mac service through Undo, Redo, adding a movie, saving and
-relaunching, and rendered the library offscreen. Visible Mac playback and interaction, physical
-device networking, background suspension on hardware and battery impact remain unverified.
+relaunching, and rendered the library offscreen. On macOS 27.2.1, the project view for a beat with
+a callout [previously offered the source player](../../../docs/images/nearby/timeline/mac-before.png).
+It [now explains the preview limitation](../../../docs/images/nearby/timeline/mac-after.png).
+These offscreen SwiftUI renders use a test snapshot. The video layer is absent from the capture.
+A separate H.264 test trimmed the first 0.4 seconds and played the clip at twice its original
+speed. The preview frame at 0.2 seconds matched the source at 0.8 seconds. Track inspection
+verified mute and audio timing. Audible playback, visible Mac interaction, physical device
+networking, background suspension on hardware and battery impact remain unverified.
 
 On the iPhone 17 Pro simulator with iOS 27.3 a temporary entry point ran the actual native writer
 against a synthetic recording. It saved a Unicode title and trim, refused a stale edit, then

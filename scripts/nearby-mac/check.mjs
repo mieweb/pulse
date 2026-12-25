@@ -86,6 +86,73 @@ function device(name) {
   return d;
 }
 
+async function checkPreviews(phone, editor, id) {
+  for (const d of [phone, editor]) {
+    d.send('open', { id });
+    await d.until('preview project', (s) => s?.id === id && s.revision.beats[0].uri);
+  }
+  const transform = { speed: 1, muted: false, flipped: false, rotation: 0, crop: null };
+  const change = async (beat, sourceAudioMuted = false) => {
+    const before = editor.state.revision.version;
+    phone.send('fixtureEditor', {
+      project: {
+        description: null,
+        descriptionGenerated: false,
+        isSummary: false,
+        summaryCutoffAt: null,
+        captionY: null,
+        burnCaptions: false,
+        sourceAudioMuted,
+        voiceoverMuted: false,
+        captionsOff: false,
+        lastClipNumber: 1,
+        createdAt: 1,
+        voiceovers: [],
+        merged: null,
+      },
+      beat: {
+        addedAt: 1,
+        label: null,
+        voiceoverLineage: null,
+        edit: null,
+        hold: null,
+        bakedFrom: null,
+        stillImage: null,
+        stabilization: null,
+        stabilizationSource: null,
+        captionEdit: null,
+        transcripts: [],
+        spotlights: null,
+        ...beat,
+      },
+    });
+    await editor.until('remote preview settings', (s) => s.revision.version !== before);
+    return editor.state.revision.beats[0];
+  };
+  const fast = await change({ edit: { ...transform, muted: true, speed: 2 } });
+  assert.deepEqual(fast.preview, { muted: true, speed: 2, unavailable: null });
+  assert.equal(fast.durationMs, 5000);
+  const slow = await change({ edit: { ...transform, speed: 0.5 } }, true);
+  assert.deepEqual(slow.preview, { muted: true, speed: 0.5, unavailable: null });
+  assert.equal(slow.durationMs, 20000);
+  const baked = await change({
+    bakedFrom: { assetId: fast.assetId, durationMs: 10000, muted: true },
+  });
+  assert.equal(baked.preview.muted, true);
+  const cropped = await change({ edit: { ...transform, crop: { x: 0, y: 0, w: 0.5, h: 1 } } });
+  assert.match(cropped.preview.unavailable, /crop/);
+  assert.equal(cropped.uri, null);
+  const held = await change({ hold: { atMs: 10000, ms: 750 } });
+  assert.match(held.preview.unavailable, /held frame/);
+  assert.equal(held.uri, null);
+  const restored = await change({});
+  assert.deepEqual(restored.preview, { muted: false, speed: 1, unavailable: null });
+  assert.equal(restored.uri, fast.uri);
+  console.log(
+    'Remote speed, beat/project/baked mutes and unsupported effects reached the Mac preview.',
+  );
+}
+
 try {
   const windowCheck = join(root, 'window-check');
   execFileSync(
@@ -209,6 +276,7 @@ try {
   await editor.until('disconnect', (s) => !s.host);
   assert.ok(edited(editor.state));
   console.log('Revocation removed both connection paths and retained the local copy.');
+  await checkPreviews(phone, editor, second);
 } finally {
   await Promise.all([...devices].map((d) => d.stop()));
   rmSync(root, { recursive: true, force: true });

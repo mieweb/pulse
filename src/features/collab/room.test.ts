@@ -94,6 +94,7 @@ let folder: Directory;
 let radio: Radio;
 let room: RoomFamily;
 let access: Access;
+const saveAccess = jest.fn<(next: Access) => void>();
 const read = jest.fn<typeof originals.read>();
 const publish = jest.mocked(commitPulseRevision);
 const reopened = () => PulseDocument.open(folder);
@@ -105,6 +106,9 @@ beforeEach(async () => {
   folder = new Directory(root, 'local');
   radio = new Radio();
   access = members;
+  saveAccess.mockReset().mockImplementation((next) => {
+    access = next;
+  });
   read.mockReset().mockReturnValue(null);
   // Only the native publication syscall is replaced. Reopen real YAML and Yjs files.
   publish
@@ -113,9 +117,7 @@ beforeEach(async () => {
   PulseDocument.create(folder, { id: project, owner, title: 'Before', beats: [] });
   room = new RoomFamily(radio, {
     access: (id) => (id === project ? access : null),
-    save: (next) => {
-      access = next;
-    },
+    save: saveAccess,
     open: reopened,
     join: () => {
       throw new Error('Unexpected join');
@@ -173,6 +175,48 @@ it('keeps membership changes and hosting off an editor device', async () => {
   await expect(room.setHosting(true)).rejects.toThrow(/owner/);
   expect([...radio.links]).toEqual([[editor.channel, false]]);
   expect(room.getSnapshot().current?.hosting).toBe(false);
+});
+
+it.each(['revoke', 'endSharing', 'leave'] as const)(
+  'keeps both sides connected if the permission write for %s fails',
+  async (action) => {
+    if (action === 'leave') access = { ...owned(project, owner), self: editor, hosting: false };
+    const before = access;
+    await room.open(project);
+    await radio.deliver(editor.channel, 'open');
+    const links = [...radio.links];
+    radio.send.mockClear();
+    saveAccess.mockImplementationOnce(() => {
+      throw new Error('Keychain unavailable');
+    });
+    const remove = () => (action === 'revoke' ? room.revoke(editor.channel) : room[action]());
+    await expect(remove()).rejects.toThrow('Keychain unavailable');
+    expect(access).toBe(before);
+    expect(radio.send).not.toHaveBeenCalled();
+    expect([...radio.links]).toEqual(links);
+    expect(room.getSnapshot().current?.left).toBe(false);
+    // The existing session can still edit and retry without another invitation.
+    room.edit(['renameProject', 'Still here']);
+    expect(parseMessage(project, radio.sent(editor.channel)[0]).type).toBe('have');
+    await remove();
+    expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({
+      type: action === 'leave' ? 'leave' : 'removed',
+    });
+    expect(radio.links.has(editor.channel)).toBe(false);
+  },
+);
+
+it('retires a revoked channel and withdraws its host route if the final notification fails', async () => {
+  await room.open(project);
+  await radio.deliver(mac.channel, 'open');
+  await radio.deliver(editor.channel, 'open');
+  radio.send.mockClear().mockImplementationOnce(() => {
+    throw new Error('Disconnected');
+  });
+  await room.revoke(editor.channel);
+  expect(access.members).toEqual([mac]);
+  expect(radio.links.has(editor.channel)).toBe(false);
+  expect(parseMessage(project, radio.sent(mac.channel)[0])).toEqual({ type: 'routes', grants: [] });
 });
 
 it('revokes a live editor and withdraws its route from the linked host', async () => {

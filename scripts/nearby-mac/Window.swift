@@ -38,6 +38,7 @@ private struct Beat: Decodable, Identifiable {
   let conflicts: [Cut]
   let uri: String?
   let bounds: Bounds?
+  let preview: PreviewSettings
 
   struct Bounds: Decodable, Equatable {
     let startMs, endMs: Double
@@ -62,6 +63,47 @@ func pictureDurationMs(_ asset: AVAsset) async throws -> Double {
   let ms = try await video.load(.timeRange).duration.seconds * 1000
   guard ms.isFinite, ms > 0 else { throw CocoaError(.fileReadCorruptFile) }
   return ms
+}
+
+struct PreviewSettings: Decodable {
+  let muted: Bool
+  let speed: Double
+  let unavailable: String?
+}
+
+// Give AVKit only the edited interval. Its seek, replay, rate and volume controls
+// must not reveal a trimmed section or restore audio that an editor muted.
+func previewComposition(_ asset: AVAsset, start: Double, end: Double,
+                        settings: PreviewSettings) async throws -> AVMutableComposition {
+  let invalid = CocoaError(.fileReadCorruptFile)
+  guard settings.unavailable == nil, (0.25...4).contains(settings.speed),
+        start.isFinite, end.isFinite, start >= 0, end > start,
+        let video = try await asset.loadTracks(withMediaType: .video).first else { throw invalid }
+  let source = try await video.load(.timeRange)
+  // Probes can round a recording's duration to the nearest millisecond.
+  guard end <= source.duration.seconds * 1000 + 1 else { throw invalid }
+  let from = source.start + CMTime(seconds: start / 1000, preferredTimescale: 60_000)
+  let to = min(source.end, source.start + CMTime(seconds: end / 1000, preferredTimescale: 60_000))
+  guard to > from else { throw invalid }
+  let range = CMTimeRange(start: from, end: to)
+  let cut = AVMutableComposition()
+  func insert(_ track: AVAssetTrack, _ type: AVMediaType, _ part: CMTimeRange) throws -> AVMutableCompositionTrack {
+    guard let output = cut.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw invalid }
+    try output.insertTimeRange(part, of: track, at: part.start - range.start)
+    return output
+  }
+  let picture = try insert(video, .video, range)
+  picture.preferredTransform = try await video.load(.preferredTransform)
+  if !settings.muted, let audio = try await asset.loadTracks(withMediaType: .audio).first {
+    let overlap = range.intersection(try await audio.load(.timeRange))
+    if overlap.duration > .zero { _ = try insert(audio, .audio, overlap) }
+  }
+  if settings.speed != 1 {
+    let duration = CMTime(seconds: range.duration.seconds / settings.speed, preferredTimescale: 60_000)
+    cut.scaleTimeRange(CMTimeRange(start: .zero, duration: range.duration), toDuration: duration)
+  }
+  return cut
 }
 
 struct EditReply: Decodable {
@@ -453,6 +495,8 @@ private struct ProjectView: View {
             if !item.conflicts.isEmpty {
               Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                 .accessibilityLabel("Competing trims")
+            } else if item.preview.unavailable != nil {
+              Image(systemName: "eye.slash").accessibilityLabel("Preview unavailable on Mac")
             } else if item.uri == nil {
               Image(systemName: "icloud.and.arrow.down").accessibilityLabel("Awaiting video")
             }
@@ -485,13 +529,18 @@ private struct ProjectView: View {
         Spacer()
         Button("Rename…") { edit(.beat(item)) }.disabled(session.left)
       }
-      if let uri = item.uri, let url = URL(string: uri), url.isFileURL {
-        ClipPlayer(url: url, start: item.startMs, end: item.endMs)
-          .id([uri, String(item.startMs), String(item.endMs)])
+      if let reason = item.preview.unavailable {
+        ContentUnavailableView("Preview unavailable on Mac", systemImage: "eye.slash",
+          description: Text("\(reason) Preview it in Pulse on iPhone or iPad."))
+          .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
+      } else if let uri = item.uri, let url = URL(string: uri), url.isFileURL {
+        ClipPlayer(url: url, start: item.startMs, end: item.endMs, settings: item.preview)
+          .id([uri, String(item.startMs), String(item.endMs), String(item.preview.muted), String(item.preview.speed)])
           .clipShape(RoundedRectangle(cornerRadius: 10))
       } else {
         ContentUnavailableView(session.left ? "Video unavailable" : "Waiting for video",
                                systemImage: "icloud.and.arrow.down")
+          .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
       }
       HStack {
         Label("\(timecode(item.startMs)) – \(timecode(item.endMs))", systemImage: "scissors")
@@ -522,22 +571,35 @@ private struct ProjectView: View {
 private struct ClipPlayer: View {
   let url: URL
   let start, end: Double
+  let settings: PreviewSettings
   @State private var player: AVPlayer?
+  @State private var failed = false
 
   var body: some View {
-    VideoPlayer(player: player)
-      .frame(minHeight: 140, maxHeight: .infinity)
-      .background(.black)
-      .onAppear {
-        let clip = AVPlayerItem(url: url)
-        let begin = CMTime(seconds: start / 1000, preferredTimescale: 60_000)
-        clip.reversePlaybackEndTime = begin
-        clip.forwardPlaybackEndTime = CMTime(seconds: end / 1000, preferredTimescale: 60_000)
-        let movie = AVPlayer(playerItem: clip)
-        movie.seek(to: begin, toleranceBefore: .zero, toleranceAfter: .zero)
-        player = movie
+    ZStack {
+      if let player {
+        VideoPlayer(player: player).background(.black)
+      } else if failed {
+        ContentUnavailableView("Cannot preview this edit", systemImage: "eye.slash",
+          description: Text("This Mac could not prepare the edited recording. Check the local file."))
+      } else {
+        ProgressView("Preparing preview…")
       }
-      .onDisappear { player?.pause(); player = nil }
+    }
+    .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
+    .task {
+      failed = false
+      do {
+        let cut = try await previewComposition(AVURLAsset(url: url), start: start, end: end, settings: settings)
+        guard !Task.isCancelled else { return }
+        let clip = AVPlayerItem(asset: cut)
+        clip.audioTimePitchAlgorithm = .spectral
+        player = AVPlayer(playerItem: clip)
+      } catch {
+        if !Task.isCancelled { failed = true }
+      }
+    }
+    .onDisappear { player?.pause(); player = nil }
   }
 }
 

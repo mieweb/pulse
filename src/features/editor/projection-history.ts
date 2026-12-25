@@ -11,6 +11,45 @@ type Rows = {
 
 const editKey = (row: Segment) => (row.editedFilename ? null : canonicalEdit(row.editState));
 
+// Undo takes a simple addition out of the live rows, capturing its current title and
+// position for Redo. A projection can also fill in a recording's implicit lineage.
+function additionContent(row: Segment) {
+  return JSON.stringify({
+    ...row,
+    thumbnail: null,
+    title: null,
+    order: 0,
+    voiceoverLineage: row.voiceoverLineage ?? row.id,
+    editState: editKey(row) ?? row.editState,
+  });
+}
+
+function projectOrder(before: string[], after: string[]) {
+  if (before.every((id, i) => id === after[i])) return (ids: string[]) => ids;
+  const prior = new Map(before.map((id, i) => [id, i]));
+  return (ids: string[]) => {
+    // Start in the collaborator's order. Restore each snapshot inversion only if
+    // the pair didn't cross remotely. Stop at a conflict rather than displacing a
+    // third beat to force an overlapping local move back into place.
+    const snapshot = new Map(ids.map((id, i) => [id, i]));
+    const placed: string[] = [];
+    for (const id of after) {
+      const rank = snapshot.get(id);
+      if (rank === undefined) continue;
+      let at = placed.length;
+      while (at > 0) {
+        const left = placed[at - 1];
+        if (snapshot.get(left)! < rank || prior.get(left)! > prior.get(id)!) break;
+        placed[at] = left;
+        at--;
+      }
+      placed[at] = id;
+    }
+    // Dormant beats on the Redo stack stay with their snapshot neighbours.
+    return placed.length === ids.length ? placed : restoreOrder(ids, placed);
+  };
+}
+
 /**
  * State steps are full snapshots. Mask a collaborator's changes in BOTH directions,
  * otherwise even undoing an unrelated local edit would restore old values. A compound
@@ -21,18 +60,19 @@ export function projectHistorySteps(before: Rows, after: Rows) {
   const live = new Map(after.clips.map((row) => [row.id, row]));
   const priorTakes = new Map(before.takes.map((row) => [row.id, row]));
   const takes = new Map(after.takes.map((row) => [row.id, row]));
-  const order = [...live.keys()];
-  const reordered =
-    [...old.keys()].filter((id) => live.has(id)).join() !==
-    order.filter((id) => old.has(id)).join();
-  const changed = new Set<string>();
+  const rebaseOrder = projectOrder(
+    [...old.keys()].filter((id) => live.has(id)),
+    [...live.keys()].filter((id) => old.has(id)),
+  );
+  const changedContent = new Set<string>();
+  let renamedOrMoved = false;
   const edits = new Map<string, string | null>();
   const captions = new Map<string, string | null>();
   for (const id of new Set([...old.keys(), ...live.keys()])) {
     const a = old.get(id);
     const b = live.get(id);
     if (!a || !b) {
-      changed.add(id);
+      changedContent.add(id);
       continue;
     }
     const source =
@@ -44,8 +84,8 @@ export function projectHistorySteps(before: Rows, after: Rows) {
     if (source || editKey(a) !== editKey(b) || a.holdEndMs !== b.holdEndMs)
       edits.set(id, editKey(b));
     if (source || a.captionEdit !== b.captionEdit) captions.set(id, b.captionEdit);
-    if (JSON.stringify({ ...a, thumbnail: null }) !== JSON.stringify({ ...b, thumbnail: null }))
-      changed.add(id);
+    if (a.title !== b.title || a.order !== b.order) renamedOrMoved = true;
+    if (additionContent(a) !== additionContent(b)) changedContent.add(id);
   }
   const present: Present = {
     clips: after.clips.map((row) => ({ id: row.id, editKey: editKey(row) })),
@@ -61,7 +101,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
         // Forget removed IDs, and never apply a stale snapshot to an arriving ID.
         const ids = snapshot.order.filter((id) => old.has(id) === live.has(id));
         const next = {
-          order: reordered ? restoreOrder(ids, order) : ids,
+          order: rebaseOrder(ids),
           edits: Object.fromEntries(
             ids.map((id) => [id, edits.has(id) ? edits.get(id)! : snapshot.edits[id]]),
           ),
@@ -94,9 +134,14 @@ export function projectHistorySteps(before: Rows, after: Rows) {
         if (a && b && a.callouts === b.callouts && !edits.has(step.clipId)) kept.push(step);
       } else if (step.splits?.length) {
         // A split receipt can replay an entire picture, its transcripts and narration anchors.
-        if (changed.size || JSON.stringify(before.takes) !== JSON.stringify(after.takes)) break;
+        if (
+          renamedOrMoved ||
+          changedContent.size ||
+          JSON.stringify(before.takes) !== JSON.stringify(after.takes)
+        )
+          break;
         kept.push(step);
-      } else if (!step.ids.some((id) => changed.has(id))) {
+      } else if (!step.ids.some((id) => changedContent.has(id))) {
         kept.push(step);
       }
     }

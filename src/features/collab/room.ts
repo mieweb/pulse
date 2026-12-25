@@ -314,20 +314,39 @@ export class Room {
     if (this.session.doc.recovered) throw new Error('The recovered revision is read-only.');
     return this.session;
   }
-  private replaceAccess(access: Access) {
+  private replaceAccess(
+    access: Access,
+    departure?: { type: 'leave' | 'removed'; channels: string[] },
+  ) {
+    // A departure permanently detaches the recipient. Persist first and send
+    // on the old channels before configure retires them. An unreachable peer
+    // cannot roll back the saved permission or block closing the other links.
+    const session = this.require();
     this.store.save(access);
-    this.require().access = access;
-    this.configure();
+    session.access = access;
+    if (departure) {
+      for (const channel of departure.channels) {
+        try {
+          this.send(channel, { type: departure.type });
+        } catch {
+          // The saved permission still applies on the next connection.
+        }
+      }
+    }
+    if (access.left) this.resetLinks();
+    else {
+      if (!access.hosting) {
+        for (const channel of this.invitations.keys()) this.net.stop(channel);
+        this.invitations.clear();
+      }
+      this.configure();
+    }
     this.publish(null);
   }
   setHosting = async (hosting: boolean) => {
     const { access } = this.require();
     if (access.left || access.self?.role === 'editor')
       throw new Error('Only an owner device can host.');
-    if (!hosting) {
-      for (const channel of this.invitations.keys()) this.net.stop(channel);
-      this.invitations.clear();
-    }
     this.replaceAccess({ ...access, hosting });
   };
   invite = async (role: Member['role']) => {
@@ -422,44 +441,36 @@ export class Room {
   private remove(channel: string) {
     const { access } = this.require();
     const next = withoutMember(access, channel);
-    if (this.connected.has(channel)) this.send(channel, { type: 'removed' });
-    this.replaceAccess(next);
+    this.replaceAccess(next, { type: 'removed', channels: [channel] });
     this.refreshRoutes();
   }
   endSharing = async () => {
     const { access } = this.require();
     if (access.self) throw new Error('Only the owner can end sharing.');
     if (access.left) return;
-    // Persist the whole revocation before closing any device connection.
-    const ended = { ...access, left: true, hosting: false, members: [], pairs: [], grants: [] };
-    this.store.save(ended);
-    for (const { channel } of access.members) {
-      try {
-        this.send(channel, { type: 'removed' });
-      } catch {
-        // An unreachable member cannot block revocation of the rest.
-      }
-    }
-    this.require().access = ended;
-    this.resetLinks();
-    this.publish(null);
+    this.replaceAccess(
+      { ...access, left: true, hosting: false, members: [], pairs: [], grants: [] },
+      { type: 'removed', channels: access.members.map((member) => member.channel) },
+    );
   };
   leave = async () => {
     const { access } = this.require();
     if (access.left) return;
     if (!access.self) throw new Error('Stop hosting or remove a device from Sharing.');
-    if (this.connected.has(access.self.channel)) this.send(access.self.channel, { type: 'leave' });
-    this.detach();
+    this.detach(access.self.channel);
   };
-  private detach() {
+  private detach(notifyOwner?: string) {
     const { access } = this.require();
-    this.replaceAccess({
-      ...access,
-      hosting: false,
-      left: true,
-      grants: [],
-      self: access.self ? { ...access.self, ...key() } : null,
-    });
+    this.replaceAccess(
+      {
+        ...access,
+        hosting: false,
+        left: true,
+        grants: [],
+        self: access.self ? { ...access.self, ...key() } : null,
+      },
+      notifyOwner ? { type: 'leave', channels: [notifyOwner] } : undefined,
+    );
   }
   tick() {
     const time = this.now();

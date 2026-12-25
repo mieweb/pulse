@@ -197,6 +197,82 @@ describe('remote editor projection', () => {
     publish();
   }
 
+  function reorder(draftId: string, ids: string[]) {
+    conn.runSync('UPDATE segments SET sort_order = -sort_order - 1 WHERE draft_id = ?', draftId);
+    ids.forEach((id, i) => conn.runSync('UPDATE segments SET sort_order = ? WHERE id = ?', i, id));
+  }
+
+  it.each([
+    ['one place', 'bacd', 'badc', 'abdc'],
+    ['across another move', 'acbde', 'eacbd', 'eabcd'],
+    ['to the end', 'acbde', 'cbdea', 'bcdea'],
+  ])(
+    'preserves an independent Undo and Redo when a collaborator moves a beat %s',
+    async (_, local, remote, undone) => {
+      const id = await createDraft();
+      const ids = (order: string) => [...order].map((suffix) => `${id}-${suffix}`);
+      for (const suffix of [...local].sort()) await add(id, suffix);
+      const active = open(id);
+      active.store.record(present(id), null);
+      writeOrder(ids(local), id);
+      await waitForUndoHistory();
+      project(id, () => reorder(id, ids(remote)));
+      active.store.undo(present(id), (diff) => apply(id, diff));
+      await active.close();
+      expect(clipRows(id).map((row) => row.id)).toEqual(ids(undone));
+      // A second remote move arrives while Redo is dormant on disk.
+      const moveLastToFront = (order: string) => order.slice(-1) + order.slice(0, -1);
+      project(id, () => reorder(id, ids(moveLastToFront(undone))));
+      const reopened = open(id);
+      reopened.store.redo(present(id), (diff) => apply(id, diff));
+      await reopened.close();
+      expect(clipRows(id).map((row) => row.id)).toEqual(ids(moveLastToFront(remote)));
+    },
+  );
+
+  it('drops an overlapping inverse that would have to displace another beat', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const c = await add(id, 'c');
+    const active = open(id);
+    active.store.record(present(id), null);
+    writeOrder([b.id, a.id, c.id], id);
+    await waitForUndoHistory();
+    // Restoring A before B would now undo the remote C before A or also move C before B.
+    project(id, () => reorder(id, [b.id, c.id, a.id]));
+    expect(active.store.getState().past.map((step) => step.kind)).toEqual([
+      'added',
+      'added',
+      'added',
+    ]);
+    await active.close();
+  });
+
+  it('takes out a recording and restores its collaborator-assigned title and position on Redo', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const active = open(id);
+    await waitForUndoHistory();
+    project(id, () => {
+      reorder(id, [b.id, a.id]);
+      conn.runSync(
+        'UPDATE segments SET title = ?, voiceover_lineage = id WHERE id = ?',
+        'Bridge',
+        b.id,
+      );
+    });
+    expect(active.store.getState().past.at(-1)).toMatchObject({ kind: 'added', ids: [b.id] });
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    const reopened = open(id);
+    reopened.store.redo(present(id), (diff) => apply(id, diff));
+    await reopened.close();
+    expect(await segmentsForDraft(id)).toMatchObject([{ id: b.id, title: 'Bridge' }, { id: a.id }]);
+  });
+
   it('keeps local Undo and Redo while preserving a collaborator’s order, captions and edits', async () => {
     const id = await createDraft();
     const a = await add(id, 'a');

@@ -2,7 +2,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { cutBounds } from '../../src/features/collab/editor-metadata';
+import {
+  beatMetadata,
+  cutBounds,
+  holdDuration,
+  projectMetadata,
+} from '../../src/features/collab/editor-metadata';
 import { RoomFamily } from '../../src/features/collab/room-family';
 import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
@@ -61,23 +66,50 @@ const store = {
 };
 const room = new RoomFamily(nearby, store);
 const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+
+function previewSettings(project, beat, metadata) {
+  const edit = metadata?.edit;
+  const muted = !!(project?.sourceAudioMuted || edit?.muted || metadata?.bakedFrom?.muted);
+  let unavailable = null;
+  if (edit?.rotation || edit?.flipped || edit?.crop)
+    unavailable = 'This beat has a crop, rotation or flip.';
+  else if (metadata?.stabilization) unavailable = 'This beat uses stabilization.';
+  else if (metadata?.stillImage || holdDuration(metadata, beat.endMs))
+    unavailable = 'This beat contains a still image or a held frame.';
+  else if (metadata?.spotlights?.length) unavailable = 'This beat includes callouts.';
+  else if (
+    project?.burnCaptions &&
+    !project.captionsOff &&
+    (beat.caption || metadata?.transcripts.length || project.merged)
+  )
+    unavailable = 'This project renders captions over the picture.';
+  else if (project && !project.voiceoverMuted && project.voiceovers.some((take) => !take.muted))
+    unavailable = 'This project includes a narration mix.';
+  return { muted, speed: edit?.speed ?? 1, unavailable };
+}
+
 function publish(error) {
   const snapshot = room.getSnapshot();
   const current = snapshot.current;
   const state = { ...snapshot, error: error ?? snapshot.error };
   if (current) {
     const { title, beats } = current.revision;
+    const project = projectMetadata(current.revision.editor);
     state.current = {
       ...current,
       folder: projectFolder(current.id).path,
       revision: {
         version: current.revision.revision,
         title,
-        beats: beats.map(({ editor, ...beat }) => ({
-          ...beat,
-          bounds: cutBounds(editor, beat.sourceDurationMs),
-          uri: room.mediaUri(beat.assetId),
-        })),
+        beats: beats.map(({ editor, ...beat }) => {
+          const preview = previewSettings(project, beat, beatMetadata(editor));
+          return {
+            ...beat,
+            bounds: cutBounds(editor, beat.sourceDurationMs),
+            preview,
+            uri: preview.unavailable ? null : room.mediaUri(beat.assetId),
+          };
+        }),
       },
     };
   }
@@ -173,6 +205,17 @@ async function fixture(message) {
         ['media/' + assetId],
       ),
     );
+  } else if (message.op === 'fixtureEditor') {
+    const before = room.getSnapshot().current.revision;
+    room.edit([
+      'applyEditor',
+      before,
+      {
+        ...before,
+        editor: JSON.stringify(message.project),
+        beats: before.beats.map((beat) => ({ ...beat, editor: JSON.stringify(message.beat) })),
+      },
+    ]);
   } else if (message.op === 'invite') output({ invitation: await room.invite(message.role) });
   else if (message.op === 'revoke') await room.revoke(message.channel);
   else if (message.op === 'foreground') room.setActive(message.active);
