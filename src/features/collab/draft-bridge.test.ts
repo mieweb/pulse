@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { Directory, File } from 'expo-file-system';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
 import { isMediaHeld } from '@/core/media-holds';
+import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db, expoDb } from '@/db/client';
 import { readEditorLink, saveEditorLink } from '@/db/editor-link';
 import {
@@ -16,6 +17,8 @@ import {
   voiceoverTakes,
 } from '@/db/schema';
 import { trackDraftWrite } from '@/features/editor/draft-writes';
+import { deleteTimelineClip, editorUndoSession } from '@/features/editor/persistent-editor-history';
+import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -678,3 +681,44 @@ it('retains an editable agreed cut when a guest leaves during a trim conflict', 
   expect(clips(localId)[0].title).toBe('New private title');
   expect(guest.getSnapshot().current!.revision.beats[0].title).not.toBe('New private title');
 });
+
+it.each([true, false])(
+  'undoes an offline Delete before reconnecting, with the deletion already saved to the document: %s',
+  async (saveDeletion) => {
+    const room = await linkedOwner();
+    const session = editorUndoSession('test');
+    const failed = jest.fn();
+    const close = session.open(failed);
+    const ids = (r: Room) => r.getSnapshot().current!.revision.beats.map((beat) => beat.id);
+    const replay = async (action: 'undo' | 'redo') => {
+      expect(await runRecorderHistory('test', session.store, action, failed)).toBe(true);
+      await waitForUndoHistory();
+      await syncEditor(room);
+      expect(failed).not.toHaveBeenCalled();
+    };
+    try {
+      await waitForUndoHistory();
+      await syncEditor(room);
+      expect(ids(room)).toEqual(['a', 'b']);
+      const source = clips('test')[0];
+      await deleteTimelineClip('test', 'a');
+      await waitForUndoHistory();
+      expect(clips('test').map((row) => row.id)).toEqual(['b']);
+      if (saveDeletion) {
+        await syncEditor(room);
+        expect(ids(room)).toEqual(['b']);
+      }
+      await replay('undo');
+      expect(ids(room)).toEqual(['a', 'b']);
+      expect(clips('test')[0]).toEqual(source);
+      await replay('redo');
+      expect(ids(room)).toEqual(['b']);
+      await replay('undo');
+      expect(ids(openRoom())).toEqual(['a', 'b']);
+      expect(clips('test')[0]).toEqual(source);
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);

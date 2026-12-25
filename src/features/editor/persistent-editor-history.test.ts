@@ -315,6 +315,96 @@ describe('remote editor projection', () => {
     expect(present(id).captionY).toBe(0.7);
   });
 
+  it('undoes and redoes speed across a peer mute and reset on the same beat after reopening', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const active = open(id);
+    active.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await waitForUndoHistory();
+
+    const muted = (speed: number) =>
+      canonicalEdit(JSON.stringify({ ...JSON.parse(speedEdit), speed, muted: true }));
+    project(id, () =>
+      conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', muted(2), a.id),
+    );
+    expect(active.store.getState().past.at(-1)).toMatchObject({
+      kind: 'state',
+      snapshot: { edits: { [a.id]: muted(1) } },
+    });
+    await active.close();
+    const undo = open(id);
+    undo.store.undo(present(id), (diff) => apply(id, diff));
+    await undo.close();
+    expect(clipRows(id)[0].editState).toBe(muted(1));
+
+    // The peer clears the mute while our Redo exists only on disk.
+    project(id, () =>
+      conn.runSync(
+        'UPDATE segments SET edit_state = NULL, edited_duration_ms = NULL WHERE id = ?',
+        a.id,
+      ),
+    );
+    const redo = open(id);
+    redo.store.redo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect(clipRows(id)[0].editState).toBe(canonicalEdit(speedEdit));
+    redo.store.undo(present(id), (diff) => apply(id, diff));
+    await redo.close();
+    expect(clipRows(id)[0].editState).toBeNull();
+  });
+
+  it('keeps both endpoints of a peer trim when undoing another transform on that beat', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const active = open(id);
+    const trimmed = (startMs: number, speed: number) =>
+      canonicalEdit(JSON.stringify({ ...JSON.parse(speedEdit), startMs, endMs: 900, speed }));
+    active.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await waitForUndoHistory();
+    active.store.record(present(id), null);
+    writeEdit(a.id, trimmed(100, 2), id);
+    await waitForUndoHistory();
+    project(id, () =>
+      conn.runSync(
+        'UPDATE segments SET edit_state = ?, edited_duration_ms = 350 WHERE id = ?',
+        trimmed(200, 2),
+        a.id,
+      ),
+    );
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(clipRows(id)[0].editState).toBe(trimmed(200, 1));
+    const redo = open(id);
+    redo.store.redo(present(id), (diff) => apply(id, diff));
+    await redo.close();
+    expect(clipRows(id)[0].editState).toBe(trimmed(200, 2));
+  });
+
+  it.each([
+    { change: 'a crop on the rotated picture', patch: { crop: { x: 0, y: 0, w: 0.75, h: 1 } } },
+    {
+      change: 'a new split window',
+      patch: { startMs: 300, baseWindow: { startMs: 300, endMs: 1000 } },
+    },
+  ])('does not replay an earlier rotation across $change', async ({ patch }) => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const active = open(id);
+    const rotated = { ...JSON.parse(speedEdit), speed: 1, rotation: 1 };
+    active.store.record(present(id), null);
+    writeEdit(a.id, canonicalEdit(JSON.stringify(rotated)), id);
+    await waitForUndoHistory();
+    const remote = canonicalEdit(JSON.stringify({ ...rotated, ...patch }));
+    project(id, () =>
+      conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', remote, a.id),
+    );
+    expect(active.store.getState().past).toEqual([]);
+    await active.close();
+    expect(saved(id)).toBeNull();
+  });
+
   it('does not publish a rolled-back projection and removes Redo of the same remote field on commit', async () => {
     const id = await createDraft();
     const a = await add(id, 'a');

@@ -1,5 +1,5 @@
 import type { Segment, VoiceoverTake } from '@/db/schema';
-import { canonicalEdit } from '@/utils/segment-window';
+import { canonicalEdit, parseEdit, segmentDefaults, type ParsedEdit } from '@/utils/segment-window';
 
 import { diffSnapshot, restoreOrder, type Present, type Step } from './editor-history';
 
@@ -10,6 +10,52 @@ type Rows = {
 };
 
 const editKey = (row: Segment) => (row.editedFilename ? null : canonicalEdit(row.editState));
+
+/** Compute the peer's patch once, then apply it to each local Undo and Redo snapshot. */
+function projectEdit(a: Segment, b: Segment, sourceChanged: boolean) {
+  const key = editKey(b);
+  const defaults = segmentDefaults(b);
+  const before = parseEdit(editKey(a)) ?? segmentDefaults(a);
+  const after = parseEdit(key) ?? defaults;
+  // A split window identifies a new source in the shared document. Old edits no longer apply.
+  if (
+    sourceChanged ||
+    b.editedFilename ||
+    JSON.stringify(before.baseWindow) !== JSON.stringify(after.baseWindow)
+  )
+    return { windowChanged: true, apply: () => key };
+
+  const patch: Partial<ParsedEdit> = {};
+  // Trims are one interval. A hold also belongs to a particular out-point.
+  const windowChanged =
+    before.startMs !== after.startMs || before.endMs !== after.endMs || a.holdEndMs !== b.holdEndMs;
+  if (windowChanged) {
+    patch.startMs = after.startMs;
+    patch.endMs = after.endMs;
+  }
+  if (before.speed !== after.speed) patch.speed = after.speed;
+  if (before.muted !== after.muted) patch.muted = after.muted;
+  // Crops use the rotated and flipped frame. Never replay a saved crop on another orientation.
+  const rotated = before.rotation !== after.rotation;
+  const flipped = before.flipped !== after.flipped;
+  const cropped = JSON.stringify(before.crop) !== JSON.stringify(after.crop);
+  if (rotated || flipped || cropped) {
+    patch.crop = after.crop;
+    if (rotated || after.crop) patch.rotation = after.rotation;
+    if (flipped || after.crop) patch.flipped = after.flipped;
+  }
+
+  const defaultKey = canonicalEdit(JSON.stringify(defaults));
+  return {
+    windowChanged,
+    apply(value: string | null) {
+      const saved = parseEdit(value) ?? defaults;
+      const merged = canonicalEdit(JSON.stringify({ ...saved, ...patch }));
+      // Keep the live representation of an explicit default, so Reset cannot create a no-op step.
+      return merged === defaultKey && !defaults.baseWindow && key !== defaultKey ? null : merged;
+    },
+  };
+}
 
 // Undo takes a simple addition out of the live rows, capturing its current title and
 // position for Redo. A projection can also fill in a recording's implicit lineage.
@@ -66,7 +112,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
   );
   const changedContent = new Set<string>();
   let renamedOrMoved = false;
-  const edits = new Map<string, string | null>();
+  const edits = new Map<string, ReturnType<typeof projectEdit>>();
   const captions = new Map<string, string | null>();
   for (const id of new Set([...old.keys(), ...live.keys()])) {
     const a = old.get(id);
@@ -82,7 +128,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
       a.stillImage !== b.stillImage ||
       a.stabilizationSource !== b.stabilizationSource;
     if (source || editKey(a) !== editKey(b) || a.holdEndMs !== b.holdEndMs)
-      edits.set(id, editKey(b));
+      edits.set(id, projectEdit(a, b, source));
     if (source || a.captionEdit !== b.captionEdit) captions.set(id, b.captionEdit);
     if (a.title !== b.title || a.order !== b.order) renamedOrMoved = true;
     if (additionContent(a) !== additionContent(b)) changedContent.add(id);
@@ -103,14 +149,17 @@ export function projectHistorySteps(before: Rows, after: Rows) {
         const next = {
           order: rebaseOrder(ids),
           edits: Object.fromEntries(
-            ids.map((id) => [id, edits.has(id) ? edits.get(id)! : snapshot.edits[id]]),
+            ids.map((id) => {
+              const edit = edits.get(id);
+              return [id, edit ? edit.apply(snapshot.edits[id]) : snapshot.edits[id]];
+            }),
           ),
           captions: Object.fromEntries(
             ids.map((id) => [id, captions.has(id) ? captions.get(id)! : snapshot.captions[id]]),
           ),
           captionY: before.captionY === after.captionY ? snapshot.captionY : after.captionY,
           fixedStillEnds: snapshot.fixedStillEnds?.filter(
-            (id) => ids.includes(id) && !edits.has(id),
+            (id) => ids.includes(id) && !edits.get(id)?.windowChanged,
           ),
         };
         if (!kept.length) {
