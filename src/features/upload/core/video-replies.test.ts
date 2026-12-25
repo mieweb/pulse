@@ -99,15 +99,57 @@ it.each([
   expect(await loadVideoReplies(uri, signal, 51)).toBeNull();
 });
 
-it('distinguishes a valid empty thread from disabled access, network loss and cancellation', async () => {
+it('distinguishes a valid empty thread from disabled access, redirects and cancellation', async () => {
   const network = jest
     .spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ replies: [] }))
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
-    .mockRejectedValueOnce(new Error(uri))
+    .mockResolvedValueOnce(new Response('broken JSON'))
     .mockResolvedValueOnce({ status: 200, redirected: true } as Response);
   expect(await loadVideoReplies(uri, signal)).toEqual({ replies: [] });
   for (let i = 0; i < 3; i++) expect(await loadVideoReplies(uri, signal)).toBeNull();
   expect(await loadVideoReplies(uri, AbortSignal.abort())).toBeNull();
   expect(network).toHaveBeenCalledTimes(4);
+});
+
+it.each([408, 429, 500, 502, 503, 504])(
+  'allows retrying an earlier page after HTTP %i',
+  async (status) => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
+    expect(await loadVideoReplies(uri, signal, 51)).toBe('retry');
+  },
+);
+
+it.each([401, 403, 404, 410, 426])('drops access to the thread after HTTP %i', async (status) => {
+  jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
+  expect(await loadVideoReplies(uri, signal, 51)).toBeNull();
+});
+
+it('allows retry after timeout or network loss without exposing the native exception', async () => {
+  const network = jest
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new Error(uri))
+    .mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(Response.json({ replies: [reply] }));
+  expect(await loadVideoReplies(uri, signal, 51)).toBe('retry');
+  expect(await loadVideoReplies(uri, signal, 51)).toBe('retry');
+  expect(await loadVideoReplies(uri, signal, 51)).toMatchObject({
+    replies: [{ artifactId: child }],
+  });
+  expect(network.mock.calls.map(([url]) => url)).toEqual(
+    Array(3).fill(source + '/replies?before=51'),
+  );
+});
+
+it('does not retry a cancelled request or a failure from a different origin', async () => {
+  const controller = new AbortController();
+  jest
+    .spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error(uri);
+    })
+    .mockResolvedValueOnce({ status: 503, url: 'https://other.invalid' } as Response);
+  expect(await loadVideoReplies(uri, controller.signal, 51)).toBeNull();
+  expect(await loadVideoReplies(uri, signal, 51)).toBeNull();
 });

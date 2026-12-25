@@ -11,14 +11,13 @@ import {
   isPublicVideo,
   loadVideoReplies,
   registerReplySource,
-  type VideoReplyPage,
 } from '@/features/upload/core/video-replies';
 import { preparePlayback } from '@/features/upload/pairing/watch-link';
 import { formatCount, formatDuration } from '@/utils/format';
 import type { ExampleBeat } from './example-beats';
 import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
-import { threadEntries } from './thread-entries';
+import { applyReplyPage, type SharedThread, threadEntries } from './thread-entries';
 
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
 export function WatchThread({
@@ -47,7 +46,7 @@ export function WatchThread({
   height: number;
 }) {
   const [drafts, setDrafts] = useState<ReturnType<typeof watchReplies>>([]);
-  const [shared, setShared] = useState<VideoReplyPage | null>(null);
+  const [shared, setShared] = useState<SharedThread | null>(null);
   const [request, setRequest] = useState<{ before?: number } | null>(null);
   const publicVideo = isPublicVideo(uri);
   useScreenFocusEffect(
@@ -61,11 +60,7 @@ export function WatchThread({
     const controller = new AbortController();
     void loadVideoReplies(uri, controller.signal, request.before).then((page) => {
       if (controller.signal.aborted) return;
-      setShared((previous) =>
-        page && previous && request.before !== undefined
-          ? { ...page, replies: [...previous.replies, ...page.replies] }
-          : page,
-      );
+      setShared((previous) => applyReplyPage(previous, page, request.before));
       setRequest(null);
     });
     return () => controller.abort();
@@ -85,6 +80,12 @@ export function WatchThread({
   const replyCount = entries.length - beats.length;
   const more = shared?.nextBefore !== undefined;
   const compact = fontScale > 1.3;
+  const pageAction = request
+    ? 'Loading…'
+    : shared?.retryEarlier
+      ? 'Retry loading earlier replies'
+      : 'Load earlier replies';
+  const shortPageAction = shared?.retryEarlier ? 'Retry' : 'Load more';
   const number = replyCount.toLocaleString() + (more ? '+' : '');
   const count = more ? number + ' replies' : formatCount(replyCount, 'reply', 'replies');
   const title = expanded
@@ -111,10 +112,14 @@ export function WatchThread({
             more ? (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={pageAction}
+                accessibilityState={{ disabled: !!request, busy: !!request }}
                 style={styles.more}
                 disabled={!!request}
                 onPress={() => setRequest({ before: shared?.nextBefore })}>
-                <Text style={styles.text}>{request ? 'Loading…' : 'Load earlier replies'}</Text>
+                <Text style={styles.text} accessibilityLiveRegion="polite">
+                  {compact && !request ? shortPageAction : pageAction}
+                </Text>
               </Pressable>
             ) : publicVideo && (!shared || !replyCount) ? (
               <Text style={styles.notice} accessibilityLiveRegion="polite">

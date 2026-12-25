@@ -1,6 +1,6 @@
 import { expect, it } from '@jest/globals';
 
-import { threadEntries } from './thread-entries';
+import { applyReplyPage, threadEntries } from './thread-entries';
 
 const beats = [
   { title: 'One', startMs: 0 },
@@ -10,6 +10,37 @@ const drafts = [
   { id: 'local', name: 'My draft', atMs: 4_000 },
   { id: 'sent', name: 'My reply', atMs: 2_000, publishedArtifactId: 'video' },
 ];
+
+const first = {
+  replies: [{ artifactId: 'video', atMs: 2_000, url: 'https://example.org/video' }],
+  nextBefore: 51,
+};
+
+it('keeps all loaded pages and the exact cursor for retry, then appends the earlier page once', () => {
+  const earlier = { artifactId: 'earlier', atMs: 1_000, url: 'https://example.org/earlier' };
+  const loaded = applyReplyPage(first, { replies: [earlier], nextBefore: 12 }, first.nextBefore);
+  const failed = applyReplyPage(loaded, 'retry', 12);
+  expect(failed).toEqual({
+    replies: [...first.replies, earlier],
+    nextBefore: 12,
+    retryEarlier: true,
+  });
+  expect(threadEntries([], drafts, failed, 5_000)).toEqual(
+    threadEntries([], drafts, loaded, 5_000),
+  );
+  const last = { replies: [{ artifactId: 'last', atMs: 0, url: 'https://example.org/last' }] };
+  const complete = applyReplyPage(failed, last, failed?.nextBefore);
+  expect(complete).toEqual({ replies: [...first.replies, earlier, ...last.replies] });
+  expect(applyReplyPage(complete, last, 12)).toBe(complete);
+});
+
+it('clears shared links on denial or disablement and starts fresh on refresh', () => {
+  const failed = applyReplyPage(first, 'retry', first.nextBefore);
+  expect(applyReplyPage(failed, null, first.nextBefore)).toBeNull();
+  expect(applyReplyPage(failed, { replies: [] })).toEqual({ replies: [] });
+  expect(applyReplyPage(failed, 'retry')).toBeNull();
+  expect(applyReplyPage(null, 'retry')).toBeNull();
+});
 
 it('interleaves beats and replies at the original playhead, preferring a playable published copy', () => {
   const entries = threadEntries(

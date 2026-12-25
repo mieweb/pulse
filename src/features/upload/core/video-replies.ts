@@ -9,6 +9,7 @@ export type VideoReplyPage = {
   replies: { artifactId: string; atMs: number; url: string }[];
   nextBefore?: number;
 };
+export type VideoReplyResult = VideoReplyPage | 'retry' | null;
 
 const prefix = PUBLIC_VAULT_SERVER + '/artifacts/';
 function credentials(uri: string) {
@@ -49,12 +50,13 @@ export function videoReplyTarget(draftId: string): VideoReplyTarget | null {
   return active ? { artifactId: active.artifactId, atMs: parent.atMs, token: active.token } : null;
 }
 
-/** Public host only. A private movie, disabled feature or failed request leaves local drafts intact. */
+/** Only transient failures permit retrying an earlier page with its existing cursor.
+ * A denied, disabled or invalid thread must discard previously shared links. */
 export async function loadVideoReplies(
   uri: string,
   signal: AbortSignal,
   before?: number,
-): Promise<VideoReplyPage | null> {
+): Promise<VideoReplyResult> {
   const parent = credentials(uri);
   if (
     !parent ||
@@ -66,15 +68,25 @@ export async function loadVideoReplies(
     artifactUrl(PUBLIC_VAULT_SERVER, parent.artifactId) +
     '/replies' +
     (before ? '?before=' + before : '');
+  let body: string;
   try {
     const response = await publishFetch(url, {
       headers: { ...clientHeaders(), Authorization: 'Bearer ' + parent.token },
       cache: 'no-store',
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     });
-    if (response.status !== 200 || response.redirected || (response.url && response.url !== url))
+    if (signal.aborted || response.redirected || (response.url && response.url !== url))
       return null;
-    const page = await response.json();
+    if (response.status === 408 || response.status === 429 || response.status >= 500)
+      return 'retry';
+    if (response.status !== 200) return null;
+    body = await response.text();
+  } catch {
+    // Native networking errors may contain credentials. Never surface the exception.
+    return signal.aborted ? null : 'retry';
+  }
+  try {
+    const page = JSON.parse(body);
     if (signal.aborted || !Array.isArray(page?.replies) || page.replies.length > 50) return null;
     const nextBefore = page.nextBefore;
     if (
@@ -105,7 +117,6 @@ export async function loadVideoReplies(
     }
     return { replies, nextBefore };
   } catch {
-    // Native networking errors may contain credentials. Playback remains available offline.
     return null;
   }
 }

@@ -1,9 +1,23 @@
 import type { watchReplies } from '@/db/drafts';
-import type { VideoReplyPage } from '@/features/upload/core/video-replies';
+import type { VideoReplyPage, VideoReplyResult } from '@/features/upload/core/video-replies';
 import type { ExampleBeat } from './example-beats';
 
 type Entry = ExampleBeat &
   ({ beat: number } | { draftId: string } | { artifactId: string; sharedIndex: number });
+
+export type SharedThread = VideoReplyPage & { retryEarlier?: boolean };
+
+export function applyReplyPage(
+  previous: SharedThread | null,
+  page: VideoReplyResult,
+  before?: number,
+): SharedThread | null {
+  if (page === null) return null;
+  if (before === undefined) return page === 'retry' ? null : page;
+  if (!previous || previous.nextBefore !== before) return previous;
+  if (page === 'retry') return { ...previous, retryEarlier: true };
+  return { ...page, replies: [...previous.replies, ...page.replies] };
+}
 
 /** A published copy replaces its local row only while that copy is available to play.
  * Keep view credentials out of list data and keys. The player looks them up on tap. */
