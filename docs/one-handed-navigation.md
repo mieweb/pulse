@@ -7,6 +7,31 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Browse library
+
+From Home, open **About**, scroll to **Backups & logs** and tap **Browse library**.
+The full-width row sits below the backup actions. **Close** in the browser returns to Home.
+The [library guide](persistence.md#browse-the-library) covers search, files and rescanning.
+
+| Platform | Home before | Home now | Backups & logs |
+| --- | --- | --- | --- |
+| iPhone 17 simulator, iOS 26.0 | [Folder beside +](images/library-catalog/home-before-move.png) | [New project](images/library-catalog/home.png) | [Browse library](images/library-catalog/about.png) |
+| Android 16 emulator | [Folder beside +](images/library-catalog/android-home-before.png) | [New project](images/library-catalog/android-home.png) | [Browse library](images/library-catalog/android-about.png) |
+
+On iPhone, **On disk → Shared Pulses → Library** returned to the same tab.
+The [second beat](images/library-catalog/browse.png) opened in the editor at 0:05.
+Closing the editor returned to Home. On Android, system Back closed the browser.
+The **+** button still opened New project.
+
+The row remained in the lower half after scrolling to the end of About at default text size,
+[Accessibility Extra Large on iPhone](images/library-catalog/about-large.png) and
+[200% text on Android](images/library-catalog/android-about-large.png). It measured 354 × 47
+points on iPhone at default size and 354 × 65 points with larger text. Both larger-text
+checks opened the browser and closed it to Home.
+
+The existing upper About button remains part of the library actions audit below.
+Physical reach with either hand, spoken VoiceOver and TalkBack, and RTL remain unverified.
+
 ## Publishing to a Vault (#434)
 
 From Export, the full-width **Publish** button opens a bottom sheet. The sheet names the server before it sends anything. **Next destination**, **Publish** and **Cancel** sit below the scrollable server details. A transfer has a full-width **Cancel upload** button and a paused transfer adds **Retry upload**. After completion, **Watch** and **Share link** are available above Back. Paired destinations with a host return have a lower **More actions** button. The final share sheet belongs to the OS.

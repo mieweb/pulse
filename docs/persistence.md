@@ -17,8 +17,10 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 ## Browse the library
 
-Use the folder button beside **New project**. **All beats** searches beat and project titles across
-the active library, including beats with missing media. Tap an existing draft's beat to open it.
+On Home, open **About** and scroll to **Backups & logs**. Tap **Browse library**.
+**Close** returns to Home. See the [phone layouts](one-handed-navigation.md#browse-library).
+**All beats** searches beat and project titles across the active library, including beats with
+missing media. Tap an existing draft's beat to open it.
 **On disk** lists every file under `drafts/` and its subfolders. Search by path or owner. Two beats
 can use the same file. A dropped recording stays unassigned until someone adds it to a project.
 
@@ -40,11 +42,12 @@ the editor is unreadable, both listings may appear until the link is repaired. Y
 export, share or delete unrelated private drafts. A successful rescan clears the warning.
 Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
 
-The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
-[Home after](images/library-catalog/after.png), [All beats](images/library-catalog/beats.png),
-[On disk](images/library-catalog/files.png) and [search with extra-large accessibility text](images/library-catalog/search.png).
-The search field, view switches, Rescan and Close are at the bottom. The simulator covered default
-and enlarged text. VoiceOver, RTL, small phones and physical reach with either hand remain unverified.
+The search field, view switches, Rescan and Close are at the bottom.
+The original iPhone 17 Pro simulator check on iOS 27.3 covered
+[All beats](images/library-catalog/beats.png), [On disk](images/library-catalog/files.png)
+and [search with extra-large accessibility text](images/library-catalog/search.png).
+The earlier [Home comparison](images/library-catalog/before.png) and
+[folder shortcut](images/library-catalog/after.png) predate the move to About.
 
 ## Edit a Pulse together
 
@@ -60,7 +63,8 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
      person with the same code. Otherwise tap **Decline**. Anyone nearby may see the name you
      announce. The offer closes after two minutes, when you leave or when someone requests it.
    - **By private link**, tap **Share privately** and send the invitation to one person. They can
-     open it directly or paste it in **+ → Collaborate** or **Library → Shared Pulses → Join**,
+     open it directly or paste it in **+ → Collaborate** or
+     [**Browse library**](#browse-the-library) **→ Shared Pulses → Join**,
      enter their name and tap **Join**.
      A device with this project already in its library leaves the invitation available for
      someone else. The first new participant to join claims it. Unused links expire after ten
@@ -102,7 +106,8 @@ its Undo and Redo history.
 
 If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
 opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before
-reconnecting. A previously shared original may still appear under **Library → On disk** in the
+reconnecting. A previously shared original may still appear under
+[**Browse library**](#browse-the-library) **→ On disk** in the
 project's `media/` folder, even with **No known references**. This view only lists files. Preserve
 the app and project while checking for a recoverable copy.
 
@@ -127,7 +132,8 @@ identify the shared one. Pulse never assumes two projects belong together based 
 **Sync errors.** Open **Sharing** for details. If a single edit is too large to send, it stays
 on this device. Undo it or make a smaller change to resume syncing. Recordings transfer separately.
 
-**Recovery.** Tap **Recovery required** on Home or select the project in **Library → Shared Pulses**.
+**Recovery.** Tap **Recovery required** on Home or select the project in
+[**Browse library**](#browse-the-library) **→ Shared Pulses**.
 When Pulse can verify the previous revision, it lists its beats and pauses sync.
 Choose **Save private draft** to put that cut on Home. Conflicting trims use the last agreed range.
 The shared files, proposals and membership stay intact. Keep all original media for recovery.

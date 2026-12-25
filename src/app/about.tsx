@@ -411,6 +411,23 @@ export default function AboutScreen() {
               <ThemedText themeColor="accent">Save library backup to device</ThemedText>
             </Pressable>
           )}
+          <Pressable
+            onPress={() => router.dismissTo({ pathname: '/', params: { browse: 'library' } })}
+            disabled={sharing !== null}
+            accessibilityRole="button"
+            accessibilityLabel="Browse library"
+            accessibilityHint="Find beats across projects and see files on this device"
+            accessibilityState={{ disabled: sharing !== null }}
+            testID="about.library"
+            style={({ pressed }) => [
+              styles.inlineButton,
+              pressed && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <Icon name="folder" size={18} tintColor={theme.accent} scalesWithText />
+            <ThemedText themeColor="accent" style={styles.linkLabel}>
+              Browse library
+            </ThemedText>
+          </Pressable>
           <ThemedText type="footnote" themeColor="textSecondary" style={styles.note}>
             Recent app activity, kept on this device ({formatCount(logCount, 'entry', 'entries')}).
             Upload tokens are removed before anything is saved.

@@ -12,9 +12,9 @@ import { formatCount, hostOf } from '@/utils/format';
 
 import { useDestinations } from './use-destinations';
 
-/** The home screen's Library and + buttons (`styles.fab` in app/index.tsx): 60pt square, `Spacing.four` from the right. */
+/** Home's New project button (`styles.fab` in drafts-screen.tsx). */
 const FAB_SIZE = 60;
-const FAB_CLEARANCE = Spacing.four + 2 * (FAB_SIZE + Spacing.three);
+const FAB_CLEARANCE = Spacing.four + FAB_SIZE + Spacing.three;
 /** Longest the pill gets on wide screens, so it stays a pill rather than a bar. */
 const PILL_MAX_WIDTH = 280;
 
@@ -44,7 +44,7 @@ export function DestinationsFloat() {
   const single = destinations.length === 1;
 
   return (
-    // The lane runs from the left margin to just short of the Library button, so a long host truncates
+    // The lane runs from the left margin to just short of New project, so a long host truncates
     // instead of sliding under it; taps outside the pill fall through to the list.
     <View pointerEvents="box-none" style={[styles.lane, { bottom: insets.bottom + Spacing.four }]}>
       <Pressable

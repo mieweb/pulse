@@ -31,7 +31,8 @@ the combined toolbar, existing-project entry, Summary and persistent Undo/Redo o
 access group. It starts with an empty library. The regular Pulse keeps its recording app group,
 camera and broadcast extensions, universal links and `pulsecam` scheme. Pulse Nearby registers
 `pulsenearby` and its own bundle ID. Open a private `pulsenearby://` invitation in the test app, or paste the
-link into **Library → Shared Pulses → Join**. Update both participants before testing live edits.
+link into [**Browse library**](../persistence.md#browse-the-library) **→ Shared Pulses → Join**.
+Update both participants before testing live edits.
 
 Use a fresh checkout with the native submodules available and no generated `ios/` directory.
 Expo uses the generated project for subsequent builds, so changing environment variables alone
