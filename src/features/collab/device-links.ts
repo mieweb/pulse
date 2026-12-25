@@ -13,6 +13,9 @@ const device = z.strictObject({
   channel: identifier,
   secret: memberSchema.shape.secret,
   listen: z.boolean(),
+  // A staged link may expire. Once we send a durable receipt the peer may
+  // already be using this key, even if its own receipt never reached us.
+  enrollment: z.optional(z.union([z.strictObject({ expires: z.int() }), z.literal('committed')])),
 });
 const record = z.strictObject({
   version: z.literal(1),
@@ -27,7 +30,8 @@ type Snapshot = {
 };
 type Pending = Key & {
   code: string;
-  peer?: Device;
+  replacement?: Device;
+  expires: number;
   name: string;
   listen: boolean;
   timer: ReturnType<typeof setTimeout>;
@@ -55,7 +59,11 @@ export class DeviceLinks {
   private pending?: Pending;
   private active = true;
   private unsubscribe?: () => void;
-  private connections = new Map<string, 'waiting' | 'open' | 'identified' | 'connected'>();
+  private connections = new Map<
+    string,
+    'waiting' | 'open' | 'identified' | 'committed' | 'connected'
+  >();
+  private recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private listeners = new Set<() => void>();
   private snapshot: Snapshot = { devices: [], error: null };
 
@@ -74,11 +82,13 @@ export class DeviceLinks {
 
   private publish(error: string | null = this.snapshot.error) {
     this.snapshot = {
-      devices: (this.devices ?? []).map(({ id, name, channel }) => ({
-        id,
-        name,
-        connected: this.connections.get(channel) === 'connected',
-      })),
+      devices: (this.devices ?? [])
+        .filter((d) => !d.enrollment)
+        .map(({ id, name, channel }) => ({
+          id,
+          name,
+          connected: this.connections.get(channel) === 'connected',
+        })),
       error,
     };
     this.listeners.forEach((listener) => listener());
@@ -96,13 +106,25 @@ export class DeviceLinks {
           new Set(devices.map((d) => d.id)).size !== devices.length
         )
           throw new Error();
-        // A killed app may have staged credentials but never received the peer's receipt.
-        if (pending) this.store.save({ version: 1, devices });
-        this.devices = devices;
+        // The old preview's pending record has no deadline or commit protocol.
+        const live = devices.filter(
+          (d) => typeof d.enrollment !== 'object' || d.enrollment.expires > Date.now(),
+        );
+        if (pending || live.length !== devices.length)
+          this.store.save({ version: 1, devices: live });
+        this.devices = live;
       }
       this.unsubscribe ??= this.net.subscribe(this.receive);
       for (const peer of this.devices) {
-        if (!this.connections.has(peer.channel)) this.connect(peer);
+        if (this.connections.has(peer.channel)) continue;
+        this.connect(peer);
+        if (typeof peer.enrollment === 'object') {
+          const remaining = peer.enrollment.expires - Date.now();
+          this.recoveryTimers.set(
+            peer.channel,
+            setTimeout(() => this.disconnect(peer.channel), remaining),
+          );
+        }
       }
       this.publish(null);
     } catch {
@@ -116,8 +138,7 @@ export class DeviceLinks {
     if (this.pending) this.disconnect(this.pending.channel);
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    for (const channel of this.connections.keys()) this.net.stop(channel);
-    this.connections.clear();
+    for (const channel of this.connections.keys()) this.stop(channel);
     this.publish();
   }
 
@@ -140,7 +161,7 @@ export class DeviceLinks {
       throw new Error(invalid);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.disconnect(channel), expires - Date.now());
-      this.pending = { code, channel, secret, name, listen, timer, resolve, reject };
+      this.pending = { code, channel, secret, name, listen, expires, timer, resolve, reject };
       try {
         this.connect(this.pending);
       } catch {
@@ -158,23 +179,54 @@ export class DeviceLinks {
     this.devices = devices;
   }
 
-  private disconnect(channel: string, message = invalid) {
+  private cancelRecovery(channel: string) {
+    clearTimeout(this.recoveryTimers.get(channel));
+    this.recoveryTimers.delete(channel);
+  }
+
+  private stop(channel: string) {
+    this.cancelRecovery(channel);
+    if (this.connections.delete(channel)) this.net.stop(channel);
+  }
+
+  private rejectPending(channel: string, message = invalid) {
     const pending = this.pending;
     if (pending?.channel === channel) {
       this.pending = undefined;
       clearTimeout(pending.timer);
       pending.reject(new Error(message));
-      if (this.connections.has(channel) && this.connections.get(channel) !== 'waiting')
+    }
+  }
+
+  private disconnect(channel: string, message = invalid) {
+    const enrolling = this.pending?.channel === channel;
+    this.rejectPending(channel, message);
+    const peer = this.devices?.find((d) => d.channel === channel);
+    // A lost final receipt is ambiguous. Retain the committed key so that
+    // either side can finish the exchange when the apps next reconnect.
+    if (peer?.enrollment !== 'committed') {
+      if (
+        (enrolling || peer?.enrollment) &&
+        this.connections.has(channel) &&
+        this.connections.get(channel) !== 'waiting'
+      )
         this.notifyUnlink(channel);
-      if (pending.peer && this.devices) {
+      if (peer?.enrollment && this.devices) {
+        const remaining = this.devices.filter((d) => d.channel !== channel);
         try {
-          this.save(this.devices);
+          this.save(remaining);
         } catch {
-          this.publish(storageError);
+          // Retry a transient failure to remove abandoned credentials. Even if
+          // storage remains locked the staged record cannot outlive its offer.
+          try {
+            this.save(remaining);
+          } catch {
+            this.publish(storageError);
+          }
         }
       }
     }
-    if (this.connections.delete(channel)) this.net.stop(channel);
+    this.stop(channel);
     this.publish();
   }
 
@@ -206,39 +258,60 @@ export class DeviceLinks {
       }
       if (type === 'open') {
         this.connections.set(channel, 'open');
-        this.net.send(channel, 'device/1/' + identifier.parse(this.store.identity()));
+        this.net.send(channel, 'device/2/' + identifier.parse(this.store.identity()));
         return;
       }
       if (type !== 'message' || state === 'waiting') return;
       const pending = this.pending?.channel === channel ? this.pending : undefined;
       const saved = this.devices.find((d) => d.channel === channel);
+      const peer = saved ?? pending?.replacement;
       if (data === 'unlink') {
         if (saved && state !== 'open') this.save(this.devices.filter((d) => d.channel !== channel));
-        return this.disconnect(channel);
+        this.rejectPending(channel);
+        this.stop(channel);
+        return this.publish();
       }
       if (state === 'open') {
-        const id = /^device\/1\/([a-f0-9]{32})$/.exec(data ?? '')?.[1];
-        const expected = saved ?? pending?.peer;
-        if (!id || id === this.store.identity() || (expected && expected.id !== id))
+        const id = /^device\/2\/([a-f0-9]{32})$/.exec(data ?? '')?.[1];
+        if (!id || id === this.store.identity() || (peer && peer.id !== id))
           return this.disconnect(channel);
-        if (!expected) {
+        if (!peer) {
           if (!pending) return this.disconnect(channel);
-          if (this.devices.some((d) => d.id === id))
+          const previous = this.devices.find((d) => d.id === id);
+          if (previous && !previous.enrollment)
             return this.disconnect(
               channel,
               'Already linked. Unlink the old connection on both devices first.',
             );
-          const { name, secret, listen } = pending;
-          const peer = { id, name, channel, secret, listen };
-          this.store.save({ version: 1, devices: this.devices, pending: peer });
-          pending.peer = peer;
+          const { name, secret, listen, expires } = pending;
+          const candidate = { id, name, channel, secret, listen, enrollment: { expires } };
+          // The peer may have completed the original link and reject this retry.
+          // Keep its recoverable key until both sides accept the replacement.
+          if (previous) pending.replacement = candidate;
+          else this.save([...this.devices, candidate]);
         }
         this.connections.set(channel, 'identified');
         this.net.send(channel, 'ready');
-      } else if (state === 'identified' && data === 'ready') {
+      } else if (state === 'identified' && data === 'ready' && peer) {
+        if (typeof peer.enrollment === 'object') {
+          if (peer.enrollment.expires <= Date.now()) return this.disconnect(channel);
+          const previous = this.devices.find((d) => d.id === peer.id);
+          if (previous && !previous.enrollment) return this.disconnect(channel);
+          this.save([
+            ...this.devices.filter((d) => d !== previous),
+            { ...peer, enrollment: 'committed' },
+          ]);
+          if (previous && previous.channel !== channel) this.stop(previous.channel);
+          this.cancelRecovery(channel);
+        }
+        this.connections.set(channel, 'committed');
+        this.net.send(channel, 'committed');
+      } else if (state === 'committed' && data === 'committed' && saved) {
+        if (saved.enrollment) {
+          const { enrollment: _enrollment, ...confirmed } = saved;
+          this.save(this.devices.map((d) => (d === saved ? confirmed : d)));
+        }
         if (pending) {
-          if (!pending.peer) return this.disconnect(channel);
-          this.save([...this.devices, pending.peer]);
           this.pending = undefined;
           clearTimeout(pending.timer);
           pending.resolve();

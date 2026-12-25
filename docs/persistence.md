@@ -68,7 +68,11 @@ The earlier [Home comparison](images/library-catalog/before.png) and
 2. Check each device’s name. Choose **Show this device** on one. Anyone nearby can see that
    name for up to two minutes. On the other, choose **Find device** and tap the name.
 3. Compare all six digits in person. If they match, tap **Codes match** on both devices.
-   Otherwise, decline or cancel. Tap **Done** to see the connection status.
+   Otherwise, decline or cancel.
+4. Keep both apps open until each shows **Device linked**, then tap **Done** to see the status.
+
+If linking is interrupted, reopen both apps and check **My Devices**. If the device still
+doesn’t appear, update both apps and start a new link.
 
 Pulse remembers each pair and reconnects when both apps are open. Tap a device in **My Devices**
 and choose **Unlink** to stop reconnecting. If the other device is offline, remove the entry there

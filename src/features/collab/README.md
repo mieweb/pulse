@@ -128,12 +128,17 @@ account verification. The owner identity in the document is fixed. Permissions a
   local-network offer (TXT version 2, separate key derivation context and invitation format).
   Project offers keep version 1. Only project offers use the unversioned Wi-Fi Aware directory.
   After both users confirm the six digits, [device links](device-links.ts) exchange installation
-  IDs over a dedicated authenticated Nearby channel. Each side stages the peer ID, display name,
-  listener role and pair credentials in a separate [device-private record](private-record.ts).
-  Only a peer acknowledgement promotes a staged link to the saved list. Startup discards any
-  interrupted enrollment. Saved links check the peer ID again on reconnect. The channel accepts
-  only identification, acknowledgement and unlink messages. It grants no project membership,
-  file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
+  IDs over a dedicated authenticated Nearby channel. Both apps must support the `device/2`
+  handshake. Each side stages the peer ID, display name, listener role and pair credentials in
+  a separate [device-private record](private-record.ts). After exchanging `ready`, each side
+  saves the key durably before sending `committed`. Only the peer’s `committed` receipt lets
+  Pulse show the link and report success.
+  On restart, an unfinished link repeats the handshake with the same peer. The original offer
+  deadline applies until the local commit. A committed key survives a lost receipt because the
+  peer may have completed the link. A fresh pairing can replace an unfinished attempt after
+  both devices accept the retry. Completed links check the peer ID again on every reconnect.
+  The channel accepts only identification, acknowledgement and unlink messages. It grants no
+  project membership, file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
   either use of Nearby from replacing the other’s connections.
 - **Nearby project offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
