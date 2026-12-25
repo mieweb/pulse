@@ -822,11 +822,21 @@ Before reserving an anonymous upload, Pulse prepares the files for the selected 
 
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
 
+If a Vault stops accepting the saved format, HTTP 415 ends the attempt. Pulse clears the transfer and unlocks the draft, including when resuming after a restart. The user can publish to another Vault. Pulse never changes formats or destinations on its own.
+
 Pulse saves each completed delivery’s playback URL and Huddle return in SecureStore when available. On republish, it writes the receipt to a second slot and selects that slot in the SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous playback link available after relaunch.
 
 A token-protected legacy Vault can accept the video without offering playback links. A newer paired Vault can also keep the video private by returning HTTP 403 on the view-link request. Pulse records the private delivery as complete, clears the previous playback action from Home and Export, and offers the return to the originating Huddle when supplied. If secure storage is unavailable when a legacy upload finishes, the video stays delivered and the prior playback link stays cleared after relaunch. On launch, Pulse also discards a saved artifact URL from an older build if the completed delivery names a different Vault or artifact. A temporary view-link failure keeps the transfer available for Retry without sending the video again.
 
 Cancel releases the local draft and records its pending TUS deletions in the same transaction. If a create request is still in flight, Pulse keeps the cleanup record and owner credential until the request settles. It records any late TUS Location before requesting deletion. After a network interruption or a temporarily locked Keychain, a later launch uses the saved credential to finish cleanup. If the create response never reaches the phone, removal depends on the Vault’s retention policy for abandoned uploads. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
+
+### Published playback links
+
+**Watch** uses the saved Vault URL. The native player streams the video and separately reads up to the first 1 MiB for the published MP4’s XMP beat markers. An unreadable or incomplete chapter list leaves the normal player controls available. The bundled [format example](../pages/mp4-format.html) uses the same player with its own local chapter list.
+
+For a public PulseVault view link, the app checks the bare `https://mieweb.github.io/pulse/watch` page before sharing or copying a link. It caches a successful HTML response for the session. If the page is unavailable or the check times out, the app shares the original Vault URL. Other Vaults always keep their own URLs and skip the check.
+
+A public watch link carries the artifact UUID and read-only token in `#id=…&token=…`. The fragment stays out of the Pages request. The [browser player](../pages/watch.html) and [native handler](../src/features/upload/pairing/watch-link.ts) accept only that format and construct playback URLs on the public Vault. The page also offers `pulsecam:///watch` with the same fragment. The app passes a temporary request number to the player so navigation history contains no token. Opening the link neither pairs a Vault nor imports a draft.
 
 ## Upload outbox (PulseKit)
 

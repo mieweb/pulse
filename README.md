@@ -199,8 +199,9 @@ On **Export**, the summary above the preview shows the clip count, duration and 
 - A place link can supply an optional URL-encoded `description` for a new project, for example
   `&description=Inspect%20the%20bridge%20deck`. Pulse accepts up to 500 Unicode code points
   of plain text. Reopening a project from a link preserves its existing description.
-- Before publishing, Pulse checks the selected Vault’s capabilities. It sends one `kind=video` artifact marked `pulseFormat=mp4-v1` when the Vault advertises `singleFileMp4: true`. Otherwise it sends the video with related artifacts. If discovery fails, the picker keeps the destination available for retry.
-- Export offers **Watch** and **Share link** when a read-only playback link is available. The draft’s ⋯ menu on Home also offers its link.
+- Before publishing, Pulse checks the selected Vault’s capabilities. It sends one `kind=video` artifact marked `pulseFormat=mp4-v1` when the Vault advertises `singleFileMp4: true`. Otherwise it sends the video with related artifacts. If discovery fails, the picker keeps the destination available for retry. If the Vault later rejects the saved format (HTTP 415), Pulse unlocks the draft so you can publish elsewhere.
+- **Watch** opens the published video inside Pulse Camera from Export or the draft’s ⋯ menu on Home. Tap a beat to jump to its start. Videos without supported chapter metadata still play. Tap Close to return.
+- When the public watch page is available, **Share link** and the clipboard offer a link that opens in Pulse Camera on supported devices or plays in a browser without an account. Private Vaults keep their own playback URLs. [How playback links work](docs/persistence.md#published-playback-links)
 - Bearer tokens stored in the secure keychain, never in the database
 
 ## Platform support
