@@ -23,6 +23,7 @@ export type StackItem = {
   /** The editor opens on this clip (a clip tapped in the recorder, or the edit entry's clipId). */
   clipId?: string;
   narrateStillId?: string;
+  playOnOpen?: boolean;
   /**
    * A recorder: its insert cursor starts here (the editor's "Record a clip here"). An editor: it
    * opens at this boundary (the recorder's insert cursor, on its Edit).
@@ -31,7 +32,7 @@ export type StackItem = {
 };
 
 /** What a screen pushed by an event opens with. */
-export type PushedWith = Pick<StackItem, 'clipId' | 'anchor' | 'narrateStillId'>;
+export type PushedWith = Pick<StackItem, 'clipId' | 'anchor' | 'narrateStillId' | 'playOnOpen'>;
 
 export type FlowSnapshot = { readonly state: FlowState; readonly items: readonly StackItem[] };
 
@@ -44,7 +45,7 @@ export function stackItems(
   prev: readonly StackItem[],
   stack: readonly FlowScreen[],
   newKey: (screen: FlowScreen) => string,
-  { clipId, anchor, narrateStillId }: PushedWith = {},
+  { clipId, anchor, narrateStillId, playOnOpen }: PushedWith = {},
 ): StackItem[] {
   let kept = 0;
   while (kept < prev.length && kept < stack.length && prev[kept].screen === stack[kept]) kept++;
@@ -55,6 +56,7 @@ export function stackItems(
       screen,
       ...(screen === 'editor' && clipId ? { clipId } : null),
       ...(screen === 'editor' && narrateStillId ? { narrateStillId } : null),
+      ...(screen === 'editor' && playOnOpen ? { playOnOpen } : null),
       ...((screen === 'recorder' || (screen === 'editor' && !clipId)) && anchor
         ? { anchor }
         : null),
@@ -123,17 +125,14 @@ export function createFlowStore(opts: {
     dispatch(event: FlowEvent): void {
       const state = flowReducer(snapshot.state, event);
       if (state === snapshot.state) return;
-      const pushed: PushedWith =
-        event.type === 'addClips'
-          ? { anchor: event.anchor }
-          : event.type === 'edit' && event.at
-            ? 'clipId' in event.at
-              ? {
-                  clipId: event.at.clipId,
-                  narrateStillId: event.at.voiceover ? event.at.clipId : undefined,
-                }
-              : { anchor: event.at.anchor }
-            : {};
+      let pushed: PushedWith = {};
+      if (event.type === 'addClips') pushed = { anchor: event.anchor };
+      if (event.type === 'edit' && event.at) {
+        const at = event.at;
+        if ('anchor' in at) pushed = { anchor: at.anchor };
+        else if ('play' in at) pushed = { playOnOpen: true };
+        else pushed = { clipId: at.clipId, narrateStillId: at.voiceover ? at.clipId : undefined };
+      }
       const items =
         state.stack === snapshot.state.stack
           ? snapshot.items

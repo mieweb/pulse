@@ -862,7 +862,8 @@ class PulseKit private constructor(context: Context) {
     val open = flow ?: return respond(ReplyEnvelope.success(req.callId))
     val args = LinkedHashMap(req.args)
     if (args["reason"] == null) args["reason"] = PulseJson.Str("host")
-    runtime.sendCommand("close", PulseJson.Obj(args))
+    val id = runtime.sendCommand("close", PulseJson.Obj(args))
+    open.photoCloseId = if (args["discard"]?.bool == true) null else id
     if (open.forceClose == null) armForceClose(open)
     respond(ReplyEnvelope.success(req.callId))
   }
@@ -947,6 +948,18 @@ class PulseKit private constructor(context: Context) {
     if (sending != null && sending != open.sending) {
       open.sending = sending
       if (open.forceClose != null) armForceClose(open)
+    }
+    val photo = message["photoClose"]
+    if (open.photoCloseId != null && photo?.get("callId")?.string == open.photoCloseId &&
+      open.forceClose != null
+    ) {
+      when (photo?.get("state")?.string) {
+        "saving" -> armForceClose(open)
+        "blocked" -> {
+          open.forceClose?.let { cancel(it) }
+          open.forceClose = null
+        }
+      }
     }
     val statusBar = message["statusBar"]?.string
     presenter.applyUi(UiState(statusBar, message["statusBarHidden"]?.bool, hasTake))
@@ -1143,6 +1156,9 @@ internal class PulseKitFlow(
 
   /** `close`'s 5 s deadline, once a close came. */
   var forceClose: Runnable? = null
+
+  /** Only the current non-discard close may wait for a photo or refuse to leave it behind. */
+  var photoCloseId: String? = null
 
   /**
    * The `pulse.cmd` callIds sent while this flow was open; `finish` drops the ones still waiting,

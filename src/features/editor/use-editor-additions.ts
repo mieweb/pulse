@@ -37,6 +37,11 @@ type ActiveMediaBatch = {
   end: () => void;
 };
 
+function placementDeadline(goal: PlayheadGoal, behind = false) {
+  // Building a large preview can take longer than an ordinary playhead correction.
+  return 'previewClipIds' in goal ? Infinity : Date.now() + (behind ? 1500 : 5000);
+}
+
 function closeMediaBatch(batch: ActiveMediaBatch) {
   if (batch.closed) return;
   batch.closed = true;
@@ -60,6 +65,8 @@ export function useEditorAdditions({
   focused,
   view,
   previewReady,
+  playOnOpen,
+  getTransportIntent,
   pause,
   seekTo,
   recordAdded,
@@ -83,8 +90,10 @@ export function useEditorAdditions({
   view: EditorView;
   /** The native preview is ready with this clip list, rather than the pre-insert timeline. */
   previewReady: boolean;
+  playOnOpen?: boolean;
+  getTransportIntent: () => number;
   pause: () => void;
-  seekTo: (ms: number) => void;
+  seekTo: (ms: number, options?: { playOnLanding: boolean }) => void;
   /** One undo step for an addition. */
   recordAdded: (ids: string[], splits?: readonly SplitReceipt[], batchKey?: string) => void;
   /** Prevent Undo/Redo while preparing a batch; its first commit creates the history step. */
@@ -165,14 +174,30 @@ export function useEditorAdditions({
   }, [draftId]);
   // A goal not reached yet: its clip not in the list, or placed by a list a beat behind the clips
   // just added. Tried again as the clips change, until `until`.
-  const pendingGoal = useRef<{ goal: PlayheadGoal; until: number } | null>(null);
-  /** The playhead to `goal` (`playheadGoalMs`); false while its clip isn't in the list yet. */
+  const pendingGoal = useRef<{ goal: PlayheadGoal; until?: number } | null>(
+    playOnOpen ? { goal: { previewClipIds: null } } : null,
+  );
+  // Snapshot once per visit, before the delayed return drain. An empty editor resets its
+  // transport while the first rows load, before there is a beat to select or scrub.
+  const previewIntent = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!focused) previewIntent.current = null;
+    else if (clips.length) previewIntent.current ??= getTransportIntent();
+  }, [focused, clips.length, getTransportIntent]);
+  const previewSuperseded = (goal: PlayheadGoal) =>
+    'previewClipIds' in goal &&
+    previewIntent.current !== null &&
+    previewIntent.current !== getTransportIntent();
+  /** A completed or superseded goal is consumed. Only a still-pending placement needs a retry. */
   const placeGoal = (goal: PlayheadGoal) => {
+    if (previewSuperseded(goal)) return true;
     const at = playheadGoalMs(goal, clipIds, layout.starts, layout.totalMs);
     if (at == null || !previewReady || !focused) return false;
     // Rows can arrive before the native timeline has rebuilt. Seeking its old item loses this
     // position when it is replaced; retain the goal until this clip list is ready to seek.
-    seekTo(at);
+    // A separate Play would supersede the paused seek, including its native swap retries.
+    if ('previewClipIds' in goal) seekTo(at, { playOnLanding: true });
+    else seekTo(at);
     return true;
   };
   const drainNow = (finishBatch = false) => {
@@ -198,7 +223,7 @@ export function useEditorAdditions({
       return;
     }
     const goal = playheadGoal(returning, grouped.placeAfter);
-    if (!goal) return;
+    if (!goal || previewSuperseded(goal)) return;
     leaveEditMode();
     const placed = placeGoal(goal);
     // A place from the recorder resolves with any list, but one behind the clips just added puts
@@ -207,7 +232,7 @@ export function useEditorAdditions({
     const behind = 'at' in goal && added.some((id) => !clipIds.includes(id));
     pendingGoal.current =
       !placed || behind
-        ? { goal, until: focused ? Date.now() + (behind ? 1500 : 5000) : Infinity }
+        ? { goal, until: focused ? placementDeadline(goal, behind) : undefined }
         : null;
   };
   // Import completion is an event-handler continuation, not an Effect Event. Keep its drain
@@ -216,6 +241,13 @@ export function useEditorAdditions({
     drainAdded.current = drainNow;
   });
   const takeAdded = useEffectEvent(() => drainAdded.current());
+  const previewLatest = useEffectEvent(() => {
+    const p = pendingGoal.current;
+    if (!p || !('previewClipIds' in p.goal)) return;
+    // A later edit can supersede the recorder snapshot. Use the latest native-ready order.
+    p.goal = { previewClipIds: null };
+    if (placeGoal(p.goal)) pendingGoal.current = null;
+  });
 
   async function importMediaAt(anchor: ClipAnchor, readClipboard?: EditorMediaClipboard['read']) {
     // Own the whole promise, including permission/picker waits: importing state changes later.
@@ -257,9 +289,14 @@ export function useEditorAdditions({
 
   useEffect(() => {
     const p = pendingGoal.current;
-    if (!p || !focused) return;
+    if (!p) return;
+    if (!focused) {
+      // Leaving before a requested preview loads must not start it on a later visit.
+      if ('previewClipIds' in p.goal && p.until !== undefined) pendingGoal.current = null;
+      return;
+    }
     // A batch can complete while covered. Start its placement deadline when this editor returns.
-    if (p.until === Infinity) p.until = Date.now() + 5000;
+    p.until ??= placementDeadline(p.goal);
     if (Date.now() > p.until) pendingGoal.current = null;
     else if (placeGoal(p.goal)) pendingGoal.current = null;
     // Rows and native readiness arrive independently; either can make the goal resolvable.
@@ -267,13 +304,23 @@ export function useEditorAdditions({
   }, [clips, previewReady, layout, focused]);
   useEffect(() => {
     // Those added while a recorder covered the editor, just after it's back on top.
-    const back = focused ? setTimeout(takeAdded, 0) : null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const back = focused
+      ? setTimeout(() => {
+          takeAdded();
+          const goal = pendingGoal.current?.goal;
+          if (goal && 'previewClipIds' in goal && goal.previewClipIds) {
+            retry = setTimeout(previewLatest, 1500);
+          }
+        }, 0)
+      : null;
     const stop = onClipsAdded((added) => {
       // Own a media batch's history from its first commit, even while another screen covers us.
       if (added.draftId === draftId && (focused || mediaBatch.current)) takeAdded();
     });
     return () => {
       if (back !== null) clearTimeout(back);
+      if (retry !== undefined) clearTimeout(retry);
       stop();
     };
   }, [focused, draftId]);

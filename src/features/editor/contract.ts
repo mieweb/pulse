@@ -21,6 +21,8 @@ export type EditorScreenProps = {
   clipId?: string;
   /** Open Voiceover for this captured still as soon as its picture is ready. */
   narrateStillId?: string;
+  /** Recorder Play starts from the beginning once the native preview is ready. */
+  playOnOpen?: boolean;
   /**
    * Opens paused at this clip boundary (`timeAtAnchor`: the start of the clip it names, or the end):
    * the recorder's insert cursor, on its Edit. `clipId` wins when both are given.

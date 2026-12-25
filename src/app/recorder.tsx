@@ -18,7 +18,12 @@ import { rememberCaptureProject, screenBeatInbox } from '@/features/screen-captu
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { HardwareShutter } from '@/shell/standalone/camera-controls';
-import { closeToHome, editorBelow, editorParams } from '@/shell/standalone/navigation';
+import {
+  closeBlankProject,
+  closeToHome,
+  editorBelow,
+  editorParams,
+} from '@/shell/standalone/navigation';
 
 const recordMac = (draftId: string, anchor: ClipAnchor) =>
   router.push({
@@ -28,8 +33,9 @@ const recordMac = (draftId: string, anchor: ClipAnchor) =>
 const hasPendingTransfer = (draftId: string) => remote.snapshot().session?.take?.draft === draftId;
 
 /**
- * The recorder route: params in, the editor and Export pushed over it, ✕ back to the screen
- * under it. Opened from an editor's Add clips (`returnTo=editor`), its Edit goes back to that
+ * The recorder route: params in, the editor and Export pushed over it. For a new blank project
+ * with a beat, ✕ replaces the recorder with Edit. Otherwise ✕ returns to the previous screen.
+ * Opened from an editor's Add clips (`returnTo=editor`), its Edit goes back to that
  * editor rather than pushing another one. `anchor` (`anchorToRouteParam`) is where its clips go in
  * the draft at first. Edit opens the editor where the person was here: the clip tapped, else the
  * insert cursor.
@@ -80,9 +86,8 @@ export default function RecorderRoute() {
           }
         }}
         onExport={(id) => router.push({ pathname: '/export', params: { draftId: id } })}
-        // Back to the screen underneath: the editor when it opened this recorder (the flow carries
-        // on there, with the new clips), else Home.
-        onClose={closeToHome}
+        onClose={blankProject === '1' ? closeBlankProject : closeToHome}
+        handleAndroidBack={Platform.OS === 'android'}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.
         screenCapture={screenCapturePort}
         reserveForCapture={focused && blankProject === '1' && screenBeatInbox !== null}

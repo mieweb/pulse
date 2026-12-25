@@ -717,8 +717,9 @@ export interface PulseClient {
   edit(draftId: string, o?: Omit<EditRequest, 'entry' | 'draftId'>): Promise<FlowResult>;
   exportDraft(draftId: string, o?: Omit<ExportRequest, 'entry' | 'draftId'>): Promise<FlowResult>;
   /**
-   * Close the open flow; the take is kept (`closed{reason:'host'}`), or deleted with `discard`
-   * (PLAN-final §8 / Q4). No-op when nothing is open.
+   * Request close, keeping the take (`closed{reason:'host'}`) or deleting it with `discard`.
+   * Without discard, a photo still under review or a failed save keeps the flow open.
+   * Await the open result for dismissal. No-op when nothing is open.
    */
   close(o?: CloseOptions): Promise<void>;
   isOpen(): Promise<boolean>;

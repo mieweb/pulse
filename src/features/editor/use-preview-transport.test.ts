@@ -40,6 +40,7 @@ jest.mock('react-native-reanimated', () => ({
 // Android's seeks unless a test says otherwise (iOS lands on the exact time asked for).
 jest.mock('react-native', () => ({
   AppState: {
+    currentState: 'active',
     addEventListener: (_: string, handler: (state: string) => void) => {
       mockOnAppState = handler;
       return { remove: () => (mockOnAppState = undefined) };
@@ -428,6 +429,89 @@ describe('preview initial placement', () => {
 });
 
 describe('preview seek reconciliation', () => {
+  it('distinguishes a newer transport or edit command from native readiness while awaiting Play', () => {
+    const { ctl } = usePreviewTransport();
+    const initial = ctl.getTransportIntent();
+    ctl.onReady(preview().ref);
+    ctl.setTotal(12000);
+    ctl.onStatus(ready(12000));
+    ctl.onTime(3000, false);
+    expect(ctl.getTransportIntent()).toBe(initial);
+    for (const act of [
+      ctl.play,
+      ctl.pause,
+      () => ctl.seekTo(4000),
+      ctl.beginDrag,
+      ctl.cancelPendingPreview,
+    ]) {
+      const before = ctl.getTransportIntent();
+      act();
+      expect(ctl.getTransportIntent()).not.toBe(before);
+    }
+  });
+
+  it('waits for the recorder preview to reach zero through immediate and delayed swap retries', async () => {
+    mockPlatform.OS = 'ios';
+    const old = [gate(), gate(), gate()];
+    const corrected = gate();
+    const native = preview(...old, corrected);
+    const { ctl } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(12000);
+    ctl.onTime(4500, false);
+    ctl.seekTo(0, { playOnLanding: true });
+    for (const answer of old) {
+      answer.resolve(4500);
+      await drain();
+    }
+    expect(native.ref.play).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(100);
+    expect(native.seek.mock.calls).toEqual([[0], [0], [0], [0]]);
+    expect(native.ref.play).not.toHaveBeenCalled();
+    corrected.resolve(0);
+    await drain();
+    jest.advanceTimersByTime(5000);
+    expect(ctl.getPlayheadMs()).toBe(0);
+    expect(native.ref.play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['blur', 'seek', 'edit', 'pause', 'timeout'] as const)(
+    'does not start a superseded recorder preview after %s',
+    async (next) => {
+      mockMountEffects = true;
+      const landing = gate();
+      const { ref } = preview(landing);
+      const { ctl } = usePreviewTransport();
+      ctl.onReady(ref);
+      ctl.setTotal(12000);
+      ctl.seekTo(0, { playOnLanding: true });
+      if (next === 'blur') mockCleanup!();
+      if (next === 'seek') ctl.seekTo(3000);
+      if (next === 'edit') ctl.cancelPendingPreview();
+      if (next === 'pause') ctl.toggle();
+      if (next === 'timeout') jest.advanceTimersByTime(2000);
+      landing.resolve(0);
+      await drain();
+      jest.advanceTimersByTime(5000);
+      expect(ref.play).not.toHaveBeenCalled();
+      expect(ctl.wantsPlayback()).toBe(false);
+      if (next === 'seek') expect(ctl.getPlayheadMs()).toBe(3000);
+    },
+  );
+
+  it('stays paused if every recorder preview seek lands on the old frame', async () => {
+    const native = preview();
+    native.seek.mockResolvedValue(4500);
+    const { ctl } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(12000);
+    ctl.seekTo(0, { playOnLanding: true });
+    await jest.runAllTimersAsync();
+    expect(native.seek).toHaveBeenCalledTimes(3);
+    expect(native.ref.play).not.toHaveBeenCalled();
+    expect(ctl.wantsPlayback()).toBe(false);
+  });
+
   it('holds the next take behind a saved audio rebuild and its return-position seek', async () => {
     const returned = gate();
     const native = preview(returned);

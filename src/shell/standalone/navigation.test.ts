@@ -1,14 +1,46 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { router } from 'expo-router';
 
-jest.mock('expo-router', () => ({ router: {} }));
+jest.mock('expo-router', () => ({
+  router: { canGoBack: jest.fn(), back: jest.fn(), replace: jest.fn() },
+}));
 
 /* eslint-disable import/first -- the mock above must be registered before this loads */
 import { anchorFromRouteParam, END } from '@/core/clip-anchor';
 
-import { editorBelow, editorParams } from './navigation';
+import { closeBlankProject, editorBelow, editorParams } from './navigation';
 /* eslint-enable import/first */
 
+describe('closing a new blank project', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(router.canGoBack).mockReturnValue(true);
+  });
+
+  it('replaces the recorder with the full editor after the first saved beat', () => {
+    closeBlankProject({ draftId: 'new', hasClips: true });
+    expect(router.replace).toHaveBeenCalledWith({
+      pathname: '/editor',
+      params: { draftId: 'new' },
+    });
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 'reserved'])('returns to the library without any beats (draft %s)', (draftId) => {
+    closeBlankProject({ draftId, hasClips: false });
+    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
 describe('editorParams', () => {
+  it('opens the full-project preview without fitting the timeline to just one clip', () => {
+    expect(editorParams('draft', { play: true, clipIds: ['first', 'next'] })).toEqual({
+      draftId: 'draft',
+      playOnOpen: '1',
+    });
+  });
+
   it('opens Voiceover on the still that the recorder finished saving', () => {
     expect(editorParams('draft', { clipId: 'photo', voiceover: true })).toEqual({
       draftId: 'draft',

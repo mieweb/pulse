@@ -30,8 +30,8 @@ type CalloutId = keyof typeof calloutTips;
 
 /**
  * Callout tips: drawn in React Native over the screen, pointing at their control, and not modal —
- * every touch outside the ✕ goes through to whatever is under it, so the shutter records on the
- * first tap with the record tip up (a system popover would take that tap just to close itself).
+ * every touch outside the ✕ goes through to whatever is under it, so a shutter tap can take a
+ * photo even when a tip is on screen.
  *
  * The control's wrapper holds a `CalloutAnchor`, which measures where the control is; the screen's
  * `TipLayer` draws the callout there. Only one tip shows at a time, so one slot is

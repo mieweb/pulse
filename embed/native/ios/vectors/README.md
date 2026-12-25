@@ -55,10 +55,10 @@ and swipe-to-dismiss (AD22), so Pulse JS's status-bar port and its "a take exist
 native through it:
 
 ```ts
-{ type: 'pulse.ui', statusBar?: 'light' | 'dark' | 'auto', statusBarHidden?: boolean, hasTake?: boolean, sending?: boolean }
+{ type: 'pulse.ui', statusBar?: 'light' | 'dark' | 'auto', statusBarHidden?: boolean, hasTake?: boolean, sending?: boolean, photoClose?: { callId: string, state: 'saving' | 'blocked' } }
 ```
 
-- Every field is optional and stays as last set; unknown fields are ignored.
+- Every field is optional. Container settings and Send status stay as last set. Unknown fields are ignored.
 - `statusBar`: `light` → light text, `dark` → dark text, `auto` (or anything else) → the system
   default for the appearance. Until the first message the container shows light text over its
   dark skeleton.
@@ -67,6 +67,10 @@ native through it:
 - `sending: true` while a Send runs (Export's merge, then the host's confirm), `false` once it
   stops. Pulse JS finishes a Send before it ends the flow for `close`, so the close watchdog waits
   for it (below).
+- `photoClose` applies only to the latest non-discard `close` command while its watchdog is armed.
+  For a pending photo, JS sends `saving` immediately and every two seconds to renew the five-second
+  deadline. If review still needs a decision or the save fails, `blocked` disarms that command.
+  A retry requires a fresh close request. Explicit discard and a silent runtime keep their deadlines.
 - No reply. A message while no flow is open is dropped.
 
 ### Results the facade writes itself, and double delivery

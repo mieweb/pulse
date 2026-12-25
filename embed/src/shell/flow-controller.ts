@@ -3,11 +3,15 @@ import type { PulseErrorInfo } from '@mieweb/pulse-embed';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import type { ExportedVideo, SentVideo } from '@/features/export/contract';
-import { finalizeRecorders, recorderOnScreen } from '@/features/recorder/recorder-presence';
+import {
+  finalizeRecorders,
+  recorderHasPendingStill,
+  recorderOnScreen,
+} from '@/features/recorder/recorder-presence';
 
 import type { DraftSeen } from './draft-sync';
 import { syncEvents } from './draft-sync';
-import type { FlowStore } from './flow-store';
+import type { FlowStore, StackItem } from './flow-store';
 import { onDraftsChanged, projectDocument, readDraft } from './library';
 import type { UiFields } from './messaging';
 import { saveExportForHost } from './results';
@@ -19,7 +23,7 @@ import { saveExportForHost } from './results';
 export const FAIL_SETTLE_MS = 5_000;
 
 /** `work`, or `ms` going by, whichever is first; never rejects. */
-function within(work: Promise<void>, ms: number): Promise<void> {
+function within(work: Promise<unknown>, ms: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
     work
@@ -46,6 +50,7 @@ export function createFlowController(
   // The library gate has passed: before that the library may not be readable.
   let attached = false;
   let using = false;
+  let discardRequested = false;
 
   /** Read the flow's draft (or the one the recorder just made) and feed what changed. */
   function observe(draftId?: string | null): void {
@@ -66,13 +71,14 @@ export function createFlowController(
   const topKey = () => store.getSnapshot().items.at(-1)?.key;
 
   /** A take in flight saved, the editor's pending writes stored, and the reducer told. */
-  async function settle(): Promise<void> {
-    await finalizeRecorders();
+  async function settle(force = false): Promise<boolean> {
+    if (!(await finalizeRecorders()) && !force) return false;
     await flushDraftWrites().catch(() => {});
     await waitForUndoHistory().catch((error: unknown) => {
       console.warn('[embed] could not checkpoint Undo before leaving the flow', error);
     });
     observe();
+    return force || !recorderHasPendingStill();
   }
 
   /**
@@ -81,7 +87,7 @@ export function createFlowController(
    * draft it landed in. Waits at most `FAIL_SETTLE_MS`.
    */
   async function fail(error: Omit<PulseErrorInfo, 'callId' | 'recoverable'>): Promise<void> {
-    await within(settle(), FAIL_SETTLE_MS);
+    await within(settle(true), FAIL_SETTLE_MS);
     store.dispatch({
       type: 'error',
       error: { recoverable: false, callId: '', requestId, ...error },
@@ -128,36 +134,50 @@ export function createFlowController(
      * Back: one screen down, or X at the root. It acts only if the screen it was asked from is
      * still on top after the settle, so a double tap (or a tap plus a native pop) moves one level.
      */
-    async back(): Promise<void> {
-      const from = topKey();
-      await settle();
-      if (topKey() === from) store.dispatch({ type: 'back' });
+    async back(from = topKey()): Promise<void> {
+      const { sheet } = store.state();
+      if (topKey() !== from || !(await settle())) return;
+      // Two presses during one save must not immediately cancel the resulting exit sheet.
+      if (topKey() === from && store.state().sheet === sheet) store.dispatch({ type: 'back' });
     },
     /** X (and the VoiceOver escape): the keep/discard sheet with a take, else the end. */
     async close(): Promise<void> {
       const from = topKey();
-      await settle();
+      if (!(await settle())) return;
       if (topKey() === from) store.dispatch({ type: 'close' });
     },
-    /**
-     * UIKit popped screens itself (a VoiceOver escape or anything else UINavigationController
-     * does on its own): step the reducer down until `key` is off the stack, so both agree.
-     */
+    /** UIKit already removed these screens. Step the reducer down until `key` is gone too. */
     async nativePopped(key: string): Promise<void> {
       // Bounded: each pass removes a screen or the loop stops.
       for (let n = store.getSnapshot().items.length; n > 0; n--) {
         if (!store.getSnapshot().items.some((i) => i.key === key)) return;
         const from = topKey();
-        await settle();
+        if (!(await settle())) return;
         if (topKey() !== from) continue;
         if (store.getSnapshot().items.length <= 1) return;
         store.dispatch({ type: 'back' });
       }
     },
     /** The host's `close` (`pulse.cmd close {discard?}`): never the sheet. */
-    async hostClose(discard: boolean): Promise<void> {
-      await settle();
-      store.dispatch({ type: 'hostClose', discard });
+    async hostClose(discard: boolean, callId: string): Promise<void> {
+      // A shared phone's explicit discard wins even if an earlier close is still saving.
+      discardRequested ||= discard;
+      // Renew the facade's five-second deadline only while waiting on the photo. If JS
+      // stops responding, the normal watchdog still ends the flow.
+      let timer: ReturnType<typeof setInterval> | undefined;
+      if (!discardRequested && recorderHasPendingStill()) {
+        const renew = () => ui({ photoClose: { callId, state: 'saving' } });
+        renew(); // A repeated close may arrive just before the previous deadline.
+        timer = setInterval(() => {
+          if (!discardRequested && recorderHasPendingStill()) renew();
+        }, 2000);
+      }
+      const ready = await settle(discardRequested).finally(() => clearInterval(timer));
+      if (!ready) {
+        ui({ photoClose: { callId, state: 'blocked' } });
+        return;
+      }
+      store.dispatch({ type: 'hostClose', discard: discardRequested });
     },
     fail,
     /** Send ('pulse' mode): the job is queued; the flow ends `completed{mode:'pulse'}`. */
@@ -225,3 +245,12 @@ export function createFlowController(
 }
 
 export type FlowController = ReturnType<typeof createFlowController>;
+
+/** Props for a push screen. UIKit can pop even with the back gesture disabled. */
+export function nativeDismissProps(item: StackItem, controller: FlowController) {
+  // From the first frame, let react-native-screens restore the same recorder before
+  // notifying JS. Waiting for onDismissed would leave a failed save with no visible retry.
+  return item.screen === 'recorder'
+    ? { preventNativeDismiss: true, onNativeDismissCancelled: () => controller.back(item.key) }
+    : { onDismissed: () => controller.nativePopped(item.key) };
+}
