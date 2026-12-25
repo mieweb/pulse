@@ -68,10 +68,24 @@ it.each([200, 206])(
   },
 );
 
+it('reads beat titles when Android delivers empty chunks before or between MP4 bytes', async () => {
+  const { pull, cancel } = serve([
+    Buffer.alloc(0),
+    prefix.slice(0, 32),
+    Buffer.alloc(0),
+    prefix.slice(32),
+    Buffer.from('video'),
+  ]);
+  expect(await publishedBeats(uri, new AbortController().signal)).toEqual(expected);
+  expect(pull).toHaveBeenCalledTimes(4);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
 it('keeps legacy movies, truncated headers and missing metadata playable without beat buttons', async () => {
   const unknownUuid = Buffer.from(prefix);
   unknownUuid[unknownUuid.indexOf('uuid') + 4] ^= 1;
   for (const bytes of [
+    Buffer.alloc(0),
     source,
     prefix.slice(0, 4),
     prefix.slice(0, prefix.indexOf('uuid') + 32),
