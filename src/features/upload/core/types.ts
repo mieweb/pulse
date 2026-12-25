@@ -47,6 +47,8 @@ export type UploadClaim = {
   segments: UploadSession['segments'];
   merged: UploadSession['merged'];
   returnTo?: UploadSession['returnTo'];
+  /** Only the explicit Post reply action opts into the current video's thread. */
+  postReply?: true;
 };
 
 /** A place link's way back: its `return` URL (as `readReturnUrl` accepts it) and `app` name. */

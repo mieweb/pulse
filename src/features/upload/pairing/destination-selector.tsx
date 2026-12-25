@@ -13,12 +13,14 @@ import type { PublishOption } from './upload-choice';
 export function DestinationSelector({
   options,
   selected,
+  canPostReply,
   onSelect,
   disabled,
   error,
 }: {
   options: PublishOption[];
   selected: PublishOption | null;
+  canPostReply: boolean;
   onSelect: (option: PublishOption) => void;
   disabled: boolean;
   error: string | null;
@@ -36,6 +38,12 @@ export function DestinationSelector({
           {selected ? (
             <>
               <ThemedText type="headline">{selected.name}</ThemedText>
+              {canPostReply && (
+                <ThemedText type="footnote">
+                  Anyone with the original video’s link can watch a posted reply. Publish separately
+                  to keep it out of the thread.
+                </ThemedText>
+              )}
               {address && <ThemedText type="footnote">{address}</ThemedText>}
               <ThemedText type="footnote" themeColor="textSecondary">
                 {selected.detail}

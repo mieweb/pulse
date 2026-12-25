@@ -10,6 +10,8 @@ import { clientHeaders } from './client-identity';
 import { publishFetch } from './publish-chunk';
 import { readRetryAfterMs } from './tus-client';
 import type { Destination } from './types';
+import type { VideoReplyTarget } from './video-replies';
+import { artifactUrl, isReplyTime, watchCredentials } from './view-link';
 
 export const PUBLIC_VAULT_SERVER = 'https://pulse.os.mieweb.org/pulsevault';
 export const PUBLIC_PULSE_MAX_BYTES = 10 * 1024 * 1024;
@@ -19,6 +21,8 @@ export const PUBLIC_VAULT_ALLOWANCE =
 const RESERVATION_TIMEOUT_MS = 8000;
 const ARTIFACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const USABLE_TOKEN = /^[\x21-\x7e]+$/;
+const REPLY_UNAVAILABLE =
+  'Can’t post to this video. Reopen the original link or publish separately.';
 const PAIRING_REQUIRED = 'Open an upload link from this Vault to pair with it, then try again.';
 
 export class PublishReservationError extends Error {
@@ -109,16 +113,34 @@ export async function discoverPublishServer(
 export async function requestPublishReservation(
   selected: string | PublishServer,
   signal?: AbortSignal,
+  reply?: VideoReplyTarget,
 ): Promise<Destination> {
-  const { server: base } =
+  const { server: base, capabilities } =
     typeof selected === 'string' ? await discoverPublishServer(selected, signal) : selected;
+  // A parent view token is valid only on its own public host. Never downgrade a reply
+  // to a standalone reservation if discovery changed while the sheet was open.
+  if (
+    reply &&
+    (base !== PUBLIC_VAULT_SERVER ||
+      capabilities.videoReplies !== true ||
+      !watchCredentials('id=' + reply.artifactId + '&token=' + reply.token) ||
+      !isReplyTime(reply.atMs))
+  ) {
+    throw new PublishReservationError(REPLY_UNAVAILABLE);
+  }
   const timeout = AbortSignal.timeout(RESERVATION_TIMEOUT_MS);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const url = base + '/reservations';
+  const url = reply ? artifactUrl(base, reply.artifactId) + '/replies' : base + '/reservations';
+  const headers = clientHeaders();
+  if (reply) {
+    headers.Authorization = 'Bearer ' + reply.token;
+    headers['Content-Type'] = 'application/json';
+  }
   try {
     const response = await publishFetch(url, {
       method: 'POST',
-      headers: clientHeaders(),
+      headers,
+      body: reply ? JSON.stringify({ atMs: reply.atMs }) : undefined,
       credentials: 'omit',
       redirect: 'manual',
       cache: 'no-store',
@@ -129,6 +151,8 @@ export async function requestPublishReservation(
         'This Vault redirected the reservation. Check its address or choose another Vault.',
       );
     }
+    if (reply && [401, 403, 404, 410].includes(response.status))
+      throw new PublishReservationError(REPLY_UNAVAILABLE, response.status);
     if (response.status !== 201) throw reservationFailure(response);
 
     const body = await response.json();
@@ -140,6 +164,12 @@ export async function requestPublishReservation(
       !ARTIFACT_ID.test(body.artifactId) ||
       typeof body.token !== 'string' ||
       !USABLE_TOKEN.test(body.token) ||
+      (reply
+        ? body.replyTo?.artifactId !== reply.artifactId ||
+          body.replyTo?.atMs !== reply.atMs ||
+          body.artifactId.toLowerCase() === reply.artifactId.toLowerCase() ||
+          body.token === reply.token
+        : base === PUBLIC_VAULT_SERVER && body.replyTo != null) ||
       !Number.isSafeInteger(body.expiresAt) ||
       body.expiresAt * 1000 <= Date.now() + EXPIRY_BUFFER_MS ||
       isTokenExpired(body.token, Date.now())

@@ -30,6 +30,7 @@ import { packSendFile, writeSendFiles } from './send-files';
 import { cancelTusUpload, TusUploadError, uploadViaTus } from './tus-client';
 import type { Destination, MergedOutput, LiveUploadState, ReturnTo } from './types';
 import { formatBytes } from './upload-log';
+import { videoReplyTarget } from './video-replies';
 import { requestViewLink, type ViewLink } from './view-link';
 
 /** Only the owner credential goes into SecureStore. The reservation and its exact send files
@@ -98,6 +99,7 @@ export async function preparePublish(
   merged: MergedOutput,
   signal: AbortSignal,
   pairing?: { destination: Destination; returnTo?: ReturnTo | null },
+  postReply?: true,
 ): Promise<PublishTransfer> {
   let { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
   if (checked.singleFileMp4) {
@@ -122,7 +124,13 @@ export async function preparePublish(
     );
   }
   checkPublishCancelled(signal);
-  const destination = pairing?.destination ?? (await requestPublishReservation(checked, signal));
+  // Resolve at reservation time so navigation or a lost source cannot silently change
+  // who sees this video. Only the new upload's owner credential survives this step.
+  const reply = postReply ? videoReplyTarget(draftId) : null;
+  if (postReply && !reply)
+    throw new PublishFileError('Reopen the original video to post a reply, or publish separately.');
+  const destination =
+    pairing?.destination ?? (await requestPublishReservation(checked, signal, reply ?? undefined));
   for (const p of parts) if (p.role === 'video') p.artifactId = destination.artifactId;
   const transfer = {
     draftId,

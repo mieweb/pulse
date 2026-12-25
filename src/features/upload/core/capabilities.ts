@@ -17,6 +17,8 @@ export type Capabilities = Pick<
   > & {
     /** Optional host extension in protocol 2.9. Older Vaults require a pairing. */
     anonymousReservations?: boolean;
+    /** The public host accepts reservations scoped to a published video. */
+    videoReplies?: boolean;
   };
 
 type CapabilitiesRejectionReason = 'unreachable' | 'version-too-old' | 'version-too-new';
@@ -68,6 +70,7 @@ async function fetchCapabilities(
     // Protocol 2.2: whether the server mints read-only view links (PROTOCOL.md §6.4).
     ...(body.viewLinks === true ? { viewLinks: true } : {}),
     ...(body.anonymousReservations === true ? { anonymousReservations: true } : {}),
+    ...(body.videoReplies === true ? { videoReplies: true } : {}),
     ...(typeof body.maxUploadSize === 'number' &&
     Number.isSafeInteger(body.maxUploadSize) &&
     body.maxUploadSize > 0

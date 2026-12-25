@@ -7,6 +7,7 @@ import { draftPlaceQuery } from '@/db/drafts';
 import { listPublishVaults } from '@/db/publish-vaults';
 import { PUBLIC_VAULT_SERVER } from '@/features/upload/core/publish-reservation';
 import { type UploadTargets, UploadTargetsContext } from '@/features/upload/core/target-provider';
+import { videoReplyTarget } from '@/features/upload/core/video-replies';
 
 import { isSpentLink } from './destination-options';
 import { DestinationSelector } from './destination-selector';
@@ -33,6 +34,7 @@ export function usePoolTargets(draftId: string): UploadTargets {
   const draft = draftRows[0];
   const [saved, setSaved] = useState<SavedVault[]>([]);
   const [picked, setPicked] = useState<PublishOption | null>(null);
+  const [replyAvailable, setReplyAvailable] = useState(false);
   const choice = {
     draft,
     pool,
@@ -41,12 +43,15 @@ export function usePoolTargets(draftId: string): UploadTargets {
     picked,
   };
   const { options, selected } = uploadChoice({ ...choice, saved });
+  const canPostReply =
+    replyAvailable && selected?.kind === 'server' && selected.server === PUBLIC_VAULT_SERVER;
 
   return {
     available: poolReady && !!draft,
     beginPicking() {
       const latest = listPublishVaults();
       setSaved(latest);
+      setReplyAvailable(!!videoReplyTarget(draftId));
       // Freeze even a default at the moment the picker opens. If its private link expires while
       // the person reads the sheet, they must explicitly choose a different destination.
       setPicked(uploadChoice({ ...choice, saved: latest }).selected);
@@ -55,6 +60,7 @@ export function usePoolTargets(draftId: string): UploadTargets {
       <DestinationSelector
         options={options}
         selected={selected}
+        canPostReply={canPostReply}
         onSelect={setPicked}
         disabled={busy}
         error={error}
@@ -62,7 +68,7 @@ export function usePoolTargets(draftId: string): UploadTargets {
     ),
     picked:
       selected && selected.kind !== 'missing'
-        ? { name: selected.name, spokenName: `${selected.name}, ${selected.server}` }
+        ? { name: selected.name, spokenName: `${selected.name}, ${selected.server}`, canPostReply }
         : null,
     async resolvePicked() {
       if (!selected || selected.kind === 'missing') return null;

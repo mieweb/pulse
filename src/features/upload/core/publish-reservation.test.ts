@@ -57,6 +57,115 @@ describe('direct publish reservations', () => {
     },
   );
 
+  describe('video reply reservations', () => {
+    const replyTo = { artifactId: 'ecbfa81e-5269-4009-9b88-1b488f49e0e2', atMs: 1648 };
+    const reply = { ...replyTo, token: 'source-view' };
+    const supported = { ...compatible, videoReplies: true };
+    const accepted = { ...reservation(PUBLIC_VAULT_SERVER), replyTo };
+
+    it('presents the source view token only for the exact parent and returns a separate upload credential', async () => {
+      const network = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(json(200, supported))
+        .mockResolvedValueOnce(json(201, accepted));
+      await expect(
+        requestPublishReservation(PUBLIC_VAULT_SERVER, undefined, reply),
+      ).resolves.toEqual({
+        server: PUBLIC_VAULT_SERVER,
+        artifactId: id,
+        token: accepted.token,
+        ref: null,
+      });
+      expect(network.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization');
+      expect(network.mock.calls[1]).toEqual([
+        PUBLIC_VAULT_SERVER + '/artifacts/' + reply.artifactId + '/replies',
+        expect.objectContaining({
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'manual',
+          cache: 'no-store',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer source-view',
+            'Content-Type': 'application/json',
+          }),
+          body: JSON.stringify({ atMs: reply.atMs }),
+        }),
+      ]);
+    });
+
+    it.each([
+      { server: privateVault, flag: true },
+      { server: PUBLIC_VAULT_SERVER, flag: false },
+      { server: PUBLIC_VAULT_SERVER, flag: undefined },
+      { server: PUBLIC_VAULT_SERVER, flag: 'true' },
+    ])(
+      'never sends the source credential to $server with videoReplies=$flag unless it is the enabled public host',
+      async ({ server, flag }) => {
+        const network = jest
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(json(200, { ...compatible, videoReplies: flag }));
+        await expect(requestPublishReservation(server, undefined, reply)).rejects.toThrow(
+          /publish separately/,
+        );
+        expect(network).toHaveBeenCalledTimes(1);
+        expect(network.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization');
+      },
+    );
+
+    it.each([
+      { artifactId: '../reservations' },
+      { atMs: 2147483648 },
+      { atMs: -1 },
+      { token: 'invalid\nheader' },
+    ])('rejects invalid parent data before posting %p', async (overrides) => {
+      const network = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(200, supported));
+      await expect(
+        requestPublishReservation(PUBLIC_VAULT_SERVER, undefined, { ...reply, ...overrides }),
+      ).rejects.toThrow(/publish separately/);
+      expect(network).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { replyTo: undefined },
+      { replyTo: { ...replyTo, artifactId: id } },
+      { replyTo: { ...replyTo, atMs: 0 } },
+      { artifactId: reply.artifactId },
+      { token: reply.token },
+    ])('rejects an unconfirmed or mismatched reply reservation %p', async (overrides) => {
+      jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(json(200, supported))
+        .mockResolvedValueOnce(json(201, { ...accepted, ...overrides }));
+      await expect(
+        requestPublishReservation(PUBLIC_VAULT_SERVER, undefined, reply),
+      ).rejects.toThrow(/invalid upload reservation/);
+    });
+
+    it('does not silently attach a standalone publication to a thread', async () => {
+      jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(json(200, supported))
+        .mockResolvedValueOnce(json(201, accepted));
+      await expect(requestPublishReservation(PUBLIC_VAULT_SERVER)).rejects.toThrow(
+        /invalid upload reservation/,
+      );
+    });
+
+    it('does not retry an unavailable thread as a standalone upload or reveal response content', async () => {
+      const network = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(json(200, supported))
+        .mockResolvedValueOnce(json(403, { error: reply.token }));
+      await expect(
+        requestPublishReservation(PUBLIC_VAULT_SERVER, undefined, reply),
+      ).rejects.toMatchObject({
+        message: expect.stringMatching(/^Can’t post.*publish separately\.$/),
+        statusCode: 403,
+      });
+      expect(network).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it.each([false, undefined, 'true', 1])(
     'retains the pairing flow for anonymousReservations=%p',
     async (flag) => {

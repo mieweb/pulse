@@ -22,7 +22,10 @@ export interface UploadTargetProvider {
 }
 
 /** A target the person picked, before it is spent on a draft. */
-export type UploadTarget = Pick<UploadClaim, 'destinationId' | 'destination' | 'returnTo'>;
+export type UploadTarget = Pick<
+  UploadClaim,
+  'destinationId' | 'destination' | 'returnTo' | 'postReply'
+>;
 
 /** The way back to the host page an upload came from, as the export screen offers it. */
 export type WebReturn = { url: string; label: string; unusualHost: boolean };
@@ -40,7 +43,7 @@ export type UploadTargets = {
   /** Refresh saved registrations and keep this server selected while the sheet is open. */
   beginPicking(): void;
   /** The picked target's names for the Upload button, or null while none is picked. */
-  readonly picked: { name: string; spokenName: string } | null;
+  readonly picked: { name: string; spokenName: string; canPostReply?: boolean } | null;
   /** The picked target, read fresh for claiming; null when none is picked, or it's gone or spent. */
   resolvePicked(): Promise<UploadTarget | null>;
   /** The originating app for a draft successfully uploaded to its own place. */
@@ -120,7 +123,6 @@ export async function startUpload(
     uploadLog.warn('upload: this shell set no upload targets; nothing was sent');
     return false;
   }
-  const { destinationId, destination, returnTo } = target;
-  await provider.claim({ draftId, destinationId, destination, segments, merged, returnTo });
+  await provider.claim({ ...target, draftId, segments, merged });
   return true;
 }

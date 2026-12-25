@@ -265,6 +265,10 @@ jest.mock('./capabilities', () => ({
   checkCapabilities: jest.fn(async () => ({ ok: true, capabilities: {} })),
 }));
 
+jest.mock('./video-replies', () => ({ videoReplyTarget: jest.fn(() => null) }));
+const mockReplyTarget = jest.mocked(
+  jest.requireMock<typeof import('./video-replies')>('./video-replies').videoReplyTarget,
+);
 jest.mock('./publish-reservation', () => ({
   ...jest.requireActual<typeof import('./publish-reservation')>('./publish-reservation'),
   discoverPublishServer: jest.fn(async (server: string) => ({
@@ -1352,6 +1356,76 @@ describe('outbox jobs', () => {
       merged: { path: `/drafts/${draftId}/export.mp4`, durationMs: 1000 },
     });
   }
+
+  it('posts only with the selected original open, then resumes with just the child credential', async () => {
+    const { manager, library } = launchWithLibrary();
+    const draftId = 'reply-resume';
+    addDraft(library, draftId, null);
+    const post = {
+      draftId,
+      postReply: true as const,
+      destinationId: null,
+      destination: { server: PUBLIC_VAULT_SERVER, artifactId: '', token: null },
+      segments: [],
+      merged: { path: '/drafts/reply-resume/export.mp4', durationMs: 1000 },
+    };
+    jest.mocked(mockReserve).mockClear();
+    mockPrepareFiles.mockImplementation(async () => sendFiles(draftId));
+    await expect(manager.claim(post)).rejects.toThrow(/Reopen the original video/);
+    expect(manager.getDraftState(draftId).status).toBe('idle');
+    expect(mockReserve).not.toHaveBeenCalled();
+
+    const reply = { artifactId: 'original', atMs: 1648, token: 'source-view' };
+    mockReplyTarget.mockClear().mockReturnValueOnce(reply);
+    mockUploadViaTus.mockRejectedValueOnce(new Error('offline'));
+    await manager.claim(post);
+    await eventually(() => manager.getDraftState(draftId).status === 'paused');
+    expect(mockReserve).toHaveBeenCalledWith(
+      expect.objectContaining({ server: PUBLIC_VAULT_SERVER }),
+      expect.any(AbortSignal),
+      reply,
+    );
+    const journal = library.get(
+      "SELECT value FROM local_settings WHERE key LIKE 'anonymousPublish.%'",
+    )?.value;
+    expect(journal).toContain('video-reservation');
+    expect(journal).not.toContain(reply.token);
+
+    const resumed = launchWithLibrary(false).manager;
+    tusWith();
+    mockRequestViewLink.mockResolvedValueOnce({
+      url: PUBLIC_VAULT_SERVER + '/play',
+      expiresAt: Date.now() + 60_000,
+    });
+    await resumed.prepareLaunch();
+    await eventually(() => resumed.getWatchLink(draftId)?.shareable === true);
+    expect(mockReplyTarget).toHaveBeenCalledTimes(1);
+    expect(mockReserve).toHaveBeenCalledTimes(1);
+    expect(
+      mockUploadViaTus.mock.calls.every(([opts]) => opts.token === 'owner-private-credential'),
+    ).toBe(true);
+  });
+
+  it.each([
+    { server: SERVER, destinationId: null },
+    { server: PUBLIC_VAULT_SERVER, destinationId: 'paired' },
+  ])(
+    'rejects a reply aimed at a private or paired destination',
+    async ({ server, destinationId }) => {
+      const { manager } = launchWithLibrary();
+      await expect(
+        manager.claim({
+          draftId: 'reply-private',
+          destinationId,
+          destination: { server, artifactId: '', token: null },
+          postReply: true,
+          segments: [],
+          merged: { path: '/drafts/reply-private/export.mp4', durationMs: 1000 },
+        }),
+      ).rejects.toThrow(/public PulseVault/);
+      expect(mockUploadViaTus).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['success', 'terminal failure'])(
     'queues a new publication while Keychain cleanup after %s is still pending',
