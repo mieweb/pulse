@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { useEffect, useState } from 'react';
-import { Share, View } from 'react-native';
+import { Platform, Share, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { useNow } from '@/hooks/use-now';
@@ -405,7 +405,12 @@ function Invitation({
               disabled: busy,
               onPress: () =>
                 void run(async () => {
-                  await Share.share(mac ? { message: invitation.code } : { url: invitation.code });
+                  // Android's share sheet reads text from message and ignores url.
+                  await Share.share(
+                    mac || Platform.OS === 'android'
+                      ? { message: invitation.code }
+                      : { url: invitation.code },
+                  );
                 }),
             }
           : nearbyAction
