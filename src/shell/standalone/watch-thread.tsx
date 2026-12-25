@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -7,15 +7,25 @@ import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { watchReplies } from '@/db/drafts';
 import { CommandButton } from '@/features/editor/editor-controls';
+import {
+  isPublicVideo,
+  loadVideoReplies,
+  registerReplySource,
+  type VideoReplyPage,
+} from '@/features/upload/core/video-replies';
+import { preparePlayback } from '@/features/upload/pairing/watch-link';
 import { formatCount, formatDuration } from '@/utils/format';
 import type { ExampleBeat } from './example-beats';
 import { closeToHome } from './navigation';
-
-type Entry = { title: string; startMs: number; beat?: number; draftId?: string };
+import { replySource } from './reply-source';
+import { threadEntries } from './thread-entries';
 
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
 export function WatchThread({
-  source,
+  uri,
+  preparing,
+  ready,
+  durationMs,
   beats,
   current,
   expanded,
@@ -24,7 +34,10 @@ export function WatchThread({
   bottom,
   height,
 }: {
-  source: string;
+  uri: string;
+  preparing: boolean;
+  ready: boolean;
+  durationMs: number;
   beats: ExampleBeat[];
   current: number;
   expanded: boolean;
@@ -33,64 +46,134 @@ export function WatchThread({
   bottom: number;
   height: number;
 }) {
-  const [replies, setReplies] = useState<ReturnType<typeof watchReplies>>([]);
+  const [drafts, setDrafts] = useState<ReturnType<typeof watchReplies>>([]);
+  const [shared, setShared] = useState<VideoReplyPage | null>(null);
+  const [request, setRequest] = useState<{ before?: number } | null>(null);
+  const publicVideo = isPublicVideo(uri);
   useScreenFocusEffect(
     useCallback(() => {
-      setReplies(watchReplies(source));
-    }, [source]),
+      setDrafts(watchReplies(replySource(uri)));
+      if (publicVideo) setRequest({});
+    }, [uri, publicVideo]),
   );
-  const entries = useMemo<Entry[]>(
-    () =>
-      [
-        ...beats.map((beat, index) => ({ ...beat, beat: index })),
-        ...replies.map((r) => ({
-          title: r.name || 'Untitled reply',
-          startMs: r.atMs,
-          draftId: r.id,
-        })),
-      ].sort((a, b) => a.startMs - b.startMs),
-    [beats, replies],
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    void loadVideoReplies(uri, controller.signal, request.before).then((page) => {
+      if (controller.signal.aborted) return;
+      setShared((previous) =>
+        page && previous && request.before !== undefined
+          ? { ...page, replies: [...previous.replies, ...page.replies] }
+          : page,
+      );
+      setRequest(null);
+    });
+    return () => controller.abort();
+  }, [uri, request]);
+  // The editor needs the source while this player is beneath it. Refreshes and
+  // preparing a new frame must not remove the association from that mounted route.
+  const canReply = shared !== null;
+  useEffect(() => {
+    if (canReply) return registerReplySource(uri);
+  }, [canReply, uri]);
+  const entries = useMemo(
+    () => threadEntries(beats, drafts, shared, durationMs),
+    [beats, drafts, shared, durationMs],
   );
   const { fontScale } = useWindowDimensions();
+  if (preparing) return null;
+  const replyCount = entries.length - beats.length;
+  const more = shared?.nextBefore !== undefined;
   const compact = fontScale > 1.3;
-  const count = formatCount(replies.length, 'reply', 'replies');
-  const title = expanded ? (replies.length ? 'On this device' : 'Beats') : beats[current]?.title;
+  const number = replyCount.toLocaleString() + (more ? '+' : '');
+  const count = more ? number + ' replies' : formatCount(replyCount, 'reply', 'replies');
+  const title = expanded
+    ? publicVideo
+      ? 'Thread'
+      : drafts.length
+        ? 'On this device'
+        : 'Beats'
+    : (beats[current]?.title ?? (replyCount ? null : 'Replies'));
   return (
     <View key={fontScale} style={[styles.panel, { bottom }, expanded && styles.open]}>
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
           data={entries}
-          keyExtractor={(entry) => entry.draftId ?? String(entry.beat)}
+          keyExtractor={(entry) =>
+            'beat' in entry
+              ? 'beat-' + entry.beat
+              : 'draftId' in entry
+                ? 'draft-' + entry.draftId
+                : 'video-' + entry.artifactId
+          }
+          ListFooterComponent={
+            more ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.more}
+                disabled={!!request}
+                onPress={() => setRequest({ before: shared?.nextBefore })}>
+                <Text style={styles.text}>{request ? 'Loading…' : 'Load earlier replies'}</Text>
+              </Pressable>
+            ) : publicVideo && (!shared || !replyCount) ? (
+              <Text style={styles.notice} accessibilityLiveRegion="polite">
+                {request
+                  ? 'Loading replies…'
+                  : shared
+                    ? 'No replies yet'
+                    : 'Shared replies unavailable'}
+              </Text>
+            ) : null
+          }
           renderItem={({ item }) => {
-            const selected = item.beat === current;
+            const selected = 'beat' in item && item.beat === current;
             const time = formatDuration(item.startMs, { floor: true });
             return (
               <View style={styles.entry}>
-                {item.draftId && (
-                  <Icon name="arrowshape.turn.up.left.fill" size={16} tintColor="#ddd" />
+                {'artifactId' in item ? (
+                  <Icon name="person.2" size={16} tintColor="#fff" />
+                ) : (
+                  'draftId' in item && (
+                    <Icon name="arrowshape.turn.up.left.fill" size={16} tintColor="#ddd" />
+                  )
                 )}
                 <Pressable
                   style={styles.item}
                   accessibilityRole="button"
                   accessibilityLabel={
-                    item.draftId
-                      ? 'Play reply, ' + item.title
-                      : 'Beat ' + (item.beat! + 1) + ', ' + item.title + ', ' + time
+                    'beat' in item
+                      ? 'Beat ' + (item.beat + 1) + ', ' + item.title + ', ' + time
+                      : 'Play reply, ' +
+                        item.title +
+                        ', ' +
+                        time +
+                        ('draftId' in item ? ', on this device' : '')
                   }
-                  accessibilityState={{ selected }}
+                  accessibilityState={{ selected, disabled: !ready }}
+                  disabled={!ready}
                   onPress={() => {
                     onSeek(item.startMs);
-                    if (item.draftId)
+                    if ('sharedIndex' in item && shared) {
+                      // A push keeps the paused parent underneath its reply, even for
+                      // two consecutive Watch screens. Only the opaque request enters history.
+                      const request = preparePlayback(shared.replies[item.sharedIndex].url);
+                      router.push({ pathname: '/watch', params: { request, playOnOpen: '1' } });
+                    } else if ('draftId' in item)
                       router.push({
                         pathname: '/editor',
                         params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
                       });
                   }}>
-                  <Text numberOfLines={2} style={[styles.text, selected && styles.selected]}>
-                    {item.title}
-                  </Text>
-                  {item.draftId ? (
+                  <View style={styles.name}>
+                    <Text numberOfLines={2} style={[styles.text, selected && styles.selected]}>
+                      {item.title}
+                    </Text>
+                    {publicVideo && 'draftId' in item && (
+                      <Text style={styles.local}>On this device</Text>
+                    )}
+                  </View>
+                  {!('beat' in item) ? (
                     <Icon name="play.fill" size={15} tintColor="#fff" />
                   ) : (
                     <Text maxFontSizeMultiplier={MaxTextScale} style={styles.time}>
@@ -98,9 +181,10 @@ export function WatchThread({
                     </Text>
                   )}
                 </Pressable>
-                {item.draftId && (
+                {!('beat' in item) && (
                   <Pressable
                     style={styles.seek}
+                    disabled={!ready}
                     accessibilityRole="button"
                     accessibilityLabel={'Watch original at ' + time}
                     onPress={() => onSeek(item.startMs)}>
@@ -122,17 +206,18 @@ export function WatchThread({
           tintColor="#fff"
           testID="watch.close"
         />
-        {entries.length > 0 && (
+        {(entries.length > 0 || publicVideo) && (
           <Pressable
             testID="watch.thread"
             style={styles.toggle}
             accessibilityRole="button"
-            accessibilityState={{ expanded }}
+            disabled={!expanded && !ready}
+            accessibilityState={{ expanded, disabled: !expanded && !ready }}
             accessibilityLabel={[
               expanded ? 'Collapse' : 'Show',
               'beats and replies',
               title,
-              replies.length ? count : null,
+              replyCount ? count : null,
             ]
               .filter(Boolean)
               .join(', ')}
@@ -142,16 +227,26 @@ export function WatchThread({
                 {title}
               </Text>
             )}
-            {replies.length > 0 && (
+            {replyCount > 0 && (
               <>
                 <Icon name="text.bubble" size={15} tintColor="#fff" />
                 <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
-                  {compact ? replies.length.toLocaleString() : count}
+                  {compact ? number : count}
                 </Text>
               </>
             )}
             <Icon name={expanded ? 'chevron.down' : 'chevron.up'} size={15} tintColor="#fff" />
           </Pressable>
+        )}
+        {expanded && publicVideo && (
+          <CommandButton
+            icon="arrow.clockwise"
+            label="Refresh replies"
+            testID="watch.refreshReplies"
+            disabled={!!request}
+            onPress={() => setRequest({})}
+            tintColor="#fff"
+          />
         )}
       </View>
     </View>
@@ -178,6 +273,10 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   text: { color: '#fff', fontSize: 14, flexShrink: 1 },
+  name: { flexShrink: 1 },
+  local: { color: '#ccc', fontSize: 12 },
+  more: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  notice: { color: '#ccc', textAlign: 'center', padding: 12 },
   selected: { fontWeight: '700' },
   link: { textDecorationLine: 'underline' },
   count: { color: '#fff', fontSize: 14, fontWeight: '600' },

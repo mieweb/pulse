@@ -9,11 +9,11 @@ import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
 
 export default function WatchRoute() {
-  const { request } = useLocalSearchParams<{ request?: string }>();
-  return <Watch key={request} request={request} />;
+  const { request, playOnOpen } = useLocalSearchParams<{ request?: string; playOnOpen?: string }>();
+  return <Watch key={request} request={request} playOnOpen={playOnOpen === '1'} />;
 }
 
-function Watch({ request }: { request?: string }) {
+function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
   const [uri] = useState(() => playbackUrl(request));
   const [beats, setBeats] = useState<ExampleBeat[]>([]);
   const [failed, setFailed] = useState(false);
@@ -49,5 +49,7 @@ function Watch({ request }: { request?: string }) {
         />
       </PlayerMessage>
     );
-  return <WatchPlayer uri={uri} beats={beats} onError={() => setFailed(true)} />;
+  return (
+    <WatchPlayer uri={uri} beats={beats} playOnOpen={playOnOpen} onError={() => setFailed(true)} />
+  );
 }
