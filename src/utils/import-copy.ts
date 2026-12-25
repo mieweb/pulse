@@ -83,6 +83,54 @@ export function mediaBatchFailureTitle(total: number, added: number): string {
   return total === 1 ? 'Couldn’t add the clip' : 'Couldn’t add clips';
 }
 
+/**
+ * Before the iOS picker delivers the selection, Pulse knows neither its size nor which item
+ * failed. Expo wraps NSError in UnexpectedException. Match the domain and code, independent of
+ * the language of the surrounding message. A cancelled resource request needs no error.
+ */
+export function photosPickerFailure(
+  why: string,
+  checkingAccess = false,
+): { title: string; message: string } | null {
+  const code = /\bPHPhotosErrorDomain\b[^\d\n-]{0,32}(-?\d+)\b/.exec(why)?.[1];
+  switch (code) {
+    case '3072':
+      return null;
+    case '3164': // Network access required, even on working Wi-Fi.
+      return { title: 'Original is in iCloud', message: 'Download it in Photos, then try again.' };
+    case '3201':
+    case '3303':
+      return {
+        title: 'Photos can’t find the original',
+        message: 'Check the item in Photos or pick another.',
+      };
+    case '3310':
+    case '3311':
+      return { title: 'Photos access is restricted', message: 'Check Photos access in Settings.' };
+  }
+  // Photos can also forward a timeout, lost connection or offline error from URL loading.
+  if (code === '3169' || /\bNSURLErrorDomain\b[^\d\n-]{0,32}-100[159]\b/.test(why)) {
+    return {
+      title: 'Photos couldn’t download the original',
+      message: 'Check your connection and try again.',
+    };
+  }
+  if (
+    code === '3305' ||
+    isOutOfSpace(why) ||
+    /\bNSCocoaErrorDomain\b[^\d\n-]{0,32}640\b/.test(why)
+  ) {
+    return { title: 'Not enough storage', message: 'Free up space on this device and retry.' };
+  }
+  if (checkingAccess) {
+    return { title: 'Couldn’t check Photos access', message: 'Check Photos access in Settings.' };
+  }
+  return {
+    title: 'Photos couldn’t load the selection',
+    message: 'Try one item that opens in Photos.',
+  };
+}
+
 export function mediaStoppedMessage(total: number, added: number, skipped: number): string {
   const remaining = total - added - skipped;
   const counts = `${added} of ${total} added` + (skipped ? `, ${skipped} skipped` : '');
