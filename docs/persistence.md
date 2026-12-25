@@ -48,12 +48,12 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
 
 ## Edit a Pulse together
 
-1. On iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
+1. On Android, iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
    editor's tools. Enter your name, review the recording access and tap **Invite editor**.
    Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
    starting copy. Editors receive the originals, including footage outside your trims.
-2. Keep both apps open on the same Wi-Fi and allow Local Network access. Choose how to invite an editor.
-   - **In person on iPhone or iPad**, check the public name on **Invite editor** or **Sharing**.
+2. Keep both apps open on the same Wi-Fi and allow local network access if prompted. Choose how to invite an editor.
+   - **In person on Android, iPhone or iPad**, check the public name on **Invite editor** or **Sharing**.
      Tap **Offer nearby** once to start announcing. **Stop offering** ends the announcement early.
      The other person taps **+ → Collaborate**, enters their name and taps the offer.
      Compare all six digits on both screens in person. Tap **Codes match** only for the intended
@@ -88,7 +88,7 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
 
 **Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
-they sync. On iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
+they sync. On Android, iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
 on the device that deleted it, even offline or after reopening the draft. Deletions made on
 older builds have no saved step to replay. If two people delete the same clip, each must
 undo their own deletion before the clip returns to the shared timeline. If someone retitled
@@ -100,7 +100,7 @@ behavior. A newer change to the same setting can retire your earlier step.
 On Mac, **Remove Beat** can be undone in the same session. Restarting the Mac app clears
 its Undo and Redo history.
 
-If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
+If a clip is missing and another phone or tablet may still have it, keep that device offline before
 opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before
 reconnecting. A previously shared original may still appear under **Library → On disk** in the
 project's `media/` folder, even with **No known references**. This view only lists files. Preserve
@@ -108,7 +108,7 @@ the app and project while checking for a recoverable copy.
 
 **Your name.** Pulse remembers the last name you used to share or join on this device. Change
 the suggestion before sharing or joining another project. Previous names and credits stay intact.
-On iOS, a single consistent name from your earlier projects can fill the field. Otherwise type
+On Android and iOS, a single consistent name from your earlier projects can fill the field. Otherwise type
 your name or use the keyboard's AutoFill suggestion if available. The Mac starts with your account
 name. Pulse does not need Contacts access. The name you announce nearby is separately editable.
 

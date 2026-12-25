@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.pulsenearby'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.pulsenearby'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // Lightweight TLS-PSK API, without installing a system-wide JCA provider.
+  implementation 'org.bouncycastle:bctls-jdk15to18:1.87'
+  testImplementation 'junit:junit:4.13.2'
+}

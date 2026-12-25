@@ -1,7 +1,7 @@
 # Pulse working documents
 
-Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone,
-iPad and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
+Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the Android,
+iPhone, iPad and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
 keeps a replica. SQLite holds the rebuildable catalog and the ordinary editor's local working rows.
 Keep the working rows until their pending changes have been committed to the document. The
 [collaboration plan](../../../docs/collaborative-editing-plan.md)
@@ -35,7 +35,7 @@ overwrote the losing value in a map. Moving B to opposite ends of A B C D E, syn
 the winning move then hid B entirely. [The regression tests](concurrent-undo.test.ts) require the
 other move to survive Undo and the winning position to return on Redo. Each writer can reverse
 only its own deletion, so a concurrent deletion still hides the beat. The Mac uses the replica's
-in-memory Undo manager. The [iOS editor](../editor/use-editor-history.ts) has separate, persistent
+in-memory Undo manager. The [mobile editor](../editor/use-editor-history.ts) has separate, persistent
 history. [Delete clip](../../../docs/persistence.md#editor-operations-and-undo) records a local
 cut even offline. Undo and Redo publish the resulting timeline through the same editor bridge.
 A conflicting trim shows the last agreed range and stores both choices.
@@ -88,13 +88,17 @@ Progress notifications keep the same revision so the editor does not reapply the
 
 ## Nearby connections
 
-The owner's iPhone or iPad admits each new device. The [room](room.ts) advertises opaque channel IDs with
-Bonjour and uses the [same Swift transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
-on both platforms. TLS 1.2 uses a 256-bit pre-shared secret with AES-128-GCM. The code grants access
+The owner's phone or tablet admits each new device. The [room](room.ts) advertises opaque channel IDs
+over DNS-SD (`_pulse-edit._tcp`). The [Apple transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
+and [Android transport](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/NearbyTransport.kt)
+use the same TLS 1.2 profile with a 256-bit pre-shared secret and AES-128-GCM. Android uses the
+Bouncy Castle lightweight TLS API and Android network service discovery. It accepts local Wi-Fi
+and Ethernet peers and binds outbound sockets to a directly connected network. Apple peer-to-peer
+discovery alone cannot reach an Android device. The code grants access
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
 account verification. The owner identity in the document is fixed. Permissions are per device.
 
-- **Nearby offers** are optional on iOS. The [offer screen](sharing-nearby.tsx) and
+- **Nearby offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
   (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
   [Sharing](sharing-access.tsx) starts the two-minute announcement only when the hosting owner
@@ -103,7 +107,7 @@ account verification. The owner identity in the document is fixed. Permissions a
   Browsing runs only in the invitation chooser without a link. Either session ends on dismissal,
   backgrounding or after two minutes. The owner stops advertising while reviewing one request.
 - **Compare codes in person.** The guest commits to an ephemeral public key before receiving the
-  owner's key. CryptoKit derives separate encryption and six-digit comparison values from X25519
+  owner's key. Both devices derive separate encryption and six-digit comparison values from X25519
   using HKDF-SHA256 with both public keys, offer ID and label. AES-GCM protects the guest name,
   reply and receipt. Names alone cannot establish identity. Only an explicit match issues a fresh
   editor invitation for the selected project. The guest redeems it through the ordinary room
@@ -114,7 +118,7 @@ account verification. The owner identity in the document is fixed. Permissions a
   A nearby offer requires an editor role. A private link can grant editor or host access.
   The welcome must match the identified project and role. An owner refuses a direct claim
   from an older guest that skips identification. Update both apps before enrolling.
-- The remembered collaborator name is a device preference. On iOS it lives in `local_settings`,
+- The remembered collaborator name is a device preference. On phones and tablets it lives in `local_settings`,
   outside library backup and restore. The Mac uses UserDefaults after a successful join. Changing it
   has no effect on previous memberships or document authorship.
 - A [pairing code](access.ts) is a ten-minute, single-use bearer credential. The owner creates a
@@ -125,11 +129,12 @@ account verification. The owner identity in the document is fixed. Permissions a
   Save access changes before notifying peers or closing links. If storage rejects a revocation
   or departure, the existing membership stays connected and the user can retry.
   If the first permission save fails after the device saves the project, use a fresh invitation.
-  Both platforms can reopen the verified initial revision only when it matches the new invitation's
+  All platforms can reopen the verified initial revision only when it matches the new invitation's
   seed, project and owner exactly and the device has no membership. If the first publication
   failed before either manifest existed, retry only with a complete, matching staged seed.
   Edited projects, incomplete files and recovery copies stay untouched.
-- The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
+- [SecureStore](local-access.ts) keeps credentials in the iOS Keychain or encrypted with the
+  Android Keystore. The Mac stores them in private files under
   `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
   Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
   installation. There is no ownership recovery, transfer or automatic re-enrollment after leaving.
@@ -158,7 +163,22 @@ account verification. The owner identity in the document is fixed. Permissions a
 
 ## Build and verify
 
-Use Node 24.3 or later in the Node 24 series, the root lockfile and Xcode on macOS. Rebuild the
+Use Node 24.3 or later in the Node 24 series and the root lockfile. Rebuild the native app after
+adding PulseNearby. For Android, use the project's JDK 17 and Android SDK setup.
+
+```sh
+npm ci
+npx expo prebuild --platform android --no-install
+(cd android && ./gradlew :pulse-nearby:testDebugUnitTest :pulse-nearby:compileReleaseKotlin)
+```
+
+The Android tests replace DNS-SD with a loopback directory. They exercise actual TCP, TLS-PSK,
+invitation approval and dismissal, framing limits, disconnection and reconnect. Test discovery,
+file hashing and SecureStore on a device. Use a shared Wi-Fi network that allows multicast and
+traffic between clients. Offer and join in each direction, transfer a recording, relaunch each app
+and verify that offline edits sync. Repeat with a private link and verify revocation.
+
+For Apple builds use Xcode on macOS. Rebuild the
 native iOS app with the new Expo module and Bonjour declarations. The simulator requires ad hoc
 signing for Keychain access. Its listener accepts connections only through the local Mac's
 loopback interface. Device builds restrict incoming connections to the local link.

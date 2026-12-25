@@ -68,6 +68,11 @@
         ]
       },
       "android": {
+        "exclude": [
+          "pulse-camera-capture",
+          "pulse-desktop-remote",
+          "pulse-nearby"
+        ],
         "buildFromSource": [
           "expo-file-system"
         ]

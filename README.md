@@ -207,7 +207,7 @@ On **Export**, the summary above the preview shows the clip count, duration and 
 
 ## Platform support
 
-Pulse runs on **iOS and Android** from a single codebase. iOS is the original platform; Android has been brought to parity and verified end-to-end on device — recording, editing, merge/export, on-device captions, `.pulse` sharing, pairing, and resumable uploads (including upload survival through backgrounding and Doze via a foreground service).
+The standalone **iOS and Android** apps share recording, editing, export, on-device captions, `.pulse` sharing, pairing and resumable uploads. For [live collaboration](src/features/collab/README.md), connect both devices to the same local network. Open **… → Collaborate** on a project, then choose **+ → Collaborate** on the receiving phone. Android uses network service discovery and the same encrypted protocol as the Apple apps. Rebuild the native app to pick up the transport.
 
 Platform notes:
 
