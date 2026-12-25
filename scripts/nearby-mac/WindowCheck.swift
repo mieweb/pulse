@@ -47,19 +47,42 @@ struct WindowCheck {
       if let error { failures.append(error) } else { dismissals += 1 }
     }
     let first = save.begin(finish)
-    save.receive(EditReply(requestId: "unrelated", saved: true, error: nil))
+    save.receive(SaveReply(requestId: "unrelated", saved: true, error: nil))
     precondition(dismissals == 0 && failures.isEmpty)
-    save.receive(EditReply(requestId: first, saved: false, error: "Disk full"))
+    save.receive(SaveReply(requestId: first, saved: false, error: "Disk full"))
     precondition(failures == ["Disk full"] && dismissals == 0)
     let retry = save.begin(finish)
-    save.receive(EditReply(requestId: first, saved: true, error: nil))
+    save.receive(SaveReply(requestId: first, saved: true, error: nil))
     precondition(dismissals == 0)
-    save.receive(EditReply(requestId: retry, saved: true, error: nil))
-    save.receive(EditReply(requestId: retry, saved: true, error: nil))
+    save.receive(SaveReply(requestId: retry, saved: true, error: nil))
+    save.receive(SaveReply(requestId: retry, saved: true, error: nil))
     precondition(dismissals == 1)
     _ = save.begin(finish)
     save.fail("Service stopped")
     precondition(failures == ["Disk full", "Service stopped"] && dismissals == 1)
     print("Only a matching successful edit reply dismissed the sheet.")
+
+    let suite = "PulseNearbyTest." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(CollaboratorName.suggestion(defaults: defaults, account: "  Taylor Reed ") == "Taylor Reed")
+    precondition(CollaboratorName.suggestion(defaults: defaults, account: " \n ") == "")
+    precondition(CollaboratorName.valid("A\nB") == nil)
+    precondition(CollaboratorName.valid(String(repeating: "🎬", count: 31)) == nil)
+    let join = save.beginJoin(name: "Zoë 李", defaults: defaults, finish: finish)
+    precondition(defaults.object(forKey: CollaboratorName.key) == nil)
+    save.receive(SaveReply(requestId: join, saved: true, error: nil))
+    let rejected = save.beginJoin(name: "Failed", defaults: defaults, finish: finish)
+    save.receive(SaveReply(requestId: rejected, saved: false, error: "Expired"))
+    let cancelled = save.beginJoin(name: "Cancelled", defaults: defaults, finish: finish)
+    save.cancel()
+    save.receive(SaveReply(requestId: cancelled, saved: true, error: nil))
+    precondition(dismissals == 2 && failures.last == "Expired")
+    let reopened = UserDefaults(suiteName: suite)!
+    precondition(CollaboratorName.suggestion(defaults: reopened, account: "Local account") == "Zoë 李")
+    let changed = save.beginJoin(name: "New name", defaults: defaults, finish: finish)
+    save.receive(SaveReply(requestId: changed, saved: true, error: nil))
+    precondition(CollaboratorName.suggestion(defaults: reopened, account: "Local account") == "New name")
+    print("The Mac suggested the local account and remembered only confirmed joins.")
   }
 }

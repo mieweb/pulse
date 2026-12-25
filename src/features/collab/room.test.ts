@@ -77,7 +77,11 @@ class Radio implements NearbyTransport {
     if (typeof frame === 'string') this.receive!({ channel, type: frame });
     else {
       const data = wire(
-        frame.type === 'join' || frame.type === 'accepted' || frame.type === 'welcome'
+        frame.type === 'identify' ||
+          frame.type === 'identified' ||
+          frame.type === 'join' ||
+          frame.type === 'accepted' ||
+          frame.type === 'welcome'
           ? frame
           : { project: id, message: frame },
       );
@@ -154,6 +158,114 @@ it('issues one member credential per invitation and rejects duplicate claims bef
   for (const member of access.members) expect(snapshot).not.toContain(member.secret);
 });
 
+it('retires only the unclaimed nearby invite when its delivery fails', async () => {
+  await room.open(project);
+  const link = parseInvitation(await room.invite('editor'), Date.now());
+  const code = await room.invite('editor');
+  const offer = parseInvitation(code, Date.now());
+  room.get(project)!.cancelInvitation(code);
+  expect(radio.links.has(offer.channel)).toBe(false);
+  await radio.deliver(offer.channel, { type: 'join', name: 'Late' });
+  expect(radio.sent(offer.channel)).toEqual([]);
+  expect(radio.links.has(link.channel)).toBe(true);
+  expect(access).toBe(members);
+});
+
+it('checks the project privately before a nearby join and never adds an existing device twice', async () => {
+  await room.open(project);
+  const guestRadio = new Radio();
+  let saved: Access | null = null;
+  const guest = new RoomFamily(guestRadio, {
+    ...localStore,
+    access: (id) => (saved?.id === id ? saved : null),
+    save: (next) => {
+      saved = next;
+    },
+  });
+  try {
+    for (const duplicate of [false, true]) {
+      const code = await room.invite('editor');
+      const { channel } = parseInvitation(code, Date.now());
+      const joining = guest.join(code, 'Guest', 'editor');
+      const outcome = duplicate
+        ? expect(joining).rejects.toThrow('already on this device')
+        : joining;
+      await guestRadio.deliver(channel, 'open');
+      const request = guestRadio.sent(channel).map(parsePairing);
+      expect(request).toEqual([{ type: 'identify' }]);
+      await radio.deliver(channel, request[0]);
+      const reply = radio.sent(channel).map(parsePairing);
+      expect(reply).toEqual([{ type: 'identified', project, role: 'editor' }]);
+      await guestRadio.deliver(channel, reply[0]);
+      if (!duplicate) {
+        expect(saveAccess).not.toHaveBeenCalled();
+        const claim = parsePairing(guestRadio.sent(channel)[1]);
+        expect(claim).toEqual({ type: 'join', name: 'Guest' });
+        await radio.deliver(channel, claim);
+        await guestRadio.deliver(channel, parsePairing(radio.sent(channel)[1]));
+        await radio.deliver(channel, parsePairing(guestRadio.sent(channel)[2]));
+      }
+      await outcome;
+      expect(
+        guestRadio
+          .sent(channel)
+          .map(parsePairing)
+          .map((frame) => frame.type),
+      ).toEqual(duplicate ? ['identify'] : ['identify', 'join', 'accepted']);
+      expect(guestRadio.links.has(channel)).toBe(false);
+      expect(guest.getSnapshot().current?.id).toBe(project);
+      expect(saveAccess).toHaveBeenCalledTimes(1);
+      expect(access.members).toHaveLength(members.members.length + 1);
+    }
+  } finally {
+    guest.dispose();
+  }
+});
+
+it('refuses a host credential before sending a nearby editor claim', async () => {
+  const { code, channel } = makeInvitation(Date.now());
+  const rejected = expect(room.join(code, 'Guest', 'editor')).rejects.toThrow('Couldn’t join');
+  await radio.deliver(channel, 'open');
+  await radio.deliver(channel, { type: 'identified', project: randomId(), role: 'host' });
+  await rejected;
+  expect(radio.sent(channel).map(parsePairing)).toEqual([{ type: 'identify' }]);
+  expect(radio.links.has(channel)).toBe(false);
+});
+
+it.each(['no identification', 'changed project', 'changed role'])(
+  'rejects a nearby welcome with %s',
+  async (scenario) => {
+    room.dispose();
+    const enroll = jest.fn<typeof localStore.join>();
+    room = new RoomFamily(radio, { ...localStore, access: () => null, join: enroll });
+    const identified = randomId();
+    const token = makeInvitation(Date.now());
+    const rejected = expect(room.join(token.code, editor.name, 'editor')).rejects.toThrow(
+      'Couldn’t join',
+    );
+    room.cancelJoin(undefined, randomId());
+    expect(radio.links.has(token.channel)).toBe(true);
+    await radio.deliver(token.channel, 'open');
+    if (scenario !== 'no identification') {
+      await radio.deliver(token.channel, {
+        type: 'identified',
+        project: identified,
+        role: 'editor',
+      });
+    }
+    await radio.deliver(token.channel, {
+      type: 'welcome',
+      project: scenario === 'changed project' ? randomId() : identified,
+      owner,
+      member: scenario === 'changed role' ? { ...editor, role: 'host' } : editor,
+      seed: encode(new Uint8Array([1])),
+    });
+    await rejected;
+    expect(radio.links.has(token.channel)).toBe(false);
+    expect(enroll).not.toHaveBeenCalled();
+  },
+);
+
 it('refuses an expired code on both ends even before the next cleanup tick', async () => {
   await room.open(project);
   const code = await room.invite('host');
@@ -170,6 +282,7 @@ it('refuses an expired code on both ends even before the next cleanup tick', asy
 it('keeps membership changes and hosting off an editor device', async () => {
   access = { ...owned(project, owner), self: editor, hosting: false };
   await room.open(project);
+  expect(room.membershipName()).toBe(editor.name);
   await expect(room.invite('host')).rejects.toThrow(/owner/);
   await expect(room.revoke(mac.channel)).rejects.toThrow(/owner/);
   await expect(room.endSharing()).rejects.toThrow(/owner/);
@@ -500,6 +613,7 @@ it('keeps the owner available across the library while another document is being
   await room.start();
   expect(room.getSnapshot().current).toBeNull();
   expect(room.rooms()).toHaveLength(2);
+  expect(room.membershipName()).toBe(''); // Owner and guest used different names.
   expect(radio.links.get(editor.channel)).toBe(true);
   expect(radio.links.get(self.channel)).toBe(false);
   await radio.deliver(editor.channel, 'open');
@@ -572,6 +686,7 @@ it('joins once with the test scheme and uses only the saved member key through e
   await joining;
   expect(room.getSnapshot().current?.id).toBe(project);
   expect([...radio.links]).toEqual([[editor.channel, false]]);
+  expect(room.membershipName()).toBe(editor.name);
   expect(persist).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(persist.mock.calls)).not.toContain(token.secret);
   room.dispose();
@@ -673,6 +788,7 @@ it('keeps a recovered revision visible without starting links, changing permissi
   room = new RoomFamily(radio, localStore);
   await room.start();
   expect(room.rooms()).toHaveLength(1);
+  expect(room.membershipName()).toBe(owner.name);
   await room.open(project);
   expect(room.getSnapshot().current).toMatchObject({
     recovered: true,

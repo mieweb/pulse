@@ -49,10 +49,15 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    editor's tools. Enter your name, review the recording access and tap **Invite editor**.
    Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
    starting copy. Editors receive the originals, including footage outside your trims.
-2. Send the private link to one person. Keep Pulse open on the same Wi-Fi and allow Local Network
-   access. Open the link on the other device, enter a name and tap **Join**. If the app cannot open
-   the link directly, paste it in **Library → Shared Pulses → Join**. The first device to use the
-   invitation claims it. Unused invitations expire after ten minutes.
+2. Keep both apps open on the same Wi-Fi and allow Local Network access. Choose how to invite an editor.
+   - **In person on iPhone or iPad**, choose **Offer nearby**, review the public name and tap
+     **Announce**. The other person taps **+ → Collaborate**, enters their name and taps the offer.
+     Compare all six digits on both screens in person. Tap **Codes match** only for the intended
+     person with the same code. Otherwise tap **Decline**. Anyone nearby may see the name you
+     announce. The offer closes after two minutes, when you leave or when someone requests it.
+   - **By private link**, send the invitation to one person. They can open it directly or paste it
+     in **+ → Collaborate** or **Library → Shared Pulses → Join**, enter their name and tap **Join**.
+     The first device to use the invitation claims it. Unused links expire after ten minutes.
 3. From then on, open the project from Home like any other video. Record more footage with the
    normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
    under **More** on a narrow screen. Export from the camera or editor checks the latest saved
@@ -66,6 +71,12 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
 5. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
    On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
+
+**Your name.** Pulse remembers the last name you used to share or join on this device. Change
+the suggestion before sharing or joining another project. Previous names and credits stay intact.
+On iOS, a single consistent name from your earlier projects can fill the field. Otherwise type
+your name or use the keyboard's AutoFill suggestion if available. The Mac starts with your account
+name. Pulse does not need Contacts access. The name you announce nearby is separately editable.
 
 **Ownership and access.** Changing hosts keeps the same owner. Use **End sharing** to revoke
 everyone and return the owner's draft to private editing. **Stop hosting** only pauses this host.
@@ -893,7 +904,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and camera, screen and Mac take receipts. | Kept.                           |
+| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

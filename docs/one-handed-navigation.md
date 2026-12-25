@@ -41,6 +41,39 @@ Small screens, the full range of text sizes, keyboard focus, spoken VoiceOver an
 The earlier [browser](images/nearby/browser.png) and [joining](images/nearby/join-final.png)
 screenshots predate this change.
 
+### Nearby offers
+
+The hosting owner can choose **Offer nearby** after recording consent on **Invite editor**
+or later in **Sharing**. Both paths put the option near the bottom of the form. The owner can
+edit the name visible on the network, then use **Announce** or **Cancel** above the safe area.
+**Stop offering** stays at the bottom while waiting. On a request, compare the six digits on
+both devices before tapping **Codes match**. **Decline** sits alongside it. The buttons stack
+when the labels wrap. **Done** closes the confirmation after delivery.
+
+On the other device, **Collaborate** is the last choice in **+**, above **Cancel**.
+Enter or check the suggested name and tap the owner's offer. The list shows one or two
+offers at a time, with a bottom **More offers** button to cycle through a crowded network.
+**Cancel** remains available while requesting access, comparing codes and joining.
+After an expired offer, connection error or declined request, use **Search again** or paste
+a private invitation. iOS owns the Local Network prompt and system Paste button.
+
+The iPhone 17 and iPad Pro 11-inch simulators on iOS 27.3 used isolated libraries and silent
+three-clip projects. The devices exchanged roles and reconnected after a restart. Tests used
+accessibility identifiers and labels. All codes in these captures have expired.
+
+| Operation | Simulator evidence |
+| --- | --- |
+| Offer on iPhone | [Previous invitation](images/nearby/timeline/invite.png) → [Invite editor](images/nearby/offers/invite.png) → [Public name](images/nearby/offers/announce.png) → [Compare](images/nearby/offers/phone-owner.png). Declining let the guest search again. Approving opened the [iPad editor](images/nearby/offers/ipad-joined.png). |
+| Offer again | [Previous Sharing](images/nearby/timeline/owner-sharing.png) → [Sharing](images/nearby/offers/manage.png). The iPad renamed the project, [reconnected on Home](images/nearby/offers/reopened.png) and [recognized a repeat offer](images/nearby/offers/duplicate.png). One editor remained on the owner. |
+| Join on iPhone | [New project](images/nearby/offers/menu.png) → [Nearby offers](images/nearby/offers/offer.png) → [Guest code](images/nearby/offers/guest.png) matches the [iPad owner's code](images/nearby/offers/owner.png) → [Regular editor](images/nearby/offers/reverse-join.png). |
+| Enlarge text | At Accessibility Medium, **Show more tools → Sharing** reached [the stacked confirmation buttons](images/nearby/offers/approve-large.png). Decline and [guest cancellation](images/nearby/offers/browse-large.png) both ended the request. |
+| Reuse the display name | [Previous Join](images/nearby/timeline/final-join-prompt.png) → [Private link with a remembered name](images/nearby/offers/join-link.png). The iPhone joined a Mac running the previous link protocol. The Mac join sheet also changed from [a placeholder](images/nearby/offers/mac-before.png) to [an editable suggestion](images/nearby/offers/mac-after.png). |
+
+Real network discovery, physical reach with each hand, small screens, long names, keyboard reach,
+RTL and spoken VoiceOver remain unverified. In particular, review the first offer with wrapping
+labels and both confirmation buttons from either hand. The simulators share the Mac's loopback
+interface. They cannot establish how the local Wi-Fi handles discovery.
+
 ## Shared MP4 format guide
 
 In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.

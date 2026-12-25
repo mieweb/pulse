@@ -1,16 +1,18 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { label, parseInvitation } from './access';
+import { label, parseInvitation, validOfferName } from './access';
 import { sharing } from './sharing';
 import { Access, createInvitation, type InvitationDetails } from './sharing-access';
 import { Field, Page, Row, useOperation } from './sharing-controls';
+import { NearbyOffers, NearbyRequest } from './sharing-nearby';
 import { isLinked, sharingLabel } from './sharing-view';
+import { useNearbyOffer } from './use-nearby-offer';
 
 type Selection =
   | { kind: 'open'; projectId: string; beatId?: string }
@@ -63,7 +65,6 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
           setSelected(selection);
         }}
         onCancel={() => {
-          if (state.joining) sharing.cancelJoin();
           if (joining) setJoining(false);
           else onClose();
         }}
@@ -202,7 +203,15 @@ function Connect({
   onCancel: () => void;
 }) {
   const theme = useTheme();
-  const [name, setName] = useState('');
+  // Memberships can finish loading after a cold-start invitation. Once the
+  // user types or clears the field, a late suggestion must leave it alone.
+  const [inputName, setName] = useState(sharing.savedName);
+  const previousName = useSyncExternalStore(
+    sharing.subscribe,
+    sharing.membershipName,
+    sharing.membershipName,
+  );
+  const name = inputName ?? previousName;
   const [code, setCode] = useState(invitation ?? '');
   const [invalid, setInvalid] = useState(() => {
     if (!invitation) return null;
@@ -215,51 +224,117 @@ function Connect({
   });
   const [consent, setConsent] = useState(false);
   const { busy, error, run } = useOperation();
+  const nearby = useNearbyOffer();
+  const { browse, stop, state } = nearby;
+  const findOffers = nearby.available && !draft && !invitation && !code;
+  // Keep a crowded network from pushing the first offer above thumb reach.
+  const { height, fontScale } = useWindowDimensions();
+  const [page, setPage] = useState(0);
+  const pageSize = height >= 800 && fontScale <= 1.1 ? 2 : 1;
+  const offerCount = state.kind === 'browsing' ? state.offers.length : 0;
+  const pageCount = Math.ceil(offerCount / pageSize);
+  const currentPage = page < pageCount ? page : 0;
+  const moreOffers =
+    pageCount > 1
+      ? {
+          label: 'More offers',
+          testID: 'sharing.moreOffers',
+          onPress: () => setPage((currentPage + 1) % pageCount),
+        }
+      : undefined;
+  useEffect(() => {
+    if (findOffers) browse();
+  }, [browse, findOffers]);
+
+  // A new deep link can open before the previous screen finishes dismissing.
+  const pendingLink = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      if (pendingLink.current) sharing.cancelJoin(pendingLink.current);
+      pendingLink.current = null;
+    },
+    [],
+  );
   const paste = (text: string) => {
     // Invitations are one-time credentials. Never put them in a password field,
     // where iOS can offer to save or autofill the secret for a future visit.
     setInvalid(null);
     setCode('');
     parseInvitation(text, Date.now());
+    if (findOffers) stop();
     setCode(text.trim());
   };
-  const disabled =
-    busy || !!invalid || !label.safeParse(name.trim()).success || (draft ? !consent : !code.trim());
+  const nameValid = label.safeParse(name.trim()).success;
+  const disabled = busy || !!invalid || !nameValid || (draft ? !consent : !code.trim());
+  const cancel = () => {
+    if (findOffers) stop();
+    else if (pendingLink.current) {
+      sharing.cancelJoin(pendingLink.current);
+      pendingLink.current = null;
+    }
+    onCancel();
+  };
+  if (
+    findOffers &&
+    (state.kind === 'requesting' || state.kind === 'verify' || state.kind === 'joining')
+  ) {
+    return <NearbyRequest state={state} onCancel={cancel} />;
+  }
+  const submit = () =>
+    void run(async () => {
+      if (!draft) {
+        pendingLink.current = parseInvitation(code, Date.now()).channel;
+        try {
+          const projectId = await sharing.join(code.trim(), name.trim());
+          if (!pendingLink.current) return;
+          if (!projectId) throw new Error('Couldn’t open this Pulse. Try again.');
+          return onReady({ kind: 'open', projectId });
+        } finally {
+          pendingLink.current = null;
+        }
+      }
+      await sharing.create(draft.draftId, name.trim());
+      const projectId = sharing.getSnapshot().current?.id;
+      if (!projectId) throw new Error('Couldn’t open this Pulse. Try again.');
+      // The draft is linked even if issuing its first invitation fails. Retry in Sharing,
+      // never by making a second project.
+      try {
+        const invitation = await createInvitation('editor');
+        onReady({ kind: 'manage', projectId, invitation });
+      } catch (error) {
+        onReady({
+          kind: 'manage',
+          projectId,
+          inviteError:
+            error instanceof Error
+              ? error.message
+              : 'Couldn’t create an invitation. Tap Invite editor to try again.',
+        });
+      }
+    });
   return (
     <Page
-      title={draft ? 'Collaborate' : 'Join a Pulse'}
-      back={onCancel}
+      title={draft || findOffers ? 'Collaborate' : 'Join a Pulse'}
+      back={cancel}
       backLabel={busy && draft ? 'Close' : 'Cancel'}
-      error={error || invalid}
-      action={{
-        label: draft ? 'Invite editor' : 'Join',
-        disabled,
-        busy,
-        truncate: 'never',
-        onPress: () =>
-          void run(async () => {
-            if (draft) await sharing.create(draft.draftId, name.trim());
-            else await sharing.join(code.trim(), name.trim());
-            const projectId = sharing.getSnapshot().current?.id;
-            if (!projectId) throw new Error('Couldn’t open this Pulse. Try again.');
-            if (!draft) return onReady({ kind: 'open', projectId });
-            // The draft is linked even if issuing its first invitation fails. Retry in Sharing,
-            // never by making a second project.
-            try {
-              const invitation = await createInvitation('editor');
-              onReady({ kind: 'manage', projectId, invitation });
-            } catch (error) {
-              onReady({
-                kind: 'manage',
-                projectId,
-                inviteError:
-                  error instanceof Error
-                    ? error.message
-                    : 'Couldn’t create an invitation. Tap Invite editor to try again.',
-              });
+      error={
+        error ||
+        invalid ||
+        (findOffers && name.trim() && !validOfferName(name.trim())
+          ? 'Remove formatting controls from the name to request a nearby offer.'
+          : undefined)
+      }
+      action={
+        findOffers
+          ? moreOffers
+          : {
+              label: draft ? 'Invite editor' : 'Join',
+              disabled,
+              busy,
+              truncate: 'never',
+              onPress: submit,
             }
-          }),
-      }}>
+      }>
       {draft ? (
         <>
           <ThemedText type="headline">{draft.title}</ThemedText>
@@ -279,6 +354,17 @@ function Connect({
         </ThemedText>
       )}
       <View style={styles.space} />
+      {findOffers && (
+        <NearbyOffers
+          nearby={nearby}
+          start={currentPage * pageSize}
+          pageSize={pageSize}
+          disabled={busy || !validOfferName(name.trim())}
+          onRequest={(id) =>
+            nearby.request(id, name.trim(), (projectId) => onReady({ kind: 'open', projectId }))
+          }
+        />
+      )}
       <Field
         testID="sharing.name"
         label={draft ? 'Your name as owner' : 'Your display name'}
@@ -287,6 +373,7 @@ function Connect({
         maxLength={60}
         editable={!busy}
         autoComplete="name"
+        autoCapitalize="words"
         returnKeyType="done"
         placeholder="Name shown to collaborators"
       />
@@ -311,7 +398,11 @@ function Connect({
       ) : (
         <>
           <ThemedText accessibilityLiveRegion="polite" type="subheadlineEmphasized">
-            {code && !invalid ? 'Private invitation ready' : 'Paste your private invitation'}
+            {code && !invalid
+              ? 'Private invitation ready'
+              : findOffers
+                ? 'Or paste a private invitation'
+                : 'Paste your private invitation'}
           </ThemedText>
           {(!code || invalid || error) &&
             (Clipboard.isPasteButtonAvailable ? (

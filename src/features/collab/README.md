@@ -1,7 +1,7 @@
 # Pulse working documents
 
-Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone
-and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
+Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone,
+iPad and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
 keeps a replica. SQLite holds the rebuildable catalog and the ordinary editor's local working rows.
 Keep the working rows until their pending changes have been committed to the document. The
 [collaboration plan](../../../docs/collaborative-editing-plan.md)
@@ -69,6 +69,23 @@ on both platforms. TLS 1.2 uses a 256-bit pre-shared secret with AES-128-GCM. Th
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
 account verification. The owner identity in the document is fixed. Permissions are per device.
 
+- **Nearby offers** are optional on iOS. The [offer screen](sharing-nearby.tsx) and
+  [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
+  (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
+  Browsing runs only in the invitation chooser without a link. Either session ends on dismissal,
+  backgrounding or after two minutes. The owner stops advertising while reviewing one request.
+- **Compare codes in person.** The guest commits to an ephemeral public key before receiving the
+  owner's key. CryptoKit derives separate encryption and six-digit comparison values from X25519
+  using HKDF-SHA256 with both public keys, offer ID and label. AES-GCM protects the guest name,
+  reply and receipt. Names alone cannot establish identity. Only an explicit match issues a fresh
+  editor invitation for the selected project. The guest redeems it through the ordinary room
+  connection. Before requesting membership, the guest checks the project ID and editor role
+  over that authenticated channel so a repeat offer cannot add a duplicate editor. A failed
+  delivery retires the unclaimed invitation. Closing discovery leaves established memberships
+  and private links alone. Link a Mac privately.
+- The remembered collaborator name is a device preference. On iOS it lives in `local_settings`,
+  outside library backup and restore. The Mac uses UserDefaults after a successful join. Changing it
+  has no effect on previous memberships or document authorship.
 - A [pairing code](access.ts) is a ten-minute, single-use bearer credential. The owner creates a
   separate key for each admitted device and a separate key for each linked Mac and editor pair.
   Only the owner can issue invitations or revoke access. A Mac cannot admit new editors. Renewal
@@ -138,9 +155,12 @@ npm test -- --runInBand src/features/collab src/features/library-catalog src/cor
 modules/pulse-revision/tests/check.sh
 node scripts/collab-runtime/run.mjs
 python3 modules/pulse-nearby/tests/smoke.py
+swiftc modules/pulse-nearby/ios/NearbyOffers.swift modules/pulse-nearby/tests/OfferCheck.swift -o "$TMPDIR/pulse-offer-check"
+"$TMPDIR/pulse-offer-check"
 node scripts/nearby-mac/check.mjs
 ```
 
+The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
 The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing
 and restart. The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
 and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,

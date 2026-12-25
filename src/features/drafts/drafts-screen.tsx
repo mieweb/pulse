@@ -81,7 +81,6 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
     sharing.getSnapshot,
   );
   const closeSharing = () => {
-    if (sharing.getSnapshot().joining) sharing.cancelJoin();
     setShared(null);
     catalog.refresh();
   };

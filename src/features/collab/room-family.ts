@@ -27,6 +27,18 @@ export class RoomFamily {
     return this.net.available;
   }
   rooms = () => [...this.projects.values()];
+  // Before Pulse saved an explicit preference, a device could have used
+  // different names in different projects. Never guess between identities.
+  membershipName = () => {
+    let name = '';
+    for (const room of this.projects.values()) {
+      const local = room.localDisplayName?.trim();
+      if (!local) continue;
+      if (name && name !== local) return '';
+      name = local;
+    }
+    return name;
+  };
   get = (id: string) => this.projects.get(id);
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -164,12 +176,12 @@ export class RoomFamily {
     this.selected = this.remember(room);
     this.publish();
   };
-  join = (code: string, display: string) => {
+  join = (code: string, display: string, expectedRole?: Member['role']) => {
     const token = parseInvitation(code, this.now());
     if (this.channels.has(token.channel)) throw new Error('Use this invitation on another device.');
     this.cancelJoin();
     const room = this.create();
-    const attempt = room.join(token, display);
+    const attempt = room.join(token, display, expectedRole);
     this.pending = room;
     this.publish();
     return attempt
@@ -183,7 +195,7 @@ export class RoomFamily {
         this.publish();
       });
   };
-  cancelJoin = (reason?: string) => this.pending?.cancelJoin(reason);
+  cancelJoin = (reason?: string, channel?: string) => this.pending?.cancelJoin(reason, channel);
 
   private selectedRoom() {
     if (!this.selected) throw new Error('Open a shared Pulse first.');

@@ -51,6 +51,8 @@ type Invitation = ReturnType<typeof makeInvitation> & { role: Member['role']; cl
 type Session = { access: Access; doc: PulseDocument; revision: Manifest; assets: Set<string> };
 type Joining = ReturnType<typeof parseInvitation> & {
   name: string;
+  expectedRole?: Member['role'];
+  identifiedProject?: string;
   failures: number;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -113,6 +115,10 @@ export class Room {
     };
   };
   getSnapshot = () => this.snapshot;
+  get localDisplayName() {
+    const access = this.session?.access;
+    return access?.self?.name ?? access?.owner.name;
+  }
   // Finish a disk commit or media hash before consuming this project's next frame.
   // A busy project must never block another project's transport.
   receive(event: NearbyEvent) {
@@ -361,33 +367,65 @@ export class Room {
     this.invitations.set(invite.channel, invite);
     return invite.code;
   };
-  join = (token: ReturnType<typeof parseInvitation>, display: string) => {
+  cancelInvitation(code: string) {
+    for (const [channel, invite] of this.invitations) {
+      if (invite.code !== code || invite.claimed) continue;
+      this.invitations.delete(channel);
+      this.net.stop(channel);
+      break;
+    }
+  }
+  join = (
+    token: ReturnType<typeof parseInvitation>,
+    display: string,
+    expectedRole?: Member['role'],
+  ) => {
     const name = displayName(display);
     return new Promise<void>((resolve, reject) => {
-      this.joining = { ...token, name, failures: 0, resolve, reject };
+      this.joining = { ...token, name, expectedRole, failures: 0, resolve, reject };
       this.publish(null);
       if (this.active) this.reconnect(token, false);
     });
   };
-  cancelJoin = (reason = 'Joining was cancelled.') => {
+  cancelJoin = (reason = 'Joining was cancelled.', channel?: string) => {
     const pending = this.joining;
-    if (!pending) return;
+    if (!pending || (channel && pending.channel !== channel)) return;
     this.joining = undefined;
     this.net.stop(pending.channel);
     pending.reject(new Error(reason));
     this.publish();
   };
+  private requestJoin(pending: Joining) {
+    // Nearby announcements hide the project. Check it on the authenticated
+    // invitation channel before a join would create another editor on the owner.
+    const frame: Pairing =
+      pending.expectedRole && !pending.identifiedProject
+        ? { type: 'identify' }
+        : { type: 'join', name: pending.name };
+    this.net.send(pending.channel, wire(frame));
+  }
   private pair(channel: string, frame: Pairing) {
     const pending = this.joining;
     if (pending?.channel === channel) {
-      if (
+      if (pending.expires <= this.now()) throw new Error();
+      if (frame.type === 'identified') {
+        if (frame.role !== pending.expectedRole) throw new Error();
+        if (pending.identifiedProject === frame.project) return;
+        if (pending.identifiedProject) throw new Error();
+      } else if (
         frame.type !== 'welcome' ||
-        pending.expires <= this.now() ||
+        (pending.expectedRole &&
+          (frame.member.role !== pending.expectedRole ||
+            frame.project !== pending.identifiedProject)) ||
         frame.member.name !== pending.name
       )
         throw new Error();
       if (this.store.access(frame.project))
         return this.cancelJoin('This Pulse is already on this device. Open it from your library.');
+      if (frame.type === 'identified') {
+        pending.identifiedProject = frame.project;
+        return this.requestJoin(pending);
+      }
       const doc = this.store.join(frame.project, decode(frame.seed), (m) =>
         checkRevision(m, frame.project, frame.owner),
       );
@@ -411,7 +449,12 @@ export class Room {
       this.invitations.delete(channel);
       return;
     }
-    if (invite.claimed || frame.type !== 'join') return;
+    if (invite.claimed) return;
+    if (frame.type === 'identify') {
+      const project = this.require().access.id;
+      return this.net.send(channel, wire({ type: 'identified', project, role: invite.role }));
+    }
+    if (frame.type !== 'join') return;
     const { access, doc, revision } = this.require();
     const member = { ...key(), role: invite.role, name: displayName(frame.name) };
     const welcome = wire({
@@ -581,8 +624,7 @@ export class Room {
   private async onEvent({ channel, type, data }: NearbyEvent) {
     if (!this.active) return;
     if (this.invitations.has(channel) || this.joining?.channel === channel) {
-      if (type === 'open' && this.joining?.channel === channel)
-        this.net.send(channel, wire({ type: 'join', name: this.joining.name }));
+      if (type === 'open' && this.joining?.channel === channel) this.requestJoin(this.joining);
       if (type === 'message' && data) this.pair(channel, parsePairing(data));
       // The native browser retries across interfaces. A temporary failure during
       // discovery (including the local network prompt) must not consume the code.

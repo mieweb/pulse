@@ -32,7 +32,7 @@ it('isolates Pulse Nearby from the normal app, recording group, system controls 
   expect(nearby.extra?.linkHost).toBeNull();
   for (const app of [normal, nearby]) {
     expect(app.ios?.infoPlist?.NSBonjourServices).toEqual(
-      expect.arrayContaining(['_pulsecam-ptt._tcp', '_pulse-edit._tcp']),
+      expect.arrayContaining(['_pulsecam-ptt._tcp', '_pulse-edit._tcp', '_pulse-offer._tcp']),
     );
   }
   expect(normal.name).toBe('Pulse');

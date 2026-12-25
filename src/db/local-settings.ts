@@ -11,6 +11,7 @@ import { localSettings } from './schema';
 const INSTALLATION_ID = 'installationId';
 /** Whether uploads wait for Wi-Fi: '1' or '0', mirrored from the host's `configure({policy})`. */
 const WIFI_ONLY_UPLOADS = 'wifiOnlyUploads';
+const COLLABORATOR_NAME = 'nearby.displayName';
 
 function read(key: string): string | null {
   return (
@@ -48,10 +49,17 @@ export function wifiOnlyUploads(): boolean {
 
 /** Store the host's Wi-Fi-only choice. */
 export function setWifiOnlyUploads(on: boolean): void {
-  const value = on ? '1' : '0';
-  if (read(WIFI_ONLY_UPLOADS) === value) return;
+  write(WIFI_ONLY_UPLOADS, on ? '1' : '0');
+}
+
+/** This installation's default for future projects. Existing memberships keep their names. */
+export const collaboratorName = () => read(COLLABORATOR_NAME);
+export const setCollaboratorName = (name: string) => write(COLLABORATOR_NAME, name);
+
+function write(key: string, value: string) {
+  if (read(key) === value) return;
   db.insert(localSettings)
-    .values({ key: WIFI_ONLY_UPLOADS, value })
+    .values({ key, value })
     .onConflictDoUpdate({ target: localSettings.key, set: { value } })
     .run();
 }

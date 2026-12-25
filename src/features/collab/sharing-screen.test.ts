@@ -1,4 +1,5 @@
 import { expect, it, jest } from '@jest/globals';
+import * as Clipboard from 'expo-clipboard';
 import React, { createElement, type ReactElement, type ReactNode } from 'react';
 
 import { DraftCard } from '@/features/drafts/draft-card';
@@ -9,6 +10,8 @@ import { seedReplica } from './replica.fixture';
 import { sharing } from './sharing';
 import { Access, createInvitation } from './sharing-access';
 import type { Session } from './sharing-controls';
+import { OfferNearby } from './sharing-nearby';
+import { useNearbyOffer } from './use-nearby-offer';
 import { parseTime } from './sharing-trim';
 import {
   catalogVisibility,
@@ -24,6 +27,7 @@ import { SharingScreen } from './sharing-screen';
 const { renderToStaticMarkup: render } = jest.requireActual<{
   renderToStaticMarkup(el: ReactElement): string;
 }>('react-dom/server.node');
+const mockButtons = new Map<string, () => void>();
 jest.mock('react-native', () => {
   const { createElement: el } = jest.requireActual<typeof import('react')>('react');
   const body = ({ children }: { children: ReactNode }) => children;
@@ -35,24 +39,41 @@ jest.mock('react-native', () => {
     ActivityIndicator: () => null,
     StyleSheet: { create: (s: unknown) => s },
     Platform: { OS: 'ios', select: (s: { ios: unknown }) => s.ios },
-    useWindowDimensions: () => ({ width: 375, fontScale: 1 }),
-    TextInput: ({ testID }: { testID: string }) => el('input', { id: testID }),
+    useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
+    TextInput: ({
+      testID,
+      value,
+      autoComplete,
+    }: {
+      testID: string;
+      value: string;
+      autoComplete?: string;
+    }) => el('input', { id: testID, defaultValue: value, autoComplete }),
     Pressable: ({
       testID,
       children,
       disabled,
+      onPress,
     }: {
       testID: string;
       children: ReactNode;
       disabled: boolean;
-    }) => el('button', { id: testID, disabled }, children),
+      onPress: () => void;
+    }) => {
+      if (testID && !disabled) mockButtons.set(testID, onPress);
+      return el('button', { id: testID, disabled }, children);
+    },
   };
 });
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 jest.mock('expo-localization', () => ({ getCalendars: () => [] }));
-jest.mock('expo-clipboard', () => ({}));
+jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn() }));
+jest.mock('./use-nearby-offer', () => ({
+  nearbyOffersAvailable: true,
+  useNearbyOffer: jest.fn(() => ({ available: true, state: { kind: 'idle' } })),
+}));
 jest.mock('expo-constants', () => ({ expoConfig: { scheme: 'pulsenearby' } }));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
 jest.mock('@/components/icon', () => ({ Icon: () => null }));
@@ -67,14 +88,18 @@ jest.mock('@/components/primary-button', () => ({
     label,
     disabled,
     testID,
+    onPress,
   }: {
     label: string;
     disabled: boolean;
     testID: string;
-  }) =>
-    jest
+    onPress: () => void;
+  }) => {
+    if (!disabled) mockButtons.set(testID, onPress);
+    return jest
       .requireActual<typeof import('react')>('react')
-      .createElement('button', { id: testID, disabled }, label),
+      .createElement('button', { id: testID, disabled }, label);
+  },
 }));
 jest.mock('@/components/progress-ring', () => ({ ProgressRing: () => null }));
 jest.mock('@/components/project-thumbnail', () => ({ ProjectThumbnail: () => null }));
@@ -90,6 +115,8 @@ jest.mock('./sharing', () => ({
   sharing: {
     subscribe: jest.fn(),
     available: true,
+    savedName: jest.fn<() => string | undefined>(),
+    membershipName: jest.fn(() => ''),
     localBeatId: (id: string, beat: string) => id + '-' + beat,
     getSnapshot: () => ({ projects: [], current: null, joining: false, error: null }),
     invite: async () =>
@@ -222,18 +249,22 @@ it('keeps Join reachable in an empty library and shows explicit consent before s
 
 it('allows only the hosting owner to issue credentials and only owners to revoke access', () => {
   expect(access()).toContain('id="sharing.invite">');
+  expect(access()).toContain('id="sharing.offerNearby">');
   expect(access()).toContain('id="sharing.mac">');
   expect(access()).toContain('Revoke access');
   expect(access()).toContain('End sharing');
   expect(access({ hosting: false })).toContain('id="sharing.invite" disabled=""');
+  expect(access({ hosting: false })).toContain('id="sharing.offerNearby" disabled=""');
   const editor = access({ role: 'editor', hosting: false });
   expect(editor).toContain('Leave Pulse');
   expect(editor).not.toContain('End sharing');
-  expect(editor).not.toMatch(/Invite editor|Link my Mac|Revoke access|Host on this device/);
+  expect(editor).not.toMatch(
+    /Invite editor|Link my Mac|Revoke access|Host on this device|Offer nearby/,
+  );
   const linked = access({ role: 'host' });
   expect(linked).toContain('Reconnect to the owner');
   expect(access({ role: 'host', ownerConnected: true })).not.toContain('Reconnect to the owner');
-  expect(linked).not.toMatch(/Invite editor|Link my Mac|Revoke access/);
+  expect(linked).not.toMatch(/Invite editor|Link my Mac|Revoke access|Offer nearby/);
 });
 
 it('removes membership controls after revocation and on recovery', () => {
@@ -339,6 +370,29 @@ it('prefers the current membership and distinguishes offline editing from blocke
   expect(sharingIssue({ ...old, error: 'Revoked' })).toBeNull();
 });
 
+it('suggests the same editable name for sharing and joining without accepting on the user’s behalf', async () => {
+  const { code } = await createInvitation('editor');
+  const props = { onClose: noop, onOpenDraft: noop };
+  const join = () =>
+    render(createElement(SharingScreen, { ...props, entry: { kind: 'join', invitation: code } }));
+  jest.mocked(sharing.membershipName).mockReturnValueOnce('Olivia');
+  expect(join()).toContain('value="Olivia"');
+  jest.mocked(sharing.savedName).mockReturnValueOnce('Zoë 李').mockReturnValueOnce('Zoë 李');
+  const ready = join();
+  expect(ready).toContain('value="Zoë 李"');
+  expect(ready).toContain('autoComplete="name"');
+  expect(ready).toContain('id="sharing.primary">Join');
+  expect(ready).not.toContain(code);
+  const create = render(
+    createElement(SharingScreen, {
+      ...props,
+      entry: { kind: 'create', draftId: 'private', title: 'Another draft' },
+    }),
+  );
+  expect(create).toContain('value="Zoë 李"');
+  expect(create).toContain('id="sharing.primary" disabled="">Invite editor');
+});
+
 it('prepares the right build’s private link, asks to join and never displays the credential', async () => {
   const invitation = await createInvitation('editor');
   expect(invitation.code).toMatch(/^pulsenearby:\/\/nearby#/);
@@ -360,6 +414,143 @@ it('prepares the right build’s private link, asks to join and never displays t
   expect(join('pulsenearby://nearby#invalid')).toContain(
     'Paste a complete private Pulse invitation',
   );
+});
+
+type Nearby = ReturnType<typeof useNearbyOffer>;
+
+function mockNearby(state: Nearby['state']) {
+  mockButtons.clear();
+  const nearby = {
+    available: true,
+    state,
+    getSnapshot: () => state,
+    subscribe: () => noop,
+    browse: jest.fn<Nearby['browse']>(),
+    stop: jest.fn<Nearby['stop']>(),
+    offer: jest.fn<Nearby['offer']>(),
+    request: jest.fn<Nearby['request']>(),
+    approve: jest.fn<Nearby['approve']>(),
+    decline: jest.fn<Nearby['decline']>(),
+  };
+  jest.mocked(useNearbyOffer).mockReturnValueOnce(nearby);
+  return nearby;
+}
+
+it('offers nearby access alongside private editor links and never alongside a Mac credential', async () => {
+  const invite = async (role: 'editor' | 'host') => {
+    const initialInvitation = await createInvitation(role);
+    const markup = render(
+      createElement(Access, { session, initialInvitation, onBack: noop, onLeave: noop }),
+    );
+    expect(markup).toContain('Share privately');
+    expect(markup).toContain('sharing.copy');
+    expect(markup).not.toContain(initialInvitation.code);
+    return markup;
+  };
+  expect(await invite('editor')).toContain('sharing.offerNearby');
+  expect(await invite('host')).not.toContain('sharing.offerNearby');
+});
+
+it('requires the owner to announce and then explicitly match a request before sending access', () => {
+  const panel = () => render(createElement(OfferNearby, { session, onBack: noop, onDone: noop }));
+  const idle = mockNearby({ kind: 'idle' });
+  const preview = panel();
+  expect(preview).toContain('value="Olivia"');
+  expect(preview).toContain('anyone on this network');
+  expect(preview).toContain('project title stays private');
+  expect(idle.offer).not.toHaveBeenCalled();
+  mockButtons.get('sharing.primary')!();
+  expect(idle.offer).toHaveBeenCalledWith(session.id, session.owner);
+
+  const waiting = mockNearby({ kind: 'offering' });
+  expect(panel()).toContain('Stop offering');
+  expect(mockButtons.has('sharing.primary')).toBe(false);
+  mockButtons.get('sharing.back')!();
+  expect(waiting.stop).toHaveBeenCalledTimes(1);
+
+  const request = mockNearby({ kind: 'request', code: '015689', name: 'Sam' });
+  const review = panel();
+  expect(review).toContain('Sam wants to edit');
+  expect(review).toContain('015689');
+  expect(review).toContain('Decline');
+  expect(review).toContain('Codes match');
+  expect(request.approve).not.toHaveBeenCalled();
+  mockButtons.get('sharing.back')!();
+  expect(request.decline).toHaveBeenCalledTimes(1);
+  expect(request.approve).not.toHaveBeenCalled();
+  const next = mockNearby({ kind: 'request', code: '483621', name: 'Sam' });
+  panel();
+  mockButtons.get('sharing.primary')!();
+  expect(next.approve).toHaveBeenCalledTimes(1);
+});
+
+const join = (invitation?: string) =>
+  render(
+    createElement(SharingScreen, {
+      entry: { kind: 'join', invitation },
+      onClose: noop,
+      onOpenDraft: noop,
+    }),
+  );
+
+it('browses only without an incoming link, requires a name, and requests the tapped offer', async () => {
+  const state = { kind: 'browsing', offers: [{ id: 'opaque-id', name: 'Olivia' }] } as const;
+  const effects: (() => void)[] = [];
+  const effect = jest.spyOn(React, 'useEffect').mockImplementation((setup) => {
+    effects.push(setup);
+  });
+  try {
+    const direct = mockNearby(state);
+    expect(join((await createInvitation('editor')).code)).not.toContain('Nearby offers');
+    effects.splice(0).forEach((setup) => setup());
+    expect(direct.browse).not.toHaveBeenCalled();
+    const empty = mockNearby(state);
+    expect(join()).toContain('id="sharing.offer" disabled=""');
+    effects.splice(0).forEach((setup) => setup());
+    expect(empty.browse).toHaveBeenCalledTimes(1);
+    expect(empty.request).not.toHaveBeenCalled();
+  } finally {
+    effect.mockRestore();
+  }
+  const nearby = mockNearby({
+    kind: 'browsing',
+    offers: [...state.offers, { id: 'second-id', name: 'Parker' }],
+  });
+  jest.mocked(sharing.savedName).mockReturnValueOnce('  Sam  ');
+  const markup = join();
+  expect(markup).toContain('Olivia');
+  expect(markup).not.toContain('Parker');
+  expect(markup).toContain('sharing.moreOffers');
+  expect(markup).toContain('sharing.paste');
+  expect(markup).not.toContain('opaque-id');
+  expect(nearby.request).not.toHaveBeenCalled();
+  mockButtons.get('sharing.offer')!();
+  expect(nearby.request).toHaveBeenCalledWith('opaque-id', 'Sam', expect.any(Function));
+});
+
+it('stops browsing for a pasted invitation and keeps nearby cancellation available during verification', async () => {
+  const browse = mockNearby({ kind: 'browsing', offers: [] });
+  jest
+    .mocked(Clipboard.getStringAsync)
+    .mockResolvedValueOnce((await createInvitation('editor')).code);
+  join();
+  mockButtons.get('sharing.paste')!();
+  await new Promise(setImmediate);
+  expect(browse.stop).toHaveBeenCalledTimes(1);
+  const request = mockNearby({ kind: 'verify', code: '015689' });
+  const review = join();
+  expect(review).toContain('015689');
+  expect(review).toContain('Waiting for approval');
+  expect(review).not.toMatch(/sharing.paste|sharing.name|sharing.primary/);
+  mockButtons.get('sharing.back')!();
+  expect(request.stop).toHaveBeenCalledTimes(1);
+
+  const declined = mockNearby({ kind: 'declined' });
+  const retry = join();
+  expect(retry).toContain('The owner declined');
+  expect(retry).toContain('sharing.paste');
+  mockButtons.get('sharing.browseAgain')!();
+  expect(declined.browse).toHaveBeenCalledTimes(1);
 });
 
 it('keeps fractional proposal endpoints exact and validates each edited endpoint separately', () => {

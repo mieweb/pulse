@@ -122,7 +122,9 @@ async function command(message) {
   const { op } = message;
   switch (op) {
     case 'join':
-      return room.join(message.code, message.displayName);
+      await room.join(message.code, message.displayName);
+      if (message.requestId) output({ requestId: message.requestId, saved: true });
+      return;
     case 'open':
       return room.open(message.id);
     case 'edit': {
@@ -234,16 +236,20 @@ async function main() {
       return;
     }
     command(message).catch(() => {
-      if (message.op === 'edit' && message.requestId)
+      const joinError =
+        'Couldn’t join. Check that the invitation is current and the owner is nearby.';
+      if ((message.op === 'edit' || message.op === 'join') && message.requestId)
         return output({
           requestId: message.requestId,
           saved: false,
           error:
-            'Could not save your edit. Check the project and available storage, then try again.',
+            message.op === 'join'
+              ? joinError
+              : 'Could not save your edit. Check the project and available storage, then try again.',
         });
       publish(
         message.op === 'join'
-          ? 'Couldn’t join. Check that the invitation is current and the owner is nearby.'
+          ? joinError
           : 'Unable to complete the change. Check the project and storage space.',
       );
     });

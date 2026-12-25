@@ -2,7 +2,7 @@
 
 **Implementation in review for [#177](https://github.com/mieweb/pulse/issues/177).** [Try nearby editing](persistence.md#edit-a-pulse-together) or review the [implementation and evidence](../src/features/collab/README.md#evidence-and-remaining-work).
 
-**What works today.** Share a draft once and keep using the same camera, timeline and export controls. The owner's iPhone or iPad coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Each installation remembers its memberships and reconnects while the app is open. No Vault server is required.
+**What works today.** Share a draft once by [nearby offer or private link](persistence.md#edit-a-pulse-together) and keep using the same camera, timeline and export controls. The owner's iPhone or iPad coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Each installation remembers its memberships and reconnects while the app is open. No Vault server is required.
 
 **What remains.** The design below also covers personal projects. Personal drafts still depend on `pulse.db`. The regular editor uses local rows for shared timelines and pending edits. Shared history, originals and delivery receipts live in the working document folder. Keep both. Existing library backups capture editable snapshots without the collaboration history or permissions. The release checklist tracks the broader rollout.
 

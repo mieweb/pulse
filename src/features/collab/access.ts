@@ -9,6 +9,10 @@ import type { Owner } from './replica';
 export const identifier = z.string().check(z.regex(/^[a-f0-9]{32}$/));
 const secret = z.string().check(z.regex(/^[a-f0-9]{64}$/));
 export const label = z.string().check(z.minLength(1), z.maxLength(60), z.regex(/^[^\p{Cc}]+$/u));
+// Match NearbyOffers.validName without changing the schema for existing memberships.
+export function validOfferName(name: string) {
+  return label.safeParse(name).success && name === name.trim() && !/\p{Bidi_Control}/u.test(name);
+}
 const role = z.enum(['host', 'editor']);
 const credentials = { channel: identifier, secret };
 export const memberSchema = z.strictObject({ ...credentials, role, name: label });

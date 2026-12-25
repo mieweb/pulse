@@ -56,14 +56,17 @@ function device(name) {
       }
       throw new Error('Import into a different project was not rejected');
     },
-    async save(command, version = d.state.revision.version) {
+    async request(op, fields) {
       const requestId = randomUUID();
-      d.send('edit', { command, requestId, project: d.state.id, version });
-      for (let n = 0; n < 200; n++) {
+      d.send(op, { ...fields, requestId });
+      for (let n = 0; n < (op === 'join' ? 1200 : 200); n++) {
         if (replies.has(requestId)) return replies.get(requestId);
         await delay(25);
       }
-      throw new Error('Missing correlated edit reply');
+      throw new Error('Missing correlated ' + op + ' reply');
+    },
+    save(command, version = d.state.revision.version) {
+      return d.request('edit', { command, project: d.state.id, version });
     },
     async until(label, check) {
       for (let i = 0; i < 600; i++) {
@@ -80,7 +83,8 @@ function device(name) {
       invitation = null;
       d.send('invite', { role });
       await d.until('invite', () => invitation);
-      target.send('join', { code: invitation, displayName });
+      const joined = await target.request('join', { code: invitation, displayName });
+      assert.equal(joined.saved, true);
       await target.until(
         'pair',
         (s) => s?.id === d.state.id && s.role === role && s.owner === 'Test owner',
@@ -232,6 +236,10 @@ try {
   assert.match(readFileSync(manifest, 'utf8'), /Interview/);
   console.log('Verified correlated durable saves, stale rejection, writer failure and retry.');
   await phone.pair(mac, 'host', 'Studio Mac');
+  const rejected = await mac.request('join', { code: 'expired', displayName: 'Different name' });
+  assert.equal(rejected.saved, false);
+  assert.match(rejected.error, /Couldn’t join/);
+  assert.equal(mac.state.id, phone.state.id);
   await phone.pair(editor, 'editor', 'Editor');
   await mac.until('alternate link', (s) => s.peers.some((p) => p.connected));
   console.log('Paired and verified identical multi-chunk media on three devices.');

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { db } from '@/db/client';
 import { findLinkedProject, readEditorLink, saveEditorLink } from '@/db/editor-link';
+import { collaboratorName, setCollaboratorName } from '@/db/local-settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { displayName, randomId } from './access';
 import { prepareSharedDraft, readEditorRows, recoverPrivateDraft } from './draft-bridge';
@@ -180,6 +181,23 @@ async function prepareExport(draftId: string): Promise<string | undefined> {
   if (projections.get(id)?.retry) throw new Error('Wait for pending editor changes.');
 }
 
+function savedName() {
+  try {
+    const name = collaboratorName();
+    if (name) return displayName(name);
+  } catch {
+    // An unavailable or invalid preference must not block joining.
+  }
+}
+
+function rememberName(name: string) {
+  try {
+    setCollaboratorName(name);
+  } catch {
+    // Membership has already been saved. Do not ask for another invitation.
+  }
+}
+
 async function create(draftId: string, ownerName: string) {
   const linked = findLinkedProject(draftId);
   if (linked) return open(linked);
@@ -193,6 +211,7 @@ async function create(draftId: string, ownerName: string) {
     saveEditorLink(id, link);
     family.useNew(prepared.doc);
   });
+  rememberName(owner.name);
   await synchronize(family.get(id)!);
 }
 
@@ -207,6 +226,8 @@ export const sharing = {
   },
   start,
   open,
+  savedName,
+  membershipName: family.membershipName,
   prepareExport,
   create(draftId: string, ownerName: string) {
     const pending = creating.get(draftId);
@@ -215,10 +236,12 @@ export const sharing = {
     creating.set(draftId, operation);
     return operation;
   },
-  async join(code: string, display: string) {
-    await family.join(code, display);
+  async join(code: string, display: string, expectedRole?: 'editor') {
+    await family.join(code, display, expectedRole);
+    rememberName(display.trim());
     const current = family.getSnapshot().current;
     if (current) await synchronize(family.get(current.id)!);
+    return current?.id;
   },
   localBeatId(id: string, beat: string) {
     const revision = family.get(id)?.getSnapshot().current?.revision;
@@ -231,7 +254,8 @@ export const sharing = {
     await recoverPrivateDraft(session.revision);
   },
   invite: family.invite,
-  cancelJoin: () => family.cancelJoin(),
+  cancelInvitation: (id: string, code: string) => family.get(id)?.cancelInvitation(code),
+  cancelJoin: (channel?: string) => family.cancelJoin(undefined, channel),
   leave: family.leave,
   endSharing: family.endSharing,
   setHosting: family.setHosting,

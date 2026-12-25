@@ -37,6 +37,12 @@ export function decode(value: string) {
 // Credentials travel only on the owner's authenticated pairing link. Normal peers can
 // request committed record IDs and media referenced by this project, never arbitrary paths.
 const pairing = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('identify') }),
+  z.strictObject({
+    type: z.literal('identified'),
+    project: identifier,
+    role: memberSchema.shape.role,
+  }),
   z.strictObject({ type: z.literal('join'), name: label }),
   z.strictObject({
     type: z.literal('welcome'),

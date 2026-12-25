@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 private struct Snapshot: Decodable {
   var projects: [Project] = []
   var current: Session?
-  var joining = false
   var error: String?
 }
 
@@ -106,14 +105,32 @@ func previewComposition(_ asset: AVAsset, start: Double, end: Double,
   return cut
 }
 
-struct EditReply: Decodable {
+struct SaveReply: Decodable {
   let requestId: String
   let saved: Bool
   let error: String?
 }
 
-// A snapshot may arrive before the writer replies, including one from a peer.
-// Only the reply for this particular Save can close its sheet.
+// Both the display name and its default stay editable before joining. Reading
+// the Mac account name needs no contact access.
+enum CollaboratorName {
+  static let key = "collaboratorDisplayName"
+
+  static func valid(_ text: String) -> String? {
+    let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...60).contains(name.utf16.count),
+          !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    else { return nil }
+    return name
+  }
+
+  static func suggestion(defaults: UserDefaults = .standard, account: String = NSFullUserName()) -> String {
+    defaults.string(forKey: key).flatMap(valid) ?? valid(account) ?? ""
+  }
+}
+
+// Snapshots can arrive before an edit or join finishes. Only the matching
+// successful reply can close the sheet or remember the submitted name.
 @MainActor
 final class PendingSave {
   private var pending: (id: String, finish: (String?) -> Void)?
@@ -124,9 +141,19 @@ final class PendingSave {
     return id
   }
 
-  func receive(_ reply: EditReply) {
+  func beginJoin(name: String, defaults: UserDefaults = .standard,
+                 finish: @escaping (String?) -> Void) -> String {
+    begin { error in
+      if error == nil { defaults.set(name, forKey: CollaboratorName.key) }
+      finish(error)
+    }
+  }
+
+  func cancel() { pending = nil }
+
+  func receive(_ reply: SaveReply) {
     guard reply.requestId == pending?.id else { return }
-    complete(reply.saved ? nil : (reply.error ?? "Could not save this edit. Try again."))
+    complete(reply.saved ? nil : (reply.error ?? "Could not save. Try again."))
   }
 
   func fail(_ error: String) { complete(error) }
@@ -184,7 +211,7 @@ private final class DesktopService: ObservableObject {
         for try await line in output.fileHandleForReading.bytes.lines {
           guard !Task.isCancelled else { return }
           let data = Data(line.utf8)
-          if let reply = try? JSONDecoder().decode(EditReply.self, from: data) {
+          if let reply = try? JSONDecoder().decode(SaveReply.self, from: data) {
             self?.save.receive(reply)
             continue
           }
@@ -223,6 +250,16 @@ private final class DesktopService: ObservableObject {
   }
 
   func edit(_ command: [Any]) { send("edit", ["command": command]) }
+
+  func join(code: String, name: String, finish: @escaping (String?) -> Void) {
+    let id = save.beginJoin(name: name, finish: finish)
+    send("join", ["code": code, "displayName": name, "requestId": id])
+  }
+
+  func cancelJoin() {
+    save.cancel()
+    send("cancelJoin")
+  }
 
   func saveEdit(_ command: [Any], in session: Session, finish: @escaping (String?) -> Void) {
     let id = save.begin(finish)
@@ -326,9 +363,9 @@ private struct JoinView: View {
   @EnvironmentObject var service: DesktopService
   @Environment(\.dismiss) var dismiss
   @State private var code = ""
-  @State private var name = ""
-  @State private var submitted = false
-  private var busy: Bool { submitted && service.state.joining }
+  @State private var name = CollaboratorName.suggestion()
+  @State private var busy = false
+  @State private var error: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -342,37 +379,33 @@ private struct JoinView: View {
           Button("Paste") { code = NSPasteboard.general.string(forType: .string) ?? "" }
         }
       }.disabled(busy)
-      if let error = service.failure ?? service.state.error, submitted {
+      if let error {
         Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
       }
       HStack {
         if busy { ProgressView().controlSize(.small); Text("Connecting…") }
         Spacer()
         Button("Cancel") {
-          if submitted { service.send("cancelJoin") }
+          if busy { service.cancelJoin() }
           dismiss()
         }.keyboardShortcut(.cancelAction)
         Button("Join") {
-          submitted = true
-          service.send("join", ["code": code.trimmingCharacters(in: .whitespacesAndNewlines),
-                                "displayName": name.trimmingCharacters(in: .whitespacesAndNewlines)])
+          guard let display = CollaboratorName.valid(name) else { return }
+          busy = true
+          error = nil
+          service.join(code: code.trimmingCharacters(in: .whitespacesAndNewlines), name: display) { failure in
+            busy = false
+            if let failure { error = failure } else { dismiss() }
+          }
           code = ""
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        .disabled(busy || CollaboratorName.valid(name) == nil ||
                   code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
     .padding(24).frame(width: 440)
     .interactiveDismissDisabled(busy)
-    .onChange(of: service.state.joining) { wasJoining, isJoining in
-      if submitted && wasJoining && !isJoining && service.state.error == nil && service.state.current != nil {
-        dismiss()
-      }
-    }
-    .onChange(of: service.state.current?.id) { _, id in
-      if submitted && id != nil && !service.state.joining && service.state.error == nil { dismiss() }
-    }
   }
 }
 

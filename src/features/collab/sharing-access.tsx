@@ -7,6 +7,7 @@ import { useNow } from '@/hooks/use-now';
 import { copyToClipboard } from '@/utils/clipboard';
 import { parseInvitation } from './access';
 import { sharing } from './sharing';
+import { OfferNearby, OfferNearbyRow } from './sharing-nearby';
 import { ResolveTrim } from './sharing-trim';
 import { Page, Row, Status, useOperation, type Session } from './sharing-controls';
 
@@ -28,6 +29,7 @@ export async function createInvitation(role: 'editor' | 'host'): Promise<Invitat
 
 type Panel =
   | { kind: 'invite'; role: 'editor' | 'host' }
+  | { kind: 'nearby'; previous?: InvitationDetails }
   | InvitationDetails
   | { kind: 'trim'; id: string }
   | { kind: 'revoke'; name: string; channel: string }
@@ -123,12 +125,33 @@ export function Access({
       </Page>
     );
   }
+  if (panel?.kind === 'nearby') {
+    if (!owner || !session.hosting)
+      return (
+        <Page title="Offer ended" back={cancel}>
+          <ThemedText>Only the hosting owner can offer this Pulse nearby.</ThemedText>
+        </Page>
+      );
+    return (
+      <OfferNearby
+        key={session.id}
+        session={session}
+        onBack={() => setPanel(panel.previous ?? null)}
+        onDone={panel.previous && panel.previous === initialInvitation ? onBack : cancel}
+      />
+    );
+  }
   if (panel?.kind === 'code')
     return (
       <Invitation
         invitation={panel}
         onBack={panel === initialInvitation ? onBack : cancel}
         hosting={session.hosting}
+        onOffer={
+          owner && panel.role === 'editor'
+            ? () => setPanel({ kind: 'nearby', previous: panel })
+            : undefined
+        }
       />
     );
   if (panel) {
@@ -271,6 +294,10 @@ export function Access({
             disabled={busy || !session.hosting}
             onPress={() => setPanel({ kind: 'invite', role: 'host' })}
           />
+          <OfferNearbyRow
+            disabled={busy || !session.hosting}
+            onPress={() => setPanel({ kind: 'nearby' })}
+          />
           <Row
             title="End sharing"
             destructive
@@ -290,7 +317,7 @@ export function Access({
   );
 }
 
-function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' }>) {
+function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' | 'nearby' }>) {
   switch (panel.kind) {
     case 'invite':
       return panel.role === 'host'
@@ -335,10 +362,12 @@ function Invitation({
   invitation,
   hosting,
   onBack,
+  onOffer,
 }: {
   hosting: boolean;
   invitation: Extract<Panel, { kind: 'code' }>;
   onBack: () => void;
+  onOffer?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useOperation();
@@ -380,6 +409,7 @@ function Invitation({
           : `Expires at ${new Date(invitation.expires).toLocaleTimeString()}`}
       </ThemedText>
       <View style={{ flexGrow: 1 }} />
+      {onOffer && <OfferNearbyRow disabled={busy || !hosting} onPress={onOffer} />}
       {!expired && (
         <Row
           testID="sharing.copy"

@@ -6,14 +6,12 @@ import {
   getNearbyLink,
   subscribeNearbyLink,
 } from '@/features/collab/invitation-link';
-import { sharing } from '@/features/collab/sharing';
 import { SharingScreen } from '@/features/collab/sharing-screen';
 
 export default function JoinPulseRoute() {
   const link = useSyncExternalStore(subscribeNearbyLink, getNearbyLink, getNearbyLink);
   useEffect(
     () => () => {
-      if (sharing.getSnapshot().joining) sharing.cancelJoin();
       clearNearbyLink(link);
     },
     [link],
