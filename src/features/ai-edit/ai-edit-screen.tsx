@@ -81,10 +81,15 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
   const enabled = isAiEditingEnabled();
   const selectedMode = PROJECT_MODES.find((option) => option.id === mode)!;
   const busy = progress !== null;
+  const dismissKeyboard = useCallback(() => {
+    // Applying a cut unmounts the focused field before Android can send onBlur.
+    setTyping(false);
+    Keyboard.dismiss();
+  }, []);
   const start = useCallback(
     async (destination: ProjectCutDestination) => {
       if (active.current || !isAiEditingEnabled()) return;
-      Keyboard.dismiss();
+      dismissKeyboard();
       const controller = new AbortController();
       active.current = controller;
       setError(null);
@@ -131,7 +136,7 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
         if (mounted.current) setProgress(null);
       }
     },
-    [after, before, cue, draftId, mode, onResult, showToast],
+    [after, before, cue, dismissKeyboard, draftId, mode, onResult, showToast],
   );
 
   useEffect(() => {
@@ -347,7 +352,7 @@ export function AiEditScreen({ draftId, onClose, onResult }: Props) {
               accessibilityLabel="Dismiss keyboard"
               testID="ai-edit.dismiss-keyboard"
               style={styles.close}
-              onPress={Keyboard.dismiss}>
+              onPress={dismissKeyboard}>
               <Text style={[styles.buttonText, { color: theme.text }]}>Done</Text>
             </Pressable>
           )}
