@@ -32,7 +32,7 @@ jest.mock('react-native-worklets', () => ({
 
 function usePlayer(focused = true) {
   const close = jest.fn();
-  const preview = { pan: Gesture.Pan(), pinch: Gesture.Pinch() };
+  const preview = { pan: Gesture.Pan(), pinch: Gesture.Pinch(), bottom: 700 };
   const gesture = useWatchDismiss(focused, close, preview);
   const manager = {
     handlerTag: 1,
@@ -41,15 +41,15 @@ function usePlayer(focused = true) {
     fail: jest.fn(),
     end: jest.fn(),
   };
-  const down = (...xs: number[]) => {
-    const touches = xs.map((x, id) => ({ id, x, y: 150, absoluteX: x, absoluteY: 150 }));
+  const down = (x: number, y = 150, ...otherXs: number[]) => {
+    const touches = [x, ...otherXs].map((x, id) => ({ id, x, y, absoluteX: x, absoluteY: y }));
     gesture.handlers.onTouchesDown!(
       {
         handlerTag: 1,
-        state: xs.length > 1 ? 4 : 2,
+        state: touches.length > 1 ? 4 : 2,
         eventType: 1,
         pointerType: 0,
-        numberOfTouches: xs.length,
+        numberOfTouches: touches.length,
         allTouches: touches,
         changedTouches: touches.slice(-1),
       },
@@ -80,7 +80,7 @@ function usePlayer(focused = true) {
   return { close, preview, gesture, manager, down, end };
 }
 
-it('yields non-edge touches to the scrubber and zoomed preview without blocking a pinch', () => {
+it('releases leftward drags to a zoomed preview and lets a pinch start', () => {
   const { gesture, preview, down, end, manager, close } = usePlayer();
   expect(gesture.config.hitSlop).toBeUndefined();
   expect(gesture.config.blocksHandlers).toEqual([preview.pan]);
@@ -88,6 +88,7 @@ it('yields non-edge touches to the scrubber and zoomed preview without blocking 
   expect(gesture.config).toMatchObject({
     maxPointers: 1,
     activeOffsetXEnd: 12,
+    failOffsetXStart: -6,
     failOffsetYStart: -16,
     failOffsetYEnd: 16,
   });
@@ -97,10 +98,24 @@ it('yields non-edge touches to the scrubber and zoomed preview without blocking 
   expect(close).not.toHaveBeenCalled();
 });
 
+it('never turns a drag from the timeline or its left margin into a swipe to close', () => {
+  const { down, end, manager, close, preview } = usePlayer();
+  for (const x of [5, 23, 26, 33]) {
+    down(x, preview.bottom);
+    end(180, preview.bottom - 20, 900);
+  }
+  expect(manager.fail).toHaveBeenCalledTimes(4);
+  expect(close).not.toHaveBeenCalled();
+
+  down(5, preview.bottom - 1);
+  end(180, preview.bottom - 1);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
 it('disqualifies an active swipe when a second finger lands away from the edge', () => {
   const { down, end, manager, close } = usePlayer();
   down(4);
-  down(19, 240);
+  down(19, 150, 240);
   expect(manager.fail).toHaveBeenCalledTimes(1);
   end(125);
   expect(close).not.toHaveBeenCalled();

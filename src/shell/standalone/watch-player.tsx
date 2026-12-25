@@ -1,4 +1,4 @@
-import { useEvent, useEventListener } from 'expo';
+import { requireNativeView, requireOptionalNativeModule, useEvent, useEventListener } from 'expo';
 import { router, useIsFocused } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, StyleSheet, View, type ViewProps } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ import {
   PreviewSurface,
   usePreviewGestures,
 } from '@/features/editor/full-screen-controls';
+import { FULL_SCREEN_SCRUBBER_HEIGHT } from '@/features/editor/full-screen-scrubber';
 import { playheadSnapTargets } from '@/features/editor/timeline-geometry';
 import { usePlayheadClip } from '@/features/editor/use-playhead-clip';
 import { useExportPlayback } from '@/features/export/use-export-playback';
@@ -39,8 +40,13 @@ import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
-import { useWatchDismiss } from './watch-dismiss';
+import { useWatchDismiss, type WatchPreview } from './watch-dismiss';
 import { WatchThread } from './watch-thread';
+
+const ScrubberGestureExclusion =
+  Platform.OS === 'android' && requireOptionalNativeModule('PulseWatchScrubber')
+    ? requireNativeView<ViewProps>('PulseWatchScrubber')
+    : null;
 
 function PlayerScreen({
   onClose = closeToHome,
@@ -49,7 +55,7 @@ function PlayerScreen({
   ...props
 }: ViewProps & {
   onClose?: () => void;
-  preview?: ReturnType<typeof usePreviewGestures>['zoom']['overlay'];
+  preview?: WatchPreview;
 }) {
   const swipe = useWatchDismiss(useIsFocused(), onClose, preview);
   return (
@@ -218,11 +224,12 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     picture,
     controlsHeight,
   });
-  const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
+  const controlsOffset = Math.max(insets.bottom, 12) + controlsHeight;
+  const bottom = controlsOffset + 8;
   return (
     <PlayerScreen
       style={styles.screen}
-      preview={gestures.zoom.overlay}
+      preview={{ ...gestures.zoom.overlay, bottom: controlsHeight ? viewport.height - bottom : 0 }}
       onClose={close}
       onAccessibilityEscape={dismiss}
       onLayout={({
@@ -278,6 +285,13 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
           setExpanded(false);
         }}
       />
+      {ScrubberGestureExclusion && focused && controlsHeight > 0 && (
+        <ScrubberGestureExclusion
+          pointerEvents="none"
+          importantForAccessibility="no"
+          style={[styles.scrubberRow, { top: viewport.height - controlsOffset }]}
+        />
+      )}
       <FullScreenControls
         ctl={ctl}
         values={{ timeMs }}
@@ -329,5 +343,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
+  scrubberRow: { position: 'absolute', left: 0, right: 0, height: FULL_SCREEN_SCRUBBER_HEIGHT },
   cancel: { position: 'absolute', alignSelf: 'center' },
 });

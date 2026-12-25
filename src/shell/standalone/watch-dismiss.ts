@@ -4,13 +4,11 @@ import { Gesture, type PanGesture, type PinchGesture } from 'react-native-gestur
 import { useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-export function useWatchDismiss(
-  focused: boolean,
-  close: () => void,
-  preview?: { pan: PanGesture; pinch: PinchGesture },
-) {
+export type WatchPreview = { pan: PanGesture; pinch: PinchGesture; bottom: number };
+
+export function useWatchDismiss(focused: boolean, close: () => void, preview?: WatchPreview) {
   const origin = useSharedValue<{ x: number; y: number } | null>(null);
-  const { pan, pinch } = preview ?? {};
+  const { pan, pinch, bottom = Infinity } = preview ?? {};
 
   // Android can claim the edge swipe before the player sees it.
   useEffect(() => {
@@ -27,11 +25,13 @@ export function useWatchDismiss(
       .enabled(focused)
       .maxPointers(1)
       .activeOffsetX(12)
+      .failOffsetX(-6)
       .failOffsetY([-16, 16])
       .onTouchesDown((event, manager) => {
         // A narrow hitSlop would hide a second finger outside the edge on iOS.
+        // Exclude the full controls band, including the space beside the scrubber.
         const touch = event.allTouches[0];
-        if (event.numberOfTouches !== 1 || !touch || touch.x >= 24) {
+        if (event.numberOfTouches !== 1 || !touch || touch.x >= 24 || touch.y >= bottom) {
           origin.set(null);
           manager.fail();
           return;
@@ -49,5 +49,5 @@ export function useWatchDismiss(
     if (pan) swipe.blocksExternalGesture(pan);
     if (pinch) swipe.simultaneousWithExternalGesture(pinch);
     return swipe;
-  }, [focused, close, origin, pan, pinch]);
+  }, [focused, close, origin, pan, pinch, bottom]);
 }

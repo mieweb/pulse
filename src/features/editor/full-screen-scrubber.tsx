@@ -15,6 +15,7 @@ import type { PreviewTransport } from './use-preview-transport';
 
 const radius = 7;
 const tickWidth = 4;
+export const FULL_SCREEN_SCRUBBER_HEIGHT = 44;
 
 /** A tap or drag seeks the same timeline as Cards and Tracks, including magnetic cuts. */
 export function FullScreenScrubber({
@@ -116,7 +117,11 @@ export function FullScreenScrubber({
 }
 
 const styles = StyleSheet.create({
-  target: { height: 44, justifyContent: 'center', paddingHorizontal: radius },
+  target: {
+    height: FULL_SCREEN_SCRUBBER_HEIGHT,
+    justifyContent: 'center',
+    paddingHorizontal: radius,
+  },
   track: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },
   tick: {
     position: 'absolute',

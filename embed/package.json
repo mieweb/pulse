@@ -71,7 +71,8 @@
         "exclude": [
           "pulse-camera-capture",
           "pulse-desktop-remote",
-          "pulse-nearby"
+          "pulse-nearby",
+          "pulse-watch"
         ],
         "buildFromSource": [
           "expo-file-system"
