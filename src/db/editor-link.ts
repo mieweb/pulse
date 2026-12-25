@@ -39,26 +39,48 @@ export function readEditorLink(projectId: string): EditorLink | undefined {
   return editorLink.parse(JSON.parse(row.value ?? 'null'));
 }
 
+// Keep the draft ID independently readable if a checkpoint is damaged. The
+// same prefix makes a library restore discard both records together.
+const activePrefix = EDITOR_LINK_PREFIX + 'active:';
+
 export function saveEditorLink(projectId: string, link: EditorLink): void {
-  const key = EDITOR_LINK_PREFIX + projectId;
-  const value = JSON.stringify(editorLink.parse(link));
+  const checked = editorLink.parse(link);
   db.insert(localSettings)
-    .values({ key, value })
-    .onConflictDoUpdate({ target: localSettings.key, set: { value } })
+    .values([
+      { key: EDITOR_LINK_PREFIX + projectId, value: JSON.stringify(checked) },
+      {
+        key: activePrefix + projectId,
+        value: checked.left ? null : JSON.stringify(checked.draftId),
+      },
+    ])
+    .onConflictDoUpdate({ target: localSettings.key, set: { value: sql`excluded.value` } })
     .run();
 }
 
 export function findLinkedProject(draftId: string): string | undefined {
-  const row = db
-    .select({ key: localSettings.key })
+  const { key, value } = localSettings;
+  // Filter before crossing the native bridge. Local IDs contain no JSON escapes.
+  const id = JSON.stringify(draftId);
+  const rows = db
+    .select({ key, value })
     .from(localSettings)
-    .where(
-      and(
-        like(localSettings.key, EDITOR_LINK_PREFIX + '%'),
-        sql`json_extract(${localSettings.value}, '$.draftId') = ${draftId}`,
-        sql`coalesce(json_extract(${localSettings.value}, '$.left'), 0) = 0`,
-      ),
-    )
-    .get();
-  return row?.key.slice(EDITOR_LINK_PREFIX.length);
+    .where(and(like(key, EDITOR_LINK_PREFIX + '%'), sql`instr(${value}, ${id}) > 0`))
+    .all();
+  for (const row of rows) {
+    if (row.key.startsWith(activePrefix)) {
+      if (row.value === id) return row.key.slice(activePrefix.length);
+      continue;
+    }
+    // Before the independent mapping, the checkpoint was the only link.
+    // Only a verified leave releases the draft. A truncated checkpoint may
+    // still have the complete draftId field written first by saveEditorLink.
+    const projectId = row.key.slice(EDITOR_LINK_PREFIX.length);
+    try {
+      const data = JSON.parse(row.value ?? 'null');
+      if (data?.draftId === draftId && !editorLink.safeParse(data).data?.left) return projectId;
+    } catch {
+      if (/^\s*\{\s*"draftId"\s*:\s*"([\w-]+)"/.exec(row.value ?? '')?.[1] === draftId)
+        return projectId;
+    }
+  }
 }

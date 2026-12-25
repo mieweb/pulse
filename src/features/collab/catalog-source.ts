@@ -17,25 +17,26 @@ export const readDocument: DocumentReader = (location, id, previous) => {
   if (!/^[a-zA-Z0-9_-]+$/.test(id) || location !== `drafts/${id}/pulse.yaml`)
     throw new Error('Invalid document location');
   const file = new File(documentDir(), location);
-  const yaml = file.textSync();
-  if (!documentMarker.test(yaml)) {
+  const readCurrent = () => (file.exists ? file.textSync() : null);
+  const yaml = readCurrent();
+  if (yaml === null || !documentMarker.test(yaml)) {
     // A truncated manifest may have lost even its marker. The previous marker
     // only identifies a candidate. PulseDocument.open still verifies the cut.
     const recovery = new File(file.parentDirectory, 'pulse.yaml.previous');
     if (!recovery.exists || !documentMarker.test(recovery.textSync())) return null;
   }
   // Hash the exact manifest. A hand-edited title can leave the history digest unchanged.
-  const revision = digest(yaml);
+  const revision = yaml === null ? null : digest(yaml);
   if (revision === previous) return 'unchanged';
   const doc = PulseDocument.open(file.parentDirectory);
-  if (file.textSync() !== yaml) throw new Error('Unverified document revision');
+  if (readCurrent() !== yaml) throw new Error('Unverified document revision');
   // Ask the transfer/replication enumerator for each owner separately. Narration belongs
   // to the project, while stills, baked originals and stabilization sources belong to beats.
   const manifest = doc.revision;
   return {
     id: manifest.id,
     title: manifest.title || 'Untitled',
-    revision: doc.recovered ? manifest.revision : revision,
+    revision: doc.recovered || revision === null ? manifest.revision : revision,
     recovered: doc.recovered,
     assetIds: referencedAssets({ ...manifest, beats: [] }),
     beats: manifest.beats.map((beat, index) => ({

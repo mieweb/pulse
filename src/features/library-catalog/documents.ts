@@ -60,9 +60,13 @@ export function withDocuments(
     const history = historyFiles(files);
     const next = new Map<string, Verified>();
     let start = Date.now();
-    for (const { path } of files) {
-      const id = /^drafts\/([a-zA-Z0-9_-]+)\/pulse\.yaml$/.exec(path)?.[1];
-      if (!id) continue;
+    const seen = new Set<string>();
+    for (const { path: candidate } of files) {
+      const id = /^drafts\/([a-zA-Z0-9_-]+)\/pulse\.yaml(?:\.previous)?$/.exec(candidate)?.[1];
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      // Verify each folder once, always under its canonical manifest path.
+      const path = `drafts/${id}/pulse.yaml`;
       if (Date.now() - start >= 8) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         start = Date.now();

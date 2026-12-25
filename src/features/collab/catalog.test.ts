@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import '@/test-support/project-cut-fixture';
@@ -199,7 +207,9 @@ describe('Pulse documents in the production library catalog', () => {
     drop(first + '.previous', readFileSync(join(env.docDir, first)));
     interview.rename('A', 'Recent');
     saveProject(first, interview);
+    const open = jest.spyOn(PulseDocument, 'open').mockClear();
     expect((await rebuild()).beats[0].beat.title).toBe('Recent');
+    expect(open).toHaveBeenCalledTimes(1);
     const history = 'drafts/p1/history/' + [...interview.save().files.keys()].at(-1);
     drop(history, 'damaged');
     expect((await rebuild()).beats[0]).toMatchObject({
@@ -218,12 +228,13 @@ describe('Pulse documents in the production library catalog', () => {
     });
   });
 
-  it.each(['', 'broken: pulse-document\ninvalid: ['])(
-    'recovers a marked previous cut on a cold scan after losing the current format marker (%s)',
+  it.each([null, '', 'broken: pulse-document\ninvalid: ['])(
+    'recovers a verified previous cut on a cold scan with a missing or damaged manifest (%s)',
     async (damaged) => {
       const original = readFileSync(join(env.docDir, second));
       drop(second + '.previous', original);
-      drop(second, damaged);
+      if (damaged === null) rmSync(join(env.docDir, second));
+      else drop(second, damaged);
       loseCatalog();
       const scanned = await discover(librarySource, null, new AbortController().signal);
       expect(scanned!.unknown).toEqual([second]);
@@ -234,10 +245,20 @@ describe('Pulse documents in the production library catalog', () => {
           availability: 'unknown',
         }),
       );
-      expect(readFileSync(join(env.docDir, second), 'utf8')).toBe(damaged);
+      if (damaged === null) expect(existsSync(join(env.docDir, second))).toBe(false);
+      else expect(readFileSync(join(env.docDir, second), 'utf8')).toBe(damaged);
       expect(readFileSync(join(env.docDir, second + '.previous'))).toEqual(original);
     },
   );
+
+  it('checks a previous-only manifest against its history before listing any beats', async () => {
+    renameSync(join(env.docDir, second), join(env.docDir, second + '.previous'));
+    rmSync(join(env.docDir, dirname(second), 'history'), { recursive: true });
+    loseCatalog();
+    const scanned = await discover(librarySource, null, new AbortController().signal);
+    expect(scanned!.unknown).toEqual([second]);
+    expect(scanned!.projects.map((project) => project.title)).toEqual(['Interview']);
+  });
 
   it('keeps the library browsable on a cold scan without a recoverable cut', async () => {
     // The same source instance may have scanned another library with this ID.
@@ -309,6 +330,7 @@ describe('Pulse documents in the production library catalog', () => {
     drop('drafts/copying/subfolder/pulse.yaml', 'beats: [');
     drop('drafts/legacy/pulse.yaml', 'beats: []\nhistory: []');
     drop('drafts/legacy/pulse.yaml.previous', 'beats: []');
+    drop('drafts/incoming/pulse.yaml.previous', 'beats: []');
     const before = await rebuild();
     expect(before.beats).toHaveLength(3);
     expect(readCache()?.unknown).toEqual([]);

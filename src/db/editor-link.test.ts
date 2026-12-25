@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from '@jest/globals';
+import { eq } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -51,7 +52,12 @@ it('commits or rolls back the checkpoint and editor rows together', () => {
   expect(() =>
     db.transaction((tx) => {
       tx.update(drafts).set({ name: 'Second' }).run();
-      saveEditorLink('pulse', { ...link, history: ['version-2'], stamp: 'view-2' });
+      saveEditorLink('pulse', {
+        ...link,
+        draftId: 'other',
+        history: ['version-2'],
+        stamp: 'view-2',
+      });
       throw new Error('Interrupted');
     }),
   ).toThrow('Interrupted');
@@ -59,6 +65,45 @@ it('commits or rolls back the checkpoint and editor rows together', () => {
   expect(readEditorLink('pulse')).toEqual(link);
   expect(findLinkedProject('other')).toBeUndefined();
   expect(findLinkedProject('test')).toBe('pulse');
+});
+
+it('isolates an unreadable checkpoint without releasing its shared draft', async () => {
+  saveEditorLink('pulse', link);
+  db.update(localSettings)
+    .set({ value: '{' })
+    .where(eq(localSettings.key, EDITOR_LINK_PREFIX + 'pulse'))
+    .run();
+  saveEditorLink('healthy', { ...link, draftId: 'another' });
+  db.insert(drafts).values({ id: 'private' }).run();
+  expect(findLinkedProject('private')).toBeUndefined();
+  expect(findLinkedProject('another')).toBe('healthy');
+  await deleteDraft('private');
+  expect(findLinkedProject('test')).toBe('pulse');
+  await expect(deleteDraft('test')).rejects.toThrow('shared Pulse');
+  expect(existsSync(join(env.docDir, fileA))).toBe(true);
+  expect(() => readEditorLink('pulse')).toThrow();
+});
+
+it.each([JSON.stringify(link), '{"draftId":"test","writerId":', '{"draftId":"test","left":"bad"}'])(
+  'retains identifiable legacy checkpoints without blocking unrelated drafts (%s)',
+  (value) => {
+    db.insert(localSettings)
+      .values({ key: EDITOR_LINK_PREFIX + 'pulse', value })
+      .run();
+    expect(findLinkedProject('test')).toBe('pulse');
+    expect(findLinkedProject('tes')).toBeUndefined();
+  },
+);
+
+it('does not infer a legacy link from an unrelated field or an unidentified record', () => {
+  db.insert(localSettings)
+    .values([
+      { key: EDITOR_LINK_PREFIX + 'unknown', value: '{' },
+      { key: EDITOR_LINK_PREFIX + 'damaged', value: '{"draftId":"other","writerId":"test",' },
+      { key: EDITOR_LINK_PREFIX + 'former', value: JSON.stringify({ ...link, left: true }) },
+    ])
+    .run();
+  expect(findLinkedProject('test')).toBeUndefined();
 });
 
 it('protects both rows and files until the editor leaves the shared project', async () => {
