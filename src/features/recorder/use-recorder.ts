@@ -308,6 +308,9 @@ export function useRecorder(
   // insertion point from exposure, even if an external beat arrives during review.
   const pendingStill = useRef<{ uri: string | null; anchor: ClipAnchor } | null>(null);
   const [stillPreview, setStillPreview] = useState<string | null>(null);
+  // An exit cancels only the pending navigation. A failed save can still be retried
+  // with narration, even when a host requested the exit without touching Close.
+  const exitGeneration = useRef(0);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
   // session and never kept a clip in, or a resumed draft whose every clip was deleted.
@@ -795,6 +798,16 @@ export function useRecorder(
     return trackStill(saving);
   }
 
+  async function savePhoto(
+    onNarrate?: (beat: { draftId: string; clipId: string }, stillRequested: () => boolean) => void,
+  ) {
+    const generation = exitGeneration.current;
+    const stillRequested = () => generation === exitGeneration.current && !unmountedRef.current;
+    const beat = await (stillPreview ? acceptStill() : captureStill());
+    if (beat && stillRequested()) onNarrate?.(beat, stillRequested);
+    return beat;
+  }
+
   async function importMedia() {
     if (
       isRecordingRef.current ||
@@ -967,11 +980,10 @@ export function useRecorder(
     cameraRef,
     videoOutput,
     photoOutput,
-    captureStill,
+    savePhoto,
     reviewStill,
     stillPreview,
     hasPendingStill: () => pendingStill.current != null,
-    acceptStill,
     discardStill,
     savingStills,
     getDraftId: () => draftIdRef.current,
@@ -1005,7 +1017,11 @@ export function useRecorder(
     // dies with the old one on every reconfigure).
     onSessionConfigured: () => setConnectionEpoch((prev) => prev + 1),
     toggleRecording,
-    finalizeRecording,
+    // Backgrounding also flushes writes, but only navigation supersedes Record voice.
+    finalizeRecording: () => {
+      exitGeneration.current++;
+      return finalizeRecording();
+    },
     ensureDraft,
     insertAnchor,
     setInsertAnchor,

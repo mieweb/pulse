@@ -18,7 +18,7 @@ import migrations from '../../../drizzle/migrations';
 import { env } from '@/test-support/expo-fs-node';
 
 import { flowResult } from '../flow/result';
-import { createFlowController, FAIL_SETTLE_MS } from './flow-controller';
+import { createFlowController, FAIL_SETTLE_MS, nativeDismissProps } from './flow-controller';
 import { createFlowStore } from './flow-store';
 import type { DraftRead } from './library';
 import { createUiSender, type UiFields } from './messaging';
@@ -540,23 +540,52 @@ describe('back and native pops', () => {
   }
   const screens = (f: ReturnType<typeof flow>) => f.store.getSnapshot().items.map((i) => i.screen);
 
+  it.each(['back', 'close'] as const)(
+    'honors %s during a save and leaves the resulting exit sheet open',
+    async (exit) => {
+      const f = flow();
+      const land = takeInFlight('d1');
+      const first = f.controller[exit]();
+      const repeated = f.controller.back();
+      expect(f.store.state().sheet).toBeNull();
+      land();
+      await Promise.all([first, repeated]);
+      expect(screens(f)).toEqual(['recorder']);
+      expect(f.store.state().sheet).toBe('exit');
+      await f.controller.back();
+      expect(f.store.state().sheet).toBeNull();
+    },
+  );
+
   it('keeps photo review open for Back, Close and a native pop until the shot is resolved', async () => {
     const f = flow();
     mockDrafts.set('d1', draft('d1', 1));
     f.controller.observe('d1');
     f.store.dispatch({ type: 'edit' });
     f.store.dispatch({ type: 'addClips', anchor: { at: 'end' } });
-    const key = f.store.getSnapshot().items[2].key;
+    const recorder = f.store.getSnapshot().items[2];
+    const props = nativeDismissProps(recorder, f.controller);
+    expect(props.preventNativeDismiss).toBe(true);
+    expect(props.onNativeDismissCancelled).toEqual(expect.any(Function));
     mockPendingPhoto = true;
     mockFinalize = async () => !mockPendingPhoto;
     await f.controller.back();
     await f.controller.close();
-    await f.controller.nativePopped(key);
+    await props.onNativeDismissCancelled!();
     expect(screens(f)).toEqual(['recorder', 'editor', 'recorder']);
     expect(f.store.state().sheet).toBeNull();
     expect(f.store.state().end).toBeNull();
+    const save = Promise.withResolvers<boolean>();
+    mockFinalize = () => save.promise;
+    const leaving = props.onNativeDismissCancelled!();
+    save.resolve(false);
+    await leaving;
+    expect(f.store.getSnapshot().items[2]).toBe(recorder);
     mockPendingPhoto = false;
-    await f.controller.back();
+    mockFinalize = async () => true;
+    await props.onNativeDismissCancelled!();
+    expect(screens(f)).toEqual(['recorder', 'editor']);
+    await props.onNativeDismissCancelled!();
     expect(screens(f)).toEqual(['recorder', 'editor']);
   });
 
@@ -569,16 +598,16 @@ describe('back and native pops', () => {
 
   it('folds a native pop of the top screens back into the reducer', async () => {
     const f = deep();
-    const editorKey = f.store.getSnapshot().items[1].key;
-    await f.controller.nativePopped(editorKey);
+    const editor = f.store.getSnapshot().items[1];
+    await nativeDismissProps(editor, f.controller).onDismissed!();
     expect(screens(f)).toEqual(['recorder']);
   });
 
   it('ignores a native pop of a screen the reducer already removed', async () => {
     const f = deep();
-    const exportKey = f.store.getSnapshot().items[2].key;
+    const exported = f.store.getSnapshot().items[2];
     await f.controller.back();
-    await f.controller.nativePopped(exportKey);
+    await nativeDismissProps(exported, f.controller).onDismissed!();
     expect(screens(f)).toEqual(['recorder', 'editor']);
   });
 });

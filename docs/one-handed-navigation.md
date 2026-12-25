@@ -103,8 +103,18 @@ returned to the library.
 [Before the fix](../screenshots/validation/compact-camera/back-before.png) ·
 [After the fix](../screenshots/validation/compact-camera/back-after.png)
 
+On the iPhone 17 simulator, the Pulse 2.10.3 shell ran PulseKit’s screen stack with
+simulated camera input. A UIKit pop during review restored the same recorder. After a
+failed save, **Done** retried the original photo. Calling UIKit’s accessibility escape
+action during **Record voice** waited for the save and showed the exit choices.
+
+[Escape before](../screenshots/validation/compact-camera/escape-before.jpg) ·
+[Escape after](../screenshots/validation/compact-camera/escape-after.jpg) ·
+[Retry after a native pop](../screenshots/validation/compact-camera/pop-retry.jpg)
+
 Physical capture, microphone quality, reach with either hand, spoken screen-reader
-feedback and physical Android gesture navigation still need device checks.
+feedback, the VoiceOver escape gesture and physical Android gesture navigation still
+need device checks.
 
 ## iOS quick capture setup
 

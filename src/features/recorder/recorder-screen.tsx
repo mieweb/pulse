@@ -189,12 +189,11 @@ export function RecorderScreen({
     cameraRef,
     videoOutput,
     photoOutput,
-    captureStill,
+    savePhoto,
     reviewStill,
     stillPreview,
     hasPendingStill,
     discardStill,
-    acceptStill,
     savingStills,
     getDraftId,
     draftId,
@@ -933,11 +932,15 @@ export function RecorderScreen({
     !screen.starting &&
     !startQueued;
   // Both the quick shortcut and photo review must narrate the exact beat just saved.
-  const savePhoto = async (action: 'save' | 'narrate') => {
-    const beat = await (stillPreview ? acceptStill() : captureStill());
-    if (beat && action === 'narrate' && mounted.current?.focused()) {
-      open(() => onEdit(beat.draftId, { clipId: beat.clipId, voiceover: true }));
-    }
+  const narratePhoto = () => {
+    void savePhoto(({ draftId, clipId }, stillRequested) => {
+      if (!mounted.current?.focused()) return;
+      open(() => {
+        // A shell exit can also arrive while open() flushes earlier draft writes.
+        if (stillRequested()) onEdit(draftId, { clipId, voiceover: true });
+        else opening.current = false;
+      });
+    });
   };
   const takeStill = (action: 'review' | 'save' | 'narrate') => {
     // A hold remains available during a screen take or import, even when a photo must wait.
@@ -961,9 +964,8 @@ export function RecorderScreen({
     if (action === 'review') {
       setPanel(null);
       void reviewStill();
-    } else {
-      void savePhoto(action);
-    }
+    } else if (action === 'narrate') narratePhoto();
+    else void savePhoto();
   };
   const videoLive = (isRecording && recordStoppedAt == null) || startQueued;
   const showMore = panel === 'more' && !videoLive && !dragging;
@@ -1218,8 +1220,8 @@ export function RecorderScreen({
                 saving={savingStills}
                 onClose={handleClose}
                 onRetake={discardStill}
-                onNarrate={() => void savePhoto('narrate')}
-                onDone={() => void savePhoto('save')}
+                onNarrate={narratePhoto}
+                onDone={() => void savePhoto()}
               />
             </View>
           ) : showMore ? (

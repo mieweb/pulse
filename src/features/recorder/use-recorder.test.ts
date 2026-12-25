@@ -641,7 +641,7 @@ describe('capturing stills', () => {
 
     const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
     mockAddMediaClips.mockReturnValueOnce(conversion.promise);
-    const saving = recorder.acceptStill();
+    const saving = renderRecorder().savePhoto();
     expect(back()).toBe(true);
     expect(back()).toBe(true);
     await close();
@@ -655,10 +655,11 @@ describe('capturing stills', () => {
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     expect(renderRecorder().stillPreview).toBe('file:///review.jpg');
 
+    const review = renderRecorder();
     mockSegmentsForDraft.mockReturnValueOnce({
       limit: () => ({ get: () => ({ id: 'review.jpg' }) }),
     });
-    const retry = recorder.acceptStill();
+    const retry = review.savePhoto();
     expect(back()).toBe(true);
     expect(back()).toBe(true);
     await retry;
@@ -679,10 +680,41 @@ describe('capturing stills', () => {
     expect(mockSubscribeBack).not.toHaveBeenCalled();
   });
 
+  it.each(['review', 'shortcut'])(
+    'an external exit during a %s save keeps the beat and cancels only that narration',
+    async (source) => {
+      const recorder = readyRecorder();
+      const narrate = jest.fn<(beat: unknown, stillRequested: () => boolean) => void>();
+      mockCapturePhoto
+        .mockResolvedValueOnce({ filePath: '/first.jpg' })
+        .mockResolvedValueOnce({ filePath: '/next.jpg' });
+      if (source === 'review') await recorder.reviewStill();
+      const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
+      mockAddMediaClips.mockReturnValueOnce(conversion.promise);
+      const saving = renderRecorder().savePhoto(narrate);
+      // PulseKit Back and VoiceOver escape finalize without the on-screen Close button.
+      const exiting = recorder.finalizeRecording();
+      conversion.resolve({ draftId: 'draft', added: ['first'], skipped: [], cancelled: false });
+      await expect(exiting).resolves.toBe(true);
+      await expect(saving).resolves.toEqual({ draftId: 'draft', clipId: 'first' });
+      expect(narrate).not.toHaveBeenCalled();
+
+      // Canceling the exit sheet leaves the same recorder mounted.
+      await renderRecorder().savePhoto(narrate);
+      expect(narrate).toHaveBeenCalledTimes(1);
+      const [beat, stillRequested] = narrate.mock.calls[0];
+      expect(beat).toEqual({ draftId: 'draft', clipId: 'next.jpg' });
+      expect(stillRequested()).toBe(true);
+      // An exit after conversion, while navigation waits for earlier draft writes.
+      await renderRecorder().finalizeRecording();
+      expect(stillRequested()).toBe(false);
+    },
+  );
+
   it('reviews just one exposure, with no draft write or history entry on Retake', async () => {
     const recorder = readyRecorder();
     mockCapturePhoto.mockResolvedValueOnce({ filePath: '/review.jpg' });
-    await Promise.all([recorder.reviewStill(), recorder.reviewStill(), recorder.captureStill()]);
+    await Promise.all([recorder.reviewStill(), recorder.reviewStill(), recorder.savePhoto()]);
     expect(mockCapturePhoto).toHaveBeenCalledTimes(1);
     expect(renderRecorder().stillPreview).toBe('file:///review.jpg');
     await expect(recorder.finalizeRecording()).resolves.toBe(false);
@@ -704,9 +736,9 @@ describe('capturing stills', () => {
     mockCapturePhoto.mockResolvedValueOnce({ filePath: '/keep.jpg' });
     await recorder.reviewStill();
     recorder.setInsertAnchor({ before: 'later' });
-    const accept = recorder.acceptStill();
+    const accept = renderRecorder().savePhoto();
     recorder.discardStill();
-    await expect(recorder.acceptStill()).resolves.toBeNull();
+    await expect(renderRecorder().savePhoto()).resolves.toBeNull();
     await expect(accept).resolves.toEqual({ draftId: 'draft', clipId: 'keep.jpg' });
     expect(mockAddMediaClips).toHaveBeenCalledTimes(1);
     const [items, , options] = mockAddMediaClips.mock.calls[0];
@@ -719,6 +751,7 @@ describe('capturing stills', () => {
 
   it('retries a failed save without exposing again or deleting its input', async () => {
     const recorder = readyRecorder();
+    const narrate = jest.fn();
     mockCapturePhoto
       .mockRejectedValueOnce(new Error('Unavailable'))
       .mockResolvedValueOnce({ filePath: '/retry.jpg' });
@@ -726,7 +759,7 @@ describe('capturing stills', () => {
     expect(renderRecorder().savingStills).toBe(false);
     await recorder.reviewStill();
     mockAddMediaClips.mockRejectedValueOnce(new Error('Disk full'));
-    const failed = recorder.acceptStill();
+    const failed = renderRecorder().savePhoto(narrate);
     await expect(recorder.finalizeRecording()).resolves.toBe(false);
     await expect(failed).resolves.toBeNull();
     expect(recorder.hasPendingStill()).toBe(true);
@@ -734,10 +767,12 @@ describe('capturing stills', () => {
     expect(mockShowToast).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     expect(renderRecorder().stillPreview).toBe('file:///retry.jpg');
-    await expect(recorder.acceptStill()).resolves.toEqual({
+    expect(narrate).not.toHaveBeenCalled();
+    await expect(renderRecorder().savePhoto(narrate)).resolves.toEqual({
       draftId: 'draft',
       clipId: 'retry.jpg',
     });
+    expect(narrate.mock.calls[0][0]).toEqual({ draftId: 'draft', clipId: 'retry.jpg' });
     await expect(recorder.finalizeRecording()).resolves.toBe(true);
     expect(mockCapturePhoto).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///retry.jpg']]);
@@ -766,7 +801,7 @@ describe('capturing stills', () => {
     await recorder.reviewStill();
     const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
     mockAddMediaClips.mockReturnValueOnce(conversion.promise);
-    const save = recorder.acceptStill();
+    const save = renderRecorder().savePhoto();
     const closed = jest.fn();
     const closing = recorder.finalizeRecording().then(closed);
     await Promise.resolve();
@@ -787,7 +822,7 @@ describe('capturing stills', () => {
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ filePath: '/two.jpg' })
       .mockResolvedValueOnce({ filePath: '/three.jpg' });
-    const shots = [recorder.captureStill(), recorder.captureStill(), recorder.captureStill()];
+    const shots = [recorder.savePhoto(), recorder.savePhoto(), recorder.savePhoto()];
     expect(mockCapturePhoto).toHaveBeenCalledTimes(3);
     expect(renderRecorder().savingStills).toBe(true);
     const close = recorder.finalizeRecording();
@@ -823,9 +858,9 @@ describe('capturing stills', () => {
       .mockResolvedValueOnce({ filePath: '/three.jpg' });
     mockAddMediaClips.mockRejectedValueOnce(new Error('Write failed'));
     const saved = await Promise.all([
-      recorder.captureStill(),
-      recorder.captureStill(),
-      recorder.captureStill(),
+      recorder.savePhoto(),
+      recorder.savePhoto(),
+      recorder.savePhoto(),
     ]);
     expect(saved).toEqual([null, null, { draftId: 'draft', clipId: 'three.jpg' }]);
     expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///two.jpg', 'file:///three.jpg']);
@@ -841,7 +876,7 @@ describe('capturing stills', () => {
       takeSnapshot: async () => ({ saveToTemporaryFileAsync: save, dispose }),
     } as unknown as CameraRef;
     expect(recorder.photoOutput).toBeNull();
-    await expect(recorder.captureStill()).resolves.toEqual({
+    await expect(recorder.savePhoto()).resolves.toEqual({
       draftId: 'draft',
       clipId: 'android.jpg',
     });

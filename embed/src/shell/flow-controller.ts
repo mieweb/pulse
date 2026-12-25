@@ -11,7 +11,7 @@ import {
 
 import type { DraftSeen } from './draft-sync';
 import { syncEvents } from './draft-sync';
-import type { FlowStore } from './flow-store';
+import type { FlowStore, StackItem } from './flow-store';
 import { onDraftsChanged, projectDocument, readDraft } from './library';
 import type { UiFields } from './messaging';
 import { saveExportForHost } from './results';
@@ -134,10 +134,11 @@ export function createFlowController(
      * Back: one screen down, or X at the root. It acts only if the screen it was asked from is
      * still on top after the settle, so a double tap (or a tap plus a native pop) moves one level.
      */
-    async back(): Promise<void> {
-      const from = topKey();
-      if (!(await settle())) return;
-      if (topKey() === from) store.dispatch({ type: 'back' });
+    async back(from = topKey()): Promise<void> {
+      const { sheet } = store.state();
+      if (topKey() !== from || !(await settle())) return;
+      // Two presses during one save must not immediately cancel the resulting exit sheet.
+      if (topKey() === from && store.state().sheet === sheet) store.dispatch({ type: 'back' });
     },
     /** X (and the VoiceOver escape): the keep/discard sheet with a take, else the end. */
     async close(): Promise<void> {
@@ -145,10 +146,7 @@ export function createFlowController(
       if (!(await settle())) return;
       if (topKey() === from) store.dispatch({ type: 'close' });
     },
-    /**
-     * UIKit popped screens itself (a VoiceOver escape or anything else UINavigationController
-     * does on its own): step the reducer down until `key` is off the stack, so both agree.
-     */
+    /** UIKit already removed these screens. Step the reducer down until `key` is gone too. */
     async nativePopped(key: string): Promise<void> {
       // Bounded: each pass removes a screen or the loop stops.
       for (let n = store.getSnapshot().items.length; n > 0; n--) {
@@ -247,3 +245,12 @@ export function createFlowController(
 }
 
 export type FlowController = ReturnType<typeof createFlowController>;
+
+/** Props for a push screen. UIKit can pop even with the back gesture disabled. */
+export function nativeDismissProps(item: StackItem, controller: FlowController) {
+  // From the first frame, let react-native-screens restore the same recorder before
+  // notifying JS. Waiting for onDismissed would leave a failed save with no visible retry.
+  return item.screen === 'recorder'
+    ? { preventNativeDismiss: true, onNativeDismissCancelled: () => controller.back(item.key) }
+    : { onDismissed: () => controller.nativePopped(item.key) };
+}

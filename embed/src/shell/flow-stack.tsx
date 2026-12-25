@@ -24,7 +24,7 @@ import { RecorderScreen } from '@/features/recorder/recorder-screen';
 import { OnDeviceAiSheet } from '@/features/transcription/on-device-ai-sheet';
 
 import { exitSheetCopy } from '../flow/reducer';
-import type { FlowController } from './flow-controller';
+import { type FlowController, nativeDismissProps } from './flow-controller';
 import type { FlowStore, StackItem } from './flow-store';
 import type { UiSender } from './messaging';
 import { EmbedStatusBar } from './status-bar';
@@ -132,7 +132,7 @@ export function FlowStack({
   if (!found) return null;
   const top = items.length - 1;
   return (
-    <View style={styles.fill} onAccessibilityEscape={onEscape}>
+    <View collapsable={false} style={styles.fill} onAccessibilityEscape={onEscape}>
       <EmbedStatusBar ui={ui} />
       <FlowErrorBoundary onError={controller.fail}>
         <ScreenStack style={styles.fill}>
@@ -147,10 +147,8 @@ export function FlowStack({
               gestureEnabled={false}
               nativeBackButtonDismissalEnabled={false}
               headerConfig={{ hidden: true }}
-              // Gestures are off, but UIKit can still pop a screen on its own: fold it back into
-              // the reducer (as spike S2 does) so the stack and the flow never disagree.
-              onDismissed={() => void controller.nativePopped(item.key)}>
-              <ScreenFocusProvider focused={i === top && !modelSheet}>
+              {...nativeDismissProps(item, controller)}>
+              <ScreenFocusProvider focused={i === top && !modelSheet && !state.sheet}>
                 <FlowScreen
                   item={item}
                   draftId={state.draftId}
