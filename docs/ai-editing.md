@@ -1,6 +1,6 @@
-# AI timeline edits on iPhone
+# AI timeline edits on iOS and Android
 
-On iPhone, open a project in the editor and tap the **AI edit** sparkles in the bottom toolbar, beside Export. Choose **Narration only** for a narrated demo or **Spoken cue** for moments you marked by saying a word. Both edits run offline using timings saved in the project. The editing step reads those timings directly, without a text prompt, frame analysis or a video API. [Editor toolbar](../src/features/editor/editor-screen.tsx) · [Edit runner](../src/features/ai-edit/run-project-cut.ts)
+Open a project in the editor and tap the **AI edit** sparkles in the bottom toolbar, beside Export. Choose **Narration only** for a narrated demo or **Spoken cue** for moments you marked by saying a word. Both edits run offline using timings saved in the project. The editing step reads those timings directly, without a text prompt, frame analysis or a video API. [Editor toolbar](../src/features/editor/editor-screen.tsx) · [Edit runner](../src/features/ai-edit/run-project-cut.ts)
 
 ## Choose what to keep
 
@@ -30,6 +30,6 @@ To keep two versions in the library, choose **Create edited copy** from the orig
 
 ## Build configuration
 
-AI edit is enabled by default in the standalone iOS app, including Release builds. Set `PULSE_AI_EDIT=0` when building to disable it. [Release toolbar](../screenshots/validation/ai-edit/project-modes/release-toolbar.png) · [Build configuration](../app.config.ts) · [Runtime gate](../src/features/ai-edit/enabled.ts) · [Flag tests](../src/features/ai-edit/feature-flag.test.ts)
+AI edit is enabled by default in the standalone iOS and Android apps, including Release builds. Set `PULSE_AI_EDIT=0` when building to disable it. [Release toolbar](../screenshots/validation/ai-edit/project-modes/release-toolbar.png) · [Build configuration](../app.config.ts) · [Runtime gate](../src/features/ai-edit/enabled.ts) · [Flag tests](../src/features/ai-edit/feature-flag.test.ts)
 
 [Simulator screenshots and checks](../screenshots/validation/ai-edit/project-modes/README.md) · [Local test-build notes](testing/ai-edit-test-notes.json) · [Project README](../README.md#editing--export)

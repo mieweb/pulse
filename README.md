@@ -94,7 +94,7 @@ flowchart TB
 
 ### Editing & export
 
-- On iPhone, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
+- Open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
   project**. Choose **Blank project** to open the camera. After your first video or saved photo,
   tap **✕** at the lower left to start editing. If the project is empty, **✕** takes you back
