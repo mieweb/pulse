@@ -1324,6 +1324,33 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
   return parsePersistedHistory(row?.history, draftId)!;
 }
 
+it('indexes playable reply drafts by exact Vault artifact and removes the local link on deletion', async () => {
+  (await openMigrated()).closeSync();
+  const { client, drafts } = appLibrary();
+  const source = 'https://watch.example/vault/artifacts/ab';
+  const atMs = 2219;
+  try {
+    const id = await drafts.createDraft({ name: 'Reply', replyTo: { source, atMs } });
+    expect(drafts.watchReplies(source)).toEqual([]);
+    const originalFilename = P('frame', '.mp4', id);
+    media(originalFilename);
+    await drafts.addSegment(id, { id: 'frame', originalFilename, durationMs: 3000 });
+    expect(drafts.watchReplies(source)).toEqual([{ id, name: 'Reply', atMs }]);
+    expect(drafts.watchReplies(source.slice(0, -1))).toEqual([]);
+    expect(drafts.watchReplies(source.replace('watch.', 'other.'))).toEqual([]);
+    await drafts.deleteDraft(id);
+    expect(drafts.watchReplies(source)).toEqual([]);
+    expect(
+      client.expoDb.getFirstSync(
+        'SELECT key FROM local_settings WHERE key = ?',
+        'watchReply.' + id,
+      ),
+    ).toBeNull();
+  } finally {
+    client.expoDb.closeSync();
+  }
+});
+
 describe('undo history in .pulse files', () => {
   it('retains tracking details saved between Undo and Redo of a stabilization replacement', async () => {
     (await openMigrated()).closeSync();

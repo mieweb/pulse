@@ -1,9 +1,8 @@
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator } from 'react-native';
 
-import { BeatPlayer, PlayerMessage, PlayerScreen } from '@/shell/standalone/beat-player';
+import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
 import { exampleBeats, type ExampleBeat } from '@/shell/standalone/example-beats';
 
 type Example = { uri: string; beats: ExampleBeat[] };
@@ -22,15 +21,10 @@ export default function ExampleRoute() {
     if (!example) void loadExample().then(setExample, () => setExample('error'));
   }, [example]);
 
-  return (
-    <PlayerScreen title="Pulse MP4 example" closeLabel="Close example">
-      {example === 'error' ? (
-        <PlayerMessage message="Couldn’t open the example." retry={() => setExample(undefined)} />
-      ) : example ? (
-        <BeatPlayer {...example} onError={() => setExample('error')} />
-      ) : (
-        <ActivityIndicator style={{ flex: 1 }} accessibilityLabel="Loading example" />
-      )}
-    </PlayerScreen>
-  );
+  if (example === 'error')
+    return (
+      <PlayerMessage message="Couldn’t open the example." retry={() => setExample(undefined)} />
+    );
+  if (!example) return <PlayerMessage />;
+  return <WatchPlayer {...example} onError={() => setExample('error')} />;
 }

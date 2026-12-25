@@ -472,6 +472,27 @@ function assertTrackingRetained(
 /** The place a draft is recorded for: a link's server and `ref` (see `drafts.contextServer`). */
 export type DraftContext = { server: string; ref: string };
 
+const REPLY_PREFIX = 'watchReply.';
+
+/** Only local drafts with footage are playable. The index never grants access to the original. */
+export function watchReplies(source: string) {
+  const prefix = source + '#';
+  return db
+    .select({ id: drafts.id, name: drafts.name, position: localSettings.value })
+    .from(localSettings)
+    .innerJoin(drafts, eq(localSettings.key, sql`${REPLY_PREFIX} || ${drafts.id}`))
+    .where(
+      and(
+        sql`instr(${localSettings.value}, ${prefix}) = 1`,
+        sql`exists (select 1 from ${segments} where ${segments.draftId} = ${drafts.id})`,
+      ),
+    )
+    .orderBy(asc(drafts.lastModified))
+    .all()
+    .map(({ id, name, position }) => ({ id, name, atMs: Number(position?.slice(prefix.length)) }))
+    .filter(({ atMs }) => Number.isSafeInteger(atMs) && atMs >= 0);
+}
+
 /**
  * A new draft. Opened from a link that names a place, it is named with the link's `name` (or not
  * at all) and remembers that place (`context`). Recorded for a host's place (embedded), it stores
@@ -482,6 +503,7 @@ export async function createDraft(
   opts: {
     name?: string | null;
     description?: string | null;
+    replyTo?: { source: string; atMs: number };
     context?: DraftContext | null;
     hostContext?: HostContext | null;
     uploadType?: unknown;
@@ -500,13 +522,20 @@ export async function createDraft(
     ...host,
     createdVia: opts.createdVia ?? 'app',
   };
-  const context = opts.context;
-  if (context) {
+  const { context, replyTo } = opts;
+  if (context || replyTo) {
     db.transaction((tx) => {
-      const nativeReturnUrl = takeNativeReturn(tx, context);
+      const nativeReturnUrl = context ? takeNativeReturn(tx, context) : null;
       tx.insert(drafts)
         .values({ ...values, nativeReturnUrl })
         .run();
+      if (replyTo)
+        tx.insert(localSettings)
+          .values({
+            key: REPLY_PREFIX + id,
+            value: replyTo.source + '#' + replyTo.atMs,
+          })
+          .run();
     });
   } else {
     await db.insert(drafts).values(values);
@@ -2888,7 +2917,7 @@ export async function deleteDraft(draftId: string): Promise<void> {
   db.transaction((tx) => {
     tx.delete(drafts).where(eq(drafts.id, draftId)).run();
     tx.delete(localSettings)
-      .where(eq(localSettings.key, publishedLinkKey(draftId)))
+      .where(inArray(localSettings.key, [publishedLinkKey(draftId), REPLY_PREFIX + draftId]))
       .run();
   });
   deleteDraftMedia(draftId);

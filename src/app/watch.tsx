@@ -4,17 +4,13 @@ import { Linking } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
 import { clearPlayback, playbackUrl } from '@/features/upload/pairing/watch-link';
-import { BeatPlayer, PlayerMessage, PlayerScreen } from '@/shell/standalone/beat-player';
+import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
 import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
 
 export default function WatchRoute() {
   const { request } = useLocalSearchParams<{ request?: string }>();
-  return (
-    <PlayerScreen title="Published Pulse" closeLabel="Close video">
-      <Watch key={request} request={request} />
-    </PlayerScreen>
-  );
+  return <Watch key={request} request={request} />;
 }
 
 function Watch({ request }: { request?: string }) {
@@ -53,5 +49,5 @@ function Watch({ request }: { request?: string }) {
         />
       </PlayerMessage>
     );
-  return <BeatPlayer uri={uri} beats={beats} onError={() => setFailed(true)} />;
+  return <WatchPlayer uri={uri} beats={beats} onError={() => setFailed(true)} />;
 }
