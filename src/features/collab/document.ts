@@ -78,7 +78,10 @@ export class PulseDocument {
     // Room has already checked that this device has no saved membership. A
     // failed permission write can leave the verified welcome seed on disk.
     // Resume only that exact seed, never a local edit or recovery revision.
-    if (directory.exists) {
+    if (
+      new File(directory, manifest).exists ||
+      new File(directory, manifest + '.previous').exists
+    ) {
       const doc = this.open(directory);
       const revision = doc.revision;
       if (
@@ -91,6 +94,11 @@ export class PulseDocument {
       validate(revision);
       return doc;
     }
+    // A failed first publication can leave the immutable seed but no manifest.
+    // Only resume matching staging. initialize validates the invitation, rechecks
+    // the staged digest and asks the writer to create under its normal lock.
+    if (directory.exists && !new File(directory, 'history', digest(initial)).exists)
+      throw new Error('A different Pulse is already saved here.');
     return this.initialize(directory, Replica.fromUpdate(initial), [], validate);
   }
 

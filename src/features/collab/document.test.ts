@@ -130,6 +130,61 @@ it('never enrolls over a different seed, later local edits, or a recovery copy',
   expect(publish).toHaveBeenCalledTimes(2);
 });
 
+it('retries a failed first publication only with the validated seed and preserves staging', () => {
+  const source = create();
+  const [key] = source.revision.history;
+  const seed = source.update(key);
+  const target = new Directory(root, 'guest');
+  const staged = new File(target, 'history', key);
+  const interrupted = new File(target, 'history', 'incomplete.part');
+  const current = new File(target, 'pulse.yaml');
+  const validate = jest.fn<() => void>();
+  const enroll = () => PulseDocument.join(target, seed, validate);
+  publish.mockClear().mockImplementationOnce(() => {
+    throw new Error('disk full');
+  });
+  expect(enroll).toThrow('disk full');
+  expect(current.exists).toBe(false);
+  expect(staged.bytesSync()).toEqual(seed);
+  interrupted.write('keep');
+
+  expect(() => PulseDocument.join(target, new Uint8Array([1]), validate)).toThrow('already saved');
+  validate.mockImplementationOnce(() => {
+    throw new Error('wrong owner');
+  });
+  expect(enroll).toThrow('wrong owner');
+  staged.write('damaged');
+  expect(enroll).toThrow('Damaged Pulse update');
+  expect(staged.textSync()).toBe('damaged');
+  expect(current.exists).toBe(false);
+  expect(publish).toHaveBeenCalledTimes(1);
+
+  staged.write(seed);
+  expect(enroll().revision).toEqual(source.revision);
+  expect(publish).toHaveBeenLastCalledWith(target.uri, null, current.textSync(), [
+    'history/' + key,
+  ]);
+  expect(interrupted.textSync()).toBe('keep');
+  expect(PulseDocument.open(target).revision).toEqual(source.revision);
+});
+
+it('never treats a missing primary with a recovery manifest or a corrupt primary as staging', () => {
+  const source = create();
+  const seed = source.update(source.revision.history[0]);
+  const enroll = () => PulseDocument.join(folder, seed, () => {});
+  const before = file.textSync();
+  file.copySync(previous);
+  file.delete();
+  expect(enroll).toThrow('already saved');
+  expect(file.exists).toBe(false);
+  expect(previous.textSync()).toBe(before);
+  previous.delete();
+  file.write('damaged');
+  expect(enroll).toThrow();
+  expect(file.textSync()).toBe('damaged');
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
 it('rejects a stale writer, including a no-op, without returning an unsaved update', () => {
   const winner = create();
   const stale = reopen();

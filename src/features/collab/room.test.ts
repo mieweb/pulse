@@ -35,6 +35,7 @@ import {
   type Pairing,
 } from './protocol';
 import { RoomFamily } from './room-family';
+import { digest, Replica } from './replica';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('expo-secure-store', () => {
@@ -448,28 +449,111 @@ it.each([false, true])(
   },
 );
 
+function remoteEdits(titles: string[]) {
+  const source = reopened();
+  const replica = Replica.fromUpdate(source.update(source.revision.history[0]));
+  for (const title of titles) replica.renameProject(title);
+  return replica.pending.map((bytes) => ({
+    type: 'record' as const,
+    id: digest(bytes),
+    bytes: encode(bytes),
+  }));
+}
+
+it('verifies history once per bounded publication, then acknowledges the exact records', async () => {
+  await room.open(project);
+  const edits = remoteEdits(Array.from({ length: 1026 }, (_, i) => 'Title ' + i));
+  const { channel } = editor;
+  await radio.deliver(channel, 'open');
+  await radio.deliver(channel, { type: 'have', ids: edits.map((edit) => edit.id) });
+  publish.mockClear();
+  const reads = jest.spyOn(File.prototype, 'bytesSync');
+  try {
+    for (const edit of edits) await radio.deliver(channel, edit);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls.map(([, , , staged]) => staged.length)).toEqual([1024, 2]);
+    // Each new part is read once, plus one integrity pass over the current
+    // history (just the seed at first, then the seed and 1,024 records).
+    expect(reads).toHaveBeenCalledTimes(edits.length + 1 + 1025);
+  } finally {
+    reads.mockRestore();
+  }
+  const receipts = radio
+    .sent(channel)
+    .map((data) => parseMessage(project, data))
+    .filter((frame) => frame.type === 'saved');
+  expect(receipts.map(({ id }) => id)).toEqual(edits.map((edit) => edit.id));
+  expect(reopened().revision.title).toBe('Title 1025');
+});
+
+it('bounds buffered bytes and durably retains a large update waiting for its predecessor', async () => {
+  await room.open(project);
+  const [first, large, last] = remoteEdits(['First', 'x'.repeat(1024 * 1024), 'Last']);
+  const { channel } = editor;
+  await radio.deliver(channel, 'open');
+  await radio.deliver(channel, { type: 'have', ids: [large.id, first.id, last.id] });
+  radio.send.mockClear();
+  await radio.deliver(channel, large);
+  expect(radio.sent(channel).map((frame) => parseMessage(project, frame))).toEqual([
+    { type: 'saved', id: large.id },
+    { type: 'want', id: first.id },
+  ]);
+  expect(reopened().revision.title).toBe('Before');
+  await radio.deliver(channel, first);
+  await radio.deliver(channel, 'close');
+  expect(reopened().revision.history).not.toContain(first.id);
+  await radio.deliver(channel, 'open');
+  await radio.deliver(channel, { type: 'have', ids: [large.id, first.id, last.id] });
+  expect(parseMessage(project, radio.sent(channel).at(-1)!)).toEqual({
+    type: 'want',
+    id: first.id,
+  });
+  await radio.deliver(channel, first);
+  await radio.deliver(channel, last);
+  expect(reopened().revision.title).toBe('Last');
+});
+
+it('publishes receipt bursts once without clearing a requested but unconfirmed edit', async () => {
+  await room.open(project);
+  const { channel } = editor;
+  await radio.deliver(channel, 'open');
+  for (const title of ['First', 'Second', 'Last']) room.edit(['renameProject', title]);
+  const edits = reopened().pending;
+  for (const { id } of edits) await radio.deliver(channel, { type: 'want', id });
+  publish.mockClear();
+  await radio.deliver(channel, { type: 'saved', id: edits[0].id });
+  expect(publish).not.toHaveBeenCalled();
+  await radio.deliver(channel, { type: 'saved', id: edits[2].id });
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(reopened().pending).toEqual([edits[1]]);
+});
+
 it.each(['bad digest', 'disk full'])(
-  'never acknowledges an uncommitted record (%s)',
+  'never acknowledges an uncommitted batch (%s)',
   async (failure) => {
     await room.open(project);
-    const doc = reopened();
-    const seed = doc.update(doc.revision.history[0]);
-    const remote = PulseDocument.join(new Directory(root, 'peer'), seed, () => {});
-    remote.commit(['renameProject', 'After']);
-    const [{ id, bytes }] = remote.pending;
+    const [first, last] = remoteEdits(['First', 'After']);
+    const have = {
+      type: 'have' as const,
+      ids: [first.id, last.id],
+      page: { offset: 0, more: false },
+    };
     await radio.deliver(editor.channel, 'open');
-    await radio.deliver(editor.channel, { type: 'have', ids: [id] });
-    expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({ type: 'want', id });
+    await radio.deliver(editor.channel, have);
     radio.send.mockClear();
+    await radio.deliver(editor.channel, first);
+    expect(radio.sent(editor.channel).map((data) => parseMessage(project, data))).toEqual([
+      { type: 'want', id: last.id },
+    ]);
     if (failure === 'disk full')
       publish.mockImplementationOnce(() => {
         throw new Error('ENOSPC');
       });
-    else bytes[0] ^= 1;
-    await radio.deliver(editor.channel, { type: 'record', id, bytes: encode(bytes) });
-    expect(
-      radio.sent(editor.channel).map((data) => parseMessage(project, data).type),
-    ).not.toContain('saved');
+    await radio.deliver(
+      editor.channel,
+      failure === 'disk full' ? last : { ...last, bytes: first.bytes },
+    );
+    expect(radio.sent(editor.channel)).toHaveLength(1);
     expect(radio.links.has(editor.channel)).toBe(false);
     expect(reopened().revision.title).toBe('Before');
     expect(room.getSnapshot().error).toBeTruthy();
@@ -477,16 +561,19 @@ it.each(['bad digest', 'disk full'])(
     jest.advanceTimersByTime(5000);
     expect(radio.links.has(editor.channel)).toBe(true);
     await radio.deliver(editor.channel, 'open');
-    await radio.deliver(editor.channel, { type: 'have', ids: [id] });
-    await radio.deliver(editor.channel, {
-      type: 'record',
-      id,
-      bytes: encode(remote.pending[0].bytes),
-    });
+    await radio.deliver(editor.channel, have);
     expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({
-      type: 'saved',
-      id,
+      type: 'want',
+      id: first.id,
     });
+    await radio.deliver(editor.channel, first);
+    radio.send.mockClear();
+    await radio.deliver(editor.channel, last);
+    expect(radio.sent(editor.channel).map((data) => parseMessage(project, data))).toEqual([
+      { type: 'saved', id: first.id },
+      { type: 'saved', id: last.id },
+      { type: 'pageRead', offset: 2 },
+    ]);
     expect(reopened().revision.title).toBe('After');
   },
 );

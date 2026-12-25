@@ -48,7 +48,22 @@ type Link = {
   expires?: number;
 };
 type Invitation = ReturnType<typeof makeInvitation> & { role: Member['role']; claimed?: boolean };
-type Session = { access: Access; doc: PulseDocument; revision: Manifest; assets: Set<string> };
+type Session = {
+  access: Access;
+  doc: PulseDocument;
+  revision: Manifest;
+  history: Set<string>;
+  assets: Set<string>;
+};
+// Request one frame at a time. Stop accumulating at 1 MiB (plus at most
+// one bounded record), even if a whole inventory page is missing.
+const batchBytes = 1024 * 1024;
+const batchRecords = 1024;
+type Connection = {
+  inventory: Inventory;
+  incoming?: { ids: string[]; updates: Uint8Array[]; bytes: number };
+  lastSent?: string;
+};
 type Joining = ReturnType<typeof parseInvitation> & {
   name: string;
   expectedRole?: Member['role'];
@@ -92,9 +107,7 @@ export class Room {
   private invitations = new Map<string, Invitation>();
   private joining?: Joining;
   private links = new Map<string, Link>();
-  private connected = new Set<string>();
-  private inventories = new Map<string, Inventory>();
-  private requested = new Map<string, string>();
+  private connected = new Map<string, Connection>();
   private download?: { channel: string; id: string; offset: number; total?: number };
   private unavailable = new Map<string, Set<string>>();
   private active = true;
@@ -143,10 +156,14 @@ export class Room {
       const missing = [...s.assets].filter((id) => !this.store.media.has(access.id, id)).length;
       const waiting = revision.pending.length;
       const ready = connected.every((l) => {
-        const inventory = this.inventories.get(l.channel);
-        return inventory?.complete && revision.history.every((id) => inventory.ids.has(id));
+        const peer = this.connected.get(l.channel)!;
+        return (
+          !peer.incoming &&
+          peer.inventory.complete &&
+          revision.history.every((id) => peer.inventory.ids.has(id))
+        );
       });
-      const syncing = this.requested.size > 0 || waiting > 0 || !ready;
+      const syncing = waiting > 0 || !ready;
       const status = doc.recovered
         ? 'Recovered previous revision · Read only'
         : access.left
@@ -207,8 +224,6 @@ export class Room {
     for (const id of [...this.links.keys(), ...this.invitations.keys()]) this.net.stop(id);
     this.links.clear();
     this.connected.clear();
-    this.requested.clear();
-    this.inventories.clear();
     this.invitations.clear();
     this.unavailable.clear();
     this.download = undefined;
@@ -274,8 +289,6 @@ export class Room {
   }
   private disconnected(channel: string) {
     this.connected.delete(channel);
-    this.inventories.delete(channel);
-    this.requested.delete(channel);
     this.unavailable.delete(channel);
     if (this.download?.channel === channel) this.download = undefined;
   }
@@ -299,7 +312,7 @@ export class Room {
     const revision = doc.revision;
     const assets = new Set(checkRevision(revision, access.id, access.owner));
     this.resetLinks();
-    this.session = { access, doc, revision, assets };
+    this.session = { access, doc, revision, history: new Set(revision.history), assets };
     this.configure();
     this.publish(null);
   }
@@ -472,7 +485,7 @@ export class Room {
   private refreshRoutes() {
     const a = this.session?.access;
     if (!a || a.self || a.left) return;
-    for (const channel of this.connected) this.routes(channel);
+    for (const channel of this.connected.keys()) this.routes(channel);
     this.renewal = this.now() + lease / 4;
   }
   private routes(channel: string) {
@@ -551,11 +564,11 @@ export class Room {
       this.net.send(channel, wire({ project: this.require().access.id, message }));
   }
   private offer(channel: string) {
-    const frame = this.inventories.get(channel)?.offer(this.require().revision.history);
+    const frame = this.connected.get(channel)?.inventory.offer(this.require().revision.history);
     if (frame) this.send(channel, frame);
   }
   private announce(except?: string) {
-    for (const channel of this.connected) if (channel !== except) this.offer(channel);
+    for (const channel of this.connected.keys()) if (channel !== except) this.offer(channel);
   }
   private commit(command: Command, media: string[] = []) {
     const s = this.require();
@@ -567,6 +580,7 @@ export class Room {
         (bytes) => checkRecordSize(bytes, command[0] === 'applyEditor'),
       );
       s.revision = s.doc.revision;
+      s.history = new Set(s.revision.history);
       s.assets = new Set(checkRevision(s.revision, s.access.id, s.access.owner));
     } catch (error) {
       // A failed write poisons the mutable session. A size rejection happens
@@ -648,8 +662,7 @@ export class Room {
     const { access } = this.require();
     if (type === 'open') {
       this.disconnected(channel);
-      this.connected.add(channel);
-      this.inventories.set(channel, new Inventory());
+      this.connected.set(channel, { inventory: new Inventory() });
       this.routes(channel);
       this.offer(channel);
       this.publish(null);
@@ -662,8 +675,9 @@ export class Room {
   }
   private async handle(link: Link, frame: Message) {
     const { channel } = link;
+    const peer = this.connected.get(channel)!;
     const s = this.require();
-    const { access, revision } = s;
+    const { access } = s;
     switch (frame.type) {
       case 'routes': {
         const self = access.self;
@@ -687,40 +701,55 @@ export class Room {
         if (access.self?.channel === channel) this.detach();
         break;
       case 'have': {
-        const inventory = this.inventories.get(channel)!;
-        inventory.accept(frame);
+        peer.inventory.accept(frame);
         // If a receipt was lost the next authenticated inventory proves the other device
         // reopened those exact bytes. Never acknowledge a sequence number or an entire batch.
-        const persisted = revision.pending.filter((id) => inventory.ids.has(id));
-        if (persisted.length) this.commit(['acknowledge', persisted]);
-        this.fetchRecord(channel);
+        this.applyReceipts(peer);
+        this.fetchRecord(channel, peer);
         break;
       }
       case 'pageRead':
-        this.inventories.get(channel)!.resume(frame.offset);
+        peer.inventory.resume(frame.offset);
         this.offer(channel);
         return;
       case 'want':
-        if (!revision.history.includes(frame.id)) throw new Error();
+        if (!s.history.has(frame.id)) throw new Error();
+        peer.lastSent = frame.id;
         this.send(channel, { type: 'record', id: frame.id, bytes: encode(s.doc.update(frame.id)) });
         return;
       case 'record': {
+        const batch = peer.incoming;
+        if (!batch || batch.ids[batch.updates.length] !== frame.id) throw new Error();
         const bytes = decode(frame.bytes);
-        if (this.requested.get(channel) !== frame.id || digest(bytes) !== frame.id)
-          throw new Error();
-        this.requested.delete(channel);
-        if (!revision.history.includes(frame.id)) {
-          this.commit(['receive', bytes]);
+        if (digest(bytes) !== frame.id) throw new Error();
+        batch.updates.push(bytes);
+        batch.bytes += bytes.byteLength;
+        const next = batch.ids[batch.updates.length];
+        if (next && batch.bytes < batchBytes) {
+          this.send(channel, { type: 'want', id: next });
+          return;
+        }
+        // A concurrent host can have supplied some records in the meantime.
+        // Only a successful publication may advance the page or send receipts.
+        const missing = batch.updates.filter((_, i) => !s.history.has(batch.ids[i]));
+        if (missing.length) {
+          this.commit(['receive', ...missing]);
           this.announce(channel);
         }
-        this.send(channel, { type: 'saved', id: frame.id });
-        this.fetchRecord(channel);
+        peer.incoming = undefined;
+        for (const id of batch.ids.slice(0, batch.updates.length))
+          this.send(channel, { type: 'saved', id });
+        this.fetchRecord(channel, peer);
         break;
       }
       case 'saved':
-        if (!revision.history.includes(frame.id)) throw new Error();
-        this.inventories.get(channel)?.ids.add(frame.id);
-        if (revision.pending.includes(frame.id)) this.commit(['acknowledge', [frame.id]]);
+        if (!s.history.has(frame.id)) throw new Error();
+        peer.inventory.ids.add(frame.id);
+        // Requests and receipts are ordered. The last requested ID ends a
+        // burst, but only explicitly proven IDs may leave the durable outbox.
+        if (peer.lastSent && frame.id !== peer.lastSent) return;
+        peer.lastSent = undefined;
+        this.applyReceipts(peer);
         break;
       case 'read': {
         const part = s.assets.has(frame.id)
@@ -783,7 +812,7 @@ export class Room {
         }
         // Sync the verified original before advertising it to another peer. No new edit.
         this.commit(['acknowledge', []], ['media/' + frame.id]);
-        for (const other of this.connected)
+        for (const other of this.connected.keys())
           if (other !== channel) this.send(other, { type: 'available', id: frame.id });
         break;
       }
@@ -791,17 +820,25 @@ export class Room {
     this.fetchMedia();
     this.publish();
   }
-  private fetchRecord(channel: string) {
-    const have = this.inventories.get(channel);
-    if (!have || this.requested.has(channel) || !this.authorized(channel)) return;
-    const local = new Set(this.require().revision.history);
-    for (const id of have.ids) {
-      if (local.has(id)) continue;
-      this.requested.set(channel, id);
-      this.send(channel, { type: 'want', id });
+  private applyReceipts(peer: Connection) {
+    const persisted = this.require().revision.pending.filter((id) => peer.inventory.ids.has(id));
+    if (persisted.length) this.commit(['acknowledge', persisted]);
+  }
+  private fetchRecord(channel: string, peer: Connection) {
+    if (peer.incoming || !this.authorized(channel)) return;
+    const { history } = this.require();
+    const ids: string[] = [];
+    for (const id of peer.inventory.ids) {
+      if (history.has(id)) continue;
+      ids.push(id);
+      if (ids.length === batchRecords) break;
+    }
+    if (ids.length) {
+      peer.incoming = { ids, updates: [], bytes: 0 };
+      this.send(channel, { type: 'want', id: ids[0] });
       return;
     }
-    const receipt = have.finishPage();
+    const receipt = peer.inventory.finishPage();
     if (receipt) this.send(channel, receipt);
   }
   private fetchMedia() {
@@ -809,11 +846,11 @@ export class Room {
     if (!session || this.download) return;
     for (const id of session.assets) {
       if (this.store.media.has(session.access.id, id)) continue;
-      for (const channel of this.connected) {
+      for (const [channel, peer] of this.connected) {
         if (
           !this.authorized(channel) ||
-          !this.inventories.get(channel)?.complete ||
-          this.requested.has(channel) ||
+          !peer.inventory.complete ||
+          peer.incoming ||
           this.unavailable.get(channel)?.has(id)
         )
           continue;
