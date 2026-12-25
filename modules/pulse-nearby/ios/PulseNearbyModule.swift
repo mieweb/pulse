@@ -4,10 +4,14 @@ import Foundation
 import UIKit
 
 public final class PulseNearbyModule: Module {
-  private lazy var transport = NearbyTransport { [weak self] event in
+  private let aware = NearbyAwareDevice()
+  private lazy var transport = NearbyTransport(
+    mediaRoot: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+    aware: aware.routes
+  ) { [weak self] event in
     self?.sendEvent("onNearby", event)
   }
-  private lazy var offers = NearbyOffers { [weak self] event in
+  private lazy var offers = NearbyOffers(aware: aware.routes) { [weak self] event in
     self?.sendEvent("onNearbyOffer", event)
   }
   private var foreground: NSObjectProtocol?
@@ -16,6 +20,13 @@ public final class PulseNearbyModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PulseNearby")
     Events("onNearby", "onNearbyOffer")
+    Function("wifiAwareSupported") { self.aware.routes != nil }
+    AsyncFunction("pairWifiAware") { [weak appContext] (publish: Bool) async throws in
+      let context = appContext
+      try await MainActor.run {
+        try NearbyAwareDevice.pair(publish: publish, from: context?.utilities?.currentViewController())
+      }
+    }
     Function("offerNearby") { (session: String, name: String) in
       self.offers.offerNearby(session: session, name: name)
     }
@@ -32,6 +43,17 @@ public final class PulseNearbyModule: Module {
     Function("stopNearby") { (session: String) in self.offers.stopNearby(session: session) }
     Function("start") { (channel: String, secret: String, listen: Bool) in
       self.transport.start(channel: channel, secret: secret, listen: listen)
+    }
+    Function("startMedia") { (channel: String, secret: String, listen: Bool) in
+      self.transport.start(channel: channel, secret: secret, listen: listen, media: true)
+    }
+    Function("receiveMedia") { (channel: String, transfer: String, uri: String, offset: String, total: String) in
+      self.transport.media(channel: channel, transfer: transfer, uri: uri, offset: offset, total: total)
+    }
+    Function("sendMedia") { (channel: String, transfer: String, uri: String, offset: String,
+                            total: String, expires: String) in
+      self.transport.media(channel: channel, transfer: transfer, uri: uri, offset: offset,
+                           total: total, expires: expires)
     }
     Function("stop") { (channel: String) in self.transport.stop(channel: channel) }
     Function("send") { (channel: String, data: String) in self.transport.send(channel: channel, data: data) }
@@ -67,13 +89,8 @@ enum NearbyFile: Error {
     let manager = FileManager.default
     let roots = manager.urls(for: .documentDirectory, in: .userDomainMask)
       + manager.urls(for: .cachesDirectory, in: .userDomainMask) + [manager.temporaryDirectory]
-    func canonical(_ url: URL) -> String? {
-      guard let resolved = realpath(url.path, nil) else { return nil }
-      defer { free(resolved) }
-      return String(validatingUTF8: resolved)
-    }
-    guard let path = canonical(url),
-          roots.compactMap(canonical).contains(where: { path.hasPrefix($0 + "/") })
+    guard let path = NearbyMedia.canonical(url),
+          roots.compactMap(NearbyMedia.canonical).contains(where: { path.hasPrefix($0 + "/") })
     else { throw unreadable }
     let fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { throw unreadable }

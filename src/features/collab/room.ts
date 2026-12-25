@@ -6,6 +6,7 @@ import {
   lease,
   makeInvitation,
   owned,
+  randomId,
   type parseInvitation,
   withoutMember,
   type Access,
@@ -63,7 +64,18 @@ type Session = {
 // one bounded record), even if a whole inventory page is missing.
 const batchBytes = 1024 * 1024;
 const batchRecords = 1024;
+const streamIdleMs = 60_000;
+type Download = {
+  channel: string;
+  id: string;
+  offset: number;
+  total?: number;
+  transfer?: string;
+  deadline?: number;
+};
 type Connection = {
+  binary: boolean;
+  sending?: { id: string; transfer: string };
   inventory: Inventory;
   incoming?: { ids: string[]; updates: Uint8Array[]; bytes: number };
   lastSent?: string;
@@ -90,7 +102,7 @@ export type SharingState = {
     ownerConnected: boolean;
     status: string;
     activity?: 'Hosting' | 'Offline' | 'Syncing' | 'Synced';
-    // Count unique originals. Only the active file has a known byte length after its first chunk.
+    // Count unique originals. Only the active file has a known byte length.
     download?: {
       total: number;
       completed: number;
@@ -118,7 +130,7 @@ export class Room {
   private joining?: Joining;
   private links = new Map<string, Link>();
   private connected = new Map<string, Connection>();
-  private download?: { channel: string; id: string; offset: number; total?: number };
+  private download?: Download;
   private nextProgressAt = 0;
   private unavailable = new Map<string, Set<string>>();
   private active = true;
@@ -128,7 +140,10 @@ export class Room {
   private retryAt?: number;
   private serial = Promise.resolve();
   constructor(
-    private readonly net: Pick<NearbyTransport, 'start' | 'stop' | 'send'>,
+    private readonly net: Pick<
+      NearbyTransport,
+      'start' | 'stop' | 'send' | 'sendMedia' | 'receiveMedia'
+    >,
     private readonly store: RoomStore,
     private readonly now = () => Date.now(),
   ) {}
@@ -274,7 +289,7 @@ export class Room {
   };
   private reconnect(k: Key, listen: boolean) {
     try {
-      this.net.start(k.channel, k.secret, listen);
+      this.net.start(k.channel, k.secret, listen, this.links.has(k.channel));
     } catch {
       this.failLink(k.channel);
     }
@@ -319,12 +334,15 @@ export class Room {
     this.unavailable.delete(channel);
     if (this.download?.channel === channel) this.download = undefined;
   }
-  private failLink(channel: string) {
-    if (this.joining?.channel === channel)
-      return this.cancelJoin('Couldn’t join. Check the invitation and local network access.');
+  private retireLink(channel: string) {
     this.net.stop(channel);
     this.disconnected(channel);
     if (this.links.delete(channel)) this.retryAt = this.now() + 5000;
+  }
+  private failLink(channel: string) {
+    if (this.joining?.channel === channel)
+      return this.cancelJoin('Couldn’t join. Check the invitation and local network access.');
+    this.retireLink(channel);
     if (this.invitations.delete(channel))
       return this.publish('This invitation has stopped working. Send a new invitation.');
     this.publish(
@@ -387,6 +405,9 @@ export class Room {
         this.invitations.clear();
       }
       this.configure();
+      // Revoking a source detaches its callbacks. An already connected peer
+      // can resume the partial without waiting for a close event or another edit.
+      this.fetchMedia();
     }
     this.publish(null);
   }
@@ -566,6 +587,12 @@ export class Room {
     if (this.joining && this.joining.expires <= time)
       this.cancelJoin('Invitation expired. Request a new one.');
     if (!this.active) return;
+    // A responsive TCP link can still have a stalled application on the far end.
+    if (this.download?.deadline !== undefined && this.download.deadline <= time) {
+      this.retireLink(this.download.channel);
+      this.fetchMedia();
+      this.publish();
+    }
     if (
       (this.retryAt !== undefined && this.retryAt <= time) ||
       [...this.links.values()].some((l) => l.expires && l.expires <= time)
@@ -609,6 +636,16 @@ export class Room {
       s.revision = s.doc.revision;
       s.history = new Set(s.revision.history);
       s.assets = new Set(checkRevision(s.revision, s.access.id, s.access.owner));
+      // A native stream continues independently of JS. Retire the socket if
+      // the revision drops its asset so no further bytes can be queued.
+      for (const [channel, peer] of this.connected) {
+        if (
+          (peer.sending && !s.assets.has(peer.sending.id)) ||
+          (this.download?.channel === channel && peer.binary && !s.assets.has(this.download.id))
+        ) {
+          this.retireLink(channel);
+        }
+      }
     } catch (error) {
       // A failed write poisons the mutable session. A size rejection happens
       // before any disk write, so an unchanged reopen can keep its live links.
@@ -662,7 +699,8 @@ export class Room {
       ? this.store.media.uri(s.access.id, assetId)
       : null;
   };
-  private async onEvent({ channel, type, data }: NearbyEvent) {
+  private async onEvent(event: NearbyEvent) {
+    const { channel, type, data } = event;
     if (!this.active) return;
     if (this.invitations.has(channel) || this.joining?.channel === channel) {
       if (type === 'open') {
@@ -696,13 +734,47 @@ export class Room {
     const { access } = this.require();
     if (type === 'open') {
       this.disconnected(channel);
-      this.connected.set(channel, { inventory: new Inventory() });
+      this.connected.set(channel, { inventory: new Inventory(), binary: event.binary === '1' });
       this.routes(channel);
       this.offer(channel);
       this.publish(null);
       return;
     }
-    if (type === 'message' && data && this.connected.has(channel)) {
+    const peer = this.connected.get(channel);
+    if (!peer) return;
+    if (type === 'sent') {
+      if (peer.sending && peer.sending.transfer === event.transfer) peer.sending = undefined;
+      return;
+    }
+    if (type === 'progress' || type === 'received') {
+      const download = this.download;
+      if (
+        !download?.transfer ||
+        download.transfer !== event.transfer ||
+        download.channel !== channel ||
+        !download.total
+      )
+        return;
+      const offset = Number(event.offset);
+      if (!Number.isSafeInteger(offset) || offset < download.offset || offset > download.total)
+        throw new Error('Invalid recording offset.');
+      download.offset = offset;
+      if (type === 'progress') {
+        download.deadline = this.now() + streamIdleMs;
+        return this.reportProgress();
+      }
+      download.deadline = undefined; // Local verification isn't a network stall.
+      if (offset !== download.total) throw new Error('Incomplete recording transfer.');
+      const current = () => this.isCurrent(download);
+      await this.store.media.finish(access.id, download.id, download.total, current);
+      if (current()) {
+        this.recordingReady(download);
+        this.fetchMedia();
+        this.publish();
+      }
+      return;
+    }
+    if (type === 'message' && data) {
       const message = parseMessage(access.id, data);
       await this.handle(link, message);
     }
@@ -785,7 +857,73 @@ export class Room {
         peer.lastSent = undefined;
         this.applyReceipts(peer);
         break;
+      case 'streamInfo': {
+        if (!peer.binary) throw new Error('Media protocol not negotiated.');
+        const total = s.assets.has(frame.id) && this.store.media.size(access.id, frame.id);
+        this.send(
+          channel,
+          total ? { type: 'streamSize', id: frame.id, total } : { type: 'absent', id: frame.id },
+        );
+        return;
+      }
+      case 'streamSize': {
+        const download = this.download;
+        if (
+          !peer.binary ||
+          download?.channel !== channel ||
+          download.id !== frame.id ||
+          download.total
+        )
+          throw new Error('Unexpected recording size.');
+        if (!s.assets.has(frame.id)) {
+          this.download = undefined;
+          break;
+        }
+        download.deadline = undefined;
+        const current = () => this.isCurrent(download);
+        const part = await this.store.media.prepare(access.id, frame.id, frame.total, current);
+        if (!current()) return;
+        if (!part) {
+          this.recordingReady(download);
+          break;
+        }
+        if (!this.net.receiveMedia) throw new Error('Missing native receiver.');
+        const transfer = randomId();
+        download.offset = part.offset;
+        download.total = frame.total;
+        download.transfer = transfer;
+        download.deadline = this.now() + streamIdleMs;
+        // Install the bounded native writer before the peer can send any bytes.
+        this.net.receiveMedia(
+          channel,
+          transfer,
+          part.uri,
+          String(part.offset),
+          String(frame.total),
+        );
+        this.send(channel, { type: 'streamRead', id: frame.id, transfer, offset: part.offset });
+        this.reportProgress();
+        return;
+      }
+      case 'streamRead': {
+        // Recheck access and the referenced asset at the actual start of the stream.
+        if (!peer.binary || !this.net.sendMedia || peer.sending || !s.assets.has(frame.id))
+          throw new Error('Unexpected recording request.');
+        const total = this.store.media.size(access.id, frame.id);
+        if (frame.offset >= total) throw new Error('Invalid recording offset.');
+        peer.sending = { id: frame.id, transfer: frame.transfer };
+        this.net.sendMedia(
+          channel,
+          frame.transfer,
+          this.store.media.uri(access.id, frame.id),
+          String(frame.offset),
+          String(total),
+          String(link.expires ?? 0),
+        );
+        return;
+      }
       case 'read': {
+        if (peer.binary) throw new Error('Expected binary media.');
         const part = s.assets.has(frame.id)
           ? this.store.media.read(access.id, frame.id, frame.offset)
           : null;
@@ -805,6 +943,7 @@ export class Room {
       }
       case 'absent':
         if (this.download?.channel !== channel || this.download.id !== frame.id) return;
+        if (this.download.transfer) throw new Error('Recording stream interrupted.');
         this.download = undefined;
         if (!this.unavailable.has(channel)) this.unavailable.set(channel, new Set());
         this.unavailable.get(channel)!.add(frame.id);
@@ -813,6 +952,7 @@ export class Room {
         this.unavailable.get(channel)?.delete(frame.id);
         break;
       case 'chunk': {
+        if (peer.binary) throw new Error('Expected binary media.');
         const transfer = this.download;
         if (
           !transfer ||
@@ -834,7 +974,6 @@ export class Room {
           decode(frame.bytes),
         );
         if (this.session !== s || this.download !== transfer) return;
-        this.download = undefined;
         if (!done) {
           this.download = {
             ...transfer,
@@ -844,26 +983,38 @@ export class Room {
           this.send(channel, { type: 'read', id: frame.id, offset: this.download.offset });
           // The probe may resume a saved prefix. Report that offset immediately, then
           // update only the byte counters without rescanning files or projecting edits.
-          const { current } = this.snapshot;
           const now = this.now();
-          if (current?.download && (transfer.total === undefined || now >= this.nextProgressAt)) {
+          if (transfer.total === undefined || now >= this.nextProgressAt) {
             this.nextProgressAt = now + 200;
-            this.notify({
-              ...current,
-              download: { ...current.download, active: this.activeDownload() },
-            });
+            this.reportProgress();
           }
           return;
         }
-        // Sync the verified original before advertising it to another peer. No new edit.
-        this.commit(['acknowledge', []], ['media/' + frame.id]);
-        for (const other of this.connected.keys())
-          if (other !== channel) this.send(other, { type: 'available', id: frame.id });
+        this.recordingReady(transfer);
         break;
       }
     }
     this.fetchMedia();
     this.publish();
+  }
+  private isCurrent(download: Download) {
+    return (
+      this.download === download &&
+      this.authorized(download.channel) &&
+      !!this.session?.assets.has(download.id)
+    );
+  }
+  private reportProgress() {
+    const { current } = this.snapshot;
+    if (current?.download)
+      this.notify({ ...current, download: { ...current.download, active: this.activeDownload() } });
+  }
+  private recordingReady(download: Download) {
+    this.download = undefined;
+    // Sync the verified original before advertising it to another peer. No new edit.
+    this.commit(['acknowledge', []], ['media/' + download.id]);
+    for (const other of this.connected.keys())
+      if (other !== download.channel) this.send(other, { type: 'available', id: download.id });
   }
   private applyReceipts(peer: Connection) {
     const persisted = this.require().revision.pending.filter((id) => peer.inventory.ids.has(id));
@@ -899,11 +1050,17 @@ export class Room {
           this.unavailable.get(channel)?.has(id)
         )
           continue;
-        // Probe the first chunk for the total length, even if a previous download
-        // reached its last byte just before a crash. The next request resumes the part.
-        const offset = 0;
-        this.download = { id, offset, channel };
-        this.send(channel, { type: 'read', id, offset });
+        // Learn the size even after a crash between the final write and publication.
+        this.download = {
+          id,
+          offset: 0,
+          channel,
+          deadline: peer.binary ? this.now() + streamIdleMs : undefined,
+        };
+        this.send(
+          channel,
+          peer.binary ? { type: 'streamInfo', id } : { type: 'read', id, offset: 0 },
+        );
         return;
       }
     }

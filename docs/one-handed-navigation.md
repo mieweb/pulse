@@ -137,7 +137,7 @@ Physical reach with either hand, spoken VoiceOver, RTL and Wi-Fi between devices
 
 After recording consent, **Invite editor** shows **Done**, **Share privately** and
 **Offer nearby** in the bottom row. The buttons stack at large text sizes. Review or edit the name
-visible on the network. Tapping **Offer nearby** here or in **Sharing** starts the two-minute
+visible to anyone nearby or on the local network. Tapping **Offer nearby** here or in **Sharing** starts the two-minute
 announcement immediately. **Stop offering** stays at the bottom while waiting and returns to
 the same screen without extending the private link. On a request, compare the six digits on
 both devices before tapping **Codes match**. **Decline** sits alongside it. The buttons stack
@@ -171,6 +171,31 @@ Real network discovery, physical reach with each hand, small screens, long names
 RTL and spoken VoiceOver remain unverified. In particular, review the first offer with wrapping
 labels and both confirmation buttons from either hand. The simulators share the Mac's loopback
 interface. They cannot establish how the local Wi-Fi handles discovery.
+
+### Direct Wi-Fi setup
+
+On compatible Apple devices, the owner taps **Pair as host** and the editor taps
+**Pair with host**. iOS presents the pairing controls. Project access still requires
+a private invitation or an approved offer. For an existing project, open **Sharing**
+to pair without creating a new invitation. On supported Android devices that need
+permission, **Enable Wi-Fi Aware** asks for Nearby devices or, on older versions,
+Location. A permanent denial leaves **Open Settings** in the same row.
+
+An iPhone 17 simulator running iOS 26.0 rendered the previous and updated React Native
+screens with a sample invitation, offer and membership. The fixture simulated Wi-Fi
+Aware support and scrolled longer forms to the bottom for the indicated captures.
+
+| Operation | Layout evidence |
+| --- | --- |
+| Invite an editor | [Before](images/nearby/wifi/before-invite.png) → [After](images/nearby/wifi/after-invite.png). The public name and pairing row sit above the three fixed actions. At [Accessibility Medium after scrolling](images/nearby/wifi/after-invite-bottom-large.png), the actions stack. |
+| Browse nearby | [Before](images/nearby/wifi/before-browse.png) → [After](images/nearby/wifi/after-browse.png). The phone shows one offer at a time to leave room for the name, Paste and pairing buttons above Cancel. |
+| Follow a private link | At Accessibility Medium, [before](images/nearby/wifi/before-link-large.png) → [after](images/nearby/wifi/after-link-large.png). Pairing is optional. Cancel and Join remain fixed below it. |
+| Reconnect | At default text, [owner after scrolling](images/nearby/wifi/after-owner-bottom.png) and [editor](images/nearby/wifi/after-editor.png) both have a pairing button above the exit actions. |
+
+The captures show layout only. Real pairing, permissions and discovery, Android layout,
+VoiceOver and TalkBack, keyboard entry, smaller screens, RTL and physical reach with
+each hand still need verification. In particular, check scrolling between the offer,
+name and pairing controls at large text sizes.
 
 ## Shared MP4 format guide
 

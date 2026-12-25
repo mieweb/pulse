@@ -1,13 +1,27 @@
 // Metro picks nearby.native.ts on iOS and Android. Other builds never fall back to plaintext transport.
 export type NearbyEvent = {
   channel: string;
-  type: 'open' | 'close' | 'message' | 'error';
+  type: 'open' | 'close' | 'message' | 'error' | 'progress' | 'received' | 'sent';
   data?: string;
+  binary?: '1';
+  transfer?: string;
+  offset?: string;
 };
 
+// Only commands and progress cross the Expo / Mac helper boundary. File URLs
+// are local and never appear on the wire. Offsets are decimal strings in both bridges.
+export type MediaArgs = [
+  channel: string,
+  transfer: string,
+  uri: string,
+  offset: string,
+  total: string,
+];
 export type NearbyTransport = {
   available: boolean;
-  start(channel: string, secret: string, listen: boolean): void;
+  start(channel: string, secret: string, listen: boolean, media?: boolean): void;
+  receiveMedia?(...args: MediaArgs): void;
+  sendMedia?(...args: [...MediaArgs, expires: string]): void;
   stop(channel: string): void;
   send(channel: string, data: string): void;
   subscribe(handler: (event: NearbyEvent) => void): () => void;

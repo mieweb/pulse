@@ -66,6 +66,14 @@ const envelope = z.strictObject({
     z.strictObject({ type: z.literal('record'), id: hash, bytes: data }),
     z.strictObject({ type: z.literal('saved'), id: hash }),
     z.strictObject({ type: z.literal('routes'), grants: z.array(grantSchema) }),
+    // Only sent after the native TLS handshake negotiated pulse-media/1.
+    z.strictObject({ type: z.literal('streamInfo'), id: media }),
+    z.strictObject({
+      type: z.literal('streamSize'),
+      id: media,
+      total: z.int().check(z.positive()),
+    }),
+    z.strictObject({ type: z.literal('streamRead'), id: media, transfer: identifier, offset }),
     z.strictObject({ type: z.literal('read'), id: media, offset }),
     z.strictObject({ type: z.literal('chunk'), id: media, offset, total: offset, bytes: data }),
     z.strictObject({ type: z.literal('absent'), id: media }),

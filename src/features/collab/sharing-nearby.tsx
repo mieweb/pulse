@@ -20,8 +20,8 @@ export function OfferName({ name, setName }: { name: string; setName: (value: st
         returnKeyType="done"
       />
       <ThemedText type="footnote" themeColor="textSecondary">
-        Tap Offer nearby to show this name to anyone on this network for two minutes. Your project
-        title stays private.
+        Tap Offer nearby to show this name to anyone nearby or on this network for two minutes. Your
+        project title stays private.
       </ThemedText>
       {!validOfferName(name.trim()) && (
         <ThemedText type="footnote" accessibilityRole="alert">
@@ -97,8 +97,8 @@ export function OfferNearby({
         </ThemedText>
         {state.kind === 'offering' && (
           <ThemedText>
-            Ask the editor to tap + → Collaborate on the same Wi-Fi and choose {name.trim()}. Keep
-            this screen open. The offer lasts two minutes.
+            Ask the editor to tap + → Collaborate and choose {name.trim()}. Keep Wi-Fi on and this
+            screen open. The offer lasts two minutes.
           </ThemedText>
         )}
       </Page>
@@ -151,9 +151,9 @@ function offerStatus(state: Nearby['state'], disabled: boolean) {
   if (state.kind === 'error') return state.message;
   if (state.kind === 'declined') return 'The owner declined your request.';
   if (state.kind === 'ended') return 'The nearby session ended.';
-  if (state.kind !== 'browsing' || !state.offers.length) return 'Looking for offers on this Wi-Fi…';
+  if (state.kind !== 'browsing' || !state.offers.length) return 'Looking for nearby offers…';
   return disabled
-    ? 'Enter your name below to request access.'
+    ? 'Enter your name to request access.'
     : 'Tap an offer to send your name and ask to edit.';
 }
 

@@ -28,6 +28,8 @@ const result = await build({
     : {
         'process.env.PULSE_FIXTURE_ROOT': 'undefined',
         'process.env.PULSE_NEARBY_TEST': 'undefined',
+        'process.env.PULSE_NEARBY_LEGACY': 'undefined',
+        'process.env.PULSE_NEARBY_STATS': 'undefined',
       },
   minifySyntax: true,
   plugins: [
@@ -48,6 +50,8 @@ run(
   '5',
   '-target',
   target,
+  'modules/pulse-nearby/ios/NearbyMedia.swift',
+  'modules/pulse-nearby/ios/NearbyRoutes.swift',
   'modules/pulse-nearby/ios/NearbyTransport.swift',
   'modules/pulse-nearby/macos/main.swift',
   '-o',

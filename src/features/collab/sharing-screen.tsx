@@ -13,6 +13,7 @@ import { Field, Page, Row, useOperation } from './sharing-controls';
 import { NearbyOffers, NearbyRequest } from './sharing-nearby';
 import { isLinked, sharingLabel } from './sharing-view';
 import { useNearbyOffer } from './use-nearby-offer';
+import { WifiAwareSetup } from './wifi-aware';
 
 type Selection =
   | { kind: 'open'; projectId: string; beatId?: string }
@@ -225,7 +226,7 @@ function Connect({
   // Keep a crowded network from pushing the first offer above thumb reach.
   const { height, fontScale } = useWindowDimensions();
   const [page, setPage] = useState(0);
-  const pageSize = height >= 800 && fontScale <= 1.1 ? 2 : 1;
+  const pageSize = height >= 1000 && fontScale <= 1.1 ? 2 : 1;
   const offerCount = state.kind === 'browsing' ? state.offers.length : 0;
   const pageCount = Math.ceil(offerCount / pageSize);
   const currentPage = page < pageCount ? page : 0;
@@ -344,8 +345,8 @@ function Connect({
         </>
       ) : (
         <ThemedText>
-          Join once on the same local network as the owner. After that, open the project from Home.
-          Changes sync automatically when a host is nearby.
+          Keep Wi-Fi on and Pulse open on both devices. Use the same local network or connect
+          directly on compatible devices. After joining, open the project from Home.
         </ThemedText>
       )}
       <View style={styles.space} />
@@ -422,6 +423,7 @@ function Connect({
                 onPress={() => void run(async () => paste(await Clipboard.getStringAsync()))}
               />
             ))}
+          <WifiAwareSetup publish={false} disabled={busy} />
         </>
       )}
       {busy && (

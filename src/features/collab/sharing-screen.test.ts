@@ -1,7 +1,8 @@
 import { expect, it, jest } from '@jest/globals';
+import { requireOptionalNativeModule } from 'expo';
 import * as Clipboard from 'expo-clipboard';
 import React, { createElement, type ReactElement, type ReactNode } from 'react';
-import { Platform, Share } from 'react-native';
+import { PermissionsAndroid, Platform, Share } from 'react-native';
 
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { DraftCard } from '@/features/drafts/draft-card';
@@ -44,6 +45,11 @@ jest.mock('react-native', () => {
     ActivityIndicator: () => null,
     StyleSheet: { create: (s: unknown) => s },
     Platform: { OS: 'ios', select: (s: { ios: unknown }) => s.ios },
+    PermissionsAndroid: {
+      PERMISSIONS: { ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION' },
+      RESULTS: { GRANTED: 'granted', NEVER_ASK_AGAIN: 'never_ask_again' },
+      requestMultiple: jest.fn(),
+    },
     Share: { share: jest.fn() },
     useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
     TextInput: ({
@@ -77,6 +83,15 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@/core/navigation/focus', () => ({ useScreenFocusEffect: jest.fn() }));
 jest.mock('expo-localization', () => ({ getCalendars: () => [] }));
 jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn() }));
+jest.mock('expo', () => {
+  const native = {
+    wifiAwareSupported: jest.fn(() => false),
+    pairWifiAware: jest.fn(),
+    wifiAwarePermissions: jest.fn(() => null),
+    refreshNearby: jest.fn(),
+  };
+  return { requireOptionalNativeModule: () => native };
+});
 jest.mock('./use-nearby-offer', () => ({
   nearbyOffersAvailable: true,
   useNearbyOffer: jest.fn(() => ({ available: true, state: { kind: 'idle' } })),
@@ -566,7 +581,7 @@ it('offers immediately from the editor invitation footer without exposing the pr
   expect(markup).toContain('sharing.copy');
   expect(markup).not.toContain(initialInvitation.code);
   expect(markup).toContain('value="Olivia"');
-  expect(markup).toContain('anyone on this network');
+  expect(markup).toContain('anyone nearby or on this network');
   expect(markup).toContain('project title stays private');
   expect(markup).toContain(
     'id="sharing.back">Done</button><button id="sharing.primary">Share privately</button><button id="sharing.offerNearby">Offer nearby</button>',
@@ -645,6 +660,96 @@ const join = (invitation?: string) =>
       onOpenDraft: noop,
     }),
   );
+
+const aware = requireOptionalNativeModule<{
+  wifiAwareSupported: jest.Mock<() => boolean>;
+  pairWifiAware: jest.Mock<(publish: boolean) => Promise<void>>;
+  wifiAwarePermissions: jest.Mock<() => string[] | null>;
+  refreshNearby: jest.Mock;
+}>('PulseNearby')!;
+
+it('opens Apple pairing only on request, with complementary roles on invites, offers and reconnects', async () => {
+  expect(access()).not.toContain('sharing.wifiAware');
+  expect(join()).not.toContain('sharing.wifiAware');
+  const initialInvitation = await createInvitation('editor');
+  aware.wifiAwareSupported.mockReturnValue(true);
+  try {
+    const nearby = mockNearby({ kind: 'idle' });
+    const invite = render(
+      createElement(Access, { session, initialInvitation, onBack: noop, onLeave: noop }),
+    );
+    expect(invite).toContain('id="sharing.wifiAware">Pair as host');
+    expect(aware.pairWifiAware).not.toHaveBeenCalled();
+    mockButtons.get('sharing.wifiAware')!();
+    expect(aware.pairWifiAware).toHaveBeenLastCalledWith(true);
+    expect(nearby.offer).not.toHaveBeenCalled();
+    expect(nearby.approve).not.toHaveBeenCalled();
+    expect(access()).toContain('id="sharing.wifiAware">Pair as host');
+    expect(access({ role: 'editor', hosting: false })).toContain(
+      'id="sharing.wifiAware">Pair with host',
+    );
+    expect(access({ hosting: false })).not.toContain('sharing.wifiAware');
+    const mac = render(
+      createElement(Access, {
+        session,
+        initialInvitation: await createInvitation('host'),
+        onBack: noop,
+        onLeave: noop,
+      }),
+    );
+    expect(mac).not.toContain('sharing.wifiAware');
+    for (const code of [undefined, initialInvitation.code]) {
+      const browsing = mockNearby({ kind: 'browsing', offers: [] });
+      expect(join(code)).toContain('id="sharing.wifiAware">Pair with host');
+      mockButtons.get('sharing.wifiAware')!();
+      expect(aware.pairWifiAware).toHaveBeenLastCalledWith(false);
+      expect(browsing.request).not.toHaveBeenCalled();
+    }
+    expect(aware.pairWifiAware).toHaveBeenCalledTimes(3);
+  } finally {
+    aware.wifiAwareSupported.mockReturnValue(false);
+  }
+});
+
+it('asks only for missing Android permissions on tap and refreshes only with a full grant', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'android');
+  const request = jest.mocked(PermissionsAndroid.requestMultiple);
+  const wifi = 'android.permission.NEARBY_WIFI_DEVICES';
+  const fine = 'android.permission.ACCESS_FINE_LOCATION';
+  const coarse = 'android.permission.ACCESS_COARSE_LOCATION';
+  try {
+    expect(join()).not.toContain('sharing.wifiAware');
+    aware.wifiAwarePermissions.mockReturnValueOnce([]);
+    expect(access()).not.toContain('sharing.wifiAware');
+    aware.wifiAwarePermissions.mockReturnValueOnce([coarse, fine]);
+    const nearby = mockNearby({ kind: 'idle' });
+    expect(access()).toContain('Allow Location access');
+    expect(request).not.toHaveBeenCalled();
+    request.mockImplementationOnce(
+      async () =>
+        ({ [fine]: 'denied', [coarse]: 'granted' }) as Awaited<ReturnType<typeof request>>,
+    );
+    mockButtons.get('sharing.wifiAware')!();
+    await new Promise(setImmediate);
+    expect(request).toHaveBeenCalledWith([coarse, fine]);
+    expect(nearby.offer).not.toHaveBeenCalled();
+    expect(aware.refreshNearby).not.toHaveBeenCalled();
+    for (const result of ['never_ask_again', 'granted'] as const) {
+      aware.wifiAwarePermissions.mockReturnValueOnce([wifi]);
+      const markup = join();
+      expect(markup).toContain('Enable Wi-Fi Aware');
+      expect(markup).toContain('Allow Nearby devices access');
+      expect(markup).toContain('sharing.paste');
+      request.mockResolvedValueOnce({ [wifi]: result } as Awaited<ReturnType<typeof request>>);
+      mockButtons.get('sharing.wifiAware')!();
+      await new Promise(setImmediate);
+      expect(request).toHaveBeenLastCalledWith([wifi]);
+      expect(aware.refreshNearby).toHaveBeenCalledTimes(result === 'granted' ? 1 : 0);
+    }
+  } finally {
+    os.restore();
+  }
+});
 
 it('browses only without an incoming link, requires a name, and requests the tapped offer', async () => {
   const state = { kind: 'browsing', offers: [{ id: 'opaque-id', name: 'Olivia' }] } as const;

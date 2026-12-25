@@ -48,11 +48,62 @@ export async function stageOriginal(projectId: string, uri: string) {
   }
 }
 
+// Both transports share the same partial file. A reconnect can switch versions,
+// resume a short write, or finish a verification interrupted after the last byte.
+async function prepare(project: string, id: string, total: number, current = () => true) {
+  if (!Number.isSafeInteger(total) || total <= 0) throw new Error('Invalid recording size.');
+  const target = original(project, id);
+  if (target.exists) {
+    await verifyOriginal(project, id);
+    return null;
+  }
+  const part = new File(target.uri + '.part');
+  if (part.size >= total) {
+    if (await promote(project, id, current)) return null;
+    if (!current()) return null;
+  }
+  const offset = part.size || 0;
+  if (total - offset > Paths.availableDiskSpace)
+    throw new Error('Free up space to receive this recording.');
+  if (!part.exists) part.create({ intermediates: true });
+  return { uri: part.uri, offset };
+}
+
+async function promote(project: string, id: string, current: () => boolean) {
+  const target = original(project, id);
+  const part = new File(target.uri + '.part');
+  const hash = await hashFile(part.uri);
+  // Hashing is asynchronous. The room may have closed or revoked this peer.
+  if (!current()) return false;
+  if (target.exists) {
+    await verifyOriginal(project, id);
+    return true;
+  }
+  if (hash !== id.slice(0, 64)) {
+    part.delete();
+    return false;
+  }
+  part.moveSync(target);
+  return true;
+}
+
+async function finish(project: string, id: string, total: number, current = () => true) {
+  if (new File(original(project, id).uri + '.part').size !== total)
+    throw new Error('Incomplete recording transfer.');
+  if (!(await promote(project, id, current)) && current())
+    throw new Error('Recording verification failed. Reconnect to retry.');
+}
+
 export const originals = {
   has(project: string, id: string) {
     return original(project, id).exists;
   },
   uri: originalUri,
+  prepare,
+  finish,
+  size(project: string, id: string) {
+    return original(project, id).size || 0;
+  },
   offset(project: string, id: string) {
     return new File(original(project, id).uri + '.part').size || 0;
   },
@@ -71,7 +122,6 @@ export const originals = {
   async write(project: string, id: string, offset: number, total: number, bytes: Uint8Array) {
     const target = original(project, id);
     const part = new File(target.uri + '.part');
-    const received = part.size || 0;
     if (
       !Number.isSafeInteger(total) ||
       total <= 0 ||
@@ -81,28 +131,18 @@ export const originals = {
       !bytes.length
     )
       throw new Error('Incomplete recording transfer.');
-    if (target.exists) {
-      await verifyOriginal(project, id);
-      return true;
-    }
-    if (offset && received !== offset) throw new Error('Incomplete recording transfer.');
-    // A new connection requests byte zero to learn the total. Asking for the saved
-    // offset first would ask for EOF after a crash between the last write and rename.
-    if (!offset && received >= total) {
-      if ((await hashFile(part.uri)) === id.slice(0, 64)) {
-        part.moveSync(target);
+    if (!offset) {
+      // Legacy peers send the first chunk to tell us the length.
+      const ready = await prepare(project, id, total);
+      if (!ready) return true;
+      if (ready.offset >= bytes.length) return false;
+    } else {
+      if (target.exists) {
+        await verifyOriginal(project, id);
         return true;
       }
-      // A complete but invalid (or oversized) partial cannot be repaired by appending.
-      part.delete();
+      if (part.size !== offset) throw new Error('Incomplete recording transfer.');
     }
-    const retained = part.size || 0;
-    if (total - retained > Paths.availableDiskSpace)
-      throw new Error('Free up space to receive this recording.');
-    // Keep an interrupted prefix, including a short write in the middle of a chunk.
-    // Room requests the next bytes from offset() and the final hash covers the prefix.
-    if (!offset && retained >= bytes.length) return false;
-    if (!offset) part.create({ intermediates: true, overwrite: true });
     const handle = part.open(FileMode.ReadWrite);
     try {
       handle.offset = offset;
@@ -112,11 +152,7 @@ export const originals = {
     }
     if (part.size !== offset + bytes.length) throw new Error('Recording write failed.');
     if (part.size !== total) return false;
-    if ((await hashFile(part.uri)) !== id.slice(0, 64)) {
-      part.delete();
-      throw new Error('Recording verification failed. Reconnect to retry.');
-    }
-    part.moveSync(target);
+    await finish(project, id, total);
     return true;
   },
 };

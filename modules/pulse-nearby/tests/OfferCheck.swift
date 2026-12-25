@@ -1,5 +1,5 @@
 // On macOS, from modules/pulse-nearby:
-// swiftc ios/NearbyOffers.swift tests/OfferCheck.swift -o /tmp/pulse-offer-check && /tmp/pulse-offer-check
+// swiftc ios/NearbyRoutes.swift ios/NearbyOffers.swift tests/OfferCheck.swift -o /tmp/pulse-offer-check && /tmp/pulse-offer-check
 import Foundation
 
 private func randomID() -> String {

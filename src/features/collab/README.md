@@ -52,7 +52,7 @@ While the first recordings download, [Home](../drafts/drafts-screen.tsx) lists t
 membership until its linked draft appears in the live query. The [download card](project-download.tsx)
 opens Sharing and has no edit, delete or export actions. It creates no temporary draft.
 The room counts distinct originals, including shared files only once. The progress bar uses the
-saved offset and size of the current file. A reconnect learns that size again from the first chunk.
+saved offset and size of the current file. A reconnect asks the peer for that size again.
 Progress notifications keep the same revision so the editor does not reapply the timeline.
 
 - [The bridge](draft-bridge.ts) maps the editor's allowlisted fields to stable document IDs.
@@ -92,9 +92,7 @@ The owner's phone or tablet admits each new device. The [room](room.ts) advertis
 over DNS-SD (`_pulse-edit._tcp`). The [Apple transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
 and [Android transport](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/NearbyTransport.kt)
 use the same TLS 1.2 profile with a 256-bit pre-shared secret and AES-128-GCM. Android uses the
-Bouncy Castle lightweight TLS API and Android network service discovery. It accepts local Wi-Fi
-and Ethernet peers and binds outbound sockets to a directly connected network. Apple peer-to-peer
-discovery alone cannot reach an Android device. The code grants access
+Bouncy Castle lightweight TLS API and Android network service discovery. The code grants access
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
 account verification. The owner identity in the document is fixed. Permissions are per device.
 
@@ -152,14 +150,75 @@ account verification. The owner identity in the document is fixed. Permissions a
   a build that supports paging once either history exceeds 24,000 records.
   Keep downloads and saved edits when a device leaves. Access control cannot withdraw copies
   already made by another editor.
-- [Originals](originals.ts) transfer only when missing, one 128 KiB chunk at a time. A first-chunk
-  probe recovers the file length, even after an interrupted final write. Verify the full digest
-  before publishing or advertising availability. An edit can arrive before its recording.
-  [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per page and
+- [Protocol](protocol.ts) limits include 2 MiB control frames, 24,000 history IDs per page and
   1,400,000 bytes of initial edit data per invitation. A single update can contain at most
   1,425,000 bytes before base64 encoding. Check this before publishing even when offline.
   An oversized editor change stays in the local draft. Undo it or reduce it to resume sync.
   These limits apply to edit history. Original recordings transfer separately.
+
+### Connection priority
+
+The same order applies to nearby offers, private invitation redemption, reconnects, edits
+and original recordings. The connecting device picks a route. A working session stays on
+its current route until disconnection. Discovery starts from the first choice on reconnect.
+Keep Wi-Fi enabled. There is no cellular relay or Bluetooth file transfer.
+
+1. **Existing local network.** Start with DNS-SD on the local network. Android checks for
+   a direct Wi-Fi or Ethernet route and binds the socket to that network. This route works
+   between platforms, including iOS and Android.
+2. **Apple peer-to-peer Wi-Fi.** On Apple platforms, [the route selector](../../../modules/pulse-nearby/ios/NearbyRoutes.swift)
+   gives LAN discovery 1.5 seconds alone, then enables Apple's peer-to-peer interfaces.
+   It keeps watching for LAN services and tries a matching LAN result first. One passive
+   Bonjour registration serves both paths. macOS stops at this tier.
+3. **Wi-Fi Aware.** [Setup](wifi-aware.tsx) appears on capable phones and tablets. It
+   requires an explicit tap for pairing or permissions. It does not grant project access.
+   - On iOS and iPadOS 26 or later, [DeviceDiscoveryUI](https://developer.apple.com/documentation/devicediscoveryui)
+     pairs the devices. After four seconds, [Pulse](../../../modules/pulse-nearby/ios/NearbyAwareDevice.swift)
+     can search devices already paired with this app. Apple permits one publication per
+     service. A [directory](../../../modules/pulse-nearby/ios/NearbyAware.swift) on the paired
+     path carries opaque channel IDs and public offer labels. Selecting an ID connects
+     the encrypted byte stream to the existing per-channel protocol over a bounded,
+     loopback-only bridge. Pulse stores no system pairing IDs.
+   - On compatible Android devices running Android 10 or later, [discovery](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/NearbyDiscovery.kt)
+     allows two seconds for LAN, or falls back immediately if no LAN is available.
+     The [Android adapter](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/NearbyAware.kt)
+     uses a shared publisher and subscriber, an ephemeral encrypted data path and an
+     OS-provided link-local IPv6 address. [Android permissions](https://developer.android.com/develop/connectivity/wifi/wifi-aware)
+     require Nearby devices on Android 13 or later and precise location on earlier releases.
+     Pulse does not derive location. Declining leaves LAN available.
+   - The two Wi-Fi Aware setups use different pairing and discovery protocols. For an
+     Android device and an Apple device, use a shared LAN. Hardware support for Wi-Fi
+     Aware alone does not provide mixed-platform pairing in Pulse.
+
+### Recording transfers
+
+On a membership connection, updated peers negotiate `pulse-media/1` through TLS ALPN.
+Invitations and edits keep their existing JSON format and authentication. Rebuild both native apps to enable streaming. If either
+peer lacks support, the link uses the original Base64 request and reply for each chunk.
+An existing membership needs no new invitation.
+
+1. [Room](room.ts) requests the size of one missing original with `streamInfo`. The peer
+   answers with `streamSize` or `absent`. [Originals](originals.ts) checks free space and
+   reuses the same `.part` file across reconnects and both protocol versions. A complete
+   partial goes straight to verification, even after an interrupted final write.
+2. The receiver registers the partial with the native transport, then sends one `streamRead`
+   with the asset ID, a random transfer ID and the saved byte offset. Each side resolves
+   its own private file path. The sender rechecks membership and the current revision's
+   asset list before streaming. An edit can arrive before its recording.
+3. [Swift](../../../modules/pulse-nearby/ios/NearbyTransport.swift) and
+   [Kotlin](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/NearbyTransport.kt)
+   stream directly between files and the encrypted socket. The high bit of the big-endian
+   32-bit length marks a binary frame. Its body contains the 16-byte transfer ID, a big-endian
+   64-bit absolute offset and 128 KiB of data or the remaining tail. The receiver checks the
+   ID, position and length before appending, and waits for the write before reading again.
+   Control messages have priority over new media writes. Swift queues up to eight media frames.
+   Kotlin writes one and prefetches one. The transport reports progress at most four times
+   a second per stream and signals completion. Recording bytes stay off the app bridge.
+4. The receiver checks the full SHA-256, moves the verified file into place and commits
+   it before announcing availability. A bad digest discards the partial. Disconnect,
+   revocation, expiry or removal of the asset stops the stream. After 60 seconds without
+   network progress the room retires the link and can resume from another authorized peer.
+   Local verification is exempt from this timer.
 
 ## Build and verify
 
@@ -169,7 +228,7 @@ adding PulseNearby. For Android, use the project's JDK 17 and Android SDK setup.
 ```sh
 npm ci
 npx expo prebuild --platform android --no-install
-(cd android && ./gradlew :pulse-nearby:testDebugUnitTest :pulse-nearby:compileReleaseKotlin)
+(cd android && ./gradlew :pulse-nearby:testDebugUnitTest :pulse-nearby:testReleaseUnitTest :pulse-nearby:compileReleaseKotlin :pulse-nearby:assembleDebugAndroidTest)
 ```
 
 The Android tests replace DNS-SD with a loopback directory. They exercise actual TCP, TLS-PSK,
@@ -178,13 +237,24 @@ file hashing and SecureStore on a device. Use a shared Wi-Fi network that allows
 traffic between clients. Offer and join in each direction, transfer a recording, relaunch each app
 and verify that offline edits sync. Repeat with a private link and verify revocation.
 
-For Apple builds use Xcode on macOS. Rebuild the
-native iOS app with the new Expo module and Bonjour declarations. The simulator requires ad hoc
+The Android instrumented test checks app-private file access, an unaligned resume and
+symlink rejection. With a verified disposable emulator serial in `ANDROID_SERIAL`, run
+
+```sh
+adb -s "$ANDROID_SERIAL" install -r modules/pulse-nearby/android/build/outputs/apk/androidTest/debug/pulse-nearby-debug-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w -r -e class expo.modules.pulsenearby.NearbyMediaFileTest expo.modules.pulsenearby.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+For Apple builds use Xcode on macOS. Regenerate the native project and rebuild the app.
+The signing profile must include the [Wi-Fi Aware entitlement](https://developer.apple.com/documentation/wifiaware/adopting-wi-fi-aware)
+with Publish and Subscribe. The Expo configuration declares both roles for
+`_pulse-nearby._tcp` in `WiFiAwareServices`. The simulator requires ad hoc
 signing for Keychain access. Its listener accepts connections only through the local Mac's
 loopback interface. Device builds restrict incoming connections to the local link.
 
 ```sh
 npm ci
+npx expo prebuild --platform ios
 npm run ios
 node scripts/nearby-mac/build.mjs
 open "tmp/Pulse Nearby.app"
@@ -211,14 +281,29 @@ npm test -- --runInBand src/features/collab src/features/library-catalog src/cor
 modules/pulse-revision/tests/check.sh
 node scripts/collab-runtime/run.mjs
 python3 modules/pulse-nearby/tests/smoke.py
-swiftc modules/pulse-nearby/ios/NearbyOffers.swift modules/pulse-nearby/tests/OfferCheck.swift -o "$TMPDIR/pulse-offer-check"
+swiftc modules/pulse-nearby/ios/NearbyRoutes.swift modules/pulse-nearby/tests/RouteCheck.swift -o "$TMPDIR/pulse-route-check"
+"$TMPDIR/pulse-route-check"
+swiftc modules/pulse-nearby/ios/{NearbyRoutes,NearbyAware,NearbyMedia,NearbyTransport}.swift modules/pulse-nearby/tests/AwareCheck.swift -o "$TMPDIR/pulse-aware-check"
+"$TMPDIR/pulse-aware-check"
+swiftc modules/pulse-nearby/ios/{NearbyRoutes,NearbyOffers}.swift modules/pulse-nearby/tests/OfferCheck.swift -o "$TMPDIR/pulse-offer-check"
 "$TMPDIR/pulse-offer-check"
 node scripts/nearby-mac/check.mjs
+node scripts/nearby-mac/benchmark.mjs --mib=1024
 ```
+
+The [route check](../../../modules/pulse-nearby/tests/RouteCheck.swift) checks route order,
+fallback and cancellation. The [Aware check](../../../modules/pulse-nearby/tests/AwareCheck.swift)
+substitutes a local Bonjour service for the paired radio. It checks the directory, separation
+of offers from membership channels and simultaneous transfers over real TLS. Neither
+check exercises radio hardware. On physical devices, repeat joining and reconnecting with
+a shared LAN, then without one. Check permission denial and revoked pairing, interrupt a
+large transfer and confirm the verified original resumes. Verify Apple peer-to-peer and
+Wi-Fi Aware separately by observing the selected path on the devices.
 
 The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
 The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing,
-restart and sending a final notice immediately before closing 12 connections. A stopped link
+mixed versions, interrupted and bidirectional streams, restart and sending a final notice
+immediately before closing 12 connections. A stopped link
 detaches callbacks immediately and allows up to two seconds for queued writes to finish.
 The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
 and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
@@ -229,6 +314,20 @@ The [runtime instructions](../../../scripts/collab-runtime/README.md) also inclu
 reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
 
 ## Evidence and remaining work
+
+The [Mac benchmark](../../../scripts/nearby-mac/benchmark.mjs) transfers a random fixture
+between two fresh local libraries and checks the resulting size and SHA-256. It times the
+first media request through verified publication separately from joining. On an M4 Pro
+with macOS 27.2.1 and Node 24.18.0, a 1 GiB run took 21.481 s with legacy transfers and
+1.264 s with native streaming (17.0× throughput). Join through ready took 23.612 s and
+3.722 s respectively. A separate Node TLS file copy including a hash took 1.274 s.
+These are single-machine loopback results. They do not measure Wi-Fi or phone performance.
+
+In a temporary loopback test, the Swift transport on macOS and on iOS 17.5 and 27.3
+simulators exchanged files with the Android Kotlin transport on the JVM. Both server roles
+passed, including a resume at byte 127 and mixed-version fallback. The Android 16 emulator
+passed the private file test. Physical iOS and Android discovery, sustained throughput,
+edit latency during transfer and recovery after suspension still need testing together.
 
 The [catch-up regression](room.test.ts) delivers 1,026 small edits to a replica with one seed.
 It observes two publications and 2,052 file reads, including checks of every staged update and
@@ -274,7 +373,7 @@ simulator run leave phone power loss and native Android runtime behavior unverif
 
 The [host engine tests](../../../scripts/collab-runtime/suite.mjs) cover Hermes and JavaScriptCore,
 including a project transferred between engines. Full editor and rendered movie parity on multiple devices and the 1 GB performance
-comparison remain unverified. Before switching ownership,
+comparison on physical devices remain unverified. Before switching ownership,
 protect all legacy write, recovery, retention and backup paths and prove lossless migration of the
 fields below. The legacy folder deletion guard retains recognizable document and recovery files.
 

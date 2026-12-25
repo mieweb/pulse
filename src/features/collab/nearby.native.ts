@@ -1,10 +1,13 @@
 import { type NativeModule, requireOptionalNativeModule } from 'expo';
-import type { NearbyEvent, NearbyTransport } from './nearby';
+import type { MediaArgs, NearbyEvent, NearbyTransport } from './nearby';
 
 export type { NearbyEvent, NearbyTransport } from './nearby';
 
 declare class NativeNearby extends NativeModule<{ onNearby(event: NearbyEvent): void }> {
   start(channel: string, secret: string, listen: boolean): void;
+  startMedia?(channel: string, secret: string, listen: boolean): void;
+  receiveMedia?(...args: MediaArgs): void;
+  sendMedia?(...args: [...MediaArgs, expires: string]): void;
   stop(channel: string): void;
   send(channel: string, data: string): void;
   hashFile(uri: string): Promise<string>;
@@ -19,7 +22,14 @@ function transport() {
 
 export const nearby: NearbyTransport = {
   available: !!native,
-  start: (channel, secret, listen) => transport().start(channel, secret, listen),
+  start(channel, secret, listen, media) {
+    const module = transport();
+    if (media && module.startMedia && module.receiveMedia && module.sendMedia)
+      module.startMedia(channel, secret, listen);
+    else module.start(channel, secret, listen);
+  },
+  receiveMedia: (...args) => transport().receiveMedia!(...args),
+  sendMedia: (...args) => transport().sendMedia!(...args),
   stop: (channel) => native?.stop(channel),
   send: (channel, data) => transport().send(channel, data),
   subscribe(handler) {

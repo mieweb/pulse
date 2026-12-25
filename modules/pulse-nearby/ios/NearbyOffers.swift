@@ -30,7 +30,6 @@ private func validInvitation(_ value: String) -> Bool {
 private func offerParameters() -> NWParameters {
   let options = NWParameters.tcp
   options.prohibitedInterfaceTypes = [.cellular]
-  options.includePeerToPeer = true
   return options
 }
 
@@ -40,9 +39,13 @@ final class NearbyOffers {
   typealias Event = [String: Any]
   private let queue = DispatchQueue(label: "com.mieweb.pulse.nearby.offers")
   private let emit: (Event) -> Void
+  private let aware: NearbyAwareRouting?
   private var active: OfferSession?
 
-  init(emit: @escaping (Event) -> Void) { self.emit = emit }
+  init(aware: NearbyAwareRouting? = nil, emit: @escaping (Event) -> Void) {
+    self.aware = aware
+    self.emit = emit
+  }
 
   func offerNearby(session: String, name: String) {
     queue.sync { begin(session).advertise(name) }
@@ -74,7 +77,7 @@ final class NearbyOffers {
 
   private func begin(_ id: String) -> OfferSession {
     active?.finish("ended")
-    let session = OfferSession(id, queue: queue, emit: emit)
+    let session = OfferSession(id, queue: queue, aware: aware, emit: emit)
     active = session
     queue.asyncAfter(deadline: .now() + 120) { [weak session] in session?.finish("ended") }
     return session
@@ -86,15 +89,17 @@ private final class OfferSession {
   private let queue: DispatchQueue
   private let emit: (NearbyOffers.Event) -> Void
   private var finished = false
-  private var listener: NWListener?
-  private var browser: NWBrowser?
-  private var visible: [String: (name: String, result: NWBrowser.Result)] = [:]
+  private let aware: NearbyAwareRouting?
+  private var publisher: NearbyPublisher?
+  private var routes: NearbyRoutes?
+  private var visible: [String: String] = [:]
   private var peer: NWConnection?
   private var pending: (request: String, keys: OfferKeys)?
   private var outcome: String?
 
-  init(_ id: String, queue: DispatchQueue, emit: @escaping (NearbyOffers.Event) -> Void) {
+  init(_ id: String, queue: DispatchQueue, aware: NearbyAwareRouting?, emit: @escaping (NearbyOffers.Event) -> Void) {
     self.id = id
+    self.aware = aware
     self.queue = queue
     self.emit = emit
   }
@@ -109,10 +114,10 @@ private final class OfferSession {
   func finish(_ type: String, _ fields: NearbyOffers.Event = [:]) {
     guard !finished else { return }
     finished = true
-    listener?.cancel()
-    listener = nil
-    browser?.cancel()
-    browser = nil
+    publisher?.stop()
+    publisher = nil
+    routes?.stop()
+    routes = nil
     visible.removeAll()
     peer?.cancel()
     peer = nil
@@ -123,82 +128,50 @@ private final class OfferSession {
   func advertise(_ name: String) {
     guard validID(id), validName(name) else { finish("error"); return }
     let offer = offerID()
-    let options = offerParameters()
-    #if targetEnvironment(simulator)
-    options.requiredInterfaceType = .loopback
-    #else
-    options.acceptLocalOnly = true
-    #endif
-    do {
-      let server = try NWListener(using: options)
-      listener = server
-      var ad = NWListener.Service(
-        name: offer, type: offerService, domain: "local.",
-        txtRecord: NWTXTRecord(["v": "1", "name": name])
-      )
-      ad.noAutoRename = true
-      server.service = ad
-      server.stateUpdateHandler = { [weak self] state in
-        guard let self, self.listener != nil else { return }
-        switch state {
-        case .failed, .cancelled, .waiting: self.finish("error")
-        default: break
-        }
+    let server = NearbyPublisher()
+    publisher = server
+    server.start(service: offerService, id: offer, name: name, parameters: offerParameters(),
+                 queue: queue, aware: aware, ready: {}, failed: { [weak self] in self?.finish("error") },
+                 accept: { [weak self, weak server] connection in
+      guard let self, let server, self.publisher === server, self.peer == nil else {
+        connection.cancel()
+        return
       }
-      server.newConnectionHandler = { [weak self] connection in
-        guard let self, self.listener != nil, self.peer == nil else { connection.cancel(); return }
-        self.attach(connection)
-        self.accept(offer, owner: name)
-      }
-      server.start(queue: queue)
-    } catch { finish("error") }
+      self.attach(connection)
+      self.accept(offer, owner: name)
+    })
   }
 
   func browse() {
     guard validID(id) else { finish("error"); return }
-    let search = NWBrowser(
-      for: .bonjourWithTXTRecord(type: offerService, domain: "local."), using: offerParameters()
-    )
-    browser = search
-    search.stateUpdateHandler = { [weak self] state in
-      guard let self, self.browser != nil else { return }
-      switch state {
-      case .failed, .cancelled, .waiting: self.finish("error")
-      default: break
-      }
-    }
-    search.browseResultsChangedHandler = { [weak self] results, _ in
-      guard let self, self.browser != nil else { return }
+    let search = NearbyRoutes(service: offerService, parameters: offerParameters(), queue: queue, aware: aware)
+    routes = search
+    search.start(update: { [weak self] matches in
+      guard let self, !self.finished else { return }
       self.visible.removeAll()
-      for result in results {
-        guard case let .service(offer, _, _, _) = result.endpoint, validID(offer),
-              case let .bonjour(record) = result.metadata, record["v"] == "1",
-              let name = record["name"], validName(name) else { continue }
-        self.visible[offer] = (name, result)
+      for (offer, name) in matches where validID(offer) && validName(name) {
+        self.visible[offer] = name
         if self.visible.count >= 64 { break }
       }
-      let offers = self.visible.map { ["id": $0.key, "name": $0.value.name] }
+      let offers = self.visible.map { ["id": $0.key, "name": $0.value] }
       self.event("offers", ["offers": offers])
-    }
-    search.start(queue: queue)
+    }, failed: { [weak self] in self?.finish("error") })
   }
 
   func join(_ offer: String, name: String) {
-    guard let browser else { return }
-    guard validName(name), let (owner, result) = visible[offer] else { finish("error"); return }
-    self.browser = nil
-    browser.cancel()
+    guard let routes, peer == nil else { return }
+    guard validName(name), let owner = visible[offer] else { finish("error"); return }
     visible.removeAll()
-    let options = offerParameters()
-    var target = result.endpoint
-    if let local = result.interfaces.first(where: { $0.type == .loopback }),
-       case let .service(id, type, domain, _) = target {
-      options.includePeerToPeer = false
-      options.requiredInterface = local
-      target = .service(name: id, type: type, domain: domain, interface: local)
+    routes.select(id: offer, label: owner) { [weak self, weak routes] connection in
+      guard let self, let routes, self.routes === routes, self.peer == nil else {
+        connection.cancel()
+        return
+      }
+      self.attach(connection) { session in session.request(offer, owner: owner, name: name) }
     }
-    attach(NWConnection(to: target, using: options))
+  }
 
+  private func request(_ offer: String, owner: String, name: String) {
     // Commit before the owner discloses its ephemeral key. Neither endpoint
     // can choose its key after seeing the other's to target a displayed code.
     let guest = Curve25519.KeyAgreement.PrivateKey()
@@ -230,8 +203,8 @@ private final class OfferSession {
         let keys = try OfferKeys(host, remote: guest, guestKey: guest, offer: offer, owner: owner)
         let name = try keys.open(data.dropFirst(32), as: "name")
         guard validName(name) else { session.disconnect(); return }
-        session.listener?.cancel()
-        session.listener = nil
+        session.publisher?.stop()
+        session.publisher = nil
         let request = offerID()
         session.handshakeComplete = true
         session.pending = (request, keys)
@@ -259,16 +232,28 @@ private final class OfferSession {
     }
   }
 
-  private func attach(_ connection: NWConnection) {
+  private func attach(_ connection: NWConnection, ready: ((OfferSession) -> Void)? = nil) {
     peer = connection
     connection.stateUpdateHandler = { [weak self, weak connection] state in
       guard let self, let connection, self.peer === connection else { return }
       switch state {
-      case .failed, .cancelled: self.disconnect()
+      case .ready:
+        if let ready, let routes = self.routes {
+          routes.stop()
+          self.routes = nil
+          ready(self)
+        }
+      case .failed, .cancelled, .waiting: self.disconnect()
       default: break
       }
     }
     connection.start(queue: queue)
+    if let routes {
+      queue.asyncAfter(deadline: .now() + routes.connectTimeout) { [weak self, weak connection] in
+        guard let self, let connection, self.peer === connection, self.routes != nil else { return }
+        self.disconnect()
+      }
+    }
     queue.asyncAfter(deadline: .now() + 12) { [weak self, weak connection] in
       guard let self, let connection, self.peer === connection, !self.handshakeComplete else { return }
       self.disconnect()
@@ -279,7 +264,11 @@ private final class OfferSession {
 
   private func disconnect() {
     // An incomplete or malformed handshake must not consume the owner's offer.
-    if listener != nil {
+    if let routes {
+      peer?.cancel()
+      peer = nil
+      routes.attemptFailed()
+    } else if publisher != nil {
       peer?.cancel()
       peer = nil
     } else { finish("ended") }
