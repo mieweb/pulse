@@ -1,7 +1,9 @@
 package expo.modules.pulsedesktopremote
 
+import android.graphics.Color
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import com.margelo.nitro.pulseeditor.ConformOptions
@@ -100,6 +102,33 @@ class DesktopAudioTest {
         assertTrue("Missing frame near $time in ${video.timesUs}", video.timesUs.any { abs(it - time) < 2_000 })
       }
       assertArrayEquals(original, screen.readBytes())
+    }
+  }
+
+  @Test fun trimmingBetweenReorderedPicturesRetainsEveryVisibleFrame() {
+    // Decode order starts 0, 300, 100, 200 ms. Both B-frames need the 300 ms
+    // reference, which is outside the visible interval. Each frame gets brighter.
+    InstrumentationRegistry.getInstrumentation().context.assets.open("reordered.mp4").use { input ->
+      screen.outputStream().use { input.copyTo(it) }
+    }
+    for (leadUs in listOf(0L, 80_000L)) {
+      val stopUs = 250_000L + leadUs
+      val clip = narrate(16_000, durationMs = (stopUs / 1000).toInt(), leadUs = leadUs)
+      val picture = track(clip, MediaFormat.MIMETYPE_VIDEO_AVC)
+      val times = listOf(0L, 100_000L + leadUs, 200_000L + leadUs)
+      assertEquals(times, picture.timesUs.sorted())
+      assertTrue(abs(picture.durationUs - stopUs) < 2_000)
+      val reader = MediaMetadataRetriever()
+      try {
+        reader.setDataSource(clip.path)
+        val levels = times.map { time ->
+          val frame = requireNotNull(reader.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST))
+          Color.red(frame.getPixel(100, 100)).also { frame.recycle() }
+        }
+        assertTrue("Frames froze or were reordered: $levels", levels.zipWithNext().all { (a, b) -> b > a + 10 })
+      } finally {
+        reader.release()
+      }
     }
   }
 

@@ -42,7 +42,9 @@ class PulseDesktopRemoteModule : Module() {
       // A preview or long download must never block release, heartbeat or audio capture.
       withContext(Dispatchers.IO) {
         val request = DesktopRequest(host, port, pin, action, credential, takeId, phoneMic)
-        val lan = checkNotNull(context.desktopNetwork()) { "Connect to the same Wi-Fi or Ethernet network as your Mac." }
+        val lan = checkNotNull(context.desktopNetworks(host).firstOrNull()) {
+          "Connect to the same Wi-Fi or Ethernet network as your Mac."
+        }
         request.execute(lan.socketFactory, context.cacheDir)
       }
     }

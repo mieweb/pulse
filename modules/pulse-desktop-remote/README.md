@@ -26,20 +26,27 @@ Both devices need access to one another over a private IPv4 LAN.
   ends on a match, Cancel, system Back, camera error or backgrounding. The scanner
   releases its own camera use cases without unbinding the recorder.
 - The native client validates the command, credential and literal private IPv4
-  endpoint again. It binds sockets to the active Wi-Fi or Ethernet network, verifies
-  the exact SHA-256 fingerprint of the leaf certificate and refuses redirects. Each
-  request has its own TLS context. Android Network Service Discovery resolves only
-  the saved service name. A new endpoint is saved after an authenticated reply.
+  endpoint again. It binds sockets to a directly connected Wi-Fi or Ethernet
+  network on the Mac’s subnet, even when Android uses cellular or a VPN by default.
+  It verifies the exact SHA-256 fingerprint of the leaf certificate and refuses
+  redirects. Each request has its own TLS context. Android Network Service Discovery
+  looks for the saved service name across eligible LANs. A new endpoint is saved
+  after an authenticated reply.
 - Expo SecureStore keeps pairing and pending-take metadata on the phone. Preview
   JPEGs stay in memory. Completed MP4 downloads reach the shared import path through
-  app-private temporary files. The shared controller records the commit in SQLite
+  app-private temporary files. Downloads can run longer than a minute while data
+  keeps arriving. An idle read times out after 60 seconds. Control requests retain
+  their individual deadlines. The shared controller records the commit in SQLite
   before acknowledging a take so a retry cannot import a second copy.
 - [Phone narration](android/src/main/java/expo/modules/pulsedesktopremote/PulsePhoneNarrationModule.kt)
   stops on backgrounding and retains completed samples for [Retry](../../docs/persistence.md#paired-mac-recordings-on-ios-and-android).
   The [audio processor](android/src/main/java/expo/modules/pulsedesktopremote/DesktopAudio.kt)
-  keeps the compressed screen frames and uses the phone microphone’s clock. It holds
-  the first frame through startup, trims or extends the last frame, and boosts quiet
-  microphone speech on a separate copy. Mac system audio keeps its original level.
+  uses the phone microphone’s clock. It holds the first frame through startup and
+  trims or extends the last frame. It copies compressed frames unless a trim would
+  remove a reference picture needed by earlier B-frames. In that case it
+  [decodes and trims in display order](android/src/main/java/expo/modules/pulsedesktopremote/DesktopPictures.kt)
+  and encodes the visible frames as H.264. Quiet microphone speech gets a separate
+  boosted copy. Mac system audio keeps its original level.
   When the editor converts an Android import, it passes the source picture duration
   to the MP4 writer so the last frame stays on screen through the end of the take.
 
@@ -53,9 +60,12 @@ npm test -- --runInBand src/features/desktop-remote
 ```
 
 For Android media checks, build the test APK and target a running test emulator by
-its verified serial in `ANDROID_SERIAL`. These tests use synthetic PCM and a four-frame
-video. They check timing, silence detection, the duration of a boosted copy and
+its verified serial in `ANDROID_SERIAL`. These tests use synthetic PCM and two short
+videos. They check timing, silence detection, the duration of a boosted copy and
 the editor’s conversion of a recording whose narration outlasts the screen video.
+The grayscale fixture starts with pictures at 0, 300, 100 and 200 ms in decode
+order. For a 250 ms cut the test checks the times and brightness of all three
+visible frames, both with and without a lead for phone narration.
 
 ```sh
 (cd android && ./gradlew :pulse-desktop-remote:assembleDebugAndroidTest)

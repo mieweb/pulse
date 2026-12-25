@@ -89,7 +89,10 @@ internal class DesktopRequest(
     }.build()
   }
 
-  fun execute(lan: SocketFactory, cacheDir: File): String {
+  fun execute(lan: SocketFactory, cacheDir: File): String =
+    client(lan).newCall(request).execute().use { response -> read(response, cacheDir) }
+
+  internal fun client(lan: SocketFactory): OkHttpClient {
     val trust = DesktopTrust(pin)
     val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     val timeout = when (action) {
@@ -100,7 +103,7 @@ internal class DesktopRequest(
       else -> 8L
     }
     // No shared cookies, credentials, cache, proxy, redirects or automatic command retries.
-    val client = OkHttpClient.Builder()
+    return OkHttpClient.Builder()
       .socketFactory(lan)
       .sslSocketFactory(tls.socketFactory, trust)
       .hostnameVerifier { name, session -> name == host && trust.matches(session.peerCertificates.firstOrNull()) }
@@ -112,9 +115,10 @@ internal class DesktopRequest(
       .retryOnConnectionFailure(false)
       .connectTimeout(minOf(timeout, 8L), TimeUnit.SECONDS)
       .readTimeout(timeout, TimeUnit.SECONDS)
-      .callTimeout(timeout, TimeUnit.SECONDS)
+      // A large take can keep making progress for minutes. Bound idle reads
+      // without imposing a deadline on the whole download.
+      .callTimeout(if (action == "clip") 0L else timeout, TimeUnit.SECONDS)
       .build()
-    return client.newCall(request).execute().use { response -> read(response, cacheDir) }
   }
 
   private fun read(response: Response, cacheDir: File): String {

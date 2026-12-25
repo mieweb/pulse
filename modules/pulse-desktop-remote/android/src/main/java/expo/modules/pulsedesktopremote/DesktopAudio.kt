@@ -88,43 +88,16 @@ internal object DesktopAudio {
       val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
       try {
         muxer.setOrientationHint(format.getInteger(MediaFormat.KEY_ROTATION, 0))
-        val videoTrack = muxer.addTrack(format)
-        val aac = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 1).apply {
-          setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-          setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+        fun start(videoFormat: MediaFormat): Int {
+          val track = muxer.addTrack(videoFormat)
+          writeAudio(muxer, pcm, audioStartUs, gain)
+          return track
         }
-        pcm.inputStream().channel.use { input ->
-          var audioTrack = -1
-          var frames = 0L
-          var written = false
-          transcode(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC), aac, true, input = { buffer, info ->
-            info.presentationTimeUs = frames * 1_000_000 / RATE
-            info.size = input.read(buffer)
-            if (info.size > 0) {
-              frames += info.size / 2
-              if (gain != 1.0) {
-                buffer.flip()
-                val samples = buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-                for (i in 0 until samples.limit()) {
-                  samples.put(i, (samples.get(i) * gain).roundToInt().coerceIn(-32768, 32767).toShort())
-                }
-              }
-            }
-          }, changed = { audio ->
-            audioTrack = muxer.addTrack(audio)
-            muxer.start()
-          }, output = { buffer, info ->
-            // Ignore a negative priming packet. Counting it as speech would
-            // shift the voice and discard the final real AAC packet.
-            if (info.presentationTimeUs in 0 until frames * 1_000_000 / RATE) {
-              info.presentationTimeUs += audioStartUs
-              muxer.writeSampleData(audioTrack, buffer, info)
-              written = true
-            }
-          })
-          check(written) { "Could not encode desktop audio." }
+        if (durationUs != null && crossesCut(source, durationUs - leadUs)) {
+          trimReorderedPictures(source, format, muxer, leadUs, durationUs, ::start)
+        } else {
+          copyPictures(source, muxer, start(format), leadUs, durationUs)
         }
-        copyPictures(source, muxer, videoTrack, leadUs, durationUs)
         muxer.stop()
       } finally {
         muxer.release()
@@ -133,6 +106,44 @@ internal object DesktopAudio {
     } catch (error: Throwable) {
       file.delete()
       throw error
+    }
+  }
+
+  private fun writeAudio(muxer: MediaMuxer, pcm: File, audioStartUs: Long, gain: Double) {
+    val aac = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 1).apply {
+      setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+      setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+    }
+    pcm.inputStream().channel.use { input ->
+      var audioTrack = -1
+      var frames = 0L
+      var written = false
+      transcode(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC), aac, true, input = { buffer, info ->
+        info.presentationTimeUs = frames * 1_000_000 / RATE
+        info.size = input.read(buffer)
+        if (info.size > 0) {
+          frames += info.size / 2
+          if (gain != 1.0) {
+            buffer.flip()
+            val samples = buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
+            for (i in 0 until samples.limit()) {
+              samples.put(i, (samples.get(i) * gain).roundToInt().coerceIn(-32768, 32767).toShort())
+            }
+          }
+        }
+      }, changed = { audio ->
+        audioTrack = muxer.addTrack(audio)
+        muxer.start()
+      }, output = { buffer, info ->
+        // Ignore a negative priming packet. Counting it as speech would
+        // shift the voice and discard the final real AAC packet.
+        if (info.presentationTimeUs in 0 until frames * 1_000_000 / RATE) {
+          info.presentationTimeUs += audioStartUs
+          muxer.writeSampleData(audioTrack, buffer, info)
+          written = true
+        }
+      })
+      check(written) { "Could not encode desktop audio." }
     }
   }
 

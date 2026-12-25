@@ -139,6 +139,18 @@ class DesktopRequestTest {
     assertTrue(cache.root.listFiles()!!.isEmpty())
   }
 
+  @Test fun onlyClipDownloadsCanOutlastTheirReadTimeout() {
+    val clip = request("clip").client(testLan)
+    assertEquals(0, clip.callTimeoutMillis)
+    assertEquals(60_000, clip.readTimeoutMillis)
+    assertEquals(8_000, clip.connectTimeoutMillis)
+    for (action in listOf("pair", "start", "stop", "ack", "heartbeat", "probe", "disconnect", "preview")) {
+      val command = request(action).client(testLan)
+      assertTrue(action, command.callTimeoutMillis > 0)
+      assertEquals(action, command.readTimeoutMillis, command.callTimeoutMillis)
+    }
+  }
+
   @Test fun streamsEachDownloadAndCleansUpIncompleteFiles() {
     fun video() = MockResponse().setHeader("Content-Type", "video/mp4").setBody("example")
     val uri = send("clip", video())
