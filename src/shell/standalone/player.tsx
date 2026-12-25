@@ -289,6 +289,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
         ref={thread}
         navigate={navigate}
         maxWidth={viewport.width - 2 * gestureInset}
+        gestureExclusion={exclusion}
         uri={uri}
         preparing={preparing}
         ready={ready}

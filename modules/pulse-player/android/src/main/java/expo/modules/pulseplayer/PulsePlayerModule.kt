@@ -29,8 +29,8 @@ class PlayerGestureExclusion(context: Context, appContext: AppContext) :
   private val onGestureInset by EventDispatcher()
 
   init {
-    // Android limits exclusions to 200 dp per edge. Keep the scrollable thread
-    // inside both Back edges so the scrubber can use the exclusion on its own.
+    // Android limits exclusions to 200 dp per edge. Keep the thread outside the
+    // reported gesture insets so it doesn't compete with the scrubber for that space.
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       val edges = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
       val inset = maxOf(edges.left, edges.right) / resources.displayMetrics.density

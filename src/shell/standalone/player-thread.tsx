@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -23,6 +23,7 @@ export function PlayerThread({
   ref,
   navigate,
   maxWidth,
+  gestureExclusion,
   uri,
   preparing,
   ready,
@@ -38,6 +39,7 @@ export function PlayerThread({
   ref: Ref<View>;
   navigate: (action: () => void) => void;
   maxWidth: number;
+  gestureExclusion: ReactNode;
   uri: string;
   preparing: boolean;
   ready: boolean;
@@ -111,6 +113,8 @@ export function PlayerThread({
         expanded && styles.open,
         expanded && { maxWidth: Math.min(480, maxWidth) },
       ]}>
+      {/* Higher Android Back sensitivity can extend past the reported gesture insets. */}
+      {expanded && gestureExclusion}
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
