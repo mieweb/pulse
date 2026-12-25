@@ -32,9 +32,8 @@ export function useOpenUndoSession(session: ReturnType<typeof editorUndoSession>
 /**
  * Undo/redo for the editor: per-clip settings, captions, the order, and clips added (the + or a
  * recorder over the editor). The steps and their rules are editor-history.ts; the store that runs
- * them, the database work of an addition's undo and redo included, is editor-history-store.ts. A
- * deleted clip isn't restored (delete has no undo): a step that only touched deleted clips is
- * dropped and the next one tried.
+ * them is editor-history-store.ts. Delete uses the same whole-clip cut as transcript cleanup.
+ * Its original row and recordings stay in history while the clip is absent.
  *
  * Undoing an addition takes its clips out of the draft but keeps their files, so a redo puts them
  * back as they were (labels, edits, captions, transcripts). A versioned checkpoint retains both
@@ -54,7 +53,7 @@ export function useEditorHistory(
   const [session] = useState(() => editorUndoSession(draftId));
   const store = session.store;
   useOpenUndoSession(session);
-  // Deletion has no Undo step, but changes the state the existing stacks are saved against.
+  // Keep the checkpoint aligned with committed rows and caption changes.
   useEffect(() => {
     session.changed();
   }, [session, clips, captions, captionY]);

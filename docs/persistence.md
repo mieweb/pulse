@@ -181,6 +181,12 @@ or its first surviving piece has since been deleted.
 
 ## Editor operations and Undo
 
+**Delete clip** in the editor and dropping a clip on the recorder’s trash both record one
+Undo step. Undo restores the same clip between its neighbors, including its trim, speed, title,
+captions and transcript. Redo removes it again. The step survives closing the project and
+restarting Pulse, even when you delete the last clip. Open **Edit history** to see which clip
+will return. Deletions made before this change have no saved step to replay.
+
 Choosing a media action in the editor’s **+** menu captures the insertion target for the current
 view. Opening the picker directly from the video track in **Tracks** captures the same target.
 
@@ -445,6 +451,13 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   The recorder and editor share the draft's history. Either screen can redo the addition that
   emptied a draft. On the recorder, Redo appears beside Undo and **More → Edit** remains
   available. Video export requires live clips.
+- **Clip deletion** uses the same whole-beat cut as removing every range of a transcript.
+  The clip, its transcript rows and the original order are saved with the deletion in one
+  transaction. This uses the existing version 1 history. The recording stays in place while
+  history needs it. Pulse checks that both Undo and Redo fit the [retention limits](#undo-retention)
+  before committing. If the recording cannot be retained or the write fails, the clip stays
+  on the timeline. A queued Send is withdrawn only when the cut commits. Explicitly deleting a
+  draft still discards its history.
 - **Addition Undo/Redo:** the clip rows, their transcripts and the resulting stacks commit in the
   same SQLite transaction. A failed transaction leaves both at the previous state. Dormant Redo
   rows retain their edits, labels, captions and transcripts; split receipts also retain the

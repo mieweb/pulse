@@ -1286,7 +1286,7 @@ export function EditorScreen({
     const t = target();
     if (!t) return;
     haptics.tap();
-    // A legacy baked edit can't come back once its file is gone: like delete, no undo step.
+    // A legacy baked edit can't come back once its file is gone.
     if (t.clip.editable) history.record(null);
     keepPlayhead();
     draft.setValue(t.clip.id, null);

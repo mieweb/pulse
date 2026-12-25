@@ -30,6 +30,7 @@ import {
   clipRender,
   editTimelineMs,
   editWithPictureHold,
+  effMs,
   retainedBaseWindow,
   parseEdit,
   originalVoiceoverLineage,
@@ -936,24 +937,62 @@ export type TimelineCutPlan = {
   muteSource?: boolean;
 };
 
-/** Replace all reviewed beats and checkpoint their inverse in the same synchronous transaction. */
+type PrepareTimelineCuts = (
+  tx: Tx,
+  all: Segment[],
+) => { plans: Map<string, TimelineCutPlan>; legacyAnchors?: LegacyCutAnchors };
+
 export async function commitTimelineCuts(
   draftId: string,
-  prepare: (
-    tx: Tx,
-    all: Segment[],
-  ) => { plans: Map<string, TimelineCutPlan>; legacyAnchors?: LegacyCutAnchors },
+  prepare: PrepareTimelineCuts,
   retentionError?: string,
-): Promise<{ ids: string[]; splits: SplitReceipt[]; removedMs: number }> {
-  await beginClipMutation(draftId);
+) {
   await waitForClipWrites();
   await waitForUndoHistory();
-  let additionHistory: AdditionHistory | undefined;
-  const result = db.transaction((tx) => {
+  return writeTimelineCuts(draftId, prepare, {
+    message: retentionError,
+    preservePriorSteps: !!retentionError,
+  });
+}
+
+/** Delete is a cut with no surviving ranges. The caller tracks this atomic write from the tap,
+ * so waiting for the global write barrier here would wait on our own deletion. */
+export async function deleteSegmentWithUndo(draftId: string, clipId: string): Promise<void> {
+  await writeTimelineCuts(
+    draftId,
+    (tx, all) => {
+      const clip = all.find((row) => row.id === clipId);
+      if (!clip) throw new Error('This clip is no longer in the project.');
+      const transcripts = tx
+        .select()
+        .from(clipTranscripts)
+        .where(eq(clipTranscripts.segmentId, clipId))
+        .all();
+      return {
+        plans: new Map([[clipId, { transcripts, plan: { kept: [], removedMs: effMs(clip) } }]]),
+      };
+    },
+    {
+      message: 'Pulse couldn’t keep this clip for Undo. The clip is still on the timeline.',
+      preservePriorSteps: false,
+    },
+  );
+}
+
+/** Replace reviewed beats and checkpoint their inverse in the same synchronous transaction. */
+async function writeTimelineCuts(
+  draftId: string,
+  prepare: PrepareTimelineCuts,
+  retention: { message?: string; preservePriorSteps: boolean },
+): Promise<{ ids: string[]; splits: SplitReceipt[]; removedMs: number }> {
+  assertEditable();
+  const { notify, additionHistory, ...result } = db.transaction((tx) => {
+    const job = readUploadLock(draftId, tx);
     const beforeHistory = additionHistoryBefore(expoDb, draftId);
     const draft = tx.select().from(drafts).where(eq(drafts.id, draftId)).get();
     if (!draft) throw new Error('This project no longer exists.');
-    if (retentionError && draft.undoHistory && !beforeHistory) throw new Error(retentionError);
+    if (retention.message && draft.undoHistory && !beforeHistory)
+      throw new Error(retention.message);
     const all = tx
       .select()
       .from(segments)
@@ -1049,7 +1088,7 @@ export async function commitTimelineCuts(
       .set({ lastClipNumber: clipNumber, lastModified: now })
       .where(eq(drafts.id, draftId))
       .run();
-    additionHistory = checkpointInsertedClips(
+    const additionHistory = checkpointInsertedClips(
       expoDb,
       tx,
       draftId,
@@ -1062,22 +1101,21 @@ export async function commitTimelineCuts(
       tx,
       draftId,
       splits,
-      retentionError,
-      retentionError ? beforeHistory?.past.length : undefined,
+      retention.message,
+      retention.preservePriorSteps ? beforeHistory?.past.length : undefined,
     );
-    return { ids, splits, removedMs };
+    // A rejected cut leaves the queued Send intact. Notify its owner only after commit.
+    const notify = job ? cancelJobForChangeInTransaction(tx, draftId, 'edited') : undefined;
+    return { ids, splits, removedMs, additionHistory, notify };
   });
+  notify?.();
   for (const split of result.splits) {
     invalidateEditWrites(split.before.rows.map((row) => row.id));
     hold(split.before);
   }
   queueSplitCovers(result.ids);
-  if (additionHistory) {
-    acceptUndoAddition(draftId, additionHistory.stacks);
-    await afterCommit('drop invalidated undo media', () =>
-      dropHistoryFiles(additionHistory!.removed),
-    );
-  }
+  acceptUndoAddition(draftId, additionHistory.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(additionHistory.removed));
   return result;
 }
 
@@ -1680,7 +1718,7 @@ async function touchDraft(draftId: string): Promise<void> {
   await db.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId));
 }
 
-/** Delete a segment and its clip file, unless a sibling segment still references the file. */
+/** Permanent removal without history. Timeline controls must use deleteSegmentWithUndo. */
 export async function deleteSegment(segmentId: string): Promise<void> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, segmentId));
   if (!seg) return;

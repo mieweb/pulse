@@ -2,8 +2,7 @@ import type { MergeClip, MergeOptions } from '@mieweb/pulse-editor';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { deleteSegment, segmentsForDraft, setDraftCaptionEdits } from '@/db/drafts';
-import { dropClipJobs } from '@/features/transcription/clip-queue';
+import { segmentsForDraft, setDraftCaptionEdits } from '@/db/drafts';
 import type { Segment } from '@/db/schema';
 import { mergeOptions, toMergeClip } from '@/features/export/editor-merge';
 import { getRecorderFormat } from '@/features/recorder/recorder-format';
@@ -35,6 +34,7 @@ import {
   writeOrder,
   type EditValue,
 } from './draft-writes';
+import { deleteTimelineClip } from './persistent-editor-history';
 
 export type { EditValue };
 
@@ -318,8 +318,7 @@ export function useEditorDraft(draftId: string) {
   /** Delete a clip; resolves whether it was deleted (a failure is shown). */
   const remove = async (id: string): Promise<boolean> => {
     try {
-      dropClipJobs({ segmentIds: [id] });
-      await trackDraftWrite(draftId, deleteSegment(id));
+      await deleteTimelineClip(draftId, id);
       return true;
     } catch (e) {
       showToast({
