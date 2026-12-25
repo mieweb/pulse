@@ -142,6 +142,56 @@ function pickCamera(devices: CameraDevice[], position: 'front' | 'back'): Camera
     }, undefined);
 }
 
+// Lens chips are zoom presets on the (possibly multi-camera) device. Each physical lens
+// engages at a zoom boundary: the widest lens at `minZoom`, every subsequent lens at the
+// device's ascending `zoomLensSwitchFactors`. Assigning those boundaries to the present
+// lenses widest→narrowest is the device-agnostic mapping (e.g. a phone whose widest lens is
+// the ultra-wide has 0.5x at minZoom and 1x at the first switch factor — NOT at a literal 1).
+// Only surfaced when the lens exists, so a single-lens front camera shows no chips.
+function lensSettings(device: CameraDevice | undefined) {
+  if (!device) return { lensPresets: [] as LensPreset[], neutralZoom: 1 };
+  const types = new Set(device.physicalDevices.map((d) => d.type));
+  const order = [
+    { type: 'ultra-wide-angle', label: '0.5x' },
+    { type: 'wide-angle', label: DEFAULT_LENS_LABEL },
+    { type: 'telephoto', label: 'Tele' },
+  ] as const;
+  const present = order.filter((o) => types.has(o.type));
+  if (present.length === 0) {
+    const byFocal = focalLengthPresets(device);
+    if (byFocal) return { lensPresets: byFocal, neutralZoom: 1 };
+    // Android: CameraX regularly reports no per-lens metadata even on multi-camera phones
+    // (physicalDevices comes back empty), so derive presets from the logical zoom bounds
+    // instead: a sub-1 minZoom means an ultra-wide is fused into the logical camera, and any
+    // switch factor above 1 marks where a telephoto engages. Single-lens devices
+    // (minZoom=1, no factors) produce <2 presets and correctly show no chips.
+    const derived: LensPreset[] = [];
+    if (device.minZoom < 0.95) derived.push({ label: '0.5x', zoom: device.minZoom });
+    derived.push({ label: DEFAULT_LENS_LABEL, zoom: 1 });
+    const tele = device.zoomLensSwitchFactors.find((f) => f > 1);
+    if (tele != null) derived.push({ label: 'Tele', zoom: tele });
+    if (derived.length < 2) return { lensPresets: [], neutralZoom: Math.max(1, device.minZoom) };
+    return { lensPresets: derived, neutralZoom: 1 };
+  }
+  const boundaries = [device.minZoom, ...device.zoomLensSwitchFactors];
+  const presets: LensPreset[] = present.map((o, i) => ({
+    label: o.label,
+    zoom: boundaries[i] ?? device.minZoom,
+  }));
+  // The camera opens at (and flips back to) the 1x wide lens when present, else the widest.
+  const neutral = presets.find((p) => p.label === DEFAULT_LENS_LABEL)?.zoom ?? device.minZoom;
+  // With the wide lens there, the other chips say their stop relative to it, as the Camera app
+  // does: 0.5x, and the telephoto's 2x / 2.5x / 3x / 4x / 5x by model instead of "Tele" (to a
+  // tenth, so an iPhone 12 Pro Max's 2.5x telephoto doesn't read 3x).
+  const wide = presets.some((p) => p.label === DEFAULT_LENS_LABEL) ? neutral : null;
+  const labelled = presets.map((p) => {
+    if (wide == null || p.label === DEFAULT_LENS_LABEL) return p;
+    const stop = Math.round((p.zoom / wide) * 10) / 10;
+    return { ...p, label: `${Number.isInteger(stop) ? stop : stop.toFixed(1)}x` };
+  });
+  return { lensPresets: labelled, neutralZoom: neutral };
+}
+
 // Upper zoom cap (factor). Devices expose 100x+ of mostly-unusable digital zoom; cap so the
 // drag/pinch range stays useful. Tunable on-device.
 const MAX_ZOOM_FACTOR = recorderStyle.maxZoomFactor;
@@ -582,60 +632,21 @@ export function RecorderScreen({
   );
 
   const devices = useCameraDevices();
-  const device = useMemo(() => pickCamera(devices, facing), [devices, facing]);
-
+  const cameras = useMemo(() => {
+    const back = pickCamera(devices, 'back');
+    const front = pickCamera(devices, 'front');
+    return {
+      back: { device: back, ...lensSettings(back) },
+      front: { device: front, ...lensSettings(front) },
+    };
+  }, [devices]);
+  const { device, lensPresets, neutralZoom } = cameras[facing];
+  const reservedPresetCount = Math.max(
+    cameras.back.lensPresets.length,
+    cameras.front.lensPresets.length,
+  );
   const hasFlash = facing === 'back' && !!device?.hasTorch;
-  const canFlip = devices.some((d) => d.position === (facing === 'back' ? 'front' : 'back'));
-
-  // Lens chips are zoom presets on the (possibly multi-camera) device. Each physical lens
-  // engages at a zoom boundary: the widest lens at `minZoom`, every subsequent lens at the
-  // device's ascending `zoomLensSwitchFactors`. Assigning those boundaries to the present
-  // lenses widest→narrowest is the device-agnostic mapping (e.g. a phone whose widest lens is
-  // the ultra-wide has 0.5x at minZoom and 1x at the first switch factor — NOT at a literal 1).
-  // Only surfaced when the lens exists, so a single-lens front camera shows no chips.
-  const { lensPresets, neutralZoom } = useMemo(() => {
-    if (!device) return { lensPresets: [] as LensPreset[], neutralZoom: 1 };
-    const types = new Set(device.physicalDevices.map((d) => d.type));
-    const order = [
-      { type: 'ultra-wide-angle', label: '0.5x' },
-      { type: 'wide-angle', label: DEFAULT_LENS_LABEL },
-      { type: 'telephoto', label: 'Tele' },
-    ] as const;
-    const present = order.filter((o) => types.has(o.type));
-    if (present.length === 0) {
-      const byFocal = focalLengthPresets(device);
-      if (byFocal) return { lensPresets: byFocal, neutralZoom: 1 };
-      // Android: CameraX regularly reports no per-lens metadata even on multi-camera phones
-      // (physicalDevices comes back empty), so derive presets from the logical zoom bounds
-      // instead: a sub-1 minZoom means an ultra-wide is fused into the logical camera, and any
-      // switch factor above 1 marks where a telephoto engages. Single-lens devices
-      // (minZoom=1, no factors) produce <2 presets and correctly show no chips.
-      const derived: LensPreset[] = [];
-      if (device.minZoom < 0.95) derived.push({ label: '0.5x', zoom: device.minZoom });
-      derived.push({ label: DEFAULT_LENS_LABEL, zoom: 1 });
-      const tele = device.zoomLensSwitchFactors.find((f) => f > 1);
-      if (tele != null) derived.push({ label: 'Tele', zoom: tele });
-      if (derived.length < 2) return { lensPresets: [], neutralZoom: Math.max(1, device.minZoom) };
-      return { lensPresets: derived, neutralZoom: 1 };
-    }
-    const boundaries = [device.minZoom, ...device.zoomLensSwitchFactors];
-    const presets: LensPreset[] = present.map((o, i) => ({
-      label: o.label,
-      zoom: boundaries[i] ?? device.minZoom,
-    }));
-    // The camera opens at (and flips back to) the 1x wide lens when present, else the widest.
-    const neutral = presets.find((p) => p.label === DEFAULT_LENS_LABEL)?.zoom ?? device.minZoom;
-    // With the wide lens there, the other chips say their stop relative to it, as the Camera app
-    // does: 0.5x, and the telephoto's 2x / 2.5x / 3x / 4x / 5x by model instead of "Tele" (to a
-    // tenth, so an iPhone 12 Pro Max's 2.5x telephoto doesn't read 3x).
-    const wide = presets.some((p) => p.label === DEFAULT_LENS_LABEL) ? neutral : null;
-    const labelled = presets.map((p) => {
-      if (wide == null || p.label === DEFAULT_LENS_LABEL) return p;
-      const stop = Math.round((p.zoom / wide) * 10) / 10;
-      return { ...p, label: `${Number.isInteger(stop) ? stop : stop.toFixed(1)}x` };
-    });
-    return { lensPresets: labelled, neutralZoom: neutral };
-  }, [device]);
+  const canFlip = !!cameras[facing === 'back' ? 'front' : 'back'].device;
 
   // Pinned 1080p output + 30fps so every recorded clip is format-uniform (fast-path merge).
   // Stabilization is the back camera's: the front records without it, as its control is hidden
@@ -1403,6 +1414,7 @@ export function RecorderScreen({
             />
             <LensSelector
               presets={lensPresets}
+              reservedPresetCount={reservedPresetCount}
               selected={activeLens}
               onSelect={(preset) => setZoomTo(preset.zoom)}
               disabled={dragging}

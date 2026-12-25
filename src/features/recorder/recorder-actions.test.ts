@@ -2,6 +2,7 @@ import { expect, it, jest } from '@jest/globals';
 import { Children, isValidElement, type ReactNode } from 'react';
 
 import { CameraTools, FlipCameraButton, MicrophoneButton } from './camera-controls';
+import { LensSelector } from './lens-selector';
 import { StillReview } from './recorder-actions';
 
 jest.mock('react-native', () => ({
@@ -9,7 +10,7 @@ jest.mock('react-native', () => ({
   Pressable: 'Pressable',
   Text: 'Text',
   View: 'View',
-  Platform: { select: () => ({}) },
+  Platform: { OS: 'android', select: () => ({}) },
   StyleSheet: { create: (styles: unknown) => styles },
 }));
 jest.mock('@/components/icon', () => ({ Icon: 'Icon' }));
@@ -71,6 +72,23 @@ it('offers the mic and camera switch directly and keeps the rear settings in Too
     { accessibilityLabel: 'Stabilization: On', disabled: true },
   ]);
   expect(controlsIn(CameraTools({ ...tools, hasTorch: false }))).toHaveLength(1);
+});
+
+it('keeps the four-lens Android slot when flipping to a single front lens', () => {
+  const selector = (zooms: number[]) =>
+    LensSelector({
+      presets: zooms.map((zoom) => ({ label: `${zoom}x`, zoom })),
+      reservedPresetCount: 4,
+      selected: '1x',
+      onSelect: jest.fn(),
+      disabled: false,
+    });
+  const rear = selector([0.6, 1, 3, 5]);
+  const front = selector([1]);
+  expect(rear.props.style).toContainEqual({ width: 192 });
+  expect(front.props.style).toEqual(rear.props.style);
+  expect(controlsIn(rear)).toHaveLength(4);
+  expect(controlsIn(front)).toHaveLength(0);
 });
 
 it('locks both settings during capture and explains microphone locks outside a take', () => {

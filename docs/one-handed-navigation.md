@@ -64,6 +64,8 @@ an iPhone 17 and an iPhone SE (3rd generation) running iOS 27.3. Both buttons st
 at least 44 × 44 pt at maximum Dynamic Type on the SE. On a 360 dp Android 16 emulator
 at default text size, three or four lenses fit in one row. With four lenses, each
 lens target measured 44 × 48 dp and the surrounding buttons measured 44 × 44 dp.
+Mic and Flip kept the same bounds when switching from four rear presets to the
+single front lens and back.
 
 [Before](../screenshots/validation/recorder-quick-controls/before.jpg) ·
 [Mic and Flip beside the lenses](../screenshots/validation/recorder-quick-controls/after.jpg) ·

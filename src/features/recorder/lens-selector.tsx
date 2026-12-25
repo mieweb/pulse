@@ -19,11 +19,13 @@ const TARGET = Platform.OS === 'android' ? 48 : 44;
 /** The bottom lens selector only appears on cameras with multiple zoom presets. */
 export function LensSelector({
   presets,
+  reservedPresetCount,
   selected,
   onSelect,
   disabled,
 }: {
   presets: LensPreset[];
+  reservedPresetCount: number;
   selected: string | undefined;
   onSelect: (preset: LensPreset) => void;
   disabled: boolean;
@@ -34,7 +36,7 @@ export function LensSelector({
   return (
     // Keep Mic and Flip in place when the front camera has no lens choices.
     <View
-      style={[styles.slot, { width: Math.max(3, presets.length) * TARGET }]}
+      style={[styles.slot, { width: Math.max(3, reservedPresetCount) * TARGET }]}
       pointerEvents="box-none">
       {presets.length >= 2 && (
         <View style={[styles.row, { width: presets.length * TARGET }]}>
