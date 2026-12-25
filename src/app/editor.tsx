@@ -110,7 +110,8 @@ export default function EditorRoute() {
         automaticPictureInPicture={automaticPictureInPicture}
         clipId={clipId}
         narrateStillId={narrateStillId}
-        playOnOpen={playOnOpen === '1'}
+        playOnOpen={playOnOpen === '1' || playOnOpen === 'fullScreen'}
+        startFullScreen={playOnOpen === 'fullScreen'}
         anchor={openAnchor}
         view={asView(view)}
         reviewCut={

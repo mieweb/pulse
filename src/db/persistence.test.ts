@@ -581,6 +581,60 @@ describe('schema-driven project document', () => {
     );
   });
 
+  it.each([
+    { base: 27, previewWhen: 1796026355993, interveningMain: false },
+    { base: 34, previewWhen: 1796979139665, interveningMain: false },
+    { base: 34, previewWhen: 1796979139665, interveningMain: true },
+  ])(
+    'exports a selected draft from the endpoint preview $previewWhen (intervening main: $interveningMain)',
+    async ({ base, previewWhen, interveningMain }) => {
+      const conn = await openMigrated(base);
+      // Both previews shipped these tables. The first used 0028, the second used 0035.
+      conn.execSync(
+        readFileSync(join(__dirname, '__fixtures__/0028_endpoint_manager.sql'), 'utf8'),
+      );
+      conn.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',?)", previewWhen);
+      conn.execSync(`
+        INSERT INTO endpoint_grants VALUES ('g','pulsevault','test','owner','private-grant');
+        INSERT INTO endpoints
+          (id,provider_id,service_url,authority,owner_id,resource_id,display_name,status,permissions,grant_id)
+          VALUES ('v','pulsevault','https://vault.test','test','owner','v','Private Vault','connected','[]','g');
+        INSERT INTO pending_endpoint_detaches
+          (id,provider_id,service_url,authority,owner_id,resource_id,remote_grant_id)
+          VALUES ('d','pulsevault','https://vault.test','test','owner','old','private-grant');
+        INSERT INTO drafts (id,name) VALUES ('inspection','Inspection');
+        INSERT INTO segments (id,draft_id,sort_order,original_filename,duration_ms)
+          VALUES ('clip','inspection',0,'drafts/inspection/segments/clip.mp4',1000);
+      `);
+      const file = 'drafts/inspection/segments/clip.mp4';
+      media(file);
+      const registry = ['endpoint_grants', 'endpoints', 'pending_endpoint_detaches'];
+      const local = dump(conn, registry);
+      if (interveningMain) await migrate(drizzle(conn), migrations);
+      await migrateSchema(conn);
+      await migrateSchema(conn); // repeat launch leaves one receipt for the stabilization migration
+      expect(
+        conn.getAllSync(
+          'SELECT created_at FROM __drizzle_migrations WHERE created_at = ?',
+          1796976294486,
+        ),
+      ).toHaveLength(1);
+      const archive = unzipSync(
+        readFileSync(new File(await exportDrafts(conn, ['inspection'], 1)).path),
+      );
+      const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+      expect(doc.tables.drafts).toEqual([expect.objectContaining({ id: 'inspection' })]);
+      expect(doc.tables.segments).toEqual([expect.objectContaining({ id: 'clip' })]);
+      expect(doc.media.map((entry) => entry.path)).toEqual([file]);
+      expect(strFromU8(archive[doc.media[0].entry!])).toBe(`bytes of ${file}`);
+      for (const table of registry) expect(doc.tables).not.toHaveProperty(table);
+      expect(dump(conn, registry)).toEqual(local);
+      expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
+        'Export coverage: table endpoint_grants is not in schema.ts',
+      );
+    },
+  );
+
   it('refuses to omit an unknown table linked to a project clip', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -1269,6 +1323,33 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
   );
   return parsePersistedHistory(row?.history, draftId)!;
 }
+
+it('indexes playable reply drafts by exact Vault artifact and removes the local link on deletion', async () => {
+  (await openMigrated()).closeSync();
+  const { client, drafts } = appLibrary();
+  const source = 'https://watch.example/vault/artifacts/ab';
+  const atMs = 2219;
+  try {
+    const id = await drafts.createDraft({ name: 'Reply', replyTo: { source, atMs } });
+    expect(drafts.watchReplies(source)).toEqual([]);
+    const originalFilename = P('frame', '.mp4', id);
+    media(originalFilename);
+    await drafts.addSegment(id, { id: 'frame', originalFilename, durationMs: 3000 });
+    expect(drafts.watchReplies(source)).toEqual([{ id, name: 'Reply', atMs }]);
+    expect(drafts.watchReplies(source.slice(0, -1))).toEqual([]);
+    expect(drafts.watchReplies(source.replace('watch.', 'other.'))).toEqual([]);
+    await drafts.deleteDraft(id);
+    expect(drafts.watchReplies(source)).toEqual([]);
+    expect(
+      client.expoDb.getFirstSync(
+        'SELECT key FROM local_settings WHERE key = ?',
+        'watchReply.' + id,
+      ),
+    ).toBeNull();
+  } finally {
+    client.expoDb.closeSync();
+  }
+});
 
 describe('undo history in .pulse files', () => {
   it('retains tracking details saved between Undo and Redo of a stabilization replacement', async () => {

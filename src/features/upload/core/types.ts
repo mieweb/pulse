@@ -3,17 +3,17 @@ import type { Segment } from '@/db/schema';
 import type { CaptionLine } from '@/features/transcription/compose';
 
 /**
- * The pairing a draft uploads under: the pool destination it claimed. The bearer
+ * The selected Vault and its single-artifact credential (pairing or publish reservation). The bearer
  * `token` lives in expo-secure-store (not the drizzle row); it's carried on the
  * session so the manager can upload without a re-fetch.
  */
 export type Destination = PairedDestination;
 
-/** The video a session uploads: the draft's persisted export (`drafts/{id}/export.mp4`). */
+/** The rendered video, usually the persisted export in the draft folder. */
 export type MergedOutput = { path: string; durationMs: number };
 
 /**
- * One upload run for a draft. Captured at claim time — while the export screen is
+ * One paired upload run for a draft. Captured at claim time — while the export screen is
  * foreground and the merge is done — and held in memory only: the upload lives as
  * long as the app does. After a kill there is nothing to resume from; the next
  * launch fails the draft instead.
@@ -41,7 +41,8 @@ export type UploadSession = {
  */
 export type UploadClaim = {
   draftId: string;
-  destinationId: string;
+  /** Null for an anonymous reservation requested from the selected server at Publish. */
+  destinationId: string | null;
   destination: Destination;
   segments: UploadSession['segments'];
   merged: UploadSession['merged'];
@@ -64,10 +65,10 @@ export type UploadPhase = 'preparing' | 'captions' | 'manifest' | 'thumbnail' | 
 
 /**
  * Live, per-draft upload state the UI subscribes to via `useSyncExternalStore`.
- * Held in-memory (progress ticks are high-frequency and never persisted). Finishing
- * and failing are events (a toast, or a notification in the background), after
- * which the draft is idle again — uploaded (with a watch link, see `getWatchLink`)
- * or unpaired.
+ * Progress ticks live in memory. A recoverable publish pauses on its selected Vault.
+ * A finished upload or a failed paired upload returns to idle.
  */
 export type LiveUploadState =
-  { status: 'idle' } | { status: 'uploading'; phase: UploadPhase; progress: number };
+  | { status: 'idle' }
+  | { status: 'uploading'; phase: UploadPhase; progress: number }
+  | { status: 'paused'; server: string; message: string };

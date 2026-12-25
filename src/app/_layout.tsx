@@ -30,7 +30,9 @@ import { UploadStrategyContext } from '@/features/upload/core/target-provider';
 import { MP4_EXAMPLE_URL } from '@/features/upload/pairing/deep-link';
 import { destinationsSheetOptions } from '@/features/upload/pairing/destinations-sheet';
 import { pairingSheetOptions } from '@/features/upload/pairing/pairing-sheet';
+import { LINK_HOST } from '@/features/upload/pairing/link-host';
 import { poolProvider } from '@/features/upload/pairing/pool-provider';
+import { isWatchLink, sharedPlaybackUrl } from '@/features/upload/pairing/watch-link';
 import { UploadDeepLinkProvider } from '@/features/upload/pairing/upload-deep-link-provider';
 import { useThemeMode } from '@/hooks/use-theme';
 import { LockedCaptureLifecycle } from '@/shell/standalone/locked-camera/lifecycle';
@@ -38,9 +40,13 @@ import { CameraLaunchListener } from '@/shell/standalone/camera-controls';
 import { copyToClipboard } from '@/utils/clipboard';
 import { tallSheetOptions } from '@/utils/sheet-fit';
 
-// Give a cold example link the same library underneath it as an in-app presentation.
+// Give a cold player link the same library underneath it as an in-app presentation.
 // Replacing a root player with Home can otherwise strand the first-run welcome over later links.
-export const unstable_settings = getLinkingURL() === MP4_EXAMPLE_URL ? { anchor: 'index' } : {};
+function launchesPlayer() {
+  const url = getLinkingURL();
+  return url === MP4_EXAMPLE_URL || (url && isWatchLink(url, LINK_HOST));
+}
+export const unstable_settings = launchesPlayer() ? { anchor: 'index' } : {};
 
 /** The Pulse app's start-up, run by PulseCore before anything renders. */
 function bootStandalone() {
@@ -124,6 +130,7 @@ function ThemedNavigation() {
             />
             <Stack.Screen name="export" options={fullScreen} />
             <Stack.Screen name="mp4-example" options={fullScreen} />
+            <Stack.Screen name="watch" options={fullScreen} />
             <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="ai-edit" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen
@@ -196,7 +203,17 @@ function ThemedNavigation() {
  */
 function UploadsStarter() {
   const { showToast } = useToast();
-  useEffect(() => startUploads({ showToast, copyLink: copyToClipboard }), [showToast]);
+  useEffect(
+    () =>
+      startUploads({
+        showToast,
+        copyLink: async (url, isCurrent) => {
+          const link = await sharedPlaybackUrl(url, LINK_HOST);
+          return isCurrent() && copyToClipboard(link);
+        },
+      }),
+    [showToast],
+  );
   return null;
 }
 

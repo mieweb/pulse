@@ -26,12 +26,17 @@ export function useDraftUploadState(draftId: string): LiveUploadState {
  * expiring link drops out on its own. `null` otherwise.
  */
 export function useWatchLink(draftId: string | null): WatchLink | null {
+  const now = useNow(EXPIRY_CHECK_INTERVAL_MS);
+  return useWatchLinkAt(draftId, now);
+}
+
+/** Draft rows share the library's clock instead of starting one timer per card. */
+export function useWatchLinkAt(draftId: string | null, now: number): WatchLink | null {
   const getSnapshot = useCallback(
     () => (draftId ? uploads.getWatchLink(draftId) : null),
     [draftId],
   );
   const link = useSyncExternalStore(uploads.subscribe, getSnapshot);
-  const now = useNow(EXPIRY_CHECK_INTERVAL_MS);
   return isLinkLive(link, now) ? link : null;
 }
 

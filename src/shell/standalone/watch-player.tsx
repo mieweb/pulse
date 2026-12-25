@@ -1,0 +1,296 @@
+import { useEvent, useEventListener } from 'expo';
+import { router, useIsFocused } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import Animated, { useSharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { PrimaryButton } from '@/components/primary-button';
+import { ThemedText } from '@/components/themed-text';
+import { Spacing } from '@/constants/theme';
+import { ScreenFocusProvider, useScreenFocused } from '@/core/navigation/focus';
+import { useStatusBarStyle } from '@/core/status-bar/status-bar';
+import { getPlayheadSnap } from '@/db/settings';
+import { CommandButton } from '@/features/editor/editor-controls';
+import {
+  FullScreenControls,
+  PreviewSurface,
+  usePreviewGestures,
+} from '@/features/editor/full-screen-controls';
+import { playheadSnapTargets } from '@/features/editor/timeline-geometry';
+import { usePlayheadClip } from '@/features/editor/use-playhead-clip';
+import { useExportPlayback } from '@/features/export/use-export-playback';
+import { CloseButton } from '@/features/recorder/close-button';
+import { useToast } from '@/features/toast/toast-provider';
+import { usePlaybackRate } from '@/hooks/use-playback-rate';
+import { useTheme } from '@/hooks/use-theme';
+import { createFrameReply } from './create-frame-reply';
+import type { ExampleBeat } from './example-beats';
+import { movieTransport } from './movie-transport';
+import { closeToHome } from './navigation';
+import { replySource } from './reply-source';
+import { WatchThread } from './watch-thread';
+
+export function PlayerMessage({
+  message,
+  retry,
+  children,
+}: {
+  message?: string;
+  retry?: () => void;
+  children?: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  return (
+    <View
+      onAccessibilityEscape={closeToHome}
+      style={[
+        styles.message,
+        { backgroundColor: theme.groupedBackground, paddingBottom: insets.bottom + Spacing.two },
+      ]}>
+      {message ? (
+        <ThemedText accessibilityRole="alert">{message}</ThemedText>
+      ) : (
+        <ActivityIndicator accessibilityLabel="Loading example" />
+      )}
+      {retry && <PrimaryButton label="Try again" onPress={retry} />}
+      {children}
+      <CloseButton onClose={closeToHome} label="Close video" />
+    </View>
+  );
+}
+
+type Movie = { uri: string; beats: ExampleBeat[]; onError: () => void };
+
+export function WatchPlayer(props: Movie) {
+  return (
+    <ScreenFocusProvider focused={useIsFocused()}>
+      <MoviePreview {...props} />
+    </ScreenFocusProvider>
+  );
+}
+
+function MoviePreview({ uri, beats, onError }: Movie) {
+  const focused = useScreenFocused();
+  useStatusBarStyle(focused ? 'hidden' : null);
+  const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
+  const source = replySource(uri);
+  const [expanded, setExpanded] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [controlsHeight, setControlsHeight] = useState(0);
+  const { rate, chooseRate } = usePlaybackRate();
+  const [holding, setHolding] = useState(false);
+  const player = useVideoPlayer({ uri, contentType: 'progressive' }, (p) => {
+    p.timeUpdateEventInterval = 0.1;
+  });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const track = useEvent(player, 'videoTrackChange', { videoTrack: player.videoTrack }).videoTrack;
+  const loaded = useEvent(player, 'sourceLoad');
+  const size = track?.size ?? loaded?.availableVideoTracks[0]?.size;
+  const aspect = size?.height && size.width ? size.width / size.height : null;
+  const picture = useMemo(() => {
+    if (!aspect) return viewport;
+    const width = Math.min(viewport.width, viewport.height * aspect);
+    return { width, height: width / aspect };
+  }, [viewport, aspect]);
+  const { isPlaying, togglePlay } = useExportPlayback(
+    player,
+    preparing,
+    holding ? 2 : rate,
+    chooseRate,
+  );
+  const duration = loaded?.duration || player.duration;
+  const totalMs = Number.isFinite(duration) ? Math.round(duration * 1000) : 0;
+  const ready = focused && status === 'readyToPlay' && totalMs > 0 && !preparing;
+  const layout = useMemo(
+    () => ({ starts: beats.length ? beats.map((b) => b.startMs) : [0], totalMs }),
+    [beats, totalMs],
+  );
+  const targets = useMemo(
+    () => (getPlayheadSnap() ? playheadSnapTargets(layout, []) : []),
+    [layout],
+  );
+  const timeMs = useSharedValue(0);
+  const ctl = useMemo(() => movieTransport(player, timeMs, setHolding), [player, timeMs]);
+  const current = usePlayheadClip(layout.starts, timeMs, beats.length > 0);
+  useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    if (isPlaying) ctl.playbackStarted();
+  });
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => ctl.update(currentTime));
+  useEffect(() => {
+    if (status === 'error') onError();
+  }, [status, onError]);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    return () => {
+      pending.current?.abort();
+      ctl.pause();
+    };
+  }, [focused, ctl]);
+  const dismiss = useCallback(() => {
+    if (preparing) {
+      pending.current?.abort();
+      pending.current = null;
+      setPreparing(false);
+    } else if (expanded) setExpanded(false);
+    else closeToHome();
+  }, [expanded, preparing]);
+  useEffect(() => {
+    if (!focused || (!expanded && !preparing)) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      dismiss();
+      return true;
+    });
+    return () => sub.remove();
+  }, [focused, expanded, preparing, dismiss]);
+  const reply = async () => {
+    if (!ready || pending.current) return;
+    ctl.pause();
+    const atMs = ctl.replyTimeMs();
+    setExpanded(false);
+    const controller = new AbortController();
+    pending.current = controller;
+    setPreparing(true);
+    try {
+      const draftId = await createFrameReply(uri, atMs, controller.signal);
+      if (draftId && !controller.signal.aborted)
+        router.push({ pathname: '/editor', params: { draftId, view: 'timeline' } });
+    } catch {
+      if (!controller.signal.aborted)
+        showToast({
+          kind: 'error',
+          title: 'Couldn’t prepare this frame',
+          message: 'Try Reply again or choose another moment.',
+        });
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setPreparing(false);
+      }
+    }
+  };
+  const gestures = usePreviewGestures({
+    id: source,
+    enabled: ready,
+    fullScreen: true,
+    focused,
+    holding,
+    onPlay: ready ? togglePlay : undefined,
+    ctl,
+    layout,
+    viewport,
+    picture,
+    controlsHeight,
+  });
+  const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
+  return (
+    <View
+      style={styles.screen}
+      onAccessibilityEscape={dismiss}
+      onLayout={({
+        nativeEvent: {
+          layout: { width, height },
+        },
+      }) => setViewport({ width, height })}>
+      <PreviewSurface gestures={gestures} playing={isPlaying} beatName={beats[current]?.title}>
+        <Animated.View pointerEvents="none" style={[viewport, gestures.zoom.pictureStyle]}>
+          <VideoView
+            player={player}
+            nativeControls={false}
+            allowsVideoFrameAnalysis={false}
+            contentFit="contain"
+            style={StyleSheet.absoluteFill}
+            surfaceType="textureView"
+            fullscreenOptions={{ enable: false }}
+          />
+        </Animated.View>
+      </PreviewSurface>
+      {!ready && (
+        <ActivityIndicator
+          color="#fff"
+          size="large"
+          accessibilityLabel={preparing ? 'Preparing reply' : 'Loading video'}
+        />
+      )}
+      {preparing ? (
+        <View style={[styles.cancel, { bottom }]}>
+          <PrimaryButton label="Cancel reply" onPress={dismiss} />
+        </View>
+      ) : (
+        <WatchThread
+          source={source}
+          beats={beats}
+          current={current}
+          expanded={expanded}
+          bottom={bottom}
+          height={Math.max(
+            48,
+            Math.min(viewport.height * 0.34, viewport.height - bottom - insets.top - 56),
+          )}
+          onExpand={(open) => {
+            if (open) ctl.pause();
+            setExpanded(open);
+          }}
+          onSeek={(ms) => {
+            ctl.pause();
+            ctl.jumpPreviewTo(ms);
+            setExpanded(false);
+          }}
+        />
+      )}
+      <FullScreenControls
+        ctl={ctl}
+        values={{ timeMs }}
+        layout={layout}
+        targets={targets}
+        disabled={!ready}
+        onScrub={gestures.jumps.clear}
+        onJump={gestures.jumps.onAction}
+        onHeight={setControlsHeight}
+        zoom={gestures.zoomControls}
+        playing={isPlaying}
+        onPlay={togglePlay}
+        rate={rate}
+        onRate={chooseRate}
+        holding={holding}
+        action={
+          <CommandButton
+            testID="watch.reply"
+            icon="arrowshape.turn.up.left.fill"
+            size={22}
+            tintColor="#fff"
+            label="Reply"
+            accessibilityHint="Open this frame as a new draft in the editor."
+            disabled={!ready}
+            onPress={() => void reply()}
+          />
+        }
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  message: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+  },
+  screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
+  cancel: { position: 'absolute', alignSelf: 'center' },
+});

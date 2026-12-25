@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { File } from 'expo-file-system';
 
-import { box, children, header, read64, required, u32 } from './mp4/boxes';
+import { box, children, full, handler, header, read64, required, u32, u64 } from './mp4/boxes';
+import { mediaTrack } from './mp4/media';
 import { planPublishedMp4, writePublishedMp4 } from './published-mp4';
 
 const example = readFileSync(resolve(__dirname, '../../../pages/examples/pulse-beats/example.mp4'));
@@ -144,6 +145,70 @@ describe('published MP4', () => {
     const elst = source.indexOf('elst');
     source.writeUInt32BE(15360, elst + 16);
     expect(() => pack(source)).toThrow(/outside its published timeline/);
+  });
+
+  it('keeps exactly one declared AAC roll packet in an Android render and preserves audible timing', () => {
+    // Android's AAC encoder writes one chunk per sample, with a 2048-sample edit and a
+    // one-packet recovery dependency. The first packet must not be copied to the published mdat.
+    function audioTrack(start: number, duration: number, rollDistance = -1) {
+      const tkhd = Buffer.alloc(84);
+      tkhd.writeUInt32BE(1, 0);
+      tkhd.writeUInt32BE(duration, 20);
+      const mdhd = Buffer.alloc(24);
+      mdhd.writeUInt32BE(48000, 12);
+      mdhd.writeUInt32BE(5120, 16);
+      const roll = Buffer.alloc(2);
+      roll.writeInt16BE(rollDistance);
+      const tables = box(
+        'stbl',
+        full('stsd', u32(1), box('mp4a', Buffer.alloc(28))),
+        full('stsz', ...[0, 5, 10, 20, 30, 40, 50].map(u32)),
+        full('stsc', ...[1, 1, 1, 1].map(u32)),
+        full('co64', u32(5), ...[0, 10, 30, 60, 100].map(u64)),
+        full('stts', ...[1, 5, 1024].map(u32)),
+        box('sgpd', u32(0x01000000), Buffer.from('roll'), u32(2), u32(1), roll),
+        full('sbgp', Buffer.from('roll'), ...[1, 5, 1].map(u32)),
+      );
+      const edit = box('elst', u32(0x01000000), u32(1), u64(duration), u64(start), u32(65536));
+      return mediaTrack(
+        children(
+          Buffer.concat([
+            box('tkhd', tkhd),
+            box('edts', edit),
+            box(
+              'mdia',
+              box('mdhd', mdhd),
+              handler('soun', 'Audio'),
+              box('minf', full('smhd'), tables),
+            ),
+          ]),
+        ),
+        [{ type: 'mdat', start: 0, end: 150 }],
+        48000,
+        duration,
+      )!;
+    }
+    const track = audioTrack(2048, 3072);
+    expect(track.chunks.map(({ source, length }) => [source, length])).toEqual([
+      [10, 20],
+      [30, 30],
+      [60, 40],
+      [100, 50],
+    ]);
+    const parts = children(required(children(track.build(2)), 'trak'));
+    const edit = required(children(required(parts, 'edts')), 'elst');
+    expect([read64(edit, 8), read64(edit, 16)]).toEqual([3072, 1024]);
+    const mdia = children(required(parts, 'mdia'));
+    expect(required(mdia, 'mdhd').readUInt32BE(16)).toBe(4096);
+    const tables = children(required(children(required(mdia, 'minf')), 'stbl'));
+    expect(required(tables, 'stts').readUInt32BE(8)).toBe(4);
+    expect(required(tables, 'sbgp').readUInt32BE(12)).toBe(4);
+    expect(required(tables, 'stsz').readUInt32BE(8)).toBe(4);
+    expect(required(tables, 'co64').readUInt32BE(4)).toBe(4);
+    // An unrecognized start, hidden tail sample, or missing decoder dependency stays private.
+    expect(() => audioTrack(3072, 2048)).toThrow(/outside its published timeline/);
+    expect(() => audioTrack(2048, 2048)).toThrow(/outside its published timeline/);
+    expect(() => audioTrack(2048, 3072, 0)).toThrow(/outside its published timeline/);
   });
 
   it('rejects truncated boxes and chunk offsets outside media', () => {

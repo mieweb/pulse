@@ -7,6 +7,37 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Publishing to a Vault (#434)
+
+From Export, the full-width **Publish** button opens a bottom sheet. The sheet names the server before it sends anything. **Next destination**, **Publish** and **Cancel** sit below the scrollable server details. A transfer has a full-width **Cancel upload** button and a paused transfer adds **Retry upload**. After completion, **Watch** and **Share link** are available above Back. Paired destinations with a host return have a lower **More actions** button. The final share sheet belongs to the OS.
+
+- The iPhone 17 Pro simulator (iOS 26.0, 402 × 874 points) exercised Export before and after the change. At standard text size the main commands spanned 370 points, with a centered 44-point Back. At maximum Dynamic Type the destination controls remained above the bottom safe area. Retry and Cancel were 370 points wide at y = 660 and 724. The accessibility tree named the selected server, confirmation, retry, cancel and share actions. [Before](images/publishing/before.jpg) · [Publish](images/publishing/publish.jpg) · [Maximum text picker](images/publishing/picker-large.jpg) · [Transfer in progress](images/publishing/progress.jpg) · [Quota at maximum text](images/publishing/quota-large.jpg) · [Playback and sharing](images/publishing/finished.jpg)
+- A fresh installation with synthetic media showed the public Vault and its allowance. On that destination, Pulse blocked a 14.8 MB export before reserving a slot and offered trimming or choosing another Vault. A registered loopback instance of the public-host software handled the actual upload. Terminating Pulse after 2,097,152 video bytes and relaunching it resumed the same TUS URL at that offset and spent one slot. Exhausting the allowance produced a retry time. Cancelling released the draft. The iOS share sheet offered Copy and the resulting URL played H.264 video and AAC audio without an account.
+- A pairing-required Vault stayed selected after refusal. Opening a signed Huddle-format ticket on the same simulator preselected its place. Delivery used the ticket’s existing artifact ID and reference. After a second publish hit a quota limit, cancelling and relaunching Pulse still allowed sharing the first delivery’s link. Both server tests used isolated Vaults. [Paired destination](images/publishing/huddle.jpg)
+- On the integrated iPhone build, a protocol 2.9 Vault advertising `singleFileMp4` received one 4,032,662-byte `mp4-v1` artifact. In that earlier build, Watch opened Safari and Share link opened the iOS share sheet. The anonymous playback response contained the uploaded bytes. Inspection confirmed H.264 video, AAC audio, two named chapters and both fixture captions.
+- On an Android API 36 emulator, the public picker showed the allowance and confirmation controls. Publishing to a registered local Vault delivered the MP4, manifest and thumbnail, opened Android’s share chooser and produced an anonymously playable URL. The same emulator published a 1,056,128-byte single-file MP4 to a Vault advertising protocol 2.9. Its decoded audio matched the original render after removing a redundant AAC preroll packet. [Android picker](images/publishing/android-picker.jpg)
+- After a quota pause and an app relaunch, the iPhone library marked the affected project **Upload paused**. Tapping it opened the pause reason and three full-width controls. **Close** preserved the transfer, **Retry upload** completed it using the original reservation, and **Cancel upload** removed the remote transfer and left the clip editable. At maximum Dynamic Type all three actions remained in the lower half. [Previous library row](images/publishing/library-before.jpg) · [Paused library row](images/publishing/library-paused.jpg) · [Retry controls at maximum text](images/publishing/library-retry-large.jpg)
+- On Android API 36, a background quota pause posted **Upload paused** with instructions to retry from the library. Tapping the system notification returned to Export. Opening the paused project from the library and tapping **Retry upload** completed the transfer with the same reservation. [Android retry controls](images/publishing/library-retry-android.jpg)
+- On the iPhone 17 Pro simulator, a public publish offered Watch and Share link. After the same project was delivered to a token-protected legacy Vault, the previous build still offered the old link on Home and Export after relaunch. Upgrading the same installation removed those actions. Export still offered the local file Share action and Publish. [Export before the fix](images/publishing/private-legacy-before.jpg) · [Export after upgrading](images/publishing/private-legacy-after.jpg)
+- The Export summary includes the finished video’s file size. On the iPhone 17 Pro simulator, a 4,030,141-byte MP4 read **2 clips · 0:04 · 4 MB** at standard and maximum Dynamic Type. The accessibility tree exposed the complete summary at both sizes. [Before](images/publishing/export-size-before.jpg) · [After](images/publishing/export-size-after.jpg) · [Maximum text](images/publishing/export-size-large.jpg)
+- On the iPhone 17 Pro simulator (iOS 27.3), upgrading from build 43504 to 43505 kept the same published video. **Export → Watch** opened it in Pulse Camera. Tapping **Color check** sought to 0:02, playback advanced to **Wrap-up** at 0:04, and **Close** returned to Export. In that earlier build, at standard and Accessibility Extra Large text, the beat list sat above the full-width Play/Pause button and centered Close. [Safari before](images/publishing/watch-before.jpg) · [Pulse player](images/publishing/watch-after.jpg) · [Larger text](images/publishing/watch-large.jpg)
+- The new player handled an invalid link on cold and warm launches. A well-formed link to an unavailable video offered **Try again**, **Open in browser** and **Close** near the bottom. Chromium and WebKit played a local MP4 through the [browser fallback](images/publishing/watch-web.png).
+- A saved transfer that previously paused on HTTP 415 unlocked after the same Vault rejected the format on upgrade. The same draft then published a 1,272,663-byte MP4 to a second local Vault. [Retry loop](images/publishing/format-rejection-before.jpg) · [Choose another Vault](images/publishing/format-rejection-after.jpg)
+
+### Full-screen playback and frame replies
+
+On the iPhone 17 simulator (iOS 26.0, 402 × 874 points), a 1080 × 1920 MP4 from a local test Vault filled the available portrait video area. The simulator used the app’s existing media engine with the Vault origin pointed at the test server. Tap the beat name above the scrubber to see chapters and replies. The list scrolls separately from the bottom row, where the back arrow closes Watch and the chevron collapses the list.
+
+- **Reply** beside Speed opened the existing editor on the frame at 0:02. The draft contained one 1080 × 1920 still. Entering and exiting full screen in the editor retained the regular expand and collapse controls. Closing the editor returned to the paused original.
+- The overlay showed one local reply under its beat. Tapping its title played the reply full screen. After seeking to the third beat, tapping the reply’s underlined timestamp returned to the original at 0:02. Reopening with a refreshed token found the same reply. Malformed and unavailable links left the library unchanged.
+- At standard and Accessibility Extra Large text, the accessibility tree exposed the reply count, Play reply, Watch original, Close video and Reply. At the larger size, the play and timestamp targets measured 254 × 57 and 49 × 45 points respectively. Close and Reply measured at least 44 × 44 points. The smaller count label kept the entire count in its accessibility name.
+
+[Before](images/publishing/reply-before.png) · [Full screen](images/publishing/reply-player.png) · [Editor](images/publishing/reply-editor.png) · [Thread](images/publishing/reply-thread.png) · [Larger thread](images/publishing/reply-thread-large.png)
+
+**Accessibility follow-up for [#434](https://github.com/mieweb/pulse/issues/434).** In build 43505 the iOS accessibility tree grouped the menu trigger into the draft card. The updated library renders separate targets. Retest **Draft options → Watch** with VoiceOver. The accessible **Watch** button on Export provides another route to the video.
+
+Physical thumb reach with either hand and spoken VoiceOver and TalkBack navigation remain unverified. No production quota was consumed.
+
 ## Nearby editing
 
 An iPhone 17 simulator running iOS 27.3 at default text size exercised the change from
@@ -123,19 +154,19 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 ### Play the example in Pulse Camera
 
 Under [Try a chaptered MP4](https://mieweb.github.io/pulse/mp4-format.html#example),
-tap **Open in Pulse Camera**. The link (`pulsecam:///mp4-example`) opens a read-only
+tap **Open in Pulse Camera**. The link (`pulsecam:///mp4-example`) opens the full-screen
 player for the [bundled example](../pages/examples/pulse-beats/example.mp4). It reads
 the three names and start times from the MP4’s `chpl` chapter list. It accepts no
-external file, creates no draft and pairs no server. To send the example to another
+external file and pairs no server. Only **Reply** creates a draft. To send the example to another
 Apple device, open the link to the guide above in Safari and use **Share → AirDrop**.
 The recipient can use all three beat buttons in the browser, even without the app.
 
-Tap **Introduction**, **Demonstration** or **Credits** to seek. A checkmark follows
-the current beat. The rows, **Play** or **Pause**, and the centered **Close** button
-are in the lower half of the player. **Close** remains available during loading and
-beside the retry option if playback fails.
+Expand the beat name and tap **Introduction**, **Demonstration** or **Credits** to seek.
+The current beat appears in bold. The iPhone 17 simulator check selected **Demonstration**
+and opened a reply at 0:12. See [full-screen playback and frame replies](#full-screen-playback-and-frame-replies).
+**Close** remains available during loading and beside the retry option if playback fails.
 
-On the iPhone 16e simulator running iOS 26.0, the link opened the player from Safari
+In the earlier standalone player on the iPhone 16e simulator running iOS 26.0, the link opened from Safari
 both on a cold start and after closing and reopening the example. Playback advanced
 the selection from **Demonstration** to **Credits**. Closing a cold launch returned to
 the library. Opening the link over About and closing it returned to About. A normal

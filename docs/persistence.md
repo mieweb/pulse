@@ -793,6 +793,12 @@ doesn't yet know how to carry. Unrelated tables, library settings, upload destin
 [device-local tables](#local-tables) stay outside the selection. The same rule applies to a
 PulseKit file-mode project.
 
+Selected drafts also export from libraries opened by the endpoint-manager preview. The preview’s
+Vault registrations, grants and pending disconnects stay outside the draft file. Its later build
+used migration number 0035 for those tables. On launch, Pulse checks the migration history and
+adds any missing beat stabilization columns from main’s 0035, including after an intervening
+build applied 0036 or 0037.
+
 The whole-library `project.json` check still covers every application table and column. Library
 backups use the separate SQLite copy and manifest path described above.
 
@@ -934,17 +940,45 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 `upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
 `src/db/project.ts`):
 
-| Table             | Holds                                                                            | Restore                         |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts. | Kept.                           |
+| Table             | Holds                                                                                                                              | Restore                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                                                   | Goes with the replaced drafts. |
+| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                                            | Kept.                          |
+| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts, publish reservations, playback link slot and local reply index. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
 - The whole-library schema check covers their columns. Selected drafts skip these tables even
   when a local row references a draft, as an outbox job does.
+
+## Standalone publishing
+
+Before reserving an anonymous upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
+
+If the selected pairing changes during preparation, Pulse unlocks the draft and asks for a fresh link. If the Keychain is locked, Pulse keeps the unclaimed journal until a later launch can remove the credential and journal together. The abandoned upload never starts.
+
+The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. Before saving a new TUS address, Pulse checks the Vault origin and rejects embedded credentials. An opaque token can legitimately match the configured server address or the fixed `/upload/` route. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
+
+If a Vault stops accepting the saved format, HTTP 415 ends the attempt. Pulse clears the transfer and unlocks the draft, including when resuming after a restart. The user can publish to another Vault. Pulse never changes formats or destinations on its own.
+
+Pulse saves each completed delivery’s playback URL and Huddle return in SecureStore when available. On republish, it writes the receipt to a second slot and selects that slot in the SQLite transaction that marks the upload complete. A failed or cancelled attempt leaves the previous playback link available after relaunch.
+
+A token-protected legacy Vault can accept the video without offering playback links. A newer paired Vault can also keep the video private by returning HTTP 403 on the view-link request. Pulse records the private delivery as complete, clears the previous playback action from Home and Export, and offers the return to the originating Huddle when supplied. If secure storage is unavailable when a legacy upload finishes, the video stays delivered and the prior playback link stays cleared after relaunch. On launch, Pulse also discards a saved artifact URL from an older build if the completed delivery names a different Vault or artifact. A temporary view-link failure keeps the transfer available for Retry without sending the video again.
+
+Cancel releases the local draft and records its pending TUS deletions in the same transaction. If a create request is still in flight, Pulse keeps the cleanup record and owner credential until the request settles. It records any late TUS Location before requesting deletion. After a network interruption or a temporarily locked Keychain, a later launch uses the saved credential to finish cleanup. If the create response never reaches the phone, removal depends on the Vault’s retention policy for abandoned uploads. A Vault can still count a cancelled upload once its first artifact has started. Publishing never retires the editable source. The project and library transfer formats exclude these device-local credentials and reservations.
+
+### Published playback links
+
+**Watch** uses the saved Vault URL. The native player streams the video and separately reads up to the first 1 MiB for the published MP4’s XMP beat markers. An unreadable or incomplete chapter list leaves the normal player controls available. The bundled [format example](../pages/mp4-format.html) uses the same player with its own local chapter list. Both reuse the [editor’s full-screen controls](../src/features/editor/full-screen-controls.tsx). The [movie transport](../src/shell/standalone/movie-transport.ts) maps streaming playback to the editor’s playhead, gestures and beat jumps.
+
+**Reply** pauses the original and [decodes one frame](../src/shell/standalone/create-frame-reply.ts) at the selected time. The existing photo importer creates a new personal draft with a still that can grow with narration. The player retains its place beneath the editor. The original video is never imported into the draft. The decoder can request media ranges from the server.
+
+The thread overlay lists this device’s replies alongside the source beats. Creating a reply records `watchReply.<draftId>` in `local_settings` in the same transaction as the new draft. The value holds the Vault origin and artifact path, or a fixed name for the example, followed by the original playhead in milliseconds. It excludes the query, fragment and credentials. A refreshed link to the same artifact finds the same drafts. Empty drafts are hidden and deleting a draft removes its index entry. Project transfers and backups include the ordinary reply media and edits. The index stays on the device. Publishing the reply creates a separate video and does not add anything to another person's thread or change the original.
+
+For a public PulseVault view link, the app checks the bare `https://mieweb.github.io/pulse/watch` page before sharing or copying a link. It caches a successful HTML response for the session. If the page is unavailable or the check times out, the app shares the original Vault URL. Other Vaults always keep their own URLs and skip the check.
+
+A public watch link carries the artifact UUID and read-only token in `#id=…&token=…`. The fragment stays out of the Pages request. The [browser player](../pages/watch.html) and [native handler](../src/features/upload/pairing/watch-link.ts) accept only that format and construct playback URLs on the public Vault. The page also offers `pulsecam:///watch` with the same fragment. The app passes a temporary request number to the player so navigation history contains no token. Opening the link neither pairs a Vault nor imports a draft.
 
 ## Upload outbox (PulseKit)
 

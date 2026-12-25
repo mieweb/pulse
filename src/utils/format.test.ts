@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { shortHost } from './format';
+import { formatFileSize, shortHost } from './format';
 
 describe('shortHost', () => {
   it('leaves a host that fits as it is', () => {
@@ -54,5 +54,18 @@ describe('shortHost', () => {
     const v6 = '[2001:db8:85a3:0:0:8a2e:370:7334]:8443';
     expect(shortHost(v6)).toBe(v6);
     expect(shortHost('192.168.100.200:65535', 16)).toBe('192.168.100.200:65535');
+  });
+});
+
+describe('formatFileSize', () => {
+  it.each([
+    [850, '850 B'],
+    [12_700, '12.7 KB'],
+    [4_030_141, '4 MB'],
+    [12_450_000, '12.5 MB'],
+    [999_999_999, '1 GB'],
+    [1_250_000_000, '1.3 GB'],
+  ])('formats %i bytes as %s', (bytes, expected) => {
+    expect(formatFileSize(bytes)).toBe(expected);
   });
 });

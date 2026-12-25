@@ -108,7 +108,8 @@ jest.mock('@/components/project-thumbnail', () => ({ ProjectThumbnail: () => nul
 jest.mock('@/db/drafts', () => ({ draftDisplayName: (name: string) => name }));
 jest.mock('@/features/upload/core/use-uploads', () => ({
   useDraftUploadState: () => ({ status: 'idle' }),
-  useWatchLink: () => ({ url: 'https://example.test', shareable: true, expiresAt: null }),
+  useWatchLinkAt: (id: string | null) =>
+    id === 'published' ? { url: 'https://example.test', shareable: true, expiresAt: null } : null,
 }));
 jest.mock('@/features/upload/core/phase-label', () => ({}));
 jest.mock('@/features/upload/pairing/link-actions', () => ({}));
@@ -154,6 +155,7 @@ it('keeps the optional playback link and draft options outside the card’s pres
     durationMs: 3000,
     lastModified: 1,
     now: 2,
+    onPausedPress: noop,
     menu: () => createElement('button', { id: 'drafts.options' }, 'Draft options'),
   };
   const plain = render(createElement(DraftCard, props));
@@ -162,7 +164,9 @@ it('keeps the optional playback link and draft options outside the card’s pres
     createElement(DraftCard, { ...props, sharingLabel: 'Shared · Owner · Olivia' }),
   );
   expect(shared).toContain('Shared · Owner · Olivia');
-  const uploaded = render(createElement(DraftCard, { ...props, uploadStatus: 'uploaded' }));
+  const uploaded = render(
+    createElement(DraftCard, { ...props, id: 'published', uploadStatus: 'uploaded' }),
+  );
   expect(uploaded).toContain('</button><button></button><button id="drafts.options">');
   expect(render(createElement(DraftCard, { ...props, selectionMode: true }))).not.toContain(
     'drafts.options',

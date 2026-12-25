@@ -12,21 +12,12 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  useAnimatedProps,
-  useAnimatedStyle,
-  useSharedValue,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExportButton } from '@/components/export-button';
-import { GlassPill } from '@/components/glass-pill';
-import { PlaybackRateButton, RATE_BUTTON_WIDTH } from '@/components/playback-rate-button';
 import { Icon } from '@/components/icon';
 import { Announce } from '@/constants/screen-reader';
 import { beatDisplayName } from '@/utils/beat-name';
@@ -94,7 +85,6 @@ import {
   draftZoom,
   type ZoomRequest,
   flippedEdit,
-  formatTime,
   rotated,
   playheadSnapTargets,
   timelineLayout,
@@ -146,10 +136,12 @@ import {
   type EditorPlayhead,
 } from './projection-playhead';
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
-import { PreviewZoomControls } from './preview-zoom-controls';
-import { usePreviewZoom } from './use-preview-zoom';
-import { FullScreenJumps, useFullScreenJumps } from './full-screen-jumps';
-import { FullScreenScrubber } from './full-screen-scrubber';
+import {
+  FullScreenControls,
+  PreviewSurface,
+  usePlaybackRow,
+  usePreviewGestures,
+} from './full-screen-controls';
 import {
   Mode,
   previewBuildFailed,
@@ -206,8 +198,6 @@ import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
 import type { EditorScreenProps } from './contract';
-
-const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
 /** Tries at the preview's playback session while the camera underneath still holds the mic. */
 const PLAYBACK_SESSION_ATTEMPTS = 20;
@@ -284,6 +274,7 @@ export function EditorScreen({
   clipId,
   narrateStillId,
   playOnOpen,
+  startFullScreen = false,
   anchor: openAnchor,
   view: openView,
   reviewCut,
@@ -402,7 +393,7 @@ export function EditorScreen({
   // last switched to, remembered across sessions (Cards the first time).
   const [view, setView] = useState<EditorView>(() => getEditorView() ?? openView ?? 'clips');
   // Full screen changes the layout around the mounted player, never the saved editor view.
-  const [fullScreen, setFullScreen] = useState(false);
+  const [fullScreen, setFullScreen] = useState(startFullScreen);
   const focusScreenButton = useRef(false);
   const cardsReorderActive = useSharedValue(false);
   const exitFullScreen = useCallback(() => {
@@ -414,7 +405,6 @@ export function EditorScreen({
   const [snapEnabled, setSnapEnabled] = useState(getPlayheadSnap);
   const [ribbonHelp, setRibbonHelp] = useState<RibbonHelpId | null>(null);
   const dismissRibbonHelp = useCallback(() => setRibbonHelp(null), []);
-  const { width, fontScale } = useWindowDimensions();
   const textSizeKey = useTextSizeKey();
   const toggleSnap = () => {
     const enabled = !snapEnabled;
@@ -1891,12 +1881,6 @@ export function EditorScreen({
     else voiceover.selectAt(ctl.getPlayheadMs());
   };
 
-  const { timeMs } = values;
-  const timeProps = useAnimatedProps(() => {
-    const text = formatTime(timeMs.get());
-    return { text, defaultValue: text } as object;
-  });
-
   const stabilizationInput = cropping?.stabilize
     ? draft.segments.find((s) => s.id === cropping.id)
     : undefined;
@@ -2091,16 +2075,6 @@ export function EditorScreen({
     }
   }, [showPreview, clips.length, ctl]);
 
-  // Keep Play centered when the timer moves above the ribbon. On the narrowest
-  // phones the speed button also moves out of the row of 44 pt targets.
-  const ribbonInset = width < 400 ? 6 : 16;
-  const showRate = !voiceoverMode && !placing && !choosingShape;
-  const rateWithTimer =
-    !fullScreen && showRate && width - 2 * ribbonInset < 5 * 44 + 2 * RATE_BUTTON_WIDTH;
-  const sideSpace =
-    width - 2 * ribbonInset - 3 * 44 - (!fullScreen && showRate ? RATE_BUTTON_WIDTH : 0);
-  const timeSlot = Math.min(sideSpace / 2, sideSpace - 3 * 44);
-  const wrapTransport = timeSlot < (layout.totalMs >= 600_000 ? 116 : 98) * Math.max(1, fontScale);
   const previewBackground = fullScreen ? '#000' : theme.background;
   const previewTint = fullScreen ? '#fff' : theme.text;
   const canEditOverlay = !fullScreen && !voiceoverMode && !placing && !choosingShape;
@@ -2109,71 +2083,40 @@ export function EditorScreen({
   const inspectable = showPreview && !placing && !choosingShape;
   const playPicture = inspectable && !playDisabled ? togglePreview : undefined;
   const [controlsHeight, setControlsHeight] = useState(0);
-  const jumps = useFullScreenJumps(
-    fullScreen && focused && !!playPicture && !holding,
+  const gestures = usePreviewGestures({
+    id: draftId,
+    enabled: inspectable,
+    fullScreen,
+    focused,
+    holding,
+    onPlay: playPicture,
     ctl,
     layout,
-    {
-      width: stage.width,
-      top: insets.top + 8,
-      bottom: stage.height - Math.max(insets.bottom, 12) - controlsHeight - 8,
-    },
-  );
-  const tapPicture = (x: number, y: number) => {
-    if (fullScreen && jumps.tap(x, y)) return;
-    playPicture?.();
-  };
-  const zoom = usePreviewZoom(
-    draftId,
-    inspectable,
-    stage,
+    viewport: stage,
     picture,
-    playPicture && tapPicture,
     fitScale,
-  );
-  const hold = useMemo(
-    () =>
-      Gesture.LongPress()
-        .minDuration(400)
-        .maxDistance(12)
-        .runOnJS(true)
-        .onStart(ctl.startHold)
-        .onEnd(ctl.endHold),
-    [ctl],
-  );
-  const pictureGesture = fullScreen && playPicture ? Gesture.Race(hold, zoom.tap) : zoom.tap;
-  const zoomButton = playPicture && (
-    <PreviewZoomControls
-      tintColor={previewTint}
-      transform={zoom.settled}
-      viewport={stage}
-      picture={picture}
-      onChange={zoom.apply}
-    />
-  );
-  const rateButton = showRate && (
-    <PlaybackRateButton
-      rate={rate}
-      onChange={chooseRate}
-      tintColor={previewTint}
-      holding={holding}
-      disabled={!playPicture || !!typing || !!trimmingId || !!cropping}
-      testID="editor.playbackRate"
-    />
-  );
-  const play = (
-    <Pressable
-      onPress={togglePreview}
-      disabled={playDisabled}
-      hitSlop={{ top: 10, bottom: 10 }}
-      accessibilityRole="button"
-      accessibilityLabel={playing ? 'Pause' : 'Play'}
-      accessibilityState={{ disabled: playDisabled }}
-      testID="editor.play"
-      style={[styles.play, playBlocked && styles.playBlocked]}>
-      <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={previewTint} />
-    </Pressable>
-  );
+    controlsHeight,
+  });
+  const { jumps, zoom } = gestures;
+  const playback = {
+    values,
+    layout,
+    zoom: gestures.zoomControls,
+    playing,
+    onPlay: togglePreview,
+    rate,
+    onRate: chooseRate,
+    holding,
+    disabled: playDisabled,
+  };
+  const { ribbonInset, rateWithTimer, wrapTransport, times, zoomButton, rateButton, play } =
+    usePlaybackRow({
+      ...playback,
+      showRate: !voiceoverMode && !placing && !choosingShape,
+      narration: voiceoverMode,
+      rateDisabled: !playPicture || !!typing || !!trimmingId || !!cropping,
+      dimmed: playBlocked,
+    });
   const screenButton = (
     <CommandButton
       testID="editor.fullScreen"
@@ -2204,35 +2147,6 @@ export function EditorScreen({
             }
       }
     />
-  );
-  const splitTimes = fullScreen && !wrapTransport;
-  // Narration has no view switcher. Give both sides equal space so zoom clears the timer.
-  const inlineTimes = voiceoverMode ? styles.narrationSide : styles.inlineTimes;
-  const times = (
-    <View
-      style={[
-        styles.times,
-        splitTimes ? styles.splitTimes : wrapTransport ? styles.wrappedTimes : inlineTimes,
-      ]}
-      pointerEvents="none"
-      accessibilityElementsHidden={fullScreen}
-      importantForAccessibility={fullScreen ? 'no-hide-descendants' : 'auto'}>
-      <AnimatedTextInput
-        editable={false}
-        underlineColorAndroid="transparent"
-        style={[styles.time, styles.timeNow, { color: previewTint }]}
-        animatedProps={timeProps}
-        defaultValue={formatTime(0)}
-      />
-      <Text
-        style={[
-          styles.time,
-          { color: fullScreen ? 'rgba(255,255,255,0.8)' : theme.textSecondary },
-        ]}>
-        {!splitTimes && ' / '}
-        {formatTime(layout.totalMs)}
-      </Text>
-    </View>
   );
   const help = { open: ribbonHelp, show: setRibbonHelp, dismiss: dismissRibbonHelp };
   const snap = (
@@ -2340,89 +2254,70 @@ export function EditorScreen({
             onLayout={({ nativeEvent: { layout } }) =>
               setStage({ width: layout.width, height: layout.height })
             }>
-            <GestureDetector gesture={zoom.surface}>
-              <View style={styles.previewSurface} collapsable={false}>
-                <GestureDetector gesture={pictureGesture}>
-                  <View
-                    style={StyleSheet.absoluteFill}
-                    accessible={!choosingShape && !placing && !inlineStabilize}
-                    accessibilityRole="button"
-                    accessibilityLabel={playing ? 'Pause' : 'Play'}
-                    accessibilityValue={previewBeatName ? { text: previewBeatName } : undefined}
-                    accessibilityState={{ disabled: !playPicture }}
-                    accessibilityActions={
-                      playPicture && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
-                    }
-                    onAccessibilityAction={({ nativeEvent }) => {
-                      if (nativeEvent.actionName === 'activate') playPicture?.();
-                    }}
-                    onAccessibilityTap={playPicture}
-                    testID="editor.preview"
+            <PreviewSurface
+              gestures={gestures}
+              playing={playing}
+              beatName={previewBeatName}
+              accessible={!choosingShape && !placing && !inlineStabilize}>
+              {showPreview && (
+                <Animated.View style={[playerSize, zoom.pictureStyle]} pointerEvents="box-none">
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    <PulsePreview
+                      style={StyleSheet.absoluteFill}
+                      clips={recordingClips}
+                      options={previewOptions!}
+                      automaticPictureInPicture={pictureInPicture}
+                      onTime={voiceover.onTime}
+                      onStatus={voiceover.onStatus}
+                      onReady={ctl.onReady}
+                    />
+                  </View>
+                  <Animated.View
+                    style={[
+                      StyleSheet.absoluteFill,
+                      { backgroundColor: previewBackground },
+                      coverStyle,
+                    ]}
+                    pointerEvents="none"
                   />
-                </GestureDetector>
-                {showPreview && (
-                  <Animated.View style={[playerSize, zoom.pictureStyle]} pointerEvents="box-none">
-                    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                      <PulsePreview
-                        style={StyleSheet.absoluteFill}
-                        clips={recordingClips}
-                        options={previewOptions!}
-                        automaticPictureInPicture={pictureInPicture}
-                        onTime={voiceover.onTime}
-                        onStatus={voiceover.onStatus}
-                        onReady={ctl.onReady}
+                  {(captions.lines.length > 0 || visibleArrows.length > 0) && (
+                    <View
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents={canEditOverlay ? 'box-none' : 'none'}
+                      accessibilityElementsHidden={!canEditOverlay}
+                      importantForAccessibility={canEditOverlay ? 'auto' : 'no-hide-descendants'}>
+                      <SkiaCaption
+                        lines={captions.lines}
+                        callouts={visibleArrows}
+                        calloutInteraction={
+                          callouts.ready &&
+                          canEditOverlay &&
+                          !callouts.failedPlacement &&
+                          !history.busy &&
+                          !playBlocked
+                            ? {
+                                selectedId: arrow?.id,
+                                pickUp: ctl.pause,
+                                move: (id, x, y) => callouts.update(id, { x, y }),
+                                select: selectCallout,
+                                tapPicture: togglePreview,
+                              }
+                            : undefined
+                        }
+                        timeMs={values.timeMs}
+                        style={captionStyle}
+                        previewGesture={zoom.overlay}
+                        width={playerSize.width}
+                        height={playerSize.height}
+                        onPickUp={ctl.pause}
+                        onMove={canEditOverlay ? moveCaptions : undefined}
+                        onTap={canEditOverlay ? () => onCaptionTap(values.timeMs.get()) : undefined}
                       />
                     </View>
-                    <Animated.View
-                      style={[
-                        StyleSheet.absoluteFill,
-                        { backgroundColor: previewBackground },
-                        coverStyle,
-                      ]}
-                      pointerEvents="none"
-                    />
-                    {(captions.lines.length > 0 || visibleArrows.length > 0) && (
-                      <View
-                        style={StyleSheet.absoluteFill}
-                        pointerEvents={canEditOverlay ? 'box-none' : 'none'}
-                        accessibilityElementsHidden={!canEditOverlay}
-                        importantForAccessibility={canEditOverlay ? 'auto' : 'no-hide-descendants'}>
-                        <SkiaCaption
-                          lines={captions.lines}
-                          callouts={visibleArrows}
-                          calloutInteraction={
-                            callouts.ready &&
-                            canEditOverlay &&
-                            !callouts.failedPlacement &&
-                            !history.busy &&
-                            !playBlocked
-                              ? {
-                                  selectedId: arrow?.id,
-                                  pickUp: ctl.pause,
-                                  move: (id, x, y) => callouts.update(id, { x, y }),
-                                  select: selectCallout,
-                                  tapPicture: togglePreview,
-                                }
-                              : undefined
-                          }
-                          timeMs={values.timeMs}
-                          style={captionStyle}
-                          previewGesture={zoom.overlay}
-                          width={playerSize.width}
-                          height={playerSize.height}
-                          onPickUp={ctl.pause}
-                          onMove={canEditOverlay ? moveCaptions : undefined}
-                          onTap={
-                            canEditOverlay ? () => onCaptionTap(values.timeMs.get()) : undefined
-                          }
-                        />
-                      </View>
-                    )}
-                  </Animated.View>
-                )}
-              </View>
-            </GestureDetector>
-            {jumps.feedback && <FullScreenJumps feedback={jumps.feedback} />}
+                  )}
+                </Animated.View>
+              )}
+            </PreviewSurface>
             {showPreview && previewBeatName && (
               <View pointerEvents="none" style={[styles.cover, picture, styles.previewBeatInset]}>
                 <View testID="editor.preview-beat" style={styles.previewBeat}>
@@ -2469,29 +2364,16 @@ export function EditorScreen({
         </View>
 
         {fullScreen ? (
-          <GlassPill
-            tintColor="rgba(0,0,0,0.6)"
-            onLayout={({ nativeEvent }) => setControlsHeight(nativeEvent.layout.height)}
-            style={[styles.fullScreenControls, { bottom: Math.max(insets.bottom, 12) }]}>
-            <FullScreenScrubber
-              ctl={ctl}
-              values={values}
-              layout={layout}
-              targets={snapTargets}
-              disabled={!playPicture}
-              onScrub={jumps.clear}
-              onJump={jumps.onAction}
-            />
-            <View style={[styles.fullScreenRow, wrapTransport && styles.wrappedTransport]}>
-              {times}
-              <View style={styles.fullScreenButtons}>
-                {zoomButton}
-                {play}
-                {rateButton}
-                {screenButton}
-              </View>
-            </View>
-          </GlassPill>
+          <FullScreenControls
+            {...playback}
+            ctl={ctl}
+            targets={snapTargets}
+            disabled={!playPicture}
+            onScrub={jumps.clear}
+            onJump={jumps.onAction}
+            onHeight={setControlsHeight}
+            action={screenButton}
+          />
         ) : (
           <Pressable
             importantForAccessibility={behindCrop}
@@ -3179,25 +3061,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
-  fullScreenControls: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    borderRadius: 24,
-    paddingHorizontal: 14,
-    paddingBottom: 6,
-  },
-  fullScreenRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  fullScreenButtons: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   add: { position: 'absolute', end: ADD_INSET, bottom: 0 },
   screenStop: { alignItems: 'center', paddingVertical: 4 },
   preview: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  previewSurface: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
   cover: { position: 'absolute' },
   previewBeatInset: { alignItems: 'flex-start', padding: 8 },
   previewBeat: {
@@ -3214,13 +3080,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  times: { flexDirection: 'row', alignItems: 'center' },
-  splitTimes: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
-  // Only the timer may shrink below the width of the group across from it.
   narrationSide: { flex: 1 },
-  inlineTimes: { flexBasis: 3 * 44, flexGrow: 1, flexShrink: 1 },
   wrappedTransport: { flexDirection: 'column', alignItems: 'stretch' },
-  wrappedTimes: { justifyContent: 'center' },
   timeAndRate: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -3230,19 +3091,5 @@ const styles = StyleSheet.create({
   },
   wrappedCellStart: { flexBasis: 3 * 44, flexGrow: 1, flexDirection: 'row', alignItems: 'center' },
   wrappedRow: { flexDirection: 'row', alignItems: 'center' },
-  time: {
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-    padding: 0,
-    margin: 0,
-  },
-  timeNow: { minWidth: 46 },
-  play: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playBlocked: { opacity: 0.4 },
   tools: { justifyContent: 'center' },
 });

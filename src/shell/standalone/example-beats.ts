@@ -23,7 +23,3 @@ export function exampleBeats(bytes: Uint8Array): ExampleBeat[] {
     return { title, startMs };
   });
 }
-
-export function activeBeat(beats: ExampleBeat[], seconds: number) {
-  return beats.findLastIndex((beat) => beat.startMs <= seconds * 1000);
-}

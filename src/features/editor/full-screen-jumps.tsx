@@ -32,7 +32,7 @@ export const jumpActions = [
 
 export function useFullScreenJumps(
   enabled: boolean,
-  ctl: PreviewTransport['ctl'],
+  ctl: Pick<PreviewTransport['ctl'], 'getPlayheadMs' | 'jumpPreviewTo'>,
   layout: TimelineLayout,
   bounds: { width: number; top: number; bottom: number },
 ) {

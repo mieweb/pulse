@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src https://pulse.os.mieweb.org/pulsevault/artifacts/" />
+    <meta name="color-scheme" content="dark" />
+    <title>Watch a shared video · Pulse Camera</title>
+    <link rel="icon" href="assets/icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      body {
+        min-height: 100svh;
+        display: grid;
+        align-items: center;
+        background: radial-gradient(ellipse at top, #211b22, var(--bg) 65%);
+      }
+      main {
+        width: min(100%, 52rem);
+        margin: 0 auto;
+        padding: max(1.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+          max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 650;
+      }
+      header img {
+        width: 2rem;
+        height: 2rem;
+        border-radius: 0.5rem;
+      }
+      h1 {
+        margin: 1.2rem 0 1rem;
+        font-size: clamp(1.65rem, 4vw, 2.4rem);
+        line-height: 1.15;
+      }
+      .player {
+        display: block;
+        width: 100%;
+        aspect-ratio: auto 16 / 9;
+        max-height: 62svh;
+        object-fit: contain;
+        background: #000;
+        border: 1px solid var(--border);
+        border-radius: 1rem;
+      }
+      .actions {
+        margin-top: 1rem;
+        display: grid;
+        justify-items: center;
+        gap: 1rem;
+      }
+      .app-link {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 3rem;
+        padding: 0.65rem 1.4rem;
+        border-radius: 0.85rem;
+        background: #ff695e;
+        color: #20100f;
+        font-weight: 700;
+        text-align: center;
+        text-decoration: none;
+      }
+      .app-link:hover {
+        background: #ff847c;
+      }
+      .error {
+        color: var(--text-dim);
+      }
+      .fallback {
+        text-align: center;
+      }
+      .fallback a {
+        display: inline-block;
+        padding: 0.55rem;
+        color: var(--text);
+      }
+      a:focus-visible {
+        outline: 3px solid #fff;
+        outline-offset: 3px;
+      }
+      [hidden] {
+        display: none;
+      }
+      @media (max-width: 34rem) {
+        .app-link {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><img src="assets/icon.png" alt="" width="32" height="32" />Pulse Camera</header>
+      <h1 id="title">Shared video</h1>
+      <noscript><p class="error">Enable JavaScript to open this watch link.</p></noscript>
+      <p id="invalid" class="error" hidden>
+        Ask the person who shared this video to send the full watch link.
+      </p>
+      <div id="watch" hidden>
+        <video
+          id="video"
+          class="player"
+          controls
+          playsinline
+          preload="metadata"
+          aria-label="Shared video"></video>
+        <div class="actions">
+          <div id="fallback" class="fallback" hidden>
+            <p class="error" role="status">This video couldn’t play here.</p>
+            <a id="direct" rel="noreferrer">Open video directly</a>
+          </div>
+          <a id="app" class="app-link" rel="noreferrer">Open in Pulse Camera</a>
+        </div>
+      </div>
+    </main>
+    <script src="watch.js"></script>
+  </body>
+</html>

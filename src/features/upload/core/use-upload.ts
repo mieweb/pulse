@@ -13,10 +13,10 @@ import { useDraftUploadState } from './use-uploads';
  * and how one is spent are the shell's provider's (`UploadStrategyContext`; the
  * picked target comes from `useUploadTargets`). It hands the actual
  * upload to the module-scope `uploads` manager (see `upload-manager.ts`):
- * leaving the screen doesn't abort the upload. There is no retry: a failed
- * upload unpairs the draft, and a new target is the retry.
+ * leaving the screen keeps the transfer running. A paused publish retains the selected
+ * reservation for Retry. Cancel releases the draft.
  *
- * `state` is the manager's LIVE per-draft state (uploading, this session only)
+ * `state` is the manager's live per-draft state, including paused transfers
  * via `useSyncExternalStore`. `mergedRef` is read only at claim time — the merge
  * is done by the time Upload is tappable — and captured into the session the
  * manager runs.

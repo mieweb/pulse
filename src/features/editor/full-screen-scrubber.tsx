@@ -25,7 +25,9 @@ export function FullScreenScrubber({
   disabled,
   onScrub,
   onJump,
-}: Pick<PreviewTransport, 'ctl' | 'values'> & {
+}: {
+  ctl: Pick<PreviewTransport['ctl'], 'beginPreviewScrub' | 'endPreviewScrub'>;
+  values: Pick<PreviewTransport['values'], 'timeMs'>;
   layout: TimelineLayout;
   targets: readonly number[];
   disabled: boolean;

@@ -78,6 +78,28 @@ describe('checkCapabilities', () => {
     expect(result.ok && result.protocol).toBe(2);
   });
 
+  it('reads the opt-in and per-file ceiling of an anonymous Vault', async () => {
+    respond(
+      range(2, 2, {
+        anonymousReservations: true,
+        viewLinks: true,
+        maxUploadSize: 10 * 1024 * 1024,
+      }),
+    );
+    const result = await checkCapabilities('https://vault.example.org');
+    expect(result.ok && result.capabilities).toMatchObject({
+      anonymousReservations: true,
+      viewLinks: true,
+      maxUploadSize: 10485760,
+    });
+  });
+
+  it('ignores malformed optional discovery fields', async () => {
+    respond(range(2, 2, { anonymousReservations: 'true', maxUploadSize: -1 }));
+    const result = await checkCapabilities('https://vault.example.org');
+    expect(result.ok && result.capabilities).toEqual(range(2, 2));
+  });
+
   it('refuses a server that only speaks newer protocols (the app is too old)', async () => {
     respond(range(3, 3));
     await expect(checkCapabilities('https://vault.example.org')).resolves.toEqual({

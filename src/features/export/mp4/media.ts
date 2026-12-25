@@ -12,6 +12,7 @@ import {
   type Atom,
   type Extent,
 } from './boxes';
+import { normalizeAndroidAacPreroll } from './aac-preroll';
 import { checkPresentation } from './presentation';
 
 export type Chunk = { source: number; length: number; offsets: Buffer; index: number };
@@ -131,12 +132,13 @@ export function mediaTrack(track: Atom[], media: Extent[], movieScale: number, m
   if (!(required(track, 'tkhd').readUInt32BE(0) & 1)) return null;
   const minf = children(required(mdia, 'minf'));
   const tables = children(required(minf, 'stbl'));
-  const { chunks, newOffsets, count, sampleCount } = mediaChunks(tables, media);
   const tkhd = stripDates(required(track, 'tkhd'));
   const id = tkhd.readUInt32BE(tkhd[0] ? 20 : 12);
   const mdhd = stripDates(required(mdia, 'mdhd'));
   const editBox = track.find((item) => item.type === 'edts');
-  const edit = editBox ? required(children(editBox.data), 'elst') : null;
+  const sourceEdit = editBox ? required(children(editBox.data), 'elst') : null;
+  const edit = type === 'soun' ? normalizeAndroidAacPreroll(tables, sourceEdit, mdhd) : sourceEdit;
+  const { chunks, newOffsets, count, sampleCount } = mediaChunks(tables, media);
   const trackTicks = tkhd[0] ? read64(tkhd, 28) : tkhd.readUInt32BE(20);
   const mediaScale = mdhd.readUInt32BE(mdhd[0] ? 20 : 12);
   checkPresentation(
