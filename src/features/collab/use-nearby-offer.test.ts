@@ -2,13 +2,16 @@ import { beforeEach, expect, it, jest } from '@jest/globals';
 import { requireOptionalNativeModule } from 'expo';
 
 import { makeInvitation, randomId } from './access';
+import { deviceLinks, makeDeviceInvitation } from './device-links';
 import { sharing } from './sharing';
-import { createNearbyOffer } from './use-nearby-offer';
+import { createDeviceOffer, createNearbyOffer } from './use-nearby-offer';
 
 jest.mock('expo', () => {
   const native = {
     addListener: jest.fn(() => ({ remove: jest.fn() })),
     browseNearby: jest.fn(),
+    browseDevices: jest.fn(),
+    offerDevice: jest.fn(),
     offerNearby: jest.fn(),
     requestNearby: jest.fn(),
     approveNearby: jest.fn(),
@@ -17,6 +20,7 @@ jest.mock('expo', () => {
   };
   return { requireOptionalNativeModule: () => native };
 });
+jest.mock('./private-record', () => ({}));
 jest.mock('./sharing', () => ({
   sharing: {
     getSnapshot: jest.fn(),
@@ -31,6 +35,8 @@ const native = requireOptionalNativeModule('PulseNearby') as unknown as {
   addListener: jest.Mock<(name: string, cb: (event: unknown) => void) => { remove: jest.Mock }>;
   offerNearby: jest.Mock<(id: string, name: string) => void>;
   browseNearby: jest.Mock<(id: string) => void>;
+  browseDevices: jest.Mock<(id: string) => void>;
+  offerDevice: jest.Mock<(id: string, name: string) => void>;
   requestNearby: jest.Mock;
   approveNearby: jest.Mock;
   declineNearby: jest.Mock;
@@ -199,4 +205,79 @@ it('supports Unicode names but rejects hidden direction controls before going on
   emit({ type: 'offers', offers: [offer] });
   session.request(offer.id, 'Pat\u2066', jest.fn());
   expect(native.requestNearby).not.toHaveBeenCalled();
+});
+
+function findDevice() {
+  const finder = createDeviceOffer();
+  finder.browse();
+  const emit = emitFor(native.browseDevices.mock.calls.at(-1)![0]);
+  emit({ type: 'offers', offers: [offer] });
+  finder.request(offer.id, 'My tablet');
+  emit({ type: 'verify', code });
+  return { finder, emit };
+}
+
+it.each([true, false])(
+  'requires confirmation on the finder too (finder first: %s)',
+  async (first) => {
+    const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+    const { finder, emit } = findDevice();
+    const invitation = makeDeviceInvitation();
+    const receive = () => emit({ type: 'invitation', invitation });
+    if (first) finder.approve();
+    else receive();
+    expect(link).not.toHaveBeenCalled();
+    expect(finder.getSnapshot()).toMatchObject({ kind: 'verify', code });
+    expect(JSON.stringify(finder.getSnapshot())).not.toContain(invitation);
+    if (first) receive();
+    else finder.approve();
+    finder.approve();
+    receive();
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledWith(invitation, offer.name, false);
+    await Promise.resolve();
+    expect(finder.getSnapshot().kind).toBe('sent');
+    expect(sharing.join).not.toHaveBeenCalled();
+    link.mockRestore();
+  },
+);
+
+it('does not treat a project invitation as a personal link or reuse an abandoned session', () => {
+  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+  const { finder, emit } = findDevice();
+  finder.approve();
+  emit(invitation);
+  expect(finder.getSnapshot().kind).toBe('error');
+  const next = findDevice();
+  next.emit({ type: 'invitation', invitation: makeDeviceInvitation() });
+  next.finder.stop();
+  next.finder.approve();
+  expect(link).not.toHaveBeenCalled();
+  expect(sharing.join).not.toHaveBeenCalled();
+  link.mockRestore();
+});
+
+it('issues a separate credential only after a match and waits for the linked peer', async () => {
+  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+  const cancel = jest.spyOn(deviceLinks, 'cancelLink');
+  const shown = createDeviceOffer();
+  shown.offer(' Phone ');
+  const emit = emitFor(native.offerDevice.mock.calls.at(-1)![0]);
+  emit(asked);
+  expect(native.approveNearby).not.toHaveBeenCalled();
+  shown.approve();
+  const code = native.approveNearby.mock.calls.at(-1)![2];
+  expect(code).toMatch(/^pulsecam:\/\/device#1\./);
+  expect(link).not.toHaveBeenCalled();
+  emit({ type: 'sent' });
+  expect(shown.getSnapshot().kind).toBe('joining');
+  expect(link).toHaveBeenCalledWith(code, asked.name, true);
+  shown.stop();
+  expect(cancel).toHaveBeenCalledWith(code);
+  await Promise.resolve();
+  expect(shown.getSnapshot().kind).toBe('idle');
+  expect(sharing.invite).not.toHaveBeenCalled();
+  expect(sharing.cancelInvitation).not.toHaveBeenCalled();
+  link.mockRestore();
+  cancel.mockRestore();
 });

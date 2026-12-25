@@ -67,6 +67,8 @@ class PulseNearbyModule : Module() {
 
     Function("offerNearby") { session: String, name: String -> offers.offerNearby(session, name) }
     Function("browseNearby") { session: String -> offers.browseNearby(session) }
+    Function("offerDevice") { session: String, name: String -> offers.offerNearby(session, name, OfferPurpose.DEVICE) }
+    Function("browseDevices") { session: String -> offers.browseNearby(session, OfferPurpose.DEVICE) }
     Function("requestNearby") { session: String, offer: String, name: String ->
       offers.requestNearby(session, offer, name)
     }

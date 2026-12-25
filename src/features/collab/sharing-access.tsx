@@ -187,12 +187,13 @@ export function Access({
       />
     );
   if (panel && panel.kind !== 'activity') {
-    const [title, message, confirm] = confirmation(panel);
+    const [title, message, confirm] = confirmation(panel, hasDraft);
     return (
       <Page
         title={title}
         back={cancel}
         backLabel="Cancel"
+        showSyncingGuide={panel.kind === 'leave'}
         error={error}
         action={{
           label: confirm,
@@ -215,6 +216,9 @@ export function Access({
         }}>
         <Status session={session} />
         <ThemedText>{message}</ThemedText>
+        {panel.kind === 'leave' && (
+          <ThemedText>To sync later, tap Cancel and reconnect to a host.</ThemedText>
+        )}
       </Page>
     );
   }
@@ -225,6 +229,7 @@ export function Access({
       title="Sharing"
       back={onBack}
       backLabel="Done"
+      showSyncingGuide
       action={
         nextTrim
           ? {
@@ -369,7 +374,10 @@ export function Access({
   );
 }
 
-function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' | 'activity' }>) {
+function confirmation(
+  panel: Exclude<Panel, { kind: 'code' | 'trim' | 'activity' }>,
+  hasDraft: boolean,
+) {
   switch (panel.kind) {
     case 'invite':
       return panel.role === 'host'
@@ -404,7 +412,9 @@ function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' | 'activity'
     case 'leave':
       return [
         'Leave this Pulse?',
-        'This device will stop syncing. Your local work stays on this device, including edits that haven’t been sent.',
+        hasDraft
+          ? 'If you leave, your draft and unsent edits stay on this device and won’t sync again.'
+          : 'If you leave now, the download will stop and you won’t have a draft to edit.',
         'Leave Pulse',
       ];
   }

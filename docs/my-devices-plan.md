@@ -1,0 +1,80 @@
+# Pulse My Devices plan
+
+Link your own devices once and choose what each can sync. The goal is for an iPhone, iPad, Android
+phone or tablet, Mac or Windows PC to sync directly with another linked device over the local
+network. Phones and tablets work together without a desktop. Pulse Desktop will join the same
+group on Mac first, then on Windows.
+
+**Available now.** On iPhone, iPad and Android, open
+[About → My Devices](persistence.md#link-your-own-devices) to link two devices by comparing
+six digits. Pulse saves the link, reconnects when both apps are open and lets you unlink.
+Link each pair directly. A link shares no projects and grants no capture or model access.
+
+**Planned.** Add project choices to each link using the [collaboration engine](../src/features/collab/README.md)
+for history, recordings and offline edits. Until then, use
+[Collaborate](persistence.md#edit-a-pulse-together) for each project you want to edit on another
+device. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
+
+## Two ways to connect
+
+Choose by the access you want to grant. Pulse Desktop will support both choices. For example, link
+your personal Mac under **My Devices** or invite a studio computer to one draft through
+**Collaborate**. Neither choice gives the desktop control of another device. An existing
+Desktop remote pairing keeps its original permissions.
+
+**My Devices** links devices you own. They reconnect automatically on the local network until
+you unlink them. The planned sync settings apply to each device separately.
+
+- **No projects** is the default. Linking alone shares no projects.
+- **Selected projects.** Choose which projects this device syncs.
+- **All my projects.** Sync every project you own, including ones you create later. Exclude
+  projects someone else shared with you.
+
+Grant capture and model access separately. Enabling project sync grants neither permission.
+
+**Collaborate** invites a guest to [edit one Pulse](persistence.md#edit-a-pulse-together).
+The planned access choices are one session, until a date or until revoked. Guests can’t browse the
+library, control devices or run models. When access ends, syncing stops. Guests can keep
+recordings they already received.
+
+## Milestones
+
+- [ ] **Link once.** Add nearby discovery and six-digit confirmation to My Devices on iPhone,
+      iPad and Android. Keep QR pairing as a fallback.
+  - [x] [Verify linking, relaunch, automatic reconnection and unlinking on iPhone and iPad simulators](one-handed-navigation.md#my-devices).
+  - [ ] Verify linking and reconnection between Android and iOS over a local network.
+  - [ ] Add QR linking for personal devices and test it with nearby discovery unavailable.
+- [ ] **Integrate Pulse Desktop.** Support both personal and guest access on Mac, then Windows.
+      Preserve existing [Desktop remote pairings](../remote%20plan.md#lan-pairing-and-recording)
+      and pending takes without granting new permissions.
+- [ ] **Manage access.** Add per-device sync settings under My Devices. Add guest
+      expiration and revocation under Collaborate. Verify that automatic sync skips guest projects.
+- [ ] **Capture from the Mac.** In an iPhone project, choose **+ → Mac display**, preview the
+      selected region and hold to narrate. Verify that the [recorded take](../remote%20plan.md)
+      appears once on each timeline and plays with narration, even after a transfer retry.
+- [ ] **Edit across devices.** Check playback, trimming, reordering, narration and undo. Disconnect,
+      edit offline and reconnect. Verify the same cut and audio on each authorized device.
+- [ ] **Enable Mac processing.** Run Qwen3-TTS and LLM jobs locally on the Mac. Let Astra propose
+      edits through MCP only for an authorized project. Preview each proposal and require approval
+      before changing the timeline.
+
+## Acceptance tests
+
+- [ ] **Mobile only.** Link an iPhone, iPad and Galaxy. Verify that no projects sync by default.
+      Sync all owned projects to the iPad and only one to the Galaxy. Record in that project on
+      iPhone. Once both devices have the take, take the iPhone offline and trim on iPad.
+      Verify the Galaxy receives the trim directly from the iPad and sees only the selected
+      project. Reconnect the iPhone and verify the trim there.
+      Create another project on iPhone and join one as a guest. Only the new project you own
+      should appear on the iPad. Neither should appear on the Galaxy.
+- [ ] **Desktop access.** Run each case separately with two projects on iPhone and an iPad
+      linked to both. Start with a desktop that has no access to either project.
+  - [ ] **Personal desktop.** Link it in **My Devices**. Verify that nothing syncs until you
+        select the first project. Check that capture and model access still require separate
+        grants. Unlink the desktop in **My Devices**.
+  - [ ] **Guest desktop.** Invite it to the first project through **Collaborate**. Check that
+        it can edit that project but cannot browse the library, control a device or run
+        models. End its guest access in **Collaborate**. Repeat with guest access that expires on a chosen date.
+  - In each case, verify that the second project stays private throughout. After access ends,
+    reconnect the desktop and record a new take in the first project on iPhone. The iPad should
+    receive it. The desktop may keep earlier recordings but should receive nothing new.

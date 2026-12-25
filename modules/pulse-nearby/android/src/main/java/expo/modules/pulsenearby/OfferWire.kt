@@ -14,11 +14,20 @@ import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 
+// The TXT version separates discovery. Bind that choice to the comparison code,
+// sealed messages and invitation type even if the listing is mislabelled.
+internal enum class OfferPurpose(val version: String, val context: String, prefix: String) {
+  PROJECT("1", "pulse-offer/v1/", "(?:pulsecam|pulsenearby)://nearby"),
+  DEVICE("2", "pulse-device/v1/", "pulsecam://device");
+
+  private val invitation = Regex("""$prefix#1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-9]{13}""")
+  fun validInvitation(text: String) = invitation.matches(text)
+}
+
 // Match the Apple offer protocol in ios/NearbyOffers.swift. Only a one-time invitation
-// travels over this socket. The authenticated editing channel redeems it separately.
+// travels over this socket. The authenticated channel redeems it separately.
 internal object OfferWire {
   private val id = Regex("[0-9a-f]{32}")
-  private val invitation = Regex("""(?:pulsecam|pulsenearby)://nearby#1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-9]{13}""")
   private val random = SecureRandom()
 
   fun validId(text: String) = id.matches(text)
@@ -32,44 +41,42 @@ internal object OfferWire {
     } && Charsets.UTF_8.newEncoder().canEncode(name)
   }
 
-  fun validInvitation(text: String) = invitation.matches(text)
-
   private fun hash(key: ByteArray) = MessageDigest.getInstance("SHA-256").digest(key)
   private fun read(socket: Socket, count: Int) =
     ByteArray(count).also { DataInputStream(socket.getInputStream()).readFully(it) }
 
-  fun request(socket: Socket, offer: String, owner: String, name: String): OfferKeys {
+  fun request(socket: Socket, offer: String, owner: String, name: String, purpose: OfferPurpose): OfferKeys {
     require(validName(name))
     val guest = X25519PrivateKeyParameters(random)
     val publicKey = guest.generatePublicKey().encoded
     // Commit before seeing the owner's public key. Neither side gets to pick its key
     // after learning the other's in order to choose the displayed comparison code.
     socket.getOutputStream().write(hash(publicKey))
-    val keys = OfferKeys(guest, read(socket, 32), offer, owner, isOwner = false)
+    val keys = OfferKeys(guest, read(socket, 32), offer, owner, isOwner = false, purpose = purpose)
     socket.getOutputStream().write(publicKey + keys.seal(name, "name"))
     return keys
   }
 
-  fun accept(socket: Socket, offer: String, owner: String): Pair<String, OfferKeys> {
+  fun accept(socket: Socket, offer: String, owner: String, purpose: OfferPurpose): Pair<String, OfferKeys> {
     val commitment = read(socket, 32)
     val host = X25519PrivateKeyParameters(random)
     socket.getOutputStream().write(host.generatePublicKey().encoded)
     val guest = read(socket, 32)
     require(MessageDigest.isEqual(hash(guest), commitment))
-    val keys = OfferKeys(host, guest, offer, owner, isOwner = true)
+    val keys = OfferKeys(host, guest, offer, owner, isOwner = true, purpose = purpose)
     val name = keys.open(read(socket, OfferKeys.FRAME_SIZE), "name")
     require(validName(name))
     return name to keys
   }
 
   fun answer(socket: Socket, keys: OfferKeys, text: String?) {
-    require(text == null || validInvitation(text))
+    require(text == null || keys.purpose.validInvitation(text))
     socket.getOutputStream().write(keys.seal(text.orEmpty(), "answer"))
   }
 
   fun receiveAnswer(socket: Socket, keys: OfferKeys): String? {
     val reply = keys.open(read(socket, OfferKeys.FRAME_SIZE), "answer")
-    require(reply.isEmpty() || validInvitation(reply))
+    require(reply.isEmpty() || keys.purpose.validInvitation(reply))
     socket.getOutputStream().write(keys.seal("received", "receipt"))
     return reply.ifEmpty { null }
   }
@@ -85,6 +92,7 @@ internal class OfferKeys(
   offer: String,
   owner: String,
   isOwner: Boolean,
+  val purpose: OfferPurpose,
 ) {
   companion object {
     // CryptoKit's combined representation: nonce, padded payload, authentication tag.
@@ -101,7 +109,7 @@ internal class OfferKeys(
   init {
     val localKey = local.generatePublicKey().encoded
     val publicKeys = if (isOwner) localKey + remote else remote + localKey
-    val context = "pulse-offer/v1/$offer".toByteArray() + publicKeys + owner.toByteArray()
+    val context = (purpose.context + offer).toByteArray() + publicKeys + owner.toByteArray()
     val shared = ByteArray(32)
     local.generateSecret(X25519PublicKeyParameters(remote, 0), shared, 0)
     fun derive(purpose: String): ByteArray {

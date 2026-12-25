@@ -4,7 +4,7 @@ import { getLinkingURL } from 'expo-linking';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { PulseCore } from '@/core/pulse-core';
 import { StandaloneRecovery } from '@/core/recovery/standalone-recovery';
@@ -15,6 +15,7 @@ import {
 } from '@/core/status-bar/status-bar-stack';
 import { expoDb } from '@/db/client';
 import { type BuildConfig, readBuildInfo } from '@/features/about/build-info';
+import { deviceLinks } from '@/features/collab/device-links';
 import { sharing } from '@/features/collab/sharing';
 import {
   removeLeftoverRestores,
@@ -100,6 +101,13 @@ function ThemedNavigation() {
       void sharing.start().catch(() => {
         // Sharing surfaces the service error and provides a retry.
       });
+    const updateLinks = (state: string) => deviceLinks.setActive(state === 'active');
+    updateLinks(AppState.currentState);
+    const subscription = AppState.addEventListener('change', updateLinks);
+    return () => {
+      subscription.remove();
+      deviceLinks.setActive(false);
+    };
   }, []);
   // The full-screen screens (recorder, editor, export, welcome) appear and go at once, like a
   // camera app's: no slide up from the bottom. The sheets keep the system's own presentation.
@@ -119,6 +127,7 @@ function ThemedNavigation() {
             <Stack.Screen name="ios-setup" options={fullScreen} />
             <Stack.Screen name="capture-beat" options={fullScreen} />
             <Stack.Screen name="join-pulse" options={fullScreen} />
+            <Stack.Screen name="my-devices" options={fullScreen} />
             <Stack.Screen name="recorder" options={fullScreen} />
             <Stack.Screen
               name="new-project"

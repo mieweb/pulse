@@ -125,6 +125,19 @@ class NearbyDiscoveryTest {
     }
   }
 
+  @Test fun deviceOffersNeverFallBackToUnversionedAwareListings() {
+    val events = LinkedBlockingQueue<Map<String, Any>>()
+    val offers = NearbyOffers(::offline, wifi) { events.add(it) }
+    try {
+      offers.offerNearby(channel, "Owner", OfferPurpose.DEVICE)
+      assertEquals("error", events.next()["type"])
+      offers.browseNearby(channel, OfferPurpose.DEVICE)
+      assertEquals("error", events.next()["type"])
+    } finally {
+      offers.destroy()
+    }
+  }
+
   @Test fun noLanOfferStillRequiresComparisonAndApproval() {
     val hostEvents = LinkedBlockingQueue<Map<String, Any>>()
     val guestEvents = LinkedBlockingQueue<Map<String, Any>>()

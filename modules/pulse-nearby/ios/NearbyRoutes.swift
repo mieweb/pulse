@@ -50,7 +50,7 @@ final class NearbyPublisher {
     return false
   }
 
-  func start(service: String, id: String, name: String?, parameters: NWParameters,
+  func start(service: String, id: String, name: String?, offerVersion: String = "1", parameters: NWParameters,
              queue: DispatchQueue, aware: NearbyAwareRouting?,
              ready: @escaping () -> Void, failed: @escaping () -> Void,
              accept: @escaping (NWConnection) -> Void) {
@@ -88,7 +88,7 @@ final class NearbyPublisher {
       catch { retry(); return }
       server = listener
       var ad = NWListener.Service(name: id, type: service, domain: "local.",
-                                  txtRecord: name.map { NWTXTRecord(["v": "1", "name": $0]).data })
+                                  txtRecord: name.map { NWTXTRecord(["v": offerVersion, "name": $0]).data })
       ad.noAutoRename = true
       listener.service = ad
       listener.newConnectionHandler = { [weak self, weak listener] peer in
@@ -150,6 +150,7 @@ final class NearbyRoutes {
     var cancel: (() -> Void)?
   }
   private let service: String
+  private let offerVersion: String
   private let queue: DispatchQueue
   private let aware: NearbyAwareRouting?
   private let parameters: NWParameters
@@ -175,8 +176,10 @@ final class NearbyRoutes {
     }
   }
 
-  init(service: String, parameters: NWParameters, queue: DispatchQueue, aware: NearbyAwareRouting?) {
+  init(service: String, offerVersion: String = "1", parameters: NWParameters, queue: DispatchQueue,
+       aware: NearbyAwareRouting?) {
     self.service = service
+    self.offerVersion = offerVersion
     self.parameters = parameters
     self.queue = queue
     self.aware = aware
@@ -282,7 +285,7 @@ final class NearbyRoutes {
       for result in matches {
         guard case let .service(id, _, _, _) = result.endpoint else { continue }
         if offers {
-          guard case let .bonjour(txt) = result.metadata, txt["v"] == "1",
+          guard case let .bonjour(txt) = result.metadata, txt["v"] == self.offerVersion,
                 let name = txt["name"] else { continue }
           names[id] = name
         } else if id == self.target?.id { names[id] = "" }

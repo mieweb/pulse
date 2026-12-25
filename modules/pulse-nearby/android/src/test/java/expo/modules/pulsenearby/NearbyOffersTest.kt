@@ -1,6 +1,7 @@
 package expo.modules.pulsenearby
 
 import java.net.Socket
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
 import org.junit.After
@@ -13,6 +14,7 @@ class NearbyOffersTest {
   private val owner = Device("a".repeat(32))
   private val guest = Device("b".repeat(32))
   private val invitation = "pulsecam://nearby#1.${"c".repeat(32)}.${"d".repeat(64)}.1800000000000"
+  private val deviceInvitation = invitation.replace("://nearby#", "://device#")
 
   private inner class Device(val id: String) {
     private val events = LinkedBlockingQueue<Map<String, Any>>()
@@ -31,14 +33,15 @@ class NearbyOffersTest {
     guest.offers.destroy()
   }
 
-  private fun request(): String {
-    owner.offers.offerNearby(owner.id, "Anna")
+  private fun request(purpose: OfferPurpose = OfferPurpose.PROJECT): String {
+    owner.offers.offerNearby(owner.id, "Anna", purpose)
     val ad = checkNotNull(lan.advertised.poll(5, SECONDS))
-    assertEquals(mapOf("v" to "1", "name" to "Anna"), ad.attributes)
+    val version = if (purpose == OfferPurpose.PROJECT) "1" else "2"
+    assertEquals(mapOf("v" to version, "name" to "Anna"), ad.attributes)
     assertTrue(OfferWire.validId(ad.name))
     // A guest disconnecting during the handshake cannot consume the offer.
     Socket(ad.address.address, ad.address.port).close()
-    guest.offers.browseNearby(guest.id)
+    guest.offers.browseNearby(guest.id, purpose)
     assertEquals(listOf(mapOf("id" to ad.name, "name" to "Anna")), guest.next("offers")["offers"])
     guest.offers.requestNearby(guest.id, ad.name, "凯")
     val verify = guest.next("verify")
@@ -56,6 +59,38 @@ class NearbyOffersTest {
     owner.offers.approveNearby(owner.id, request, invitation)
     assertEquals(invitation, guest.next("invitation")["invitation"])
     owner.next("sent")
+  }
+
+  @Test fun deviceLinkRequiresComparisonAndDeliversOnlyTheApprovedDeviceInvitation() {
+    owner.offers.approveNearby(owner.id, request(OfferPurpose.DEVICE), deviceInvitation)
+    assertEquals(deviceInvitation, guest.next("invitation")["invitation"])
+    owner.next("sent")
+  }
+
+  @Test fun rejectsApprovalForAnotherPurpose() {
+    for ((purpose, wrong) in listOf(OfferPurpose.PROJECT to deviceInvitation, OfferPurpose.DEVICE to invitation)) {
+      owner.offers.approveNearby(owner.id, request(purpose), wrong)
+      owner.next("error")
+      guest.next("ended")
+    }
+  }
+
+  @Test fun eachBrowserSeesOnlyItsOwnVersion() {
+    val queue = Executors.newSingleThreadScheduledExecutor()
+    val network = lan.network(queue)
+    try {
+      for (version in listOf("3", "1", "2")) {
+        network.advertise("_pulse-offer._tcp", version.repeat(32), 1000, mapOf("v" to version, "name" to "Anna")) {}
+      }
+      for ((purpose, version) in listOf(OfferPurpose.PROJECT to "1", OfferPurpose.DEVICE to "2")) {
+        guest.offers.browseNearby(guest.id, purpose)
+        assertEquals(listOf(mapOf("id" to version.repeat(32), "name" to "Anna")), guest.next("offers")["offers"])
+        guest.offers.stopNearby(guest.id)
+        guest.next("ended")
+      }
+    } finally {
+      queue.shutdownNow()
+    }
   }
 
   @Test fun guestReceivesDeclineAndOwnerEnds() {

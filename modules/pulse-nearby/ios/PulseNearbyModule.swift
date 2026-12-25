@@ -31,6 +31,10 @@ public final class PulseNearbyModule: Module {
       self.offers.offerNearby(session: session, name: name)
     }
     Function("browseNearby") { (session: String) in self.offers.browseNearby(session: session) }
+    Function("offerDevice") { (session: String, name: String) in
+      self.offers.offerDevice(session: session, name: name)
+    }
+    Function("browseDevices") { (session: String) in self.offers.browseDevices(session: session) }
     Function("requestNearby") { (session: String, offer: String, name: String) in
       self.offers.requestNearby(session: session, offer: offer, name: name)
     }

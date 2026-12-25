@@ -124,7 +124,18 @@ Bouncy Castle lightweight TLS API and Android network service discovery. The cod
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
 account verification. The owner identity in the document is fixed. Permissions are per device.
 
-- **Nearby offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
+- **[My Devices](../../../docs/persistence.md#link-your-own-devices)** uses a distinct
+  local-network offer (TXT version 2, separate key derivation context and invitation format).
+  Project offers keep version 1. Only project offers use the unversioned Wi-Fi Aware directory.
+  After both users confirm the six digits, [device links](device-links.ts) exchange installation
+  IDs over a dedicated authenticated Nearby channel. Each side stages the peer ID, display name,
+  listener role and pair credentials in a separate [device-private record](private-record.ts).
+  Only a peer acknowledgement promotes a staged link to the saved list. Startup discards any
+  interrupted enrollment. Saved links check the peer ID again on reconnect. The channel accepts
+  only identification, acknowledgement and unlink messages. It grants no project membership,
+  file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
+  either use of Nearby from replacing the other’s connections.
+- **Nearby project offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
   (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
   [Sharing](sharing-access.tsx) starts the two-minute announcement only when the hosting owner
@@ -329,7 +340,11 @@ a shared LAN, then without one. Check permission denial and revoked pairing, int
 large transfer and confirm the verified original resumes. Verify Apple peer-to-peer and
 Wi-Fi Aware separately by observing the selected path on the devices.
 
-The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
+The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery,
+matching codes, decline, cancellation and delivery on macOS. It runs project and personal offers
+together and rejects credentials for the wrong purpose. The [device tests](device-links.test.ts)
+cover persistence, reconnects, duplicate identities, failed writes, cancellation and channel
+isolation. See the [simulator checks](../../../docs/one-handed-navigation.md#my-devices).
 The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing,
 mixed versions, interrupted and bidirectional streams, restart and sending a final notice
 immediately before closing 12 connections. A stopped link
