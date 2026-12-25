@@ -28,6 +28,14 @@ the build and the date.
 
 ### Cordova upgrade and player checks
 
+On 2026-12-24, the Cordova Android 15.1.0 debug host ran with a local Release PulseKit
+from `48d51c11` on an Android 16 Pixel 6 emulator at default text size. A host `close()`
+left the [unsaved photo under review](../images/pulsekit-cordova/android-photo-review.png)
+past the five-second timeout and through a WebView reload. Explicit discard delivered one
+canceled event and one matching inbox item. Acknowledgment cleared the inbox. The
+[recorder menu](../images/pulsekit-cordova/android-recorder-menu.png) started video recording
+and opened Export. The reply, event and inbox agreed. WebView file and sign-out checks passed.
+
 On 2026-12-19, the reference hosts used local PulseKit builds from `9680e63c` with
 PulseEditor `ac0e65e5` and the source Cordova plugin. Both ran at default text size.
 

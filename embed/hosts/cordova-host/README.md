@@ -27,8 +27,11 @@ npx cordova build android
 ```
 
 Install the debug APK on a dedicated ARM64 phone emulator (API 29+). Tap **Configure**,
-**Set account**, **Record**, record a short clip, then tap **Export** and **Use this video**.
-Leave the result unacknowledged. From this directory, pass the emulator serial to the file check.
+**Set account**, then **Record**. With a current source build, choose **More → Record video**,
+tap the shutter to stop, then choose **More → Export**. With the 0.1.0 native library, tap
+the record button to start and stop, then tap **Export**. In both versions, tap **Use this
+video** and leave the result unacknowledged. From this directory, pass the emulator serial
+to the file check.
 
 ```sh
 node check-android.mjs emulator-5554
