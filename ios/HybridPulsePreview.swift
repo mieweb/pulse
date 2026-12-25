@@ -185,7 +185,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       guard let self, self.player.timeControlStatus == .playing else { return }
       if self.voiceoverRecording {
         let expected = self.voiceoverStartMs + (CMClockGetTime(CMClockGetHostTimeClock()).seconds - self.voiceoverStartHost) * 1000
-        if abs(Self.ms(self.player.currentTime()) - expected) > max(50, 1500 / max(1, self.options.fps)) {
+        if Swift.abs(Self.ms(self.player.currentTime()) - expected) > max(50, 1500 / max(1, self.options.fps)) {
           self.interruptVoiceover(reason: "Voiceover was cancelled because video playback stalled. Try recording again.")
           return
         }
@@ -462,7 +462,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     let end = VoiceoverCaptureWindow.endMs(pictureMs: Self.ms(player.currentTime()), durationMs: durationMs,
       startMs: voiceoverStartMs, elapsedMs: (host - voiceoverStartHost) * 1000, allowOverrun: voiceoverAllowsOverrun, holdPicture: voiceoverHoldsPicture)
     if !voiceoverHoldsPicture, end < durationMs - 1,
-      abs((host - voiceoverStartHost) * 1000 - (end - voiceoverStartMs)) > max(20, 1000 / max(1, options.fps)) {
+      Swift.abs((host - voiceoverStartHost) * 1000 - (end - voiceoverStartMs)) > max(20, 1000 / max(1, options.fps)) {
       interruptVoiceover(reason: "Voiceover was cancelled because video playback stalled. Try recording again.")
       return
     }

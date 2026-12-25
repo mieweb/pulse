@@ -32,7 +32,7 @@ final class VoiceoverSamples {
     // or reordered buffer must fail the take instead of compressing later speech ahead of video.
     // Allow at most 1 ms (or two sample frames) for host/sample clock edge quantization.
     let tolerance = max(0.001, 2 / rate)
-    if abs(includedHost - (nextInputHost ?? start)) > tolerance {
+    if Swift.abs(includedHost - (nextInputHost ?? start)) > tolerance {
       failure = NSError(domain: "PulseVoiceover", code: 5,
         userInfo: [NSLocalizedDescriptionKey: "The microphone input was interrupted. Try recording this take again."])
       return
