@@ -1,4 +1,4 @@
-import { router, useIsFocused } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 
 import { ScreenFocusProvider } from '@/core/navigation/focus';
@@ -10,6 +10,7 @@ const newProject = () => router.push('/new-project');
 const openDraft = (draftId: string, clipId?: string) =>
   router.push({ pathname: '/editor', params: { draftId, ...(clipId ? { clipId } : {}) } });
 const openAbout = () => router.push('/about');
+const closeLibrary = () => router.setParams({ browse: undefined });
 
 /**
  * Home's route: the drafts screen with its exits mapped to router pushes, told whether it is the
@@ -21,9 +22,15 @@ export default function HomeRoute() {
     void prepareCalloutDemo().catch((error) => console.error('[callout sample]', error));
   }, []);
   const focused = useIsFocused();
+  const { browse } = useLocalSearchParams<{ browse?: string }>();
   return (
     <ScreenFocusProvider focused={focused}>
-      <DraftsScreen onRecord={newProject} onOpenDraft={openDraft} onAbout={openAbout} />
+      <DraftsScreen
+        onRecord={newProject}
+        onOpenDraft={openDraft}
+        onAbout={openAbout}
+        onCloseLibrary={browse === 'library' ? closeLibrary : undefined}
+      />
     </ScreenFocusProvider>
   );
 }

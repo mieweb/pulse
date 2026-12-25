@@ -9,6 +9,8 @@ export type DraftsScreenProps = {
   onOpenDraft: (draftId: string, clipId?: string) => void;
   /** The About button. */
   onAbout: () => void;
+  /** When set, show the library browser requested from About until it closes or opens a beat. */
+  onCloseLibrary?: () => void;
   /** When set, the header shows Close: back to the app Pulse is embedded in, without a video. */
   onClose?: () => void;
 };

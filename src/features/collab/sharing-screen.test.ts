@@ -3,6 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import React, { createElement, type ReactElement, type ReactNode } from 'react';
 import { Platform, Share } from 'react-native';
 
+import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { DraftCard } from '@/features/drafts/draft-card';
 import { draftMenuActions } from '@/features/drafts/draft-menu-actions';
 import { LibraryCatalogScreen } from '@/features/library-catalog/library-catalog-screen';
@@ -36,6 +37,7 @@ jest.mock('react-native', () => {
   const body = ({ children }: { children: ReactNode }) => children;
   return {
     View: body,
+    BackHandler: { addEventListener: jest.fn() },
     KeyboardAvoidingView: body,
     ScrollView: body,
     FlatList: () => null,
@@ -72,6 +74,7 @@ jest.mock('react-native', () => {
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
+jest.mock('@/core/navigation/focus', () => ({ useScreenFocusEffect: jest.fn() }));
 jest.mock('expo-localization', () => ({ getCalendars: () => [] }));
 jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn() }));
 jest.mock('./use-nearby-offer', () => ({
@@ -221,6 +224,31 @@ it('offers only recovery on a damaged Home draft while retaining the upload lock
   expect(draftMenuActions({ ...props, uploading: true }).map((a) => a.key)).toEqual([
     'cancel-upload',
   ]);
+});
+
+it('refreshes the library on entry and handles Android Back only while focused', () => {
+  const { BackHandler } = jest.requireMock<typeof import('react-native')>('react-native');
+  const refresh = jest.fn();
+  const onClose = jest.fn();
+  const remove = jest.fn();
+  const listen = jest.mocked(BackHandler.addEventListener);
+  listen.mockReturnValueOnce({ remove });
+  render(
+    createElement(LibraryCatalogScreen, {
+      catalog: { data: null, refresh, refreshing: false, failed: false },
+      onClose,
+    }),
+  );
+
+  const focus = jest.mocked(useScreenFocusEffect).mock.lastCall![0];
+  const blur = focus();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  const [event, back] = listen.mock.lastCall!;
+  expect(event).toBe('hardwareBackPress');
+  expect(back({ type: event, timeStamp: 1 })).toBe(true);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  blur?.();
+  expect(remove).toHaveBeenCalledTimes(1);
 });
 
 it('keeps Join reachable in an empty library and shows explicit consent before sharing footage', () => {

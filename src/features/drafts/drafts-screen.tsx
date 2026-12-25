@@ -71,12 +71,17 @@ const DATE_LABEL_REFRESH_MS = 60_000;
  * and + for a new project. No router: where a draft, + and About go is the caller's
  * (`DraftsScreenProps`), and whether the screen is the one on top comes through the focus port.
  */
-export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: DraftsScreenProps) {
+export function DraftsScreen({
+  onRecord,
+  onOpenDraft,
+  onAbout,
+  onCloseLibrary,
+  onClose,
+}: DraftsScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
   const catalog = useLibraryCatalog(librarySource);
-  const [browsing, setBrowsing] = useState(false);
   const [shared, setShared] = useState<SharingEntry | null>(null);
   const { projects } = useSyncExternalStore(
     sharing.subscribe,
@@ -218,9 +223,12 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
     });
   };
 
-  // Built per-render from the open draft; new actions are added here.
-  return (
-    <ThemedView type="groupedBackground" style={styles.container}>
+  // Keep the list mounted at its scroll position while About hands off to the browser.
+  const home = (
+    <ThemedView
+      type="groupedBackground"
+      style={styles.container}
+      importantForAccessibility={onCloseLibrary ? 'no-hide-descendants' : 'auto'}>
       {selectionMode ? (
         <SelectionHeader
           paddingTop={insets.top + Spacing.three}
@@ -577,56 +585,27 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </Pressable>
       )}
 
-      {!selectionMode && (
-        <>
-          <DestinationsFloat />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Browse library"
-            accessibilityHint="Find beats across projects and see files on this device"
-            testID="drafts.library"
-            onPress={() => {
-              setBrowsing(true);
-              catalog.refresh();
-            }}
-            style={({ pressed }) => [
-              styles.fab,
-              styles.fabSecondary,
-              {
-                bottom: insets.bottom + Spacing.four,
-                backgroundColor: theme.cardRaised,
-                opacity: pressed ? Opacity.pressed : 1,
-              },
-            ]}>
-            <Icon name="folder" size={24} tintColor={theme.accent} />
-          </Pressable>
-        </>
+      {!selectionMode && <DestinationsFloat />}
+      {pausedDraftId && (
+        <PausedUploadSheet draftId={pausedDraftId} onClose={() => setPausedDraftId(null)} />
       )}
-      <Modal
-        visible={browsing || shared !== null}
-        onRequestClose={shared ? closeSharing : () => setBrowsing(false)}>
-        {shared ? (
-          <SharingScreen
-            entry={shared}
-            onClose={closeSharing}
-            onOpenDraft={(id, clipId) => {
-              closeSharing();
-              setBrowsing(false);
-              if (
-                visibleDrafts.some((draft) => draft.id === id && draft.uploadStatus === 'uploading')
-              ) {
-                showToast({ kind: 'error', title: 'Wait for this project to finish uploading.' });
-                return;
-              }
-              onOpenDraft(id, clipId);
-            }}
-          />
-        ) : browsing ? (
+    </ThemedView>
+  );
+
+  // About's native sheet is still dismissing here, so iOS can't present another modal yet.
+  return (
+    <>
+      {home}
+      {onCloseLibrary && (
+        <View
+          style={StyleSheet.absoluteFill}
+          accessibilityViewIsModal
+          onAccessibilityEscape={onCloseLibrary}>
           <LibraryCatalogScreen
             onSharedPulses={sharing.available ? () => setShared({ kind: 'list' }) : undefined}
             {...catalogVisibility(projects, catalog.data?.projects ?? [])}
             catalog={catalog}
-            onClose={() => setBrowsing(false)}
+            onClose={onCloseLibrary}
             onOpenBeat={(draftId, clipId) => {
               if (
                 sharing.available &&
@@ -636,7 +615,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 return;
               }
               const draft = visibleDrafts.find((item) => item.id === draftId);
-              setBrowsing(false);
+              onCloseLibrary();
               if (
                 !draft ||
                 draft.uploadStatus === 'uploading' ||
@@ -658,12 +637,28 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
               onOpenDraft(draftId, clipId);
             }}
           />
-        ) : null}
-      </Modal>
-      {pausedDraftId && (
-        <PausedUploadSheet draftId={pausedDraftId} onClose={() => setPausedDraftId(null)} />
+        </View>
       )}
-    </ThemedView>
+      <Modal visible={shared !== null} onRequestClose={closeSharing}>
+        {shared && (
+          <SharingScreen
+            entry={shared}
+            onClose={closeSharing}
+            onOpenDraft={(id, clipId) => {
+              closeSharing();
+              onCloseLibrary?.();
+              if (
+                visibleDrafts.some((draft) => draft.id === id && draft.uploadStatus === 'uploading')
+              ) {
+                showToast({ kind: 'error', title: 'Wait for this project to finish uploading.' });
+                return;
+              }
+              onOpenDraft(id, clipId);
+            }}
+          />
+        )}
+      </Modal>
+    </>
   );
 }
 
@@ -831,6 +826,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...FloatShadow,
   },
-  // Library beside New, or Save to device beside Share during selection.
+  // Save to device beside Share during selection.
   fabSecondary: { right: Spacing.four + FAB_SIZE + Spacing.three },
 });

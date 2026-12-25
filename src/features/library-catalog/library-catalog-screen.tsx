@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
+  BackHandler,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -14,6 +15,7 @@ import { ButtonPair } from '@/components/button-pair';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Radius, Spacing } from '@/constants/theme';
+import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { formatBytes } from '@/features/upload/core/upload-log';
 import { useTheme } from '@/hooks/use-theme';
 import { formatCount, formatDuration } from '@/utils/format';
@@ -45,6 +47,17 @@ export function LibraryCatalogScreen({
   const [query, setQuery] = useState('');
   const { top, bottom } = useSafeAreaInsets();
   const theme = useTheme();
+  useScreenFocusEffect(
+    useCallback(() => {
+      refresh();
+      const back = BackHandler.addEventListener('hardwareBackPress', () => {
+        onClose();
+        return true;
+      });
+      return () => back.remove();
+    }, [onClose, refresh]),
+  );
+
   const index = useMemo(() => data && browse(data), [data]);
   const beats = tab === 'All beats';
   const term = query.trim().toLocaleLowerCase();
