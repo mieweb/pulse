@@ -73,6 +73,7 @@ import {
 import {
   discoverPublishServer,
   inspectPublishServer,
+  PUBLIC_VAULT_SERVER,
   PublishReservationError,
   type PublishServer,
 } from './publish-reservation';
@@ -466,6 +467,8 @@ class BackgroundUploadManager {
    */
   async claim(params: UploadClaim): Promise<void> {
     const { draftId, destinationId, destination } = params;
+    if (params.postReply && (destinationId !== null || destination.server !== PUBLIC_VAULT_SERVER))
+      throw new Error('Choose the public PulseVault to post a reply.');
     const previousClaim = this.claiming.get(draftId);
     if (previousClaim?.cancelled) {
       throw new Error('The previous upload is still cancelling. Try Publish again in a moment.');
@@ -567,6 +570,7 @@ class BackgroundUploadManager {
         merged,
         controller.signal,
         destinationId === null ? undefined : { destination, returnTo },
+        params.postReply,
       );
       checkPublishCancelled(controller.signal);
       if (isTokenExpired(publish.destination.token, Date.now())) {

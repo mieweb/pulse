@@ -51,6 +51,18 @@ describe('startUpload', () => {
     });
   });
 
+  it('passes explicit reply intent with the anonymous target', async () => {
+    const { provider, claim } = recordingProvider();
+    const destination = { server: 'https://vault.example.test', artifactId: '', token: null };
+    await startUpload(provider, {
+      draftId: 'reply',
+      target: { destinationId: null, destination, postReply: true },
+      segments: SEGMENTS,
+      merged: MERGED,
+    });
+    expect(claim).toHaveBeenCalledWith(expect.objectContaining({ postReply: true, destination }));
+  });
+
   it('claims nothing without a target or before the merge has landed', async () => {
     const { provider, claim } = recordingProvider();
     const base = { draftId: 'd1', segments: SEGMENTS };

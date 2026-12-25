@@ -88,7 +88,9 @@ export async function publishedBeats(uri: string, signal: AbortSignal): Promise<
       let used = 0;
       while (used < prefix.length && !requestSignal.aborted) {
         const { value, done } = await reader.read();
-        if (done || !value?.length || requestSignal.aborted) return [];
+        if (done || requestSignal.aborted) return [];
+        // Expo on Android can flush an empty buffer before the first media bytes.
+        if (!value.length) continue;
         const chunk = value.subarray(0, prefix.length - used);
         prefix.set(chunk, used);
         used += chunk.length;

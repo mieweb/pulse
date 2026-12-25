@@ -70,7 +70,7 @@ export function PlayerMessage({
   );
 }
 
-type Movie = { uri: string; beats: ExampleBeat[]; onError: () => void };
+type Movie = { uri: string; beats: ExampleBeat[]; playOnOpen?: boolean; onError: () => void };
 
 export function WatchPlayer(props: Movie) {
   return (
@@ -80,7 +80,7 @@ export function WatchPlayer(props: Movie) {
   );
 }
 
-function MoviePreview({ uri, beats, onError }: Movie) {
+function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   const focused = useScreenFocused();
   useStatusBarStyle(focused ? 'hidden' : null);
   const insets = useSafeAreaInsets();
@@ -115,6 +115,15 @@ function MoviePreview({ uri, beats, onError }: Movie) {
   const duration = loaded?.duration || player.duration;
   const totalMs = Number.isFinite(duration) ? Math.round(duration * 1000) : 0;
   const ready = focused && status === 'readyToPlay' && totalMs > 0 && !preparing;
+  // The thread's play button requests playback once. Returning from the editor or
+  // a nested reply should leave this video paused at the selected timestamp.
+  const autoplay = useRef(playOnOpen);
+  useEffect(() => {
+    if (ready && autoplay.current) {
+      autoplay.current = false;
+      player.play();
+    }
+  }, [player, ready]);
   const layout = useMemo(
     () => ({ starts: beats.length ? beats.map((b) => b.startMs) : [0], totalMs }),
     [beats, totalMs],
@@ -225,32 +234,34 @@ function MoviePreview({ uri, beats, onError }: Movie) {
           accessibilityLabel={preparing ? 'Preparing reply' : 'Loading video'}
         />
       )}
-      {preparing ? (
+      {preparing && (
         <View style={[styles.cancel, { bottom }]}>
           <PrimaryButton label="Cancel reply" onPress={dismiss} />
         </View>
-      ) : (
-        <WatchThread
-          source={source}
-          beats={beats}
-          current={current}
-          expanded={expanded}
-          bottom={bottom}
-          height={Math.max(
-            48,
-            Math.min(viewport.height * 0.34, viewport.height - bottom - insets.top - 56),
-          )}
-          onExpand={(open) => {
-            if (open) ctl.pause();
-            setExpanded(open);
-          }}
-          onSeek={(ms) => {
-            ctl.pause();
-            ctl.jumpPreviewTo(ms);
-            setExpanded(false);
-          }}
-        />
       )}
+      <WatchThread
+        uri={uri}
+        preparing={preparing}
+        ready={ready}
+        durationMs={totalMs}
+        beats={beats}
+        current={current}
+        expanded={expanded}
+        bottom={bottom}
+        height={Math.max(
+          48,
+          Math.min(viewport.height * 0.34, viewport.height - bottom - insets.top - 56),
+        )}
+        onExpand={(open) => {
+          if (open) ctl.pause();
+          setExpanded(open);
+        }}
+        onSeek={(ms) => {
+          ctl.pause();
+          ctl.jumpPreviewTo(ms);
+          setExpanded(false);
+        }}
+      />
       <FullScreenControls
         ctl={ctl}
         values={{ timeMs }}

@@ -38,6 +38,18 @@ On the iPhone 17 simulator (iOS 26.0, 402 × 874 points), a 1080 × 1920 MP4 fro
 
 Physical thumb reach with either hand and spoken VoiceOver and TalkBack navigation remain unverified. No production quota was consumed.
 
+### Shared video replies
+
+Two iPhone 17 simulators on iOS 26.0 used independent libraries and the same portrait video from an isolated public Vault replica. The app bundles used a loopback test origin. The new controls appear in the existing lower thread overlay and publish sheet.
+
+- Before posting, the second phone saw [beats only](images/publishing/shared-before.png). The author froze the second beat at 0:02, added an arrow, then opened [Publish](images/publishing/shared-post.png). The sheet identifies who can see the reply and offers full-width **Post reply**, **Publish separately** and **Cancel**.
+- The second phone opened the [shared reply](images/publishing/shared-thread.png) without creating a draft. It added another arrow at 0:01.1 and posted a reply to that video. The first phone used **Refresh replies** and played the [nested reply](images/publishing/shared-nested.png). Back returned to the first reply at 0:01.1 and then to the original at 0:02.
+- At [Accessibility Extra Large](images/publishing/shared-large.png), Play reply, Watch original, Close, Collapse, Refresh and Reply remained available. With [sharing disabled](images/publishing/shared-disabled.png), the original and the local draft still played. The sheet offered ordinary Publish and Cancel.
+- On an iPhone 17 simulator, a temporary HTTP 503 while loading an earlier page [previously hid the loaded reply](images/publishing/paging-before.png). The [updated thread](images/publishing/paging-retry.png) kept that reply and offered **Retry loading earlier replies** in the same lower button. At [Accessibility Extra Large](images/publishing/paging-large.png) the button reads **Retry** and retains its full accessibility label. Tapping it requested the same page and [showed both replies](images/publishing/paging-complete.png). The loopback fixture also confirmed that denied, disabled and malformed responses clear shared rows.
+- The Android 16 ARM64 emulator used the same loopback video. An empty initial network chunk [hid the source beats](images/publishing/android-thread-before.png). The [corrected thread](images/publishing/android-thread-after.png) showed all three beats beside the reply. Retry added the earlier reply, and system Back after playing the retained reply returned to the [paused second beat](images/publishing/android-thread-back.png) at 0:02. Tapping Wrap-up sought to 0:04. At 160% text size, **Retry** remained visible and system Back collapsed the expanded thread.
+
+One frame took about 50 seconds to prepare under heavy simulator load. It completed without a retry. Physical reach with either hand, smaller phones, RTL, Android posting and spoken screen-reader navigation remain unverified for shared replies.
+
 ## Nearby editing
 
 An iPhone 17 simulator running iOS 27.3 at default text size exercised the change from

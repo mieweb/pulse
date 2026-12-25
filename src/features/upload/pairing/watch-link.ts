@@ -1,14 +1,12 @@
 import { PUBLIC_VAULT_SERVER } from '../core/publish-reservation';
 import { publishFetch } from '../core/publish-chunk';
-import { artifactUrl } from '../core/view-link';
+import { artifactUrl, watchCredentials } from '../core/view-link';
 
 // Only the public Vault is addressed by an incoming link. A link can't supply a media host.
 // Keep the view token in the fragment, away from the Pages server and its access logs.
 const SCHEME = 'pulsecam:///watch';
 const PATH = '/pulse/watch';
 const PUBLIC_ARTIFACTS = PUBLIC_VAULT_SERVER + '/artifacts/';
-const PARAMETERS =
-  /^id=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})&token=([A-Za-z0-9._-]{1,4096})$/;
 
 export function isWatchLink(raw: string, host?: string | null): boolean {
   const base = raw.split(/[?#]/, 1)[0];
@@ -17,8 +15,10 @@ export function isWatchLink(raw: string, host?: string | null): boolean {
 
 export function parseWatchLink(raw: string, host?: string | null): string | null {
   if (!isWatchLink(raw, host) || raw.includes('?')) return null;
-  const params = PARAMETERS.exec(raw.slice(raw.indexOf('#') + 1));
-  return params ? artifactUrl(PUBLIC_VAULT_SERVER, params[1]) + '?token=' + params[2] : null;
+  const params = watchCredentials(raw.slice(raw.indexOf('#') + 1));
+  return params
+    ? artifactUrl(PUBLIC_VAULT_SERVER, params.artifactId) + '?token=' + params.token
+    : null;
 }
 
 let availablePage: string | undefined;
