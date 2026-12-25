@@ -315,3 +315,28 @@ it('reserves the measured thread at touch-down and leaves exposed picture swipes
   end(175, 419);
   expect(close).toHaveBeenCalledTimes(2);
 });
+
+it('protects a wide collapsed button and releases its area when the button disappears', () => {
+  const thread = jest.fn() as unknown as PlayerPreview['thread'];
+  jest.mocked(measure).mockReturnValue({
+    pageX: 14,
+    pageY: 656,
+    width: 332,
+    height: 44,
+    x: 14,
+    y: 656,
+  });
+  const { down, end, close } = usePlayer(true, undefined, thread);
+  down(20, 678);
+  end(140, 678);
+  expect(close).not.toHaveBeenCalled();
+  down(5, 678);
+  end(140, 678);
+  expect(close).toHaveBeenCalledTimes(1);
+
+  const noButton = usePlayer();
+  noButton.down(20, 678);
+  noButton.end(140, 678);
+  expect(noButton.close).toHaveBeenCalledTimes(1);
+  expect(measure).toHaveBeenCalledTimes(2);
+});

@@ -122,6 +122,14 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
   const [expanded, setExpanded] = useState(false);
   const [gestureInset, setGestureInset] = useState(0);
   const thread = useAnimatedRef<View>();
+  const [hasThread, setHasThread] = useState(false);
+  const attachThread = useCallback(
+    (view: View | null) => {
+      if (view) thread(view);
+      setHasThread(!!view);
+    },
+    [thread],
+  );
   const [preparing, setPreparing] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -247,7 +255,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
       preview={{
         ...gestures.zoom.overlay,
         bottom: controlsHeight ? viewport.height - bottom : 0,
-        thread: expanded ? thread : undefined,
+        thread: hasThread ? thread : undefined,
       }}
       onClose={close}
       onLayout={({
@@ -281,9 +289,9 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
         </View>
       )}
       <PlayerThread
-        ref={thread}
+        ref={attachThread}
         navigate={navigate}
-        maxWidth={viewport.width - 2 * gestureInset}
+        maxWidth={Math.min(viewport.width * 0.92, viewport.width - 2 * gestureInset)}
         gestureExclusion={exclusion}
         uri={uri}
         preparing={preparing}

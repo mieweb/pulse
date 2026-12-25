@@ -109,12 +109,11 @@ export function PlayerThread({
       key={fontScale}
       style={[
         styles.panel,
-        { bottom },
+        { bottom, maxWidth: expanded ? Math.min(480, maxWidth) : maxWidth },
         expanded && styles.open,
-        expanded && { maxWidth: Math.min(480, maxWidth) },
       ]}>
       {/* Higher Android Back sensitivity can extend past the reported gesture insets. */}
-      {expanded && gestureExclusion}
+      {gestureExclusion}
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
@@ -278,12 +277,11 @@ const styles = StyleSheet.create({
   panel: {
     position: 'absolute',
     alignSelf: 'center',
-    maxWidth: '92%',
     backgroundColor: 'rgba(17,17,19,0.82)',
     borderRadius: 22,
     overflow: 'hidden',
   },
-  open: { width: '92%', backgroundColor: 'rgba(17,17,19,0.94)' },
+  open: { width: '100%', backgroundColor: 'rgba(17,17,19,0.94)' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   toggle: {
     flexDirection: 'row',
