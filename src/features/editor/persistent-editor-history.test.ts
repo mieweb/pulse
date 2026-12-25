@@ -384,6 +384,7 @@ describe('remote editor projection', () => {
 
   it.each([
     { change: 'a crop on the rotated picture', patch: { crop: { x: 0, y: 0, w: 0.75, h: 1 } } },
+    { change: 'a flip on the rotated picture', patch: { flipped: true } },
     {
       change: 'a new split window',
       patch: { startMs: 300, baseWindow: { startMs: 300, endMs: 1000 } },

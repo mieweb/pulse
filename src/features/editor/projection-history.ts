@@ -35,14 +35,15 @@ function projectEdit(a: Segment, b: Segment, sourceChanged: boolean) {
   }
   if (before.speed !== after.speed) patch.speed = after.speed;
   if (before.muted !== after.muted) patch.muted = after.muted;
-  // Crops use the rotated and flipped frame. Never replay a saved crop on another orientation.
-  const rotated = before.rotation !== after.rotation;
-  const flipped = before.flipped !== after.flipped;
-  const cropped = JSON.stringify(before.crop) !== JSON.stringify(after.crop);
-  if (rotated || flipped || cropped) {
+  // Undo and Redo must preserve the same complete frame as the shared edit.
+  if (
+    before.rotation !== after.rotation ||
+    before.flipped !== after.flipped ||
+    JSON.stringify(before.crop) !== JSON.stringify(after.crop)
+  ) {
     patch.crop = after.crop;
-    if (rotated || after.crop) patch.rotation = after.rotation;
-    if (flipped || after.crop) patch.flipped = after.flipped;
+    patch.rotation = after.rotation;
+    patch.flipped = after.flipped;
   }
 
   const defaultKey = canonicalEdit(JSON.stringify(defaults));

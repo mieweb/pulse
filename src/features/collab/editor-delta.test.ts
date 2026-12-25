@@ -1,5 +1,6 @@
 import { expect, it } from '@jest/globals';
 
+import { beatDelta, beatSettings } from './editor-delta';
 import {
   beatMetadata,
   projectMetadata,
@@ -142,6 +143,47 @@ it('merges changes to separate transforms, project fields and narrations with co
   send(a, b);
   expect(projectMetadata(snapshot(b).editor)?.voiceovers).toEqual([voice('two')]);
   expect(beatMetadata(b.beat('A').editor)?.edit).toMatchObject({ speed: 2, muted: false });
+});
+
+for (const orientation of [{ rotation: 1 }, { flipped: true }]) {
+  const operation = 'rotation' in orientation ? 'rotation' : 'flip';
+  it(`keeps an offline crop with its frame across a concurrent ${operation}, Undo and Redo`, () => {
+    const a = initial();
+    const b = Replica.open(a.save());
+    const before = snapshot(a);
+    const crop = { x: 0, y: 0.2, w: 0.3, h: 0.7 };
+    const cropped = { ...transform, crop, speed: 2 };
+    const oriented = { ...transform, ...orientation, muted: true };
+    const apply = (device: Replica, edit: BeatMetadata['edit']) =>
+      device.applyEditor(before, {
+        ...before,
+        beats: [{ ...before.beats[0], editor: JSON.stringify({ ...settings, edit }) }],
+      });
+    const sync = () => {
+      send(a, b);
+      return beatMetadata(a.beat('A').editor)!.edit!;
+    };
+    apply(a, cropped);
+    apply(b, oriented);
+    const merged = sync();
+    const winner = merged.crop ? a : b;
+    expect(merged).toEqual(winner === a ? { ...cropped, muted: true } : { ...oriented, speed: 2 });
+    winner.undo();
+    expect(sync()).toEqual(winner === a ? oriented : cropped);
+    winner.redo();
+    expect(sync()).toEqual(merged);
+  });
+}
+
+it('resets the complete frame without clearing an independent mute or changing legacy replay', () => {
+  const seed = { ...settings, edit: { ...transform, rotation: 1 } };
+  const reset = beatDelta(seed, settings);
+  const prior = { fields: {}, edit: { flipped: true, muted: true } };
+  const replay = (changes: Parameters<typeof beatSettings>[1]) =>
+    beatMetadata(beatSettings(JSON.stringify(seed), changes))?.edit;
+  expect(replay([prior])).toEqual({ ...seed.edit, flipped: true, muted: true });
+  expect(replay([prior, reset])).toEqual({ ...transform, muted: true });
+  expect(replay([reset])).toBe(null);
 });
 
 it('preserves unseen caption text, conflicting trims and insertions when staging races a remote save', () => {

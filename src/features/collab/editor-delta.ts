@@ -114,7 +114,15 @@ type BeatDelta = {
 
 export function beatDelta(old: BeatMetadata | undefined, after: BeatMetadata): BeatDelta {
   const { edit, ...fields } = after;
-  const settings = changed(old?.edit ?? defaults, edit ?? defaults);
+  const next = edit ?? defaults;
+  const settings = changed(old?.edit ?? defaults, next);
+  // The crop is measured in the rotated, flipped frame. A concurrent edit
+  // must replace that entire frame, including unchanged or cleared values.
+  if ('crop' in settings || 'rotation' in settings || 'flipped' in settings) {
+    settings.crop = next.crop;
+    settings.rotation = next.rotation;
+    settings.flipped = next.flipped;
+  }
   return {
     fields: changed(old, fields),
     ...(!old || !equalityDeep(old.edit, edit)

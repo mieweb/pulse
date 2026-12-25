@@ -65,7 +65,7 @@ try {
     const preamble = `
       globalThis.input = ${JSON.stringify(input)};
       globalThis.crypto = (() => {
-        const pool = new Uint8Array([${randomBytes(32768).join(',')}]);
+        const pool = new Uint8Array([${randomBytes(65536).join(',')}]);
         let offset = 0;
         return { getRandomValues(view) {
           const end = offset + view.byteLength;
