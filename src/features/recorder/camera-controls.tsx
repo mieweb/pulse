@@ -9,7 +9,7 @@ import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Accent, Opacity, Spacing } from '@/constants/theme';
 import { haptics } from '@/utils/haptics';
 import { CONTROLS_FADE } from './record-button';
-import type { CameraFacing, StabilizationMode } from './use-recorder';
+import type { StabilizationMode } from './use-recorder';
 
 const STABILIZATION_LABELS: Record<StabilizationMode, string> = {
   off: 'Off',
@@ -22,94 +22,95 @@ const STABILIZATION_LABELS: Record<StabilizationMode, string> = {
 // state is carried by tint + caption. 'gyroscope' has no .slash variant, so Off dims the glyph.
 const STABILIZATION_ICON: SymbolViewProps['name'] = 'gyroscope';
 
-type Props = {
-  facing: CameraFacing;
-  torch: boolean;
-  stabilization: StabilizationMode;
-  muted: boolean;
-  // A phone call holds the mic — audio is forced off and the toggle is locked while it lasts.
-  callActive?: boolean;
-  /** A screen take has the mic: the camera's is off and the toggle locked while it runs. */
-  screenTake?: boolean;
-  /** A clip is recording: the flash stays live; flip, stabilization and the mic lock (see below). */
-  recording?: boolean;
-  onFlip: () => void;
-  onToggleTorch: () => void;
-  onCycleStabilization: () => void;
-  onToggleMute: () => void;
-};
+/** Keep the two most common settings on either side of the lens selector. */
+export function FlipCameraButton({ disabled, onFlip }: { disabled: boolean; onFlip: () => void }) {
+  return (
+    <ControlButton
+      icon="arrow.triangle.2.circlepath.camera"
+      label="Flip camera"
+      testID="recorder.flip"
+      disabled={disabled}
+      onPress={onFlip}
+    />
+  );
+}
 
-export function CameraControls({
-  facing,
+export function MicrophoneButton({
+  muted,
+  callActive,
+  screenTake,
+  disabled,
+  onToggleMute,
+}: {
+  muted: boolean;
+  callActive: boolean;
+  screenTake: boolean;
+  disabled: boolean;
+  onToggleMute: () => void;
+}) {
+  const off = muted || callActive || screenTake;
+  return (
+    <ControlButton
+      icon={off ? 'mic.slash.fill' : 'mic.fill'}
+      label={
+        callActive
+          ? 'Microphone unavailable during a call'
+          : screenTake
+            ? 'Microphone off'
+            : muted
+              ? 'Unmute recording audio'
+              : 'Mute recording audio'
+      }
+      testID="recorder.mic"
+      hint={screenTake ? 'The microphone is used by the screen recording' : undefined}
+      tint={off ? Accent : '#fff'}
+      disabled={disabled || callActive || screenTake}
+      onPress={onToggleMute}
+    />
+  );
+}
+
+/** The rear camera's less frequent settings. Only the flash can change during a take. */
+export function CameraTools({
+  hasTorch,
   torch,
   stabilization,
-  muted,
-  callActive = false,
-  screenTake = false,
-  recording = false,
-  onFlip,
+  recording,
   onToggleTorch,
   onCycleStabilization,
-  onToggleMute,
-}: Props) {
+}: {
+  hasTorch: boolean;
+  torch: boolean;
+  stabilization: StabilizationMode;
+  recording: boolean;
+  onToggleTorch: () => void;
+  onCycleStabilization: () => void;
+}) {
   return (
     <View style={styles.rail} pointerEvents="box-none">
-      <ControlButton
-        icon="arrow.triangle.2.circlepath.camera"
-        label="Flip camera"
-        // Ends the take on both platforms (the camera device changes under the recorder).
-        disabled={recording}
-        onPress={onFlip}
-      />
-      {/* Back camera only, like the lens chips: the front camera has no torch, and records
-          without stabilization (see recorder.tsx). */}
-      {facing === 'back' && (
-        <>
-          <ControlButton
-            icon={torch ? 'bolt.fill' : 'bolt.slash.fill'}
-            label={torch ? 'Turn off flash' : 'Turn on flash'}
-            tint={torch ? Accent : '#fff'}
-            // Live while recording: the torch turns on and off in the running take.
-            onPress={onToggleTorch}
-          />
-          <ControlButton
-            icon={STABILIZATION_ICON}
-            label={`Stabilization: ${STABILIZATION_LABELS[stabilization]}`}
-            caption={STABILIZATION_LABELS[stabilization]}
-            tint={stabilization === 'off' ? '#fff' : Accent}
-            dimmed={stabilization === 'off'}
-            // Ends the take on both platforms (the session is reconfigured).
-            disabled={recording}
-            onPress={onCycleStabilization}
-          />
-        </>
+      {hasTorch && (
+        <ControlButton
+          icon={torch ? 'bolt.fill' : 'bolt.slash.fill'}
+          label={torch ? 'Turn off flash' : 'Turn on flash'}
+          tint={torch ? Accent : '#fff'}
+          onPress={onToggleTorch}
+        />
       )}
       <ControlButton
-        icon={muted || callActive || screenTake ? 'mic.slash.fill' : 'mic.fill'}
-        label={
-          callActive
-            ? 'Microphone unavailable during a call'
-            : screenTake
-              ? 'Microphone off'
-              : muted
-                ? 'Unmute recording audio'
-                : 'Mute recording audio'
-        }
-        hint={screenTake ? 'The microphone is used by the screen recording' : undefined}
-        // Surface WHY the mic is off during a call so it doesn't look like a bug; the toggle is
-        // locked because the OS, not the user, owns the mic while telephony has it.
-        caption={callActive ? 'On call' : undefined}
-        tint={muted || callActive || screenTake ? Accent : '#fff'}
-        // A take's audio is fixed when it starts (see use-recorder), so a toggle mid-take would
-        // show muted over a clip still recording sound.
-        disabled={recording || callActive || screenTake}
-        onPress={onToggleMute}
+        icon={STABILIZATION_ICON}
+        label={`Stabilization: ${STABILIZATION_LABELS[stabilization]}`}
+        caption={STABILIZATION_LABELS[stabilization]}
+        tint={stabilization === 'off' ? '#fff' : Accent}
+        dimmed={stabilization === 'off'}
+        disabled={recording}
+        onPress={onCycleStabilization}
       />
     </View>
   );
 }
 
 function ControlButton({
+  testID,
   icon,
   label,
   hint,
@@ -119,6 +120,7 @@ function ControlButton({
   dimmed = false,
   disabled = false,
 }: {
+  testID?: string;
   icon: SymbolViewProps['name'];
   label: string;
   /** Why it's locked, when that isn't obvious. */
@@ -133,14 +135,12 @@ function ControlButton({
   const textSizeKey = useTextSizeKey();
   return (
     <Pressable
+      testID={testID}
       onPress={() => {
-        // A camera setting changed: the same tap as a lens chip. (The rail is locked while a clip
-        // records, when haptics are muted anyway.)
         haptics.tap();
         onPress();
       }}
       disabled={disabled}
-      hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
@@ -148,7 +148,10 @@ function ControlButton({
       style={styles.wrap}>
       {({ pressed }) => (
         <>
-          <GlassPill style={styles.button}>
+          {/* Red needs a darker backdrop than white over a bright viewfinder. */}
+          <GlassPill
+            style={styles.button}
+            tintColor={tint === Accent ? 'rgba(0,0,0,0.8)' : 'rgba(18,18,18,0.64)'}>
             <Dim disabled={disabled} pressed={pressed}>
               <Icon
                 name={icon}

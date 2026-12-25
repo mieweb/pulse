@@ -31,7 +31,11 @@ import { GlassPill } from '@/components/glass-pill';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Accent, Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
-import { CameraControls } from '@/features/recorder/camera-controls';
+import {
+  CameraTools,
+  FlipCameraButton,
+  MicrophoneButton,
+} from '@/features/recorder/camera-controls';
 import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { RecorderMenu, StillReview, StillShortcuts } from './recorder-actions';
@@ -136,6 +140,56 @@ function pickCamera(devices: CameraDevice[], position: 'front' | 'back'): Camera
       if (d.minZoom !== best.minZoom) return d.minZoom < best.minZoom ? d : best;
       return d.maxZoom > best.maxZoom ? d : best;
     }, undefined);
+}
+
+// Lens chips are zoom presets on the (possibly multi-camera) device. Each physical lens
+// engages at a zoom boundary: the widest lens at `minZoom`, every subsequent lens at the
+// device's ascending `zoomLensSwitchFactors`. Assigning those boundaries to the present
+// lenses widest→narrowest is the device-agnostic mapping (e.g. a phone whose widest lens is
+// the ultra-wide has 0.5x at minZoom and 1x at the first switch factor — NOT at a literal 1).
+// Only surfaced when the lens exists, so a single-lens front camera shows no chips.
+function lensSettings(device: CameraDevice | undefined) {
+  if (!device) return { lensPresets: [] as LensPreset[], neutralZoom: 1 };
+  const types = new Set(device.physicalDevices.map((d) => d.type));
+  const order = [
+    { type: 'ultra-wide-angle', label: '0.5x' },
+    { type: 'wide-angle', label: DEFAULT_LENS_LABEL },
+    { type: 'telephoto', label: 'Tele' },
+  ] as const;
+  const present = order.filter((o) => types.has(o.type));
+  if (present.length === 0) {
+    const byFocal = focalLengthPresets(device);
+    if (byFocal) return { lensPresets: byFocal, neutralZoom: 1 };
+    // Android: CameraX regularly reports no per-lens metadata even on multi-camera phones
+    // (physicalDevices comes back empty), so derive presets from the logical zoom bounds
+    // instead: a sub-1 minZoom means an ultra-wide is fused into the logical camera, and any
+    // switch factor above 1 marks where a telephoto engages. Single-lens devices
+    // (minZoom=1, no factors) produce <2 presets and correctly show no chips.
+    const derived: LensPreset[] = [];
+    if (device.minZoom < 0.95) derived.push({ label: '0.5x', zoom: device.minZoom });
+    derived.push({ label: DEFAULT_LENS_LABEL, zoom: 1 });
+    const tele = device.zoomLensSwitchFactors.find((f) => f > 1);
+    if (tele != null) derived.push({ label: 'Tele', zoom: tele });
+    if (derived.length < 2) return { lensPresets: [], neutralZoom: Math.max(1, device.minZoom) };
+    return { lensPresets: derived, neutralZoom: 1 };
+  }
+  const boundaries = [device.minZoom, ...device.zoomLensSwitchFactors];
+  const presets: LensPreset[] = present.map((o, i) => ({
+    label: o.label,
+    zoom: boundaries[i] ?? device.minZoom,
+  }));
+  // The camera opens at (and flips back to) the 1x wide lens when present, else the widest.
+  const neutral = presets.find((p) => p.label === DEFAULT_LENS_LABEL)?.zoom ?? device.minZoom;
+  // With the wide lens there, the other chips say their stop relative to it, as the Camera app
+  // does: 0.5x, and the telephoto's 2x / 2.5x / 3x / 4x / 5x by model instead of "Tele" (to a
+  // tenth, so an iPhone 12 Pro Max's 2.5x telephoto doesn't read 3x).
+  const wide = presets.some((p) => p.label === DEFAULT_LENS_LABEL) ? neutral : null;
+  const labelled = presets.map((p) => {
+    if (wide == null || p.label === DEFAULT_LENS_LABEL) return p;
+    const stop = Math.round((p.zoom / wide) * 10) / 10;
+    return { ...p, label: `${Number.isInteger(stop) ? stop : stop.toFixed(1)}x` };
+  });
+  return { lensPresets: labelled, neutralZoom: neutral };
 }
 
 // Upper zoom cap (factor). Devices expose 100x+ of mostly-unusable digital zoom; cap so the
@@ -578,57 +632,21 @@ export function RecorderScreen({
   );
 
   const devices = useCameraDevices();
-  const device = useMemo(() => pickCamera(devices, facing), [devices, facing]);
-
-  // Lens chips are zoom presets on the (possibly multi-camera) device. Each physical lens
-  // engages at a zoom boundary: the widest lens at `minZoom`, every subsequent lens at the
-  // device's ascending `zoomLensSwitchFactors`. Assigning those boundaries to the present
-  // lenses widest→narrowest is the device-agnostic mapping (e.g. a phone whose widest lens is
-  // the ultra-wide has 0.5x at minZoom and 1x at the first switch factor — NOT at a literal 1).
-  // Only surfaced when the lens exists, so a single-lens front camera shows no chips.
-  const { lensPresets, neutralZoom } = useMemo(() => {
-    if (!device) return { lensPresets: [] as LensPreset[], neutralZoom: 1 };
-    const types = new Set(device.physicalDevices.map((d) => d.type));
-    const order = [
-      { type: 'ultra-wide-angle', label: '0.5x' },
-      { type: 'wide-angle', label: DEFAULT_LENS_LABEL },
-      { type: 'telephoto', label: 'Tele' },
-    ] as const;
-    const present = order.filter((o) => types.has(o.type));
-    if (present.length === 0) {
-      const byFocal = focalLengthPresets(device);
-      if (byFocal) return { lensPresets: byFocal, neutralZoom: 1 };
-      // Android: CameraX regularly reports no per-lens metadata even on multi-camera phones
-      // (physicalDevices comes back empty), so derive presets from the logical zoom bounds
-      // instead: a sub-1 minZoom means an ultra-wide is fused into the logical camera, and any
-      // switch factor above 1 marks where a telephoto engages. Single-lens devices
-      // (minZoom=1, no factors) produce <2 presets and correctly show no chips.
-      const derived: LensPreset[] = [];
-      if (device.minZoom < 0.95) derived.push({ label: '0.5x', zoom: device.minZoom });
-      derived.push({ label: DEFAULT_LENS_LABEL, zoom: 1 });
-      const tele = device.zoomLensSwitchFactors.find((f) => f > 1);
-      if (tele != null) derived.push({ label: 'Tele', zoom: tele });
-      if (derived.length < 2) return { lensPresets: [], neutralZoom: Math.max(1, device.minZoom) };
-      return { lensPresets: derived, neutralZoom: 1 };
-    }
-    const boundaries = [device.minZoom, ...device.zoomLensSwitchFactors];
-    const presets: LensPreset[] = present.map((o, i) => ({
-      label: o.label,
-      zoom: boundaries[i] ?? device.minZoom,
-    }));
-    // The camera opens at (and flips back to) the 1x wide lens when present, else the widest.
-    const neutral = presets.find((p) => p.label === DEFAULT_LENS_LABEL)?.zoom ?? device.minZoom;
-    // With the wide lens there, the other chips say their stop relative to it, as the Camera app
-    // does: 0.5x, and the telephoto's 2x / 2.5x / 3x / 4x / 5x by model instead of "Tele" (to a
-    // tenth, so an iPhone 12 Pro Max's 2.5x telephoto doesn't read 3x).
-    const wide = presets.some((p) => p.label === DEFAULT_LENS_LABEL) ? neutral : null;
-    const labelled = presets.map((p) => {
-      if (wide == null || p.label === DEFAULT_LENS_LABEL) return p;
-      const stop = Math.round((p.zoom / wide) * 10) / 10;
-      return { ...p, label: `${Number.isInteger(stop) ? stop : stop.toFixed(1)}x` };
-    });
-    return { lensPresets: labelled, neutralZoom: neutral };
-  }, [device]);
+  const cameras = useMemo(() => {
+    const back = pickCamera(devices, 'back');
+    const front = pickCamera(devices, 'front');
+    return {
+      back: { device: back, ...lensSettings(back) },
+      front: { device: front, ...lensSettings(front) },
+    };
+  }, [devices]);
+  const { device, lensPresets, neutralZoom } = cameras[facing];
+  const reservedPresetCount = Math.max(
+    cameras.back.lensPresets.length,
+    cameras.front.lensPresets.length,
+  );
+  const hasFlash = facing === 'back' && !!device?.hasTorch;
+  const canFlip = !!cameras[facing === 'back' ? 'front' : 'back'].device;
 
   // Pinned 1080p output + 30fps so every recorded clip is format-uniform (fast-path merge).
   // Stabilization is the back camera's: the front records without it, as its control is hidden
@@ -677,7 +695,7 @@ export function RecorderScreen({
       recordingShown.set(recordingShownNow());
       return;
     }
-    if (starting && panel === 'more') setPanel(null);
+    if (starting && (panel === 'more' || !hasFlash)) setPanel(null);
     const prepareStart = async () => {
       await acquireForShutter();
       return !opening.current;
@@ -692,6 +710,7 @@ export function RecorderScreen({
     callActive,
     acquireForShutter,
     diskAllowsTake,
+    hasFlash,
     panel,
     stillPreview,
     savingStills,
@@ -708,7 +727,7 @@ export function RecorderScreen({
         recordingShown.set(recordingShownNow());
         return;
       }
-      if (panel === 'more') setPanel(null);
+      if (panel === 'more' || !hasFlash) setPanel(null);
       await hold.begin(source, !micOff && !callActive ? acquireForShutter : null, () => {
         if (!opening.current) startHoldRecording();
       });
@@ -723,6 +742,7 @@ export function RecorderScreen({
       recordingShownNow,
       recordingShown,
       diskAllowsTake,
+      hasFlash,
       panel,
       stillPreview,
       savingStills,
@@ -892,12 +912,12 @@ export function RecorderScreen({
     isImporting ||
     dragging;
   const canOpenEdit = draftId !== null && (segments.length > 0 || history.keepEmptyOpen);
-  const canChangePositionNow = () =>
-    !historyDisabled &&
+  const shutterFree = () =>
     !opening.current &&
     shutterStarting.current === 0 &&
     !recordingShownNow() &&
     !recordingShown.get();
+  const canChangePositionNow = () => !historyDisabled && shutterFree();
 
   const recordMac = () => {
     if (!onRecordMac || !canChangePositionNow()) return;
@@ -973,6 +993,10 @@ export function RecorderScreen({
   const canOpenProject =
     !stripLocked && !isRecording && !savingStills && !dragging && !history.replaying;
   const hideSideButtons = dragging || videoLive;
+  // Neither the device nor the audio output can change under a running or finishing take.
+  const settingsLocked = isRecording || startQueued || savingStills || dragging || !!stillPreview;
+  const canChangeSettings = () =>
+    !settingsLocked && shutterFree() && !pressed.get() && !hasPendingStill();
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -1118,6 +1142,15 @@ export function RecorderScreen({
               </GlassPill>
             )}
           </View>
+          {callActive && !stillPreview && (
+            <View style={styles.notices} pointerEvents="none">
+              <GlassPill style={styles.timerPill}>
+                <Text style={styles.hintText} maxFontSizeMultiplier={1.3}>
+                  On call · Microphone off
+                </Text>
+              </GlassPill>
+            </View>
+          )}
           {chip && (
             <View style={styles.notices} pointerEvents="none">
               <GlassPill style={styles.timerPill}>
@@ -1193,19 +1226,16 @@ export function RecorderScreen({
               accessibilityElementsHidden={dragging}
               importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
               style={{ transform: [{ scale: dragging ? 0 : 1 }] }}>
-              <CameraControls
-                facing={facing}
-                torch={torch}
-                stabilization={stabilization}
-                muted={muted}
-                callActive={callActive}
-                screenTake={screenLive}
-                recording={isRecording}
-                onFlip={flipCamera}
-                onToggleTorch={toggleTorch}
-                onCycleStabilization={cycleStabilization}
-                onToggleMute={onToggleMute}
-              />
+              {facing === 'back' && (
+                <CameraTools
+                  hasTorch={hasFlash}
+                  torch={torch}
+                  stabilization={stabilization}
+                  recording={isRecording}
+                  onToggleTorch={toggleTorch}
+                  onCycleStabilization={cycleStabilization}
+                />
+              )}
               {!videoLive && (
                 <StillShortcuts
                   onCapture={canCaptureStill ? () => takeStill('save') : undefined}
@@ -1366,27 +1396,44 @@ export function RecorderScreen({
             pointerEvents={stillPreview ? 'none' : 'box-none'}
             accessibilityElementsHidden={!!stillPreview}
             importantForAccessibility={stillPreview ? 'no-hide-descendants' : 'auto'}>
-            <CloseButton
-              onClose={handleClose}
-              overVideo
-              label="Close recorder"
-              testID="recorder.close"
+            {/* Bound Close's hit slop to its own target on narrow screens. */}
+            <View collapsable={false}>
+              <CloseButton
+                onClose={handleClose}
+                overVideo
+                label="Close recorder"
+                testID="recorder.close"
+              />
+            </View>
+            <MicrophoneButton
+              muted={muted}
+              callActive={callActive}
+              screenTake={screenLive}
+              disabled={settingsLocked}
+              onToggleMute={() => canChangeSettings() && onToggleMute()}
             />
             <LensSelector
               presets={lensPresets}
+              reservedPresetCount={reservedPresetCount}
               selected={activeLens}
               onSelect={(preset) => setZoomTo(preset.zoom)}
               disabled={dragging}
             />
-            <View>
-              <RecorderRoundButton
-                icon="ellipsis"
-                label={panel ? 'Hide controls' : videoLive ? 'Camera tools' : 'More'}
-                disabled={dragging || savingStills}
-                expanded={!!panel}
-                onPress={() => setPanel(panel ? null : videoLive ? 'tools' : 'more')}
-                testID="recorder.more"
-              />
+            <FlipCameraButton
+              disabled={!canFlip || settingsLocked}
+              onFlip={() => canChangeSettings() && flipCamera()}
+            />
+            <View style={styles.moreSlot}>
+              {(!videoLive || hasFlash) && (
+                <RecorderRoundButton
+                  icon="ellipsis"
+                  label={panel ? 'Hide controls' : videoLive ? 'Camera tools' : 'More'}
+                  disabled={dragging || savingStills}
+                  expanded={!!panel}
+                  onPress={() => setPanel(panel ? null : videoLive ? 'tools' : 'more')}
+                  testID="recorder.more"
+                />
+              )}
               {editTip.mounted && (
                 <View style={StyleSheet.absoluteFill} pointerEvents="none">
                   <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
@@ -1460,10 +1507,11 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.two,
+    justifyContent: 'space-evenly',
+    paddingHorizontal: 2,
+    gap: 1,
   },
+  moreSlot: { width: 44, height: 44 },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
   buttonRow: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },

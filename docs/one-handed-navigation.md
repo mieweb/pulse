@@ -44,12 +44,34 @@ shortens the first label to **Hold**. See the [still narration flow](voiceover.m
 
 Hold the shutter to record video and release to finish. For a tap alternative, choose
 **More → Record video**, then tap the shutter to stop. Screen readers also offer a
-**Record video** action on the shutter. **More → Tools** opens controls above the shutter.
-During a take, the same ellipsis button opens **Camera tools** directly.
+**Record video** action on the shutter.
+
+Tap the microphone beside the lens selector to mute or unmute video. A red slash means
+the microphone is off. Tap **Flip camera** on the other side to switch between the front
+and rear cameras. Both settings lock during a take. Calls and screen recordings also
+lock the microphone.
+
+**More → Tools** offers still-photo shortcuts and, on the rear camera, stabilization
+and flash where supported. During a take, **More** opens the flash controls directly.
+It disappears during recording if there is no flash to adjust.
 
 The beat strip below the shutter shows thumbnails and durations. Tap a thumbnail to edit
 that beat, or tap **Play** beside the total duration to play from the start in the editor.
-The lens selector sits between **Close** and **More** at the bottom.
+The bottom row keeps **Close** and **More** at the ends.
+
+With simulated cameras, the new buttons left the shutter and beat strip in place on
+an iPhone 17 and an iPhone SE (3rd generation) running iOS 27.3. Both buttons stayed
+at least 44 × 44 pt at maximum Dynamic Type on the SE. On a 360 dp Android 16 emulator
+at default text size, three or four lenses fit in one row. With four lenses, each
+lens target measured 44 × 48 dp and the surrounding buttons measured 44 × 44 dp.
+Mic and Flip kept the same bounds when switching from four rear presets to the
+single front lens and back.
+
+[Before](../screenshots/validation/recorder-quick-controls/before.jpg) ·
+[Mic and Flip beside the lenses](../screenshots/validation/recorder-quick-controls/after.jpg) ·
+[Muted](../screenshots/validation/recorder-quick-controls/muted.jpg) ·
+[SE at maximum text size](../screenshots/validation/recorder-quick-controls/se-large.jpg) ·
+[Android with four lenses](../screenshots/validation/recorder-quick-controls/android-four-lenses.jpg)
 
 From **New project → Blank project**, tap the lower-left **✕** to finish recording.
 If a take is still running, Pulse saves it first. A project with a saved beat opens in
