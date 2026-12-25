@@ -1532,6 +1532,67 @@ describe('outbox jobs', () => {
     ]);
   });
 
+  it('unlocks a saved packed publication when its Vault rejects the format after relaunch', async () => {
+    const { manager, library } = launchWithLibrary();
+    const id = 'format-no-longer-supported';
+    addDraft(library, id, null);
+    mockPrepareFiles.mockImplementation(async () => sendFiles(id));
+    acceptPackedMp4().mockResolvedValueOnce({
+      mode: 'mp4-v1',
+      file: `drafts/${id}/send/published.mp4`,
+      bytes: 1024,
+    });
+    mockUploadViaTus.mockRejectedValueOnce(new Error('Connection lost before create'));
+    await publish(manager, id);
+    await eventually(() => manager.getDraftState(id).status === 'paused');
+
+    const http = jest.mocked(jest.requireMock<{ fetch: typeof fetch }>('expo/fetch').fetch);
+    http
+      .mockReset()
+      .mockResolvedValueOnce(new Response('Unsupported publication format', { status: 415 }));
+    const transport = jest.requireActual<typeof import('./tus-client')>('./tus-client');
+    mockUploadViaTus.mockImplementationOnce((opts) =>
+      transport.uploadViaTus(opts as Parameters<typeof transport.uploadViaTus>[0]),
+    );
+    const reopened = launchWithLibrary(false).manager;
+    reopened.registerToast(mockToast);
+    await reopened.prepareLaunch();
+    await eventually(() => mockNotifyFailed.mock.calls.length === 1);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.stringMatching(/format.*choose another Vault/i),
+      'error',
+    );
+    expect(reopened.getDraftState(id).status).toBe('idle');
+    expect(
+      library.get('SELECT upload_status, upload_artifact_id FROM drafts WHERE id=?', id),
+    ).toEqual({
+      upload_status: null,
+      upload_artifact_id: null,
+    });
+    expect(http.mock.calls).toHaveLength(1);
+    expect(http.mock.calls[0][1]).toMatchObject({
+      method: 'POST',
+      headers: {
+        'Upload-Metadata': expect.stringContaining('pulseFormat ' + btoa('mp4-v1')),
+      },
+    });
+
+    await reopened.retry(id);
+    const nextLaunch = launchWithLibrary(false).manager;
+    await nextLaunch.prepareLaunch();
+    expect(mockUploadViaTus).toHaveBeenCalledTimes(2);
+    expect(
+      library.get("SELECT value FROM local_settings WHERE key LIKE 'anonymousPublish.%'"),
+    ).toBeNull();
+    tusWith();
+    mockRequestViewLink.mockResolvedValueOnce({
+      url: SERVER + '/read',
+      expiresAt: Date.now() + 60000,
+    });
+    await publish(nextLaunch, id, SERVER);
+    await eventually(() => nextLaunch.getWatchLink(id)?.url === SERVER + '/read');
+  });
+
   it('restarts a publish on the same reservation, skips finished parts, and retries the read-only link without sending any bytes twice', async () => {
     const { manager, library } = launchWithLibrary();
     addDraft(library, 'publish1', null);

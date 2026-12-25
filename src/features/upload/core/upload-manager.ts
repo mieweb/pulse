@@ -862,6 +862,7 @@ class BackgroundUploadManager {
         401: refused,
         403: refused,
         413: 'This Pulse exceeds the Vault’s limit. Trim it or choose another Vault.',
+        415: 'This Vault doesn’t support this publication format. Choose another Vault to publish this Pulse.',
         422: 'The Vault refused a file. Reopen the draft to prepare a new upload.',
         426: 'This Vault needs a newer version of Pulse. Update Pulse or choose another Vault.',
       };
