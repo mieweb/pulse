@@ -11,6 +11,7 @@ android {
   defaultConfig {
     versionCode 1
     versionName '1.0.0'
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
   }
 }
 
@@ -18,4 +19,5 @@ dependencies {
   // Lightweight TLS-PSK API, without installing a system-wide JCA provider.
   implementation 'org.bouncycastle:bctls-jdk15to18:1.87'
   testImplementation 'junit:junit:4.13.2'
+  androidTestImplementation 'androidx.test:runner:1.7.0'
 }

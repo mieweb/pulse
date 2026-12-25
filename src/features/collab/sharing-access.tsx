@@ -11,6 +11,7 @@ import { OfferName, OfferNearby } from './sharing-nearby';
 import { useNearbyOffer } from './use-nearby-offer';
 import { ResolveTrim } from './sharing-trim';
 import { Page, Row, Status, useOperation, type Session } from './sharing-controls';
+import { WifiAwareSetup } from './wifi-aware';
 
 export type InvitationDetails = {
   kind: 'code';
@@ -307,21 +308,17 @@ export function Access({
               />
             </>
           )}
-          <Row
-            title="End sharing"
-            destructive
-            disabled={busy || !hasDraft}
-            onPress={() => setPanel({ kind: 'end' })}
-          />
         </>
-      ) : (
-        <Row
-          title="Leave Pulse"
-          destructive
-          onPress={() => setPanel({ kind: 'leave' })}
-          disabled={busy}
-        />
+      ) : null}
+      {((owner && session.hosting) || session.role === 'editor') && (
+        <WifiAwareSetup publish={owner} disabled={busy} />
       )}
+      <Row
+        title={owner ? 'End sharing' : 'Leave Pulse'}
+        destructive
+        disabled={busy || (owner && !hasDraft)}
+        onPress={() => setPanel({ kind: owner ? 'end' : 'leave' })}
+      />
     </Page>
   );
 }
@@ -386,7 +383,7 @@ function Invitation({
   const nearbyAction = nearby && {
     testID: 'sharing.offerNearby',
     label: 'Offer nearby',
-    accessibilityHint: `Shows ${nearby.name.trim()} to anyone on this network for two minutes.`,
+    accessibilityHint: `Shows ${nearby.name.trim()} to anyone nearby or on this network for two minutes.`,
     disabled: busy || !validOfferName(nearby.name.trim()),
     onPress: nearby.offer,
   };
@@ -422,7 +419,6 @@ function Invitation({
           : 'Keep Pulse open while the editor joins. They keep access until you revoke it or they leave.'}
       </ThemedText>
       <View style={{ flexGrow: 1 }} />
-      {nearby && <OfferName name={nearby.name} setName={nearby.setName} />}
       {!expired && (
         <ThemedText>
           {mac
@@ -450,6 +446,8 @@ function Invitation({
           }
         />
       )}
+      {nearby && <OfferName name={nearby.name} setName={nearby.setName} />}
+      {!mac && hosting && <WifiAwareSetup publish disabled={busy} />}
     </Page>
   );
 }

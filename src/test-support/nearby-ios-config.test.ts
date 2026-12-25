@@ -34,6 +34,13 @@ it('isolates Pulse Nearby from the normal app, recording group, system controls 
     expect(app.ios?.infoPlist?.NSBonjourServices).toEqual(
       expect.arrayContaining(['_pulsecam-ptt._tcp', '_pulse-edit._tcp', '_pulse-offer._tcp']),
     );
+    expect(app.ios?.entitlements?.['com.apple.developer.wifi-aware']).toEqual([
+      'Publish',
+      'Subscribe',
+    ]);
+    expect(app.ios?.infoPlist?.WiFiAwareServices).toEqual({
+      '_pulse-nearby._tcp': { Publishable: {}, Subscribable: {} },
+    });
   }
   expect(normal.name).toBe('Pulse');
   expect(normal.ios?.bundleIdentifier).toBe('com.mieweb.pulse');

@@ -80,10 +80,10 @@ export class RoomFamily {
     // route replace another project's connection or receive its frames.
     const room: Room = new Room(
       {
-        start: (channel, secret, listen) => {
+        start: (channel, secret, listen, media) => {
           const prior = this.channels.get(channel);
           if (prior && prior !== room) throw new Error('This connection is already in use.');
-          this.net.start(channel, secret, listen);
+          this.net.start(channel, secret, listen, media);
           this.channels.set(channel, room);
         },
         stop: (channel) => {
@@ -93,6 +93,14 @@ export class RoomFamily {
         },
         send: (channel, data) => {
           if (this.channels.get(channel) === room) this.net.send(channel, data);
+        },
+        receiveMedia: (channel, ...args) => {
+          if (this.channels.get(channel) !== room || !this.net.receiveMedia) throw new Error();
+          this.net.receiveMedia(channel, ...args);
+        },
+        sendMedia: (channel, ...args) => {
+          if (this.channels.get(channel) !== room || !this.net.sendMedia) throw new Error();
+          this.net.sendMedia(channel, ...args);
         },
       },
       this.store,

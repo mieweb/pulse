@@ -3,7 +3,6 @@ package expo.modules.pulsenearby
 import android.content.Context
 import java.io.Closeable
 import java.io.DataInputStream
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
@@ -13,7 +12,6 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
-import org.bouncycastle.tls.TlsProtocol
 
 private const val EDIT_SERVICE = "_pulse-edit._tcp"
 
@@ -24,18 +22,23 @@ private fun Closeable?.dispose() {
 // One state queue owns the link map, registrations, timers and write buffers.
 // Only blocking work runs on workers. Every completion checks the link/socket
 // identity so a stopped or replaced channel can never publish another event.
-internal class NearbyTransport(
+internal class NearbyTransport @JvmOverloads constructor(
   network: (ScheduledExecutorService) -> NearbyNetwork,
+  private val files: MediaFiles? = null,
+  private val wifi: DirectWifi? = null,
   private val emit: (Map<String, String>) -> Unit,
 ) {
-  constructor(context: Context, emit: (Map<String, String>) -> Unit) :
-    this({ NearbyLan(context, it) }, emit)
+  constructor(context: Context, wifi: DirectWifi?, emit: (Map<String, String>) -> Unit) :
+    this({ NearbyLan(context, it) }, MediaFiles(context.filesDir, ::openPrivateFile), wifi, emit)
 
   private val queue = ScheduledThreadPoolExecutor(1).apply {
     removeOnCancelPolicy = true
     setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
   }
   private val io = Executors.newCachedThreadPool()
+  // A replacement receiver can resume the same .part. Serialize disk work so an
+  // old write always finishes before that file is opened by a new connection.
+  private val disk = Executors.newSingleThreadExecutor()
   private val lan = network(queue)
   private val links = mutableMapOf<String, Link>()
   private val draining = mutableSetOf<Peer>()
@@ -47,7 +50,10 @@ internal class NearbyTransport(
     false
   }
 
-  fun start(channel: String, secret: String, listen: Boolean) {
+  fun start(channel: String, secret: String, listen: Boolean) = start(channel, secret, listen, false)
+  fun startMedia(channel: String, secret: String, listen: Boolean) = start(channel, secret, listen, true)
+
+  private fun start(channel: String, secret: String, listen: Boolean, media: Boolean) {
     post {
       links.remove(channel)?.stop()
       val key = NearbyWire.key(secret)
@@ -55,7 +61,7 @@ internal class NearbyTransport(
         emit(mapOf("channel" to channel.takeIf(NearbyWire.channelPattern::matches).orEmpty(), "type" to "error"))
         return@post
       }
-      val link = Link(channel, key, listen)
+      val link = Link(channel, key, listen, media && files != null)
       links[channel] = link
       link.begin()
     }
@@ -63,6 +69,14 @@ internal class NearbyTransport(
 
   fun send(channel: String, data: String) {
     post { links[channel]?.send(data) }
+  }
+
+  fun receiveMedia(channel: String, transfer: String, uri: String, offset: String, total: String) {
+    post { links[channel]?.transfer(transfer, uri, offset, total, null) }
+  }
+
+  fun sendMedia(channel: String, transfer: String, uri: String, offset: String, total: String, expires: String) {
+    post { links[channel]?.transfer(transfer, uri, offset, total, expires) }
   }
 
   fun stop(channel: String) {
@@ -78,13 +92,14 @@ internal class NearbyTransport(
       links.values.forEach { it.stop() }
       links.clear()
       draining.toList().forEach { it.close() }
+      disk.shutdown()
       io.shutdownNow()
       queue.shutdown()
     }
   }
 
-  private inner class Link(val channel: String, val key: ByteArray, val listen: Boolean) {
-    private var discovery: Closeable? = null
+  private inner class Link(val channel: String, val key: ByteArray, val listen: Boolean, val media: Boolean) {
+    private var discovery: NearbyDiscovery? = null
     private var server: ServerSocket? = null
     private var retry: ScheduledFuture<*>? = null
     private var delay = 500L
@@ -94,6 +109,7 @@ internal class NearbyTransport(
       if (links[channel] !== this) return
       val fields = mutableMapOf("channel" to channel, "type" to type)
       if (data != null) fields["data"] = data
+      if (type == "open" && peer?.session?.binary == true) fields["binary"] = "1"
       emit(fields)
     }
 
@@ -109,6 +125,7 @@ internal class NearbyTransport(
       stopDiscovery()
       peer?.let { current ->
         peer = null
+        current.cancelMedia()
         // The JS room stops immediately after a join receipt or leave notice.
         // Allow these final frames to flush without delivering further events.
         if (current.queued > 0) {
@@ -119,19 +136,21 @@ internal class NearbyTransport(
     }
 
     fun begin() {
-      if (links[channel] !== this || discovery != null || retry != null) return
+      if (links[channel] !== this || discovery != null || peer != null || retry != null) return
       try {
+        val search = NearbyDiscovery(queue, lan, wifi, ::failed)
+        discovery = search
         if (listen) {
           val listener = lan.listen()
           server = listener
-          discovery = lan.advertise(EDIT_SERVICE, channel, listener.localPort, emptyMap(), ::failed)
+          search.advertise(EDIT_SERVICE, channel, listener.localPort, emptyMap())
           accept(listener)
         } else {
-          discovery = lan.browse(EDIT_SERVICE, { service ->
+          search.browse(EDIT_SERVICE, channel, { service ->
             if (service.name == channel && peer == null && links[channel] === this) {
-              attach(Socket(), service.address)
+              attach(Socket(), service)
             }
-          }, {}, ::failed, channel)
+          }, {})
         }
       } catch (_: Exception) {
         failed()
@@ -168,23 +187,26 @@ internal class NearbyTransport(
       }
     }
 
-    private fun attach(socket: Socket, address: InetSocketAddress?) {
-      val current = Peer(this, socket)
+    private fun attach(socket: Socket, target: NearbyTarget?) {
+      val current = Peer(this, socket, target?.direct == false)
       peer = current
-      current.timeout = queue.schedule({ drop(current) }, 10, SECONDS)
+      current.timeout = queue.schedule({ drop(current) }, if (target?.direct == true) 28 else 10, SECONDS)
       io.execute {
         try {
-          if (address != null) lan.connect(socket, address) else require(lan.isLocal(socket.inetAddress))
+          val direct = target?.direct ?: (wifi?.accept(socket) == true)
+          if (target != null) target.connect(socket)
+          else require(direct || lan.isLocal(socket.inetAddress))
           socket.tcpNoDelay = true
           socket.keepAlive = true
-          val tls = NearbyWire.authenticate(socket, channel, key, listen)
+          val session = NearbyWire.authenticate(socket, channel, key, listen, media)
           post {
             if (peer !== current) return@post
             current.timeout?.cancel(false)
-            current.tls = tls
+            if (!listen && direct) stopDiscovery() else discovery?.connected(true, direct)
+            current.session = session
             delay = 500L
             event("open")
-            current.read(DataInputStream(tls.inputStream))
+            current.read(DataInputStream(session.tls.inputStream))
           }
         } catch (_: Exception) {
           post { drop(current) }
@@ -194,16 +216,41 @@ internal class NearbyTransport(
 
     fun drop(current: Peer) {
       if (peer !== current) return
-      if (!listen) return failed()
+      if (!listen) {
+        if (!current.open && current.localAttempt && wifi != null) {
+          peer = null
+          current.close()
+          if (discovery?.tryDirect(channel) == true) return
+        }
+        return failed()
+      }
       peer = null
       current.close()
-      if (current.open) event("close")
+      if (current.open) {
+        event("close")
+        discovery?.connected(false)
+      }
     }
 
-    fun receive(current: Peer, data: String, input: DataInputStream) {
+    fun receive(current: Peer, frame: NearbyWire.Frame, input: DataInputStream) {
       if (peer !== current) return
-      event("message", data)
-      current.read(input)
+      when (frame) {
+        is NearbyWire.Frame.Text -> {
+          event("message", frame.text)
+          current.read(input)
+        }
+        is NearbyWire.Frame.Media -> current.append(frame, input)
+      }
+    }
+
+    fun transfer(id: String, uri: String, offset: String, total: String, expires: String?) {
+      val current = peer ?: return event("error")
+      try {
+        check(current.open && current.session.binary)
+        current.begin(MediaTransfer(id, uri, offset, total, expires ?: "0"), expires == null)
+      } catch (_: Exception) {
+        drop(current)
+      }
     }
 
     fun send(data: String) {
@@ -215,17 +262,24 @@ internal class NearbyTransport(
     }
   }
 
-  private inner class Peer(val link: Link, val socket: Socket) {
-    lateinit var tls: TlsProtocol
-    val open get() = ::tls.isInitialized
+  private inner class Peer(val link: Link, val socket: Socket, val localAttempt: Boolean) {
+    lateinit var session: NearbyWire.Session
+    val open get() = ::session.isInitialized
     var timeout: ScheduledFuture<*>? = null
     private val frames = ArrayDeque<ByteArray>()
+    private var writing = false
+    private var incoming: MediaTransfer? = null
+    private var outgoing: MediaTransfer? = null
+    private var nextBlock: MediaTransfer.Block? = null
+    private var lastProgress = 0L
     var queued = 0
       private set
 
     fun close() {
       timeout?.cancel(false)
+      cancelMedia()
       socket.dispose()
+      wifi?.release(socket)
       draining.remove(this)
       frames.clear()
       queued = 0
@@ -235,7 +289,7 @@ internal class NearbyTransport(
     fun read(input: DataInputStream) {
       io.execute {
         try {
-          val data = NearbyWire.receive(input)
+          val data = NearbyWire.receive(input, session.binary)
           post { link.receive(this, data, input) }
         } catch (_: Exception) {
           post { link.drop(this) }
@@ -246,18 +300,101 @@ internal class NearbyTransport(
     fun enqueue(frame: ByteArray) {
       frames.addLast(frame)
       queued += frame.size
-      if (frames.size == 1) write()
+      write()
     }
 
+    fun cancelMedia() {
+      for (stream in listOfNotNull(incoming, outgoing)) {
+        stream.cancel()
+        disk.execute { stream.dispose() }
+      }
+      outgoing = null
+      incoming = null
+      nextBlock = null
+    }
+
+    fun begin(stream: MediaTransfer, receive: Boolean) {
+      if (receive) {
+        check(incoming == null)
+        incoming = stream
+        lastProgress = 0L
+      } else {
+        check(outgoing == null)
+        outgoing = stream
+        prefetch(stream)
+      }
+    }
+
+    private fun mediaEvent(stream: MediaTransfer, type: String, end: Long) {
+      emit(mapOf("channel" to link.channel, "type" to type,
+                 "transfer" to stream.transfer, "offset" to end.toString()))
+    }
+
+    // Don't read another frame until this block has reached disk. Control messages
+    // and the opposite direction can still progress on their own workers.
+    fun append(frame: NearbyWire.Frame.Media, input: DataInputStream) {
+      val stream = incoming ?: return link.drop(this)
+      disk.execute {
+        try {
+          val end = stream.append(checkNotNull(files), frame.body)
+          post {
+            if (incoming !== stream) return@post
+            val now = System.nanoTime()
+            if (end == stream.length) {
+              incoming = null
+              mediaEvent(stream, "received", end)
+            } else if (lastProgress == 0L || now - lastProgress >= MILLISECONDS.toNanos(250)) {
+              lastProgress = now
+              mediaEvent(stream, "progress", end)
+            }
+            read(input)
+          }
+        } catch (_: Exception) {
+          post { link.drop(this) }
+        }
+      }
+    }
+
+    private fun prefetch(stream: MediaTransfer) {
+      disk.execute {
+        try {
+          val block = stream.read(checkNotNull(files))
+          post {
+            if (outgoing !== stream) return@post
+            nextBlock = block
+            write()
+          }
+        } catch (_: Exception) {
+          post { link.drop(this) }
+        }
+      }
+    }
+
+    // One frame on the wire, at most one prefetched media block. Control gets
+    // the next available write even when a large recording is in progress.
     private fun write() {
-      val frame = frames.first()
+      if (writing) return
+      val control = frames.removeFirstOrNull()
+      val block = if (control == null) nextBlock else null
+      val frame = control ?: block?.frame ?: return
+      val stream = outgoing
+      if (block != null && stream != null) {
+        nextBlock = null
+        if (block.end < stream.length) prefetch(stream)
+      }
+      writing = true
       io.execute {
         try {
-          tls.outputStream.write(frame)
+          // A stop can still need to flush an already queued leave notice.
+          if (block == null || checkNotNull(stream).canSend()) session.tls.outputStream.write(frame)
           post {
-            if (frames.isEmpty()) return@post
-            queued -= frames.removeFirst().size
-            if (frames.isNotEmpty()) write() else if (this in draining) close()
+            writing = false
+            if (control != null && queued > 0) queued -= control.size
+            if (block != null && stream != null && outgoing === stream && block.end == stream.length) {
+              outgoing = null
+              mediaEvent(stream, "sent", block.end)
+            }
+            if (this in draining && queued == 0) close() else write()
           }
         } catch (_: Exception) {
           post { if (this in draining) close() else link.drop(this) }

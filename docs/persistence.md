@@ -55,7 +55,15 @@ The earlier [Home comparison](images/library-catalog/before.png) and
    editor's tools. Enter your name, review the recording access and tap **Invite editor**.
    Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
    starting copy. Editors receive the originals, including footage outside your trims.
-2. Keep both apps open on the same Wi-Fi and allow local network access if prompted. Choose how to invite an editor.
+2. Keep both apps open, turn on Wi-Fi and allow local network access if prompted. Pulse
+   [tries the shared network first](../src/features/collab/README.md#connection-priority).
+   For transfers between Android and iPhone or iPad, use the same local network. Two
+   Apple devices can connect directly without joining the same network.
+   - **Wi-Fi Aware** is an optional fallback on supported devices. On two compatible Android
+     devices, tap **Enable Wi-Fi Aware** if shown and grant the requested access. On supported
+     iPhones and iPads, the owner taps **Pair as host** and the editor taps **Pair with host**.
+     Follow the system prompts. Pairing alone never gives someone access to your project.
+     Choose an invitation method after setup.
    - **In person on Android, iPhone or iPad**, check the public name on **Invite editor** or **Sharing**.
      Tap **Offer nearby** once to start announcing. **Stop offering** ends the announcement early.
      The other person taps **+ → Collaborate**, enters their name and taps the offer.
@@ -74,6 +82,8 @@ The earlier [Home comparison](images/library-catalog/before.png) and
    open on both devices. Stay in Sharing to open the editor automatically, or tap **Done** to
    [follow the download on Home](one-handed-navigation.md#joining-while-recordings-download).
    If the connection drops, reopen Pulse on both devices to resume without another invitation.
+   Update both apps for [faster recording transfers](../src/features/collab/README.md#recording-transfers).
+   A download can resume from the saved copy even if you update partway through.
    When the recordings are ready, the same project appears as a regular draft.
 4. From then on, open the project from Home like any other video. Record more footage with the
    normal camera, edit on the timeline and export there. **Sharing** manages access. It can be

@@ -14,18 +14,42 @@ import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
 import { resources, root } from './storage.mjs';
 
-const transport = spawn(join(resources, 'nearby'), [], { stdio: ['pipe', 'pipe', 'inherit'] });
+const transport = spawn(join(resources, 'nearby'), [root], { stdio: ['pipe', 'pipe', 'inherit'] });
 const send = (frame) => transport.stdin.write(JSON.stringify(frame) + '\n');
 const events = createInterface({ input: transport.stdout });
+let measured = false;
 const nearby = {
   available: true,
   subscribe(fn) {
-    const receive = (line) => fn(JSON.parse(line));
+    const receive = (line) => {
+      const event = JSON.parse(line);
+      if (process.env.PULSE_NEARBY_STATS === '1' && event.type === 'received')
+        console.error('PULSE_STATS ' + JSON.stringify({ mode: 'received', offset: event.offset }));
+      fn(event);
+    };
     events.on('line', receive);
     return () => events.off('line', receive);
   },
-  start: (channel, secret, listen) => send({ op: 'start', channel, secret, listen }),
-  send: (channel, data) => send({ op: 'send', channel, data }),
+  start(channel, secret, listen, media) {
+    const binary = media && process.env.PULSE_NEARBY_LEGACY !== '1';
+    send({ op: binary ? 'startMedia' : 'start', channel, secret, listen });
+  },
+  send(channel, data) {
+    if (process.env.PULSE_NEARBY_STATS === '1' && !measured) {
+      const type = JSON.parse(data).message?.type;
+      if (type === 'streamInfo' || type === 'read') {
+        measured = true;
+        console.error(
+          'PULSE_STATS ' + JSON.stringify({ mode: type === 'read' ? 'legacy' : 'binary' }),
+        );
+      }
+    }
+    send({ op: 'send', channel, data });
+  },
+  receiveMedia: (channel, transfer, uri, offset, total) =>
+    send({ op: 'receiveMedia', channel, transfer, uri, offset, total }),
+  sendMedia: (channel, transfer, uri, offset, total, expires) =>
+    send({ op: 'sendMedia', channel, transfer, uri, offset, total, expires }),
   stop: (channel) => send({ op: 'stop', channel }),
 };
 

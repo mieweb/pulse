@@ -8,18 +8,25 @@ final class NearbyTransport {
   typealias Event = [String: String]
   private let queue = DispatchQueue(label: "com.mieweb.pulse.nearby")
   private let emit: (Event) -> Void
+  private let mediaRoot: URL?
+  private let aware: NearbyAwareRouting?
   private var links: [String: NearbyLink] = [:]
 
-  init(emit: @escaping (Event) -> Void) { self.emit = emit }
+  init(mediaRoot: URL?, aware: NearbyAwareRouting? = nil, emit: @escaping (Event) -> Void) {
+    self.mediaRoot = mediaRoot
+    self.aware = aware
+    self.emit = emit
+  }
 
-  func start(channel: String, secret: String, listen: Bool) {
+  func start(channel: String, secret: String, listen: Bool, media: Bool = false) {
     queue.sync {
       links.removeValue(forKey: channel)?.stop()
       guard isHex(channel, count: 32), isHex(secret, count: 64) else {
         emit(["channel": isHex(channel, count: 32) ? channel : "", "type": "error"])
         return
       }
-      let link = NearbyLink(channel: channel, secret: secret, listen: listen, queue: queue, emit: emit)
+      let link = NearbyLink(channel: channel, secret: secret, listen: listen,
+                            media: media && mediaRoot != nil, queue: queue, aware: aware, emit: emit)
       links[channel] = link
       link.begin()
     }
@@ -34,6 +41,14 @@ final class NearbyTransport {
     }
   }
   func send(channel: String, data: String) { queue.sync { links[channel]?.send(data) } }
+  func media(channel: String, transfer: String, uri: String, offset: String, total: String,
+             expires: String? = nil) {
+    queue.sync {
+      let file = NearbyMedia(root: mediaRoot, transfer: transfer, uri: uri,
+                             offset: offset, total: total, expires: expires ?? "0")
+      links[channel]?.beginMedia(file, sending: expires != nil)
+    }
+  }
 
   private func isHex(_ text: String, count: Int) -> Bool {
     text.utf8.count == count && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -45,7 +60,19 @@ private let maxFrame = 2 * 1024 * 1024
 // RFC 5487. Apple's typed cipher list omits the legacy PSK names.
 private let pskSuite: UInt16 = 0x00a8 // TLS_PSK_WITH_AES_128_GCM_SHA256
 
-private func parameters(channel: String, secret: String) -> NWParameters {
+private let mediaProtocol = "pulse-media/1"
+
+private func selectedMedia(_ metadata: sec_protocol_metadata_t) -> Bool {
+  if #available(iOS 18.5, macOS 15.5, *) {
+    guard let value = sec_protocol_metadata_copy_negotiated_protocol(metadata) else { return false }
+    defer { free(UnsafeMutableRawPointer(mutating: value)) }
+    return String(cString: value) == mediaProtocol
+  } else {
+    return sec_protocol_metadata_get_negotiated_protocol(metadata).map { String(cString: $0) } == mediaProtocol
+  }
+}
+
+func nearbyParameters(channel: String, secret: String, media: Bool) -> NWParameters {
   let tls = NWProtocolTLS.Options()
   let options = tls.securityProtocolOptions
   let bytes = stride(from: 0, to: 64, by: 2).map { offset in
@@ -59,6 +86,7 @@ private func parameters(channel: String, secret: String) -> NWParameters {
   sec_protocol_options_append_tls_ciphersuite(options, tls_ciphersuite_t(rawValue: pskSuite)!)
   sec_protocol_options_set_tls_tickets_enabled(options, false)
   sec_protocol_options_set_tls_resumption_enabled(options, false)
+  if media { sec_protocol_options_add_tls_application_protocol(options, mediaProtocol) }
 
   let tcp = NWProtocolTCP.Options()
   tcp.noDelay = true
@@ -67,7 +95,6 @@ private func parameters(channel: String, secret: String) -> NWParameters {
   tcp.keepaliveInterval = 5
   tcp.keepaliveCount = 3
   let result = NWParameters(tls: tls, tcp: tcp)
-  result.includePeerToPeer = true
   result.acceptLocalOnly = true
   result.prohibitedInterfaceTypes = [.cellular]
   return result
@@ -79,43 +106,50 @@ private final class NearbyLink {
   private let queue: DispatchQueue
   private let emit: (NearbyTransport.Event) -> Void
   private let configuration: NWParameters
-  private var listener: NWListener?
-  private var browser: NWBrowser?
+  private let aware: NearbyAwareRouting?
+  private var publisher: NearbyPublisher?
+  private var routes: NearbyRoutes?
   private var connection: NWConnection?
   private var stopped = false
   private var open = false
   private var retrying = false
-  private var tryAllInterfaces = false
   private var delay = 0.5
-  private var queued = 0
+  private var queuedControl = 0
   private var input = Data()
   private var bodyLength: Int?
+  private var binary = false
+  private var mediaBody = false
+  private var incoming: NearbyMedia?
+  private var outgoing: NearbyMedia?
 
-  init(channel: String, secret: String, listen: Bool, queue: DispatchQueue,
-       emit: @escaping (NearbyTransport.Event) -> Void) {
+  init(channel: String, secret: String, listen: Bool, media: Bool, queue: DispatchQueue,
+       aware: NearbyAwareRouting?, emit: @escaping (NearbyTransport.Event) -> Void) {
+    self.aware = aware
     self.channel = channel
     self.listen = listen
     self.queue = queue
     self.emit = emit
-    configuration = parameters(channel: channel, secret: secret)
+    configuration = nearbyParameters(channel: channel, secret: secret, media: media)
   }
 
   private func event(_ type: String, _ data: String? = nil) {
     guard !stopped else { return }
     var message = ["channel": channel, "type": type]
+    if type == "open" && binary { message["binary"] = "1" }
     message["data"] = data
     emit(message)
   }
 
   func stop() {
     stopped = true
-    listener?.cancel()
-    listener = nil
-    browser?.cancel()
-    browser = nil
+    cancelMedia()
+    publisher?.stop()
+    publisher = nil
+    routes?.stop()
+    routes = nil
     guard let peer = connection else { return }
     connection = nil
-    guard open && queued > 0 else {
+    guard open && queuedControl > 0 else {
       peer.cancel()
       return
     }
@@ -127,97 +161,50 @@ private final class NearbyLink {
   }
 
   func resume() {
-    if case .waiting = listener?.state { listener?.cancel(); listener = nil }
-    if case .waiting = browser?.state { browser?.cancel(); browser = nil }
+    guard connection == nil else { return }
+    if publisher?.waiting == true { publisher?.stop(); publisher = nil }
+    routes?.stop()
+    routes = nil
     begin()
   }
 
   func begin() {
-    guard !stopped && !retrying else { return }
+    guard !stopped, !retrying, connection == nil else { return }
     if listen {
-      guard listener == nil else { return }
-      do {
-        #if targetEnvironment(simulator)
-        // The simulator resets inbound TLS when the local-link socket filter cannot
-        // attach to its virtual process. Restrict its listener to this Mac instead.
-        let loopback = configuration.copy()
-        loopback.requiredInterfaceType = .loopback
-        loopback.acceptLocalOnly = false
-        let server = try NWListener(using: loopback)
-        #else
-        let server = try NWListener(using: configuration)
-        #endif
-        listener = server
-        var ad = NWListener.Service(name: channel, type: service, domain: "local.")
-        ad.noAutoRename = true
-        server.service = ad
-        server.newConnectionHandler = { [weak self, weak server] peer in
-          guard let self, let server, self.listener === server, self.connection == nil else {
-            peer.cancel()
-            return
-          }
-          self.attach(peer)
+      guard publisher == nil else { return }
+      let server = NearbyPublisher()
+      publisher = server
+      server.start(service: service, id: channel, name: nil, parameters: configuration,
+                   queue: queue, aware: aware, ready: { [weak self] in self?.delay = 0.5 },
+                   failed: { [weak self, weak server] in
+        guard let self, let server, self.publisher === server else { return }
+        server.stop()
+        self.publisher = nil
+        if self.connection == nil { self.retry() }
+      }, accept: { [weak self, weak server] peer in
+        guard let self, let server, self.publisher === server, self.connection == nil else {
+          peer.cancel()
+          return
         }
-        server.stateUpdateHandler = { [weak self, weak server] state in
-          guard let self, let server, self.listener === server else { return }
-          switch state {
-          case .ready: self.delay = 0.5
-          case .failed, .cancelled:
-            self.listener = nil
-            server.cancel()
-            self.retry()
-          case .waiting: self.event("error")
-          default: break
-          }
-        }
-        server.start(queue: queue)
-      } catch { retry() }
+        self.attach(peer)
+      })
     } else {
-      guard browser == nil else { connectIfVisible(); return }
-      let discovery = NWParameters.tcp
-      discovery.includePeerToPeer = true
-      discovery.prohibitedInterfaceTypes = [.cellular]
-      let search = NWBrowser(for: .bonjour(type: service, domain: "local."), using: discovery)
-      browser = search
-      search.browseResultsChangedHandler = { [weak self, weak search] _, _ in
-        guard let self, let search, self.browser === search else { return }
-        self.connectIfVisible()
+      guard routes == nil else { return }
+      let search = NearbyRoutes(service: service, parameters: configuration, queue: queue, aware: aware)
+      routes = search
+      search.start { [weak self, weak search] in
+        guard let self, let search, self.routes === search else { return }
+        search.stop()
+        self.routes = nil
+        self.retry()
       }
-      search.stateUpdateHandler = { [weak self, weak search] state in
-        guard let self, let search, self.browser === search else { return }
-        switch state {
-        case .failed, .cancelled:
-          self.browser = nil
-          search.cancel()
-          self.retry()
-        case .waiting: self.event("error")
-        default: break
+      search.select(id: channel) { [weak self, weak search] peer in
+        guard let self, let search, self.routes === search, self.connection == nil else {
+          peer.cancel()
+          return
         }
+        self.attach(peer)
       }
-      search.start(queue: queue)
-    }
-  }
-
-  private func connectIfVisible() {
-    guard !stopped, !retrying, connection == nil, let browser else { return }
-    for result in browser.browseResults {
-      guard case let .service(name, type, domain, _) = result.endpoint, name == channel else { continue }
-      // Bonjour can report one local service on loopback, LAN and peer-to-peer
-      // interfaces at once. An unscoped connection can repeatedly pick an unusable
-      // virtual interface. Prefer the advertised loopback or LAN, then allow all
-      // nearby paths on retry so devices without a common Wi-Fi network can join.
-      let options = configuration.copy()
-      var target = result.endpoint
-      if !tryAllInterfaces {
-        options.includePeerToPeer = false
-        if let local = result.interfaces.first(where: { $0.type == .loopback }) {
-          options.requiredInterface = local
-          target = .service(name: name, type: type, domain: domain, interface: local)
-        }
-      }
-      tryAllInterfaces.toggle()
-      attach(NWConnection(to: target, using: options))
-      return
     }
   }
 
@@ -246,7 +233,10 @@ private final class NearbyLink {
           return
         }
         self.open = true
-        self.tryAllInterfaces = false
+        self.binary = selectedMedia(tls.securityProtocolMetadata)
+        self.routes?.stop()
+        self.routes = nil
+        self.publisher?.setBusy(true)
         self.delay = 0.5
         self.event("open")
         self.receive(peer)
@@ -256,7 +246,7 @@ private final class NearbyLink {
     }
     peer.start(queue: queue)
     // A stalled unauthenticated handshake must not permanently occupy the channel.
-    queue.asyncAfter(deadline: .now() + 10) { [weak self, weak peer] in
+    queue.asyncAfter(deadline: .now() + (routes?.connectTimeout ?? 10)) { [weak self, weak peer] in
       if let self, let peer, !self.open { self.drop(peer) }
     }
   }
@@ -265,28 +255,117 @@ private final class NearbyLink {
     guard connection === peer else { return }
     connection = nil
     peer.forceCancel()
+    cancelMedia()
     input = Data()
     bodyLength = nil
-    queued = 0
+    queuedControl = 0
     let wasOpen = open
     if wasOpen { event("close") }
     open = false
-    if !listen { retry(reportError: !wasOpen) }
+    if wasOpen { publisher?.setBusy(false) }
+    if !wasOpen, let routes {
+      routes.attemptFailed()
+    } else if !listen {
+      retry(reportError: !wasOpen)
+    } else if publisher == nil { begin() }
   }
 
   func send(_ text: String) {
     guard let peer = connection, open, text.utf8.count <= maxFrame else { event("error"); return }
     let size = text.utf8.count
-    guard queued + size + 4 <= 8 * maxFrame else { drop(peer); return }
+    guard queuedControl + size + 4 <= 8 * maxFrame else { drop(peer); return }
     var length = UInt32(size).bigEndian
     var frame = withUnsafeBytes(of: &length) { Data($0) }
     frame.append(contentsOf: text.utf8)
-    queued += size + 4
+    queuedControl += size + 4
     peer.send(content: frame, completion: .contentProcessed { [weak self, weak peer] error in
       guard let self, let peer, self.connection === peer else { return }
-      self.queued -= size + 4
-      if error != nil { self.drop(peer) }
+      self.queuedControl -= size + 4
+      if error != nil { self.drop(peer); return }
+      if let file = self.outgoing { self.pump(file, on: peer) }
     })
+  }
+
+  private func cancelMedia() {
+    incoming?.cancel()
+    outgoing?.cancel()
+    incoming = nil
+    outgoing = nil
+    binary = false
+    mediaBody = false
+  }
+
+  func beginMedia(_ file: NearbyMedia?, sending: Bool) {
+    guard let peer = connection, open else { event("error"); return }
+    guard binary, let file, !file.expired, (sending ? outgoing : incoming) == nil else {
+      drop(peer)
+      return
+    }
+    if sending {
+      outgoing = file
+      pump(file, on: peer)
+    } else {
+      incoming = file
+    }
+  }
+
+  private func report(_ type: String, _ file: NearbyMedia) {
+    emit(["channel": channel, "type": type, "transfer": file.transfer, "offset": String(file.offset)])
+  }
+
+  // At most eight media frames (~1 MiB) precede a control message. Reading the
+  // next chunk overlaps the network writes without tying up the lifecycle queue.
+  private func pump(_ file: NearbyMedia, on peer: NWConnection) {
+    guard !file.reading, file.pending < 8 else { return }
+    if file.offset == file.total {
+      if file.pending == 0 {
+        outgoing = nil
+        report("sent", file)
+      }
+      return
+    }
+    guard queuedControl == 0 else { return }
+    guard !file.expired else { drop(peer); return }
+    let start = file.offset, count = file.count
+    file.reading = true
+    file.io.async { [weak self, weak peer, queue] in
+      let frame = try? file.readFrame(at: start, count: count)
+      queue.async { [weak self, weak peer] in
+        guard let self, let peer, self.connection === peer, self.outgoing === file else { return }
+        guard let frame, !file.expired else { self.drop(peer); return }
+        file.reading = false
+        file.offset += Int64(count)
+        file.pending += 1
+        peer.send(content: frame, completion: .contentProcessed { [weak self, weak peer] error in
+          guard let self, let peer, self.connection === peer, self.outgoing === file else { return }
+          if error != nil { self.drop(peer); return }
+          file.pending -= 1
+          self.pump(file, on: peer)
+        })
+        self.pump(file, on: peer)
+      }
+    }
+  }
+
+  // Hold off further socket reads until the current bounded write completes.
+  private func writeMedia(_ body: Data, to file: NearbyMedia, on peer: NWConnection, ended: Bool) {
+    let start = file.offset
+    file.io.async { [weak self, weak peer, queue] in
+      let success = (try? file.writeBody(body, at: start)) != nil
+      queue.async { [weak self, weak peer] in
+        guard let self, let peer, self.connection === peer, self.incoming === file else { return }
+        guard success else { self.drop(peer); return }
+        file.offset += Int64(body.count - NearbyMedia.header)
+        if file.offset == file.total {
+          self.incoming = nil
+          self.report("received", file)
+        } else if .now() >= file.nextProgress {
+          file.nextProgress = .now() + .milliseconds(250)
+          self.report("progress", file)
+        }
+        if ended { self.drop(peer) } else { self.receive(peer) }
+      }
+    }
   }
 
   private func receive(_ peer: NWConnection) {
@@ -296,16 +375,27 @@ private final class NearbyLink {
       guard let self, let peer, self.connection === peer else { return }
       if let chunk { self.input.append(chunk) }
       if self.bodyLength == nil && self.input.count == 4 {
-        let size = self.input.reduce(0) { ($0 << 8) | Int($1) }
-        guard size <= maxFrame else { self.drop(peer); return }
+        let prefix = self.input.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        self.mediaBody = prefix & NearbyMedia.flag != 0
+        let size = Int(prefix & ~NearbyMedia.flag)
+        if self.mediaBody {
+          guard self.binary, let file = self.incoming, size == NearbyMedia.header + file.count
+          else { self.drop(peer); return }
+        } else if size > maxFrame { self.drop(peer); return }
         self.bodyLength = size
         self.input = Data()
       }
       if self.bodyLength == self.input.count {
-        guard let text = String(data: self.input, encoding: .utf8) else { self.drop(peer); return }
-        self.event("message", text)
+        let body = self.input
         self.bodyLength = nil
         self.input = Data()
+        if self.mediaBody {
+          guard let file = self.incoming else { self.drop(peer); return }
+          self.writeMedia(body, to: file, on: peer, ended: complete || error != nil)
+          return
+        }
+        guard let text = String(data: body, encoding: .utf8) else { self.drop(peer); return }
+        self.event("message", text)
       }
       if complete || error != nil { self.drop(peer) } else { self.receive(peer) }
     }

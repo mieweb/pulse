@@ -13,9 +13,15 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.mieweb.pulse",
       "appleTeamId": "X5873NL7XM",
+      "entitlements": {
+        "com.apple.developer.wifi-aware": ["Publish", "Subscribe"]
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
+        "WiFiAwareServices": {
+          "_pulse-nearby._tcp": { "Publishable": {}, "Subscribable": {} }
+        },
         "NSBonjourServices": ["_pulsecam-ptt._tcp", "_pulse-edit._tcp", "_pulse-offer._tcp"],
         "NSLocalNetworkUsageDescription": "Find or offer nearby projects, sync edits and recordings, or connect to your paired Mac to control screen recording and add clips to your projects.",
         "NSCameraUsageDescription": "Use the camera to scan a pairing code from Pulse Desktop or record video clips for your drafts.",

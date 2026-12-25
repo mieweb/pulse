@@ -61,6 +61,12 @@ class Radio implements NearbyTransport {
   available = true;
   links = new Map<string, boolean>();
   send = jest.fn<NearbyTransport['send']>();
+  sendMedia = jest.fn<NonNullable<NearbyTransport['sendMedia']>>();
+  receiveMedia = jest.fn<NonNullable<NearbyTransport['receiveMedia']>>();
+  event(event: NearbyEvent) {
+    this.receive!(event);
+    return new Promise<void>((resolve) => setImmediate(resolve));
+  }
   private receive?: (event: NearbyEvent) => void;
 
   subscribe(handler: (event: NearbyEvent) => void) {
@@ -425,8 +431,11 @@ it('does not disclose unrelated media or accept a request from another project',
   expect(radio.links.has(editor.channel)).toBe(false);
 });
 
-async function openDownload(assets: string[]) {
-  access = { ...owned(project, owner), self: editor, hosting: false };
+async function openDownload(
+  assets: string[],
+  membership: Access = { ...owned(project, owner), self: editor, hosting: false },
+) {
+  access = membership;
   folder = new Directory(root, 'recipient');
   const doc = PulseDocument.create(folder, {
     id: project,
@@ -440,8 +449,8 @@ async function openDownload(assets: string[]) {
     })),
   });
   await room.open(project);
-  return async () => {
-    await radio.deliver(editor.channel, 'open');
+  return async (binary = false) => {
+    await radio.event({ channel: editor.channel, type: 'open', binary: binary ? '1' : undefined });
     await radio.deliver(editor.channel, { type: 'have', ids: doc.revision.history });
   };
 }
@@ -455,6 +464,220 @@ function deliverChunk(id: string, data: Uint8Array, offset = 0) {
     bytes: encode(data.subarray(offset, offset + chunkSize)),
   });
 }
+
+it('requests one native stream per recording, resumes short writes and ignores retired events', async () => {
+  const { channel } = editor;
+  const movie = new Uint8Array(3 * chunkSize + 17);
+  const id = digest(movie) + '.mov';
+  const total = movie.length;
+  const connect = await openDownload([id, id]);
+  const message = () => parseMessage(project, radio.sent(channel).at(-1)!);
+  const active = () => room.getSnapshot().current?.download?.active;
+  await connect(true);
+  expect(message()).toEqual({ type: 'streamInfo', id });
+  await radio.deliver(channel, { type: 'streamSize', id, total });
+  const [, first, uri] = radio.receiveMedia.mock.calls[0];
+  expect(message()).toEqual({ type: 'streamRead', id, transfer: first, offset: 0 });
+  expect(radio.sent(channel).join('')).not.toContain('file:');
+  const part = new File(uri);
+  part.write(movie.subarray(0, 127));
+  await radio.deliver(channel, 'close');
+  await connect(true);
+  await radio.deliver(channel, { type: 'streamSize', id, total });
+  const [, transfer] = radio.receiveMedia.mock.calls[1];
+  expect(transfer).not.toBe(first);
+  expect(radio.receiveMedia).toHaveBeenLastCalledWith(channel, transfer, uri, '127', String(total));
+  expect(message()).toEqual({ type: 'streamRead', id, transfer, offset: 127 });
+  await radio.event({ channel, type: 'received', transfer: first, offset: String(total) });
+  expect(active()).toEqual({ received: 127, total });
+  radio.send.mockClear();
+  publish.mockClear();
+  part.write(movie);
+  await radio.event({ channel, type: 'progress', transfer, offset: String(chunkSize) });
+  expect(active()).toEqual({ received: chunkSize, total });
+  expect(publish).not.toHaveBeenCalled();
+  await radio.event({ channel, type: 'received', transfer, offset: String(total) });
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls[0][3]).toEqual(['media/' + id]);
+  expect(room.getSnapshot().current?.download).toBeUndefined();
+  expect(part.exists).toBe(false);
+  expect(originals.has(project, id)).toBe(true);
+  expect(radio.send).not.toHaveBeenCalled();
+});
+
+it.each(['revoke', 'stall'] as const)(
+  'resumes from another connected peer after %s',
+  async (reason) => {
+    const movie = new Uint8Array([1, 2, 3]);
+    const id = digest(movie) + '.mov';
+    const connect = await openDownload([id], members);
+    await connect(true);
+    await radio.deliver(editor.channel, { type: 'streamSize', id, total: movie.length });
+    const [, first, uri] = radio.receiveMedia.mock.calls[0];
+    new File(uri).write(movie.slice(0, 1));
+    await radio.event({ channel: mac.channel, type: 'open', binary: '1' });
+    await radio.deliver(mac.channel, { type: 'have', ids: reopened().revision.history });
+    radio.send.mockClear();
+    if (reason === 'revoke') await room.revoke(editor.channel);
+    else {
+      jest.advanceTimersByTime(55_000);
+      await radio.event({
+        channel: editor.channel,
+        type: 'progress',
+        transfer: first,
+        offset: '1',
+      });
+      jest.advanceTimersByTime(55_000);
+      expect(radio.links.has(editor.channel)).toBe(true);
+      jest.advanceTimersByTime(5_000);
+    }
+    expect(radio.links.has(editor.channel)).toBe(false);
+    expect(radio.sent(mac.channel).map((text) => parseMessage(project, text))).toContainEqual({
+      type: 'streamInfo',
+      id,
+    });
+    await radio.deliver(mac.channel, { type: 'streamSize', id, total: movie.length });
+    const [, second] = radio.receiveMedia.mock.calls[1];
+    expect(second).not.toBe(first);
+    expect(radio.receiveMedia).toHaveBeenLastCalledWith(mac.channel, second, uri, '1', '3');
+    new File(uri).write(movie);
+    await radio.event({ channel: mac.channel, type: 'received', transfer: second, offset: '3' });
+    expect(originals.has(project, id)).toBe(true);
+  },
+);
+
+it('keeps the saved prefix when switching between legacy and native peers', async () => {
+  const { channel } = editor;
+  const movie = new Uint8Array(2 * chunkSize + 17).fill(42);
+  const id = digest(movie) + '.mov';
+  const connect = await openDownload([id]);
+  await connect();
+  await deliverChunk(id, movie);
+  await radio.deliver(channel, 'close');
+  await connect(true);
+  await radio.deliver(channel, { type: 'streamSize', id, total: movie.length });
+  const [, , uri, start] = radio.receiveMedia.mock.calls[0];
+  expect(start).toBe(String(chunkSize));
+  // An interrupted native write can end between chunk boundaries.
+  const end = chunkSize + 127;
+  new File(uri).write(movie.slice(0, end));
+  await radio.deliver(channel, 'close');
+  await connect();
+  await deliverChunk(id, movie);
+  expect(parseMessage(project, radio.sent(channel).at(-1)!)).toEqual({
+    type: 'read',
+    id,
+    offset: end,
+  });
+  await deliverChunk(id, movie, end);
+  expect(originals.has(project, id)).toBe(true);
+  expect(new File(uri).exists).toBe(false);
+});
+
+it('does not promote a partial if access is revoked during the final hash', async () => {
+  const { channel } = editor;
+  const movie = new Uint8Array([1, 2, 3]);
+  const id = digest(movie) + '.mov';
+  const connect = await openDownload([id], members);
+  await connect(true);
+  await radio.deliver(channel, { type: 'streamSize', id, total: movie.length });
+  const [, transfer, uri] = radio.receiveMedia.mock.calls[0];
+  new File(uri).write(movie);
+  let finishHash!: (hash: string) => void;
+  jest.mocked(hashFile).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishHash = resolve;
+      }),
+  );
+  publish.mockClear();
+  await radio.event({ channel, type: 'received', transfer, offset: '3' });
+  await room.revoke(channel);
+  finishHash(digest(movie));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(new File(uri).exists).toBe(true);
+  expect(originals.has(project, id)).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it('publishes a verified complete partial after a restart without requesting the bytes again', async () => {
+  const movie = new Uint8Array([1, 2, 3]);
+  const id = digest(movie) + '.mov';
+  const connect = await openDownload([id]);
+  const part = new File(originals.uri(project, id) + '.part');
+  part.create({ intermediates: true });
+  part.write(movie);
+  await connect(true);
+  await radio.deliver(editor.channel, { type: 'streamSize', id, total: movie.length });
+  expect(radio.receiveMedia).not.toHaveBeenCalled();
+  expect(originals.has(project, id)).toBe(true);
+  expect(room.getSnapshot().current?.download).toBeUndefined();
+});
+
+it('sends only referenced files, using a local URI and no JS reads or base64', async () => {
+  const { channel } = editor;
+  const movie = new Uint8Array([1, 2, 3]);
+  const id = digest(movie) + '.mov';
+  const connect = await openDownload([id]);
+  const source = new File(originals.uri(project, id));
+  source.create({ intermediates: true });
+  source.write(movie);
+  await connect(true);
+  radio.send.mockClear();
+  await radio.deliver(channel, { type: 'streamInfo', id });
+  const transfer = randomId();
+  await radio.deliver(channel, { type: 'streamRead', id, transfer, offset: 1 });
+  expect(radio.sendMedia).toHaveBeenCalledWith(channel, transfer, source.uri, '1', '3', '0');
+  expect(read).not.toHaveBeenCalled();
+  expect(radio.sent(channel).map((text) => parseMessage(project, text))).toEqual([
+    { type: 'streamSize', id, total: 3 },
+  ]);
+  await radio.event({ channel, type: 'sent', transfer, offset: '3' });
+  const other = digest('private') + '.mov';
+  await radio.deliver(channel, { type: 'streamInfo', id: other });
+  expect(parseMessage(project, radio.sent(channel).at(-1)!)).toEqual({ type: 'absent', id: other });
+  await radio.deliver(channel, { type: 'streamRead', id: other, transfer: randomId(), offset: 0 });
+  expect(radio.sendMedia).toHaveBeenCalledTimes(1);
+  expect(radio.links.has(channel)).toBe(false);
+});
+
+it('requires negotiated binary framing before accepting stream commands', async () => {
+  const id = digest('sample') + '.mov';
+  const connect = await openDownload([id]);
+  await connect(false);
+  await radio.deliver(editor.channel, { type: 'streamSize', id, total: 6 });
+  expect(radio.receiveMedia).not.toHaveBeenCalled();
+  expect(radio.links.has(editor.channel)).toBe(false);
+});
+
+it.each(['corrupt', 'truncated', 'leave', 'delete'] as const)(
+  'never publishes a native download after %s',
+  async (scenario) => {
+    const { channel } = editor;
+    const movie = new Uint8Array([1, 2, 3]);
+    const id = digest(movie) + '.mov';
+    const connect = await openDownload([id]);
+    await connect(true);
+    await radio.deliver(channel, { type: 'streamSize', id, total: movie.length });
+    const [, transfer, uri] = radio.receiveMedia.mock.calls[0];
+    const part = new File(uri);
+    part.write(
+      scenario === 'corrupt'
+        ? new Uint8Array(3)
+        : scenario === 'truncated'
+          ? movie.slice(1)
+          : movie,
+    );
+    if (scenario === 'leave') await room.leave();
+    if (scenario === 'delete') room.edit(['remove', '0']);
+    publish.mockClear();
+    await radio.event({ channel, type: 'received', transfer, offset: String(movie.length) });
+    expect(originals.has(project, id)).toBe(false);
+    expect(radio.links.has(channel)).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+    expect(part.exists).toBe(scenario !== 'corrupt');
+  },
+);
 
 it('reports unique originals and throttled saved bytes through disconnect, resume and verification', async () => {
   const movie = new Uint8Array(3 * chunkSize + 17);
