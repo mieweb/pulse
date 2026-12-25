@@ -1,3 +1,7 @@
+# Pulse ignores example directories by default. This workspace includes a
+# native sample app with a Java package also named example.
+!example/
+
 # OSX
 #
 .DS_Store

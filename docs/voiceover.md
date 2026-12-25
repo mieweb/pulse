@@ -230,7 +230,7 @@ recorded on an iPhone.
 
 Android plays and exports narration with no setting, so a draft made on an iPhone keeps its
 narration when it is opened, sent or exported on Android. The engine's rules are in
-pulse-editor's [voiceover notes](https://github.com/morepriyam/pulse-editor/blob/main/docs/voiceover.md).
+pulse-editor's [voiceover notes](../modules/pulse-editor/docs/voiceover.md).
 
 Android records narration too (**+ → Narrate**, or tap a take). Takes are WAV files. The
 microphone permission dialog doesn't cancel preparation. Device results and the timing rules
@@ -280,8 +280,9 @@ Use Node 24. The standard source checks and embed checks are in [AGENTS.md](../A
 Focused regressions include `src/db/voiceovers.test.ts`, the persistence/migration suites,
 `src/features/editor/voiceover-session.test.ts`, and the export/signature/mapping suites.
 
-The pinned `modules/pulse-editor` submodule has native implementation and generated Nitro binding
-changes. They must travel with the parent change. From that submodule, use its own Yarn lockfile:
+The editor lives in [`modules/pulse-editor`](../modules/pulse-editor/). Commit native changes
+and regenerated Nitro bindings with the app changes that use them. Run these checks from the
+editor directory using its own Yarn lockfile.
 
 ```sh
 yarn install --immutable
@@ -296,7 +297,7 @@ The sample test exercises the shipping CAF writer with timestamped synthetic PCM
 48 kHz, a full minute, five successive takes and a seek/retake. The mix harness compares preview
 composition audio against the exported MP4 for a one-minute take, five trimmed takes crossing
 video boundaries, gaps, track mutes and a sped-up video clip. See its
-[README](https://github.com/morepriyam/pulse-editor/blob/306ff1d999589be6615275c60567ba371f073efd/tests/voiceover-mix/README.md) for the evidence limits.
+[README](../modules/pulse-editor/tests/voiceover-mix/README.md) for the evidence limits.
 
 Rebuild the native app after these changes; a JS refresh cannot add microphone methods:
 

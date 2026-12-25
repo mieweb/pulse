@@ -6,10 +6,9 @@ const config = getDefaultConfig(__dirname);
 // Let Metro resolve Drizzle's generated .sql migration files.
 config.resolver.sourceExts.push('sql');
 
-// Local native modules (git submodules under modules/) are autolinked by Expo from that folder and
-// aren't npm dependencies, so point their bare import at the TypeScript source — nothing is built.
-// Their own node_modules (if a submodule was ever installed standalone) are blocked so shared deps
-// like react-native always resolve to this app's single copy.
+// Expo autolinks local native modules from modules/. Resolve their imports directly to the
+// TypeScript source and block their development dependencies so Metro uses the app's single
+// copy of shared packages like react-native.
 const modulesDir = path.resolve(__dirname, 'modules');
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SEP = '[\\\\/]';

@@ -53,11 +53,6 @@ jobs:
       - name: Verify selected Xcode and iPhoneOS SDK
         run: node scripts/check-ios-sdk.mjs
 
-      # prepare-expo-env checks out without submodules; the native module under modules/ is
-      # autolinked from there, so fetch it before prebuild.
-      - name: Checkout local native modules
-        run: git submodule update --init modules/pulse-editor
-
       - name: Fetch release history for bundled notes
         run: |
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then

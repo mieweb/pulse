@@ -11,7 +11,8 @@ Pod::Spec.new do |s|
   s.authors      = package["author"]
 
   s.platforms    = { :ios => min_ios_version_supported }
-  s.source       = { :git => "https://github.com/morepriyam/pulse-editor.git", :tag => "#{s.version}" }
+  # Autolinked as a local development pod from modules/pulse-editor.
+  s.source       = { git: '' }
 
   s.source_files = [
     "ios/**/*.{swift}",

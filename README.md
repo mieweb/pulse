@@ -249,7 +249,7 @@ The server side lives in [`pulsevault-mieweb/`](pulsevault-mieweb/): a Fastify p
 Requires **Node.js ≥ 24.3.0** (the `engines` field in `package.json`; CI uses Node 24).
 
 ```bash
-# 1. Clone with the PulseVault and pulse-editor submodules (existing clone: git submodule update --init)
+# 1. Clone with the PulseVault submodule. Pulse includes the native editor source.
 git clone --recurse-submodules https://github.com/mieweb/pulse.git && cd pulse
 
 # 2. Install dependencies
@@ -261,8 +261,21 @@ npm run ios       # or: npm run android
 
 Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev build**, not Expo Go.
 
+**Upgrading an existing checkout** — If you initialized the old `modules/pulse-editor`
+submodule, deinitialize it **before pulling** the change that brings the
+[editor source](modules/pulse-editor/) into Pulse. Deinitializing removes the editor's
+working directory, including ignored files.
+
+1. Inspect `git -C modules/pulse-editor status --short --ignored`. Back up any uncommitted,
+   untracked or ignored files you need outside the checkout. Preserve local commits,
+   including any on a detached HEAD, by pushing them to a branch or saving a Git bundle
+   outside the checkout.
+2. Once the editor is clean, run `git submodule deinit -- modules/pulse-editor` from the
+   Pulse root. If Git refuses, check for remaining work before continuing.
+3. Pull the Pulse changes and run `git submodule update --init pulsevault-mieweb`.
+   Edit and commit the editor files directly in Pulse from now on.
+
 Preview speed and iOS Picture in Picture use the native `PulsePreview` bindings.
-Run `git submodule update --init modules/pulse-editor` after pulling this change.
 For an existing iOS project run `npx expo prebuild --platform ios` to pick up the audio
 background mode, then rebuild with `npm run ios`. On Android rebuild with `npm run android`.
 
@@ -393,7 +406,7 @@ embed/              # PulseKit: the embed shell, native facades, release scripts
 ├── native/ios/     # the Swift facade and its shared vectors
 ├── native/android/ # the Kotlin facade, PulseActivity, the upload service, and jvm-tests/ (vectors on a JVM)
 └── packages/       # what host apps install: @mieweb/pulse-embed and the Capacitor/Cordova plugins
-modules/            # custom native modules (expo-call-detector) and the pulse-editor submodule
+modules/            # native modules, including expo-call-detector and pulse-editor
 plugins/            # Expo config plugins
 pulsevault-mieweb/  # self-hosted upload server + protocol spec
 fixtures/           # fixture-regen sources (Big Buck Bunny, CC-BY)

@@ -4,9 +4,9 @@ When you change Pulse and want to see the change inside a host app before it's r
 PulseKit on your Mac and point the host at it: with `PULSEKIT_LOCAL` on iOS, and with
 `PULSEKIT_ANDROID_LOCAL` on Android ([below](#build-pulsekit-for-android)).
 
-**You need** a Mac with Xcode, the Pulse repo with its submodules (`git submodule update --init`)
-and `npm install` done at the repo root, and at least 15 GB of free disk: the build folder alone
-grows past 12 GB.
+**You need** a Mac with Xcode, the Pulse repo and at least 15 GB of free disk. The build folder
+alone grows past 12 GB. From the repo root, run `git submodule update --init pulsevault-mieweb`
+and `npm install`. Pulse includes the [native editor](../../modules/pulse-editor/).
 
 ## Build PulseKit
 

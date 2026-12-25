@@ -48,8 +48,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true # modules/pulse-editor: the embed bundles it from source
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -74,6 +72,8 @@ jobs:
           gradle-version: '8.14' # jvm-tests has no wrapper; 8.14 is the Gradle of the local runs
       - name: Shared vectors (envelope, catalog, namespace, Kotlin-only)
         run: gradle -p embed/native/android/jvm-tests run --args="$GITHUB_WORKSPACE"
+      - name: Editor voiceover and preview timing
+        run: gradle -p modules/pulse-editor/android/jvm-tests run
       - name: Upload service rules
         run: |
           gradle -p embed/native/android/jvm-tests run \

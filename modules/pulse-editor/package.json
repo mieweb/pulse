@@ -1,5 +1,6 @@
 {
   "name": "@mieweb/pulse-editor",
+  "private": true,
   "version": "0.1.0",
   "description": "Native video editing for React Native and Expo: trim, join, crop, rotate and speed up clips with AVFoundation and Media3, plus a preview that matches the export. No FFmpeg.",
   "main": "./lib/module/index.js",
@@ -64,17 +65,15 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/morepriyam/pulse-editor.git"
+    "url": "git+https://github.com/mieweb/pulse.git",
+    "directory": "modules/pulse-editor"
   },
   "author": "morepriyam <morepriyam99@gmail.com> (https://github.com/morepriyam)",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/morepriyam/pulse-editor/issues"
+    "url": "https://github.com/mieweb/pulse/issues"
   },
-  "homepage": "https://github.com/morepriyam/pulse-editor#readme",
-  "publishConfig": {
-    "registry": "https://registry.npmjs.org/"
-  },
+  "homepage": "https://github.com/mieweb/pulse/tree/main/modules/pulse-editor#readme",
   "devDependencies": {
     "@eslint/compat": "^2.1.0",
     "@eslint/eslintrc": "^3.3.6",

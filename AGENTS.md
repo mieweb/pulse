@@ -24,7 +24,8 @@ Before opening, splitting or substantially rescoping a PR, verify this checklist
 - Pulse is an Expo / React Native / TypeScript application with native media engines. Follow the existing platform architecture and conventions in the code being changed.
 - Inspect `git status` before edits, preserve existing work and coordinate ownership of shared files and lockfiles. Keep changes focused on the requested outcome.
 - Use Node 24 meeting `package.json`'s `>=24.3.0` engine requirement, npm and the root `package-lock.json`. Read `package.json` for actual scripts; preserve the project's package manager and avoid unrelated dependency upgrades.
-- Native engines and PulseVault are pinned submodules. Change their pointers deliberately and include the reason and required build/verification steps. Use each dependency's own package manager and lockfile when building it.
+- Edit [Pulse Editor](modules/pulse-editor/) directly in this repository. Use its own Yarn lockfile for editor development and commit regenerated Nitro bindings with any spec changes.
+- PulseVault remains a pinned submodule. Change its pointer deliberately and include the reason and required build/verification steps. Use its own package manager and lockfile when building it.
 - Read the relevant design, migration and recovery documentation before changing durable state. Preserve existing user data and recovery inputs; run destructive checks only against isolated fixtures or sandboxes.
 
 ## Code quality and organization
