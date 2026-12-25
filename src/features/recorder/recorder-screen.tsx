@@ -31,7 +31,11 @@ import { GlassPill } from '@/components/glass-pill';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 import { Accent, Spacing } from '@/constants/theme';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
-import { CameraControls } from '@/features/recorder/camera-controls';
+import {
+  CameraTools,
+  FlipCameraButton,
+  MicrophoneButton,
+} from '@/features/recorder/camera-controls';
 import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
 import { RecorderMenu, StillReview, StillShortcuts } from './recorder-actions';
@@ -580,6 +584,9 @@ export function RecorderScreen({
   const devices = useCameraDevices();
   const device = useMemo(() => pickCamera(devices, facing), [devices, facing]);
 
+  const hasFlash = facing === 'back' && !!device?.hasTorch;
+  const canFlip = devices.some((d) => d.position === (facing === 'back' ? 'front' : 'back'));
+
   // Lens chips are zoom presets on the (possibly multi-camera) device. Each physical lens
   // engages at a zoom boundary: the widest lens at `minZoom`, every subsequent lens at the
   // device's ascending `zoomLensSwitchFactors`. Assigning those boundaries to the present
@@ -677,7 +684,7 @@ export function RecorderScreen({
       recordingShown.set(recordingShownNow());
       return;
     }
-    if (starting && panel === 'more') setPanel(null);
+    if (starting && (panel === 'more' || !hasFlash)) setPanel(null);
     const prepareStart = async () => {
       await acquireForShutter();
       return !opening.current;
@@ -692,6 +699,7 @@ export function RecorderScreen({
     callActive,
     acquireForShutter,
     diskAllowsTake,
+    hasFlash,
     panel,
     stillPreview,
     savingStills,
@@ -708,7 +716,7 @@ export function RecorderScreen({
         recordingShown.set(recordingShownNow());
         return;
       }
-      if (panel === 'more') setPanel(null);
+      if (panel === 'more' || !hasFlash) setPanel(null);
       await hold.begin(source, !micOff && !callActive ? acquireForShutter : null, () => {
         if (!opening.current) startHoldRecording();
       });
@@ -723,6 +731,7 @@ export function RecorderScreen({
       recordingShownNow,
       recordingShown,
       diskAllowsTake,
+      hasFlash,
       panel,
       stillPreview,
       savingStills,
@@ -892,12 +901,12 @@ export function RecorderScreen({
     isImporting ||
     dragging;
   const canOpenEdit = draftId !== null && (segments.length > 0 || history.keepEmptyOpen);
-  const canChangePositionNow = () =>
-    !historyDisabled &&
+  const shutterFree = () =>
     !opening.current &&
     shutterStarting.current === 0 &&
     !recordingShownNow() &&
     !recordingShown.get();
+  const canChangePositionNow = () => !historyDisabled && shutterFree();
 
   const recordMac = () => {
     if (!onRecordMac || !canChangePositionNow()) return;
@@ -973,6 +982,10 @@ export function RecorderScreen({
   const canOpenProject =
     !stripLocked && !isRecording && !savingStills && !dragging && !history.replaying;
   const hideSideButtons = dragging || videoLive;
+  // Neither the device nor the audio output can change under a running or finishing take.
+  const settingsLocked = isRecording || startQueued || savingStills || dragging || !!stillPreview;
+  const canChangeSettings = () =>
+    !settingsLocked && shutterFree() && !pressed.get() && !hasPendingStill();
 
   return (
     <View style={styles.fill} onStartShouldSetResponderCapture={closeTips}>
@@ -1118,6 +1131,15 @@ export function RecorderScreen({
               </GlassPill>
             )}
           </View>
+          {callActive && !stillPreview && (
+            <View style={styles.notices} pointerEvents="none">
+              <GlassPill style={styles.timerPill}>
+                <Text style={styles.hintText} maxFontSizeMultiplier={1.3}>
+                  On call · Microphone off
+                </Text>
+              </GlassPill>
+            </View>
+          )}
           {chip && (
             <View style={styles.notices} pointerEvents="none">
               <GlassPill style={styles.timerPill}>
@@ -1193,19 +1215,16 @@ export function RecorderScreen({
               accessibilityElementsHidden={dragging}
               importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
               style={{ transform: [{ scale: dragging ? 0 : 1 }] }}>
-              <CameraControls
-                facing={facing}
-                torch={torch}
-                stabilization={stabilization}
-                muted={muted}
-                callActive={callActive}
-                screenTake={screenLive}
-                recording={isRecording}
-                onFlip={flipCamera}
-                onToggleTorch={toggleTorch}
-                onCycleStabilization={cycleStabilization}
-                onToggleMute={onToggleMute}
-              />
+              {facing === 'back' && (
+                <CameraTools
+                  hasTorch={hasFlash}
+                  torch={torch}
+                  stabilization={stabilization}
+                  recording={isRecording}
+                  onToggleTorch={toggleTorch}
+                  onCycleStabilization={cycleStabilization}
+                />
+              )}
               {!videoLive && (
                 <StillShortcuts
                   onCapture={canCaptureStill ? () => takeStill('save') : undefined}
@@ -1366,11 +1385,21 @@ export function RecorderScreen({
             pointerEvents={stillPreview ? 'none' : 'box-none'}
             accessibilityElementsHidden={!!stillPreview}
             importantForAccessibility={stillPreview ? 'no-hide-descendants' : 'auto'}>
-            <CloseButton
-              onClose={handleClose}
-              overVideo
-              label="Close recorder"
-              testID="recorder.close"
+            {/* Bound Close's hit slop to its own target on narrow screens. */}
+            <View collapsable={false}>
+              <CloseButton
+                onClose={handleClose}
+                overVideo
+                label="Close recorder"
+                testID="recorder.close"
+              />
+            </View>
+            <MicrophoneButton
+              muted={muted}
+              callActive={callActive}
+              screenTake={screenLive}
+              disabled={settingsLocked}
+              onToggleMute={() => canChangeSettings() && onToggleMute()}
             />
             <LensSelector
               presets={lensPresets}
@@ -1378,15 +1407,21 @@ export function RecorderScreen({
               onSelect={(preset) => setZoomTo(preset.zoom)}
               disabled={dragging}
             />
-            <View>
-              <RecorderRoundButton
-                icon="ellipsis"
-                label={panel ? 'Hide controls' : videoLive ? 'Camera tools' : 'More'}
-                disabled={dragging || savingStills}
-                expanded={!!panel}
-                onPress={() => setPanel(panel ? null : videoLive ? 'tools' : 'more')}
-                testID="recorder.more"
-              />
+            <FlipCameraButton
+              disabled={!canFlip || settingsLocked}
+              onFlip={() => canChangeSettings() && flipCamera()}
+            />
+            <View style={styles.moreSlot}>
+              {(!videoLive || hasFlash) && (
+                <RecorderRoundButton
+                  icon="ellipsis"
+                  label={panel ? 'Hide controls' : videoLive ? 'Camera tools' : 'More'}
+                  disabled={dragging || savingStills}
+                  expanded={!!panel}
+                  onPress={() => setPanel(panel ? null : videoLive ? 'tools' : 'more')}
+                  testID="recorder.more"
+                />
+              )}
               {editTip.mounted && (
                 <View style={StyleSheet.absoluteFill} pointerEvents="none">
                   <TipAnchor id="edit" shown={editTip.shown} onDismiss={editTip.dismiss} />
@@ -1460,10 +1495,11 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.two,
+    justifyContent: 'space-evenly',
+    paddingHorizontal: 2,
+    gap: 1,
   },
+  moreSlot: { width: 44, height: 44 },
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
   buttonRow: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
