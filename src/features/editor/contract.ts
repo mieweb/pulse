@@ -23,6 +23,8 @@ export type EditorScreenProps = {
   narrateStillId?: string;
   /** Recorder Play starts from the beginning once the native preview is ready. */
   playOnOpen?: boolean;
+  /** Open a saved reply in the full-screen preview, keeping its editor a tap away. */
+  startFullScreen?: boolean;
   /**
    * Opens paused at this clip boundary (`timeAtAnchor`: the start of the clip it names, or the end):
    * the recorder's insert cursor, on its Edit. `clipId` wins when both are given.
