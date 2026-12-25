@@ -1,4 +1,5 @@
 {
-  "platforms": ["apple"],
-  "apple": { "modules": ["PulseNearbyModule"] }
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["PulseNearbyModule"] },
+  "android": { "modules": ["expo.modules.pulsenearby.PulseNearbyModule"] }
 }

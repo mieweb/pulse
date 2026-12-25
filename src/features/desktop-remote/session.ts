@@ -42,7 +42,7 @@ export async function scanInvitation() {
 }
 
 const request: RemotePorts['request'] = (address, action, credential, take, phoneMic = false) => {
-  if (!client) return Promise.reject(new Error('Desktop remote requires the iPhone app.'));
+  if (!client) return Promise.reject(new Error('Desktop remote requires the native Pulse app.'));
   return client.request(
     address.host,
     address.port,

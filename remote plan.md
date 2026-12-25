@@ -1,10 +1,10 @@
 # Pulse Desktop Remote
 
-Put the iPhone beside the keyboard, frame a piece of the Mac desktop, then hold a button in Pulse Cam while demonstrating something on screen. Releasing the button adds one screen clip to the selected Pulse draft. The proof of concept supports optional iPhone narration or the Mac's audio setting. The Windows client is a later checkpoint.
+Put your phone beside the keyboard, frame a piece of the Mac desktop, then hold a button in Pulse Cam while demonstrating something on screen. Releasing the button adds one screen clip to the selected Pulse draft. The proof of concept supports optional phone narration or the Mac's audio setting. The Windows client is a later checkpoint.
 
-## Try the Mac–iPhone proof of concept
+## Try the Mac remote with iOS or Android
 
-Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-desktop#build-and-run-on-mac) for signing and prerequisites. In the desktop checkout, run `npm ci` and `npm run tauri -- build --bundles app`. Build Pulse Cam with the native iOS project so its pinned network client and narration module are included.
+Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-desktop#build-and-run-on-mac) for signing and prerequisites. In the desktop checkout, run `npm ci` and `npm run tauri -- build --bundles app`. Use a native build of Pulse Cam on iOS or Android. See the [Android pairing and test instructions](modules/pulse-desktop-remote/README.md).
 
 1. Open a project in Pulse Desktop. Move the main window to the desired display. Open **Full screen** and select **Portrait** to draw a 9:16 region. Use **Check screen recording access** in the same sheet if macOS needs permission. The red shutter and `Cmd+Shift+R` both record locally while the phone is disconnected.
 2. On the Mac, open **Pair iPhone**, select Wi-Fi or Ethernet and choose **Show QR code**. In the copy of Pulse Cam you want to pair, open **New project → Desktop remote → Scan Mac QR code**. Tap **Pair with Mac**, then **Approve iPhone** on the computer. This in-app scan works even when another installed app handles `pulsecam://`. Both devices must be on the same IPv4 subnet.
@@ -15,13 +15,13 @@ Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-de
 The packaged Apple-silicon Mac app and iPhone simulator recorded two takes into one project. Development-signed iPhone and local Mac builds are available for hands-on testing. [Test results and screenshots](screenshots/validation/desktop-remote/README.md)
 
 **Pending take recovery.** If a connection drops, try **Retry transfer** first. A
-[local receipt](docs/persistence.md#paired-mac-recordings-on-ios) lets the phone finish
+[local receipt](docs/persistence.md#paired-mac-recordings-on-ios-and-android) lets the phone finish
 acknowledgement without adding a clip back after Undo. If Start never
 reached the Mac or a take ended before its first frame, there may be no file to retrieve.
 The current way to abandon that take is **Forget Mac**, which also discards any pending
-iPhone narration and requires pairing again. Check the original on the Mac before you do this.
+phone narration and requires pairing again. Check the original on the Mac before you do this.
 
-## Record into a project on iPhone
+## Record into a project on iOS or Android
 
 After pairing, open a project and choose **+ → Mac display** in the editor or recorder.
 The editor uses its current playhead or beat boundary, and the recorder uses its insertion
@@ -44,15 +44,15 @@ project currently on screen. Earlier takes without an insertion point still appe
 ### Choose what to hear
 
 The live picture is silent to prevent feedback. The checkmark above the shutter shows
-which input will be recorded. Play the finished clip in the iPhone project to hear it.
+which input will be recorded. Play the finished clip in the phone project to hear it.
 Pulse remembers the last choice of phone or Mac for this pairing.
 
 | Phone selection | What the saved clip contains                                                                                                                                                                                                                                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **iPhone mic**  | The phone adds its microphone recording to the video locally. The original on the Mac is video only.                                                                                                                                                                      |
+| **Phone mic**   | The phone adds its microphone recording to the video locally. The original on the Mac is video only.                                                                                                                                                                      |
 | **Mac mic**     | Pulse Desktop records its chosen microphone. Select the arrow next to **Mic on** to change it.                                                                                                                                                                            |
 | **Mac sound**   | On macOS 13 or later, choose **Audio settings → Audio source → Mac system audio** on the Mac first. This records other apps across the Mac, even outside the selected frame, and leaves the microphone off. It resets to the default microphone when Pulse Desktop quits. |
-| **Mac muted**   | Video only. Choose **iPhone mic** or enable audio on the Mac to include sound.                                                                                                                                                                                            |
+| **Mac muted**   | Video only. Choose **Phone mic** or enable audio on the Mac to include sound.                                                                                                                                                                                             |
 
 An older Mac that does not report the selected input appears as **Mac input**. New Macs
 report the input category on the authenticated heartbeat and the actual source on Start.
@@ -82,7 +82,7 @@ If playback is muted for the project, open **+ → Narrate → Video audio** to 
 
 The Mac listens on one port bound to the selected physical Wi-Fi or Ethernet address. Only directly connected private IPv4 peers on its subnet can reach the service. The app excludes VPN and virtual interfaces and never uses port forwarding or a cloud relay. The listener closes on pause, quit or network change. While enabled, it resumes on the saved interface when available. Use **Resume remote** to change interfaces. Guest networks that isolate clients can prevent pairing.
 
-The QR carries the LAN address, port, TLS certificate fingerprint and a single-use, two-minute invitation. The in-app scanner passes only desktop invitations to the same validator as the system link. Mac approval issues a random bearer credential. Protocol version 1 returns it to this phone, which stores it and the pin in device-only Keychain storage. The Mac saves the certificate, private key, token verifier, network settings and pending transfer identity in its Keychain. It discards the invitation. An ordinary close or network loss keeps the pairing. Forgetting the phone removes the stored Mac identity and closes the listener.
+The QR carries the LAN address, port, TLS certificate fingerprint and a single-use, two-minute invitation. The in-app scanner passes only desktop invitations to the same validator as the system link. Mac approval issues a random bearer credential. Protocol version 1 returns it to this phone, which stores it and the pin in SecureStore on the phone. The Mac saves the certificate, private key, token verifier, network settings and pending transfer identity in its Keychain. It discards the invitation. An ordinary close or network loss keeps the pairing. Forgetting the phone removes the stored Mac identity and closes the listener.
 
 When the saved endpoint fails, Pulse Cam resolves only the paired Mac’s `_pulsecam-ptt._tcp` Bonjour service. The service name includes a short prefix of the public certificate fingerprint. The client verifies the full saved pin and an authenticated heartbeat before saving a changed private address or port. Discovery cannot start a take. A lost heartbeat still stops an active recording. [Apple local-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 

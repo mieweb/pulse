@@ -1,4 +1,4 @@
-// Metro picks nearby.ios.ts on iOS. Other builds never fall back to plaintext transport.
+// Metro picks nearby.native.ts on iOS and Android. Other builds never fall back to plaintext transport.
 export type NearbyEvent = {
   channel: string;
   type: 'open' | 'close' | 'message' | 'error';

@@ -38,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,6 +72,9 @@ object Conform {
         bitrate = options.bitrate.toInt(), durationMs = durationMs,
         portrait = true, copyVideo = options.copyVideo, rotationTag = if (options.copyVideo) null else degrees,
         input = Transcode.Input.VIDEO,
+        // A screen recording can hold the final picture through the end of
+        // narration. Inferring its length from the previous frame loses that hold.
+        videoDurationUs = video.durationMs.takeIf { it > 0 }?.let { (it * 1000).roundToLong() },
       )
       val outcome = Transcode.run(context, composition(uri, source, options, degrees), output, settings) { progress(it * 0.98) }
       return withContext(Dispatchers.IO) {
@@ -132,11 +136,9 @@ object Conform {
    * frames a clean decode of the source would give: its samples from time 0 on, put through the
    * frame drop's own rule when the composition adds it.
    *
-   * Returns the time (ms) of the last frame the frame drop keeps, when it applies: the drop always
-   * loses the frame held at the end, so the picture ends there rather than at the source's end. A
-   * screen recording only writes a frame when the screen changes, so its last frame can stay up for
-   * a long time (0.6 s on a Pixel 6a stopped from the notification shade) and the output comes out
-   * that much shorter. Null when it doesn't apply or the samples couldn't be read.
+   * Returns the time (ms) of the last frame the frame drop keeps, as a lower bound
+   * for verification when dropping frames. Null when it doesn't apply or the
+   * samples couldn't be read.
    */
   private suspend fun checkFrameCount(
     context: Context, uri: String, video: ProbeVideo, options: ConformOptions, outputFrames: Int, fallbacks: List<String>,

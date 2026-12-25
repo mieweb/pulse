@@ -1,3 +1,3 @@
 export function aiEditingEnabled(platform: string, enabled?: boolean): boolean {
-  return platform === 'ios' && enabled !== false;
+  return (platform === 'ios' || platform === 'android') && enabled !== false;
 }

@@ -94,7 +94,8 @@ flowchart TB
 
 ### Editing & export
 
-- On iPhone, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
+- On iOS or Android, open **New project → Desktop remote** to [pair with a Mac](modules/pulse-desktop-remote/README.md). After pairing, **+ → Mac display** in an existing project adds a screen recording at the insertion point.
+- Open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
   project**. Choose **Blank project** to open the camera. After your first video or saved photo,
   tap **✕** at the lower left to start editing. If the project is empty, **✕** takes you back
@@ -209,7 +210,7 @@ On **Export**, the summary above the preview shows the clip count, duration and 
 
 ## Platform support
 
-Pulse runs on **iOS and Android** from a single codebase. iOS is the original platform; Android has been brought to parity and verified end-to-end on device — recording, editing, merge/export, on-device captions, `.pulse` sharing, pairing, and resumable uploads (including upload survival through backgrounding and Doze via a foreground service).
+The standalone **iOS and Android** apps share recording, editing, export, on-device captions, `.pulse` sharing, pairing and resumable uploads. For [live collaboration](src/features/collab/README.md), connect both devices to the same local network. Open **… → Collaborate** on a project, then choose **+ → Collaborate** on the receiving phone. Android uses network service discovery and the same encrypted protocol as the Apple apps. Rebuild the native app to pick up the transport.
 
 Platform notes:
 

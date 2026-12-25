@@ -1,4 +1,10 @@
 {
-  "platforms": ["apple"],
-  "apple": { "modules": ["PulseDesktopRemoteModule", "PulsePhoneNarrationModule"] }
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["PulseDesktopRemoteModule", "PulsePhoneNarrationModule"] },
+  "android": {
+    "modules": [
+      "expo.modules.pulsedesktopremote.PulseDesktopRemoteModule",
+      "expo.modules.pulsedesktopremote.PulsePhoneNarrationModule"
+    ]
+  }
 }

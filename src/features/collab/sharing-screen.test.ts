@@ -1,6 +1,7 @@
 import { expect, it, jest } from '@jest/globals';
 import * as Clipboard from 'expo-clipboard';
 import React, { createElement, type ReactElement, type ReactNode } from 'react';
+import { Platform, Share } from 'react-native';
 
 import { DraftCard } from '@/features/drafts/draft-card';
 import { draftMenuActions } from '@/features/drafts/draft-menu-actions';
@@ -41,6 +42,7 @@ jest.mock('react-native', () => {
     ActivityIndicator: () => null,
     StyleSheet: { create: (s: unknown) => s },
     Platform: { OS: 'ios', select: (s: { ios: unknown }) => s.ios },
+    Share: { share: jest.fn() },
     useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
     TextInput: ({
       testID,
@@ -513,6 +515,19 @@ function mockNearby(state: Nearby['state']) {
   jest.mocked(useNearbyOffer).mockReturnValueOnce(nearby);
   return nearby;
 }
+
+it('sends the private invitation as text to the Android share sheet', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const initialInvitation = await createInvitation('editor');
+    mockNearby({ kind: 'idle' });
+    render(createElement(Access, { session, initialInvitation, onBack: noop, onLeave: noop }));
+    mockButtons.get('sharing.primary')!();
+    expect(Share.share).toHaveBeenCalledWith({ message: initialInvitation.code });
+  } finally {
+    os.restore();
+  }
+});
 
 it('offers immediately from the editor invitation footer without exposing the private link', async () => {
   const initialInvitation = await createInvitation('editor');
