@@ -331,9 +331,55 @@ it('shows one cut at the matching seam and preserves a whole-beat cut in an empt
     splits: [{ before: receipt(['a'], [a]), rightId: 'r', fullyRemoved: true, appliedIds: [] }],
   };
   expect(historyPreviewRows('undo', { past: [all], future: [] }, context([]))[0]).toMatchObject({
-    title: 'Cut video ranges',
+    title: 'Delete clip',
+    location: 'Beat 5 absent from this timeline',
     atMs: null,
   });
+});
+
+it('names the deleted clip and locates it for Redo only after it returns to the timeline', () => {
+  const a = beat('a', '1', 3000);
+  const b = { ...beat('b', '2'), title: 'Interview' };
+  const c = beat('c', '3');
+  const deletion: Step = {
+    kind: 'added',
+    ids: [],
+    taken: null,
+    splits: [
+      { before: receipt(['a', 'b', 'c'], [b]), rightId: 'r', fullyRemoved: true, appliedIds: [] },
+    ],
+  };
+  expect(
+    historyPreviewRows('undo', { past: [deletion], future: [] }, context([a, c]))[0],
+  ).toMatchObject({
+    title: 'Delete clip',
+    location: 'Interview absent from this timeline',
+    atMs: null,
+  });
+  const redo = { ...deletion, taken: { ...receipt(['a', 'c'], []), replaced: [b] } };
+  const restored = context([a, { ...b, title: 'Renamed interview' }, c]);
+  expect(historyPreviewRows('redo', { past: [], future: [redo] }, restored)[0]).toMatchObject({
+    title: 'Delete clip',
+    location: 'Renamed interview · 0:03.0',
+    atMs: 3000,
+  });
+});
+
+it('keeps a multi-beat removal labeled as a range cut', () => {
+  const bulk: Step = {
+    kind: 'added',
+    ids: [],
+    taken: null,
+    splits: [beat('a', '1'), beat('b', '2')].map((row) => ({
+      before: receipt(['a', 'b'], [row]),
+      rightId: row.id + '-removed',
+      fullyRemoved: true,
+      appliedIds: [],
+    })),
+  };
+  expect(historyPreviewRows('undo', { past: [bulk], future: [] }, context([]))[0].title).toBe(
+    'Cut video ranges',
+  );
 });
 
 it('locates the moved beat after a reorder and the source boundary before a trim is reapplied', () => {

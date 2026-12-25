@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { CameraRef } from 'react-native-vision-camera';
 
-import type { ClipAnchor } from '@/core/clip-anchor';
+import { type ClipAnchor, END } from '@/core/clip-anchor';
 import { undoAdditionBatch } from '@/core/undo-additions';
 
 import { RecordingHold } from './recording-hold';
@@ -69,7 +69,8 @@ jest.mock('react-native', () => ({
   },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
 }));
-jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: [] }) }));
+let mockLiveClips: { id: string }[] = [];
+jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: mockLiveClips }) }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'picker-action' }));
 const mockProbe = jest.fn<(uri: string) => Promise<{ video?: { durationMs: number } }>>();
 jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
@@ -117,7 +118,9 @@ const mockSession = jest.fn(() => ({
   store: { beginBatch: mockBeginBatch, endBatch: mockEndBatch },
 }));
 const mockHasRetainedUndo = jest.fn<() => boolean>();
+const mockDeleteTimelineClip = jest.fn<(draftId: string, id: string) => Promise<void>>();
 jest.mock('@/features/editor/persistent-editor-history', () => ({
+  deleteTimelineClip: (draftId: string, id: string) => mockDeleteTimelineClip(draftId, id),
   hasRetainedUndo: () => mockHasRetainedUndo(),
   editorUndoSession: () => mockSession(),
 }));
@@ -218,6 +221,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockSlots = [];
+  mockLiveClips = [];
   mockOS = 'ios';
   mockFocused = true;
   mockCreateRecorder.mockResolvedValue({
@@ -405,6 +409,56 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('recorder drag to trash', () => {
+  function recorderAtMiddle() {
+    mockLiveClips = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    const recorder = renderRecorder();
+    mockEffects.forEach((effect) => effect());
+    recorder.setInsertAnchor({ before: 'b', next: 'c' });
+    return recorder;
+  }
+
+  it('moves the insertion point immediately and waits for the undoable deletion', async () => {
+    const write = Promise.withResolvers<void>();
+    mockDeleteTimelineClip.mockReturnValueOnce(write.promise);
+    const recorder = recorderAtMiddle();
+    const deletion = recorder.deleteSegment('b');
+    expect(mockDeleteTimelineClip).toHaveBeenCalledWith('draft', 'b');
+    expect(recorder.getInsertAnchor()).toEqual({ before: 'c' });
+    write.resolve();
+    await expect(deletion).resolves.toBe(true);
+    expect(recorder.getInsertAnchor()).toEqual({ before: 'c' });
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed drop to the grid and restores the previous insertion point', async () => {
+    const message = 'This clip is too large to keep in Undo history.';
+    mockDeleteTimelineClip.mockRejectedValueOnce(new Error(message));
+    const recorder = recorderAtMiddle();
+    await expect(recorder.deleteSegment('b')).resolves.toBe(false);
+    expect(recorder.getInsertAnchor()).toEqual({ before: 'b', next: 'c' });
+    expect(mockShowToast).toHaveBeenCalledWith({
+      kind: 'error',
+      title: 'Couldn’t delete the clip',
+      message,
+    });
+  });
+
+  it('keeps a newer cursor choice even after moving back to the end during a failed save', async () => {
+    const write = Promise.withResolvers<void>();
+    mockDeleteTimelineClip.mockReturnValueOnce(write.promise);
+    const recorder = recorderAtMiddle();
+    recorder.setInsertAnchor({ before: 'c' });
+    const deletion = recorder.deleteSegment('c');
+    expect(recorder.getInsertAnchor()).toEqual(END);
+    recorder.setInsertAnchor({ before: 'a', next: 'b' });
+    recorder.setInsertAnchor(END);
+    write.reject(new Error('Could not save.'));
+    await expect(deletion).resolves.toBe(false);
+    expect(recorder.getInsertAnchor()).toEqual(END);
+  });
 });
 
 describe('recorder media selection history', () => {

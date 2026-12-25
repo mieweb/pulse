@@ -56,6 +56,7 @@ import type { Present, SnapshotDiff } from '@/features/editor/editor-history';
 import {
   HISTORY_MAX_JSON_BYTES,
   HISTORY_MAX_MEDIA_BYTES,
+  HISTORY_MAX_STEPS,
   parsePersistedHistory,
 } from '@/db/persisted-history';
 import { env } from '@/test-support/expo-fs-node';
@@ -79,7 +80,11 @@ import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
 import { referencedMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint } from '@/db/undo-history';
-import { editorUndoSession, hasRetainedUndo } from './persistent-editor-history';
+import {
+  deleteTimelineClip,
+  editorUndoSession,
+  hasRetainedUndo,
+} from './persistent-editor-history';
 import { addVoiceoverTake } from '@/db/voiceovers';
 /* eslint-enable import/first */
 
@@ -180,6 +185,176 @@ afterEach(async () => {
 });
 
 describe('persistent editor Undo on a migrated library', () => {
+  it('undoes Delete before a pending speed edit and keeps the same clip on Redo and reopen', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'opening');
+    const b = await add(id, 'interview');
+    const c = await add(id, 'closing');
+    const caption = JSON.stringify({ file: b.relative, words: [{ text: 'hello', t0: 0, t1: 40 }] });
+    conn.runSync(
+      'UPDATE segments SET title = ?, caption_edit = ?, added_at = ? WHERE id = ?',
+      'Interview',
+      caption,
+      123456789,
+      b.id,
+    );
+    conn.runSync(
+      'INSERT INTO clip_transcripts (segment_id, model, file, status, words, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      b.id,
+      'tiny',
+      b.relative,
+      'done',
+      '[{"text":"hello"}]',
+      1,
+    );
+    const original = (await segmentsForDraft(id))[1];
+    const first = open(id);
+    first.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await deleteTimelineClip(id, b.id);
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id, c.id]);
+    first.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id, b.id, c.id]);
+    expect(clipRows(id)[0].editState).toBe(speedEdit);
+    expect((await segmentsForDraft(id))[1]).toEqual(original);
+    expect(
+      conn.getFirstSync('SELECT words FROM clip_transcripts WHERE segment_id = ?', b.id),
+    ).toEqual({ words: '[{"text":"hello"}]' });
+    await first.close();
+
+    const second = open(id);
+    second.store.redo(present(id), (diff) => apply(id, diff));
+    await second.close();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id, c.id]);
+    dropHeldFiles(referencedMediaPaths(expoDb));
+    expect(existsSync(b.absolute)).toBe(true);
+
+    const third = open(id);
+    third.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect((await segmentsForDraft(id))[1]).toEqual(original);
+    third.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect(clipRows(id)[0].editState).toBeNull();
+    expect(third.failed).not.toHaveBeenCalled();
+  });
+
+  it('retains a deleted last clip across cleanup and restores it from the recorder', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'only');
+    await deleteTimelineClip(id, a.id);
+    await waitForUndoHistory();
+    expect(clipRows(id)).toEqual([]);
+    expect(hasRetainedUndo(id)).toBe(true);
+    dropHeldFiles(referencedMediaPaths(expoDb));
+    expect(existsSync(a.absolute)).toBe(true);
+    const recorder = open(id);
+    expect(await runRecorderHistory(id, recorder.store, 'undo', recorder.failed)).toBe(true);
+    await waitForUndoHistory();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    await deleteTimelineClip(id, a.id);
+    await waitForUndoHistory();
+    expect(saved(id)?.future).toEqual([]);
+    expect(recorder.store.getState().keepEmptyOpen).toBe(true);
+  });
+
+  it('refuses an unretainable deletion without losing the recording or earlier history', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'large');
+    truncateSync(a.absolute, HISTORY_MAX_MEDIA_BYTES + 1);
+    const editor = open(id);
+    await waitForUndoHistory();
+    const before = saved(id);
+    conn.runSync(
+      "INSERT INTO upload_jobs (draft_id, state, client_key, draft_key, merged_signature, sent_at) VALUES (?, 'queued', 'client', 'draft', 'sig', 1)",
+      id,
+    );
+    await expect(deleteTimelineClip(id, a.id)).rejects.toThrow(/Undo/);
+    expect(conn.getFirstSync('SELECT state FROM upload_jobs WHERE draft_id = ?', id)).toEqual({
+      state: 'queued',
+    });
+    await waitForUndoHistory();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    expect(saved(id)).toEqual(before);
+    expect(editor.store.getState().batchOpen).toBe(false);
+    expect(existsSync(a.absolute)).toBe(true);
+  });
+
+  it('keeps the live clip if a failed edit is about to invalidate history', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'only');
+    const editor = open(id);
+    await waitForUndoHistory();
+    // The owner's failure reset waits on all drafts. A Delete only waits for its own draft.
+    let release!: () => void;
+    const pending = trackDraftWrite(
+      'other',
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    try {
+      editor.store.record(present(id), null);
+      await expect(trackDraftWrite(id, Promise.reject(new Error('failed edit')))).rejects.toThrow(
+        'failed edit',
+      );
+      await expect(deleteTimelineClip(id, a.id)).rejects.toThrow(/try again/i);
+    } finally {
+      release();
+      await pending;
+      await waitForUndoHistory();
+    }
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    expect(existsSync(a.absolute)).toBe(true);
+    await deleteTimelineClip(id, a.id);
+    await waitForUndoHistory();
+    expect(clipRows(id)).toEqual([]);
+    expect(hasRetainedUndo(id)).toBe(true);
+  });
+
+  it('rolls back a failed Delete checkpoint and preserves the previous Redo', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'opening');
+    const b = await add(id, 'closing');
+    const editor = open(id);
+    editor.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    const before = saved(id);
+    expect(before?.future).toHaveLength(1);
+    conn.execSync(`CREATE TRIGGER reject_undo_checkpoint BEFORE UPDATE OF undo_history ON drafts
+      WHEN OLD.id = '${id}' AND NOT EXISTS (SELECT 1 FROM segments WHERE draft_id = OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'checkpoint failed'); END`);
+    await expect(deleteTimelineClip(id, a.id)).rejects.toThrow();
+    await waitForUndoHistory();
+    expect(saved(id)).toEqual(before);
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    editor.store.redo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id, b.id]);
+    expect(editor.failed).not.toHaveBeenCalled();
+  });
+
+  it('makes room for Delete at the step limit and rejects a clip from another draft', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'only');
+    const other = await createDraft();
+    const b = await add(other, 'unrelated');
+    const editor = open(id);
+    const now = present(id);
+    for (let i = 0; i < HISTORY_MAX_STEPS; i++) editor.store.record(now, null);
+    await waitForUndoHistory();
+    expect(saved(id)?.past).toHaveLength(HISTORY_MAX_STEPS);
+    await expect(deleteTimelineClip(id, b.id)).rejects.toThrow(/no longer in the project/);
+    expect(clipRows(other).map((row) => row.id)).toEqual([b.id]);
+    await deleteTimelineClip(id, a.id);
+    await waitForUndoHistory();
+    expect(saved(id)?.past).toHaveLength(HISTORY_MAX_STEPS);
+    editor.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+  });
+
   it.each(['whole beat', 'first piece deleted'] as const)(
     'keeps a restored title when Redo leaves no matching first piece (%s), including after reopening',
     async (kind) => {

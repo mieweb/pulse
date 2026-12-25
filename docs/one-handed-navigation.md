@@ -496,6 +496,30 @@ at the same time. Actual thumb reach and spoken VoiceOver navigation still need 
 [Largest text](../screenshots/validation/history-preview/largest-history.jpg) ·
 [NASA speech fixture](../scripts/make-speech-fixtures.py)
 
+### Undo a deleted clip
+
+On an iPhone 17 simulator running iOS 27.3, a private three-clip draft started with **Opening**
+at 1.2×. In **Edit**, selecting **Interview**, tapping **Delete**, then **Undo**
+[previously reset Opening to 1× and left Interview missing](images/undo-delete/before.png).
+With the fix, [Delete](images/undo-delete/deleted.png) removes Interview and
+[Undo](images/undo-delete/undone.png) restores it between Opening and Closing.
+The editor kept Opening at 1.2×. After Redo and a full app relaunch,
+[Undo still restored Interview](images/undo-delete/restored-after-reopen.png).
+All three recording hashes and clip rows matched the state before deletion.
+
+After [three consecutive deletions](images/undo-delete/removed-all-history.png), the editor
+stayed open with Undo enabled. The test restarted the app with an empty timeline and restored
+all three clips with three taps. The fourth tap reversed the earlier speed change.
+
+The test used the lower toolbar’s Delete, Undo, Redo and Edit history controls at default
+text and exercised history and replay at Accessibility Medium. The
+[Undo list](images/undo-delete/undo-history-large.png) names the missing clip. The
+[Redo list](images/undo-delete/redo-history.png) offers a jump to the restored clip.
+Close sits below both lists. The simulator used accessibility identifiers and labels.
+The editor’s Delete button also provides a tap alternative to dragging a clip to the
+recorder’s trash. Recorder drag behavior on hardware, reach with either hand, spoken
+VoiceOver, small screens, Android and RTL remain unverified.
+
 ## Recorder Undo and Redo
 
 Undo sits beside the shutter. After an undo, Redo appears between Undo and the shutter. Each

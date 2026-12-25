@@ -105,6 +105,14 @@ function beatEntry(
   };
 }
 
+/** A saved row can name a missing beat, but only today's timeline can supply a jump target. */
+function savedBeatEntry(title: string, ctx: Context, row: Segment): Entry {
+  const entry = beatEntry(title, ctx, row.id);
+  if (entry.atMs === null && !ctx.clips.some((c) => c.id === row.id))
+    entry.location = `${beatDisplayName(row.label || String(row.order + 1), row.title)} absent from this timeline`;
+  return entry;
+}
+
 /** Compare words in the same file clock, including the model's words before the first edit. */
 function changedWords(
   from: string | null,
@@ -266,10 +274,7 @@ function stateEntry(
         return beatEntry(title, ctx, id, Math.min(at, end - 1));
       }
     }
-    const entry = beatEntry(title, ctx, id);
-    if (entry.atMs === null && !ctx.clips.some((c) => c.id === id))
-      entry.location = `${beatDisplayName(row.label || String(row.order + 1), row.title)} absent from this timeline`;
-    return entry;
+    return savedBeatEntry(title, ctx, row);
   }
   if (diff.order) {
     const current = now.clips.map((c) => c.id);
@@ -307,6 +312,14 @@ function additionEntry(
     }
     return entry;
   }
+  const [split] = step.splits;
+  if (
+    !step.ids.length &&
+    step.splits.length === 1 &&
+    split.fullyRemoved &&
+    split.before.rows.length === 1
+  )
+    return savedBeatEntry('Delete clip', ctx, split.before.rows[0]);
   // Use structural base windows: a later trim on either half does not move the original cut.
   const keys =
     direction === 'undo'

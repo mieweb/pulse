@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
 
 import { registerUndoWriter } from '@/core/undo-write-barrier';
@@ -7,6 +8,7 @@ import {
   draftWriteFailureVersion,
   flushDraftWrites,
   hasPendingDraftWrites,
+  trackAtomicDraftWrite,
 } from '@/features/editor/draft-writes';
 import {
   createEditorHistory,
@@ -27,6 +29,7 @@ import { dropClipJobs } from '@/features/transcription/clip-queue';
 
 import { db, expoDb } from '@/db/client';
 import {
+  deleteSegmentWithUndo,
   dropHistoryFiles,
   dropTakenOut,
   releaseHistoryHold,
@@ -91,6 +94,7 @@ function createSession(draftId: string) {
   const drops = new Set<TakenOutClips>();
   const failures = new Set<Failure>();
   let failureVersion = draftWriteFailureVersion(draftId);
+  const needsReset = () => failureVersion !== draftWriteFailureVersion(draftId);
   let revision = 0;
   let written = -1;
   let work: Promise<void> | null = null;
@@ -163,7 +167,7 @@ function createSession(draftId: string) {
     const required = splits.length > 0 && includesStep(history[direction]);
     // A concurrent optimistic change has not landed yet. Invalidate the old checkpoint in the
     // row transaction, then checkpoint the final stacks once every queued change settles.
-    if (hasPendingDraftWrites(draftId) || failureVersion !== draftWriteFailureVersion(draftId)) {
+    if (hasPendingDraftWrites(draftId) || needsReset()) {
       if (required)
         throw new Error('Wait for the current edits to finish before undoing this cut.');
       replaceCheckpoint(tx, null);
@@ -189,8 +193,7 @@ function createSession(draftId: string) {
       replayVoiceoverCaptionEdit(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     flush: async () => {
       await flushDraftWrites();
-      if (failureVersion !== draftWriteFailureVersion(draftId))
-        throw new Error('An edit could not be saved.');
+      if (needsReset()) throw new Error('An edit could not be saved.');
     },
     takeOut: (ids, splits) => takeOutSegments(ids, splits, undefined, draftId),
     restore: (taken, splits) => restoreSegments(taken, undefined, draftId, splits),
@@ -234,7 +237,7 @@ function createSession(draftId: string) {
       while (written !== revision) {
         await store.settled();
         await flushDraftWrites();
-        if (failureVersion !== draftWriteFailureVersion(draftId)) {
+        if (needsReset()) {
           failureVersion = draftWriteFailureVersion(draftId);
           store.reset();
         }
@@ -304,6 +307,7 @@ function createSession(draftId: string) {
   };
   return {
     store,
+    needsReset,
     changed() {
       revision++;
       void flush().catch((error: unknown) => report('save', error));
@@ -328,9 +332,28 @@ function createSession(draftId: string) {
   };
 }
 
-/** A permanent deletion changes the rows an open draft's existing history is saved against. */
-export function noteUndoDraftChanged(draftId: string) {
-  sessions.get(draftId)?.changed();
+/** Both trash controls share one history owner. Block replay until storage has adopted the cut,
+ * even if the editor closes or this was the recorder's last clip. */
+export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {
+  const session = editorUndoSession(draftId);
+  const { busy, batchOpen } = session.store.getState();
+  if (busy || batchOpen) throw new Error('Wait for the current edit to finish and try again.');
+  const key = randomUUID();
+  const close = session.open();
+  void session.store.beginBatch(key);
+  try {
+    await trackAtomicDraftWrite(draftId, (otherWritesPending) => {
+      // A failed edit can be waiting for another draft to finish before it resets this
+      // history. Reject before the cut commits so that reset cannot discard the only copy.
+      if (otherWritesPending() || session.needsReset())
+        throw new Error('Wait for the current edit to finish and try again.');
+      return deleteSegmentWithUndo(draftId, clipId);
+    });
+    dropClipJobs({ segmentIds: [clipId] });
+  } finally {
+    session.store.endBatch(key);
+    close();
+  }
 }
 
 /** Reopening during an asynchronous Undo reuses the same store until it commits. */
