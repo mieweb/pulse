@@ -25,7 +25,6 @@ import { insertionPicker, type InsertionSelection } from '@/features/recorder/in
 import { useScreenFocusEffect, useScreenFocused } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
 import { captionsOffQuery } from '@/db/captions';
-import { segmentsForDraft } from '@/db/drafts';
 import { getSetting, setSetting } from '@/db/settings';
 import type { Segment } from '@/db/schema';
 import { GlassPill } from '@/components/glass-pill';
@@ -57,6 +56,7 @@ import { useAudioFocus } from '@/features/recorder/use-audio-focus';
 import { type MountedRecorder, registerRecorder } from '@/features/recorder/recorder-presence';
 import { useScreenTake } from '@/features/recorder/screen-take';
 import { useRecorder } from '@/features/recorder/use-recorder';
+import { useRecorderClose } from '@/features/recorder/use-recorder-close';
 import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
 import { useRecorderGestures } from '@/features/recorder/use-recorder-gestures';
@@ -162,6 +162,7 @@ export function RecorderScreen({
   hasPendingTransfer,
   onExport,
   onClose,
+  handleAndroidBack,
   screenCapture,
   HardwareShutter,
   onProjectFocus,
@@ -845,10 +846,18 @@ export function RecorderScreen({
     return false; // never takes the touch: it goes on to the shutter, the camera or the control
   };
 
+  const handleClose = useRecorderClose({
+    openingRef: opening,
+    finalizeRecording,
+    getDraftId,
+    onClose,
+    handleAndroidBack,
+  });
+
   if (!permissions.ready) return <ThemedView style={styles.fill} />;
   if (!permissions.granted) {
     return (
-      <CloseAction.Provider value={() => onClose({ draftId, hasClips: false })}>
+      <CloseAction.Provider value={handleClose}>
         <PermissionGate blocked={permissions.blocked} onRequest={permissions.request} />
       </CloseAction.Provider>
     );
@@ -874,31 +883,6 @@ export function RecorderScreen({
     !anotherPulse.open &&
     !stillPreview;
 
-  // Close: finalize any in-flight clip (saving it into the draft) before the shell leaves, so the
-  // segment isn't lost when the camera unmounts. (Hooks above the early returns register the same
-  // finalize for navigation from outside, see `registerRecorder`.)
-  const handleClose = async () => {
-    if (opening.current) return;
-    opening.current = true;
-    try {
-      if (!(await finalizeRecording())) {
-        opening.current = false;
-        return;
-      }
-      await flushDraftWrites();
-      // A blank project can have a reserved ID. The live strip can also lag a first
-      // take saved by this very tap, or an Undo that removed the last beat.
-      const id = getDraftId();
-      onClose({ draftId: id, hasClips: !!id && !!segmentsForDraft(id).limit(1).get() });
-    } catch (error) {
-      opening.current = false;
-      showToast({
-        kind: 'error',
-        title: 'Couldn’t close the recorder',
-        message: userMessage(error, 'Try again.', 'close recorder'),
-      });
-    }
-  };
   const historyDisabled =
     history.busy ||
     takeBusy ||

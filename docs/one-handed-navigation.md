@@ -29,6 +29,10 @@ Tap the shutter to review a photo. The lower controls offer **Retake** to discar
 **Done** to save it and **Record voice** to save it and open narration at that beat.
 While the photo saves, **Close** stays beside **Saving photo**. It waits for the save
 and skips narration. If the save fails, the photo stays open for retry.
+In the standalone Android app, system Back follows the same rule as **Close** during
+a save. During review or after a failed save, Back keeps the photo open until you
+choose **Retake**, **Done** or **Record voice**.
+
 To skip review, use **More → Tools → Capture still** or **Capture & narrate**.
 **+ → Capture still and narrate** also goes straight to narration. For an existing photo,
 use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
@@ -89,8 +93,15 @@ Opening the camera from Edit and closing it returned to that editor with or with
 [Before ✕ opened the library](../screenshots/validation/compact-camera/close-before.jpg) ·
 [After ✕ opens Edit](../screenshots/validation/compact-camera/close-after.jpg)
 
+On an Android 16 emulator (API 36), the 2.10.3 JavaScript bundle ran in a 2.10.2 shell
+with a simulated camera and one deliberately failed photo conversion. System Back during
+review, twice while saving and again after the failure kept the same source image.
+**Done** saved it on retry without taking another photo.
+[Before the fix](../screenshots/validation/compact-camera/back-before.png) ·
+[After the fix](../screenshots/validation/compact-camera/back-after.png)
+
 Physical capture, microphone quality, reach with either hand, spoken screen-reader
-feedback and the Android layout still need device checks.
+feedback and physical Android gesture navigation still need device checks.
 
 ## iOS quick capture setup
 

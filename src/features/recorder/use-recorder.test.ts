@@ -6,6 +6,7 @@ import { undoAdditionBatch } from '@/core/undo-additions';
 
 import { RecordingHold } from './recording-hold';
 import { useRecorder } from './use-recorder';
+import { useRecorderClose } from './use-recorder-close';
 
 // Run the recorder's save flow through its public controls. Native effects are intentionally
 // absent; these tests cover file ownership and insertion failures, not camera capture.
@@ -43,13 +44,24 @@ jest.mock('react', () => ({
   useState: mockUseState,
   useRef: mockUseRef,
   useMemo: mockUseMemo,
+  useEffectEvent: (handler: unknown) => handler,
   useEffect: (effect: () => void | (() => void), deps?: unknown[]) => {
     mockEffects.push(effect);
     mockEffectDeps.push(deps);
   },
 }));
 let mockOS = 'ios';
+let mockFocused = true;
+const mockRemoveBack = jest.fn();
+const mockSubscribeBack = jest.fn((_event: string, _listener: () => boolean) => ({
+  remove: mockRemoveBack,
+}));
+jest.mock('@/core/navigation/focus', () => ({ useScreenFocused: () => mockFocused }));
 jest.mock('react-native', () => ({
+  BackHandler: {
+    addEventListener: (event: string, listener: () => boolean) =>
+      mockSubscribeBack(event, listener),
+  },
   Platform: {
     get OS() {
       return mockOS;
@@ -85,11 +97,12 @@ const mockAddSegmentCover = jest.fn<() => Promise<void>>();
 const mockExpectCover = jest.fn();
 const mockDeleteDraft = jest.fn<() => Promise<void>>();
 const mockCreateDraft = jest.fn<(draft: unknown) => Promise<string>>();
+const mockSegmentsForDraft = jest.fn<() => unknown>(() => []);
 jest.mock('@/db/drafts', () => ({
   addSegment: (...args: unknown[]) => mockAddSegment(...args),
   addSegmentCover: () => mockAddSegmentCover(),
   expectSegmentCover: (...args: unknown[]) => mockExpectCover(...args),
-  segmentsForDraft: () => [],
+  segmentsForDraft: () => mockSegmentsForDraft(),
   deleteDraft: () => mockDeleteDraft(),
   createDraft: (draft: unknown) => mockCreateDraft(draft),
 }));
@@ -206,6 +219,7 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockSlots = [];
   mockOS = 'ios';
+  mockFocused = true;
   mockCreateRecorder.mockResolvedValue({
     filePath: '/camera/new.mov',
     startRecording: async (finished: (path: string) => void) => finished('/camera/new.mov'),
@@ -588,6 +602,81 @@ describe('capturing stills', () => {
       onAdded?.(id);
       return { draftId, added: [id], skipped: [], cancelled: false };
     });
+  });
+
+  function mountClose(recorder: ReturnType<typeof useRecorder>, handleAndroidBack = true) {
+    const onClose = jest.fn();
+    const start = mockEffects.length;
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- Use the recorder hook harness above.
+    const close = useRecorderClose({
+      openingRef: { current: false },
+      finalizeRecording: recorder.finalizeRecording,
+      getDraftId: recorder.getDraftId,
+      handleAndroidBack,
+      onClose,
+    });
+    const cleanup = mockEffects.slice(start).map((effect) => effect());
+    return { onClose, close, unmount: () => cleanup.forEach((remove) => remove?.()) };
+  }
+
+  it('consumes Android Back through photo review, a failed save, and a successful retry', async () => {
+    mockOS = 'android';
+    const recorder = readyRecorder();
+    const takeSnapshot = jest.fn(async () => ({
+      saveToTemporaryFileAsync: async () => '/review.jpg',
+      dispose: jest.fn(),
+    }));
+    recorder.cameraRef.current = { takeSnapshot } as unknown as CameraRef;
+    const { onClose, close, unmount } = mountClose(recorder);
+    expect(mockSubscribeBack).toHaveBeenCalledWith('hardwareBackPress', expect.any(Function));
+    const back = mockSubscribeBack.mock.calls[0][1];
+    const exposure = recorder.reviewStill();
+    expect(back()).toBe(true);
+    await exposure;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(back()).toBe(true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
+    mockAddMediaClips.mockReturnValueOnce(conversion.promise);
+    const saving = recorder.acceptStill();
+    expect(back()).toBe(true);
+    expect(back()).toBe(true);
+    await close();
+    expect(onClose).not.toHaveBeenCalled();
+    conversion.reject(new Error('Disk full'));
+    await saving;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(back()).toBe(true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockDeleteQuietly).not.toHaveBeenCalled();
+    expect(renderRecorder().stillPreview).toBe('file:///review.jpg');
+
+    mockSegmentsForDraft.mockReturnValueOnce({
+      limit: () => ({ get: () => ({ id: 'review.jpg' }) }),
+    });
+    const retry = recorder.acceptStill();
+    expect(back()).toBe(true);
+    expect(back()).toBe(true);
+    await retry;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(takeSnapshot).toHaveBeenCalledTimes(1);
+    expect(mockDeleteQuietly.mock.calls).toEqual([['file:///review.jpg']]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith({ draftId: 'draft', hasClips: true });
+    unmount();
+    expect(mockRemoveBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Back to the covering screen or the PulseKit shell', () => {
+    const recorder = readyRecorder();
+    mountClose(recorder, false);
+    mockFocused = false;
+    mountClose(recorder);
+    expect(mockSubscribeBack).not.toHaveBeenCalled();
   });
 
   it('reviews just one exposure, with no draft write or history entry on Retake', async () => {

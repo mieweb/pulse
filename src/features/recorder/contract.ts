@@ -75,6 +75,8 @@ export type RecorderScreenProps = {
   onExport: (draftId: string) => void;
   /** Leave the recorder (its ✕, after the take in flight is saved). */
   onClose: (result: RecorderCloseResult) => void;
+  /** Standalone Android routes system Back through Close. PulseKit owns its own Back handler. */
+  handleAndroidBack?: boolean;
   /**
    * Screen recording, from the Pulse app (src/features/screen-capture): with it the "+" offers
    * Record screen and a take's Stop shows here. The embed has none (`npm run check:embed`), and

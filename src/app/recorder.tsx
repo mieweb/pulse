@@ -87,6 +87,7 @@ export default function RecorderRoute() {
         }}
         onExport={(id) => router.push({ pathname: '/export', params: { draftId: id } })}
         onClose={blankProject === '1' ? closeBlankProject : closeToHome}
+        handleAndroidBack={Platform.OS === 'android'}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.
         screenCapture={screenCapturePort}
         reserveForCapture={focused && blankProject === '1' && screenBeatInbox !== null}
