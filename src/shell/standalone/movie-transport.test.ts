@@ -60,10 +60,26 @@ it('a blur cancels a pending resume and invalid or out-of-range jumps stay bound
   ctl.beginPreviewScrub();
   ctl.pause();
   ctl.endPreviewScrub(1100);
+  expect(player.currentTime).toBe(0);
   expect(player.playing).toBe(false);
   expect(ctl.jumpPreviewTo(NaN)).toBe(false);
   expect(ctl.jumpPreviewTo(13000)).toBe(true);
   expect(ctl.getPlayheadMs()).toBe(12000);
   expect(ctl.jumpPreviewTo(-70)).toBe(true);
   expect(player.currentTime).toBe(0);
+});
+
+it('freezes the paused frame between clock ticks and honors a seek still in flight', () => {
+  const { ctl, player } = movie();
+  ctl.update(1.97);
+  player.currentTime = 2.033;
+  expect(ctl.replyTimeMs()).toBe(2033);
+  ctl.jumpPreviewTo(4800);
+  player.currentTime = 2.033;
+  ctl.update(player.currentTime);
+  expect(ctl.replyTimeMs()).toBe(4800);
+  expect(ctl.getPlayheadMs()).toBe(4800);
+  ctl.playbackStarted();
+  player.currentTime = 5.25;
+  expect(ctl.replyTimeMs()).toBe(5250);
 });

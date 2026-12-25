@@ -8,6 +8,7 @@ export function movieTransport(
 ) {
   let scrub: 'paused' | 'playing' | null = null;
   let hold: 'paused' | 'playing' | null = null;
+  let pausedTarget: number | null = null;
   const endHold = () => {
     if (!hold) return;
     if (hold === 'paused') player.pause();
@@ -18,14 +19,21 @@ export function movieTransport(
     if (!Number.isFinite(ms) || !(player.duration > 0)) return false;
     const target = Math.min(Math.max(ms / 1000, 0), player.duration);
     if (target >= player.duration) player.pause();
+    pausedTarget = player.playing ? null : target * 1000;
     player.currentTime = target;
     timeMs.set(target * 1000);
     return true;
   };
   return {
-    update(seconds: number) {
-      if (!scrub && Number.isFinite(seconds)) timeMs.set(seconds * 1000);
+    playbackStarted() {
+      pausedTarget = null;
     },
+    update(seconds: number) {
+      if (!scrub && pausedTarget === null && Number.isFinite(seconds)) timeMs.set(seconds * 1000);
+    },
+    // A paused seek can still be in flight. Otherwise use the native clock, which is
+    // more precise than the last periodic update sent to the scrubber.
+    replyTimeMs: () => pausedTarget ?? player.currentTime * 1000,
     getPlayheadMs: () => timeMs.get(),
     jumpPreviewTo: (ms: number) => !hold && !scrub && seek(ms),
     beginPreviewScrub() {
@@ -34,6 +42,8 @@ export function movieTransport(
       player.pause();
     },
     endPreviewScrub(ms: number) {
+      // On route exit the scrubber can unmount after Expo has released its player.
+      if (!scrub) return;
       const resume = scrub === 'playing';
       scrub = null;
       if (seek(ms) && resume && ms < player.duration * 1000) player.play();

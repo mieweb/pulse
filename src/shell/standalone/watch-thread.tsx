@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
+import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { watchReplies } from '@/db/drafts';
 import { CommandButton } from '@/features/editor/editor-controls';
@@ -50,10 +51,12 @@ export function WatchThread({
       ].sort((a, b) => a.startMs - b.startMs),
     [beats, replies],
   );
+  const { fontScale } = useWindowDimensions();
+  const compact = fontScale > 1.3;
   const count = formatCount(replies.length, 'reply', 'replies');
   const title = expanded ? (replies.length ? 'On this device' : 'Beats') : beats[current]?.title;
   return (
-    <View style={[styles.panel, { bottom }, expanded && styles.open]}>
+    <View key={fontScale} style={[styles.panel, { bottom }, expanded && styles.open]}>
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
@@ -90,7 +93,9 @@ export function WatchThread({
                   {item.draftId ? (
                     <Icon name="play.fill" size={15} tintColor="#fff" />
                   ) : (
-                    <Text style={styles.time}>{time}</Text>
+                    <Text maxFontSizeMultiplier={MaxTextScale} style={styles.time}>
+                      {time}
+                    </Text>
                   )}
                 </Pressable>
                 {item.draftId && (
@@ -99,7 +104,9 @@ export function WatchThread({
                     accessibilityRole="button"
                     accessibilityLabel={'Watch original at ' + time}
                     onPress={() => onSeek(item.startMs)}>
-                    <Text style={styles.time}>{time}</Text>
+                    <Text maxFontSizeMultiplier={MaxTextScale} style={[styles.time, styles.link]}>
+                      {time}
+                    </Text>
                   </Pressable>
                 )}
               </View>
@@ -109,7 +116,7 @@ export function WatchThread({
       )}
       <View style={styles.row}>
         <CommandButton
-          icon="chevron.down"
+          icon="chevron.left"
           label="Close video"
           onPress={closeToHome}
           tintColor="#fff"
@@ -131,15 +138,15 @@ export function WatchThread({
               .join(', ')}
             onPress={() => onExpand(!expanded)}>
             {!!title && (
-              <Text numberOfLines={1} style={styles.text}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.text}>
                 {title}
               </Text>
             )}
             {replies.length > 0 && (
               <>
                 <Icon name="text.bubble" size={15} tintColor="#fff" />
-                <Text numberOfLines={1} style={styles.count}>
-                  {count}
+                <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
+                  {compact ? replies.length.toLocaleString() : count}
                 </Text>
               </>
             )}
@@ -171,8 +178,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   text: { color: '#fff', fontSize: 14, flexShrink: 1 },
-  selected: { fontWeight: '700', textDecorationLine: 'underline' },
-  count: { color: '#fff', fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  selected: { fontWeight: '700' },
+  link: { textDecorationLine: 'underline' },
+  count: { color: '#fff', fontSize: 14, fontWeight: '600' },
   entry: {
     flexDirection: 'row',
     alignItems: 'center',

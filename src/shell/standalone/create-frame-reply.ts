@@ -1,4 +1,6 @@
-import { thumbnail } from '@mieweb/pulse-editor';
+import { frames } from '@mieweb/pulse-editor';
+import { randomUUID } from 'expo-crypto';
+import { File, Paths } from 'expo-file-system';
 
 import { createDraft, deleteDraft, segmentsForDraft } from '@/db/drafts';
 import { addMediaClips } from '@/features/recorder/add-media-clips';
@@ -18,14 +20,19 @@ export async function createFrameReply(
   try {
     atMs = Math.round(atMs);
     if (!Number.isSafeInteger(atMs) || atMs < 0) throw new Error('Invalid playhead.');
-    const frame = await thumbnail(uri, {
-      timeMs: atMs,
+    // Decode the source directly. The cover generator's edit composition needs a local asset on iOS.
+    const [frame] = await frames(uri, {
+      timesMs: [atMs],
+      toleranceMs: 0,
       maxWidth: 1920,
       maxHeight: 1920,
       quality: 0.95,
     });
-    jpeg = frame.uri;
     if (signal.aborted) return null;
+    if (!frame?.data.byteLength) throw new Error('Missing frame.');
+    const file = new File(Paths.cache, 'reply-' + randomUUID() + '.jpg');
+    jpeg = file.uri;
+    file.write(new Uint8Array(frame.data));
     const result = await addMediaClips(
       [{ uri: jpeg, type: 'image' }],
       async () => {

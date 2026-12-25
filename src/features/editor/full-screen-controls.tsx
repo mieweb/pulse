@@ -16,6 +16,7 @@ import { GlassPill } from '@/components/glass-pill';
 import { Icon } from '@/components/icon';
 import { PlaybackRateButton, RATE_BUTTON_WIDTH } from '@/components/playback-rate-button';
 import { useTheme } from '@/hooks/use-theme';
+import { useTextSizeKey } from '@/hooks/use-text-size-key';
 
 import { FullScreenJumps, useFullScreenJumps } from './full-screen-jumps';
 import { FullScreenScrubber } from './full-screen-scrubber';
@@ -252,6 +253,7 @@ export function FullScreenControls({
   });
   return (
     <GlassPill
+      key={useTextSizeKey()}
       tintColor="rgba(0,0,0,0.6)"
       onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}
       style={[styles.controls, { bottom: Math.max(insets.bottom, 12) }]}>

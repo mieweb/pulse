@@ -126,6 +126,9 @@ function MoviePreview({ uri, beats, onError }: Movie) {
   const timeMs = useSharedValue(0);
   const ctl = useMemo(() => movieTransport(player, timeMs, setHolding), [player, timeMs]);
   const current = usePlayheadClip(layout.starts, timeMs, beats.length > 0);
+  useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    if (isPlaying) ctl.playbackStarted();
+  });
   useEventListener(player, 'timeUpdate', ({ currentTime }) => ctl.update(currentTime));
   useEffect(() => {
     if (status === 'error') onError();
@@ -155,8 +158,8 @@ function MoviePreview({ uri, beats, onError }: Movie) {
   }, [focused, expanded, preparing, dismiss]);
   const reply = async () => {
     if (!ready || pending.current) return;
-    const atMs = player.playing ? player.currentTime * 1000 : ctl.getPlayheadMs();
     ctl.pause();
+    const atMs = ctl.replyTimeMs();
     setExpanded(false);
     const controller = new AbortController();
     pending.current = controller;
