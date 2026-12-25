@@ -96,7 +96,10 @@ Opening the camera from Edit and closing it returned to that editor with or with
 On an Android 16 emulator (API 36), the 2.10.3 JavaScript bundle ran in a 2.10.2 shell
 with a simulated camera and one deliberately failed photo conversion. System Back during
 review, twice while saving and again after the failure kept the same source image.
-**Done** saved it on retry without taking another photo.
+**Done** saved it on retry without taking another photo. In a separate run, pressing
+Back twice while **Record voice** saved the photo opened Edit with one still and
+skipped narration. Back after a video also opened Edit. Back from an empty project
+returned to the library.
 [Before the fix](../screenshots/validation/compact-camera/back-before.png) ·
 [After the fix](../screenshots/validation/compact-camera/back-after.png)
 

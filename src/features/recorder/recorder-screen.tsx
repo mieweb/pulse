@@ -1307,7 +1307,10 @@ export function RecorderScreen({
               </Animated.View>
             </View>
           )}
+          {/* Keep both rows as native parents. Otherwise Android can try to reparent
+              their children as the scale resets during navigation to Edit. */}
           <View
+            collapsable={false}
             style={[styles.strip, videoLive && styles.hidden]}
             pointerEvents={stripLocked ? 'none' : 'box-none'}
             accessibilityElementsHidden={stripLocked}
@@ -1356,6 +1359,7 @@ export function RecorderScreen({
             />
           </View>
           <View
+            collapsable={false}
             style={[styles.commands, !!stillPreview && styles.hidden]}
             pointerEvents={stillPreview ? 'none' : 'box-none'}
             accessibilityElementsHidden={!!stillPreview}
