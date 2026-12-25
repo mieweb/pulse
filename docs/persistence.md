@@ -820,6 +820,8 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 
 Before reserving an anonymous upload, Pulse prepares the files for the selected Vault. A Vault that advertises `singleFileMp4` receives the self-contained published MP4. Other Vaults receive the rendered video, beat manifest, captions when available and poster frame. For the public Vault, Pulse checks the total bytes it will send against 10 MiB. The draft stays locked to those files during transfer. If the renderer returned a temporary file, Pulse copies that exact render into the draft’s send directory.
 
+If the selected pairing changes during preparation, Pulse unlocks the draft and asks for a fresh link. If the Keychain is locked, Pulse keeps the unclaimed journal until a later launch can remove the credential and journal together. The abandoned upload never starts.
+
 The device keeps the selected Vault, artifact IDs, part paths, byte counts, completed parts and TUS resource URLs in `local_settings`. The upload token lives in SecureStore. After an interruption, Pulse reconciles the reservation with the draft and asks the same server for its byte offset. A successful TUS create whose response was lost may need the Vault’s idle reclaim interval before the same artifact can restart. A retry after the video landed can finish by requesting only the read-only playback link.
 
 If a Vault stops accepting the saved format, HTTP 415 ends the attempt. Pulse clears the transfer and unlocks the draft, including when resuming after a restart. The user can publish to another Vault. Pulse never changes formats or destinations on its own.

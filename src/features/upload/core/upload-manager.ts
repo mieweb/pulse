@@ -589,7 +589,8 @@ class BackgroundUploadManager {
       await burnUploadPairing(draftId, lockId);
       if (publish) {
         await burnUploadPairing(draftId, publish.destination.artifactId);
-        await forgetPublish(publish);
+        // A locked Keychain leaves the journal for the next launch. Keep the claim error.
+        await forgetPublish(publish).catch(() => {});
       }
       this.setLive(draftId, IDLE);
       if (!controller.signal.aborted) {

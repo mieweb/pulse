@@ -1912,6 +1912,63 @@ describe('outbox jobs', () => {
     expect(mockReserve).toHaveBeenCalledTimes(1);
   });
 
+  it('unlocks a failed paired claim even when Keychain cleanup must wait for relaunch', async () => {
+    const { manager, library } = launchWithLibrary();
+    const draftId = 'stale-pairing';
+    const destinationId = 'replaced-link';
+    const artifactId = 'original-video';
+    addDraft(library, draftId, null);
+    const { inspectPublishServer } =
+      jest.requireMock<typeof import('./publish-reservation')>('./publish-reservation');
+    jest.mocked(inspectPublishServer).mockResolvedValueOnce({
+      server: SERVER,
+      singleFileMp4: false,
+      capabilities: {
+        protocolVersion: 2,
+        minSupportedVersion: 2,
+        maxSupportedVersion: 2,
+        viewLinks: true,
+      },
+    });
+    // By the time preparation finishes, the selected row holds a new link.
+    library.run(
+      'INSERT INTO upload_destinations (id,server,artifact_id) VALUES (?,?,?)',
+      destinationId,
+      SERVER,
+      'replacement-video',
+    );
+    mockPrepareFiles.mockResolvedValueOnce(sendFiles(draftId));
+    const keys = jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
+    const remove = jest
+      .spyOn(keys, 'deleteDestinationToken')
+      .mockRejectedValueOnce(new Error('Keychain locked'));
+    try {
+      await expect(
+        manager.claim({
+          draftId,
+          destinationId,
+          destination: { server: SERVER, artifactId, token: 'original-token' },
+          segments: [],
+          merged: { path: '/draft.mp4', durationMs: 1000 },
+        }),
+      ).rejects.toThrow(/link changed or was already used.*open a fresh link/i);
+    } finally {
+      remove.mockRestore();
+    }
+    expect(manager.getDraftState(draftId).status).toBe('idle');
+    expect(
+      library.get('SELECT upload_status, upload_artifact_id FROM drafts WHERE id=?', draftId),
+    ).toEqual({ upload_status: null, upload_artifact_id: null });
+    const key = `anonymousPublish.${draftId}.${artifactId}`;
+    const journal = () => library.get('SELECT key FROM local_settings WHERE key=?', key);
+    expect(journal()).toEqual({ key });
+    expect(await keys.getDestinationToken(key)).toBe('original-token');
+    await launchWithLibrary(false).manager.prepareLaunch();
+    expect(journal()).toBeNull();
+    expect(await keys.getDestinationToken(key)).toBeNull();
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+  });
+
   it('prepares and spends the paired Huddle link, resumes without another reservation, and restores its host returns', async () => {
     const { manager, library } = launchWithLibrary();
     const draftId = 'huddle';
