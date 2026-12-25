@@ -4,6 +4,7 @@ import { Linking } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
 import { clearPlayback, playbackUrl } from '@/features/upload/pairing/watch-link';
+import { useWatchClose } from '@/shell/standalone/watch-dismiss';
 import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
 import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
@@ -14,6 +15,7 @@ export default function WatchRoute() {
 }
 
 function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
+  const close = useWatchClose();
   const [uri] = useState(() => playbackUrl(request));
   const [beats, setBeats] = useState<ExampleBeat[]>([]);
   const [failed, setFailed] = useState(false);
@@ -29,10 +31,12 @@ function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean 
     return () => controller.abort();
   }, [uri, failed]);
 
-  if (!uri) return <PlayerMessage message="This playback link is incomplete or invalid." />;
+  if (!uri)
+    return <PlayerMessage onClose={close} message="This playback link is incomplete or invalid." />;
   if (failed)
     return (
       <PlayerMessage
+        onClose={close}
         message={
           browserFailed
             ? 'Couldn’t open the video in your browser.'
@@ -50,6 +54,12 @@ function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean 
       </PlayerMessage>
     );
   return (
-    <WatchPlayer uri={uri} beats={beats} playOnOpen={playOnOpen} onError={() => setFailed(true)} />
+    <WatchPlayer
+      uri={uri}
+      beats={beats}
+      playOnOpen={playOnOpen}
+      onClose={close}
+      onError={() => setFailed(true)}
+    />
   );
 }

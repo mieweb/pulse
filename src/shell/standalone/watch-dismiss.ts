@@ -1,10 +1,32 @@
-import { useEffect, useMemo } from 'react';
+import { useNavigation } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { BackHandler } from 'react-native';
 import { Gesture, type PanGesture, type PinchGesture } from 'react-native-gesture-handler';
 import { useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { closeToHome } from './navigation';
+
 export type WatchPreview = { pan: PanGesture; pinch: PinchGesture; bottom: number };
+
+// Keep one guard for the whole route, including loading, playback and retries.
+// A queued swipe can arrive after another exit has already requested Back.
+export function useWatchClose() {
+  const navigation = useNavigation();
+  const canClose = useRef(false);
+  useLayoutEffect(() => {
+    canClose.current = true;
+    return () => {
+      // A new playback request can replace this one on the same focused route.
+      canClose.current = false;
+    };
+  }, []);
+  return useCallback(() => {
+    if (!canClose.current || !navigation.isFocused()) return;
+    canClose.current = false;
+    closeToHome();
+  }, [navigation]);
+}
 
 export function useWatchDismiss(focused: boolean, close: () => void, preview?: WatchPreview) {
   const origin = useSharedValue<{ x: number; y: number } | null>(null);

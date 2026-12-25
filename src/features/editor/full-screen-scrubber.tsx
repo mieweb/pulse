@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { I18nManager, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import Animated, { useAnimatedProps, useAnimatedStyle } from 'react-native-reanimated';
 
@@ -15,7 +15,6 @@ import type { PreviewTransport } from './use-preview-transport';
 
 const radius = 7;
 const tickWidth = 4;
-export const FULL_SCREEN_SCRUBBER_HEIGHT = 44;
 
 /** A tap or drag seeks the same timeline as Cards and Tracks, including magnetic cuts. */
 export function FullScreenScrubber({
@@ -26,6 +25,7 @@ export function FullScreenScrubber({
   disabled,
   onScrub,
   onJump,
+  scrubberGestureExclusion,
 }: {
   ctl: Pick<PreviewTransport['ctl'], 'beginPreviewScrub' | 'endPreviewScrub'>;
   values: Pick<PreviewTransport['values'], 'timeMs'>;
@@ -34,6 +34,7 @@ export function FullScreenScrubber({
   disabled: boolean;
   onScrub: () => void;
   onJump: (name: string) => void;
+  scrubberGestureExclusion?: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
   const dragging = useRef(false);
@@ -104,6 +105,7 @@ export function FullScreenScrubber({
       }}
       onResponderRelease={(event) => finish(enabled ? position(event) : timeMs.get())}
       onResponderTerminate={() => finish(timeMs.get())}>
+      {scrubberGestureExclusion}
       <View pointerEvents="none" style={styles.track}>
         {breaks.map((x, i) => (
           <View key={i} style={[styles.tick, { start: x - tickWidth / 2 }]} />
@@ -117,11 +119,7 @@ export function FullScreenScrubber({
 }
 
 const styles = StyleSheet.create({
-  target: {
-    height: FULL_SCREEN_SCRUBBER_HEIGHT,
-    justifyContent: 'center',
-    paddingHorizontal: radius,
-  },
+  target: { height: 44, justifyContent: 'center', paddingHorizontal: radius },
   track: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },
   tick: {
     position: 'absolute',

@@ -27,7 +27,6 @@ import {
   PreviewSurface,
   usePreviewGestures,
 } from '@/features/editor/full-screen-controls';
-import { FULL_SCREEN_SCRUBBER_HEIGHT } from '@/features/editor/full-screen-scrubber';
 import { playheadSnapTargets } from '@/features/editor/timeline-geometry';
 import { usePlayheadClip } from '@/features/editor/use-playhead-clip';
 import { useExportPlayback } from '@/features/export/use-export-playback';
@@ -38,7 +37,6 @@ import { useTheme } from '@/hooks/use-theme';
 import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
-import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
 import { useWatchDismiss, type WatchPreview } from './watch-dismiss';
 import { WatchThread } from './watch-thread';
@@ -49,12 +47,12 @@ const ScrubberGestureExclusion =
     : null;
 
 function PlayerScreen({
-  onClose = closeToHome,
+  onClose,
   onAccessibilityEscape = onClose,
   preview,
   ...props
 }: ViewProps & {
-  onClose?: () => void;
+  onClose: () => void;
   preview?: WatchPreview;
 }) {
   const swipe = useWatchDismiss(useIsFocused(), onClose, preview);
@@ -66,10 +64,12 @@ function PlayerScreen({
 }
 
 export function PlayerMessage({
+  onClose,
   message,
   retry,
   children,
 }: {
+  onClose: () => void;
   message?: string;
   retry?: () => void;
   children?: ReactNode;
@@ -78,6 +78,7 @@ export function PlayerMessage({
   const theme = useTheme();
   return (
     <PlayerScreen
+      onClose={onClose}
       style={[
         styles.message,
         { backgroundColor: theme.groupedBackground, paddingBottom: insets.bottom + Spacing.two },
@@ -89,12 +90,18 @@ export function PlayerMessage({
       )}
       {retry && <PrimaryButton label="Try again" onPress={retry} />}
       {children}
-      <CloseButton onClose={closeToHome} label="Close video" testID="watch.close" />
+      <CloseButton onClose={onClose} label="Close video" testID="watch.close" />
     </PlayerScreen>
   );
 }
 
-type Movie = { uri: string; beats: ExampleBeat[]; playOnOpen?: boolean; onError: () => void };
+type Movie = {
+  uri: string;
+  beats: ExampleBeat[];
+  playOnOpen?: boolean;
+  onError: () => void;
+  onClose: () => void;
+};
 
 export function WatchPlayer(props: Movie) {
   return (
@@ -104,7 +111,7 @@ export function WatchPlayer(props: Movie) {
   );
 }
 
-function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
+function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
   const focused = useScreenFocused();
   useStatusBarStyle(focused ? 'hidden' : null);
   const insets = useSafeAreaInsets();
@@ -175,8 +182,8 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   }, [focused, ctl]);
   const close = useCallback(() => {
     pending.current?.abort();
-    closeToHome();
-  }, []);
+    onClose();
+  }, [onClose]);
   const dismiss = useCallback(() => {
     if (preparing) {
       pending.current?.abort();
@@ -224,8 +231,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     picture,
     controlsHeight,
   });
-  const controlsOffset = Math.max(insets.bottom, 12) + controlsHeight;
-  const bottom = controlsOffset + 8;
+  const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
   return (
     <PlayerScreen
       style={styles.screen}
@@ -285,14 +291,17 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
           setExpanded(false);
         }}
       />
-      {ScrubberGestureExclusion && focused && controlsHeight > 0 && (
-        <ScrubberGestureExclusion
-          pointerEvents="none"
-          importantForAccessibility="no"
-          style={[styles.scrubberRow, { top: viewport.height - controlsOffset }]}
-        />
-      )}
       <FullScreenControls
+        scrubberGestureExclusion={
+          ScrubberGestureExclusion &&
+          focused && (
+            <ScrubberGestureExclusion
+              pointerEvents="none"
+              importantForAccessibility="no"
+              style={StyleSheet.absoluteFill}
+            />
+          )
+        }
         ctl={ctl}
         values={{ timeMs }}
         layout={layout}
@@ -343,6 +352,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
-  scrubberRow: { position: 'absolute', left: 0, right: 0, height: FULL_SCREEN_SCRUBBER_HEIGHT },
   cancel: { position: 'absolute', alignSelf: 'center' },
 });

@@ -2,6 +2,7 @@ import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 
+import { useWatchClose } from '@/shell/standalone/watch-dismiss';
 import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
 import { exampleBeats, type ExampleBeat } from '@/shell/standalone/example-beats';
 
@@ -16,6 +17,7 @@ async function loadExample(): Promise<Example> {
 }
 
 export default function ExampleRoute() {
+  const close = useWatchClose();
   const [example, setExample] = useState<Example | 'error'>();
   useEffect(() => {
     if (!example) void loadExample().then(setExample, () => setExample('error'));
@@ -23,8 +25,12 @@ export default function ExampleRoute() {
 
   if (example === 'error')
     return (
-      <PlayerMessage message="Couldn’t open the example." retry={() => setExample(undefined)} />
+      <PlayerMessage
+        onClose={close}
+        message="Couldn’t open the example."
+        retry={() => setExample(undefined)}
+      />
     );
-  if (!example) return <PlayerMessage />;
-  return <WatchPlayer {...example} onError={() => setExample('error')} />;
+  if (!example) return <PlayerMessage onClose={close} />;
+  return <WatchPlayer {...example} onClose={close} onError={() => setExample('error')} />;
 }
