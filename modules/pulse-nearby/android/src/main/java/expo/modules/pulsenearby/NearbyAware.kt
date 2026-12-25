@@ -247,8 +247,8 @@ internal class NearbyAware private constructor(
       watches.forEach { watch -> watch.expire { it.peer == peer } }
     }
 
-    override fun onMessageReceived(peer: PeerHandle, bytes: ByteArray) {
-      if (!current || (!host && peer !in peers)) return
+    override fun onMessageReceived(peer: PeerHandle, bytes: ByteArray?) {
+      if (!current || bytes == null || (!host && peer !in peers)) return
       val message = AwareWire.parse(bytes) ?: return
       val id = message.id
       if (host) {

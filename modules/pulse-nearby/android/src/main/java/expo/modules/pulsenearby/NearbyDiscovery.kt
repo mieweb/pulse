@@ -40,6 +40,7 @@ internal class NearbyDiscovery(
   private var timeout: ScheduledFuture<*>? = null
   private var closed = false
   private var connected = false
+  private var usingLan = false
   private val localTargets = mutableMapOf<String, NearbyTarget>()
   private val directTargets = mutableMapOf<String, NearbyTarget>()
   private var selected: String? = null
@@ -105,7 +106,7 @@ internal class NearbyDiscovery(
     if (closed) return
     local?.close()
     local = null
-    if (wifi == null) return failed()
+    if (wifi == null || usingLan) return failed()
     val gone = localTargets.keys.toList()
     localTargets.clear()
     if (selected == null) for (id in gone) directTargets[id]?.let(found) ?: lost(id)
@@ -118,14 +119,16 @@ internal class NearbyDiscovery(
     if (!closed && !connected && wifi != null && direct == null) direct = searchDirect(wifi)
   }
 
-  // A listener keeps its LAN port and route monitoring between peers. Give
-  // up the extra radio advertisement during an authenticated connection.
-  fun connected(value: Boolean) {
+  // Keep monitoring the LAN while a LAN socket is open, and preserve a
+  // listener's port between peers. Release unnecessary direct discovery.
+  fun connected(value: Boolean, viaDirect: Boolean = false) {
     connected = value
+    usingLan = value && !viaDirect
     if (value) {
       fallback?.cancel(false)
       direct?.close()
       direct = null
+      directTargets.clear()
     } else if (wifi != null) {
       fallback = queue.schedule(::startDirect, graceMs, MILLISECONDS)
     }

@@ -193,15 +193,16 @@ internal class NearbyTransport @JvmOverloads constructor(
       current.timeout = queue.schedule({ drop(current) }, if (target?.direct == true) 28 else 10, SECONDS)
       io.execute {
         try {
+          val direct = target?.direct ?: (wifi?.accept(socket) == true)
           if (target != null) target.connect(socket)
-          else require(wifi?.accept(socket) == true || lan.isLocal(socket.inetAddress))
+          else require(direct || lan.isLocal(socket.inetAddress))
           socket.tcpNoDelay = true
           socket.keepAlive = true
           val session = NearbyWire.authenticate(socket, channel, key, listen, media)
           post {
             if (peer !== current) return@post
             current.timeout?.cancel(false)
-            if (listen) discovery?.connected(true) else stopDiscovery()
+            if (!listen && direct) stopDiscovery() else discovery?.connected(true, direct)
             current.session = session
             delay = 500L
             event("open")

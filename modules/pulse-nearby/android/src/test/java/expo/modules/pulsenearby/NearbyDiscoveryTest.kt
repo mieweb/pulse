@@ -103,6 +103,28 @@ class NearbyDiscoveryTest {
     assertNull(results.poll())
   }
 
+  @Test fun losingLanResetsLanSocketsButLeavesAuthenticatedDirectPathsAlone() {
+    lateinit var disconnect: () -> Unit
+    val network = object : NearbyNetwork by lan.network(queue) {
+      override fun advertise(type: String, name: String, port: Int, attributes: Map<String, String>,
+                             failed: () -> Unit): Closeable {
+        disconnect = failed
+        return Closeable {}
+      }
+    }
+    for (viaDirect in listOf(false, true)) {
+      var reset = false
+      val search = NearbyDiscovery(queue, network, wifi, { reset = true })
+      queue.submit {
+        search.advertise("edit", channel, 1000, emptyMap())
+        search.connected(true, viaDirect)
+        disconnect()
+        search.close()
+      }.get()
+      assertEquals(!viaDirect, reset)
+    }
+  }
+
   @Test fun noLanOfferStillRequiresComparisonAndApproval() {
     val hostEvents = LinkedBlockingQueue<Map<String, Any>>()
     val guestEvents = LinkedBlockingQueue<Map<String, Any>>()
