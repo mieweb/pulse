@@ -35,7 +35,8 @@ the winning move then hid B entirely. [The regression tests](concurrent-undo.tes
 other move to survive Undo and the winning position to return on Redo. Each writer can reverse
 only its own deletion, so a concurrent deletion still hides the beat. The Mac uses the replica's
 in-memory Undo manager. The [iOS editor](../editor/use-editor-history.ts) has separate, persistent
-history and records no step for **Delete clip**. See [recovery options](../../../docs/persistence.md#edit-a-pulse-together).
+history. [Delete clip](../../../docs/persistence.md#editor-operations-and-undo) records a local
+cut even offline. Undo and Redo publish the resulting timeline through the same editor bridge.
 A conflicting trim shows the last agreed range and stores both choices.
 
 ## The ordinary editor
@@ -55,11 +56,15 @@ arrives. Older independent projects stay separate from similarly named private d
   merge with those changes. A missing recording delays publication into the open timeline.
 - Before replacing rows, recheck the membership, observed revision, local rows and active writes.
   Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
-  transaction. [Rebase private Undo and Redo](../editor/projection-history.ts) on the incoming order.
+  transaction. Save the active draft ID separately in that same write so a damaged checkpoint
+  still protects its draft without blocking unrelated projects. A legacy checkpoint can only
+  identify its draft if the ID is still readable. Restore discards both records.
+- [Rebase private Undo and Redo](../editor/projection-history.ts) on the incoming order and
+  changed fields. Undoing a speed change keeps a peer’s mute. Trims move as a pair, and crops
+  depend on the orientation of the picture. Replacing the source retires its old transforms.
   Undoing a move keeps a collaborator’s independent reorder. When undoing an added recording,
   keep its current title and position for Redo, even when another editor changed them.
   Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.
-  Library restore excludes these checkpoints so old backups cannot publish over a live timeline.
 - The working document uses immutable media. The editor retains its conventional playback paths.
   These copies cost disk space. Startup currently opens every enrolled history. Large-library
   startup, media storage and long-session performance still need measurement.
@@ -82,10 +87,13 @@ account verification. The owner identity in the document is fixed. Permissions a
   using HKDF-SHA256 with both public keys, offer ID and label. AES-GCM protects the guest name,
   reply and receipt. Names alone cannot establish identity. Only an explicit match issues a fresh
   editor invitation for the selected project. The guest redeems it through the ordinary room
-  connection. Before requesting membership, the guest checks the project ID and editor role
-  over that authenticated channel so a repeat offer cannot add a duplicate editor. A failed
-  delivery retires the unclaimed invitation. Closing discovery leaves established memberships
-  and private links alone. Link a Mac privately.
+  connection. A failed delivery retires the unclaimed invitation. Closing discovery leaves
+  established memberships and private links alone. Link a Mac privately.
+- **Private links and nearby offers** both identify the project over the authenticated channel
+  before the guest requests membership. A saved membership leaves the invitation unclaimed.
+  A nearby offer requires an editor role. A private link can grant editor or host access.
+  The welcome must match the identified project and role. An owner refuses a direct claim
+  from an older guest that skips identification. Update both apps before enrolling.
 - The remembered collaborator name is a device preference. On iOS it lives in `local_settings`,
   outside library backup and restore. The Mac uses UserDefaults after a successful join. Changing it
   has no effect on previous memberships or document authorship.
@@ -98,16 +106,20 @@ account verification. The owner identity in the document is fixed. Permissions a
   or departure, the existing membership stays connected and the user can retry.
   If the first permission save fails after the device saves the project, use a fresh invitation.
   Both platforms can reopen the verified initial revision only when it matches the new invitation's
-  seed, project and owner exactly and the device has no membership. Edited projects and recovery
-  copies stay untouched.
+  seed, project and owner exactly and the device has no membership. If the first publication
+  failed before either manifest existed, retry only with a complete, matching staged seed.
+  Edited projects, incomplete files and recovery copies stay untouched.
 - The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
   `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
   Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
   installation. There is no ownership recovery, transfer or automatic re-enrollment after leaving.
   An offline device may learn only that its old connection no longer works.
-- On connection, devices exchange committed record IDs. Each requests missing records, checks the
-  digest, merges, validates and publishes before sending an acknowledgment. A peer's next inventory
-  also proves receipt if the connection dropped. Pending IDs track the first durable peer receipt.
+- On connection, devices exchange committed record IDs. Check each incoming digest and publish
+  the batch at the last missing record, 1,024 records or 1 MiB of decoded updates, whichever
+  comes first. The last record can carry the batch over the byte threshold. Verify the previous
+  history once per publication. Send individual receipts only after the commit succeeds.
+  On disconnect, request uncommitted updates again. A peer's next inventory also proves receipt
+  if the connection dropped. Pending IDs track the first durable peer receipt.
   Other peers independently request any records they lack. For long histories, each peer fetches
   missing records from one [inventory page](inventory.ts) before requesting the next. A page
   offset controls the transfer only. It cannot clear pending edits. New records append to the
@@ -165,8 +177,10 @@ node scripts/nearby-mac/check.mjs
 ```
 
 The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
-The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing
-and restart. The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
+The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing,
+restart and sending a final notice immediately before closing 12 connections. A stopped link
+detaches callbacks immediately and allows up to two seconds for queued writes to finish.
+The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
 and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
 offline restart, convergence and revocation. It also checks the picture duration of a movie with
 longer audio, a failed save and retry, stale save replies, remote mute and speed changes,
@@ -175,6 +189,15 @@ The [runtime instructions](../../../scripts/collab-runtime/README.md) also inclu
 reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
 
 ## Evidence and remaining work
+
+The [catch-up regression](room.test.ts) delivers 1,026 small edits to a replica with one seed.
+It observes two publications and 2,052 file reads, including checks of every staged update and
+of the previous history before each commit. This measures file operations in a fixture. Large
+projects and slow storage still need timing on a phone.
+
+On an iOS 27.3 iPhone 17 simulator, a shared three-clip timeline with no peer connected kept
+a speed change on the first clip through Delete, Undo and Redo of the second. Undo after
+relaunch restored the same document beats, editor rows and source file hashes.
 
 An iOS 27.3 iPhone 17 simulator joined a temporary Mac peer through an invitation. Mac edits
 renamed a beat, shortened the cut from ten to six seconds and added a second beat, all while the

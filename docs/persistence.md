@@ -34,10 +34,10 @@ after relevant database or root folder changes. Use **Rescan** for outside chang
 a subfolder. An inaccessible folder keeps its last known listing with an unavailable status.
 If a document fails verification, the scanner marks that document unavailable and continues
 checking other projects and files. It keeps the last verified listing or, without a cached listing,
-uses a verified recovery revision when available. Even if a truncated `pulse.yaml` has lost its
-format marker, the scanner can identify the project through `pulse.yaml.previous`. If the local
-link to the editor is unreadable, both listings may appear until the link is repaired. Other
-projects and loose files still refresh. A successful rescan clears the document warning.
+uses a verified recovery revision when available. If `pulse.yaml` is missing or truncated,
+the scanner can still find the project through `pulse.yaml.previous`. If the local link to
+the editor is unreadable, both listings may appear until the link is repaired. You can still
+export, share or delete unrelated private drafts. A successful rescan clears the warning.
 Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
 
 The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
@@ -60,7 +60,9 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
      announce. The offer closes after two minutes, when you leave or when someone requests it.
    - **By private link**, send the invitation to one person. They can open it directly or paste it
      in **+ → Collaborate** or **Library → Shared Pulses → Join**, enter their name and tap **Join**.
-     The first device to use the invitation claims it. Unused links expire after ten minutes.
+     A device with this project already in its library leaves the invitation available for
+     someone else. The first new participant to join claims it. Unused links expire after ten
+     minutes. Update both devices before joining so they can check membership first.
 3. From then on, open the project from Home like any other video. Record more footage with the
    normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
    under **More** on a narrow screen. Export from the camera or editor checks the latest saved
@@ -78,10 +80,12 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    private invitation. Leave the Mac app running to host existing participants while the phone is away.
 
 **Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
-they sync. On iPhone and iPad, supported steps survive reopening the draft. **Delete clip** skips
-history, even offline. Undo can reverse an earlier edit instead. Redo can bring back an addition
-you just undid. On Mac, **Remove Beat** can be undone in the same session. Restarting the Mac app
-clears its Undo and Redo history.
+they sync. On iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
+on the device that deleted it, even offline or after reopening the draft. Deletions made on
+older builds have no saved step to replay. Independent edits on the same clip survive Undo.
+For example, undoing your speed change keeps a collaborator’s mute. A newer change to the
+same setting can retire your earlier step. On Mac, **Remove Beat** can be undone in the same
+session. Restarting the Mac app clears its Undo and Redo history.
 
 If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
 opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before
