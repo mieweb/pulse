@@ -113,10 +113,17 @@ private final class NearbyLink {
     listener = nil
     browser?.cancel()
     browser = nil
-    // A join receipt or leave notice may have been submitted just before stop.
-    // Cancel gracefully, but detach immediately so no callback can reopen this link.
-    connection?.cancel()
+    guard let peer = connection else { return }
     connection = nil
+    guard open && queued > 0 else {
+      peer.cancel()
+      return
+    }
+    // Join receipts and leave notices are immediately followed by stop. Detach
+    // callbacks now, but finish the queued frames before cancelling the socket.
+    peer.send(content: nil, contentContext: .finalMessage, isComplete: true,
+              completion: .contentProcessed { _ in peer.cancel() })
+    queue.asyncAfter(deadline: .now() + 2) { [weak peer] in peer?.forceCancel() }
   }
 
   func resume() {

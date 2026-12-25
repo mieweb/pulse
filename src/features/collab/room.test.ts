@@ -145,11 +145,21 @@ it('issues one member credential per invitation and rejects duplicate claims bef
   const code = await room.invite('editor');
   const token = parseInvitation(code, Date.now());
   const claim = { type: 'join', name: 'Guest' } as const;
+  // A legacy guest that skips identification cannot claim the invitation.
+  await radio.deliver(token.channel, claim);
+  expect(saveAccess).not.toHaveBeenCalled();
+  expect(radio.sent(token.channel).map(parsePairing)).toEqual([
+    { type: 'identified', project, role: 'editor' },
+  ]);
+  await radio.deliver(token.channel, { type: 'identify' });
   await radio.deliver(token.channel, claim);
   await radio.deliver(token.channel, claim);
   await radio.deliver(token.channel, { type: 'accepted' });
   await radio.deliver(token.channel, claim);
-  const replies = radio.sent(token.channel).map(parsePairing);
+  const replies = radio
+    .sent(token.channel)
+    .map(parsePairing)
+    .filter((frame) => frame.type === 'welcome');
   expect(replies).toHaveLength(1);
   expect(replies[0]).toMatchObject({ type: 'welcome', member: { name: 'Guest', role: 'editor' } });
   expect(access.members).toHaveLength(members.members.length + 1);
@@ -172,7 +182,11 @@ it('retires only the unclaimed nearby invite when its delivery fails', async () 
   expect(access).toBe(members);
 });
 
-it('checks the project privately before a nearby join and never adds an existing device twice', async () => {
+it.each([
+  { kind: 'nearby offer', role: 'editor', expectedRole: 'editor' },
+  { kind: 'private editor link', role: 'editor', expectedRole: undefined },
+  { kind: 'private Mac link', role: 'host', expectedRole: undefined },
+] as const)('checks membership before claiming a $kind', async ({ role, expectedRole }) => {
   await room.open(project);
   const guestRadio = new Radio();
   let saved: Access | null = null;
@@ -185,9 +199,9 @@ it('checks the project privately before a nearby join and never adds an existing
   });
   try {
     for (const duplicate of [false, true]) {
-      const code = await room.invite('editor');
+      const code = await room.invite(role);
       const { channel } = parseInvitation(code, Date.now());
-      const joining = guest.join(code, 'Guest', 'editor');
+      const joining = guest.join(code, 'Guest', expectedRole);
       const outcome = duplicate
         ? expect(joining).rejects.toThrow('already on this device')
         : joining;
@@ -196,7 +210,7 @@ it('checks the project privately before a nearby join and never adds an existing
       expect(request).toEqual([{ type: 'identify' }]);
       await radio.deliver(channel, request[0]);
       const reply = radio.sent(channel).map(parsePairing);
-      expect(reply).toEqual([{ type: 'identified', project, role: 'editor' }]);
+      expect(reply).toEqual([{ type: 'identified', project, role }]);
       await guestRadio.deliver(channel, reply[0]);
       if (!duplicate) {
         expect(saveAccess).not.toHaveBeenCalled();
@@ -214,6 +228,7 @@ it('checks the project privately before a nearby join and never adds an existing
           .map((frame) => frame.type),
       ).toEqual(duplicate ? ['identify'] : ['identify', 'join', 'accepted']);
       expect(guestRadio.links.has(channel)).toBe(false);
+      expect(radio.links.has(channel)).toBe(duplicate);
       expect(guest.getSnapshot().current?.id).toBe(project);
       expect(saveAccess).toHaveBeenCalledTimes(1);
       expect(access.members).toHaveLength(members.members.length + 1);
@@ -649,7 +664,7 @@ it('lets discovery retry a different network path and still supports cancellatio
   await radio.deliver(invite.channel, 'error');
   expect(room.getSnapshot().joining).toBe(true);
   await radio.deliver(invite.channel, 'open');
-  expect(radio.sent(invite.channel).map(parsePairing)).toEqual([{ type: 'join', name: 'Guest' }]);
+  expect(radio.sent(invite.channel).map(parsePairing)).toEqual([{ type: 'identify' }]);
   const result = expect(pending).rejects.toThrow('cancelled');
   room.cancelJoin();
   await result;
@@ -731,6 +746,7 @@ it('keeps the owner available across the library while another document is being
   room.setActive(true);
   expect(radio.links.get(editor.channel)).toBe(true);
   expect(radio.links.get(self.channel)).toBe(false);
+  await radio.deliver(invite.channel, { type: 'identify' });
   await radio.deliver(invite.channel, { type: 'join', name: 'Guest' });
   expect(records.get(project)!.members.at(-1)?.name).toBe('Guest');
   expect(records.get(second)).toBe(joined);
@@ -763,6 +779,7 @@ it('joins once with the test scheme and uses only the saved member key through e
   });
   const joining = room.join(token.code.replace('pulsecam:', 'pulsenearby:'), editor.name);
   await radio.deliver(token.channel, 'open');
+  await radio.deliver(token.channel, { type: 'identified', project, role: editor.role });
   await radio.deliver(token.channel, {
     type: 'welcome',
     project,
@@ -806,20 +823,28 @@ it('resumes only a matching unclaimed invitation after a failed permission save 
     const joining = room.join(token.code, member.name);
     const result = expectedError ? expect(joining).rejects.toThrow(expectedError) : joining;
     await radio.deliver(token.channel, 'open');
-    await radio.deliver(token.channel, {
-      type: 'welcome',
-      project: id,
-      owner: welcomeOwner,
-      member,
-      seed,
-    });
+    await radio.deliver(token.channel, { type: 'identified', project: id, role: member.role });
+    if (radio.links.has(token.channel))
+      await radio.deliver(token.channel, {
+        type: 'welcome',
+        project: id,
+        owner: welcomeOwner,
+        member,
+        seed,
+      });
     await result;
     expect(
       radio
         .sent(token.channel)
         .map(parsePairing)
         .map((frame) => frame.type),
-    ).toEqual(expectedError ? ['join'] : ['join', 'accepted']);
+    ).toEqual(
+      expectedError === 'already on this device'
+        ? ['identify']
+        : expectedError
+          ? ['identify', 'join']
+          : ['identify', 'join', 'accepted'],
+    );
   };
   room = new RoomFamily(radio, {
     ...localStore,
@@ -860,6 +885,7 @@ it('will not replace or stop another timeline’s transport when given its own i
   room.setActive(true);
   await rejected;
   expect(radio.links.get(token.channel)).toBe(true);
+  await radio.deliver(token.channel, { type: 'identify' });
   await radio.deliver(token.channel, { type: 'join', name: 'Real editor' });
   expect(access.members.at(-1)?.name).toBe('Real editor');
 });

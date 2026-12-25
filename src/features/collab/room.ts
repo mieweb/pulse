@@ -47,7 +47,11 @@ type Link = {
   listen: boolean;
   expires?: number;
 };
-type Invitation = ReturnType<typeof makeInvitation> & { role: Member['role']; claimed?: boolean };
+type Invitation = ReturnType<typeof makeInvitation> & {
+  role: Member['role'];
+  identified?: boolean;
+  claimed?: boolean;
+};
 type Session = {
   access: Access;
   doc: PulseDocument;
@@ -67,7 +71,7 @@ type Connection = {
 type Joining = ReturnType<typeof parseInvitation> & {
   name: string;
   expectedRole?: Member['role'];
-  identifiedProject?: string;
+  identified?: Extract<Pairing, { type: 'identified' }>;
   failures: number;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -408,36 +412,33 @@ export class Room {
     pending.reject(new Error(reason));
     this.publish();
   };
-  private requestJoin(pending: Joining) {
-    // Nearby announcements hide the project. Check it on the authenticated
-    // invitation channel before a join would create another editor on the owner.
-    const frame: Pairing =
-      pending.expectedRole && !pending.identifiedProject
-        ? { type: 'identify' }
-        : { type: 'join', name: pending.name };
-    this.net.send(pending.channel, wire(frame));
-  }
   private pair(channel: string, frame: Pairing) {
     const pending = this.joining;
     if (pending?.channel === channel) {
       if (pending.expires <= this.now()) throw new Error();
       if (frame.type === 'identified') {
-        if (frame.role !== pending.expectedRole) throw new Error();
-        if (pending.identifiedProject === frame.project) return;
-        if (pending.identifiedProject) throw new Error();
+        if (pending.expectedRole && frame.role !== pending.expectedRole) throw new Error();
+        if (pending.identified) {
+          if (
+            pending.identified.project !== frame.project ||
+            pending.identified.role !== frame.role
+          )
+            throw new Error();
+          return;
+        }
       } else if (
         frame.type !== 'welcome' ||
-        (pending.expectedRole &&
-          (frame.member.role !== pending.expectedRole ||
-            frame.project !== pending.identifiedProject)) ||
+        frame.project !== pending.identified?.project ||
+        frame.member.role !== pending.identified.role ||
         frame.member.name !== pending.name
       )
         throw new Error();
+      // Check before claiming a private link or nearby offer, and again before saving access.
       if (this.store.access(frame.project))
         return this.cancelJoin('This Pulse is already on this device. Open it from your library.');
       if (frame.type === 'identified') {
-        pending.identifiedProject = frame.project;
-        return this.requestJoin(pending);
+        pending.identified = frame;
+        return this.net.send(channel, wire({ type: 'join', name: pending.name }));
       }
       const doc = this.store.join(frame.project, decode(frame.seed), (m) =>
         checkRevision(m, frame.project, frame.owner),
@@ -463,7 +464,10 @@ export class Room {
       return;
     }
     if (invite.claimed) return;
-    if (frame.type === 'identify') {
+    // Older guests send a claim immediately. Return the challenge without issuing
+    // a credential or consuming the invitation until this connection identifies.
+    if (frame.type === 'identify' || (frame.type === 'join' && !invite.identified)) {
+      invite.identified = frame.type === 'identify';
       const project = this.require().access.id;
       return this.net.send(channel, wire({ type: 'identified', project, role: invite.role }));
     }
@@ -638,7 +642,14 @@ export class Room {
   private async onEvent({ channel, type, data }: NearbyEvent) {
     if (!this.active) return;
     if (this.invitations.has(channel) || this.joining?.channel === channel) {
-      if (type === 'open' && this.joining?.channel === channel) this.requestJoin(this.joining);
+      if (type === 'open') {
+        const invite = this.invitations.get(channel);
+        if (invite) invite.identified = false;
+        if (this.joining?.channel === channel) {
+          this.joining.identified = undefined;
+          this.net.send(channel, wire({ type: 'identify' }));
+        }
+      }
       if (type === 'message' && data) this.pair(channel, parsePairing(data));
       // The native browser retries across interfaces. A temporary failure during
       // discovery (including the local network prompt) must not consume the code.

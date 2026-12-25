@@ -81,7 +81,20 @@ with tempfile.TemporaryDirectory() as tmp:
         command("b", first, "send", data="stopped")
         command("a", second, "send", data="still active")
         wait_for(("b", second, "message", "still active"))
-        print("Wrong PSK rejected. Bidirectional channels, frame bounds, restart and stop passed.")
+        # Joining, leaving and revoking all send a final notice immediately before stop.
+        # Exercise several real sockets together to expose cancellations racing queued writes.
+        channels = [secrets.token_hex(16) for _ in range(12)]
+        for channel in channels:
+            secret = secrets.token_hex(32)
+            command("a", channel, "start", listen=True, secret=secret)
+            command("b", channel, "start", listen=False, secret=secret)
+        wait_for(*[(peer, ch, "open", None) for ch in channels for peer in ("a", "b")])
+        for channel in channels:
+            command("b", channel, "send", data="accepted")
+            command("b", channel, "stop")
+        wait_for(*[("a", ch, "message", "accepted") for ch in channels],
+                 *[("a", ch, "close", None) for ch in channels])
+        print("Wrong PSK rejected. Bidirectional channels, frame bounds, restart and final notices passed.")
     finally:
         for p in peers.values():
             p.stdin.close()
