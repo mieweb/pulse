@@ -21,7 +21,6 @@ import { applyReplyPage, type SharedThread, threadEntries } from './thread-entri
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
 export function PlayerThread({
   ref,
-  navigate,
   maxWidth,
   gestureExclusion,
   uri,
@@ -32,12 +31,11 @@ export function PlayerThread({
   current,
   expanded,
   onExpand,
-  onSeek,
+  onSelect,
   bottom,
   height,
 }: {
   ref: Ref<View>;
-  navigate: (action: () => void) => void;
   maxWidth: number;
   gestureExclusion: ReactNode;
   uri: string;
@@ -48,7 +46,7 @@ export function PlayerThread({
   current: number;
   expanded: boolean;
   onExpand: (expanded: boolean) => void;
-  onSeek: (ms: number) => void;
+  onSelect: (ms: number, openReply?: () => void) => void;
   bottom: number;
   height: number;
 }) {
@@ -175,18 +173,16 @@ export function PlayerThread({
                   accessibilityState={{ selected, disabled: !ready }}
                   disabled={!ready}
                   onPress={() => {
-                    if ('beat' in item) onSeek(item.startMs);
+                    if ('beat' in item) onSelect(item.startMs);
                     else if ('sharedIndex' in item && shared) {
                       // A push keeps the paused parent underneath its reply, even for
                       // two consecutive player screens. Only the opaque request enters history.
-                      navigate(() => {
-                        onSeek(item.startMs);
+                      onSelect(item.startMs, () => {
                         const request = preparePlayback(shared.replies[item.sharedIndex].url);
                         router.push({ pathname: '/player', params: { request, playOnOpen: '1' } });
                       });
                     } else if ('draftId' in item) {
-                      navigate(() => {
-                        onSeek(item.startMs);
+                      onSelect(item.startMs, () => {
                         router.push({
                           pathname: '/editor',
                           params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
@@ -216,7 +212,7 @@ export function PlayerThread({
                     disabled={!ready}
                     accessibilityRole="button"
                     accessibilityLabel={'Go to original at ' + time}
-                    onPress={() => onSeek(item.startMs)}>
+                    onPress={() => onSelect(item.startMs)}>
                     <Text maxFontSizeMultiplier={MaxTextScale} style={[styles.time, styles.link]}>
                       {time}
                     </Text>

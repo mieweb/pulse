@@ -335,7 +335,12 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   // Keep Close at the physical swipe edge, even when the timer wraps above the buttons.
-  playerRow: { direction: 'ltr', flexWrap: 'wrap-reverse', marginStart: -8 },
+  playerRow: {
+    direction: 'ltr',
+    flexWrap: 'wrap-reverse',
+    justifyContent: 'flex-end',
+    marginStart: -8,
+  },
   playerCommands: { flexGrow: 1 },
   playerButtons: { marginHorizontal: 'auto' },
   measure: { opacity: 0 },

@@ -2,7 +2,7 @@ import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 
-import { usePlayerNavigation } from '@/shell/standalone/player-dismiss';
+import { usePlayerBack, usePlayerNavigation } from '@/shell/standalone/player-dismiss';
 import { Player, PlayerMessage } from '@/shell/standalone/player';
 import { exampleBeats, type ExampleBeat } from '@/shell/standalone/example-beats';
 
@@ -17,7 +17,8 @@ async function loadExample(): Promise<Example> {
 }
 
 export default function ExampleRoute() {
-  const { close, navigate } = usePlayerNavigation();
+  const back = usePlayerBack();
+  const controls = usePlayerNavigation();
   const [example, setExample] = useState<Example | 'error'>();
   useEffect(() => {
     if (!example) void loadExample().then(setExample, () => setExample('error'));
@@ -26,13 +27,14 @@ export default function ExampleRoute() {
   if (example === 'error')
     return (
       <PlayerMessage
-        onClose={close}
+        back={back}
+        onClose={controls.close}
         message="Couldn’t open the example."
         retry={() => setExample(undefined)}
       />
     );
-  if (!example) return <PlayerMessage onClose={close} />;
+  if (!example) return <PlayerMessage back={back} onClose={controls.close} />;
   return (
-    <Player {...example} onClose={close} navigate={navigate} onError={() => setExample('error')} />
+    <Player {...example} back={back} controls={controls} onError={() => setExample('error')} />
   );
 }

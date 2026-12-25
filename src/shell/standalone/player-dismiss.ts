@@ -1,5 +1,12 @@
-import { useNavigation } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useIsFocused, useNavigation } from 'expo-router';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { BackHandler, type View } from 'react-native';
 import { Gesture, type PanGesture, type PinchGesture } from 'react-native-gesture-handler';
 import { measure, useSharedValue, type AnimatedRef } from 'react-native-reanimated';
@@ -14,25 +21,42 @@ export type PlayerPreview = {
   thread?: AnimatedRef<View>;
 };
 
+// The route survives replacement of its keyed playback request. Keep one listener
+// and let the mounted screen supply Close (including cancellation of a pending reply).
+export function usePlayerBack() {
+  const navigation = useNavigation();
+  const focused = useIsFocused();
+  const handler = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!focused) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused() || !handler.current) return false;
+      handler.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [focused, navigation]);
+  return handler;
+}
+
+export type PlayerBack = ReturnType<typeof usePlayerBack>;
+
 // Expo queues pushes and Back. The first action wins until the player regains focus.
 export function usePlayerNavigation() {
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const available = useRef(false);
   useLayoutEffect(() => {
-    const enable = () => {
-      available.current = true;
-    };
-    enable();
-    const unsubscribe = navigation.addListener('focus', enable);
+    available.current = focused;
     return () => {
       // A new playback request can replace this one on the same focused route.
-      unsubscribe();
       available.current = false;
     };
-  }, [navigation]);
+  }, [focused]);
+  const canAct = useCallback(() => available.current && navigation.isFocused(), [navigation]);
   const navigate = useCallback(
     (action: () => void) => {
-      if (!available.current || !navigation.isFocused()) return;
+      if (!canAct()) return;
       available.current = false;
       try {
         action();
@@ -41,30 +65,25 @@ export function usePlayerNavigation() {
         throw error;
       }
     },
-    [navigation],
+    [canAct],
   );
   const close = useCallback(() => navigate(closeToHome), [navigate]);
-  return { close, navigate };
+  return { close, navigate, canAct };
 }
 
-function useSwipeClose(close: () => void) {
-  const navigation = useNavigation();
+function useSwipeClose(focused: boolean, close: () => void) {
   const generation = useSharedValue(0);
   const currentGeneration = useRef(0);
 
   // A swipe can stay queued until after a round trip to a reply or the editor.
   // Invalidate it synchronously on JS, then update the touch-down value on the UI thread.
   useLayoutEffect(() => {
-    const invalidate = () => {
+    if (!focused) return;
+    return () => {
       currentGeneration.current += 1;
       generation.set(currentGeneration.current);
     };
-    const unsubscribe = navigation.addListener('focus', invalidate);
-    return () => {
-      unsubscribe();
-      invalidate();
-    };
-  }, [generation, navigation]);
+  }, [focused, generation]);
   const closeSwipe = useCallback(
     (startGeneration: number) => {
       if (startGeneration === currentGeneration.current) close();
@@ -74,22 +93,12 @@ function useSwipeClose(close: () => void) {
   return { generation, closeSwipe };
 }
 
-export function usePlayerDismiss(focused: boolean, close: () => void, preview?: PlayerPreview) {
-  const navigation = useNavigation();
+export function usePlayerDismiss(back: PlayerBack, close: () => void, preview?: PlayerPreview) {
+  const focused = useIsFocused();
+  useImperativeHandle(back, () => close, [close]);
   const origin = useSharedValue<{ x: number; y: number; generation: number } | null>(null);
-  const { generation, closeSwipe } = useSwipeClose(close);
+  const { generation, closeSwipe } = useSwipeClose(focused, close);
   const { pan, pinch, bottom = Infinity, thread } = preview ?? {};
-
-  // Android can claim the edge swipe before the player sees it.
-  useEffect(() => {
-    if (!focused) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!navigation.isFocused()) return false;
-      close();
-      return true;
-    });
-    return () => sub.remove();
-  }, [focused, close, navigation]);
 
   return useMemo(() => {
     const swipe = Gesture.Pan()

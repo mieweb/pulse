@@ -38,7 +38,12 @@ import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { replySource } from './reply-source';
-import { usePlayerDismiss, type PlayerPreview } from './player-dismiss';
+import {
+  usePlayerDismiss,
+  type PlayerBack,
+  type PlayerPreview,
+  type usePlayerNavigation,
+} from './player-dismiss';
 import { PlayerThread } from './player-thread';
 
 const GestureExclusion =
@@ -49,14 +54,16 @@ const GestureExclusion =
     : null;
 
 function PlayerScreen({
+  back,
   onClose,
   preview,
   ...props
 }: ViewProps & {
+  back: PlayerBack;
   onClose: () => void;
   preview?: PlayerPreview;
 }) {
-  const swipe = usePlayerDismiss(useIsFocused(), onClose, preview);
+  const swipe = usePlayerDismiss(back, onClose, preview);
   return (
     <GestureDetector gesture={swipe}>
       <View {...props} onAccessibilityEscape={onClose} />
@@ -65,11 +72,13 @@ function PlayerScreen({
 }
 
 export function PlayerMessage({
+  back,
   onClose,
   message,
   retry,
   children,
 }: {
+  back: PlayerBack;
   onClose: () => void;
   message?: string;
   retry?: () => void;
@@ -79,6 +88,7 @@ export function PlayerMessage({
   const theme = useTheme();
   return (
     <PlayerScreen
+      back={back}
       onClose={onClose}
       style={[
         styles.message,
@@ -101,8 +111,8 @@ type Movie = {
   beats: ExampleBeat[];
   playOnOpen?: boolean;
   onError: () => void;
-  onClose: () => void;
-  navigate: (action: () => void) => void;
+  back: PlayerBack;
+  controls: ReturnType<typeof usePlayerNavigation>;
 };
 
 export function Player(props: Movie) {
@@ -113,7 +123,8 @@ export function Player(props: Movie) {
   );
 }
 
-function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Movie) {
+function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie) {
+  const { close: onClose, navigate, canAct } = controls;
   const focused = useScreenFocused();
   useStatusBarStyle(focused ? 'hidden' : null);
   const insets = useSafeAreaInsets();
@@ -202,7 +213,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
     setPreparing(false);
   };
   const reply = async () => {
-    if (!ready || pending.current) return;
+    if (!ready || pending.current || !canAct()) return;
     ctl.pause();
     const atMs = ctl.replyTimeMs();
     setExpanded(false);
@@ -251,6 +262,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
   );
   return (
     <PlayerScreen
+      back={back}
       style={styles.screen}
       preview={{
         ...gestures.zoom.overlay,
@@ -290,7 +302,6 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
       )}
       <PlayerThread
         ref={attachThread}
-        navigate={navigate}
         maxWidth={Math.min(viewport.width * 0.92, viewport.width - 2 * gestureInset)}
         gestureExclusion={exclusion}
         uri={uri}
@@ -309,10 +320,18 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Mo
           if (open) ctl.pause();
           setExpanded(open);
         }}
-        onSeek={(ms) => {
-          ctl.pause();
-          ctl.jumpPreviewTo(ms);
-          setExpanded(false);
+        onSelect={(ms, openReply) => {
+          const seek = () => {
+            ctl.pause();
+            ctl.jumpPreviewTo(ms);
+            setExpanded(false);
+          };
+          if (openReply) {
+            navigate(() => {
+              seek();
+              openReply();
+            });
+          } else if (canAct()) seek();
         }}
       />
       <FullScreenControls

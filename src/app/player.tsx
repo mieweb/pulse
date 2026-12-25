@@ -4,18 +4,33 @@ import { Linking } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
 import { clearPlayback, playbackUrl } from '@/features/upload/pairing/player-link';
-import { usePlayerNavigation } from '@/shell/standalone/player-dismiss';
+import {
+  usePlayerBack,
+  usePlayerNavigation,
+  type PlayerBack,
+} from '@/shell/standalone/player-dismiss';
 import { Player, PlayerMessage } from '@/shell/standalone/player';
 import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
 
 export default function PlayerRoute() {
   const { request, playOnOpen } = useLocalSearchParams<{ request?: string; playOnOpen?: string }>();
-  return <PlaybackRequest key={request} request={request} playOnOpen={playOnOpen === '1'} />;
+  const back = usePlayerBack();
+  return (
+    <PlaybackRequest key={request} back={back} request={request} playOnOpen={playOnOpen === '1'} />
+  );
 }
 
-function PlaybackRequest({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
-  const { close, navigate } = usePlayerNavigation();
+function PlaybackRequest({
+  back,
+  request,
+  playOnOpen,
+}: {
+  back: PlayerBack;
+  request?: string;
+  playOnOpen: boolean;
+}) {
+  const controls = usePlayerNavigation();
   const [uri] = useState(() => playbackUrl(request));
   const [beats, setBeats] = useState<ExampleBeat[]>([]);
   const [failed, setFailed] = useState(false);
@@ -32,11 +47,18 @@ function PlaybackRequest({ request, playOnOpen }: { request?: string; playOnOpen
   }, [uri, failed]);
 
   if (!uri)
-    return <PlayerMessage onClose={close} message="This playback link is incomplete or invalid." />;
+    return (
+      <PlayerMessage
+        back={back}
+        onClose={controls.close}
+        message="This playback link is incomplete or invalid."
+      />
+    );
   if (failed)
     return (
       <PlayerMessage
-        onClose={close}
+        back={back}
+        onClose={controls.close}
         message={
           browserFailed
             ? 'Couldn’t open the video in your browser.'
@@ -58,8 +80,8 @@ function PlaybackRequest({ request, playOnOpen }: { request?: string; playOnOpen
       uri={uri}
       beats={beats}
       playOnOpen={playOnOpen}
-      onClose={close}
-      navigate={navigate}
+      back={back}
+      controls={controls}
       onError={() => setFailed(true)}
     />
   );
