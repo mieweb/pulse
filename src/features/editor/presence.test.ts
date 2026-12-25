@@ -1,5 +1,6 @@
 import { expect, it } from '@jest/globals';
 import { focusAtPlayhead, resolveEditorFocus, type PresenceTimeline } from './presence';
+import { trimPreviewTarget } from './timeline-geometry';
 
 const shot = {
   id: 'shot',
@@ -80,6 +81,25 @@ it('uses the grabbed split half, even if its untrimmed preview extends into the 
     sourceMs: 4800,
   });
   expect(resolveEditorFocus(timeline, focus)).toBe(1900);
+});
+
+it('shares the preview frame when a split starts between source frames', () => {
+  const baseWindow = { startMs: 1017, endMs: 6000 };
+  const split = { ...shot, edit: { ...shot.edit, startMs: 1120, endMs: 5120, baseWindow } };
+  const target = trimPreviewTarget(
+    { slotStartMs: 2000, sourceStartMs: baseWindow.startMs, speed: 2, frameMs: 40 },
+    1,
+    1200,
+  );
+  expect(target).toBe(2091.5);
+  const focus = focusAtPlayhead(
+    { ...timeline, clips: [copy, split] },
+    'trimming',
+    target,
+    split.id,
+  );
+  expect(focus.sourceMs).toBe(1183);
+  expect(resolveEditorFocus(timeline, focus)).toBe(target);
 });
 
 it('uses the engine’s frame-snapped origin and keeps fractional source milliseconds', () => {

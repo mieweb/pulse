@@ -271,6 +271,7 @@ it.each([true, false])(
       const { ctl, values } = usePreviewTransport();
       ctl.setTotal(9000);
       ctl.beginBeatRecording(3100, 6000);
+      expect(values.recordingEnd.get()).toBe(6000);
       if (playing) ctl.onTime(3100, true);
       jest.advanceTimersByTime(1000);
       mockFrame();
@@ -284,6 +285,7 @@ it.each([true, false])(
       mockFrame();
       expect(values.timeMs.get()).toBe(6000);
       ctl.endBeatRecording();
+      expect(values.recordingEnd.get()).toBeNull();
       ctl.onTime(6500, true);
       jest.advanceTimersByTime(1000);
       mockFrame();

@@ -48,11 +48,11 @@ export function focusAtPlayhead(
   if (!clip) return { activity };
   const { edit } = clip;
   const focus = { activity, clipId: clip.id, sourceUri: clip.uri };
+  const preview = trimmingId ? { startMs: edit.baseWindow?.startMs ?? 0, speed: edit.speed } : edit;
   // An exact end seek displays the last millisecond of the last beat.
-  const at = timeMs === layout.totalMs ? Math.max(layout.starts[i], timeMs - 1) : timeMs;
-  const sourceMs = trimmingId
-    ? (edit.baseWindow?.startMs ?? 0) + (timeMs - layout.starts[i]) * edit.speed
-    : sourceAtTime(edit, layout.starts[i], at, frameMs[i]);
+  const at =
+    !trimmingId && timeMs === layout.totalMs ? Math.max(layout.starts[i], timeMs - 1) : timeMs;
+  const sourceMs = sourceAtTime(preview, layout.starts[i], at, frameMs[i]);
   // During a narrated hold there is no further source time to share.
   if (
     !Number.isFinite(sourceMs) ||

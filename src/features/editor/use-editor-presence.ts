@@ -57,7 +57,7 @@ const sampleInterval = 200;
 /** Mounted only over the visible shared draft. No polling, frame-rate JS or playhead state in React. */
 export function EditorActivity({
   local: { presence, timeline, activity, trimmingId },
-  values: { mode, timeMs, trimTarget, playing },
+  values: { mode, timeMs, trimTarget, playing, recordingEnd },
   targetId,
 }: {
   local: Local;
@@ -74,17 +74,23 @@ export function EditorActivity({
         ms: m === Mode.trim ? trimTarget.get() : timeMs.get(),
         mode: m,
         playing: playing.get(),
+        recording: recordingEnd.get() != null,
       };
     },
     (sample, before) => {
       const now = Date.now();
-      const moving = sample.playing || sample.mode !== Mode.idle;
-      if (moving && before?.mode === sample.mode && before.playing === sample.playing) {
+      const needsTrailing = sample.mode !== Mode.idle || sample.recording;
+      if (
+        (sample.playing || needsTrailing) &&
+        before?.mode === sample.mode &&
+        before.playing === sample.playing &&
+        before.recording === sample.recording
+      ) {
         const due = nextSample.get();
         if (due === null) return; // A trailing read is already queued.
         if (now < due) {
-          // A held gesture may never move again. Read the live target at the deadline.
-          if (sample.mode !== Mode.idle) {
+          // A gesture can hold still or a recording can reach its cut before the next sample.
+          if (needsTrailing) {
             nextSample.set(null);
             scheduleOnRN(send, { due });
           }

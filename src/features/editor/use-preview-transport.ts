@@ -26,6 +26,8 @@ export type PlayheadValues = {
   covered: SharedValue<number>;
   /** True while the draft plays. */
   playing: SharedValue<boolean>;
+  /** Beat cut in ms while the narration clock drives the playhead, otherwise null. */
+  recordingEnd: SharedValue<number | null>;
 };
 
 /** How far the preview's reported paused time may be from where the playhead was sent and still
@@ -667,6 +669,7 @@ export function usePreviewTransport(
     trimTarget,
     covered,
     playing: playingNow,
+    recordingEnd,
   };
   return { ctl, values, playing, holding, status, pictureInPicture };
 }

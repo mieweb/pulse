@@ -92,6 +92,7 @@ function playheadValues() {
     timeMs: mockShared(300),
     trimTarget: mockShared(0),
     playing: mockShared(false),
+    recordingEnd: mockShared<number | null>(null),
     totalMs: mockShared(3000),
     covered: mockShared(0),
   };
@@ -226,6 +227,38 @@ it.each([
     expect(jest.getTimerCount()).toBe(0);
   },
 );
+
+it('throttles the narration clock over a held photo and sends the stop and next seek immediately', () => {
+  jest.useFakeTimers();
+  const presence = adapter();
+  const values = playheadValues();
+  EditorActivity({ local: { presence, timeline, activity: 'editing', trimmingId: null }, values });
+  values.recordingEnd.set(3000);
+  mockStep();
+  // The recording clock advances even while playback is paused and the transport is idle.
+  for (let ms = 1; ms <= 100; ms++) {
+    jest.advanceTimersByTime(1);
+    values.timeMs.set(300 + ms);
+    mockStep();
+  }
+  expect(scheduleOnRN).toHaveBeenCalledTimes(2);
+  expect(presence.setLocal).toHaveBeenCalledTimes(2);
+  jest.advanceTimersByTime(100);
+  expect(presence.setLocal).toHaveBeenLastCalledWith(
+    expect.objectContaining({ activity: 'editing', sourceMs: 400 }),
+  );
+  values.timeMs.set(500);
+  mockStep();
+  expect(jest.getTimerCount()).toBe(1);
+  values.timeMs.set(520);
+  values.recordingEnd.set(null);
+  mockStep();
+  expect(jest.getTimerCount()).toBe(0);
+  expect(presence.setLocal).toHaveBeenLastCalledWith(expect.objectContaining({ sourceMs: 520 }));
+  values.timeMs.set(1500);
+  mockStep();
+  expect(presence.setLocal).toHaveBeenLastCalledWith(expect.objectContaining({ sourceMs: 1500 }));
+});
 
 it.each(['release', 'background', 'unmount'])('cancels a pending scrub on %s', (end) => {
   jest.useFakeTimers();
