@@ -722,3 +722,88 @@ it.each([true, false])(
     }
   },
 );
+
+it('repairs a previously stamped local restoration that the shared cut still deletes', async () => {
+  const room = await linkedOwner();
+  room.edit(['remove', 'a']);
+  // Older checkpoints recorded the merged history alongside the local two-clip stamp.
+  const revision = room.getSnapshot().current!.revision;
+  saveEditorLink(projectId, { ...readEditorLink(projectId)!, history: revision.history });
+  await syncEditor(openRoom());
+  expect(clips('test').map((row) => row.id)).toEqual(['b']);
+  expect(openRoom().getSnapshot().current!.revision.revision).toBe(revision.revision);
+});
+
+it('does not keep projecting a peer trim that hides the original caption', async () => {
+  const room = await linkedOwner();
+  room.edit(['trim', 'a', 1000, 2000]);
+  await syncEditor(room);
+  expect(room.getSnapshot().current!.revision.beats[0].caption).toBe('beep');
+  const changes = () => expoDb.getFirstSync('SELECT total_changes() AS changes');
+  const before = changes();
+  await syncEditor(openRoom());
+  expect(changes()).toEqual(before);
+});
+
+it.each(['delete', 'rename', 'speed', 'redo', 'edit another beat'] as const)(
+  'reconciles a local Undo with changes to a hidden beat (%s)',
+  async (change) => {
+    const room = await linkedOwner();
+    const original = room.getSnapshot().current!.revision;
+    const session = editorUndoSession('test');
+    const failed = jest.fn();
+    const close = session.open(failed);
+    const replay = async (action: 'undo' | 'redo') => {
+      expect(await runRecorderHistory('test', session.store, action, failed)).toBe(true);
+      await waitForUndoHistory();
+    };
+    try {
+      await waitForUndoHistory();
+      await deleteTimelineClip('test', 'a');
+      await waitForUndoHistory();
+      await syncEditor(room);
+      // A second writer edited the cut before seeing our deletion.
+      const [first, second] = original.beats;
+      const meta = beatMetadata(first.editor)!;
+      const faster = JSON.stringify({ ...meta, edit: { ...meta.edit, speed: 3 } });
+      const updated =
+        change === 'speed' ? { ...first, editor: faster } : { ...first, title: 'Peer title' };
+      const beats = change === 'delete' ? [second] : [updated, second];
+      room.edit(['applyEditor', { ...original, writerId: 'peer' }, { ...original, beats }]);
+      await syncEditor(room);
+      const localIds = () => clips('test').map((row) => row.id);
+      expect(localIds()).toEqual(['b']);
+      await replay('undo');
+      expect(localIds()).toEqual(['a', 'b']);
+
+      if (change === 'speed' || change === 'redo' || change === 'edit another beat') {
+        // Interrupt the correction after saving the Undo to the document.
+        db.update(drafts).set({ uploadStatus: 'uploading' }).run();
+        expect(await syncEditor(room)).toMatchObject({ retry: true });
+        db.update(drafts).set({ uploadStatus: null }).run();
+        if (change === 'redo') await replay('redo');
+        if (change === 'edit another beat')
+          db.update(segments).set({ title: 'Local title' }).where(eq(segments.id, 'b')).run();
+      }
+      const resumed = openRoom();
+      await syncEditor(resumed);
+      const expected = change === 'delete' || change === 'redo' ? ['b'] : ['a', 'b'];
+      expect(resumed.getSnapshot().current!.revision.beats.map((b) => b.id)).toEqual(expected);
+      expect(localIds()).toEqual(expected);
+      expect(readEditorLink(projectId)?.pendingProjection).toBeUndefined();
+      if (change === 'edit another beat') {
+        expect(clips('test').map((c) => c.title)).toEqual(['Peer title', 'Local title']);
+      }
+      if (change === 'rename') expect(clips('test')[0].title).toBe('Peer title');
+      if (change === 'speed') expect(parseEdit(clips('test')[0].editState)?.speed).toBe(3);
+      const writes = publish.mock.calls.length;
+      await syncEditor(openRoom());
+      expect(localIds()).toEqual(expected);
+      expect(publish).toHaveBeenCalledTimes(writes);
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);

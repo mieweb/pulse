@@ -18,6 +18,7 @@ together. YAML alone cannot reconstruct concurrent edits. A transfer archive's s
 uses a different format.
 
 1. Open by verifying the supported format, update digests and agreement between YAML and replay.
+   A single set of history IDs checks both uniqueness and membership of pending updates.
    On damage, offer a verified `pulse.yaml.previous` read-only. A private recovery draft takes
    the last agreed cut and leaves the original proposals, files and access records untouched.
 2. Apply a synchronous command. Stage new immutable records and pass newly added media paths to
@@ -60,15 +61,24 @@ Progress notifications keep the same revision so the editor does not reapply the
 - [Editor sync](editor-sync.ts) coalesces committed editor writes. It stages new media only,
   then submits a single [field delta](editor-delta.ts) against the updates the person saw.
   A submission ID makes retries safe after an interrupted local checkpoint. Newer peer edits
-  merge with those changes. A missing recording delays publication into the open timeline.
+  merge with those changes. The bridge compares the submitted cut with the merged result.
+  For example, Undo can restore a clip locally while another writer's deletion still hides it.
+  Until the editor reflects the merged cut, the local checkpoint records a pending projection
+  and fingerprints of stale beats. This lets a later Redo see the committed Undo and keeps
+  unrelated edits from resubmitting stale rows. Applying the merged rows clears the marker
+  in the same transaction. A missing recording delays publication into the open timeline.
+  Let the editor finish syncing before downgrading the app. Older builds reject a local
+  checkpoint with a pending projection. The shared document format is unchanged.
 - Before replacing rows, recheck the membership, observed revision, local rows and active writes.
   Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
   transaction. Save the active draft ID separately in that same write so a damaged checkpoint
   still protects its draft without blocking unrelated projects. A legacy checkpoint can only
   identify its draft if the ID is still readable. Restore discards both records.
 - [Rebase private Undo and Redo](../editor/projection-history.ts) on the incoming order and
-  changed fields. Undoing a speed change keeps a peer’s mute. Trims move as a pair, and crops
-  depend on the orientation of the picture. Replacing the source retires its old transforms.
+  changed fields. Undoing a speed change keeps a peer’s mute. Trims move as a pair. Crop,
+  rotation and flip travel together because a crop uses the oriented frame. Older edits
+  replay as recorded. Update all writers to keep new geometry changes together.
+  Replacing the source retires its old transforms.
   Undoing a move keeps a collaborator’s independent reorder. When undoing an added recording,
   keep its current title and position for Redo, even when another editor changed them.
   Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.

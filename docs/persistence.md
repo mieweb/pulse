@@ -90,10 +90,15 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
 **Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
 they sync. On iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
 on the device that deleted it, even offline or after reopening the draft. Deletions made on
-older builds have no saved step to replay. Independent edits on the same clip survive Undo.
-For example, undoing your speed change keeps a collaborator’s mute. A newer change to the
-same setting can retire your earlier step. On Mac, **Remove Beat** can be undone in the same
-session. Restarting the Mac app clears its Undo and Redo history.
+older builds have no saved step to replay. If two people delete the same clip, each must
+undo their own deletion before the clip returns to the shared timeline. If someone retitled
+the clip while you had it deleted, their title returns with the clip.
+
+Undoing your speed change keeps a collaborator’s mute. Crop, rotation and flip stay together
+because the crop depends on how the picture was oriented. Update every device for this
+behavior. A newer change to the same setting can retire your earlier step.
+On Mac, **Remove Beat** can be undone in the same session. Restarting the Mac app clears
+its Undo and Redo history.
 
 If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
 opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before

@@ -16,6 +16,9 @@ const editorLink = z.strictObject({
   writerId: z.string().check(z.minLength(1)),
   history: z.array(z.string()),
   stamp: z.string(),
+  // Present until the merged cut reaches the editor. Contains only local
+  // fingerprints of beats whose stale values must not be sent back on retry.
+  pendingProjection: z.optional(z.array(z.string())),
   files: z.array(
     z.tuple([
       z.string().check(z.refine(isEditorMediaPath)),
@@ -43,11 +46,12 @@ export function readEditorLink(projectId: string): EditorLink | undefined {
 // same prefix makes a library restore discard both records together.
 const activePrefix = EDITOR_LINK_PREFIX + 'active:';
 
-export function saveEditorLink(projectId: string, link: EditorLink): void {
+export function saveEditorLink(projectId: string, link: EditorLink): string {
   const checked = editorLink.parse(link);
+  const serialized = JSON.stringify(checked);
   db.insert(localSettings)
     .values([
-      { key: EDITOR_LINK_PREFIX + projectId, value: JSON.stringify(checked) },
+      { key: EDITOR_LINK_PREFIX + projectId, value: serialized },
       {
         key: activePrefix + projectId,
         value: checked.left ? null : JSON.stringify(checked.draftId),
@@ -55,6 +59,8 @@ export function saveEditorLink(projectId: string, link: EditorLink): void {
     ])
     .onConflictDoUpdate({ target: localSettings.key, set: { value: sql`excluded.value` } })
     .run();
+  // Use the exact validated key order when checking for concurrent changes.
+  return serialized;
 }
 
 export function findLinkedProject(draftId: string): string | undefined {

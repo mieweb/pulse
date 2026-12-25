@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { File } from 'expo-file-system';
+import { equalityDeep } from 'lib0/function';
 import { uuidv4 } from 'lib0/random';
 
 import { holdMediaPaths } from '@/core/media-holds';
@@ -27,7 +28,7 @@ import {
 } from './draft-bridge';
 import { referencedAssets } from './editor-metadata';
 import { originalUri, stageOriginal, verifyOriginal } from './originals';
-import { digest, type Manifest } from './replica';
+import { digest, type EditorRevision, type Manifest } from './replica';
 import type { Room } from './room';
 
 type Rows = ReturnType<typeof readEditorRows>;
@@ -37,6 +38,76 @@ export type EditorSync = { link?: EditorLink; waiting?: boolean; retry?: boolean
 const fingerprint = (value: unknown) => digest(JSON.stringify(value));
 const sameRevision = (link: EditorLink, revision: Manifest) =>
   digest([...link.history].sort().join('')) === revision.revision;
+
+type EditorBeat = EditorRevision['beats'][number];
+
+// Check older checkpoints too. They could stamp an Undo that the merged
+// timeline rejected. These fields survive a round trip through the editor.
+function sameBeat(a: EditorBeat, b: EditorBeat) {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.assetId === b.assetId &&
+    a.sourceDurationMs === b.sourceDurationMs &&
+    a.startMs === b.startMs &&
+    a.endMs === b.endMs
+  );
+}
+
+function sameTimeline(local: EditorRevision, committed: Manifest) {
+  return (
+    local.title === committed.title &&
+    local.beats.length === committed.beats.length &&
+    local.beats.every((beat, i) => sameBeat(beat, committed.beats[i]))
+  );
+}
+
+function sameMetadata(a?: string, b?: string) {
+  return a === b || (!!a && !!b && equalityDeep(JSON.parse(a), JSON.parse(b)));
+}
+
+// Compare captions and settings at submission. Once projected, the local stamp
+// accounts for normalized defaults, legacy mutes and words outside the trim.
+function pendingProjection(local: EditorRevision, committed: Manifest) {
+  const saved = new Map(committed.beats.map((beat) => [beat.id, beat]));
+  const stale: string[] = [];
+  for (const beat of local.beats) {
+    const peer = saved.get(beat.id);
+    if (
+      !peer ||
+      !sameBeat(beat, peer) ||
+      beat.caption !== peer.caption ||
+      !sameMetadata(beat.editor, peer.editor)
+    )
+      stale.push(fingerprint(beat));
+  }
+  if (
+    stale.length ||
+    !sameTimeline(local, committed) ||
+    !sameMetadata(local.editor, committed.editor)
+  )
+    return stale;
+}
+
+// An unrelated local edit can arrive while projection is blocked. Keep its
+// changes without republishing untouched rows that still show the pre-merge cut.
+function submissionRows(
+  after: EditorRevision,
+  before: Manifest,
+  pending?: string[],
+): EditorRevision {
+  if (!pending?.length) return after;
+  const stale = new Set(pending);
+  const saved = new Map(before.beats.map((beat) => [beat.id, beat]));
+  return {
+    ...after,
+    beats: after.beats.flatMap((beat) => {
+      if (!stale.has(fingerprint(beat))) return [beat];
+      const prior = saved.get(beat.id);
+      return prior ? [prior] : [];
+    }),
+  };
+}
 
 export function initialLink({
   doc,
@@ -178,6 +249,7 @@ function projectRows(
     const afterCommit = before && checkpointEditorProjection(tx, draftId, before);
     link.stamp = fingerprint(toDocument(revision.id, link, readEditorRows(draftId)));
     link.history = revision.history;
+    delete link.pendingProjection;
     saveEditorLink(revision.id, link);
     return afterCommit;
   });
@@ -234,23 +306,34 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
     if (!stillCurrent(room, id, baseline) || !canProjectEditor(draftId)) return { retry: true };
     const after = toDocument(id, link, rows);
     const stamp = fingerprint(after);
-    if (link.stamp !== stamp) {
-      const latest = room.getSnapshot().current!.revision;
-      const before = sameRevision(link, latest) ? latest : room.atHistory(link.history);
+    const latest = room.getSnapshot().current!.revision;
+    const currentHistory = sameRevision(link, latest);
+    if (link.stamp === stamp) {
+      if (currentHistory && !link.pendingProjection && sameTimeline(after, latest)) return { link };
+    } else {
+      const before = currentHistory ? latest : room.atHistory(link.history);
       const { history, writerId } = link;
       const submission = fingerprint([writerId, history, stamp]);
-      room.edit(['applyEditor', { ...before, history, writerId, submission }, after], staged);
+      const edits = submissionRows(after, before, link.pendingProjection);
+      room.edit(['applyEditor', { ...before, history, writerId, submission }, edits], staged);
       const committed = room.getSnapshot().current!.revision;
-      const unapplied = new Set(latest.history);
-      // A concurrent peer change hasn't been seen by this editor yet.
-      link.history = history.concat(committed.history.filter((key) => !unapplied.has(key)));
+      // Redo must see our Undo even if a peer's deletion or hidden edits
+      // require a correction that has to wait for media or an upload lock.
+      if (currentHistory) link.history = committed.history;
+      else {
+        // A concurrent peer change hasn't been seen by this editor yet.
+        const unapplied = new Set(latest.history);
+        link.history = history.concat(committed.history.filter((key) => !unapplied.has(key)));
+      }
       link.stamp = stamp;
-      saveEditorLink(id, link);
-      baseline = JSON.stringify(link);
+      const pending = pendingProjection(after, committed);
+      if (pending) link.pendingProjection = pending;
+      else delete link.pendingProjection;
+      baseline = saveEditorLink(id, link);
+      if (currentHistory && !pending) return { link };
     }
   }
   const revision = room.getSnapshot().current!.revision;
-  if (rows && sameRevision(link, revision)) return { link };
   if (rows?.draft.uploadStatus === 'uploading') return { link: saved, retry: true };
   if (referencedAssets(revision).some((asset) => !room.mediaUri(asset)))
     return { link: saved, waiting: true };
