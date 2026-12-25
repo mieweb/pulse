@@ -125,12 +125,16 @@ import { useCanSplitAtPlayhead, usePlayheadClip } from '@/features/editor/use-pl
 import {
   clipSplitAnchor,
   keptAtSplit,
-  type KeptPlayhead,
   lastFrameAt,
   placeKept,
   settleKept,
   sourceFrameMs,
 } from '@/features/editor/clip-split';
+import {
+  currentEditorPlayhead,
+  registerEditorPlayhead,
+  type EditorPlayhead,
+} from './projection-playhead';
 import { MAX_PREVIEW_SCALE } from './preview-zoom-geometry';
 import {
   FullScreenControls,
@@ -276,6 +280,7 @@ export function EditorScreen({
   reviewCut,
   onClose,
   onExport,
+  collaboration,
   onAiEdit,
   onAddClips,
   onRecordMac,
@@ -942,7 +947,29 @@ export function EditorScreen({
   // (`playheadAtSource`), placed once the new layout is known (as a trim's end is), and again
   // once the rebuilt preview reports its clip starts, which sit on whole source frames: the first
   // layout's are the clips' exact lengths. A Split places it on its cut the same way, on both.
-  const keepOn = useRef<KeptPlayhead | null>(null);
+  const keepOn = useRef<EditorPlayhead | null>(null);
+  // Only a committed incoming timeline can arm this path. Local gestures and
+  // narration retain their own placement, including during a preview rebuild.
+  const stationary =
+    !playing &&
+    !holding &&
+    !voiceoverMode &&
+    !voiceover.busy &&
+    !trimmingId &&
+    !cropping &&
+    !history.busy;
+  useLayoutEffect(() => {
+    if (!focused) return;
+    return registerEditorPlayhead(draftId, {
+      key: draft.timelineKey,
+      clips,
+      layout,
+      frameMs,
+      keepOn,
+      ctl,
+      idle: () => stationary && !splitting.current && values.mode.get() === Mode.idle,
+    });
+  }, [focused, draftId, draft.timelineKey, clips, layout, frameMs, ctl, stationary, values.mode]);
   const keepPlayhead = () => {
     ctl.cancelPendingPreview();
     const t = target();
@@ -959,8 +986,11 @@ export function EditorScreen({
     };
   };
   useEffect(() => {
-    const k = keepOn.current;
-    if (!k) return;
+    const k = currentEditorPlayhead(draftId, keepOn.current);
+    if (!k) {
+      keepOn.current = null;
+      return;
+    }
     const { keep, at } = placeKept(k, clips, layout, frameMs, Date.now(), canvasFrameMs);
     keepOn.current = keep;
     if (at !== null) ctl.endTrim(at);
@@ -968,7 +998,7 @@ export function EditorScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips]);
   useEffect(() => {
-    const k = keepOn.current;
+    const k = currentEditorPlayhead(draftId, keepOn.current);
     // Wait for the preview's positions of these clips (`builtStatus` describes them).
     if (!k || !builtStatus) return;
     const step = settleKept(
@@ -1121,6 +1151,10 @@ export function EditorScreen({
     opening.current = true;
     ctl.pause();
     void (beforeRead?.() ?? Promise.resolve()).then(flushDraftWrites).then(go);
+  };
+  const openSharing = () => {
+    if (collaboration)
+      openOver(() => collaboration.onPress(projectTitle), callouts.waitForDetection);
   };
   const openExport = () => {
     if (voiceoverMode || voiceover.busy || splitting.current) return;
@@ -1276,7 +1310,7 @@ export function EditorScreen({
     const t = target();
     if (!t) return;
     haptics.tap();
-    // A legacy baked edit can't come back once its file is gone: like delete, no undo step.
+    // A legacy baked edit can't come back once its file is gone.
     if (t.clip.editable) history.record(null);
     keepPlayhead();
     draft.setValue(t.clip.id, null);
@@ -2169,15 +2203,29 @@ export function EditorScreen({
               disabled={!canEditDetails || placing}
               onPress={() => openDetails('title')}
               style={({ pressed }) => [styles.titleRow, pressed && styles.titlePressed]}>
-              <Text
-                key={textSizeKey}
-                testID="editor.title.heading"
-                accessible
-                accessibilityRole="header"
-                numberOfLines={1}
-                style={[styles.title, { color: theme.text }]}>
-                {projectTitle}
-              </Text>
+              <View style={styles.titleGroup}>
+                <Text
+                  key={textSizeKey}
+                  testID="editor.title.heading"
+                  accessible
+                  accessibilityRole="header"
+                  numberOfLines={1}
+                  style={[styles.title, { color: theme.text }]}>
+                  {projectTitle}
+                </Text>
+                {collaboration?.label && (
+                  <Text
+                    testID="editor.sharing.status"
+                    accessibilityLiveRegion="polite"
+                    numberOfLines={1}
+                    style={[
+                      styles.sharingStatus,
+                      { color: collaboration.blockedExport ? theme.accent : theme.textSecondary },
+                    ]}>
+                    {collaboration.label}
+                  </Text>
+                )}
+              </View>
               {canEditDetails && !placing && (
                 <Pressable
                   testID="editor.title"
@@ -2836,6 +2884,14 @@ export function EditorScreen({
                     captionsBusy={captionsBusy}
                     onCaptions={openCaptions}
                     onTranscript={openTranscript}
+                    sharing={
+                      collaboration && {
+                        label: collaboration.label ? 'Sharing' : 'Collaborate',
+                        hint: collaboration.label ?? 'Invite someone to edit this project',
+                        onPress: openSharing,
+                        disabled: !project || add.busy || history.busy || splitBusy,
+                      }
+                    }
                     onDescription={canEditDetails ? () => openDetails('description') : undefined}
                     tip={
                       captionsTip.mounted && (
@@ -2986,6 +3042,8 @@ const styles = StyleSheet.create({
   },
   editTitle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   titlePressed: { opacity: 0.65 },
+  titleGroup: { flexShrink: 1 },
+  sharingStatus: { fontSize: 12, textAlign: 'center' },
   title: { flexShrink: 1, textAlign: 'center', fontSize: 17, fontWeight: '600' },
   toolbar: {
     minHeight: TOOLBAR_HEIGHT,

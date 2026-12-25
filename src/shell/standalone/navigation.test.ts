@@ -8,8 +8,26 @@ jest.mock('expo-router', () => ({
 /* eslint-disable import/first -- the mock above must be registered before this loads */
 import { anchorFromRouteParam, END } from '@/core/clip-anchor';
 
-import { closeBlankProject, editorBelow, editorParams } from './navigation';
+import { closeBlankProject, editorBelow, editorParams, exportDestination } from './navigation';
 /* eslint-enable import/first */
+
+describe('reopening Export while a shared cut is pending', () => {
+  it.each(['checking', 'retry', { projectId: 'shared' }] as const)(
+    'keeps upload controls for %j and restores the pending screen after Cancel',
+    (check) => {
+      expect(exportDestination(check, true)).toEqual({
+        policy: { allowShare: false, allowSaveToPhotos: false },
+      });
+      expect(exportDestination(check, false)).toEqual(check);
+    },
+  );
+
+  it.each([true, false])('allows a verified cut to be shared (uploading %s)', (uploading) => {
+    expect(exportDestination('ready', uploading)).toEqual({
+      policy: { allowShare: true, allowSaveToPhotos: true },
+    });
+  });
+});
 
 describe('closing a new blank project', () => {
   beforeEach(() => {

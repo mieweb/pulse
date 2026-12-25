@@ -1,6 +1,8 @@
 import { usePermissions } from 'expo-media-library';
 import { Alert, Linking, Platform } from 'react-native';
 
+import { importLog } from './import-log';
+
 /**
  * Photos access for the "+" imports (videos, images), asked for just in time, on the tap (§2.3):
  * granular (photo+video) like the camera/mic gate. Granting it also lets the picker's passthrough
@@ -18,8 +20,9 @@ export function usePhotosAccess() {
     get: Platform.OS === 'ios',
   });
   return async function ensurePhotosAccess(): Promise<boolean> {
-    if (Platform.OS !== 'ios' || permission?.granted) return true;
-    if (permission && !permission.canAskAgain) {
+    if (Platform.OS !== 'ios') return true;
+    if (permission && !permission.granted && !permission.canAskAgain) {
+      importLog.info('Photos access denied in Settings');
       Alert.alert(
         'Photos access needed',
         'Allow Pulse to access your photo library in Settings to import videos and photos.',
@@ -30,6 +33,8 @@ export function usePhotosAccess() {
       );
       return false;
     }
-    return (await request()).granted;
+    const access = permission?.granted ? permission : await request();
+    importLog.info(`Photos access: ${access.accessPrivileges ?? access.status}`);
+    return access.granted;
   };
 }

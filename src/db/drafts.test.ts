@@ -160,7 +160,7 @@ describe('persisted export', () => {
   );
 
   it('deleteDraft removes it with the draft dir, and forgets its view link', async () => {
-    mockSelects.push(idle);
+    mockSelects.push(idle, []); // No active shared project owns the draft.
     await deleteDraft('d1');
     expect(deleteDraftDir).toHaveBeenCalledWith('d1');
     expect(deleteSavedLink).toHaveBeenCalledWith('d1');
@@ -443,7 +443,7 @@ describe('a library a newer Pulse migrated (AD34)', () => {
 
   it('still deletes a draft and records the export Send merged', async () => {
     const { d, files } = newerSchemaDrafts();
-    mockSelects.push([{ status: null }]); // not uploading
+    mockSelects.push(idle, []); // Neither uploading nor linked to a shared project.
     await d.deleteDraft('d1');
     expect(mockWrites.map((w) => w.op)).toEqual(['transaction', 'delete', 'delete']);
     expect(files.deleteDraftDir).toHaveBeenCalledWith('d1');

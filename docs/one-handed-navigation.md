@@ -28,6 +28,103 @@ From Export, the full-width **Publish** button opens a bottom sheet. The sheet n
 
 Physical thumb reach with either hand and spoken VoiceOver and TalkBack navigation remain unverified. No production quota was consumed.
 
+## Nearby editing
+
+An iPhone 17 simulator running iOS 27.3 at default text size exercised the change from
+[the separate editor](images/nearby/timeline/before.png) to the regular video timeline.
+The test used an isolated Pulse Nearby installation and a temporary Mac peer on the same machine.
+The owner screenshots use silent portrait clips derived from the [development fixture](../assets/dev/README.md).
+Those clips opened on a black preview in both builds. The Mac test video rendered on the
+simulator, including during the frame comparison and offline export.
+
+| Operation | Simulator evidence |
+| --- | --- |
+| Share the draft already being edited | [Private editor](images/nearby/timeline/owner-private-editor.png) → [Recording consent](images/nearby/timeline/collaborate.png) → [Private invitation](images/nearby/timeline/invite.png) → [Same editor](images/nearby/timeline/owner-editor.png). The original draft ID and all three beats stayed in place. |
+| Join from a link | [Join](images/nearby/timeline/final-join-prompt.png) asks for a display name without showing a secret or requesting a second paste. |
+| Return later | [Home](images/nearby/timeline/owner-home.png) shows ownership and sync status on the normal cards. The guest reconnected after quitting and reopening the app without a second invitation. |
+| Follow a remote edit | The iPhone paused [1.9 seconds into the first clip](images/nearby/timeline/final-01-paused.png). The Mac moved the eight-second clip ahead of it. [At 9.9 seconds](images/nearby/timeline/final-02-reordered.png) the preview pixels matched and the editor stayed paused. |
+| Add a recording | [The compact camera](images/nearby/timeline/final-camera.png) showed the current beats and insertion point. Close [returned to the paused editor](images/nearby/timeline/final-camera-return.png) at 9.9 seconds. The simulator had no capture device. |
+| Export while offline | With the Mac disconnected, [the normal export](images/nearby/timeline/export-complete.png) produced a 14.000-second MP4 from both clips. The test stopped before sharing or saving to Photos. |
+| Reopen Export during an upload | A pending shared rename and the upload lock [previously hid progress and Cancel](images/nearby/timeline/upload-before.png). [Progress and Cancel](images/nearby/timeline/upload-progress.png) stayed visible at default text and [Accessibility Medium](images/nearby/timeline/upload-large.png). Close returned to Home with the upload active. Cancel followed by **Try again** [restored Share and Save to Photos](images/nearby/timeline/upload-ready.png). |
+| Resolve competing trims before export | On a three-clip test pattern with two pending trims, Camera → More → Export [previously offered the old 12-second movie](images/nearby/timeline/conflict-before.png). [Sharing now opens](images/nearby/timeline/conflict-after.png) from both the camera and editor. The bottom **Choose trim** button opens [the proposals](images/nearby/timeline/choose-trim.png). Resolving to 1.2005–2.8005 seconds preserved both endpoints in the document. [The next export](images/nearby/timeline/conflict-resolved.png) measured 8.600 seconds. |
+| Recover after a damaged save | [Save private draft](images/nearby/timeline/recovery.png) copied the verified previous cut to [Home](images/nearby/timeline/recovered-home.png). The [private copy](images/nearby/timeline/recovered-editor.png) opened with three covers and matching media. The original opened recovery from its card and menu. All seven shared files stayed intact. |
+| End access | [Sharing](images/nearby/timeline/owner-sharing.png) → [End sharing confirmation](images/nearby/timeline/end-confirm.png) → [Private draft](images/nearby/timeline/end-private.png). The owner's original ID and three clips remained. |
+
+The upload check used three silent test clips, a real draft lock and a simulated upload at 42%.
+No movie was sent. The simulator exercised the bottom Close and the **Cancel upload** button
+at the right of the progress row. Physical reach with either hand, especially across to Cancel,
+spoken VoiceOver feedback and an actual network transfer remain unverified.
+
+**Collaborate** and **Sharing** are in the regular tool row. **More** pages through controls
+when space is tight. At Accessibility Medium, [Show more tools](images/nearby/timeline/large-type-more.png)
+led to [Sharing and Done](images/nearby/timeline/large-type-sharing.png).
+For a conflict, [Choose trim and Done](images/nearby/timeline/conflict-large.png) stack above the bottom
+safe area at this size. The test used the labeled buttons to select the fractional proposal at both sizes.
+Close, history and Export keep their regular positions. Cancel, Done and
+confirmation buttons stay at the bottom. The OS owns the Paste control and share sheet.
+Draft options and the first device rows can sit above the lower half. Use the editor's lower
+tools to open Sharing. Individual device rows still need physical reach review with each hand.
+Small screens, the full range of text sizes, keyboard focus, spoken VoiceOver and RTL remain open for this flow.
+The earlier [browser](images/nearby/browser.png) and [joining](images/nearby/join-final.png)
+screenshots predate this change.
+
+### Joining while recordings download
+
+On an iPhone 17 simulator running iOS 27.3, a temporary Mac owner sent three test recordings
+over loopback. The sender paused at known offsets. Previously [Sharing omitted the title](images/nearby/download/before-sharing.png)
+and [Home said “No drafts yet”](images/nearby/download/before.png) during the transfer.
+
+After joining, [Sharing](images/nearby/download/joining.png) and [Home](images/nearby/download/home.png)
+both showed Interview, its owner and 31% of file 1 of 3. The percentage advanced to 77%
+before the next file began. At Accessibility Medium, tapping the [incoming card](images/nearby/download/large-home.png)
+opened [details with Done at the bottom](images/nearby/download/large-details.png). Returning to
+Home kept the download running. The card became [one editable draft](images/nearby/download/completed.png)
+with three clips. Tapping it opened the regular timeline.
+
+The first Home card can sit above thumb reach. Reopening details is optional. After joining,
+you can stay on Sharing until the editor opens or use the bottom **Done** button and watch
+progress on Home. The test used accessibility controls at default text and Accessibility Medium.
+Physical reach with either hand, spoken VoiceOver, RTL and Wi-Fi between devices remain unverified.
+
+### Nearby offers
+
+After recording consent, **Invite editor** shows **Done**, **Share privately** and
+**Offer nearby** in the bottom row. The buttons stack at large text sizes. Review or edit the name
+visible on the network. Tapping **Offer nearby** here or in **Sharing** starts the two-minute
+announcement immediately. **Stop offering** stays at the bottom while waiting and returns to
+the same screen without extending the private link. On a request, compare the six digits on
+both devices before tapping **Codes match**. **Decline** sits alongside it. The buttons stack
+when the labels wrap. **Done** closes the confirmation after delivery.
+
+On the other device, **Collaborate** is the last choice in **+**, above **Cancel**.
+Enter or check the suggested name and tap the owner's offer. The list shows one or two
+offers at a time, with a bottom **More offers** button to cycle through a crowded network.
+**Cancel** remains available while requesting access, comparing codes and joining.
+After an expired offer, connection error or declined request, use **Search again** or paste
+a private invitation. iOS owns the Local Network prompt and system Paste button.
+
+The iPhone 17 and iPad Pro 11-inch simulators on iOS 27.3 used isolated libraries and silent
+three-clip projects. The devices exchanged roles and reconnected after a restart. Tests used
+accessibility identifiers and labels. All codes in these captures have expired.
+
+| Operation | Simulator evidence |
+| --- | --- |
+| Offer on iPhone | Previously, [Invite editor](images/nearby/offers/invite.png) led to a [separate confirmation](images/nearby/offers/announce.png). Now the [three buttons](images/nearby/offers/invite-actions.png) lead directly to [waiting for a request](images/nearby/offers/waiting.png) with one tap on **Offer nearby**. See the [large text layout](images/nearby/offers/invite-actions-large.png). |
+| Approve an editor | In the earlier two-simulator test, [Compare codes](images/nearby/offers/phone-owner.png) let the owner decline so the guest could search again. Approving opened the [iPad editor](images/nearby/offers/ipad-joined.png). |
+| Offer again | [Previous Sharing](images/nearby/timeline/owner-sharing.png) → [Sharing with the public name](images/nearby/offers/offer-direct.png). The iPad renamed the project, [reconnected on Home](images/nearby/offers/reopened.png) and [recognized a repeat offer](images/nearby/offers/duplicate.png). One editor remained on the owner. |
+| Join on iPhone | [New project](images/nearby/offers/menu.png) → [Nearby offers](images/nearby/offers/offer.png) → [Guest code](images/nearby/offers/guest.png) matches the [iPad owner's code](images/nearby/offers/owner.png) → [Regular editor](images/nearby/offers/reverse-join.png). |
+| Enlarge text | At Accessibility Medium, **Show more tools → Sharing** reached [the stacked confirmation buttons](images/nearby/offers/approve-large.png). Decline and [guest cancellation](images/nearby/offers/browse-large.png) both ended the request. |
+| Reuse the display name | [Previous Join](images/nearby/timeline/final-join-prompt.png) → [Private link with a remembered name](images/nearby/offers/join-link.png). The iPhone joined a Mac running the previous link protocol. The Mac join sheet also changed from [a placeholder](images/nearby/offers/mac-before.png) to [an editable suggestion](images/nearby/offers/mac-after.png). |
+
+On the iPhone 17 simulator a local Bonjour observer found no offer on opening **Invite editor**.
+One tap made the chosen name discoverable. **Stop offering** removed it. Clearing the name disabled
+the nearby button. Editing the name and tapping again advertised the edited name.
+
+Real network discovery, physical reach with each hand, small screens, long names, keyboard reach,
+RTL and spoken VoiceOver remain unverified. In particular, review the first offer with wrapping
+labels and both confirmation buttons from either hand. The simulators share the Mac's loopback
+interface. They cannot establish how the local Wi-Fi handles discovery.
+
 ## Shared MP4 format guide
 
 In the library, open **About**, scroll to **Compatibility**, and tap **Shared MP4 format**.
@@ -516,6 +613,30 @@ With RTL enabled at default text size, the direction tabs mirrored and the capti
 at the same time. Actual thumb reach and spoken VoiceOver navigation still need a physical check.
 [Largest text](../screenshots/validation/history-preview/largest-history.jpg) ·
 [NASA speech fixture](../scripts/make-speech-fixtures.py)
+
+### Undo a deleted clip
+
+On an iPhone 17 simulator running iOS 27.3, a private three-clip draft started with **Opening**
+at 1.2×. In **Edit**, selecting **Interview**, tapping **Delete**, then **Undo**
+[previously reset Opening to 1× and left Interview missing](images/undo-delete/before.png).
+With the fix, [Delete](images/undo-delete/deleted.png) removes Interview and
+[Undo](images/undo-delete/undone.png) restores it between Opening and Closing.
+The editor kept Opening at 1.2×. After Redo and a full app relaunch,
+[Undo still restored Interview](images/undo-delete/restored-after-reopen.png).
+All three recording hashes and clip rows matched the state before deletion.
+
+After [three consecutive deletions](images/undo-delete/removed-all-history.png), the editor
+stayed open with Undo enabled. The test restarted the app with an empty timeline and restored
+all three clips with three taps. The fourth tap reversed the earlier speed change.
+
+The test used the lower toolbar’s Delete, Undo, Redo and Edit history controls at default
+text and exercised history and replay at Accessibility Medium. The
+[Undo list](images/undo-delete/undo-history-large.png) names the missing clip. The
+[Redo list](images/undo-delete/redo-history.png) offers a jump to the restored clip.
+Close sits below both lists. The simulator used accessibility identifiers and labels.
+The editor’s Delete button also provides a tap alternative to dragging a clip to the
+recorder’s trash. Recorder drag behavior on hardware, reach with either hand, spoken
+VoiceOver, small screens, Android and RTL remain unverified.
 
 ## Recorder Undo and Redo
 
@@ -1220,6 +1341,22 @@ The recorder’s **Add a clip** and the editor’s **Insert at playhead** both o
 Tap items in playback order, then confirm the selection once. The system picker owns the thumbnails,
 selection badges, Add and Cancel. Pulse shows the import count on the existing **+** button. Undo
 removes the clips from that selection together.
+
+On iPhone and iPad, Photos can download selected originals from iCloud while the picker prepares
+the files. Large videos may use cellular data depending on device settings. If Photos needs the
+original, Pulse suggests opening the item in Photos first. A connection failure has separate
+retry guidance. See the [Photos import troubleshooting steps](../pages/support.html#photos-import).
+
+An iPad Pro 11-inch simulator (iPadOS 27.3) added one local three-second video from the recorder
+and another from the editor. The timeline contained both clips. An iPhone 16 simulator (iOS 26.0)
+rendered the error banner with simulated Photos errors at standard and Accessibility Medium sizes.
+Both messages fit. The banners have no required actions. On a physical iPad, the tester confirmed
+that the previously failing import worked in Pulse Nearby 2.10.3 build 6. The retest did not
+establish whether Photos downloaded the original or used a cached copy. Spoken VoiceOver and
+physical reach with either hand on a phone remain unverified.
+[Previous message](../screenshots/validation/ordered-media/photos-before.png) ·
+[Original in iCloud](../screenshots/validation/ordered-media/photos-after.png) ·
+[Connection failure](../screenshots/validation/ordered-media/photos-after-network.png)
 
 On an iPhone 17 Pro simulator running iOS 26.0 at standard text size, deselecting an item updated
 the selection numbers. Adding the remaining red video, yellow photo and blue video inserted them

@@ -1,8 +1,9 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,11 +19,29 @@ import { StateMessage } from '@/components/state-message';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { FloatShadow, Opacity, Radius, Spacing } from '@/constants/theme';
-import { deleteDraft, draftListQuery, duplicateDraft, renameDraft } from '@/db/drafts';
+import {
+  deleteDraft,
+  draftListQuery,
+  duplicateDraft,
+  renameDraft,
+  segmentsForDraft,
+} from '@/db/drafts';
 import type { ThemePreference } from '@/db/settings';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
+import { librarySource } from '@/features/collab/catalog-source';
+import { IncomingProjectCard } from '@/features/collab/project-download';
+import { sharing } from '@/features/collab/sharing';
+import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
+import {
+  catalogVisibility,
+  incomingProjects,
+  isLinked,
+  projectForDraft,
+  sharingLabel,
+} from '@/features/collab/sharing-view';
 import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
+import { LibraryCatalogScreen, useLibraryCatalog } from '@/features/library-catalog';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import { DestinationsFloat } from '@/features/upload/pairing/destinations-float';
@@ -56,6 +75,18 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { data: drafts } = useLiveQuery(draftListQuery);
+  const catalog = useLibraryCatalog(librarySource);
+  const [browsing, setBrowsing] = useState(false);
+  const [shared, setShared] = useState<SharingEntry | null>(null);
+  const { projects } = useSyncExternalStore(
+    sharing.subscribe,
+    sharing.getSnapshot,
+    sharing.getSnapshot,
+  );
+  const closeSharing = () => {
+    setShared(null);
+    catalog.refresh();
+  };
   // What an unnamed draft recorded for a place is called: that place's label, live from the pool.
   const placeLabels = usePlaceLabels();
   // One clock for every card's date label, so "Just now" and "Today" move on (and roll over at
@@ -109,6 +140,8 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   }
 
   const visibleDrafts = drafts.filter((d) => !deletingIds.has(d.id));
+  // Pending memberships have no exportable draft or draft menu yet.
+  const incoming = selectionMode ? [] : incomingProjects(projects, drafts);
   const allSelected = visibleDrafts.length > 0 && visibleDrafts.every((d) => selectedIds.has(d.id));
 
   const exitSelection = () => {
@@ -369,7 +402,7 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </View>
       )}
 
-      {visibleDrafts.length === 0 ? (
+      {visibleDrafts.length === 0 && !incoming.length ? (
         <View style={styles.empty}>
           <StateMessage
             icon="video.badge.plus"
@@ -379,19 +412,32 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </View>
       ) : (
         <FlatList
-          data={visibleDrafts}
-          keyExtractor={(item) => item.id}
+          data={[...incoming, ...visibleDrafts]}
+          keyExtractor={(item) => ('owner' in item ? 'incoming:' + item.id : item.id)}
           contentContainerStyle={[
             styles.list,
             { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
           ]}
           renderItem={({ item }) => {
+            if ('owner' in item)
+              return (
+                <IncomingProjectCard
+                  project={item}
+                  onPress={() => setShared({ kind: 'open', projectId: item.id })}
+                />
+              );
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
+            const project = projectForDraft(projects, item.id);
+            const linked = project && isLinked(project);
+            const recover = project?.recovered
+              ? () => setShared({ kind: 'manage', projectId: project.id })
+              : undefined;
             return (
               <DraftCard
                 id={item.id}
                 uploadStatus={item.uploadStatus}
                 name={name}
+                sharingLabel={project && sharingLabel(project)}
                 placeLabel={placeLabels(item.contextServer, item.contextRef)}
                 firstSegmentFilename={item.firstSegmentFilename}
                 firstSegmentThumbnail={item.firstSegmentThumbnail}
@@ -400,17 +446,20 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                 durationMs={item.durationMs}
                 lastModified={item.lastModified}
                 now={now}
-                editing={editingDraftId === item.id}
+                editing={!recover && editingDraftId === item.id}
                 selectionMode={selectionMode}
                 selected={selectedIds.has(item.id)}
                 onPress={() => {
                   if (selectionMode) toggleSelected(item.id);
+                  else if (recover) recover();
                   // Locked while uploading — the card shows the ring; ⋯ offers Cancel.
                   else if (item.uploadStatus !== 'uploading') onOpenDraft(item.id);
                 }}
                 onPausedPress={() => setPausedDraftId(item.id)}
                 onLongPress={
-                  item.uploadStatus === 'uploading' ? undefined : () => setEditingDraftId(item.id)
+                  item.uploadStatus === 'uploading' || recover
+                    ? undefined
+                    : () => setEditingDraftId(item.id)
                 }
                 menu={(watchLink) => (
                   <DraftMenu
@@ -419,11 +468,29 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                     uploading={item.uploadStatus === 'uploading'}
                     besidePill={item.uploadStatus === 'uploaded'}
                     onRename={() => setEditingDraftId(item.id)}
+                    shared={linked}
+                    onRecover={recover}
+                    onCollaborate={
+                      sharing.available
+                        ? () =>
+                            setShared(
+                              linked
+                                ? { kind: 'manage', projectId: project.id }
+                                : {
+                                    kind: 'create',
+                                    draftId: item.id,
+                                    title: name || 'Untitled',
+                                  },
+                            )
+                        : undefined
+                    }
                     onDuplicate={() => copyDraft(item.id)}
                     onDelete={() => removeDraft(item.id)}
                   />
                 )}
-                onSubmitName={(input) => submitRename(item.id, item.name, input)}
+                onSubmitName={
+                  recover ? undefined : (input) => submitRename(item.id, item.name, input)
+                }
               />
             );
           }}
@@ -510,9 +577,89 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
         </Pressable>
       )}
 
-      {/* Bottom-left float for the paired upload-destination pool (view/delete); clears the +
-          FAB at bottom-right. Hidden during .pulse multi-select to avoid crowding that toolbar. */}
-      {!selectionMode && <DestinationsFloat />}
+      {!selectionMode && (
+        <>
+          <DestinationsFloat />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Browse library"
+            accessibilityHint="Find beats across projects and see files on this device"
+            testID="drafts.library"
+            onPress={() => {
+              setBrowsing(true);
+              catalog.refresh();
+            }}
+            style={({ pressed }) => [
+              styles.fab,
+              styles.fabSecondary,
+              {
+                bottom: insets.bottom + Spacing.four,
+                backgroundColor: theme.cardRaised,
+                opacity: pressed ? Opacity.pressed : 1,
+              },
+            ]}>
+            <Icon name="folder" size={24} tintColor={theme.accent} />
+          </Pressable>
+        </>
+      )}
+      <Modal
+        visible={browsing || shared !== null}
+        onRequestClose={shared ? closeSharing : () => setBrowsing(false)}>
+        {shared ? (
+          <SharingScreen
+            entry={shared}
+            onClose={closeSharing}
+            onOpenDraft={(id, clipId) => {
+              closeSharing();
+              setBrowsing(false);
+              if (
+                visibleDrafts.some((draft) => draft.id === id && draft.uploadStatus === 'uploading')
+              ) {
+                showToast({ kind: 'error', title: 'Wait for this project to finish uploading.' });
+                return;
+              }
+              onOpenDraft(id, clipId);
+            }}
+          />
+        ) : browsing ? (
+          <LibraryCatalogScreen
+            onSharedPulses={sharing.available ? () => setShared({ kind: 'list' }) : undefined}
+            {...catalogVisibility(projects, catalog.data?.projects ?? [])}
+            catalog={catalog}
+            onClose={() => setBrowsing(false)}
+            onOpenBeat={(draftId, clipId) => {
+              if (
+                sharing.available &&
+                projects.some((project) => project.id === draftId && isLinked(project))
+              ) {
+                setShared({ kind: 'open', projectId: draftId, beatId: clipId });
+                return;
+              }
+              const draft = visibleDrafts.find((item) => item.id === draftId);
+              setBrowsing(false);
+              if (
+                !draft ||
+                draft.uploadStatus === 'uploading' ||
+                !segmentsForDraft(draftId)
+                  .all()
+                  .some((clip) => clip.id === clipId)
+              ) {
+                catalog.refresh();
+                showToast({
+                  kind: 'error',
+                  title: 'Couldn’t open beat',
+                  message:
+                    draft?.uploadStatus === 'uploading'
+                      ? 'Wait for this project to finish uploading.'
+                      : 'This beat is no longer in the project.',
+                });
+                return;
+              }
+              onOpenDraft(draftId, clipId);
+            }}
+          />
+        ) : null}
+      </Modal>
       {pausedDraftId && (
         <PausedUploadSheet draftId={pausedDraftId} onClose={() => setPausedDraftId(null)} />
       )}
@@ -684,6 +831,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...FloatShadow,
   },
-  // Save to device (Android), just left of the Share button.
+  // Library beside New, or Save to device beside Share during selection.
   fabSecondary: { right: Spacing.four + FAB_SIZE + Spacing.three },
 });

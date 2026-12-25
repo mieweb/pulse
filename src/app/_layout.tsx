@@ -15,6 +15,7 @@ import {
 } from '@/core/status-bar/status-bar-stack';
 import { expoDb } from '@/db/client';
 import { type BuildConfig, readBuildInfo } from '@/features/about/build-info';
+import { sharing } from '@/features/collab/sharing';
 import {
   removeLeftoverRestores,
   restoreLibraryBackup,
@@ -92,6 +93,14 @@ export default function RootLayout() {
  * theme and status bar can't drift from the app's own colors when the user flips the switch. */
 function ThemedNavigation() {
   const isDark = useThemeMode() === 'dark';
+  // The library gate has completed migrations. A link can cold-start directly in Join or
+  // the editor, so nearby reconnects must not depend on visiting Home first.
+  useEffect(() => {
+    if (sharing.available)
+      void sharing.start().catch(() => {
+        // Sharing surfaces the service error and provides a retry.
+      });
+  }, []);
   // The full-screen screens (recorder, editor, export, welcome) appear and go at once, like a
   // camera app's: no slide up from the bottom. The sheets keep the system's own presentation.
   const fullScreen = { presentation: 'fullScreenModal', animation: 'none' } as const;
@@ -109,6 +118,7 @@ function ThemedNavigation() {
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="ios-setup" options={fullScreen} />
             <Stack.Screen name="capture-beat" options={fullScreen} />
+            <Stack.Screen name="join-pulse" options={fullScreen} />
             <Stack.Screen name="recorder" options={fullScreen} />
             <Stack.Screen
               name="new-project"

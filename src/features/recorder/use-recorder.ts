@@ -24,10 +24,10 @@ import {
   addSegmentCover,
   createDraft,
   deleteDraft,
-  deleteSegment,
   expectSegmentCover,
   segmentsForDraft,
 } from '@/db/drafts';
+import { findLinkedProject } from '@/db/editor-link';
 import {
   CAMERA_FACING_KEY,
   CAMERA_MUTED_KEY,
@@ -35,11 +35,10 @@ import {
   getRecorderPrefs,
   setSetting,
 } from '@/db/settings';
-import { trackAtomicDraftWrite } from '@/features/editor/draft-writes';
 import {
+  deleteTimelineClip,
   editorUndoSession,
   hasRetainedUndo,
-  noteUndoDraftChanged,
 } from '@/features/editor/persistent-editor-history';
 import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
@@ -299,7 +298,7 @@ export function useRecorder(
   // this we'd finalize and open a background task twice for one clip.
   const backgroundFinalizingRef = useRef(false);
   const unmountedRef = useRef(false);
-  const media = useImportMedia();
+  const media = useImportMedia('recorder');
   // Own the picker and conversion through completion so unmount cleanup waits for any clip write.
   const importRunningRef = useRef(false);
   const stillWrites = useRef<Promise<void> | null>(null);
@@ -350,7 +349,8 @@ export function useRecorder(
         // deciding whether the draft is disposable; the saved rows needed by Redo count too.
         await waitForUndoHistory();
         if ((await segmentsForDraft(id)).length > 0) return;
-        if (hasRetainedUndo(id)) return;
+        // A shared timeline can receive its next beat even when this device sees none.
+        if (hasRetainedUndo(id) || findLinkedProject(id)) return;
         dropClipJobs({ draftId: id });
         await deleteDraft(id);
       })();
@@ -947,25 +947,25 @@ export function useRecorder(
     });
   }
 
-  // No confirm: the clip goes at once (drag-to-trash in the clip bar).
+  // A new take must see the post-drop insertion point even while the deletion is saving.
   async function removeSegment(id: string) {
+    const owner = draftIdRef.current;
+    if (!owner) return false;
+    const previous = anchorRef.current;
+    // Keep a distinct identity even for END so a later move back to the end wins.
+    const next = { ...cursorBeforeDelete(previous, shownIds.current, id) };
+    setInsertAnchor(next);
     try {
-      // The cursor leaves a clip that's going now, before a take can be written at it.
-      setInsertAnchor(cursorBeforeDelete(anchorRef.current, shownIds.current, id));
-      dropClipJobs({ segmentIds: [id] });
-      const owner = draftIdRef.current;
-      if (owner) {
-        await trackAtomicDraftWrite(owner, async () => {
-          await deleteSegment(id);
-          noteUndoDraftChanged(owner);
-        });
-      }
+      await deleteTimelineClip(owner, id);
+      return true;
     } catch (e) {
+      if (anchorRef.current === next) setInsertAnchor(previous);
       showToast({
         kind: 'error',
         title: 'Couldn’t delete the clip',
         message: userMessage(e, 'Try again.', 'delete clip'),
       });
+      return false;
     }
   }
 
@@ -1033,6 +1033,6 @@ export function useRecorder(
     toggleTorch: () => setTorch((prev) => !prev),
     toggleMute: () => setMuted((prev) => !prev),
     cycleStabilization,
-    deleteSegment: (id: string) => void removeSegment(id),
+    deleteSegment: removeSegment,
   };
 }

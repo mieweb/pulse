@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
 
 import { registerUndoWriter } from '@/core/undo-write-barrier';
@@ -7,6 +8,7 @@ import {
   draftWriteFailureVersion,
   flushDraftWrites,
   hasPendingDraftWrites,
+  trackAtomicDraftWrite,
 } from '@/features/editor/draft-writes';
 import {
   createEditorHistory,
@@ -27,6 +29,7 @@ import { dropClipJobs } from '@/features/transcription/clip-queue';
 
 import { db, expoDb } from '@/db/client';
 import {
+  deleteSegmentWithUndo,
   dropHistoryFiles,
   dropTakenOut,
   releaseHistoryHold,
@@ -36,10 +39,11 @@ import {
 } from '@/db/drafts';
 import { replayCallout } from '@/db/callouts';
 import { replayVoiceoverCaptionEdit, setCutAnchors } from '@/db/voiceovers';
-import { drafts } from '@/db/schema';
+import { drafts, segments, voiceoverTakes } from '@/db/schema';
 import { liveDraftMediaPaths } from '@/db/media-refs';
-import { historyCheckpoint, historyOwners } from '@/db/undo-history';
+import { checkpointForRows, historyCheckpoint, historyOwners } from '@/db/undo-history';
 import { noteHeldFiles } from '@/db/held-files';
+import { projectHistorySteps } from './projection-history';
 
 type Failure = (direction: 'undo' | 'redo' | 'save', error: unknown) => void;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -74,15 +78,44 @@ function livePaths(draftId: string): Set<string> {
   return liveDraftMediaPaths(expoDb, draftId);
 }
 
-function createSession(draftId: string) {
-  let saved: PersistedHistory | null = null;
+function trustedHistory(draftId: string, warn = false) {
   try {
-    saved = read(draftId);
+    const saved = read(draftId);
     if (saved) assertHistoryOwnership(saved, draftId, historyOwners(expoDb));
-  } catch (e) {
-    saved = null;
-    console.warn('[undo] invalid saved checkpoint', e);
+    return saved;
+  } catch (error) {
+    // Untrusted recovery data never authorizes file cleanup.
+    if (warn) console.warn('[undo] invalid saved checkpoint', error);
+    return null;
   }
+}
+
+/** Synchronous: a failure also rolls back the caller's row changes. */
+function replaceCheckpoint(
+  tx: Tx,
+  draftId: string,
+  next: PersistedHistory | null,
+  before = trustedHistory(draftId),
+) {
+  const retained = next ? historyMediaPaths(next) : new Set<string>();
+  const removed = before
+    ? [...historyMediaPaths(before)].filter((path) => !retained.has(path))
+    : [];
+  // A launch may already have cleared the original take-out's cleanup journal. Re-note evicted
+  // files atomically, so a kill after this commit and before deletion is reclaimed next launch.
+  if (removed.length) noteHeldFiles(tx, removed);
+  tx.update(drafts)
+    .set({
+      undoHistory:
+        next && (next.past.length || next.future.length) ? serializePersistedHistory(next) : null,
+    })
+    .where(eq(drafts.id, draftId))
+    .run();
+  return removed;
+}
+
+function createSession(draftId: string) {
+  const saved = trustedHistory(draftId, true);
   const initial =
     saved?.checkpoint === historyCheckpoint(expoDb, draftId)
       ? trimPersistedHistory(saved, sizeOf, livePaths(draftId))
@@ -91,6 +124,7 @@ function createSession(draftId: string) {
   const drops = new Set<TakenOutClips>();
   const failures = new Set<Failure>();
   let failureVersion = draftWriteFailureVersion(draftId);
+  const needsReset = () => failureVersion !== draftWriteFailureVersion(draftId);
   let revision = 0;
   let written = -1;
   let work: Promise<void> | null = null;
@@ -103,31 +137,6 @@ function createSession(draftId: string) {
     [...failures].at(-1)?.(direction, error);
   };
 
-  /** Synchronous: can also run inside the addition's row transaction; a failure rolls it back. */
-  const replaceCheckpoint = (tx: Tx, next: PersistedHistory | null) => {
-    let before: PersistedHistory | null = null;
-    try {
-      before = read(draftId);
-      if (before) assertHistoryOwnership(before, draftId, historyOwners(expoDb));
-    } catch {
-      before = null;
-      /* Unknown recovery data never authorizes deletion. */
-    }
-    const retained = next ? historyMediaPaths(next) : new Set<string>();
-    const removed = before
-      ? [...historyMediaPaths(before)].filter((path) => !retained.has(path))
-      : [];
-    // A launch may already have cleared the original take-out's cleanup journal. Re-note evicted
-    // files atomically, so a kill after this commit and before deletion is reclaimed next launch.
-    if (removed.length) noteHeldFiles(tx, removed);
-    tx.update(drafts)
-      .set({
-        undoHistory:
-          next && (next.past.length || next.future.length) ? serializePersistedHistory(next) : null,
-      })
-      .where(eq(drafts.id, draftId))
-      .run();
-  };
   const checkpoint = (history: History<Step>, tx?: Tx) => {
     const next = trimPersistedHistory(
       {
@@ -139,8 +148,8 @@ function createSession(draftId: string) {
       sizeOf,
       livePaths(draftId),
     );
-    if (tx) replaceCheckpoint(tx, next);
-    else db.transaction((target) => replaceCheckpoint(target, next));
+    if (tx) replaceCheckpoint(tx, draftId, next);
+    else db.transaction((target) => replaceCheckpoint(target, draftId, next));
     return next;
   };
   const checkpointAddition = (
@@ -163,10 +172,10 @@ function createSession(draftId: string) {
     const required = splits.length > 0 && includesStep(history[direction]);
     // A concurrent optimistic change has not landed yet. Invalidate the old checkpoint in the
     // row transaction, then checkpoint the final stacks once every queued change settles.
-    if (hasPendingDraftWrites(draftId) || failureVersion !== draftWriteFailureVersion(draftId)) {
+    if (hasPendingDraftWrites(draftId) || needsReset()) {
       if (required)
         throw new Error('Wait for the current edits to finish before undoing this cut.');
-      replaceCheckpoint(tx, null);
+      replaceCheckpoint(tx, draftId, null);
     } else {
       const retained = checkpoint(history, tx);
       if (required && !includesStep(retained[direction])) {
@@ -189,8 +198,7 @@ function createSession(draftId: string) {
       replayVoiceoverCaptionEdit(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     flush: async () => {
       await flushDraftWrites();
-      if (failureVersion !== draftWriteFailureVersion(draftId))
-        throw new Error('An edit could not be saved.');
+      if (needsReset()) throw new Error('An edit could not be saved.');
     },
     takeOut: (ids, splits) => takeOutSegments(ids, splits, undefined, draftId),
     restore: (taken, splits) => restoreSegments(taken, undefined, draftId, splits),
@@ -234,7 +242,7 @@ function createSession(draftId: string) {
       while (written !== revision) {
         await store.settled();
         await flushDraftWrites();
-        if (failureVersion !== draftWriteFailureVersion(draftId)) {
+        if (needsReset()) {
           failureVersion = draftWriteFailureVersion(draftId);
           store.reset();
         }
@@ -304,6 +312,23 @@ function createSession(draftId: string) {
   };
   return {
     store,
+    canProject() {
+      const state = store.getState();
+      return !work && !retaining && !state.busy && !state.batchOpen;
+    },
+    projected(next: PersistedHistory | null) {
+      retaining = true;
+      try {
+        store.retain({ past: next?.past ?? [], future: next?.future ?? [], lastOp: null });
+        previousPaths = next ? historyMediaPaths(next) : new Set();
+        for (const taken of drops) releaseHistoryHold(taken);
+        drops.clear();
+        written = revision;
+      } finally {
+        retaining = false;
+      }
+    },
+    needsReset,
     changed() {
       revision++;
       void flush().catch((error: unknown) => report('save', error));
@@ -328,9 +353,28 @@ function createSession(draftId: string) {
   };
 }
 
-/** A permanent deletion changes the rows an open draft's existing history is saved against. */
-export function noteUndoDraftChanged(draftId: string) {
-  sessions.get(draftId)?.changed();
+/** Both trash controls share one history owner. Block replay until storage has adopted the cut,
+ * even if the editor closes or this was the recorder's last clip. */
+export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {
+  const session = editorUndoSession(draftId);
+  const { busy, batchOpen } = session.store.getState();
+  if (busy || batchOpen) throw new Error('Wait for the current edit to finish and try again.');
+  const key = randomUUID();
+  const close = session.open();
+  void session.store.beginBatch(key);
+  try {
+    await trackAtomicDraftWrite(draftId, (otherWritesPending) => {
+      // A failed edit can be waiting for another draft to finish before it resets this
+      // history. Reject before the cut commits so that reset cannot discard the only copy.
+      if (otherWritesPending() || session.needsReset())
+        throw new Error('Wait for the current edit to finish and try again.');
+      return deleteSegmentWithUndo(draftId, clipId);
+    });
+    dropClipJobs({ segmentIds: [clipId] });
+  } finally {
+    session.store.endBatch(key);
+    close();
+  }
 }
 
 /** Reopening during an asynchronous Undo reuses the same store until it commits. */
@@ -341,4 +385,74 @@ export function editorUndoSession(draftId: string) {
     sessions.set(draftId, session);
   }
   return session;
+}
+
+/** A remote projection must never cross an optimistic edit or an in-flight Undo/Redo. */
+export function canProjectEditor(draftId: string) {
+  return !hasPendingDraftWrites(draftId) && (sessions.get(draftId)?.canProject() ?? true);
+}
+
+function projectionRows(draftId: string) {
+  const captionY =
+    db.select({ y: drafts.captionY }).from(drafts).where(eq(drafts.id, draftId)).get()?.y ?? null;
+  const clips = db
+    .select()
+    .from(segments)
+    .where(eq(segments.draftId, draftId))
+    .orderBy(segments.order)
+    .all();
+  const takes = db
+    .select({
+      id: voiceoverTakes.id,
+      filename: voiceoverTakes.filename,
+      captionEdit: voiceoverTakes.captionEdit,
+      pictureAnchor: voiceoverTakes.pictureAnchor,
+    })
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .orderBy(voiceoverTakes.id)
+    .all();
+  return { captionY, clips, takes, checkpoint: checkpointForRows(captionY, clips) };
+}
+
+/** Capture synchronously before replacing rows. An interrupted older checkpoint stays invalid. */
+export function editorProjectionBaseline(draftId: string) {
+  if (!canProjectEditor(draftId)) throw new Error('Wait for pending editor changes.');
+  const saved = trustedHistory(draftId);
+  const rows = saved && projectionRows(draftId);
+  return { draftId, saved, rows };
+}
+
+/** Call inside the row transaction, then run the returned callback only after commit. */
+export function checkpointEditorProjection(
+  tx: Tx,
+  draftId: string,
+  before: ReturnType<typeof editorProjectionBaseline>,
+) {
+  if (before.draftId !== draftId || !canProjectEditor(draftId))
+    throw new Error('Invalid editor projection.');
+  const session = sessions.get(draftId);
+  let next: PersistedHistory | null = null;
+  if (before.saved && before.rows && before.saved.checkpoint === before.rows.checkpoint) {
+    const after = projectionRows(draftId);
+    const project = projectHistorySteps(before.rows, after);
+    // Keep the actual in-memory addition receipts: their identities own transient file holds.
+    const current = session?.store.getState() ?? before.saved;
+    next = trimPersistedHistory(
+      {
+        version: 1,
+        checkpoint: after.checkpoint,
+        past: project(current.past),
+        future: project(current.future),
+      },
+      sizeOf,
+      livePaths(draftId),
+    );
+    assertHistoryOwnership(next, draftId, historyOwners(expoDb));
+  }
+  const removed = replaceCheckpoint(tx, draftId, next, before.saved);
+  return () => {
+    session?.projected(next);
+    if (removed.length) void dropHistoryFiles(removed);
+  };
 }

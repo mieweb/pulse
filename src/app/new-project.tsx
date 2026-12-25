@@ -2,6 +2,7 @@ import { router, useIsFocused } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { ScreenFocusProvider } from '@/core/navigation/focus';
+import { nearbyOffersAvailable } from '@/features/collab/use-nearby-offer';
 import { NewProjectScreen } from '@/features/project-summary/new-project-screen';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { closeToHome } from '@/shell/standalone/navigation';
@@ -24,6 +25,7 @@ export default function NewProjectRoute() {
         onClose={closeToHome}
         onBlankProject={startBlank}
         onDesktopRemote={Platform.OS === 'ios' ? () => router.push('/desktop-remote') : undefined}
+        onCollaborate={nearbyOffersAvailable ? () => router.replace('/join-pulse') : undefined}
         onCreated={openProject}
         onOpenSummary={reviewSummary}
       />

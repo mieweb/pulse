@@ -1235,7 +1235,7 @@ const styles = StyleSheet.create({
   },
   uploadSection: { alignSelf: 'stretch', gap: Spacing.two, marginTop: Spacing.two },
   uploadHeader: { paddingHorizontal: 0 },
-  // The in-flight upload, in the Upload button's place: the same 52pt card, so nothing moves.
+  // Match the Upload button's height unless the progress label needs more room.
   uploadingBar: {
     flexDirection: 'row',
     alignItems: 'center',

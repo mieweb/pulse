@@ -30,6 +30,7 @@ import {
   clipRender,
   editTimelineMs,
   editWithPictureHold,
+  effMs,
   retainedBaseWindow,
   parseEdit,
   originalVoiceoverLineage,
@@ -57,6 +58,7 @@ import {
   setCaptionY,
 } from './captions';
 import { db, expoDb } from './client';
+import { findLinkedProject } from './editor-link';
 import {
   additionHistoryBefore,
   checkpointHistoryStacks,
@@ -965,24 +967,62 @@ export type TimelineCutPlan = {
   muteSource?: boolean;
 };
 
-/** Replace all reviewed beats and checkpoint their inverse in the same synchronous transaction. */
+type PrepareTimelineCuts = (
+  tx: Tx,
+  all: Segment[],
+) => { plans: Map<string, TimelineCutPlan>; legacyAnchors?: LegacyCutAnchors };
+
 export async function commitTimelineCuts(
   draftId: string,
-  prepare: (
-    tx: Tx,
-    all: Segment[],
-  ) => { plans: Map<string, TimelineCutPlan>; legacyAnchors?: LegacyCutAnchors },
+  prepare: PrepareTimelineCuts,
   retentionError?: string,
-): Promise<{ ids: string[]; splits: SplitReceipt[]; removedMs: number }> {
-  await beginClipMutation(draftId);
+) {
   await waitForClipWrites();
   await waitForUndoHistory();
-  let additionHistory: AdditionHistory | undefined;
-  const result = db.transaction((tx) => {
+  return writeTimelineCuts(draftId, prepare, {
+    message: retentionError,
+    preservePriorSteps: !!retentionError,
+  });
+}
+
+/** Delete is a cut with no surviving ranges. The caller tracks this atomic write from the tap,
+ * so waiting for the global write barrier here would wait on our own deletion. */
+export async function deleteSegmentWithUndo(draftId: string, clipId: string): Promise<void> {
+  await writeTimelineCuts(
+    draftId,
+    (tx, all) => {
+      const clip = all.find((row) => row.id === clipId);
+      if (!clip) throw new Error('This clip is no longer in the project.');
+      const transcripts = tx
+        .select()
+        .from(clipTranscripts)
+        .where(eq(clipTranscripts.segmentId, clipId))
+        .all();
+      return {
+        plans: new Map([[clipId, { transcripts, plan: { kept: [], removedMs: effMs(clip) } }]]),
+      };
+    },
+    {
+      message: 'Pulse couldn’t keep this clip for Undo. The clip is still on the timeline.',
+      preservePriorSteps: false,
+    },
+  );
+}
+
+/** Replace reviewed beats and checkpoint their inverse in the same synchronous transaction. */
+async function writeTimelineCuts(
+  draftId: string,
+  prepare: PrepareTimelineCuts,
+  retention: { message?: string; preservePriorSteps: boolean },
+): Promise<{ ids: string[]; splits: SplitReceipt[]; removedMs: number }> {
+  assertEditable();
+  const { notify, additionHistory, ...result } = db.transaction((tx) => {
+    const job = readUploadLock(draftId, tx);
     const beforeHistory = additionHistoryBefore(expoDb, draftId);
     const draft = tx.select().from(drafts).where(eq(drafts.id, draftId)).get();
     if (!draft) throw new Error('This project no longer exists.');
-    if (retentionError && draft.undoHistory && !beforeHistory) throw new Error(retentionError);
+    if (retention.message && draft.undoHistory && !beforeHistory)
+      throw new Error(retention.message);
     const all = tx
       .select()
       .from(segments)
@@ -1078,7 +1118,7 @@ export async function commitTimelineCuts(
       .set({ lastClipNumber: clipNumber, lastModified: now })
       .where(eq(drafts.id, draftId))
       .run();
-    additionHistory = checkpointInsertedClips(
+    const additionHistory = checkpointInsertedClips(
       expoDb,
       tx,
       draftId,
@@ -1091,22 +1131,21 @@ export async function commitTimelineCuts(
       tx,
       draftId,
       splits,
-      retentionError,
-      retentionError ? beforeHistory?.past.length : undefined,
+      retention.message,
+      retention.preservePriorSteps ? beforeHistory?.past.length : undefined,
     );
-    return { ids, splits, removedMs };
+    // A rejected cut leaves the queued Send intact. Notify its owner only after commit.
+    const notify = job ? cancelJobForChangeInTransaction(tx, draftId, 'edited') : undefined;
+    return { ids, splits, removedMs, additionHistory, notify };
   });
+  notify?.();
   for (const split of result.splits) {
     invalidateEditWrites(split.before.rows.map((row) => row.id));
     hold(split.before);
   }
   queueSplitCovers(result.ids);
-  if (additionHistory) {
-    acceptUndoAddition(draftId, additionHistory.stacks);
-    await afterCommit('drop invalidated undo media', () =>
-      dropHistoryFiles(additionHistory!.removed),
-    );
-  }
+  acceptUndoAddition(draftId, additionHistory.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(additionHistory.removed));
   return result;
 }
 
@@ -1595,10 +1634,15 @@ function readUploadLock(draftId: string, reader: Pick<typeof db, 'select'> = db)
  * Before an edit or delete changes the draft: refuse while it uploads (`assertNotUploading`), and
  * take a queued, paused or failed outbox job out (pulse-schema.md §3.3), so the job never sends
  * the cut from before the edit and the host's target is released. The next Send makes a new
- * clientKey. A draft without a job (every standalone one) costs no more than the lock check.
+ * clientKey. A deletion also checks that no live shared project owns the draft.
  */
-async function takeOutForChange(draftId: string, reason: JobChangeReason): Promise<void> {
-  if (readUploadLock(draftId)) cancelJobForChange(draftId, reason);
+function takeOutForChange(draftId: string, reason: JobChangeReason): void {
+  const job = readUploadLock(draftId);
+  if (reason === 'deleted' && findLinkedProject(draftId))
+    throw new Error(
+      'This draft is linked to a shared Pulse and cannot be deleted while sharing is active.',
+    );
+  if (job) cancelJobForChange(draftId, reason);
 }
 
 /**
@@ -1709,7 +1753,7 @@ async function touchDraft(draftId: string): Promise<void> {
   await db.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId));
 }
 
-/** Delete a segment and its clip file, unless a sibling segment still references the file. */
+/** Permanent removal without history. Timeline controls must use deleteSegmentWithUndo. */
 export async function deleteSegment(segmentId: string): Promise<void> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, segmentId));
   if (!seg) return;
@@ -2239,36 +2283,50 @@ function invalidateEditWrites(ids: readonly string[]): void {
 
 // A filler cleanup can create many source ranges. Decode their covers one at a time, including
 // replay, instead of opening a native decoder for every retained word boundary at once.
-function queueSplitCovers(ids: readonly string[]): void {
+function queueSplitCovers(ids: readonly string[]) {
+  queueMissingCovers(ids, 'split');
+}
+
+/** Remote pictures also need local covers. Never put decoded images on the sync path. */
+export function queueMissingCovers(ids: readonly string[], source: 'split' | 'projection') {
   const queued = ids.map((id) => ({ id, editRev: latestEditRev.get(id) }));
   void (async () => {
     for (const { id, editRev } of queued)
-      await afterCommit('split cover', () => refreshSplitCover(id, editRev));
+      await afterCommit(source + ' cover', () => refreshMissingCover(id, editRev, source));
   })();
 }
 
-/** A split's new right half needs its own first-frame cover, never the left half's image. */
-async function refreshSplitCover(
+/** Check the render key again before installing the newly decoded image. */
+async function refreshMissingCover(
   segmentId: string,
   queuedEditRev: number | undefined,
+  source: 'split' | 'projection',
 ): Promise<void> {
   // A cover waiting behind another decoder must never supersede a newer user edit.
   if (latestEditRev.get(segmentId) !== queuedEditRev) return;
   const rev = coverRev();
-  latestEditRev.set(segmentId, rev);
+  // A projection refresh must not take priority over a local edit already in flight.
+  if (source === 'split') latestEditRev.set(segmentId, rev);
+  const expectedRev = source === 'split' ? rev : queuedEditRev;
   const [row] = await db.select().from(segments).where(eq(segments.id, segmentId));
-  const edit = parseEdit(row?.editState);
-  if (!row || row.thumbnail != null || !edit?.baseWindow || latestEditRev.get(segmentId) !== rev)
+  const edit = row?.editedFilename ? null : parseEdit(row?.editState);
+  if (
+    !row ||
+    row.thumbnail != null ||
+    (source === 'split' && !edit?.baseWindow) ||
+    latestEditRev.get(segmentId) !== expectedRev
+  )
     return;
   const key = renderKey(row);
   const coverRel = editCoverRelPath(row.draftId, segmentId, rev);
-  const ok = await generateThumbnailFile(absolutize(row.originalFilename), absolutize(coverRel), {
-    editState: row.editState!,
-    startMs: edit.startMs,
-  }).catch(() => false);
+  const ok = await generateThumbnailFile(
+    absolutize(row.editedFilename ?? row.originalFilename),
+    absolutize(coverRel),
+    edit ? { editState: row.editState!, startMs: edit.startMs } : undefined,
+  ).catch(() => false);
   const applied =
     ok &&
-    latestEditRev.get(segmentId) === rev &&
+    latestEditRev.get(segmentId) === expectedRev &&
     db.transaction((tx) => {
       const current = tx.select().from(segments).where(eq(segments.id, segmentId)).get();
       if (!current || current.thumbnail != null || renderKey(current) !== key) return false;
@@ -2913,7 +2971,9 @@ export async function deleteDraft(draftId: string): Promise<void> {
   // No `assertEditable`: a library a newer Pulse migrated still deletes (AD34). The job goes
   // first, through the outbox, so the host releases its target and the TUS uploads are deleted
   // (the FK cascade would drop the row without either).
-  await takeOutForChange(draftId, 'deleted');
+  // No await between checking the link and deleting the rows. Sharing can start
+  // from another screen while a confirmation dialog is open.
+  takeOutForChange(draftId, 'deleted');
   db.transaction((tx) => {
     tx.delete(drafts).where(eq(drafts.id, draftId)).run();
     tx.delete(localSettings)

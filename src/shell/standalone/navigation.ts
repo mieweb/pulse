@@ -3,6 +3,19 @@ import { router } from 'expo-router';
 import { anchorToRouteParam } from '@/core/clip-anchor';
 import type { RecorderCloseResult, RecorderEditAt } from '@/features/recorder/contract';
 
+export type ExportCheck = 'checking' | 'retry' | 'ready' | { projectId: string };
+
+const POLICY = { allowShare: true, allowSaveToPhotos: true };
+const NO_NEW_OUTPUTS = { allowShare: false, allowSaveToPhotos: false };
+
+/** Keep progress, Cancel and locked Close available even if the upload itself
+ * prevents newer edits from reaching the timeline. Only a verified cut can be shared. */
+export function exportDestination(check: ExportCheck, uploading: boolean) {
+  if (check === 'ready') return { policy: POLICY };
+  if (uploading) return { policy: NO_NEW_OUTPUTS };
+  return check;
+}
+
 /** The stack as this route sees it: enough to tell which screen is under this one. */
 type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
 

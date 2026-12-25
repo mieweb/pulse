@@ -38,6 +38,11 @@ config.resolver.blockList = [
 ];
 const defaultResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // lib0/random (Yjs writer IDs) requests getRandomValues via an optional React Native
+  // peer dependency. Expo Crypto already fills the entire typed array with secure bytes.
+  if ((platform === 'ios' || platform === 'android') && moduleName === 'lib0/webcrypto') {
+    return (defaultResolveRequest ?? context.resolveRequest)(context, 'expo-crypto', platform);
+  }
   const local = localModules[moduleName];
   if (local) return { type: 'sourceFile', filePath: local };
   return (defaultResolveRequest ?? context.resolveRequest)(context, moduleName, platform);

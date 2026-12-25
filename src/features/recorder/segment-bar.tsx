@@ -85,7 +85,7 @@ type Props = {
   revealCursorRequest?: number;
   keepEmptySpace: boolean;
   onReorder: (ids: string[]) => Promise<boolean>;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<boolean>;
   onSelect: (id: string) => void;
   onPreview?: () => void;
   /** Fired true when a drag begins, false when it ends — lets the recorder hide its record
@@ -328,30 +328,27 @@ function Bar({
       setReordering(false);
       vis.set(withTiming(0, TRASH_FADE));
       // Dropped on the trash → delete that clip; otherwise persist the new order.
-      const key = draggedKey.current;
-      const deleting = overTrash.get() && !!key;
+      const deletedId = overTrash.get() ? draggedKey.current : null;
       // A delete leaves the trash red as it fades: easing it back to grey at the moment the
       // delete lands read as "cancelled". (The next drag starts it grey again.)
-      if (!deleting) over.set(withTiming(0, TRASH_HOVER));
+      if (!deletedId) over.set(withTiming(0, TRASH_HOVER));
       const { segments: base, shownIds: before, insertAnchor: cursor } = latest.current;
-      if (deleting && key) {
-        haptics.drop();
-        onDropOrderChange({ base, ids: before.filter((id) => id !== key) });
-        latest.current.onDelete(key);
-      } else {
-        const order = data.map((s) => s.id);
-        const nextCursor = cursorAfterReorder(cursor, before, order);
-        onDropOrderChange({ base, ids: order });
-        // A take started before the write completes uses the boundary the person sees.
-        latest.current.onInsertAnchorChange(nextCursor, cursor);
-        void latest.current.onReorder(order).then((saved) => {
-          if (saved || !mounted.current) return;
-          // Restore the committed grid and cursor, leaving a newer cursor choice alone.
-          latest.current.onInsertAnchorChange(cursor, nextCursor);
-          onDropOrderChange(null);
-          setGridVersion((version) => version + 1);
-        });
-      }
+      const order = deletedId ? before.filter((id) => id !== deletedId) : data.map((s) => s.id);
+      onDropOrderChange({ base, ids: order });
+      // The recorder moves its own cursor for a deletion. The bar keeps it in place on reorder.
+      const nextCursor = deletedId ? null : cursorAfterReorder(cursor, before, order);
+      if (nextCursor) latest.current.onInsertAnchorChange(nextCursor, cursor);
+      if (deletedId) haptics.drop();
+      const write = deletedId
+        ? latest.current.onDelete(deletedId)
+        : latest.current.onReorder(order);
+      void write.then((saved) => {
+        if (saved || !mounted.current) return;
+        // Restore the committed grid and cursor, leaving a newer cursor choice alone.
+        if (nextCursor) latest.current.onInsertAnchorChange(cursor, nextCursor);
+        onDropOrderChange(null);
+        setGridVersion((version) => version + 1);
+      });
       overTrash.set(false);
       draggedKey.current = null;
       latest.current.onDragActiveChange?.(false);

@@ -42,6 +42,12 @@ export type EditorScreenProps = {
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */
   onExport: (draftId: string) => void;
+  /** The standalone shell owns membership and invitations. Shared projects use this same editor. */
+  collaboration?: {
+    label?: string;
+    blockedExport: boolean;
+    onPress: (title: string) => void;
+  };
   /** Optional developer experiment. Only the standalone developer shell supplies it. */
   onAiEdit?: (draftId: string) => void;
   /**

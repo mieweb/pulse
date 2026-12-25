@@ -1,6 +1,7 @@
 import { expect, it, jest } from '@jest/globals';
 
 import type { Segment } from '@/db/schema';
+import { deleteTimelineClip } from './persistent-editor-history';
 import { useEditorDraft as renderEditorDraft } from './use-editor-draft';
 
 const mockRows: Segment[] = [];
@@ -22,7 +23,7 @@ jest.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: () => ({ data: mockRows, updatedAt: new Date() }),
 }));
 jest.mock('@/db/drafts', () => ({ segmentsForDraft: () => [] }));
-jest.mock('@/features/transcription/clip-queue', () => ({}));
+jest.mock('./persistent-editor-history', () => ({ deleteTimelineClip: jest.fn() }));
 jest.mock('@/features/transcription/use-clip-transcription', () => ({
   useClipTranscription: () => {},
 }));
@@ -81,4 +82,11 @@ it('keeps zero-duration beats in project details and excludes them from playback
   ]);
   expect(draft.clips.map((clip) => clip.id)).toEqual(['Closing', 'Opening']);
   expect(draft.segments.map((row) => row.id)).toEqual(['Closing', 'Opening']);
+});
+
+it('routes the timeline trash button through the draft’s persistent Undo history', async () => {
+  mockSlot = 0;
+  const draft = renderEditorDraft('draft');
+  await expect(draft.remove('Opening')).resolves.toBe(true);
+  expect(deleteTimelineClip).toHaveBeenCalledWith('draft', 'Opening');
 });

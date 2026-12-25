@@ -65,6 +65,22 @@ describe('deleteDraftDir', () => {
     }
   });
 
+  it.each(['pulse.yaml', 'pulse.yaml.previous', 'history/record'])(
+    'retains a document with %s even when the legacy library reports no references',
+    (marker) => {
+      const id = 'protected-' + marker.split('/')[0];
+      const folder = join(DOCS, 'drafts', id);
+      mkdirSync(join(folder, 'media'), { recursive: true });
+      if (marker.startsWith('history/')) mkdirSync(join(folder, 'history'));
+      writeFileSync(join(folder, marker), 'partial recovery input');
+      writeFileSync(join(folder, 'media', 'source.mov'), 'recording');
+      expect(deleteDraftDir(id)).toBe(false);
+      expect(deleteDraftDir(id, new Set([`drafts/${id}/held.mov`]))).toBe(false);
+      expect(existsSync(join(folder, marker))).toBe(true);
+      expect(existsSync(join(folder, 'media', 'source.mov'))).toBe(true);
+    },
+  );
+
   it("deletes the draft's folder and nothing else", () => {
     seed();
     deleteDraftDir('d1');

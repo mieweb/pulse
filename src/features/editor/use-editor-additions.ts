@@ -109,7 +109,7 @@ export function useEditorAdditions({
   // Capture this view's insertion position when an action is chosen, before media preparation.
   const clipIds = clips.map((c) => c.id);
   const anchorNow = () => editorAddAnchor(view, clips, layout, timeMs.get(), randomUUID, frameMs);
-  const media = useImportMedia();
+  const media = useImportMedia('editor');
   const screen = useScreenTake(screenCapture);
   const screenLive = screen.phase !== 'idle';
   const screenFree = !screenLive && !screen.starting && !screen.importing;

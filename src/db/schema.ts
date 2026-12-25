@@ -385,6 +385,9 @@ export const localSettings = sqliteTable('local_settings', {
   value: text('value'),
 });
 
+/** Local editor checkpoints are valid only with the draft rows written alongside them. */
+export const EDITOR_LINK_PREFIX = 'nearby.editor.';
+
 export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCaptions'> & {
   burnCaptions?: boolean;
   voiceoverLayout?: string | null;
