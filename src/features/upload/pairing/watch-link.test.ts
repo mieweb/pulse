@@ -35,9 +35,8 @@ afterEach(() => {
   }
 });
 
-// Exercise the shipped HTML's parser and URL assignment with the same inputs as native.
-const html = readFileSync(resolve(__dirname, '../../../../pages/watch.html'), 'utf8');
-const script = new Script(html.match(/<script>([\s\S]+?)<\/script>/)![1]);
+// Exercise the browser player and the native parser with the same inputs.
+const script = new Script(readFileSync(resolve(__dirname, '../../../../pages/watch.js'), 'utf8'));
 function openPage(address: string) {
   class Element {
     href?: string;
