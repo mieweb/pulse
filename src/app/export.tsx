@@ -1,35 +1,99 @@
 import { openBrowserAsync } from 'expo-web-browser';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator } from 'react-native';
 
+import { ThemedText } from '@/components/themed-text';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
+import { sharing } from '@/features/collab/sharing';
+import { Page } from '@/features/collab/sharing-controls';
+import { SharingScreen } from '@/features/collab/sharing-screen';
+import { projectForDraft, sharingIssue } from '@/features/collab/sharing-view';
 import type { ExportCloseResult, ExportPrimaryAction } from '@/features/export/contract';
 import { ExportScreen } from '@/features/export/export-screen';
 import { UploadTargetsScope } from '@/features/upload/core/target-provider';
-import { closeToHome } from '@/shell/standalone/navigation';
+import { useDraftUploadState } from '@/features/upload/core/use-uploads';
+import { closeToHome, exportDestination, type ExportCheck } from '@/shell/standalone/navigation';
 import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture';
 
-const POLICY = { allowShare: true, allowSaveToPhotos: true };
 const UPLOAD_POOL: ExportPrimaryAction = { kind: 'upload-pool' };
 
 /** The export route: params in, ✕ back (home, while an upload holds the draft). */
 export default function ExportRoute() {
-  const focused = useIsFocused();
   const { draftId } = useLocalSearchParams<{ draftId?: string }>();
+  return <DraftExport key={draftId} draftId={draftId ?? ''} />;
+}
+
+function DraftExport({ draftId }: { draftId: string }) {
+  const focused = useIsFocused();
+  const uploading = useDraftUploadState(draftId).status === 'uploading';
+  const [target, setTarget] = useState<ExportCheck>('checking');
+  useEffect(() => {
+    if (target === 'ready') {
+      // A later conflict or missing recording invalidates the preview. Stay in
+      // Sharing through resolution so another export always checks the new cut.
+      const check = () => {
+        const project = projectForDraft(sharing.getSnapshot().projects, draftId);
+        if (project && sharingIssue(project)) setTarget({ projectId: project.id });
+      };
+      const unsubscribe = sharing.subscribe(check);
+      check();
+      return unsubscribe;
+    }
+    if (target !== 'checking') return;
+    let current = true;
+    void sharing.prepareExport(draftId).then(
+      (projectId) => {
+        if (current) setTarget(projectId ? { projectId } : 'ready');
+      },
+      () => {
+        if (current) setTarget('retry');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [draftId, target]);
   const onClose = useCallback(({ draftLocked }: ExportCloseResult) => {
     // Locked: skip the recorder underneath (an editable timeline under a locked draft).
     if (!draftLocked) closeToHome();
     else if (router.canDismiss()) router.dismissAll();
     else router.replace('/');
   }, []);
+  const destination = exportDestination(target, uploading);
+  if (destination === 'checking' || destination === 'retry')
+    return (
+      <Page
+        title="Preparing export"
+        back={closeToHome}
+        action={
+          destination === 'retry'
+            ? { label: 'Try again', onPress: () => setTarget('checking') }
+            : undefined
+        }>
+        {destination === 'retry' ? (
+          <ThemedText accessibilityRole="alert">Couldn’t verify the latest edits.</ThemedText>
+        ) : (
+          <ActivityIndicator accessibilityLabel="Checking the latest edits" />
+        )}
+      </Page>
+    );
+  if ('projectId' in destination)
+    return (
+      <SharingScreen
+        entry={{ kind: 'manage', projectId: destination.projectId }}
+        onClose={closeToHome}
+        onOpenDraft={closeToHome}
+      />
+    );
   return (
     <ScreenFocusProvider focused={focused}>
       {/* The pool's destinations for this draft, and its picker (the shell's upload provider). */}
-      <UploadTargetsScope key={draftId} draftId={draftId ?? ''}>
+      <UploadTargetsScope draftId={draftId}>
         <ExportScreen
-          draftId={draftId ?? ''}
+          draftId={draftId}
           primaryAction={UPLOAD_POOL}
-          policy={POLICY}
+          policy={destination.policy}
           automaticPictureInPicture={automaticPictureInPicture}
           onClose={onClose}
           onOpenWebReturn={openBrowserAsync}

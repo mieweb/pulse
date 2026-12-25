@@ -47,6 +47,16 @@ describe('redact', () => {
     );
   });
 
+  it('blanks nearby invitations from production and the isolated test app', () => {
+    for (const scheme of ['pulsecam', 'pulsenearby']) {
+      const url = scheme + '://nearby#';
+      const line = JSON.stringify({ url: url + '1.private-channel.private-code.123' });
+      const safe = JSON.stringify({ url: url + REDACTED });
+      expect(redactEntry(line)).toBe(safe);
+      expect(redact(safe)).toBe(safe);
+    }
+  });
+
   it('blanks token parameters in links, in the query or the fragment', () => {
     expect(redact('https://h.example/upload?ref=ticket:42&token=abc&x=1')).toBe(
       `https://h.example/upload?ref=ticket:42&token=${REDACTED}&x=1`,

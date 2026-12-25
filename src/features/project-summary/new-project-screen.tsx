@@ -42,6 +42,7 @@ type Props = {
   onClose: () => void;
   onBlankProject: () => void;
   onDesktopRemote?: () => void;
+  onCollaborate?: () => void;
   onCreated: (draftId: string) => void;
   onOpenSummary: (draftId: string) => void;
 };
@@ -57,6 +58,7 @@ export function NewProjectScreen({
   onClose,
   onBlankProject,
   onDesktopRemote,
+  onCollaborate,
   onCreated,
   onOpenSummary,
 }: Props) {
@@ -179,6 +181,7 @@ export function NewProjectScreen({
           onClose={onClose}
           onBlankProject={onBlankProject}
           onDesktopRemote={onDesktopRemote}
+          onCollaborate={onCollaborate}
           onSummary={() => {
             setSummaryOpen(true);
             setError(null);
@@ -461,8 +464,11 @@ function ProjectChooser({
   onClose,
   onBlankProject,
   onDesktopRemote,
+  onCollaborate,
   onSummary,
-}: Pick<Props, 'onClose' | 'onBlankProject' | 'onDesktopRemote'> & { onSummary: () => void }) {
+}: Pick<Props, 'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate'> & {
+  onSummary: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const mode = useThemeMode();
@@ -490,6 +496,14 @@ function ProjectChooser({
       icon: 'desktopcomputer',
       color: SystemColors.blue[mode],
       onPress: onDesktopRemote,
+    },
+    {
+      id: 'collaborate',
+      title: 'Collaborate',
+      detail: 'Find nearby offers or paste an invitation',
+      icon: 'person.2',
+      color: SystemColors.teal[mode],
+      onPress: onCollaborate,
     },
   ] as const;
   return (

@@ -27,6 +27,7 @@ import {
   expectSegmentCover,
   segmentsForDraft,
 } from '@/db/drafts';
+import { findLinkedProject } from '@/db/editor-link';
 import {
   CAMERA_FACING_KEY,
   CAMERA_MUTED_KEY,
@@ -297,7 +298,7 @@ export function useRecorder(
   // this we'd finalize and open a background task twice for one clip.
   const backgroundFinalizingRef = useRef(false);
   const unmountedRef = useRef(false);
-  const media = useImportMedia();
+  const media = useImportMedia('recorder');
   // Own the picker and conversion through completion so unmount cleanup waits for any clip write.
   const importRunningRef = useRef(false);
   const stillWrites = useRef<Promise<void> | null>(null);
@@ -348,7 +349,8 @@ export function useRecorder(
         // deciding whether the draft is disposable; the saved rows needed by Redo count too.
         await waitForUndoHistory();
         if ((await segmentsForDraft(id)).length > 0) return;
-        if (hasRetainedUndo(id)) return;
+        // A shared timeline can receive its next beat even when this device sees none.
+        if (hasRetainedUndo(id) || findLinkedProject(id)) return;
         dropClipJobs({ draftId: id });
         await deleteDraft(id);
       })();

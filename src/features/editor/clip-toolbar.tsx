@@ -408,6 +408,7 @@ export function MainToolbar({
   onCaptions,
   onTranscript,
   onDescription,
+  sharing,
   tip,
 }: {
   /** Some clip can be edited (the draft has clips). */
@@ -422,6 +423,7 @@ export function MainToolbar({
   onCaptions: () => void;
   onTranscript: () => void;
   onDescription?: () => void;
+  sharing?: { label: string; hint: string; onPress: () => void; disabled: boolean };
   tip?: ReactNode;
 }) {
   const tools: Tool[] = [
@@ -450,6 +452,15 @@ export function MainToolbar({
       tip,
     },
   ];
+  if (sharing)
+    tools.push({
+      key: 'sharing',
+      label: sharing.label,
+      icon: 'person.2',
+      accessibilityHint: sharing.hint,
+      onPress: sharing.onPress,
+      disabled: sharing.disabled,
+    });
   return (
     <View style={styles.row}>
       <ScrollableTools contentContainerStyle={styles.mainTools}>

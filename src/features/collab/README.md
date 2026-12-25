@@ -1,0 +1,286 @@
+# Pulse working documents
+
+Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone,
+iPad and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
+keeps a replica. SQLite holds the rebuildable catalog and the ordinary editor's local working rows.
+Keep the working rows until their pending changes have been committed to the document. The
+[collaboration plan](../../../docs/collaborative-editing-plan.md)
+also covers migration of personal drafts, which still depend on `pulse.db`.
+
+## Reading and committing a revision
+
+[PulseDocument](document.ts) opens an app-owned working directory directly. The versioned
+`pulse.yaml` includes the title, stable beat and asset IDs, order, trims, conflicting proposals,
+plain caption text, owner, validated editor metadata and SHA-256 keys for the required Yjs updates
+and pending deliveries. `history/<key>` holds the exact update bytes. `media/<assetId>` holds the
+originals, named by SHA-256 and extension. Multiple beats can reference one file. Keep the folder
+together. YAML alone cannot reconstruct concurrent edits. A transfer archive's supplemental YAML
+uses a different format.
+
+1. Open by verifying the supported format, update digests and agreement between YAML and replay.
+   A single set of history IDs checks both uniqueness and membership of pending updates.
+   On damage, offer a verified `pulse.yaml.previous` read-only. A private recovery draft takes
+   the last agreed cut and leaves the original proposals, files and access records untouched.
+2. Apply a synchronous command. Stage new immutable records and pass newly added media paths to
+   the [native writer](../../../modules/pulse-revision/README.md). It compares the expected
+   manifest under a lock and publishes the new YAML atomically. Reopen after any failed or
+   uncertain write. Only a successful commit exposes its new pending updates.
+3. Refresh the separate catalog. A failed refresh cannot roll back a document. A delivery
+   receipt may clear only its named updates. Compact by merging encoded updates, preserving
+   both unacknowledged IDs and received edits waiting for a predecessor. Old files remain
+   available until a retention policy can safely reclaim them.
+
+[Replica](replica.ts) records competing placements and titles in Yjs order. An earlier version
+overwrote the losing value in a map. Moving B to opposite ends of A B C D E, syncing and undoing
+the winning move then hid B entirely. [The regression tests](concurrent-undo.test.ts) require the
+other move to survive Undo and the winning position to return on Redo. Each writer can reverse
+only its own deletion, so a concurrent deletion still hides the beat. The Mac uses the replica's
+in-memory Undo manager. The [iOS editor](../editor/use-editor-history.ts) has separate, persistent
+history. [Delete clip](../../../docs/persistence.md#editor-operations-and-undo) records a local
+cut even offline. Undo and Redo publish the resulting timeline through the same editor bridge.
+A conflicting trim shows the last agreed range and stores both choices.
+
+## The ordinary editor
+
+[Sharing](sharing.ts) starts once after the standalone database migrations. [RoomFamily](room-family.ts)
+restores each membership and maintains a room per project. Choosing a project only selects whose
+permissions to manage. Leaving the sheet, changing projects and relaunching require no new invitation.
+The owner's draft keeps its ID. Each enrolled guest gets one local draft after all required media
+arrives. Older independent projects stay separate from similarly named private drafts.
+
+While the first recordings download, [Home](../drafts/drafts-screen.tsx) lists the saved
+membership until its linked draft appears in the live query. The [download card](project-download.tsx)
+opens Sharing and has no edit, delete or export actions. It creates no temporary draft.
+The room counts distinct originals, including shared files only once. The progress bar uses the
+saved offset and size of the current file. A reconnect learns that size again from the first chunk.
+Progress notifications keep the same revision so the editor does not reapply the timeline.
+
+- [The bridge](draft-bridge.ts) maps the editor's allowlisted fields to stable document IDs.
+  Upload, host and callback details, derived files, jobs and private Undo stay local. Originals
+  include hidden footage. Incompatible legacy caption edits can block sharing.
+- [Editor sync](editor-sync.ts) coalesces committed editor writes. It stages new media only,
+  then submits a single [field delta](editor-delta.ts) against the updates the person saw.
+  A submission ID makes retries safe after an interrupted local checkpoint. Newer peer edits
+  merge with those changes. The bridge compares the submitted cut with the merged result.
+  For example, Undo can restore a clip locally while another writer's deletion still hides it.
+  Until the editor reflects the merged cut, the local checkpoint records a pending projection
+  and fingerprints of stale beats. This lets a later Redo see the committed Undo and keeps
+  unrelated edits from resubmitting stale rows. Applying the merged rows clears the marker
+  in the same transaction. A missing recording delays publication into the open timeline.
+  Let the editor finish syncing before downgrading the app. Older builds reject a local
+  checkpoint with a pending projection. The shared document format is unchanged.
+- Before replacing rows, recheck the membership, observed revision, local rows and active writes.
+  Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
+  transaction. Save the active draft ID separately in that same write so a damaged checkpoint
+  still protects its draft without blocking unrelated projects. A legacy checkpoint can only
+  identify its draft if the ID is still readable. Restore discards both records.
+- [Rebase private Undo and Redo](../editor/projection-history.ts) on the incoming order and
+  changed fields. Undoing a speed change keeps a peer’s mute. Trims move as a pair. Crop,
+  rotation and flip travel together because a crop uses the oriented frame. Older edits
+  replay as recorded. Update all writers to keep new geometry changes together.
+  Replacing the source retires its old transforms.
+  Undoing a move keeps a collaborator’s independent reorder. When undoing an added recording,
+  keep its current title and position for Redo, even when another editor changed them.
+  Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.
+- The working document uses immutable media. The editor retains its conventional playback paths.
+  These copies cost disk space. Startup currently opens every enrolled history. Large-library
+  startup, media storage and long-session performance still need measurement.
+
+## Nearby connections
+
+The owner's iPhone or iPad admits each new device. The [room](room.ts) advertises opaque channel IDs with
+Bonjour and uses the [same Swift transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
+on both platforms. TLS 1.2 uses a 256-bit pre-shared secret with AES-128-GCM. The code grants access
+to whoever redeems it first. Share it privately. Display names are chosen by participants, without
+account verification. The owner identity in the document is fixed. Permissions are per device.
+
+- **Nearby offers** are optional on iOS. The [offer screen](sharing-nearby.tsx) and
+  [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
+  (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
+  [Sharing](sharing-access.tsx) starts the two-minute announcement only when the hosting owner
+  taps **Offer nearby**. The owner can edit the public name before tapping. Stopping the offer
+  returns to the same screen and preserves the private link and its original expiry.
+  Browsing runs only in the invitation chooser without a link. Either session ends on dismissal,
+  backgrounding or after two minutes. The owner stops advertising while reviewing one request.
+- **Compare codes in person.** The guest commits to an ephemeral public key before receiving the
+  owner's key. CryptoKit derives separate encryption and six-digit comparison values from X25519
+  using HKDF-SHA256 with both public keys, offer ID and label. AES-GCM protects the guest name,
+  reply and receipt. Names alone cannot establish identity. Only an explicit match issues a fresh
+  editor invitation for the selected project. The guest redeems it through the ordinary room
+  connection. A failed delivery retires the unclaimed invitation. Closing discovery leaves
+  established memberships and private links alone. Link a Mac privately.
+- **Private links and nearby offers** both identify the project over the authenticated channel
+  before the guest requests membership. A saved membership leaves the invitation unclaimed.
+  A nearby offer requires an editor role. A private link can grant editor or host access.
+  The welcome must match the identified project and role. An owner refuses a direct claim
+  from an older guest that skips identification. Update both apps before enrolling.
+- The remembered collaborator name is a device preference. On iOS it lives in `local_settings`,
+  outside library backup and restore. The Mac uses UserDefaults after a successful join. Changing it
+  has no effect on previous memberships or document authorship.
+- A [pairing code](access.ts) is a ten-minute, single-use bearer credential. The owner creates a
+  separate key for each admitted device and a separate key for each linked Mac and editor pair.
+  Only the owner can issue invitations or revoke access. A Mac cannot admit new editors. Renewal
+  of alternate connections requires contact with the owner. Alternate host routes last up to 24 hours and
+  refresh every six hours while connected. Direct membership persists until revoked or left.
+  Save access changes before notifying peers or closing links. If storage rejects a revocation
+  or departure, the existing membership stays connected and the user can retry.
+  If the first permission save fails after the device saves the project, use a fresh invitation.
+  Both platforms can reopen the verified initial revision only when it matches the new invitation's
+  seed, project and owner exactly and the device has no membership. If the first publication
+  failed before either manifest existed, retry only with a complete, matching staged seed.
+  Edited projects, incomplete files and recovery copies stay untouched.
+- The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
+  `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
+  Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
+  installation. There is no ownership recovery, transfer or automatic re-enrollment after leaving.
+  An offline device may learn only that its old connection no longer works.
+- On connection, devices exchange committed record IDs. Check each incoming digest and publish
+  the batch at the last missing record, 1,024 records or 1 MiB of decoded updates, whichever
+  comes first. The last record can carry the batch over the byte threshold. Verify the previous
+  history once per publication. Send individual receipts only after the commit succeeds.
+  On disconnect, request uncommitted updates again. A peer's next inventory also proves receipt
+  if the connection dropped. Pending IDs track the first durable peer receipt.
+  Other peers independently request any records they lack. For long histories, each peer fetches
+  missing records from one [inventory page](inventory.ts) before requesting the next. A page
+  offset controls the transfer only. It cannot clear pending edits. New records append to the
+  same stream until disconnection. Reconnecting starts at the first page. Both devices need
+  a build that supports paging once either history exceeds 24,000 records.
+  Keep downloads and saved edits when a device leaves. Access control cannot withdraw copies
+  already made by another editor.
+- [Originals](originals.ts) transfer only when missing, one 128 KiB chunk at a time. A first-chunk
+  probe recovers the file length, even after an interrupted final write. Verify the full digest
+  before publishing or advertising availability. An edit can arrive before its recording.
+  [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per page and
+  1,400,000 bytes of initial edit data per invitation. A single update can contain at most
+  1,425,000 bytes before base64 encoding. Check this before publishing even when offline.
+  An oversized editor change stays in the local draft. Undo it or reduce it to resume sync.
+  These limits apply to edit history. Original recordings transfer separately.
+
+## Build and verify
+
+Use Node 24.3 or later in the Node 24 series, the root lockfile and Xcode on macOS. Rebuild the
+native iOS app with the new Expo module and Bonjour declarations. The simulator requires ad hoc
+signing for Keychain access. Its listener accepts connections only through the local Mac's
+loopback interface. Device builds restrict incoming connections to the local link.
+
+```sh
+npm ci
+npm run ios
+node scripts/nearby-mac/build.mjs
+open "tmp/Pulse Nearby.app"
+```
+
+The [Mac builder](../../../scripts/nearby-mac/build.mjs) targets macOS 14 or later on the build
+machine's architecture. It bundles Node, a SwiftUI window and local transport and commit helpers.
+Use the official Node distribution with its LICENSE file. The app is ad hoc signed for development.
+The process runs with the app. It requires no daemon, remote server or PulseVault deployment.
+The Mac measures imported movies by the video track so a longer audio track cannot extend a
+beat beyond its last frame. The service checks the initiating project for every edit, hosting
+change and leave request. It checks movie imports both before copying and before inserting the
+movie. Save also checks the document revision and identifies the request. The edit sheet keeps
+the input until that request commits. If another edit wins the
+race, review the latest version and retry.
+
+The Mac preview includes only the trimmed interval. Mute removes the audio track, and speed
+changes apply to picture and sound together. Use iPhone or iPad to preview crops, rotations,
+flips, stabilization, stills, held frames, callouts, burned captions and narration mixes.
+The Mac explains which effect prevents preview and keeps editing available.
+
+```sh
+npm test -- --runInBand src/features/collab src/features/library-catalog src/core/commit-pulse-revision.test.ts src/utils/file-store.test.ts
+modules/pulse-revision/tests/check.sh
+node scripts/collab-runtime/run.mjs
+python3 modules/pulse-nearby/tests/smoke.py
+swiftc modules/pulse-nearby/ios/NearbyOffers.swift modules/pulse-nearby/tests/OfferCheck.swift -o "$TMPDIR/pulse-offer-check"
+"$TMPDIR/pulse-offer-check"
+node scripts/nearby-mac/check.mjs
+```
+
+The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
+The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing,
+restart and sending a final notice immediately before closing 12 connections. A stopped link
+detaches callbacks immediately and allows up to two seconds for queued writes to finish.
+The [three-process test](../../../scripts/nearby-mac/check.mjs) uses isolated folders
+and real Bonjour and TLS. It checks media bytes, a Mac taking over after the owner disconnects,
+offline restart, convergence and revocation. It also checks the picture duration of a movie with
+longer audio, a failed save and retry, stale save replies, remote mute and speed changes,
+and the edited composition's track durations. Fixture commands are excluded from production builds.
+The [runtime instructions](../../../scripts/collab-runtime/README.md) also include an isolated
+reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
+
+## Evidence and remaining work
+
+The [catch-up regression](room.test.ts) delivers 1,026 small edits to a replica with one seed.
+It observes two publications and 2,052 file reads, including checks of every staged update and
+of the previous history before each commit. This measures file operations in a fixture. Large
+projects and slow storage still need timing on a phone.
+
+On an iOS 27.3 iPhone 17 simulator, a shared three-clip timeline with no peer connected kept
+a speed change on the first clip through Delete, Undo and Redo of the second. Undo after
+relaunch restored the same document beats, editor rows and source file hashes.
+
+An iOS 27.3 iPhone 17 simulator joined a temporary Mac peer through an invitation. Mac edits
+renamed a beat, shortened the cut from ten to six seconds and added a second beat, all while the
+regular editor stayed open. The Mac received the simulator's project rename. After an iOS relaunch
+without pairing, further changes arrived. A reorder retained the exact paused frame and the
+compact camera returned to that position. With the Mac disconnected, the normal export wrote
+a two-clip MP4 with a measured duration of 14.000 seconds. [Screenshots and limits](../../../docs/one-handed-navigation.md#nearby-editing)
+include the owner sharing and ending access on the same local draft.
+
+In the earlier separate editor, two iOS 27.3 simulators (17 Pro and 16e) and the Mac service connected with a two-beat synthetic
+recording. With the owner in the background, the editor renamed a beat and the Mac trimmed it.
+After the Mac stopped hosting, a local caption survived an editor restart. Reconnecting the owner
+produced identical beats and revision digests, four verified records and one identical original on
+each replica, with no pending IDs. After revocation the editor made a private draft. A selection
+export with unrelated `endpoint_grants` and `endpoints` tables had both beats, the caption, one
+unchanged recording and no grants. See the [phone flow evidence](../../../docs/one-handed-navigation.md#nearby-editing).
+
+A separate SwiftUI harness drove the Mac service through Undo, Redo, adding a movie, saving and
+relaunching, and rendered the library offscreen. On macOS 27.2.1, the project view for a beat with
+a callout [previously offered the source player](../../../docs/images/nearby/timeline/mac-before.png).
+It [now explains the preview limitation](../../../docs/images/nearby/timeline/mac-after.png).
+These offscreen SwiftUI renders use a test snapshot. The video layer is absent from the capture.
+A separate H.264 test trimmed the first 0.4 seconds and played the clip at twice its original
+speed. The preview frame at 0.2 seconds matched the source at 0.8 seconds. Track inspection
+verified mute and audio timing. Audible playback, visible Mac interaction, physical device
+networking, background suspension on hardware and battery impact remain unverified.
+
+On the iPhone 17 Pro simulator with iOS 27.3 a temporary entry point ran the actual native writer
+against a synthetic recording. It saved a Unicode title and trim, refused a stale edit, then
+reopened after process termination with identical YAML state and two pending IDs. Rebuilding after
+removing only the cache produced identical rows for three projects, four beats and ten files.
+All ten files had the same SHA-256 digests before and after. The host interruption tests and this
+simulator run leave phone power loss and native Android runtime behavior unverified.
+
+The [host engine tests](../../../scripts/collab-runtime/suite.mjs) cover Hermes and JavaScriptCore,
+including a project transferred between engines. Full editor and rendered movie parity on multiple devices and the 1 GB performance
+comparison remain unverified. Before switching ownership,
+protect all legacy write, recovery, retention and backup paths and prove lossless migration of the
+fields below. The legacy folder deletion guard retains recognizable document and recovery files.
+
+## Proposed field ownership
+
+Today [SQLite holds personal drafts](../../../docs/persistence.md). This map groups the
+[current fields](../../db/schema.ts) by their intended destination for future migration.
+[Existing transfers and backups](../../db/project.ts) cover personal drafts.
+
+- **Project.** Keep `drafts.id`, name, description and its generated flag, dates, summary marker
+  and cutoff, creation source, caption placement and switches. Apply legacy track mutes to the
+  existing recordings when converting older drafts.
+- **Beats.** Keep `segments.id`, project membership, addition time, title, placement, source duration,
+  edits, source audio mute, holds, stabilization recipe, picture lineage and overlays. Reference the original, still,
+  stabilization source and any baked edit by asset ID. Preserve legacy `label` and `lastClipNumber`
+  during conversion. Derive dense order and resolve badge collisions without changing beat IDs.
+- **Words and narration.** Retain source IDs, timings, model and words from `clip_transcripts`,
+  manual `captionEdit` values and legacy `draft_transcripts.lines` and `editedLines` with the
+  exact timeline they describe. Preserve `voiceover_takes` IDs, names, sequence, dates, audio,
+  anchors, offsets, trims, speed, recording groups, mutes, captions and replacement links,
+  including hidden source audio.
+- **Recovery.** Keep matching Yjs history, unresolved edits and pending deliveries with the document.
+  Migration must preserve local `undoHistory`, dormant rows and held media. Local Undo in the proof
+  does not convert legacy checkpoints.
+- **Derived values.** Recompute thumbnails, merged exports, signatures, measured layout, transcript
+  processing status and preview durations. Preserve measured timing for legacy baked edits.
+- **Outside the shared document.** Keep library `settings`, upload destinations and credentials,
+  draft upload and host context, callback permissions, Send timestamps, `upload_jobs`,
+  `upload_receipts` and `local_settings` separate from the disposable catalog.

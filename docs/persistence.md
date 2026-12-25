@@ -1,13 +1,136 @@
 # Persistence
 
-Pulse keeps its library in one place: the SQLite database `pulse.db`, plus the media files its
-rows point to under `Documents/drafts/`. A `.pulse` file is a complete copy of drafts or of the
-whole library, made on demand to share, back up or restore. The app never runs on that copy.
+A **shared Pulse** lives in its own folder. Its [working document](../src/features/collab/README.md)
+owns the timeline, edit history and references to recordings. The library's SQLite catalog can
+be rebuilt from the documents and files. [Nearby editing](#edit-a-pulse-together) works offline.
+
+**Keep `pulse.db`.** It owns personal drafts and holds the ordinary editor's local view of shared
+timelines, including pending local edits and private Undo. A `.pulse` export or library backup
+can include those editable snapshots. It omits shared history, delivery receipts and access
+permissions. A restored snapshot stays private. Enrollment on the same installation can rebuild
+the linked timeline from the working document.
 
 PulseKit, Pulse inside another app, keeps one such library per signed-in person, each in a folder
 of its own (a namespace), and adds three tables that never leave the phone: the upload outbox, the
 receipts of sent videos and this install's own settings. Those are covered from
 [Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
+
+## Browse the library
+
+Use the folder button beside **New project**. **All beats** searches beat and project titles across
+the active library, including beats with missing media. Tap an existing draft's beat to open it.
+**On disk** lists every file under `drafts/` and its subfolders. Search by path or owner. Two beats
+can use the same file. A dropped recording stays unassigned until someone adds it to a project.
+
+The [catalog](../src/features/library-catalog/catalog.ts) lives in `pulse-library-catalog-v1.db` in
+this library's cache directory. It contains project pointers and summaries, beat IDs and media
+references, file metadata and inaccessible paths. It can be rebuilt. Keep the separate `pulse.db`,
+which still owns existing drafts. A verified [working document](../src/features/collab/README.md)
+supplies its own listing. Tap a shared beat to open it when this device has a local membership
+record. Files discovered without that record stay visible in the catalog.
+
+The scanner checks the active library after launch, on resume, when opening the browser and
+after relevant database or root folder changes. Use **Rescan** for outside changes deep inside
+a subfolder. An inaccessible folder keeps its last known listing with an unavailable status.
+If a document fails verification, the scanner marks that document unavailable and continues
+checking other projects and files. It keeps the last verified listing or, without a cached listing,
+uses a verified recovery revision when available. If `pulse.yaml` is missing or truncated,
+the scanner can still find the project through `pulse.yaml.previous`. If the local link to
+the editor is unreadable, both listings may appear until the link is repaired. You can still
+export, share or delete unrelated private drafts. A successful rescan clears the warning.
+Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
+
+The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
+[Home after](images/library-catalog/after.png), [All beats](images/library-catalog/beats.png),
+[On disk](images/library-catalog/files.png) and [search with extra-large accessibility text](images/library-catalog/search.png).
+The search field, view switches, Rescan and Close are at the bottom. The simulator covered default
+and enlarged text. VoiceOver, RTL, small phones and physical reach with either hand remain unverified.
+
+## Edit a Pulse together
+
+1. On iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
+   editor's tools. Enter your name, review the recording access and tap **Invite editor**.
+   Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
+   starting copy. Editors receive the originals, including footage outside your trims.
+2. Keep both apps open on the same Wi-Fi and allow Local Network access. Choose how to invite an editor.
+   - **In person on iPhone or iPad**, check the public name on **Invite editor** or **Sharing**.
+     Tap **Offer nearby** once to start announcing. **Stop offering** ends the announcement early.
+     The other person taps **+ → Collaborate**, enters their name and taps the offer.
+     Compare all six digits on both screens in person. Tap **Codes match** only for the intended
+     person with the same code. Otherwise tap **Decline**. Anyone nearby may see the name you
+     announce. The offer closes after two minutes, when you leave or when someone requests it.
+   - **By private link**, tap **Share privately** and send the invitation to one person. They can
+     open it directly or paste it in **+ → Collaborate** or **Library → Shared Pulses → Join**,
+     enter their name and tap **Join**.
+     A device with this project already in its library leaves the invitation available for
+     someone else. The first new participant to join claims it. Unused links expire after ten
+     minutes. Update both devices before joining so they can check membership first.
+3. Once you join, **Sharing** shows the project title, owner and download progress. The
+   percentage is for the current file. It starts again when the next file begins. Keep Pulse
+   open on both devices. Stay in Sharing to open the editor automatically, or tap **Done** to
+   [follow the download on Home](one-handed-navigation.md#joining-while-recordings-download).
+   If the connection drops, reopen Pulse on both devices to resume without another invitation.
+   When the recordings are ready, the same project appears as a regular draft.
+4. From then on, open the project from Home like any other video. Record more footage with the
+   normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
+   under **More** on a narrow screen. Export from the camera or editor checks the latest saved
+   edits first. If trims conflict or recordings are still arriving, **Sharing** opens instead.
+   Use **Choose trim** at the bottom to review each conflict. Selecting a proposal keeps its
+   exact timing, even between milliseconds. Once conflicts are resolved and recordings have
+   arrived, return and tap **Export** again. If an upload is already running, you can still see
+   its progress, cancel it or close to Home. After the upload releases the draft, use **Try again**
+   if prompted to check the latest edits before sharing or saving another copy.
+5. All enrolled projects reconnect while Pulse is open, even when you view another project.
+   If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
+   edits and recordings. Incoming edits appear in place when the recordings are available.
+6. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
+   On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
+   private invitation. Leave the Mac app running to host existing participants while the phone is away.
+
+**Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
+they sync. On iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
+on the device that deleted it, even offline or after reopening the draft. Deletions made on
+older builds have no saved step to replay. If two people delete the same clip, each must
+undo their own deletion before the clip returns to the shared timeline. If someone retitled
+the clip while you had it deleted, their title returns with the clip.
+
+Undoing your speed change keeps a collaborator’s mute. Crop, rotation and flip stay together
+because the crop depends on how the picture was oriented. Update every device for this
+behavior. A newer change to the same setting can retire your earlier step.
+On Mac, **Remove Beat** can be undone in the same session. Restarting the Mac app clears
+its Undo and Redo history.
+
+If a clip is missing and another iPhone or iPad may still have it, keep that device offline before
+opening Pulse. Choose **… → Duplicate** on Home and verify playback in the private copy before
+reconnecting. A previously shared original may still appear under **Library → On disk** in the
+project's `media/` folder, even with **No known references**. This view only lists files. Preserve
+the app and project while checking for a recoverable copy.
+
+**Your name.** Pulse remembers the last name you used to share or join on this device. Change
+the suggestion before sharing or joining another project. Previous names and credits stay intact.
+On iOS, a single consistent name from your earlier projects can fill the field. Otherwise type
+your name or use the keyboard's AutoFill suggestion if available. The Mac starts with your account
+name. Pulse does not need Contacts access. The name you announce nearby is separately editable.
+
+**Ownership and access.** Changing hosts keeps the same owner. Use **End sharing** to revoke
+everyone and return the owner's draft to private editing. **Stop hosting** only pauses this host.
+Membership survives relaunch until revocation or leaving. A disconnected Mac can serve authorized
+editors until it reconnects to the owner or its 24-hour permission expires. A device that is offline at revocation may only see that
+it cannot reconnect. Previously downloaded originals remain on that device. After leaving or
+receiving a revocation, the last available draft becomes private. Rejoining an ended membership on
+the same installation is currently unsupported. See the [connection limits](../src/features/collab/README.md#nearby-connections).
+
+**Upgrading the early preview.** The previous build created a distinct shared project and kept
+the source draft private. Both remain available. Look for the owner under the project title to
+identify the shared one. Pulse never assumes two projects belong together based on their names.
+
+**Sync errors.** Open **Sharing** for details. If a single edit is too large to send, it stays
+on this device. Undo it or make a smaller change to resume syncing. Recordings transfer separately.
+
+**Recovery.** Tap **Recovery required** on Home or select the project in **Library → Shared Pulses**.
+When Pulse can verify the previous revision, it lists its beats and pauses sync.
+Choose **Save private draft** to put that cut on Home. Conflicting trims use the last agreed range.
+The shared files, proposals and membership stay intact. Keep all original media for recovery.
 
 ## Captured still beats
 
@@ -815,7 +938,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft. | Goes with the replaced drafts.  |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.          | Kept.                           |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, and camera, screen and Mac take receipts. | Kept.                           |
+| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts. | Kept.                           |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or

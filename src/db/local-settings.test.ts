@@ -35,7 +35,13 @@ jest.mock('expo-crypto', () => ({ randomUUID: () => `uuid-${++mockUuids}` }));
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
 import { expoDb } from './client';
-import { installationId, setWifiOnlyUploads, wifiOnlyUploads } from './local-settings';
+import {
+  collaboratorName,
+  installationId,
+  setCollaboratorName,
+  setWifiOnlyUploads,
+  wifiOnlyUploads,
+} from './local-settings';
 /* eslint-enable import/first */
 
 const conn = expoDb as unknown as {
@@ -81,6 +87,15 @@ describe('installationId', () => {
       expect(ls.wifiOnlyUploads()).toBe(true);
     });
   });
+});
+
+it('keeps the last collaborator name in installation preferences only', () => {
+  expect(collaboratorName()).toBeNull();
+  setCollaboratorName('Marta');
+  setCollaboratorName('Zoë 李');
+  expect(collaboratorName()).toBe('Zoë 李');
+  expect(rows()).toEqual([{ key: 'nearby.displayName', value: 'Zoë 李' }]);
+  expect(conn.getAllSync('SELECT * FROM settings')).toEqual([]);
 });
 
 describe('wifiOnlyUploads', () => {

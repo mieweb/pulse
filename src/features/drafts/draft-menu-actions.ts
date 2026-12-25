@@ -9,6 +9,9 @@ export type DraftMenuProps = {
   /** The draft's live watch link, from the card (`null` if it has none). */
   watchLink: WatchLink | null;
   onRename: () => void;
+  shared?: boolean;
+  onCollaborate?: () => void;
+  onRecover?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   /** Sits right after the card's link button: a narrower left hit area keeps taps off it. */
@@ -21,6 +24,9 @@ export function draftMenuActions({
   uploading,
   watchLink,
   onRename,
+  shared,
+  onCollaborate,
+  onRecover,
   onDuplicate,
   onDelete,
 }: DraftMenuProps): MenuAction[] {
@@ -36,6 +42,8 @@ export function draftMenuActions({
       },
     ];
   }
+  if (onRecover)
+    return [{ key: 'recover', label: 'Recover draft', icon: 'doc.on.doc', onPress: onRecover }];
   return [
     ...(watchLink?.shareable
       ? [
@@ -48,7 +56,27 @@ export function draftMenuActions({
         ]
       : []),
     { key: 'rename', label: 'Rename', icon: 'pencil', onPress: onRename },
+    ...(onCollaborate
+      ? [
+          {
+            key: 'collaborate',
+            label: shared ? 'Sharing' : 'Collaborate',
+            icon: 'link',
+            onPress: onCollaborate,
+          } satisfies MenuAction,
+        ]
+      : []),
     { key: 'duplicate', label: 'Duplicate', icon: 'doc.on.doc', onPress: onDuplicate },
-    { key: 'delete', label: 'Delete', icon: 'trash', destructive: true, onPress: onDelete },
+    ...(!shared
+      ? [
+          {
+            key: 'delete',
+            label: 'Delete',
+            icon: 'trash',
+            destructive: true,
+            onPress: onDelete,
+          } satisfies MenuAction,
+        ]
+      : []),
   ];
 }

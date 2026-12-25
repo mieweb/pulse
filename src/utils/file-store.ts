@@ -185,6 +185,10 @@ export function deleteDraftDir(
     throw new Error(`Refusing to delete the folder of draft "${draftId}"`);
   const dir = new Directory(documentDir(), 'drafts', draftId);
   if (!dir.exists) return true;
+  // A legacy delete/retirement only knows SQL references. It cannot authorize removal of
+  // a working document, even if its current manifest is damaged or only recovery data remains.
+  const protectedNames = new Set(['pulse.yaml', 'pulse.yaml.previous', 'history']);
+  if (dir.list().some((entry) => protectedNames.has(entry.name))) return false;
   const prefix = `drafts/${draftId}/`;
   const kept = new Set(
     [...protectedPaths, ...heldMediaPaths()].filter((path) => path.startsWith(prefix)),
