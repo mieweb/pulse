@@ -252,7 +252,9 @@ export class DeviceLinks {
     const peer = this.devices?.find((d) => d.id === id);
     if (!peer || !this.devices) return;
     this.save(this.devices.filter((d) => d.id !== id));
-    if (this.connections.get(peer.channel) === 'connected') this.notifyUnlink(peer.channel);
+    const state = this.connections.get(peer.channel);
+    if (state === 'identified' || state === 'committed' || state === 'connected')
+      this.notifyUnlink(peer.channel);
     this.disconnect(peer.channel);
   }
 

@@ -305,6 +305,46 @@ it('keeps the original link on duplicate pairing or mismatched identity and can 
   expect(tablet.links.getSnapshot().devices).toHaveLength(1);
 });
 
+it.each(['identified', 'committed'])(
+  'removes both saved links when unlinking during a verified reconnect (%s)',
+  async (state) => {
+    const { phone, tablet, channel, linked, connect, stage, deliver } = pair();
+    connect();
+    await linked;
+    phone.emit(channel, 'close');
+    tablet.emit(channel, 'close');
+    stage();
+    if (state === 'committed') deliver(tablet, phone);
+    expect(phone.net.send).toHaveBeenLastCalledWith(
+      channel,
+      state === 'committed' ? 'committed' : 'ready',
+    );
+
+    phone.links.unlink(tablet.id);
+    expect(phone.net.send).toHaveBeenLastCalledWith(channel, 'unlink');
+    deliver(phone, tablet);
+    for (const peer of [phone, tablet]) {
+      expect(peer.links.getSnapshot().devices).toEqual([]);
+      expect(peer.store.load()).toEqual({ version: 1, devices: [] });
+      expect(peer.net.stop).toHaveBeenCalledWith(channel);
+    }
+  },
+);
+
+it.each(['waiting', 'open'])(
+  'keeps unlink local until the reconnecting peer is verified (%s)',
+  async (state) => {
+    const { phone, tablet, channel, linked, connect } = pair();
+    connect();
+    await linked;
+    phone.emit(channel, 'close');
+    if (state === 'open') phone.emit(channel, 'open');
+    phone.links.unlink(tablet.id);
+    expect(phone.net.send).not.toHaveBeenCalledWith(channel, 'unlink');
+    expect(phone.store.load()).toEqual({ version: 1, devices: [] });
+  },
+);
+
 it('cannot unlink a saved peer before confirming its identity on reconnect', async () => {
   const { phone, channel, linked, connect } = pair();
   connect();
