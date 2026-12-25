@@ -289,7 +289,7 @@ async function deleteDiscardedResources(
   knownToken?: string | null,
 ): Promise<void> {
   const urls = record.discardUrls.filter(
-    (url) => typeof url === 'string' && sameVault(url, record.server),
+    (url) => typeof url === 'string' && safeTusUrl(url, record.server),
   );
   if (urls.length) {
     // A recovered transfer has no token in memory. A Keychain read error leaves the journal
@@ -352,9 +352,21 @@ async function alreadyReceived(
   return true;
 }
 
-function sameVault(url: string, server: string): boolean {
+function safeTusUrl(raw: string, server: string, token?: string | null): boolean {
   try {
-    return new URL(url).origin === new URL(server).origin;
+    const url = new URL(raw);
+    const vault = new URL(server);
+    if (url.origin !== vault.origin || url.username || url.password) return false;
+    if (!token) return true;
+
+    // An opaque token can itself be "upload" or part of the configured Vault address.
+    // Check what the server added, excluding the fixed /upload/ before the resource id.
+    const prefix = vault.pathname.replace(/\/$/, '') + '/';
+    const path = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : url.pathname;
+    const resource = path.replace(/(^|\/)upload\/(?=[^/]+$)/, '$1');
+    return [resource, url.search.slice(1), url.hash.slice(1)].every(
+      (field) => !field.includes(token) && !decodeURIComponent(field).includes(token),
+    );
   } catch {
     return false;
   }
@@ -400,7 +412,7 @@ export async function transferPublish(
     const name = video ? await getDraftName(draftId) : undefined;
     checkPublishCancelled(signal);
     const settleCreate =
-      !part.tusUrl || !sameVault(part.tusUrl, destination.server) ? trackCreate(transfer) : null;
+      !part.tusUrl || !safeTusUrl(part.tusUrl, destination.server) ? trackCreate(transfer) : null;
     const meta = files[part.role];
     try {
       await uploadViaTus({
@@ -421,12 +433,7 @@ export async function transferPublish(
         uploadChunk: uploadPublishChunk,
         chunkSizeBytes: PUBLISH_CHUNK_BYTES,
         onResourceCreated(url) {
-          if (
-            !sameVault(url, destination.server) ||
-            (destination.token &&
-              (url.includes(destination.token) ||
-                url.includes(encodeURIComponent(destination.token))))
-          ) {
+          if (!safeTusUrl(url, destination.server, destination.token)) {
             throw new PublishFileError(
               'The Vault returned an unsafe upload address. Choose another Vault.',
             );

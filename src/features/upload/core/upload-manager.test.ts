@@ -1532,6 +1532,71 @@ describe('outbox jobs', () => {
     ]);
   });
 
+  it.each(['upload', 'vault.example.test', 'pulsevault'])(
+    'resumes a valid TUS Location when the opaque token is also part of the route or server (%s)',
+    async (token) => {
+      const { manager, library } = launchWithLibrary();
+      const id = 'opaque-token';
+      addDraft(library, id, null);
+      mockPrepareFiles.mockResolvedValueOnce(sendFiles(id));
+      jest
+        .mocked(mockReserve)
+        .mockResolvedValueOnce({ server: SERVER, artifactId: 'video-id', token });
+      const resource = SERVER + '/upload/video-id';
+      tusWith(() => {
+        throw new Error('Interrupted after create');
+      });
+      await publish(manager, id, SERVER);
+      await eventually(
+        () =>
+          manager.getDraftState(id).status === 'paused' || mockNotifyFailed.mock.calls.length > 0,
+      );
+      expect(mockNotifyFailed).not.toHaveBeenCalled();
+      mockUploadViaTus.mockClear().mockResolvedValueOnce({ resourceUrl: resource });
+      mockRequestViewLink.mockResolvedValueOnce({
+        url: SERVER + '/read',
+        expiresAt: Date.now() + 60000,
+      });
+      const reopened = launchWithLibrary(false).manager;
+      await reopened.prepareLaunch();
+      await eventually(() => reopened.getWatchLink(id)?.shareable === true);
+      expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
+      expect(mockUploadViaTus.mock.calls[0][0]).toMatchObject({ resumeUrl: resource, token });
+    },
+  );
+
+  it.each([
+    SERVER + '/upload/id?token=owner%2Fsecret',
+    SERVER + '/upload/id#owner/secret',
+    SERVER + '/upload/owner%2fsecret',
+    'https://name:password@vault.example.test/pulsevault/upload/id',
+    'https://other.example.test/pulsevault/upload/id',
+  ])('refuses an unsafe TUS Location before saving or sending media (%s)', async (resourceUrl) => {
+    const { manager, library } = launchWithLibrary();
+    const id = 'unsafe-location';
+    addDraft(library, id, null);
+    mockPrepareFiles.mockResolvedValueOnce(sendFiles(id));
+    jest
+      .mocked(mockReserve)
+      .mockResolvedValueOnce({ server: SERVER, artifactId: 'video-id', token: 'owner/secret' });
+    manager.registerToast(mockToast);
+    mockUploadViaTus.mockImplementationOnce(async (opts) => {
+      opts.onResourceCreated?.(resourceUrl);
+      return { resourceUrl };
+    });
+    await publish(manager, id, SERVER);
+    await eventually(
+      () => mockNotifyFailed.mock.calls.length > 0 || mockUploadViaTus.mock.calls.length > 1,
+    );
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.stringMatching(/unsafe upload address/i),
+      'error',
+    );
+    expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
+    expect(mockCancelTus).not.toHaveBeenCalled();
+    expect(manager.getDraftState(id).status).toBe('idle');
+  });
+
   it('unlocks a saved packed publication when its Vault rejects the format after relaunch', async () => {
     const { manager, library } = launchWithLibrary();
     const id = 'format-no-longer-supported';
