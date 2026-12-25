@@ -1224,6 +1224,22 @@ Tap items in playback order, then confirm the selection once. The system picker 
 selection badges, Add and Cancel. Pulse shows the import count on the existing **+** button. Undo
 removes the clips from that selection together.
 
+On iPhone and iPad, Photos can download selected originals from iCloud while the picker prepares
+the files. Large videos may use cellular data depending on device settings. If Photos needs the
+original, Pulse suggests opening the item in Photos first. A connection failure has separate
+retry guidance. See the [Photos import troubleshooting steps](../pages/support.html#photos-import).
+
+An iPad Pro 11-inch simulator (iPadOS 27.3) added one local three-second video from the recorder
+and another from the editor. The timeline contained both clips. An iPhone 16 simulator (iOS 26.0)
+rendered the error banner with simulated Photos errors at standard and Accessibility Medium sizes.
+Both messages fit. The banners have no required actions. On a physical iPad, the tester confirmed
+that the previously failing import worked in Pulse Nearby 2.10.3 build 6. The retest did not
+establish whether Photos downloaded the original or used a cached copy. Spoken VoiceOver and
+physical reach with either hand on a phone remain unverified.
+[Previous message](../screenshots/validation/ordered-media/photos-before.png) ·
+[Original in iCloud](../screenshots/validation/ordered-media/photos-after.png) ·
+[Connection failure](../screenshots/validation/ordered-media/photos-after-network.png)
+
 On an iPhone 17 Pro simulator running iOS 26.0 at standard text size, deselecting an item updated
 the selection numbers. Adding the remaining red video, yellow photo and blue video inserted them
 in that order before the existing clip. One Undo removed all three and Redo restored them in order.

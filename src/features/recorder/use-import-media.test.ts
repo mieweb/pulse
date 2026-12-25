@@ -1,5 +1,6 @@
-import { beforeEach, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import type { ImagePickerAsset, launchImageLibraryAsync } from 'expo-image-picker';
+import { Platform } from 'react-native';
 
 import { END } from '@/core/clip-anchor';
 import type { addMediaClips } from './add-media-clips';
@@ -15,15 +16,14 @@ const mockAdd = jest.fn<typeof addMediaClips>();
 jest.mock('./add-media-clips', () => ({
   addMediaClips: (...args: Parameters<typeof addMediaClips>) => mockAdd(...args),
 }));
-const mockPermission = jest.fn<() => Promise<boolean>>();
-jest.mock('./photos-access', () => ({ usePhotosAccess: () => mockPermission }));
+const mockPermission = jest.fn<() => Promise<{ granted: boolean; accessPrivileges: string }>>();
+jest.mock('expo-media-library', () => ({ usePermissions: () => [null, mockPermission] }));
 const mockDelete = jest.fn();
 jest.mock('@/utils/file-store', () => ({ deleteQuietly: (uri: string) => mockDelete(uri) }));
 const mockToast = jest.fn();
 jest.mock('@/features/toast/toast-provider', () => ({
   useToast: () => ({ showToast: mockToast }),
 }));
-jest.mock('./import-log', () => ({ importLog: { info: () => {}, warn: () => {} } }));
 const mockAlert = jest.fn();
 let mockAppStateChange: (state: string) => void;
 const mockRemove = jest.fn();
@@ -51,9 +51,9 @@ jest.mock('react', () => ({
   useState: () => [null, mockSetProgress],
 }));
 
-function picker() {
+function picker(screen: 'editor' | 'recorder' = 'editor') {
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Exercise one hook instance with controlled native events.
-  return useImportMedia().importMedia;
+  return useImportMedia(screen).importMedia;
 }
 const anchor = () => END;
 const mixed: ImagePickerAsset[] = [
@@ -63,8 +63,11 @@ const mixed: ImagePickerAsset[] = [
 ];
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(console, 'info').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  Platform.OS = 'ios';
   mockAppState = 'active';
-  mockPermission.mockResolvedValue(true);
+  mockPermission.mockResolvedValue({ granted: true, accessPrivileges: 'limited' });
   mockPick.mockResolvedValue({ canceled: false, assets: mixed });
   mockAdd.mockResolvedValue({
     draftId: 'd',
@@ -72,6 +75,9 @@ beforeEach(() => {
     skipped: [],
     cancelled: false,
   });
+});
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 it('opens one ordered picker and hands off every item in the selection order', async () => {
@@ -84,6 +90,8 @@ it('opens one ordered picker and hands off every item in the selection order', a
       allowsMultipleSelection: true,
       orderedSelection: true,
       selectionLimit: 20,
+      preferredAssetRepresentationMode: 'current',
+      shouldDownloadFromNetwork: true,
     }),
   );
   expect(mockAdd).toHaveBeenCalledTimes(1);
@@ -98,6 +106,128 @@ it('opens one ordered picker and hands off every item in the selection order', a
   );
   expect(mockDelete.mock.calls).toEqual(mixed.map(({ uri }) => [uri]));
   expect(mockToast).not.toHaveBeenCalled();
+  expect(console.info).toHaveBeenCalledWith('[import] Photos access: limited');
+  expect(console.info).toHaveBeenCalledWith(expect.stringContaining('video, image, video'));
+  expect(JSON.stringify(jest.mocked(console.info).mock.calls)).not.toMatch(/z\.mov|a\.heic|b\.mp4/);
+});
+
+it('keeps the Android picker independent of iOS Photos access and download options', async () => {
+  Platform.OS = 'android';
+  await picker()('d', anchor);
+  expect(mockPermission).not.toHaveBeenCalled();
+  expect(mockPick.mock.calls[0][0]?.shouldDownloadFromNetwork).toBeFalsy();
+});
+
+it.each<[number, string, string]>([
+  [3164, 'Original is in iCloud', 'Download it in Photos, then try again.'],
+  [3169, 'Photos couldn’t download the original', 'Check your connection and try again.'],
+])(
+  'identifies Photos error %i before any clips arrive and permits a retry',
+  async (code, title, message) => {
+    const run = picker('recorder');
+    const error = new Error(
+      `UnexpectedException: The operation couldn’t be completed. (PHPhotosErrorDomain error ${code}.)`,
+    );
+    mockPick.mockRejectedValueOnce(Object.assign(error, { code: 'ERR_UNEXPECTED' }));
+    await run('d', anchor);
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockSetProgress).toHaveBeenLastCalledWith(null);
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /\[import\] import failed after 0 of 0 .*recorder, library, stage=picker, state=active.*code=ERR_UNEXPECTED.*PHPhotosErrorDomain/,
+      ),
+    );
+    expect(mockToast).toHaveBeenCalledWith({ kind: 'error', title, message });
+    mockPick.mockResolvedValueOnce({ canceled: false, assets: [mixed[0]] });
+    await run('d', anchor);
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  ['Error Domain=PHPhotosErrorDomain Code=3303', 'Photos can’t find the original'],
+  ['Impossible de terminer (PHPhotosErrorDomain erreur 3305.)', 'Not enough storage'],
+  ['(PHPhotosErrorDomain-Fehler 3164.)', 'Original is in iCloud'],
+  ['(NSURLErrorDomain-Fehler -1009.)', 'Photos couldn’t download the original'],
+  ['(NSCocoaErrorDomain-Fehler 640.)', 'Not enough storage'],
+  ['NSCocoaErrorDomain error -640', 'Photos couldn’t load the selection'],
+  ['NSURLErrorDomain error 1009', 'Photos couldn’t load the selection'],
+  ['PHPhotosErrorDomain error -3072', 'Photos couldn’t load the selection'],
+  ['NSCocoaErrorDomain error 640', 'Not enough storage'],
+  ['PHPhotosErrorDomain error 3311', 'Photos access is restricted'],
+  ['Error Domain=NSURLErrorDomain Code=-1009', 'Photos couldn’t download the original'],
+  ['AnotherDomain error 3164', 'Photos couldn’t load the selection'],
+])('explains %s without displaying technical details', async (why, title) => {
+  mockPick.mockRejectedValueOnce(new Error(why));
+  await picker()('d', anchor);
+  expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title }));
+  expect(mockAdd).not.toHaveBeenCalled();
+});
+
+it('keeps a failed background download visible on return, with a structured Photos error', async () => {
+  mockPick.mockImplementationOnce(async () => {
+    mockAppState = 'background';
+    throw { domain: 'PHPhotosErrorDomain', code: 3169, userInfo: { file: 'private.mov' } };
+  });
+  await picker()('d', anchor);
+  expect(mockAlert).toHaveBeenCalledWith(
+    'Photos couldn’t download the original',
+    'Check your connection and try again.',
+  );
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(JSON.stringify(jest.mocked(console.warn).mock.calls)).not.toContain('private.mov');
+});
+
+it.each(['PHPhotosErrorDomain error 3072', '(PHPhotosErrorDomain-Fehler 3072.)'])(
+  'keeps a cancelled Photos request silent for %s',
+  async (why) => {
+    mockPick.mockRejectedValueOnce(new Error(why));
+    await picker()('d', anchor);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(mockAlert).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(mockSetProgress).toHaveBeenLastCalledWith(null);
+  },
+);
+
+it('explains an empty selection returned without cancellation', async () => {
+  mockPick.mockResolvedValueOnce({ canceled: false, assets: [] });
+  await picker()('d', anchor);
+  expect(mockToast).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'Photos couldn’t load the selection' }),
+  );
+  expect(mockAdd).not.toHaveBeenCalled();
+});
+
+it('distinguishes access failures from picker errors even when no assets were returned', async () => {
+  mockPermission.mockRejectedValueOnce(new Error('Access check failed'));
+  await picker()('d', anchor);
+  expect(mockPick).not.toHaveBeenCalled();
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('stage=photos-access'));
+  expect(mockToast).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'Couldn’t check Photos access' }),
+  );
+});
+
+it('ignores a failed download after the importing screen has closed', async () => {
+  mockPick.mockImplementationOnce(async () => {
+    mockUnmount();
+    throw new Error('PHPhotosErrorDomain error 3169');
+  });
+  await picker()('d', anchor);
+  expect(mockAlert).not.toHaveBeenCalled();
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(mockAdd).not.toHaveBeenCalled();
+});
+
+it('keeps other domains and post-picker failures separate from Photos download failures', async () => {
+  mockAdd.mockRejectedValueOnce(new Error('OSStatus error 3164'));
+  await picker()('d', anchor);
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('stage=timeline'));
+  expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ message: 'Try again.' }));
+  expect(mockDelete).toHaveBeenCalledTimes(3);
 });
 
 it('keeps the timeline untouched on picker cancel and lets the next selection through', async () => {

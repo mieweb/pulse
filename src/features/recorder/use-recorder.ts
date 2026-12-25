@@ -297,7 +297,7 @@ export function useRecorder(
   // this we'd finalize and open a background task twice for one clip.
   const backgroundFinalizingRef = useRef(false);
   const unmountedRef = useRef(false);
-  const media = useImportMedia();
+  const media = useImportMedia('recorder');
   // Own the picker and conversion through completion so unmount cleanup waits for any clip write.
   const importRunningRef = useRef(false);
   const stillWrites = useRef<Promise<void> | null>(null);
