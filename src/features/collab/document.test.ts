@@ -114,6 +114,22 @@ it('keeps a delayed dependency, pending deletion and exact delivery IDs across c
   expect(reopen().pending).toEqual([deletion]);
 });
 
+it('never enrolls over a different seed, later local edits, or a recovery copy', () => {
+  const doc = create();
+  const initial = doc.update(doc.revision.history[0]);
+  const enroll = (seed = initial) => PulseDocument.join(folder, seed, () => {});
+  expect(() => enroll(new Uint8Array([1, 2]))).toThrow('already saved');
+  doc.commit(['renameProject', 'Private edit']);
+  const edited = file.textSync();
+  expect(() => enroll()).toThrow('already saved');
+  expect(file.textSync()).toBe(edited);
+  file.write('damaged');
+  expect(reopen().recovered).toBe(true);
+  expect(() => enroll()).toThrow('already saved');
+  expect(file.textSync()).toBe('damaged');
+  expect(publish).toHaveBeenCalledTimes(2);
+});
+
 it('rejects a stale writer, including a no-op, without returning an unsaved update', () => {
   const winner = create();
   const stale = reopen();

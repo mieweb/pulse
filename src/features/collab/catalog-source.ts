@@ -16,22 +16,20 @@ export const readDocument: DocumentReader = (location, id, previous) => {
     throw new Error('Invalid document location');
   const file = new File(documentDir(), location);
   const yaml = file.textSync();
-  if (!/^format: pulse-document\r?$/m.test(yaml)) {
-    if (previous) throw new Error('Document marker has disappeared');
-    return null;
-  }
+  if (!/^format: pulse-document\r?$/m.test(yaml)) return null;
   // Hash the exact manifest. A hand-edited title can leave the history digest unchanged.
   const revision = digest(yaml);
   if (revision === previous) return 'unchanged';
   const doc = PulseDocument.open(file.parentDirectory);
-  if (doc.recovered || file.textSync() !== yaml) throw new Error('Unverified document revision');
+  if (file.textSync() !== yaml) throw new Error('Unverified document revision');
   // Ask the transfer/replication enumerator for each owner separately. Narration belongs
   // to the project, while stills, baked originals and stabilization sources belong to beats.
   const manifest = doc.revision;
   return {
     id: manifest.id,
     title: manifest.title || 'Untitled',
-    revision,
+    revision: doc.recovered ? manifest.revision : revision,
+    recovered: doc.recovered,
     assetIds: referencedAssets({ ...manifest, beats: [] }),
     beats: manifest.beats.map((beat, index) => ({
       id: beat.id,
@@ -53,8 +51,8 @@ const projectsWithDocuments = withDocuments(readDocument, (assetId, id) =>
   /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(assetId) ? `drafts/${id}/media/${assetId}` : null,
 );
 
-export const librarySource: CatalogSource = async (files, signal) => {
-  const projects = await projectsWithDocuments(files, signal);
+export const librarySource: CatalogSource = async (files, signal, scan) => {
+  const projects = await projectsWithDocuments(files, signal, scan);
   // Keep the local editor's row as a fallback if the working document is
   // unavailable. Once verified, the document supplies the authoritative beats.
   const projections = new Set<string>();

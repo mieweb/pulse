@@ -57,11 +57,7 @@ const store = {
   },
   list: () => fs.readdirSync(permissions).filter((name) => /^[a-f0-9]{32}$/.test(name)),
   open: (id) => PulseDocument.open(projectFolder(id)),
-  join(id, seed, check) {
-    const folder = projectFolder(id);
-    if (folder.exists) throw new Error('Project already exists.');
-    return PulseDocument.join(folder, seed, check);
-  },
+  join: (id, seed, check) => PulseDocument.join(projectFolder(id), seed, check),
   media: originals,
 };
 const room = new RoomFamily(nearby, store);
@@ -116,6 +112,12 @@ function publish(error) {
   output(state);
 }
 room.subscribe(() => publish());
+function importTarget(project) {
+  const current = room.getSnapshot().current;
+  if (!current || current.left || current.id !== project) throw new Error('Project changed.');
+  return current;
+}
+
 async function command(message) {
   const { op } = message;
   switch (op) {
@@ -162,12 +164,11 @@ async function command(message) {
     case 'cancelJoin':
       return room.cancelJoin();
     case 'addVideo': {
-      const { id } = room.getSnapshot().current;
+      const { project } = message;
+      importTarget(project);
       if (!Number.isFinite(message.durationMs) || message.durationMs <= 0) throw new Error();
-      const assetId = await stageOriginal(id, message.path);
-      const current = room.getSnapshot().current;
-      if (current.id !== id) throw new Error();
-      const beats = current.revision.beats;
+      const assetId = await stageOriginal(project, message.path);
+      const { beats } = importTarget(project).revision;
       room.edit(
         [
           'insertAfter',

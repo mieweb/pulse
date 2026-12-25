@@ -75,6 +75,22 @@ export class PulseDocument {
   }
 
   static join(directory: Directory, initial: Uint8Array, validate: (revision: Manifest) => void) {
+    // Room has already checked that this device has no saved membership. A
+    // failed permission write can leave the verified welcome seed on disk.
+    // Resume only that exact seed, never a local edit or recovery revision.
+    if (directory.exists) {
+      const doc = this.open(directory);
+      const revision = doc.revision;
+      if (
+        doc.recovered ||
+        revision.history.length !== 1 ||
+        revision.history[0] !== digest(initial) ||
+        revision.pending.length
+      )
+        throw new Error('A different Pulse is already saved here.');
+      validate(revision);
+      return doc;
+    }
     return this.initialize(directory, Replica.fromUpdate(initial), [], validate);
   }
 

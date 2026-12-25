@@ -7,8 +7,12 @@ import { cutBounds } from './editor-metadata';
 import { sharing } from './sharing';
 import { Field, Page, Row, useOperation, type Beat } from './sharing-controls';
 
-/** Parse exact milliseconds. Accept either decimal separator but reject partial or rounded input. */
-export function parseTime(text: string) {
+const seconds = (ms: number) => String(ms / 1000);
+
+/** Keep an untouched proposal exact, including sub-millisecond frame boundaries.
+ * Manually entered seconds must resolve to whole milliseconds. */
+export function parseTime(text: string, proposedMs?: number) {
+  if (proposedMs !== undefined && text === seconds(proposedMs)) return proposedMs;
   const match = /^(\d+)(?:[.,](\d{1,3}))?$/.exec(text.trim());
   if (!match) return null;
   const ms = Number(match[1]) * 1000 + Number((match[2] ?? '').padEnd(3, '0'));
@@ -19,14 +23,14 @@ const range = ({ startMs, endMs }: Pick<Beat, 'startMs' | 'endMs'>) =>
 
 export function ResolveTrim({ beat, onBack }: { beat: Beat; onBack: () => void }) {
   const stamp = JSON.stringify([beat.startMs, beat.endMs, beat.conflicts.map((cut) => cut.id)]);
-  const [base, setBase] = useState(stamp);
+  const [base, setBase] = useState({ stamp, startMs: beat.startMs, endMs: beat.endMs });
   const [chosen, setChosen] = useState(false);
-  const [start, setStart] = useState(String(beat.startMs / 1000));
-  const [end, setEnd] = useState(String(beat.endMs / 1000));
+  const [start, setStart] = useState(seconds(beat.startMs));
+  const [end, setEnd] = useState(seconds(beat.endMs));
   const op = useOperation();
-  const from = parseTime(start);
-  const to = parseTime(end);
-  const stale = stamp !== base;
+  const from = parseTime(start, base.startMs);
+  const to = parseTime(end, base.endMs);
+  const stale = stamp !== base.stamp;
   const bounds = cutBounds(beat.editor, beat.sourceDurationMs);
   const valid =
     from !== null &&
@@ -36,10 +40,10 @@ export function ResolveTrim({ beat, onBack }: { beat: Beat; onBack: () => void }
     to <= bounds.endMs &&
     !bounds.locked;
   const choose = (cut: Pick<Beat, 'startMs' | 'endMs'>) => {
-    setBase(stamp);
+    setBase({ stamp, startMs: cut.startMs, endMs: cut.endMs });
     setChosen(true);
-    setStart(String(cut.startMs / 1000));
-    setEnd(String(cut.endMs / 1000));
+    setStart(seconds(cut.startMs));
+    setEnd(seconds(cut.endMs));
   };
   return (
     <Page

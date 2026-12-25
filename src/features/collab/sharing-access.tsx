@@ -163,11 +163,23 @@ export function Access({
       </Page>
     );
   }
+  // The list can extend above thumb reach. Keep a path through every conflict
+  // in the footer, including when Export opens this screen on a long project.
+  const nextTrim = session.revision.beats.find((beat) => beat.conflicts.length);
   return (
     <Page
       title="Sharing"
       back={onBack}
       backLabel="Done"
+      action={
+        nextTrim
+          ? {
+              label: 'Choose trim',
+              disabled: busy,
+              onPress: () => setPanel({ kind: 'trim', id: nextTrim.id }),
+            }
+          : undefined
+      }
       error={error || syncError || invitationError}>
       <Status session={session} />
       {waiting && (

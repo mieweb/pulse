@@ -32,6 +32,9 @@ record. Files discovered without that record stay visible in the catalog.
 The scanner checks the active library after launch, on resume, when opening the browser and
 after relevant database or root folder changes. Use **Rescan** for outside changes deep inside
 a subfolder. An inaccessible folder keeps its last known listing with an unavailable status.
+If a document fails verification, the scanner marks that document unavailable and continues
+checking other projects and files. It keeps the last verified listing or, without a cached listing,
+uses a verified recovery revision when available. A successful rescan clears the warning.
 Scanning never adds beats, uploads files, relinks by basename or authorizes deletion.
 
 The iPhone 17 Pro simulator with iOS 27.3 shows [Home before](images/library-catalog/before.png),
@@ -52,7 +55,11 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
    invitation claims it. Unused invitations expire after ten minutes.
 3. From then on, open the project from Home like any other video. Record more footage with the
    normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
-   under **More** on a narrow screen. Use it to review competing trims before exporting.
+   under **More** on a narrow screen. Export from the camera or editor checks the latest saved
+   edits first. If trims conflict or recordings are still arriving, **Sharing** opens instead.
+   Use **Choose trim** at the bottom to review each conflict. Selecting a proposal keeps its
+   exact timing, even between milliseconds. Once conflicts are resolved and recordings have
+   arrived, return and tap **Export** again.
 4. All enrolled projects reconnect while Pulse is open, even when you view another project.
    If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
    edits and recordings. Incoming edits appear in place when the recordings are available.

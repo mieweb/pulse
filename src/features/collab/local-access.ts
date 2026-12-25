@@ -72,10 +72,6 @@ export const localStore: RoomStore = {
   save,
   access: read,
   open: (id) => PulseDocument.open(projectFolder(id)),
-  join(id, seed, validate) {
-    const folder = projectFolder(id);
-    if (folder.exists) throw new Error('A project with this identity is already saved here.');
-    return PulseDocument.join(folder, seed, validate);
-  },
+  join: (id, seed, validate) => PulseDocument.join(projectFolder(id), seed, validate),
   media: originals,
 };

@@ -1168,7 +1168,6 @@ export function EditorScreen({
   };
   const openExport = () => {
     if (voiceoverMode || voiceover.busy || splitting.current) return;
-    if (collaboration?.blockedExport) return openSharing();
     if (clips.length > 0) openOver(() => onExport(draftId), callouts.waitForDetection);
   };
 

@@ -13,6 +13,7 @@ import {
   type Member,
 } from './access';
 import type { Command, PulseDocument } from './document';
+import { Inventory } from './inventory';
 import type { NearbyTransport, NearbyEvent } from './nearby';
 import type { originals } from './originals';
 import {
@@ -90,7 +91,7 @@ export class Room {
   private joining?: Joining;
   private links = new Map<string, Link>();
   private connected = new Set<string>();
-  private inventories = new Map<string, Set<string>>();
+  private inventories = new Map<string, Inventory>();
   private requested = new Map<string, string>();
   private download?: { channel: string; id: string; offset: number; total?: number };
   private unavailable = new Map<string, Set<string>>();
@@ -137,7 +138,7 @@ export class Room {
       const waiting = revision.pending.length;
       const ready = connected.every((l) => {
         const inventory = this.inventories.get(l.channel);
-        return inventory && revision.history.every((id) => inventory.has(id));
+        return inventory?.complete && revision.history.every((id) => inventory.ids.has(id));
       });
       const syncing = this.requested.size > 0 || waiting > 0 || !ready;
       const status = doc.recovered
@@ -506,10 +507,12 @@ export class Room {
     if (this.authorized(channel))
       this.net.send(channel, wire({ project: this.require().access.id, message }));
   }
+  private offer(channel: string) {
+    const frame = this.inventories.get(channel)?.offer(this.require().revision.history);
+    if (frame) this.send(channel, frame);
+  }
   private announce(except?: string) {
-    for (const channel of this.connected)
-      if (channel !== except)
-        this.send(channel, { type: 'have', ids: this.require().revision.history });
+    for (const channel of this.connected) if (channel !== except) this.offer(channel);
   }
   private commit(command: Command, media: string[] = []) {
     const s = this.require();
@@ -600,12 +603,13 @@ export class Room {
       );
       return;
     }
-    const { access, revision } = this.require();
+    const { access } = this.require();
     if (type === 'open') {
       this.disconnected(channel);
       this.connected.add(channel);
+      this.inventories.set(channel, new Inventory());
       this.routes(channel);
-      this.send(channel, { type: 'have', ids: revision.history });
+      this.offer(channel);
       this.publish(null);
       return;
     }
@@ -641,15 +645,19 @@ export class Room {
         if (access.self?.channel === channel) this.detach();
         break;
       case 'have': {
-        const inventory = new Set(frame.ids);
-        this.inventories.set(channel, inventory);
+        const inventory = this.inventories.get(channel)!;
+        inventory.accept(frame);
         // If a receipt was lost the next authenticated inventory proves the other device
         // reopened those exact bytes. Never acknowledge a sequence number or an entire batch.
-        const persisted = revision.pending.filter((id) => inventory.has(id));
+        const persisted = revision.pending.filter((id) => inventory.ids.has(id));
         if (persisted.length) this.commit(['acknowledge', persisted]);
         this.fetchRecord(channel);
         break;
       }
+      case 'pageRead':
+        this.inventories.get(channel)!.resume(frame.offset);
+        this.offer(channel);
+        return;
       case 'want':
         if (!revision.history.includes(frame.id)) throw new Error();
         this.send(channel, { type: 'record', id: frame.id, bytes: encode(s.doc.update(frame.id)) });
@@ -669,7 +677,7 @@ export class Room {
       }
       case 'saved':
         if (!revision.history.includes(frame.id)) throw new Error();
-        this.inventories.get(channel)?.add(frame.id);
+        this.inventories.get(channel)?.ids.add(frame.id);
         if (revision.pending.includes(frame.id)) this.commit(['acknowledge', [frame.id]]);
         break;
       case 'read': {
@@ -745,12 +753,14 @@ export class Room {
     const have = this.inventories.get(channel);
     if (!have || this.requested.has(channel) || !this.authorized(channel)) return;
     const local = new Set(this.require().revision.history);
-    for (const id of have) {
+    for (const id of have.ids) {
       if (local.has(id)) continue;
       this.requested.set(channel, id);
       this.send(channel, { type: 'want', id });
       return;
     }
+    const receipt = have.finishPage();
+    if (receipt) this.send(channel, receipt);
   }
   private fetchMedia() {
     const session = this.session;
@@ -760,7 +770,7 @@ export class Room {
       for (const channel of this.connected) {
         if (
           !this.authorized(channel) ||
-          !this.inventories.has(channel) ||
+          !this.inventories.get(channel)?.complete ||
           this.requested.has(channel) ||
           this.unavailable.get(channel)?.has(id)
         )

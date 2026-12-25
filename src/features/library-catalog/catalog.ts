@@ -18,6 +18,7 @@ export type CatalogProject = {
 export type CatalogSource = (
   files?: readonly CatalogFile[],
   signal?: AbortSignal,
+  scan?: { previous: Catalog | null; unavailable: (path: string) => void },
 ) => Promise<readonly CatalogProject[]>;
 
 export type CatalogFile = {

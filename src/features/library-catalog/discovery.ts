@@ -60,8 +60,13 @@ export async function discover(
     }
   }
   if (signal.aborted) return null;
-  // Only freshly discovered files are candidates for document verification.
-  let projects = await source(files, signal);
+  // A readable file can fail document verification. Keep its fresh file metadata
+  // separate from unreadable paths where we need to retain the previous file row.
+  const unverified: string[] = [];
+  let projects = await source(files, signal, {
+    previous,
+    unavailable: (path) => unverified.push(path),
+  });
   if (absentRoot && projects.length) unknown.push('drafts');
   if (unknown.length && previous) {
     for (const file of previous.files) if (unavailable(file.path, unknown)) files.push(file);
@@ -72,6 +77,7 @@ export async function discover(
     }
     projects = Array.from(retained.values());
   }
+  unknown.push(...unverified);
   files.sort((a, b) => a.path.localeCompare(b.path));
   return signal.aborted ? null : { projects, files, unknown: unknown.sort() };
 }

@@ -23,6 +23,7 @@ import { PulseDocument } from './document';
 import { localStore } from './local-access';
 import type { NearbyEvent, NearbyTransport } from './nearby';
 import { originals } from './originals';
+import * as protocol from './protocol';
 import {
   checkRecordSize,
   encode,
@@ -377,6 +378,50 @@ it.each(['bad digest', 'disk full'])(
   },
 );
 
+it('restarts paging on reconnect, drains missing edits and keeps page flow separate from delivery', async () => {
+  // Use a one-record page so every advertised ID has an actual file on disk.
+  const limit = jest.replaceProperty(protocol, 'inventoryPageSize', 1);
+  try {
+    await room.open(project);
+    const doc = reopened();
+    const [seed] = doc.revision.history;
+    const remote = PulseDocument.join(new Directory(root, 'peer'), doc.update(seed), () => {});
+    remote.commit(['renameProject', 'Peer']);
+    const [{ id, bytes }] = remote.pending;
+    room.edit(['renameProject', 'Local']);
+    const [pending] = reopened().pending;
+    const { channel } = editor;
+    const last = () => parseMessage(project, radio.sent(channel).at(-1)!);
+    const first: Message = { type: 'have', ids: [seed], page: { offset: 0, more: true } };
+    await radio.deliver(channel, 'open');
+    expect(last()).toEqual(first);
+    await radio.deliver(channel, 'close');
+    await radio.deliver(channel, 'open');
+    expect(last()).toEqual(first);
+    await radio.deliver(channel, first);
+    expect(last()).toEqual({ type: 'pageRead', offset: 1 });
+    await radio.deliver(channel, { type: 'pageRead', offset: 1 });
+    expect(last()).toEqual({ type: 'have', ids: [pending.id], page: { offset: 1, more: false } });
+    await radio.deliver(channel, { type: 'pageRead', offset: 2 });
+    expect(reopened().pending).toEqual([pending]);
+    await radio.deliver(channel, { type: 'have', ids: [id], page: { offset: 1, more: false } });
+    expect(last()).toEqual({ type: 'want', id });
+    radio.send.mockClear();
+    await radio.deliver(channel, { type: 'record', id, bytes: encode(bytes) });
+    expect(radio.sent(channel).map((frame) => parseMessage(project, frame))).toEqual([
+      { type: 'saved', id },
+      { type: 'pageRead', offset: 2 },
+    ]);
+    expect(reopened().revision.history).toContain(id);
+    expect(room.getSnapshot().current?.activity).toBe('Syncing');
+    await radio.deliver(channel, { type: 'saved', id: pending.id });
+    expect(reopened().pending).toHaveLength(0);
+    expect(room.getSnapshot().current?.activity).toBe('Synced');
+  } finally {
+    limit.restore();
+  }
+});
+
 it('retries a lost receipt on reconnect and clears only the records proven present', async () => {
   await room.open(project);
   await radio.deliver(editor.channel, 'open');
@@ -542,6 +587,62 @@ it('joins once with the test scheme and uses only the saved member key through e
   await room.start();
   expect(radio.links.size).toBe(0);
   expect(room.get(project)?.getSnapshot().current?.left).toBe(true);
+});
+
+it('resumes only a matching unclaimed invitation after a failed permission save and restart', async () => {
+  room.dispose();
+  const id = randomId();
+  const source = PulseDocument.create(new Directory(root, 'source'), {
+    id,
+    owner,
+    title: 'Invited',
+    beats: [],
+  });
+  const seed = encode(source.update(source.revision.history[0]));
+  const enroll = async (member: Member, expectedError?: string, welcomeOwner = owner) => {
+    const token = makeInvitation(Date.now());
+    const joining = room.join(token.code, member.name);
+    const result = expectedError ? expect(joining).rejects.toThrow(expectedError) : joining;
+    await radio.deliver(token.channel, 'open');
+    await radio.deliver(token.channel, {
+      type: 'welcome',
+      project: id,
+      owner: welcomeOwner,
+      member,
+      seed,
+    });
+    await result;
+    expect(
+      radio
+        .sent(token.channel)
+        .map(parsePairing)
+        .map((frame) => frame.type),
+    ).toEqual(expectedError ? ['join'] : ['join', 'accepted']);
+  };
+  room = new RoomFamily(radio, {
+    ...localStore,
+    save: () => {
+      throw new Error('Keychain unavailable');
+    },
+  });
+  await enroll(editor, 'Couldn’t join');
+  expect(localStore.access(id)).toBeNull();
+  expect(radio.links.size).toBe(0);
+  expect(localStore.open(id).revision.title).toBe('Invited');
+  room.dispose();
+  room = new RoomFamily(radio, localStore);
+  await room.start();
+  expect(room.get(id)).toBeUndefined();
+  publish.mockClear();
+  await enroll(editor, 'Couldn’t join', { ...owner, id: randomId() });
+  expect(localStore.access(id)).toBeNull();
+  const retry = { ...editor, ...key() };
+  await enroll(retry);
+  expect(localStore.access(id)?.self).toEqual(retry);
+  expect([...radio.links]).toEqual([[retry.channel, false]]);
+  await enroll(editor, 'already on this device');
+  expect(localStore.access(id)?.self).toEqual(retry);
+  expect(publish).not.toHaveBeenCalled();
 });
 
 it('will not replace or stop another timeline’s transport when given its own invitation', async () => {

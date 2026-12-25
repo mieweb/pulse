@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { db } from '@/db/client';
 import { findLinkedProject, readEditorLink, saveEditorLink } from '@/db/editor-link';
+import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { displayName, randomId } from './access';
 import { prepareSharedDraft, readEditorRows, recoverPrivateDraft } from './draft-bridge';
 import { initialLink, syncEditor, type EditorSync } from './editor-sync';
@@ -11,6 +12,7 @@ import { nearby } from './nearby';
 import { OversizedUpdateError } from './protocol';
 import type { Room, SharingState as Rooms } from './room';
 import { RoomFamily } from './room-family';
+import { sharingIssue } from './sharing-view';
 
 type Project = Rooms['projects'][number] &
   Pick<NonNullable<Rooms['current']>, 'role' | 'left' | 'status' | 'activity' | 'recovered'> & {
@@ -71,6 +73,7 @@ function synchronize(room: Room) {
         try {
           const result = await syncEditor(room);
           if (result.retry) {
+            projections.set(id, { ...previous, retry: true });
             schedule();
             continue;
           }
@@ -159,6 +162,24 @@ async function open(id: string) {
   await synchronize(family.get(id)!);
 }
 
+/** The merge starts on mount. Wait for camera/editor writes and the trailing
+ * projection, then return the project to review in Sharing if export is blocked. */
+async function prepareExport(draftId: string): Promise<string | undefined> {
+  await flushDraftWrites();
+  await creating.get(draftId);
+  const id = findLinkedProject(draftId);
+  if (!id) return;
+  if (!family.get(id)) await start(); // A restored export route can precede the library scan.
+  const room = family.get(id);
+  if (!room) return id;
+  await synchronize(room);
+  while (running.has(room)) await running.get(room);
+  const project = snapshot.projects.find((entry) => entry.id === id);
+  if (!project || project.draftId !== draftId || sharingIssue(project)) return id;
+  // A deferred projection still describes the previous cut. Never treat it as ready.
+  if (projections.get(id)?.retry) throw new Error('Wait for pending editor changes.');
+}
+
 async function create(draftId: string, ownerName: string) {
   const linked = findLinkedProject(draftId);
   if (linked) return open(linked);
@@ -186,6 +207,7 @@ export const sharing = {
   },
   start,
   open,
+  prepareExport,
   create(draftId: string, ownerName: string) {
     const pending = creating.get(draftId);
     if (pending) return pending;

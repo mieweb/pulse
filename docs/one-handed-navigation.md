@@ -24,12 +24,15 @@ simulator, including during the frame comparison and offline export.
 | Follow a remote edit | The iPhone paused [1.9 seconds into the first clip](images/nearby/timeline/final-01-paused.png). The Mac moved the eight-second clip ahead of it. [At 9.9 seconds](images/nearby/timeline/final-02-reordered.png) the preview pixels matched and the editor stayed paused. |
 | Add a recording | [The compact camera](images/nearby/timeline/final-camera.png) showed the current beats and insertion point. Close [returned to the paused editor](images/nearby/timeline/final-camera-return.png) at 9.9 seconds. The simulator had no capture device. |
 | Export while offline | With the Mac disconnected, [the normal export](images/nearby/timeline/export-complete.png) produced a 14.000-second MP4 from both clips. The test stopped before sharing or saving to Photos. |
+| Resolve competing trims before export | On a three-clip test pattern with two pending trims, Camera → More → Export [previously offered the old 12-second movie](images/nearby/timeline/conflict-before.png). [Sharing now opens](images/nearby/timeline/conflict-after.png) from both the camera and editor. The bottom **Choose trim** button opens [the proposals](images/nearby/timeline/choose-trim.png). Resolving to 1.2005–2.8005 seconds preserved both endpoints in the document. [The next export](images/nearby/timeline/conflict-resolved.png) measured 8.600 seconds. |
 | Recover after a damaged save | [Save private draft](images/nearby/timeline/recovery.png) copied the verified previous cut to [Home](images/nearby/timeline/recovered-home.png). The [private copy](images/nearby/timeline/recovered-editor.png) opened with three covers and matching media. The original opened recovery from its card and menu. All seven shared files stayed intact. |
 | End access | [Sharing](images/nearby/timeline/owner-sharing.png) → [End sharing confirmation](images/nearby/timeline/end-confirm.png) → [Private draft](images/nearby/timeline/end-private.png). The owner's original ID and three clips remained. |
 
 **Collaborate** and **Sharing** are in the regular tool row. **More** pages through controls
 when space is tight. At Accessibility Medium, [Show more tools](images/nearby/timeline/large-type-more.png)
 led to [Sharing and Done](images/nearby/timeline/large-type-sharing.png).
+For a conflict, [Choose trim and Done](images/nearby/timeline/conflict-large.png) stack above the bottom
+safe area at this size. The test used the labeled buttons to select the fractional proposal at both sizes.
 Close, history and Export keep their regular positions. Cancel, Done and
 confirmation buttons stay at the bottom. The OS owns the Paste control and share sheet.
 Draft options and the first device rows can sit above the lower half. Use the editor's lower

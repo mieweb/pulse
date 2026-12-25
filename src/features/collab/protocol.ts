@@ -10,6 +10,7 @@ const offset = z.int().check(z.gte(0));
 const maxEncodedData = 1_900_000;
 const data = z.string().check(z.maxLength(maxEncodedData), z.regex(/^[A-Za-z0-9+/]+={0,2}$/));
 export const maxFrame = 2 * 1024 * 1024;
+export const inventoryPageSize: number = 24_000;
 
 export class OversizedUpdateError extends Error {
   constructor(editor: boolean) {
@@ -49,7 +50,12 @@ const pairing = z.discriminatedUnion('type', [
 const envelope = z.strictObject({
   project: identifier,
   message: z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('have'), ids: z.array(hash).check(z.maxLength(24000)) }),
+    z.strictObject({
+      type: z.literal('have'),
+      ids: z.array(hash).check(z.minLength(1), z.maxLength(inventoryPageSize)),
+      page: z.optional(z.strictObject({ offset, more: z.boolean() })),
+    }),
+    z.strictObject({ type: z.literal('pageRead'), offset }),
     z.strictObject({ type: z.literal('want'), id: hash }),
     z.strictObject({ type: z.literal('record'), id: hash, bytes: data }),
     z.strictObject({ type: z.literal('saved'), id: hash }),

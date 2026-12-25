@@ -3,7 +3,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,11 +23,13 @@ function device(name) {
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   let state, invitation;
+  let importErrors;
   const replies = new Map();
   createInterface({ input: child.stdout }).on('line', (line) => {
     const frame = JSON.parse(line);
     if (frame.invitation) invitation = frame.invitation;
     else if (frame.requestId) replies.set(frame.requestId, frame);
+    else if (frame.error && importErrors) importErrors.push(frame);
     else state = frame;
   });
   const d = {
@@ -36,6 +38,23 @@ function device(name) {
     },
     send(op, fields = {}) {
       child.stdin.write(JSON.stringify({ op, ...fields }) + '\n');
+    },
+    async rejectImport(fields, switchTo) {
+      const commands = [{ op: 'addVideo', ...fields }];
+      // Deliver both lines in one turn so the selection changes while staging awaits I/O.
+      if (switchTo) commands.push({ op: 'open', id: switchTo });
+      importErrors = [];
+      child.stdin.write(commands.map((m) => JSON.stringify(m) + '\n').join(''));
+      for (let n = 0; n < 200; n++) {
+        if (importErrors.length) {
+          const [failure] = importErrors;
+          importErrors = undefined;
+          assert.match(failure.error, /Unable to complete/);
+          return failure.current;
+        }
+        await delay(25);
+      }
+      throw new Error('Import into a different project was not rejected');
     },
     async save(command, version = d.state.revision.version) {
       const requestId = randomUUID();
@@ -277,6 +296,28 @@ try {
   assert.ok(edited(editor.state));
   console.log('Revocation removed both connection paths and retained the local copy.');
   await checkPreviews(phone, editor, second);
+  const path = join(root, 'new.mp4');
+  writeFileSync(path, randomBytes(8192));
+  const fields = { path, durationMs: 2000, project: first };
+  const secondMedia = join(phone.state.folder, 'media');
+  const originalFiles = readdirSync(secondMedia).sort();
+  const staleImport = await phone.rejectImport(fields);
+  assert.equal(staleImport.id, second);
+  assert.equal(staleImport.revision.beats.length, 1);
+  assert.deepEqual(readdirSync(secondMedia).sort(), originalFiles);
+  const interrupted = await phone.rejectImport({ ...fields, project: second }, first);
+  assert.equal(interrupted.id, first);
+  assert.equal(interrupted.revision.beats.length, 1);
+  phone.send('addVideo', fields);
+  await phone.until(
+    'import into original project',
+    (s) => s?.id === first && s.revision.beats.length === 2,
+  );
+  assert.equal(phone.state.revision.beats[1].durationMs, 2000);
+  phone.send('open', { id: second });
+  await phone.until('verify other project', (s) => s?.id === second);
+  assert.equal(phone.state.revision.beats.length, 1);
+  console.log('Movie imports respected the selected project before and during staging.');
 } finally {
   await Promise.all([...devices].map((d) => d.stop()));
   rmSync(root, { recursive: true, force: true });

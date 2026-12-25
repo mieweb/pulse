@@ -135,8 +135,72 @@ describe('Pulse documents in the production library catalog', () => {
   it('does not let a hand edit reuse the verification of the same history', async () => {
     const yaml = readFileSync(join(env.docDir, first), 'utf8');
     drop(first, yaml.replace('title: Interview', 'title: Edited'));
-    await expect(rebuild()).rejects.toThrow('disagree');
+    const partial = await rebuild();
+    expect(partial.beats.map((b) => b.availability)).toEqual(['unknown', 'unknown', 'local']);
+    expect(partial.files.filter((f) => f.path === first)).toMatchObject([
+      { unknown: true, owners: ['Interview'] },
+    ]);
     expect(readCache()?.projects[0].title).toBe('Interview');
+  });
+
+  it('updates healthy documents and files through damaged history, restart and repair', async () => {
+    const history = 'drafts/p1/history/' + interview.save().files.keys().next().value;
+    const loose = 'drafts/incoming/new.mov';
+    drop(history, 'damaged');
+    drop(loose, 'incoming');
+    saveProject(second, seedReplica('p2', 'Renamed', ['A', 'C']));
+    const partial = await rebuild();
+    expect(partial.beats.map((b) => [b.projectTitle, b.beat.id, b.availability])).toEqual([
+      ['Interview', 'A', 'unknown'],
+      ['Interview', 'B', 'unknown'],
+      ['Renamed', 'A', 'local'],
+      ['Renamed', 'C', 'missing'],
+    ]);
+    expect(partial.files.find((file) => file.path === loose)?.unknown).toBe(false);
+    expect(readCache()?.unknown).toEqual([first]);
+    source = withDocuments(readDocument, sourcePath);
+    expect(await rebuild()).toEqual(partial);
+    expect(readFileSync(join(env.docDir, history), 'utf8')).toBe('damaged');
+    saveProject(first, interview);
+    expect((await rebuild()).beats[0].availability).toBe('local');
+    expect(readCache()?.unknown).toEqual([]);
+  });
+
+  it('marks a verified recovery cut unavailable without replacing a newer cached summary', async () => {
+    drop(first + '.previous', readFileSync(join(env.docDir, first)));
+    interview.rename('A', 'Recent');
+    saveProject(first, interview);
+    expect((await rebuild()).beats[0].beat.title).toBe('Recent');
+    const history = 'drafts/p1/history/' + [...interview.save().files.keys()].at(-1);
+    drop(history, 'damaged');
+    expect((await rebuild()).beats[0]).toMatchObject({
+      availability: 'unknown',
+      beat: { title: 'Recent' },
+    });
+    loseCatalog();
+    const cold = await rebuild();
+    expect(cold.beats[0]).toMatchObject({ availability: 'unknown', beat: { title: 'A' } });
+    expect(cold.beats.at(-1)).toMatchObject({ projectTitle: 'Highlights', availability: 'local' });
+    expect(readCache()?.unknown).toEqual([first]);
+    saveProject(first, interview);
+    expect((await rebuild()).beats[0]).toMatchObject({
+      availability: 'local',
+      beat: { title: 'Recent' },
+    });
+  });
+
+  it('keeps the library browsable on a cold scan without a recoverable cut', async () => {
+    // The same source instance may have scanned another library with this ID.
+    await discover(librarySource, null, new AbortController().signal);
+    env.docDir = join(env.docDir, 'other-library');
+    saveProject(first, interview);
+    drop(second, 'format: pulse-document\ninvalid: [');
+    drop(shared, 'different recording');
+    const scanned = await discover(librarySource, null, new AbortController().signal);
+    expect(scanned?.unknown).toEqual([second]);
+    expect(scanned?.projects.map((p) => p.title)).toEqual(['Interview']);
+    expect(scanned?.files.map((f) => f.path)).toContain(shared);
+    expect(browse(scanned!).files.find((f) => f.path === second)?.unknown).toBe(true);
   });
 
   it('refreshes paths without editing either Pulse or guessing a replacement', async () => {
@@ -197,10 +261,11 @@ describe('Pulse documents in the production library catalog', () => {
     const before = await rebuild();
     expect(before.beats).toHaveLength(3);
     saveProject(first, seedReplica('wrong-id', 'Another project', ['A']));
-    await expect(rebuild()).rejects.toThrow('does not match');
-    expect(browse(readCache()!)).toEqual(before);
+    const partial = await rebuild();
+    expect(partial.beats[0]).toMatchObject({ projectTitle: 'Interview', availability: 'unknown' });
+    expect(readCache()?.unknown).toEqual([first]);
     drop(first, 'beats: [');
-    await expect(rebuild()).rejects.toThrow();
-    expect(browse(readCache()!)).toEqual(before);
+    expect((await rebuild()).beats).toEqual(partial.beats);
+    expect(readCache()?.unknown).toEqual([first]);
   });
 });

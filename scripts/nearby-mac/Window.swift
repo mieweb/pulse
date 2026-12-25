@@ -234,7 +234,7 @@ private final class DesktopService: ObservableObject {
     do {
       let duration = try await pictureDurationMs(AVURLAsset(url: url))
       guard state.current?.id == project, state.current?.left == false else { return }
-      send("addVideo", ["path": url.path, "durationMs": duration])
+      send("addVideo", ["project": project, "path": url.path, "durationMs": duration])
     } catch {
       failure = "Could not read this video. Choose a playable local movie."
     }

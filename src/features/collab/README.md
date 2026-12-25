@@ -76,6 +76,10 @@ account verification. The owner identity in the document is fixed. Permissions a
   refresh every six hours while connected. Direct membership persists until revoked or left.
   Save access changes before notifying peers or closing links. If storage rejects a revocation
   or departure, the existing membership stays connected and the user can retry.
+  If the first permission save fails after the device saves the project, use a fresh invitation.
+  Both platforms can reopen the verified initial revision only when it matches the new invitation's
+  seed, project and owner exactly and the device has no membership. Edited projects and recovery
+  copies stay untouched.
 - The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
   `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
   Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
@@ -84,12 +88,17 @@ account verification. The owner identity in the document is fixed. Permissions a
 - On connection, devices exchange committed record IDs. Each requests missing records, checks the
   digest, merges, validates and publishes before sending an acknowledgment. A peer's next inventory
   also proves receipt if the connection dropped. Pending IDs track the first durable peer receipt.
-  Other peers independently request any records they lack. Keep downloads and saved edits when a
-  device leaves. Access control cannot withdraw copies already made by another editor.
+  Other peers independently request any records they lack. For long histories, each peer fetches
+  missing records from one [inventory page](inventory.ts) before requesting the next. A page
+  offset controls the transfer only. It cannot clear pending edits. New records append to the
+  same stream until disconnection. Reconnecting starts at the first page. Both devices need
+  a build that supports paging once either history exceeds 24,000 records.
+  Keep downloads and saved edits when a device leaves. Access control cannot withdraw copies
+  already made by another editor.
 - [Originals](originals.ts) transfer only when missing, one 128 KiB chunk at a time. A first-chunk
   probe recovers the file length, even after an interrupted final write. Verify the full digest
   before publishing or advertising availability. An edit can arrive before its recording.
-  [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per inventory and
+  [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per page and
   1,400,000 bytes of initial edit data per invitation. A single update can contain at most
   1,425,000 bytes before base64 encoding. Check this before publishing even when offline.
   An oversized editor change stays in the local draft. Undo it or reduce it to resume sync.
@@ -114,7 +123,8 @@ machine's architecture. It bundles Node, a SwiftUI window and local transport an
 Use the official Node distribution with its LICENSE file. The app is ad hoc signed for development.
 The process runs with the app. It requires no daemon, remote server or PulseVault deployment.
 The Mac measures imported movies by the video track so a longer audio track cannot extend a
-beat beyond its last frame. A Save identifies the current project, document revision and
+beat beyond its last frame. The service checks the initiating project before copying a movie
+and again before inserting it. A Save identifies the current project, document revision and
 request. The edit sheet keeps the input until that request commits. If another edit wins the
 race, review the latest version and retry.
 

@@ -15,6 +15,7 @@ import {
   draftTranscripts,
   voiceoverTakes,
 } from '@/db/schema';
+import { trackDraftWrite } from '@/features/editor/draft-writes';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -27,12 +28,17 @@ import { copyToDraft, shareDraft, prepareSharedDraft, recoverPrivateDraft } from
 import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
 import { initialLink, syncEditor } from './editor-sync';
 import { Room } from './room';
+import { sharing } from './sharing';
+import { localStore } from './local-access';
 import { owned, key } from './access';
 import { originals, originalUri, projectFolder } from './originals';
 
 jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: () => {} }));
 jest.mock('@/core/commit-pulse-revision', () => ({ commitPulseRevision: jest.fn() }));
+jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+jest.mock('expo-secure-store', () => ({}));
 jest.mock('./nearby', () => ({
+  nearby: { available: true, subscribe: () => () => {} },
   hashFile: async (uri: string) => {
     const { createHash } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
     const { readFileSync } = jest.requireActual<typeof import('node:fs')>('node:fs');
@@ -467,6 +473,64 @@ async function linkedOwner() {
   saveEditorLink(projectId, initialLink(prepared));
   return openRoom();
 }
+
+it('checks the shared cut before standalone export, even on a cold route or during a camera write', async () => {
+  jest.useFakeTimers();
+  try {
+    Object.assign(jest.requireMock<object>('expo-sqlite'), {
+      addDatabaseChangeListener: jest.fn(),
+    });
+    jest.spyOn(localStore, 'access').mockReturnValue(owned(projectId, owner));
+    expect(await sharing.prepareExport('test')).toBeUndefined();
+    await linkedOwner();
+    expect(await sharing.prepareExport('test')).toBeUndefined();
+    await sharing.open(projectId);
+
+    // The local edit is pending when the other editor's trim arrives. Only the
+    // trailing projection discovers the conflict. The previous local cut is playable.
+    const pending = Promise.withResolvers<void>();
+    const saved = trackDraftWrite(
+      'test',
+      pending.promise.then(() => {
+        db.update(segments)
+          .set({ editState: JSON.stringify({ ...edit, startMs: 1500 }), editedDurationMs: 750 })
+          .where(eq(segments.id, 'a'))
+          .run();
+      }),
+    );
+    await sharing.edit(['trim', 'a', 1000, 2500]);
+    const exporting = sharing.prepareExport('test');
+    await jest.advanceTimersByTimeAsync(0);
+    pending.resolve();
+    await saved;
+    expect(await exporting).toBe(projectId);
+    expect(sharing.getSnapshot().projects[0].conflicts).toBe(true);
+    await sharing.edit(['trim', 'a', 1500, 2500]);
+    expect(await sharing.prepareExport('test')).toBeUndefined();
+    expect(parseEdit(clips('test')[0].editState)).toMatchObject({ startMs: 1500, endMs: 2500 });
+
+    const asset = sharing.getSnapshot().current!.revision.beats[0].assetId;
+    const media = new File(originalUri(projectId, asset));
+    const bytes = media.bytesSync();
+    media.delete();
+    await sharing.edit(['rename', 'a', 'Incoming']);
+    expect(await sharing.prepareExport('test')).toBe(projectId);
+    expect(sharing.getSnapshot().projects[0].waiting).toBe(true);
+    media.write(bytes);
+    expect(await sharing.prepareExport('test')).toBeUndefined();
+    expect(clips('test')[0].title).toBe('Incoming');
+
+    // A locked projection reports retry without an error or a missing recording.
+    db.update(drafts).set({ uploadStatus: 'uploading' }).run();
+    await sharing.edit(['rename', 'a', 'After upload']);
+    await expect(sharing.prepareExport('test')).rejects.toThrow('pending editor changes');
+    db.update(drafts).set({ uploadStatus: null }).run();
+    expect(await sharing.prepareExport('test')).toBeUndefined();
+    expect(clips('test')[0].title).toBe('After upload');
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 it('keeps the same draft, beat IDs, media and private fields while applying incoming edits and reopening', async () => {
   db.update(drafts).set({ uploadServer: 'private', nativeReturnUrl: 'privateCallback' }).run();

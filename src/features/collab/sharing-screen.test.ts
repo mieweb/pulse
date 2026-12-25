@@ -255,6 +255,8 @@ it('offers trim resolution in Sharing without a separate timeline', () => {
   };
   const markup = access({ revision });
   expect(markup).toContain('Choose a trim before exporting');
+  expect(markup).toContain('id="sharing.primary">Choose trim</button>');
+  expect(access()).not.toContain('>Choose trim</button>');
   expect(markup).not.toMatch(/Copy to drafts|Add video|Undo/);
 });
 
@@ -358,6 +360,15 @@ it('prepares the right build’s private link, asks to join and never displays t
   expect(join('pulsenearby://nearby#invalid')).toContain(
     'Paste a complete private Pulse invitation',
   );
+});
+
+it('keeps fractional proposal endpoints exact and validates each edited endpoint separately', () => {
+  expect(parseTime('1.2005', 1200.5)).toBe(1200.5);
+  expect(parseTime('2.8005', 2800.5)).toBe(2800.5);
+  expect(parseTime('1,234', 1200.5)).toBe(1234);
+  expect(parseTime('2.8006', 2800.5)).toBeNull();
+  const frame = 1000 / 24;
+  expect(parseTime(String(frame / 1000), frame)).toBe(frame);
 });
 
 it('accepts exact decimal seconds in either notation without rounding or accepting units', () => {
