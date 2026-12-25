@@ -1,6 +1,21 @@
 import { clientHeaders } from './client-identity';
 import type { ViewLinkResponse } from './protocol.gen';
 
+export function isReplyTime(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647
+  );
+}
+
+/** The public Watch page, native link and thread transport accept the same two fields. */
+export function watchCredentials(parameters: string) {
+  const match =
+    /^id=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})&token=([A-Za-z0-9._-]{1,4096})$/.exec(
+      parameters,
+    );
+  return match ? { artifactId: match[1], token: match[2] } : null;
+}
+
 /** A shareable, read-only link to an uploaded video (PROTOCOL.md §6.4). */
 export type ViewLink = {
   url: string;

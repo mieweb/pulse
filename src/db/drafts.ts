@@ -476,11 +476,32 @@ export type DraftContext = { server: string; ref: string };
 
 const REPLY_PREFIX = 'watchReply.';
 
+/** Only the original's non-secret identity and playhead survive closing Watch. */
+export function watchReplyParent(draftId: string) {
+  const position = db
+    .select({ value: localSettings.value })
+    .from(localSettings)
+    .where(eq(localSettings.key, REPLY_PREFIX + draftId))
+    .get()?.value;
+  if (!position) return null;
+  const separator = position.lastIndexOf('#');
+  const ms = position.slice(separator + 1);
+  if (separator <= 0 || !/^\d+$/.test(ms) || !Number.isSafeInteger(Number(ms))) return null;
+  return { source: position.slice(0, separator), atMs: Number(ms) };
+}
+
 /** Only local drafts with footage are playable. The index never grants access to the original. */
 export function watchReplies(source: string) {
   const prefix = source + '#';
   return db
-    .select({ id: drafts.id, name: drafts.name, position: localSettings.value })
+    .select({
+      id: drafts.id,
+      name: drafts.name,
+      position: localSettings.value,
+      server: drafts.uploadServer,
+      status: drafts.uploadStatus,
+      artifact: drafts.uploadArtifactId,
+    })
     .from(localSettings)
     .innerJoin(drafts, eq(localSettings.key, sql`${REPLY_PREFIX} || ${drafts.id}`))
     .where(
@@ -491,7 +512,14 @@ export function watchReplies(source: string) {
     )
     .orderBy(asc(drafts.lastModified))
     .all()
-    .map(({ id, name, position }) => ({ id, name, atMs: Number(position?.slice(prefix.length)) }))
+    .map(({ id, name, position, server, status, artifact }) => ({
+      id,
+      name,
+      atMs: Number(position?.slice(prefix.length)),
+      ...(status === 'uploaded' && artifact && server && source.startsWith(server + '/artifacts/')
+        ? { publishedArtifactId: artifact }
+        : {}),
+    }))
     .filter(({ atMs }) => Number.isSafeInteger(atMs) && atMs >= 0);
 }
 

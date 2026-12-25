@@ -1331,6 +1331,7 @@ it('indexes playable reply drafts by exact Vault artifact and removes the local 
   const atMs = 2219;
   try {
     const id = await drafts.createDraft({ name: 'Reply', replyTo: { source, atMs } });
+    expect(drafts.watchReplyParent(id)).toEqual({ source, atMs });
     expect(drafts.watchReplies(source)).toEqual([]);
     const originalFilename = P('frame', '.mp4', id);
     media(originalFilename);
@@ -1338,7 +1339,16 @@ it('indexes playable reply drafts by exact Vault artifact and removes the local 
     expect(drafts.watchReplies(source)).toEqual([{ id, name: 'Reply', atMs }]);
     expect(drafts.watchReplies(source.slice(0, -1))).toEqual([]);
     expect(drafts.watchReplies(source.replace('watch.', 'other.'))).toEqual([]);
+    await drafts.setUploadDestination(id, {
+      server: 'https://watch.example/vault',
+      artifactId: 'child',
+      ref: null,
+    });
+    expect(drafts.watchReplies(source)[0].publishedArtifactId).toBeUndefined();
+    await drafts.markUploaded(id, 'child');
+    expect(drafts.watchReplies(source)[0].publishedArtifactId).toBe('child');
     await drafts.deleteDraft(id);
+    expect(drafts.watchReplyParent(id)).toBeNull();
     expect(drafts.watchReplies(source)).toEqual([]);
     expect(
       client.expoDb.getFirstSync(
