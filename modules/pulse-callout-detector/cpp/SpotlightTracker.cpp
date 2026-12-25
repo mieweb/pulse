@@ -10,17 +10,38 @@ struct Image {
   int w = 0, h = 0;
   std::vector<uint8_t> pixels;
 
-  void sample(const uint8_t *base, int width, int height, int row, int pixel) {
+  void resizeForSource(int width, int height) {
     double scale = std::min(1., 320. / std::max(width, height));
     w = std::max(2, int(std::round(width * scale)));
     h = std::max(2, int(std::round(height * scale)));
-    pixels.resize(w * h);
+    pixels.resize(size_t(w) * size_t(h));
+  }
+
+  void sample(const uint8_t *base, int width, int height, int row, int pixel) {
+    resizeForSource(width, height);
     for (int y = 0; y < h; ++y) {
       const uint8_t *line =
           base + size_t((y * int64_t(height) + height / 2) / h) * row;
       for (int x = 0; x < w; ++x) {
         int sx = int((x * int64_t(width) + width / 2) / w);
         pixels[y * w + x] = line[sx * pixel];
+      }
+    }
+  }
+
+  // Average four source pixels per analysis cell for optical flow. The original
+  // edge matcher keeps its point-sampled grid for fine screen text.
+  void sampleFlow(const uint8_t *base, int width, int height, int row,
+                  int pixel) {
+    resizeForSource(width, height);
+    for (int y = 0; y < h; ++y) {
+      auto top = base + size_t((4 * y + 1) * int64_t(height) / (4 * h)) * row;
+      auto bottom =
+          base + size_t((4 * y + 3) * int64_t(height) / (4 * h)) * row;
+      for (int x = 0; x < w; ++x) {
+        int a = (4 * x + 1) * int64_t(width) / (4 * w) * pixel,
+            b = (4 * x + 3) * int64_t(width) / (4 * w) * pixel;
+        pixels[y * w + x] = (top[a] + top[b] + bottom[a] + bottom[b] + 2) / 4;
       }
     }
   }
@@ -120,10 +141,116 @@ struct Signature {
     return {x, y, scale, c >= .45f ? core.correlation(im, x, y) : -1.f, c};
   }
 };
+// Sparse block-matching optical flow on the analysis grid. Reject flat patches,
+// ambiguous displacements and features that fail a return trip to the first
+// image.
+struct FlowPatch {
+  static constexpr int radius = 3, side = 2 * radius + 1, count = side * side;
+  float values[count], energy = 0;
+  FlowPatch(const Image &im, int x, int y) {
+    float sum = 0;
+    int i = 0;
+    for (int j = -radius; j <= radius; ++j)
+      for (int k = -radius; k <= radius; ++k) {
+        values[i] = im.at(x + k, y + j);
+        sum += values[i++];
+      }
+    for (auto &v : values) {
+      v -= sum / count;
+      energy += v * v;
+    }
+  }
+  float score(const Image &im, int x, int y) const {
+    if (x < radius || y < radius || x + radius >= im.w || y + radius >= im.h)
+      return -1;
+    float dot = 0, sum = 0, sq = 0;
+    int i = 0;
+    for (int j = -radius; j <= radius; ++j) {
+      const auto *row = &im.pixels[(y + j) * im.w + x - radius];
+      for (int k = 0; k < side; ++k) {
+        const float v = row[k];
+        dot += values[i++] * v;
+        sum += v;
+        sq += v * v;
+      }
+    }
+    float variance = sq - sum * sum / count;
+    return variance >= count * 36 ? dot / std::sqrt(energy * variance) : -1;
+  }
+  std::optional<Match> locate(const Image &im, int x, int y, int range) const {
+    if (energy < count * 36)
+      return {};
+    Match best{x, y, -1};
+    for (int j = y - range; j <= y + range; ++j)
+      for (int i = x - range; i <= x + range; ++i) {
+        double q = score(im, i, j);
+        if (q > best.score)
+          best = {i, j, q};
+      }
+    if (best.score < .78)
+      return {};
+    return best;
+  }
+};
+
+struct FlowMotion {
+  double dx, dy, confidence;
+};
+std::optional<FlowMotion> localFlow(const Image &from, const Image &to, int x,
+                                    int y, int guessX, int guessY) {
+  if (from.w != to.w || from.h != to.h)
+    return {};
+  std::vector<FlowMotion> votes;
+  for (int j : {-6, -3, 0, 3, 6})
+    for (int i : {-6, -3, 0, 3, 6}) {
+      int px = x + i, py = y + j;
+      FlowPatch patch(from, px, py);
+      auto f = patch.locate(to, guessX + i, guessY + j, 5);
+      if (!f)
+        continue;
+      auto back = FlowPatch(to, f->x, f->y).locate(from, px, py, 3);
+      if (!back || std::hypot(back->x - px, back->y - py) > 1)
+        continue;
+      auto refine = [&](int ax, int ay) {
+        double l = patch.score(to, f->x - ax, f->y - ay),
+               r = patch.score(to, f->x + ax, f->y + ay);
+        double curvature = 2 * f->score - l - r;
+        return curvature > 0 ? std::clamp(.5 * (r - l) / curvature, -.5, .5)
+                             : 0.;
+      };
+      votes.push_back(
+          {f->x - px + refine(1, 0), f->y - py + refine(0, 1), f->score});
+    }
+  if (votes.size() < 8)
+    return {};
+  auto mid = [&](bool horizontal) {
+    std::vector<double> v;
+    for (const auto &p : votes)
+      v.push_back(horizontal ? p.dx : p.dy);
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+  };
+  double dx = mid(true), dy = mid(false);
+  FlowMotion sum{};
+  size_t n = 0;
+  for (const auto &p : votes)
+    if (std::hypot(p.dx - dx, p.dy - dy) < 1.25) {
+      sum.dx += p.dx;
+      sum.dy += p.dy;
+      sum.confidence += p.confidence;
+      ++n;
+    }
+  if (n < 8 || n * 3 < votes.size() * 2)
+    return {};
+  return FlowMotion{sum.dx / n, sum.dy / n, sum.confidence / n};
+}
 } // namespace
 
 struct SpotlightTracker {
-  Image image, previous, beforeLoss;
+  Image image, previous, beforeLoss, referenceImage, flowImage, pastFlow,
+      flowKey;
+  double flowKeyX = 0, flowKeyY = 0;
+  int flowKeyFrame = -1;
   struct Candidate {
     ScaledMatch match;
     double confidence;
@@ -136,6 +263,10 @@ struct SpotlightTracker {
   std::optional<SpotlightPoint> confirmedPrevious;
   SpotlightPoint last{};
   std::vector<Feature> features;
+  // Same feature offsets as the immutable tap, with intensities learned on
+  // confident unit-scale matches. Never used to search after a loss.
+  std::vector<int> recentValues;
+  int frameIndex = -1, recentFrame = -1;
   std::vector<Signature> signatures;
   float currentScale = 1;
   double refX, refY, x, y;
@@ -192,6 +323,7 @@ struct SpotlightTracker {
     for (float scale : {1.f, .25f, .30f, .36f, .43f, .52f, .62f, .74f, .87f,
                         1.18f, 1.40f, 1.65f, 2.f})
       signatures.emplace_back(image, startX, startY, scale, radius);
+    referenceImage.sampleFlow(base, w, h, row, pixel);
     image = {}; // The reference need not precede the first frame to be tracked.
   }
 
@@ -213,6 +345,14 @@ struct SpotlightTracker {
   }
 
   SpotlightPoint accept(int px, int py, double confidence, float scale) {
+    if (scale == 1 && confidence >= .70) {
+      recentFrame = frameIndex;
+      recentValues.resize(features.size());
+      for (size_t i = 0; i < features.size(); ++i)
+        recentValues[i] = image.at(px + features[i].x, py + features[i].y);
+    } else if (scale != 1) {
+      recentValues.clear();
+    }
     auto p = point(px, py, confidence);
     x = p.x;
     y = p.y;
@@ -221,6 +361,120 @@ struct SpotlightTracker {
     found = true;
     currentScale = scale;
     return p;
+  }
+
+  // Sample every cell in an 11x11 patch centered on the target. The wider
+  // motion and recovery searches can agree on the surrounding texture alone.
+  bool matchesDetail(const Image &from, int px, int py, int cx, int cy) const {
+    return Patch(from, px, py, 1, 5, 5).correlation(flowImage, cx, cy) >= .55f;
+  }
+
+  std::optional<SpotlightPoint> followMotion(const Image &from, int px, int py,
+                                             int guessX, int guessY,
+                                             double originX, double originY) {
+    auto motion = localFlow(from, flowImage, px, py, guessX, guessY);
+    // Use a larger neighborhood to disambiguate blurred, fast-moving
+    // details. Verify the candidate against the previous frame in reverse.
+    if (!motion && &from == &pastFlow) {
+      auto locate = [](const Image &source, const Image &destination, int x,
+                       int y, int range) -> std::optional<Match> {
+        Patch context(source, x, y, 1, 16, 6);
+        Match best{x, y, -1};
+        for (int j = -range; j <= range; ++j)
+          for (int i = -range; i <= range; ++i) {
+            int cx = x + i, cy = y + j;
+            if (cx < 0 || cy < 0 || cx >= destination.w || cy >= destination.h)
+              continue;
+            double score = context.correlation(destination, cx, cy);
+            if (score > best.score) best = {cx, cy, score};
+          }
+        if (best.score < .83) return {};
+        return best;
+      };
+      auto candidate = locate(from, flowImage, px, py, 25);
+      if (candidate) {
+        auto back = locate(flowImage, from, candidate->x, candidate->y, 25);
+        if (back && std::hypot(back->x - px, back->y - py) <= 1.5)
+          motion = FlowMotion{double(candidate->x - px), double(candidate->y - py),
+                              std::min(candidate->score, back->score)};
+      }
+    }
+    if (!motion)
+      return {};
+    double nx = originX + motion->dx / image.w,
+           ny = originY + motion->dy / image.h;
+    int cx = startX + int(std::round((nx - refX) * image.w));
+    int cy = startY + int(std::round((ny - refY) * image.h));
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1)
+      return {};
+    // An older, still recognizable patch limits accumulation of fractional
+    // errors on a slow pan. Only refine a position supported by adjacent
+    // frames.
+    if (&from == &pastFlow && flowKeyFrame >= 0 &&
+        frameIndex - flowKeyFrame <= 15) {
+      int kx = startX + int(std::round((flowKeyX - refX) * image.w));
+      int ky = startY + int(std::round((flowKeyY - refY) * image.h));
+      auto check = localFlow(flowKey, flowImage, kx, ky, cx, cy);
+      if (check) {
+        double kdx = (flowKeyX - nx) * image.w + check->dx;
+        double kdy = (flowKeyY - ny) * image.h + check->dy;
+        if (std::hypot(kdx, kdy) <= 2.) {
+          nx += kdx / image.w;
+          ny += kdy / image.h;
+          cx = startX + int(std::round((nx - refX) * image.w));
+          cy = startY + int(std::round((ny - refY) * image.h));
+        }
+      }
+    }
+    // Check the final, drift-corrected position before updating either template.
+    if (!matchesDetail(from, px, py, cx, cy))
+      return {};
+    if (flowKeyFrame < 0 || frameIndex - flowKeyFrame >= 15) {
+      flowKey = flowImage;
+      flowKeyX = nx;
+      flowKeyY = ny;
+      flowKeyFrame = frameIndex;
+    }
+    auto p = accept(cx, cy, motion->confidence, currentScale);
+    p.x = x = nx;
+    p.y = y = ny;
+    return p;
+  }
+
+  // Bridge a gradual appearance change only near the preceding lock. Score
+  // both templates at the same location; a recent lookalike alone is
+  // insufficient.
+  std::optional<SpotlightPoint> followRecent(int x, int y) {
+    if (recentValues.empty())
+      return {};
+    std::vector<Match> matches;
+    for (int py = std::max(0, y - 8); py <= std::min(image.h - 1, y + 8);
+         ++py) {
+      for (int px = std::max(0, x - 8); px <= std::min(image.w - 1, x + 8);
+           ++px) {
+        int error = 0;
+        for (size_t i = 0; i < features.size(); ++i) {
+          const auto &f = features[i];
+          error += std::min(
+              96, std::abs(image.at(px + f.x, py + f.y) - recentValues[i]));
+        }
+        double recent = 1. - error / (96. * features.size());
+        matches.push_back({px, py, recent});
+      }
+    }
+    const auto best = *std::max_element(
+        matches.begin(), matches.end(),
+        [](const Match &a, const Match &b) { return a.score < b.score; });
+    double other = 0;
+    for (const auto &m : matches)
+      if (std::max(std::abs(m.x - best.x), std::abs(m.y - best.y)) > 3)
+        other = std::max(other, m.score);
+    double original = score(image, best.x, best.y, 1);
+    double headroom =
+        std::min({best.score - .88, best.score - other - .08, original - .60});
+    if (headroom < 0)
+      return {};
+    return accept(best.x, best.y, std::min(1., .5 + headroom / .25), 1);
   }
 
   // Bound the number of expensive full-patch comparisons at each scale. A
@@ -353,6 +607,10 @@ struct SpotlightTracker {
     if (!candidate)
       return {};
     const auto &best = candidate->match;
+    // A repeated background must not confirm its own return after a loss.
+    if (best.scale == 1 &&
+        !matchesDetail(referenceImage, startX, startY, best.x, best.y))
+      return {};
     // A newly appearing size needs stronger evidence: a coarse patch shrunk
     // onto unrelated texture can otherwise look alike for successive pictures.
     if ((best.scale < currentScale * .8f ||
@@ -465,12 +723,15 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
                                           int referenceFrame) {
   if (!t)
     return {0, 0, 0, 0};
+  ++t->frameIndex;
   t->confirmedPrevious.reset();
   if (!luma || w < 2 || h < 2 || row < (w - 1) * int64_t(pixel) + 1 ||
       pixel < 1) {
     t->pending.reset();
     return {0, 0, 0, 0};
   }
+  std::swap(t->flowImage, t->pastFlow);
+  t->flowImage.sampleFlow(luma, w, h, row, pixel);
   std::swap(t->image, t->previous);
   t->image.sample(luma, w, h, row, pixel);
   // A tap on a featureless reference cannot establish a lock, even on that
@@ -479,6 +740,8 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
     return t->last = {t->x, t->y, 0, 0};
   if (referenceFrame) {
     t->pending.reset();
+    t->flowKeyFrame = -1;
+    t->recentValues.clear();
     t->x = t->refX;
     t->y = t->refY;
     t->lastX = t->startX;
@@ -516,6 +779,12 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
   double qualityFloor = .78, marginFloor = .055;
   bool reliable = best.score >= qualityFloor && margin >= marginFloor;
   if (t->found && !reliable) {
+    if (sameSize && t->last.locked) {
+      if (auto p = t->followRecent(x, y))
+        return t->last = *p;
+      if (auto p = t->followMotion(t->pastFlow, x, y, x, y, t->x, t->y))
+        return t->last = *p;
+    }
     if (!scaledFirst) {
       if (auto p = t->findScaledTarget(x, y, radius))
         return t->last = *p;
@@ -549,11 +818,36 @@ extern "C" SpotlightPoint spotlightLocate(SpotlightTracker *t,
                                        0., 1.);
   if (reliable)
     return t->last = t->accept(best.x, best.y, confidence, 1);
+  t->recentValues.clear();
+  if (!t->found && best.score >= .65) {
+    // Before reaching a tap later in the clip, a competing edge peak may be
+    // strong. Verify that it cannot also carry the reference neighborhood.
+    if (margin < .04) {
+      for (const auto &peak : t->searchPeaks(0, 0, im.w - 1, im.h - 1)) {
+        if (peak.score < best.score - .04 ||
+            std::max(std::abs(peak.x - best.x), std::abs(peak.y - best.y)) <= 5)
+          continue;
+        auto rival = localFlow(t->referenceImage, t->flowImage, t->startX,
+                               t->startY, peak.x, peak.y);
+        if (rival && std::hypot(t->startX + rival->dx - best.x,
+                                t->startY + rival->dy - best.y) > 5)
+          return t->last = {t->x, t->y, confidence, 0};
+      }
+    }
+    if (auto p = t->followMotion(t->referenceImage, t->startX, t->startY,
+                                 best.x, best.y, t->refX, t->refY))
+      return t->last = *p;
+  }
+  t->flowKeyFrame = -1;
   if (t->last.locked) {
     t->beforeLoss = t->previous;
     t->unchangedSearches = 0;
   }
   return t->last = {t->x, t->y, confidence, 0};
+}
+
+extern "C" int spotlightRecentFrame(const SpotlightTracker *t) {
+  return t && !t->recentValues.empty() ? t->recentFrame : -1;
 }
 
 extern "C" int spotlightConfirmedPrevious(SpotlightTracker *tracker,
@@ -562,6 +856,105 @@ extern "C" int spotlightConfirmedPrevious(SpotlightTracker *tracker,
     return 0;
   *point = *tracker->confirmedPrevious;
   return 1;
+}
+
+// Match spatially distributed patches and fit a similarity transform. Pair
+// hypotheses exclude independent subject motion; the inlier fit refines roll
+// below one analysis pixel and avoids mistaking a zoom for translation.
+extern "C" SpotlightMotion spotlightSceneMotion(const SpotlightTracker *t) {
+  const auto &a = t->pastFlow, &b = t->flowImage;
+  SpotlightMotion missing{0, 0, 0, 1, 0};
+  if (a.w != b.w || a.h != b.h || a.w < 32 || a.h < 32)
+    return missing;
+  if (a.pixels == b.pixels)
+    return {0, 0, 0, 1, 1};
+  struct Pair {
+    double x, y, dx, dy;
+  };
+  std::vector<Pair> matches;
+  for (int j = 1; j <= 7; ++j)
+    for (int i = 1; i <= 7; ++i) {
+      int x = i * a.w / 8, y = j * a.h / 8;
+      FlowPatch patch(a, x, y);
+      auto f = patch.locate(b, x, y, 9);
+      if (!f)
+        continue;
+      auto back = FlowPatch(b, f->x, f->y).locate(a, x, y, 9);
+      if (!back || std::hypot(back->x - x, back->y - y) > 1)
+        continue;
+      auto sub = [&](int ix, int iy) {
+        double l = patch.score(b, f->x - ix, f->y - iy),
+               r = patch.score(b, f->x + ix, f->y + iy);
+        double k = 2 * f->score - l - r;
+        return k > 0 ? std::clamp(.5 * (r - l) / k, -.5, .5) : 0.;
+      };
+      matches.push_back({x - a.w * .5, y - a.h * .5, f->x - x + sub(1, 0),
+                         f->y - y + sub(0, 1)});
+    }
+  struct Model {
+    double u, v, tx, ty;
+  };
+  auto error = [](const Model &m, const Pair &p) {
+    double ex = m.tx + m.u * p.x - m.v * p.y - p.dx,
+           ey = m.ty + m.v * p.x + m.u * p.y - p.dy;
+    return ex * ex + ey * ey;
+  };
+  Model best{};
+  int support = 0;
+  double bestError = 0;
+  for (size_t i = 0; i < matches.size(); ++i)
+    for (size_t j = 0; j < i; ++j) {
+      auto p = matches[i], q = matches[j];
+      double x = p.x - q.x, y = p.y - q.y, d = x * x + y * y;
+      if (d < std::pow(std::min(a.w, a.h) * .22, 2))
+        continue;
+      double dx = p.dx - q.dx, dy = p.dy - q.dy;
+      double u = (x * dx + y * dy) / d, v = (x * dy - y * dx) / d;
+      Model m{u, v, p.dx - u * p.x + v * p.y, p.dy - v * p.x - u * p.y};
+      int n = 0;
+      double sum = 0;
+      for (auto &k : matches) {
+        double e = error(m, k);
+        if (e < 1.44) {
+          ++n;
+          sum += e;
+        }
+      }
+      if (n > support || (n == support && sum < bestError)) {
+        best = m;
+        support = n;
+        bestError = sum;
+      }
+    }
+  if (support < 5 || support * 2 < int(matches.size()))
+    return missing;
+  Pair mean{};
+  for (auto &p : matches)
+    if (error(best, p) < 1.44) {
+      mean.x += p.x;
+      mean.y += p.y;
+      mean.dx += p.dx;
+      mean.dy += p.dy;
+    }
+  mean.x /= support;
+  mean.y /= support;
+  mean.dx /= support;
+  mean.dy /= support;
+  double norm = 0, dot = 0, cross = 0;
+  for (auto &p : matches)
+    if (error(best, p) < 1.44) {
+      double x = p.x - mean.x, y = p.y - mean.y, dx = p.dx - mean.dx,
+             dy = p.dy - mean.dy;
+      norm += x * x + y * y;
+      dot += x * dx + y * dy;
+      cross += x * dy - y * dx;
+    }
+  if (norm <= 0)
+    return missing;
+  double u = dot / norm, v = cross / norm;
+  return {(mean.dx - u * mean.x + v * mean.y) / a.w,
+          (mean.dy - v * mean.x - u * mean.y) / a.h, std::atan2(v, 1 + u),
+          std::hypot(1 + u, v), 1};
 }
 
 extern "C" void spotlightDestroy(SpotlightTracker *tracker) { delete tracker; }

@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import type { EditorView } from '@/db/settings';
+import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
 import { EditorScreen } from '@/features/editor/editor-screen';
 import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
+import { useMediaClipboard } from '@/shell/standalone/media-clipboard';
+import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture';
 
 /** Back to the library or the recorder that opened this editor; links fall back to Home. */
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -17,6 +20,11 @@ const openExport = (draftId: string) => router.push({ pathname: '/export', param
 const addClips = (draftId: string, anchor: ClipAnchor) =>
   router.push({
     pathname: '/recorder',
+    params: { draftId, returnTo: 'editor', anchor: anchorToRouteParam(anchor) },
+  });
+const recordMac = (draftId: string, anchor: ClipAnchor) =>
+  router.push({
+    pathname: '/desktop-remote',
     params: { draftId, returnTo: 'editor', anchor: anchorToRouteParam(anchor) },
   });
 const openAiEdit = (draftId: string) => router.push({ pathname: '/ai-edit', params: { draftId } });
@@ -30,11 +38,12 @@ const asView = (v: string | undefined): EditorView | undefined =>
  * re-render never hands the screen new callbacks) and tells it whether it is the one on top.
  */
 export default function EditorRoute() {
-  const { draftId, clipId, narrateStillId, view, anchor, reviewCut, reviewMs } =
+  const { draftId, clipId, narrateStillId, playOnOpen, view, anchor, reviewCut, reviewMs } =
     useLocalSearchParams<{
       draftId: string;
       clipId?: string;
       narrateStillId?: string;
+      playOnOpen?: string;
       view?: string;
       anchor?: string;
       reviewCut?: string;
@@ -43,6 +52,8 @@ export default function EditorRoute() {
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
+  const mediaClipboard = useMediaClipboard(focused);
+  const pairedMac = usePairedMac();
   useEffect(() => {
     if (focused && draftId) rememberCaptureProject(draftId);
   }, [focused, draftId]);
@@ -58,8 +69,10 @@ export default function EditorRoute() {
       <EditorScreen
         draftId={draftId}
         allowEmpty
+        automaticPictureInPicture={automaticPictureInPicture}
         clipId={clipId}
         narrateStillId={narrateStillId}
+        playOnOpen={playOnOpen === '1'}
         anchor={openAnchor}
         view={asView(view)}
         reviewCut={
@@ -71,7 +84,9 @@ export default function EditorRoute() {
         onExport={openExport}
         onAiEdit={aiEditing ? openAiEdit : undefined}
         onAddClips={addClips}
+        onRecordMac={pairedMac ? recordMac : undefined}
         // Screen recording is the Pulse app's: the embed's editor has no Record screen.
+        mediaClipboard={mediaClipboard}
         screenCapture={screenCapturePort}
         onOpenModelSheet={openModelSheet}
         placeLabels={placeLabels}

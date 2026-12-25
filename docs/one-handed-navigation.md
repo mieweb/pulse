@@ -41,12 +41,118 @@ Physical thumb reach, spoken VoiceOver, and Android browser return remain unveri
 
 ## Still capture and narration
 
-The recorder groups still capture with Record and + in its lower controls. Repeated taps
-capture one shot each. **Tools** also offers **Capture still** and **Still + voiceover** near the center.
-The + menu offers immediate narration, and the clip toolbar offers **Narrate** on a
-whole still. **Extend beat** sits beside **Narration** at default and accessibility text
-sizes. The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
+Tap the shutter to review a photo. The lower controls offer **Retake** to discard it,
+**Done** to save it and **Record voice** to save it and open narration at that beat.
+While the photo saves, **Close** stays beside **Saving photo**. It waits for the save
+and skips narration. If the save fails, the photo stays open for retry.
+In the standalone Android app, system Back follows the same rule as **Close** during
+a save. During review or after a failed save, Back keeps the photo open until you
+choose **Retake**, **Done** or **Record voice**.
+
+To skip review, use **More → Tools → Capture still** or **Capture & narrate**.
+**+ → Capture still and narrate** also goes straight to narration. For an existing photo,
+use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
+**This beat** and **Across beats** together at default and accessibility text sizes.
+The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
 shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+
+## In-app camera controls
+
+Hold the shutter to record video and release to finish. For a tap alternative, choose
+**More → Record video**, then tap the shutter to stop. Screen readers also offer a
+**Record video** action on the shutter.
+
+Tap the microphone beside the lens selector to mute or unmute video. A red slash means
+the microphone is off. Tap **Flip camera** on the other side to switch between the front
+and rear cameras. Both settings lock during a take. Calls and screen recordings also
+lock the microphone.
+
+**More → Tools** offers still-photo shortcuts and, on the rear camera, stabilization
+and flash where supported. During a take, **More** opens the flash controls directly.
+It disappears during recording if there is no flash to adjust.
+
+The beat strip below the shutter shows thumbnails and durations. Tap a thumbnail to edit
+that beat, or tap **Play** beside the total duration to play from the start in the editor.
+The bottom row keeps **Close** and **More** at the ends.
+
+With simulated cameras, the new buttons left the shutter and beat strip in place on
+an iPhone 17 and an iPhone SE (3rd generation) running iOS 27.3. Both buttons stayed
+at least 44 × 44 pt at maximum Dynamic Type on the SE. On a 360 dp Android 16 emulator
+at default text size, three or four lenses fit in one row. With four lenses, each
+lens target measured 44 × 48 dp and the surrounding buttons measured 44 × 44 dp.
+Mic and Flip kept the same bounds when switching from four rear presets to the
+single front lens and back.
+
+[Before](../screenshots/validation/recorder-quick-controls/before.jpg) ·
+[Mic and Flip beside the lenses](../screenshots/validation/recorder-quick-controls/after.jpg) ·
+[Muted](../screenshots/validation/recorder-quick-controls/muted.jpg) ·
+[SE at maximum text size](../screenshots/validation/recorder-quick-controls/se-large.jpg) ·
+[Android with four lenses](../screenshots/validation/recorder-quick-controls/android-four-lenses.jpg)
+
+From **New project → Blank project**, tap the lower-left **✕** to finish recording.
+If a take is still running, Pulse saves it first. A project with a saved beat opens in
+Edit, paused at the beginning. Closing Edit returns to the library. If no beats remain,
+**✕** returns directly to the library. When you open the camera from Edit, **✕** returns
+to that same editor.
+
+On the iPhone 17 simulator at 402 × 874 pt, the shutter center moved from 602 to 703 pt
+below the top edge. The strip went from 108 to 44 pt tall. The same five beats fit on an
+iPhone SE (3rd generation). The SE also showed the menu, camera tools and photo review
+at the largest accessibility text size.
+
+[Before](../screenshots/validation/compact-camera/before.jpg) ·
+[After](../screenshots/validation/compact-camera/after.jpg) ·
+[More](../screenshots/validation/compact-camera/menu.jpg) ·
+[Photo review](../screenshots/validation/compact-camera/review.jpg) ·
+[Saving photo](../screenshots/validation/compact-camera/saving.jpg)
+
+The initial iOS 27.3 simulator checks ran the 2.10.3 JavaScript bundle in a 2.10.2 shell.
+The test harness simulated VisionCamera using [sample clips](../assets/dev/README.md#current-clips)
+from [Big Buck Bunny](https://peach.blender.org/)
+© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Retake left the draft unchanged. Done saved one still and brought it into view in a
+12-beat project. Record voice opened narration on the new photo. Holding and releasing
+the shutter and using **More → Record video** each added one video. Play started from
+the beginning in both a new and an already-open editor on app-created projects.
+A manually seeded test project showed a black preview with both Play controls.
+The 4× target reported selection, but the simulated viewfinder stayed static.
+
+On an iPhone 17 simulator with the 2.10.3 shell, the harness delayed photo conversion
+by ten seconds. The accessibility tree showed a busy status and an 81 × 44 pt **Close**
+button at default text size. Tapping it during the delay kept the review visible until
+the photo was saved, then left the recorder with one new beat.
+
+On the same simulator at default text size, **✕** opened Edit after a video, during a
+hands-free take, immediately after release and after **Done** on a photo. It returned to
+the library with an empty strip, including immediately after Undo removed the only beat.
+Opening the camera from Edit and closing it returned to that editor with or without a new beat.
+
+[Recorder with one beat](../screenshots/validation/compact-camera/close-camera.jpg) ·
+[Before ✕ opened the library](../screenshots/validation/compact-camera/close-before.jpg) ·
+[After ✕ opens Edit](../screenshots/validation/compact-camera/close-after.jpg)
+
+On an Android 16 emulator (API 36), the 2.10.3 JavaScript bundle ran in a 2.10.2 shell
+with a simulated camera and one deliberately failed photo conversion. System Back during
+review, twice while saving and again after the failure kept the same source image.
+**Done** saved it on retry without taking another photo. In a separate run, pressing
+Back twice while **Record voice** saved the photo opened Edit with one still and
+skipped narration. Back after a video also opened Edit. Back from an empty project
+returned to the library.
+[Before the fix](../screenshots/validation/compact-camera/back-before.png) ·
+[After the fix](../screenshots/validation/compact-camera/back-after.png)
+
+On the iPhone 17 simulator, the Pulse 2.10.3 shell ran PulseKit’s screen stack with
+simulated camera input. A UIKit pop during review restored the same recorder. After a
+failed save, **Done** retried the original photo. Calling UIKit’s accessibility escape
+action during **Record voice** waited for the save and showed the exit choices.
+
+[Escape before](../screenshots/validation/compact-camera/escape-before.jpg) ·
+[Escape after](../screenshots/validation/compact-camera/escape-after.jpg) ·
+[Retry after a native pop](../screenshots/validation/compact-camera/pop-retry.jpg)
+
+Physical capture, microphone quality, reach with either hand, spoken screen-reader
+feedback, the VoiceOver escape gesture and physical Android gesture navigation still
+need device checks.
 
 ## iOS quick capture setup
 
@@ -82,8 +188,8 @@ Open Pulse once while unlocked and allow camera and microphone access. The first
 button hold launches the camera. Release the button and wait for the live preview.
 
 With the camera live, hold the circular shutter to record and release to finish the clip.
-A fresh hardware shutter press delivered to Pulse supports the same push-to-talk gesture.
-A quick click starts a hands-free take, and a second quick click stops it. The on-screen
+A fresh hardware shutter press delivered to Pulse supports the same hold gesture.
+A quick hardware click starts a hands-free take, and a second quick click stops it. The on-screen
 shutter is near the bottom. The locked recorder keeps the numbered beats from the current
 session in a strip below it. **Open Pulse** below the strip asks iOS to unlock the app.
 After unlock, the library imports the beats into one new local project in recording order.
@@ -95,8 +201,8 @@ the lower-right Camera Control to show **Insert Position**. If another adjustmen
 lightly double-press to see the controls, slide to **Insert Position** and lightly press to select it.
 Slide to the gap where the next take belongs. The cursor moves in the lower clip strip.
 For example, to add a take before a clip named **Crossing**, slide to **Before Crossing**, then
-fully press and hold Camera Control to record. Release to finish. The strip also accepts a tap in a gap or above or
-below the thumbnails, and VoiceOver can adjust the insertion cursor one position at a time.
+fully press and hold Camera Control to record. Release to finish. You can also tap a gap
+between thumbnails or drag the insertion cursor. VoiceOver can adjust it one position at a time.
 
 On the iPhone 17 Pro simulator, tapping the gap between clips 1 and 2 moved the cursor to 0:02.
 Importing a one-second video there produced clips 1, 4, 2, 3 and left the cursor after clip 4.
@@ -226,6 +332,109 @@ at 3.9 s with snapping off and at the 4.0 s cut with snapping on.
 These checks cover default and maximum text sizes on the simulator. Physical thumb reach
 with either hand, spoken VoiceOver, RTL and Android interaction remain unverified.
 
+## Inspecting the playback preview
+
+Tap the [four corners beside Cards and Tracks](images/preview-zoom/ribbon.png) to expand
+the preview. The [full-screen controls](images/preview-zoom/full-screen.png) group **Preview zoom**,
+**Play** or **Pause**, **Playback speed** and **Exit full screen** at the bottom. Tap the inward corners
+to return to the same editor view. Android Back and accessibility escape also exit full screen.
+The player keeps its position, play state and zoom. The Snap magnet returns with its setting intact.
+
+Tap the playback bar to jump to a moment or drag along it to scrub. White ticks mark the
+[breaks between beats](images/preview-zoom/breaks.png) throughout a drag. The editor’s Snap
+setting controls whether the playhead locks onto nearby cuts. The ticks stay visible either way.
+Release to continue playing or stay paused on the selected frame. Screen readers report the current
+beat and can adjust **Playback position** in one-second steps. At [maximum text size](images/preview-zoom/full-screen-large.png)
+the elapsed time and duration move above the buttons so all four remain centered.
+
+In full screen, tap the left or right third to jump back or forward 10 seconds on release.
+The center toggles playback. The [first jump](images/preview-zoom/jump.png) reveals two
+columns of 48 pt rows near the height of the tap. To bring them within thumb reach, start
+just above the playback bar. The columns stay clear of the bar and the top safe area.
+The same six commands are available without a time limit as **Playback position** accessibility actions.
+
+| Tap                   | Left            | Right              |
+| --------------------- | --------------- | ------------------ |
+| Top · three chevrons  | Previous beat   | Next beat          |
+| Middle · two chevrons | Back 10 seconds | Forward 10 seconds |
+| Bottom · one chevron  | Back 5 seconds  | Forward 5 seconds  |
+
+Timed jumps use seconds on the edited timeline at every playback speed. Beat jumps use
+the start of the adjacent beat. Both stop at the beginning or end and leave Snap unchanged.
+[Repeated taps](images/preview-zoom/jump-repeat.png) add up until the direction changes,
+you switch between seconds and [beats](images/preview-zoom/jump-beat.png), or a second
+passes. The arrows and total then fade. Hold for 2×, pinch and pan still work on the picture.
+
+The five-second and beat shortcuts follow the initial ten-second jump so they can stay hidden
+during playback. A high tap can put them above thumb reach. Tap near the bottom to bring them
+lower, or use the playback bar to seek directly without the timed sequence.
+
+Tap the speed beside Play in the editor, full screen or the [Export preview](images/preview-zoom/export.png).
+The [speed menu](images/preview-zoom/speed-menu.png) has nine presets from 0.5× to 3×.
+Choose [Custom](images/preview-zoom/custom.png) to type a speed in that range with up to
+two decimal places. **Apply** and **Cancel** sit above the keyboard. The speed is shared
+across projects and app restarts. Narration keeps its 1× recording clock.
+
+Hold the full-screen picture for **2×** playback. Release to return to the selected speed
+or, if you started paused, to pause again. To keep playing at double speed, select **2×**
+in the menu. Preview speed leaves clip edits and the exported video unchanged.
+
+On a supported iPhone or iPad, start playback in the standalone editor, full screen or
+the Export preview and go Home. With **Start PiP Automatically** enabled, iOS can move
+the video into Picture in Picture. The floating window and its controls belong to iOS.
+Use the return control or reopen Pulse to get back to the lower playback controls.
+Closing the window while Pulse is in the background pauses playback. Automatic Picture in
+Picture stays off for paused previews, while narrating and in embedded editors.
+
+The editor sends the edited video and its soundtrack to the window. Inspection zoom
+and overlays rendered by the editor, including captions and callouts, stay in Pulse.
+The Export preview uses the finished file.
+
+Tap the magnifying glass beside Play to open **Preview zoom**. Use **+** or **−** to zoom
+between 100% and 400%, then use the arrows to look around. **Done** closes the controls
+and keeps the current view. **Fit** restores the full frame at the current playhead.
+The same controls work while playing or paused. Zoom resets when you reopen the editor.
+
+You can also pinch the picture and drag to pan. In full screen, you can drag across captions
+and spotlights without editing them. In the editor, start a pan away from captions and fixed
+spotlights, which have their own drag controls. Placing a spotlight or choosing its shape
+returns the picture to Fit. Zoom leaves the crop, export and timeline scale unchanged.
+
+On an iPhone SE (3rd generation) simulator running iOS 26.0, a pinch enlarged the
+[paused frame on main](images/preview-zoom/before.png) to [265%](images/preview-zoom/zoomed.png).
+Pinching during playback kept it running. At 250%, a pinch starting on a caption or fixed
+spotlight left its position unchanged, and one-finger drags moved each independently.
+With Snap on, a 77-point scrub landed on the 3.0 s cut. With Snap off, it stopped at 2.9 s.
+
+At default and [maximum Dynamic Type](images/preview-zoom/ribbon-large.png), the seven ribbon
+buttons measured at least 44 × 44 pt and sat below the midpoint in the main editor. The time
+sat above the buttons and all [eight zoom controls](images/preview-zoom/controls-large.png)
+fit in the bottom panel. Entering and leaving full screen kept playback running, and a paused
+frame stayed paused. A pinch in full screen carried the new zoom level back to the editor.
+In full screen the adjustable bar measured 323 × 44 pt and each of the four centered buttons
+measured at least 44 × 44 pt. Scrubbing near a cut landed at 3.0 s with Snap on and 3.1 s with it off.
+A moving marker in a simulator recording advanced at 1.37× before a hold, 2.00× during it
+and 1.36× after release. Holding from pause returned to a still frame. Custom 1.37× survived
+relaunch and appeared in Export. Choosing 0.75× there updated the editor on return.
+The [custom keyboard at maximum text size](images/preview-zoom/custom-large.png) left both actions visible.
+
+On the same simulator, a continuous drag from 8 to 45 seconds crossed three visible marks
+on the [previously unmarked bar](images/preview-zoom/breaks-before.png). Taps near the marks landed
+at 14, 26 and 43 seconds with Snap on and 14.1, 26.2 and 43.1 seconds with Snap off.
+Three quick taps added 30 seconds during playback and from pause. The bar, marks and
+[jump controls at maximum text size](images/preview-zoom/jump-large.png) stayed clear of one another.
+
+The SE simulator reported Picture in Picture unavailable. Returning from Home left the
+player paused [before](images/preview-zoom/pip-before.png) and
+[after](images/preview-zoom/pip-fallback.png) the update. With a sample clip on a physical
+iPhone, the editor and Export players both advanced at 1.25× while another app was active.
+Export reported Picture in Picture starting and stopping on return, with playback continuing.
+The physical test used an isolated player screen. The system window’s controls and audio
+output still need a hands-on check.
+
+With the narration controls open, the ribbon can sit higher. **Done** returns to the main editor.
+Physical reach with either hand, spoken VoiceOver and RTL interaction remain unverified.
+
 ## TimeHuddle native return (#347)
 
 The native pairing sheet has full-width buttons to connect with return, connect without return,
@@ -274,15 +483,13 @@ at the same time. Actual thumb reach and spoken VoiceOver navigation still need 
 
 ## Recorder Undo and Redo
 
-Undo sits beside Record. After an undo, Redo appears between Undo and the shutter. Each arrow
-has a 44 pt target on iOS and a 48 dp target on Android (#368), and the recorder reserves space
-for both so neither Undo nor Record moves. The bottom row reads Close, Edit, Tools, Export, with
-Tools under Record where the row has room. Where it doesn't (narrow screens, large text), the
-commands form one centred group, with narrower buttons on a 320 dp screen at the largest text
-size so Export stays on the same line (#368). Edit opens the editor at the insert cursor and
-stays available when Undo removes the last clip. Redo can restore that clip on either screen.
+Undo sits beside the shutter. After an undo, Redo appears between Undo and the shutter. Each
+arrow has a 44 pt target on iOS and a 48 dp target on Android (#368). The recorder reserves
+space for both so neither Undo nor the shutter moves. **More → Edit** opens the editor at the
+insert cursor and stays available when Undo removes the last clip. Redo can restore that clip
+on either screen. **More → Export** requires at least one clip.
 
-The [approved design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
+The [previous design](../screenshots/validation/recorder-history/approved-mockup.png) shows both
 arrows over the camera preview. The iPhone SE (3rd generation) simulator at 375 × 667 points on
 iOS 26.0 shows the recorder
 [before](../screenshots/validation/recorder-history/before.png) and
@@ -294,11 +501,9 @@ remains a physical check.
 
 ## Voiceover correction and captions (#224, #345)
 
-The Voiceover panel offers Start/Stop alongside hold-to-record. Fit to beat and Transcript
-are lower-panel buttons. At default sizes Undo/Redo, Video audio, Narration, Fit to beat and
-Transcript are equal cells, 48 dp tall on Android and 44 pt on iOS, whose labels wrap between
-words rather than lose letters (#375). At large text sizes, Previous/Next tool pages through Fit, Transcript,
-Undo and Video audio. Narration and Extend beat stay visible together above Hold, Start/Stop and Done. After Undo,
+The narration panel offers Start/Stop alongside hold-to-record. **Across beats** also offers
+**Fit to beat**. At default sizes Undo/Redo, Mute take, Fit to beat and Transcript share
+a row of tools. At large text sizes, Previous/Next tool pages through the available actions. Both timing choices stay above Hold, Start/Stop and Done. After Undo,
 Redo appears next to it on the same tool page. Undo follows the take at the playhead, and
 Redo selects the restored take at its end. The transcript sheet has lower controls to step through takes and words, retake from the selected
 word, edit its text, rename a recording, or restore the source speed. Done and the word editor’s Cancel/Save
@@ -310,7 +515,7 @@ In the editor, tapping a frame in the video strip opens the tools for that clip.
 **Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
 frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls
 remain part of the editor audit below.
-The **Snap** magnet in the playback ribbon is available in both views and in Voiceover. With larger
+The **Snap** magnet in the playback ribbon is available in both views and while narrating. With larger
 text or a narrow screen, the time readout moves to its own row above the buttons. On the
 667-point iPhone SE simulator, build 4315 placed the magnet above the midpoint when the
 idle Voiceover panel was open. **Done** returned to the main editor, where the center of the
@@ -364,30 +569,83 @@ For narration, a simulated storage failure kept the original words and the confi
 open. After the failure cleared, tapping **Delete transcript** again completed the deletion.
 [Confirmation after a failed save](../screenshots/validation/transcript-delete/narration-retry.png)
 
+## Clip and narration audio
+
+In **Tracks**, the waveform and narration speakers control individual items. You can drag
+from a speaker to scrub. The speaker targets are at most 40 × 40 pt on video and 40 × 24 pt
+on narration. They shrink with short items so a tap cannot toggle a neighboring clip.
+Near the edge of the strip, a shortcut can cover part of an item.
+
+For either hand, the lower toolbar offers a labeled alternative. At the playhead, tap
+**Edit → Mute** or **Unmute** in **Tracks** or **Cards**. A clip without sound shows a
+disabled **No audio**. For a recording, open **Narrate** and tap **Mute take** or
+**Unmute take**. At maximum text size, use **Next narration tool** to reach the action.
+Use the checkmark to close the beat tools or **Done** to close Narrate.
+See the [audio guide](voiceover.md#controlling-audio).
+
+We checked the upgrade from build 4421 on the iPhone 17 simulator (iOS 27.3) and the
+iPhone SE (3rd generation) simulator (iOS 17.5). The SE checks included short items and
+the labeled controls at maximum Dynamic Type. We checked accessibility labels, scrubbing
+and reopening. A Photos import and a new narration recording both started unmuted in
+projects with old track mutes. We measured audio in four MP4 exports with the first clip
+and first take independently muted and unmuted. A fifth export from a project with both
+tracks previously muted had no audio stream. Physical thumb reach with either hand,
+spoken VoiceOver and Android interaction remain unverified.
+
+[Before](images/track-audio/before.jpg) · [After upgrade](images/track-audio/after.jpg) ·
+[First clip restored](images/track-audio/clip.jpg) ·
+[Muted and missing audio](images/track-audio/no-audio.jpg) ·
+[Short items](images/track-audio/short.jpg) · [Selected beat](images/track-audio/edit.jpg) ·
+[Recording](images/track-audio/recording.jpg) ·
+[Narration at maximum text](images/track-audio/se-large.jpg)
+
+On an iPhone 17 simulator with iOS 27.3, we placed a separate “Bird” recording between
+two pieces of “Walk”. [Build 4423](images/track-audio/pieces-before.jpg) muted only the
+first piece. With [linked pieces](images/track-audio/pieces-after.jpg), either speaker
+controlled both “Walk” pieces. We checked the speaker labels after relaunch and measured
+the test tones in exported MP4s. “Bird” remained independent. The simulator used a fixture
+with explicit recording IDs. The [copy tests](../src/db/project-cut.test.ts) check how
+the editor assigns those IDs when it keeps separate ranges.
+
 ## Track buttons
 
-In **Tracks**, tap the target and plus to add a spotlight at the playhead. Tap the
-picture or use **Aim with buttons** to choose its target. The filmstrip button opens the system
-videos and photos picker. The microphone opens **Voiceover**, where **Start** and **Stop** control
-recording. In either view, the **+** menu at the other end of the video track follows the tracks
-from top to bottom. Dividers group the available video sources between **Add Spotlight** and **Voiceover**.
-**Capture** opens the camera for the current draft.
+In **Tracks** and **Cards**, **Camera** on the left opens the recorder for stills or video.
+The right side groups **Screen**, **Videos and photos** and **+** from top to bottom. Shortcuts
+and menu entries use the same insertion point. The full **+** menu also includes **Other Pulse**
+and **Paste** when available. iOS owns the broadcast confirmation and the Photos picker.
 
-The iOS menu keeps this top-to-bottom order when it opens above the button. The available video
-sources in the middle are **Capture**, **Screen**, **Videos and photos** and **Other Pulse**.
-[Previous menu](../screenshots/validation/timeline-shortcuts/menu-before.png) ·
-[Menu grouped by track](../screenshots/validation/timeline-shortcuts/menu.png)
+In **Tracks**, tap **Add Spotlight** above Camera to place a spotlight. Tap the picture or use
+**Aim with buttons** to choose its position. The microphone below Camera opens **Narrate**. After
+**+ → Narrate → Done**, a one-time tip points to the microphone if you have yet to use it.
+The tip lets touches through to the controls. Narration becomes available when the picture
+preview is ready. Cards reserves space on both edges so the scrolling thumbnails stay clear
+of the buttons and the playhead remains centered. In Tracks the filmstrip continues under
+the buttons. If a trim handle is behind a button, scroll that cut toward the playhead.
 
-On the iPhone 17 Pro simulator running iOS 26.0, the three shortcuts fit in the lower half of the
-screen at the default and XXL text sizes. Each had a separate 44 × 44 pt tap target. With empty
-callout and narration tracks, the timeline kept its original 138 pt height. It measured 166 pt
-with a callout, 168 pt with narration and 196 pt with both. One tap paused playback for callout
-placement. The video shortcut inserted a six-second movie inside a clip, and one Undo restored
-the original clip. The microphone opened Voiceover ready to record. Physical thumb reach with
-each hand and spoken VoiceOver remain unverified.
-[Before](../screenshots/validation/timeline-shortcuts/before.png) ·
-[Compact shortcuts](../screenshots/validation/timeline-shortcuts/compact.png) ·
-[Compact shortcuts at XXL](../screenshots/validation/timeline-shortcuts/compact-xxl.png)
+On an iPhone 17 Pro simulator running iOS 26.0, the six Tracks controls and the four Cards
+controls use matching 44 × 28 pt pills with separate 44 × 44 pt targets. The compact timeline
+stayed 138 pt high. We checked both views and both narration timing choices at default and
+maximum Dynamic Type. Camera opened the recorder and the picture button opened Photos.
+Close and Cancel returned to the editor. The + menu opened with all available actions. Cards
+scrolled to the last clip and back to the start. The simulator could not start a real broadcast.
+Camera capture, recording another app, physical reach with either hand and spoken VoiceOver
+still need a device check.
+
+On the iPhone SE (3rd generation) simulator at default text size on iOS 26.0, all six Tracks
+buttons fit below the screen midpoint. The menu and microphone opened the same panel. After
+returning with **Done**, we could tap the microphone with the [tip visible](images/timeline-capture/se-narrate-tip.png).
+In an empty project the microphone was disabled and **+** offered capture and import without
+**Narrate**.
+
+[Tracks before](images/timeline-capture/before-tracks.jpg) ·
+[Tracks after](images/timeline-capture/tracks.jpg) ·
+[Cards before](images/timeline-capture/before-cards.jpg) ·
+[Cards after](images/timeline-capture/cards.jpg) ·
+[Full menu](images/timeline-capture/menu.jpg) ·
+[Narration before](images/timeline-capture/before-narrate.jpg) ·
+[Narration after](images/timeline-capture/narrate.jpg) ·
+[Maximum text](images/timeline-capture/max-across.jpg) ·
+[Tracks at maximum text](images/timeline-capture/max-tracks.jpg)
 
 ## Editor toolbar follow-up (#337)
 
@@ -498,15 +756,19 @@ survive repositioning; controls that already have sufficient target size can sti
   small route integration sends View last summary to Edit using the existing push, preserving
   the form underneath. Summary selection, copying, timestamps and data queries remain main's
   implementation; see [persistence](persistence.md#summary-projects).
-  **P1 under #310:** the chooser's Close is at the top with no lower Cancel; Blank/Summary,
-  name entry, last-summary review, mode selection and Select all occupy scrolling content.
-  The Summary count/error/Create footer is lower, but appears only with the Summary form open.
+  The [updated chooser](../screenshots/validation/desktop-remote/README.md#project-choices-and-scanner-preview)
+  puts Blank project, Summary and the optional Desktop remote in a bottom sheet with a fixed
+  Cancel. Summary has a lower Back button alongside the existing count/error/Create controls.
+  **P1 under #310:** name entry, last-summary review, mode selection and Select all occupy
+  scrolling content. Physical reach with both hands and screen-reader behavior remain unverified.
   The [inline date calendar](../src/features/project-summary/summary-date-range.tsx) is app-owned,
   including month arrows, day cells and Today/Yesterday shortcuts; it is not an OS-picker
   exception. Review lower reach, keyboard states, selection and date/month controls while
-  preserving the busy-copy dismissal lock. The route disables swipe-dismiss, so a reachable
-  button alternative is needed in that follow-up. The new chooser is not counted as a completed
-  one-handed flow merely because Blank eventually reaches the lower recorder controls.
+  preserving the busy-copy dismissal lock. Exercise Back and Cancel with the keyboard visible.
+  In **+ → Mac display**, the [audio choices](../screenshots/validation/desktop-remote/README.md#choose-an-audio-input)
+  sit above the fixed shutter. Start and Stop provide a tap alternative to holding. Back
+  remains at the bottom after the transfer. Both choices stacked at Accessibility Large
+  on iPhone 16e Simulator. Verify VoiceOver and physical thumb reach with each hand.
 - [PR #326](https://github.com/mieweb/pulse/pull/326) adds direct **Split at playhead** to both
   [MainToolbar and ClipToolbar](../src/features/editor/clip-toolbar.tsx), with availability and
   busy guards in the [editor](../src/features/editor/editor-screen.tsx). The integrated lower
@@ -539,8 +801,9 @@ must preserve drafts, respect active operations and avoid changing edits before 
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Standalone [navigation](../src/app/_layout.tsx)          | Recorder/export use full-screen modal presentation. Editor and onboarding explicitly disable navigation gestures. There is no explicit common swipe-to-return implementation.                   | P1: verify actual native behavior before claiming swipe support. Add a reserved gesture region only where it can invoke the existing close path safely. Keep lower button alternative. |
 | [Embedded flow stack](../embed/src/shell/flow-stack.tsx) | Flow screens disable gestures; back/escape and native host dismissal have flow-specific behavior.                                                                                               | P1: review JS back together with native host dismissal and send/recording guards; never equate closing a sheet with canceling a host request.                                          |
-| Recorder preview/shutter                                 | Preview tap focuses and pinch zooms; shutter tap toggles, hold records and vertical drag zooms.                                                                                                 | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
+| Recorder preview/shutter                                 | Tap the preview to focus or pinch to zoom. Tap the shutter for a photo or to stop a hands-free take. Hold to record and drag vertically to zoom.                                                | Never make a global vertical dismiss gesture compete with hold/drag recording. Test release/cancel and tap-started takes.                                                              |
 | Recorder strip/cursor                                    | Horizontal scroll, hold-to-reorder, drag-to-trash and insertion-cursor drag share the lower region.                                                                                             | Reorder/insertion/button operations must not accidentally dismiss or start recording. Test long projects and edge scrolling.                                                           |
+| Editor playback preview                                  | Pinch the picture to magnify it and drag to inspect another part of the frame.                                                                                                                  | The magnifying glass beside Play opens lower, centered controls for zoom, four pan directions, Fit and Done.                                                                           |
 | Editor timeline/clips                                    | [TimelineStrip](../src/features/editor/timeline-strip.tsx) scrolls/seeks, pinches, trims and moves captions; [ClipRow](../src/features/editor/clip-row.tsx) scrolls/seeks and holds to reorder. | Reserve navigation gestures away from editing surfaces. Provide explicit lower return and later precision/zoom/reorder alternatives.                                                   |
 | Crop/caption preview                                     | Crop pan/pinch and [caption pan/tap](../src/features/transcription/skia-caption.tsx) act directly on media.                                                                                     | No blanket swipe-dismiss over the preview. Cover Cancel/Done and caption keyboard states separately.                                                                                   |
 | Secondary route sheets                                   | About, AI, Pair and Destinations use system form sheets with grabbers; some expand to full height for large text or long lists.                                                                 | Test drag-dismiss versus content scrolling, server trust/model confirmation state, and full-height lower Close/Cancel. Do not rely on a grabber alone.                                 |
@@ -962,3 +1225,69 @@ its timeline bar end at the first frame of that final loss. **Retarget** picks a
 including after the detected end. **Stay fixed** keeps the retained position when that point is inside the picture.
 Done returns to the editor, where Undo and Redo replay the change. Platform evidence and reach
 checks are recorded in [Follow target verification](testing/spotlights.md).
+
+### Stabilizing a recorded beat
+
+On a video beat, pause on the reference frame, open the clip tools, and choose **Stabilize**.
+On a photo, the [updated toolbar](../screenshots/validation/post-recording-stabilization/photo-tools-after.png)
+omits the [previous Stabilize button](../screenshots/validation/post-recording-stabilization/photo-tools-before.png).
+To narrate a photo, use **+ → Narrate** in either view or the microphone in
+Tracks. On the iPhone 16e simulator running iOS 26, both opened the same
+**This beat** and **Across beats** controls. Selecting the adjacent video
+revealed **Stabilize**.
+
+Tap a detail in the timeline preview to apply stabilization immediately. To aim
+with buttons, move the yellow ring with the four arrows and choose the checkmark
+(**Apply stabilization**). The ring starts at the center. Each press moves it
+2.5% of the picture width or height and announces its position. The X cancels
+placement, and Cancel remains available while processing. The timeline marks
+the beat with a lock and **Stabilized**.
+
+The iOS picker keeps accessibility focus inside the preview. On the iPhone 16e
+simulator running iOS 26 at [default text size](../screenshots/validation/post-recording-stabilization/inline-arrows.png)
+and [Accessibility Large](../screenshots/validation/post-recording-stabilization/inline-arrows-large.png), the
+accessibility tree exposed the picture, instruction, Cancel, four arrows and
+Apply. The buttons placed a target 52.5% from the left and 47.5% from the top.
+The saved beat retained those coordinates. Cancel restored the editor controls.
+Spoken VoiceOver output and the escape gesture still need verification.
+
+Select the beat and choose **Edit stabilization** to compare the pictures side
+by side, remove the effect, or restabilize with different settings. Choose **Tracking details** to scrub the confidence timeline and compare the original target with the tracked region. Choose **Save tracking details to beat** to include the measurements in Pulse exports and reuse them when reopening. Beats without saved measurements recalculate them from the retained source. **More options** in Preview contains **Add as a separate beat** and **Remove stabilization**. Apply and Remove support Undo
+and Redo. The primary action and Close sit below the scrollable settings.
+
+The iPhone 16e simulator exercised an [off-center tap in the timeline preview](../screenshots/validation/post-recording-stabilization/timeline-point-picker.png), automatic replacement, and reopening the [locked beat](../screenshots/validation/post-recording-stabilization/timeline-stabilized-lock.png). It also exercised preview, [side-by-side comparison](../screenshots/validation/post-recording-stabilization/compare-beat.png), Apply, reopening a stabilized beat, Restabilize and Remove at its default text size. The reorganized [Preview](../screenshots/validation/post-recording-stabilization/organized-preview.png) and [Tracking details](../screenshots/validation/post-recording-stabilization/organized-details.png) share a fixed footer. On the iPhone 16e simulator Close had 43 points below it at default text size in both views and at Accessibility Large in Tracking details. At Accessibility Large, Close also dismissed the settings view. Physical thumb reach and the updated Android flow still need verification.
+
+Earlier simulator checks of the copy-only workflow are recorded below.
+
+The iPhone 16e simulator on iOS 26 exercised point placement using the direction
+buttons, Scene mode at 75% strength, comparison, adding a copy, Undo, and Redo.
+The saved beat matched the preview MP4 byte for byte. The Add and Close controls
+were also exercised or inspected at Accessibility Large. Full large-text and
+physical thumb-reach checks are pending. See the [placement](../screenshots/validation/post-recording-stabilization/point-selection.png),
+[original](../screenshots/validation/post-recording-stabilization/original.png), and
+[stabilized preview](../screenshots/validation/post-recording-stabilization/stabilized.png).
+
+On the Android 16 emulator, both modes rendered at 75% strength. The editor
+played the preview, switched between versions, and inserted a two-second
+stabilized copy beside the two-second source. The native Media3 test also
+checked decoded pixels across a timed crop change. See the
+[Android preview](../screenshots/validation/post-recording-stabilization/android-preview.png).
+
+The preview's confidence timeline supports tap-to-seek and adjustable accessibility
+actions. Lower **Back 0.5 s** and **Forward 0.5 s** buttons pause and step through the
+clip. **Hide points** clears the tracking markers while inspecting the picture.
+[Preview with scene landmarks and confidence](../screenshots/validation/post-recording-stabilization/confidence.png).
+
+### Copy and paste a beat
+
+Select the beat and choose **Copy** beside **Duplicate** in the edit toolbar. **Show more tools**
+pages through that toolbar. Move the playhead and use **+ → Paste**. The standalone editor also
+offers Paste for a system clipboard image or video. Physical thumb reach with either hand,
+large text and VoiceOver remain unverified.
+
+On an iPhone 17 Pro simulator running iOS 26 at default text size, accessibility taps reached
+[Copy beside Duplicate](../screenshots/validation/copy-beat/duplicate.png) and
+[Paste in the + menu](../screenshots/validation/copy-beat/copy.png).
+The [pasted sequence](../screenshots/validation/copy-beat/pasted.png) retained the two-second
+trim. With simulator pasteboard permission granted, Paste imported an image and an MP4
+from another app. Replacing them with plain text hid Paste.

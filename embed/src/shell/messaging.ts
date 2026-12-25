@@ -39,6 +39,8 @@ export type UiFields = {
    * host's `close` waits for it (PulseKit.swift `armForceClose`).
    */
   sending?: boolean;
+  /** A photo conversion renews this close command's deadline. A refusal cancels it. */
+  photoClose?: { callId: string; state: 'saving' | 'blocked' };
 };
 
 export interface Channel {

@@ -1,4 +1,7 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterAll, describe, expect, it, jest } from '@jest/globals';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // The recorder's insert cursor following real inserts and deletes, as use-recorder keeps it, on the
 // real migrations (node:sqlite behind the drizzle expo driver).
@@ -32,7 +35,7 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({}));
+jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));
 jest.mock('@/db/secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
   let n = 0;
@@ -43,6 +46,7 @@ jest.mock('expo-crypto', () => {
 import { END, anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { expoDb } from '@/db/client';
 import { addSegment, createDraft, deleteSegment, segmentsForDraft } from '@/db/drafts';
+import { env } from '@/test-support/expo-fs-node';
 import { parseEdit, renderKey } from '@/utils/segment-window';
 import { insertionPicker } from './insertion-picker';
 import {
@@ -57,11 +61,16 @@ const conn = expoDb as unknown as {
   getAllSync: <T>(sql: string, ...params: unknown[]) => T[];
   getFirstSync: <T>(sql: string, ...params: unknown[]) => T | null;
 };
-const clip = (id: string) => ({
-  id,
-  originalFilename: `drafts/x/segments/${id}.mp4`,
-  durationMs: 1,
-});
+// A split checks that the original and the inserted recording can both be replayed.
+const root = mkdtempSync(join(tmpdir(), 'pulse-insert-cursor-'));
+env.docDir = root;
+mkdirSync(join(root, 'drafts/x/segments'), { recursive: true });
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const clip = (id: string) => {
+  const originalFilename = `drafts/x/segments/${id}.mp4`;
+  writeFileSync(join(root, originalFilename), id);
+  return { id, originalFilename, durationMs: 1 };
+};
 const ids = (draftId: string) =>
   conn
     .getAllSync<{ id: string }>(

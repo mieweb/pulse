@@ -57,6 +57,23 @@ describe('stackItems', () => {
 });
 
 describe('createFlowStore', () => {
+  it('requests playback from the beginning for a new or returning editor', () => {
+    const { s } = store();
+    s.dispatch({ type: 'mounted' });
+    s.dispatch({ type: 'record' });
+    s.dispatch({ type: 'stop', draftId: 'd1', clipCount: 2 });
+    s.dispatch({ type: 'edit', at: { play: true, clipIds: ['a'] } });
+    const editor = s.getSnapshot().items[1];
+    expect(editor).toEqual({ key: 'editor-1', screen: 'editor', playOnOpen: true });
+    const disarm = expectClipsAdded('d1');
+    s.dispatch({ type: 'addClips' });
+    s.dispatch({ type: 'edit', at: { play: true, clipIds: ['b', 'a'] } });
+    expect(s.getSnapshot().items[1]).toBe(editor);
+    expect(takeEditorReturn('d1')).toEqual({ before: 'b', previewClipIds: ['b', 'a'] });
+    expect(takeEditorReturn('d1')).toBeNull();
+    disarm();
+  });
+
   it('mounts a fresh editor when one is pushed again, and keeps the recorder under it', () => {
     const { s, keys } = store();
     s.dispatch({ type: 'mounted' });

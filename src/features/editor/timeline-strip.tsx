@@ -23,7 +23,14 @@ import { sourceAtTime } from '@/utils/segment-window';
 import type { VoiceoverTake } from '@/db/schema';
 import { voiceoverParts, type VoiceoverPart } from '@/core/media/voiceover-placement';
 
-import { ClipTile, TILE_GAP, TILE_HEIGHT, TILE_RADIUS, type TilePalette } from './clip-tile';
+import {
+  ClipTile,
+  TILE_GAP,
+  TILE_HEIGHT,
+  TILE_RADIUS,
+  WAVE_TOP,
+  type TilePalette,
+} from './clip-tile';
 import { lastFrameAt } from './clip-split';
 import {
   anyFrame,
@@ -39,6 +46,7 @@ import { TimelineCanvas, useCovers, type CanvasCaption, type CanvasClip } from '
 import {
   CAP_GRIP,
   clamp,
+  clipIndexAt,
   DP_PER_MS,
   MAX_DP_PER_MS,
   minDpPerMs,
@@ -50,6 +58,8 @@ import {
   type ZoomRequest,
 } from './timeline-geometry';
 import type { EditorClip } from './use-editor-draft';
+import { hitSpeaker, speakerInset, type ClipAudio } from './track-audio';
+import { TimelineSpeaker } from './timeline-speaker';
 import { usePlayheadScroll } from './use-playhead-scroll';
 import { Mode, type PlayheadValues } from './use-preview-transport';
 import type { Peaks } from './use-waveforms';
@@ -149,6 +159,10 @@ export type CaptionDrag = {
 
 type Props = {
   clips: EditorClip[];
+  audioFor: (clip: EditorClip) => ClipAudio;
+  audioDisabled: boolean;
+  onClipMute: (clip: EditorClip) => void;
+  onTakeMute: (id: string) => void;
   beatTitles: ReadonlyMap<string, string | null>;
   frameMs: readonly number[];
   canvasFrameMs: number;
@@ -315,11 +329,36 @@ export function TimelineStrip(props: Props) {
         props.onCalloutTap(hit.id, hit.at);
       }
     },
-    voiceoverTap: (ms: number, z: number) => {
+    clipMute: (id: string) => {
       const current = latest.current;
-      if (!current.showVoiceovers || current.voiceoversDisabled || !current.onVoiceoverTap) return;
+      const clip = current.clips.find((c) => c.id === id);
+      if (clip && !current.audioDisabled) current.onClipMute(clip);
+    },
+    waveformTap: (ms: number, z: number, playhead: number) => {
+      const current = latest.current;
+      const { starts, totalMs } = current.layout;
+      const i = clipIndexAt(starts, ms);
+      const clip = current.clips[i];
+      const start = starts[i];
+      const width = ((starts[i + 1] ?? totalMs) - start) * z - TILE_GAP;
+      if (
+        clip &&
+        current.audioFor(clip) !== 'missing' &&
+        hitSpeaker((ms - start) * z, (playhead - start) * z, width, false)
+      ) {
+        if (!current.audioDisabled) current.onClipMute(clip);
+      } else current.onTap?.(ms);
+    },
+    voiceoverTap: (ms: number, z: number, playhead: number) => {
+      const current = latest.current;
+      if (!current.showVoiceovers || current.voiceoversDisabled) return;
       const hit = voiceoverHit(current.voiceoverBars, ms, z);
-      if (hit) current.onVoiceoverTap(hit.timeMs, current.voiceoverBars[hit.index].take.id);
+      if (!hit) return;
+      const bar = current.voiceoverBars[hit.index];
+      const width = voiceoverWidth(takeDuration(bar), z);
+      if (hitSpeaker((ms - bar.startMs) * z, (playhead - bar.startMs) * z, width, true)) {
+        if (!current.audioDisabled) current.onTakeMute(bar.take.id);
+      } else current.onVoiceoverTap?.(hit.timeMs, bar.take.id);
     },
     capStart: () => {
       haptics.pickUp();
@@ -402,6 +441,7 @@ export function TimelineStrip(props: Props) {
     dragStart,
     scrubEnd,
     tap: tapAt,
+    waveformTap,
     captionTap,
     calloutTap,
     voiceoverTap,
@@ -546,9 +586,9 @@ export function TimelineStrip(props: Props) {
           return;
         }
         // Narration stays on the scroll view's gesture surface: a drag still scrubs and a
-        // pinch still zooms. Only a stationary tap on a rendered take opens its controls.
+        // pinch still zooms. Stationary taps distinguish the speaker from the take name.
         if (y >= VOICEOVER_TOP && y < VOICEOVER_TOP + VOICEOVER_HEIGHT) {
-          scheduleOnRN(voiceoverTap, ms, zoomNow.get());
+          scheduleOnRN(voiceoverTap, ms, zoomNow.get(), timeMs.get());
           return;
         }
         // The captions lane (with a little slack into the gap above it).
@@ -561,7 +601,8 @@ export function TimelineStrip(props: Props) {
           scheduleOnRN(tapAt, -1);
           return;
         }
-        scheduleOnRN(tapAt, ms);
+        if (y >= WAVE_TOP) scheduleOnRN(waveformTap, ms, zoomNow.get(), timeMs.get());
+        else scheduleOnRN(tapAt, ms);
       });
 
     const grip = (s: TrimSide) =>
@@ -834,7 +875,6 @@ export function TimelineStrip(props: Props) {
           speed: c.edit.speed,
           heldFrame: heldFrames[i],
           sourceMs: c.sourceMs,
-          muted: c.edit.muted,
           peaks: peaks.get(c.uri) ?? null,
           cover: coverImages[i] ?? null,
           // The editor's quarter turns are counter-clockwise; the canvas turns clockwise.
@@ -940,6 +980,9 @@ export function TimelineStrip(props: Props) {
             <ClipTile
               key={c.id}
               index={i}
+              id={c.id}
+              onMute={handlers.clipMute}
+              audioDisabled={props.audioDisabled}
               label={c.label || String(i + 1)}
               title={props.beatTitles.get(c.id) ?? null}
               durationMs={c.lengthMs}
@@ -947,6 +990,8 @@ export function TimelineStrip(props: Props) {
               startMs={layout.starts[i]}
               onTap={props.onTap ? handlers.tap : undefined}
               edit={c.edit}
+              audio={props.audioFor(c)}
+              timeMs={timeMs}
               motion={motion}
               palette={palette}
             />
@@ -956,6 +1001,9 @@ export function TimelineStrip(props: Props) {
               <VoiceoverBlock
                 key={`${bar.take.id}:${bar.index}`}
                 bar={bar}
+                onMute={props.onTakeMute}
+                audioDisabled={props.audioDisabled}
+                timeMs={timeMs}
                 zoom={zoomNow}
                 selected={bar.take.id === props.selectedVoiceoverId}
                 disabled={props.voiceoversDisabled}
@@ -1083,12 +1131,18 @@ function CalloutBlock({
 /** Uses the filmstrip's scale and translation, including live pinch zoom and playback. */
 function VoiceoverBlock({
   bar,
+  onMute,
+  audioDisabled,
+  timeMs,
   zoom,
   selected,
   disabled,
   onOpen,
 }: {
   bar: VoiceoverPart & { take: VoiceoverTake; index: number };
+  onMute: (id: string) => void;
+  audioDisabled: boolean;
+  timeMs: SharedValue<number>;
   zoom: SharedValue<number>;
   selected: boolean;
   disabled?: boolean;
@@ -1096,32 +1150,61 @@ function VoiceoverBlock({
 }) {
   const start = bar.startMs;
   const duration = takeDuration(bar);
+  const width = useDerivedValue(() => voiceoverWidth(duration, zoom.get()));
   const frame = useAnimatedStyle(() => ({
     left: start * zoom.get(),
-    width: voiceoverWidth(duration, zoom.get()),
+    width: width.get(),
   }));
+  const cue = useAnimatedStyle(() => {
+    const scale = zoom.get();
+    return {
+      paddingLeft: speakerInset((timeMs.get() - start) * scale, width.get(), true),
+    };
+  });
   const name = voiceoverTakeName(bar.take);
   const rate = (bar.playbackRate ?? 1).toFixed(2);
   const label = rate === '1.00' ? name : `${name} · ${rate}×`;
+  const suffix = bar.index ? `.part.${bar.index}` : '';
+  const muted = bar.take.muted;
+  const open = onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined;
   return (
     <Animated.View
       pointerEvents="none"
-      accessible
-      accessibilityRole={onOpen ? 'button' : 'text'}
-      accessibilityLabel={onOpen ? `Edit voiceover, ${label}` : label}
-      accessibilityHint={
-        onOpen ? 'Opens Voiceover controls at the start of this audio.' : undefined
-      }
-      accessibilityState={{ disabled: !!disabled, selected }}
-      onAccessibilityTap={onOpen && !disabled ? () => onOpen(bar.startMs, bar.take.id) : undefined}
-      testID={`voiceover.take.${bar.take.id}${bar.index ? `.part.${bar.index + 1}` : ''}`}
-      style={[styles.voiceover, selected && styles.selectedVoiceover, frame]}>
-      <Text
-        numberOfLines={1}
-        maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
-        style={styles.voiceoverLabel}>
-        {label}
-      </Text>
+      style={[styles.voiceover, muted && styles.mutedVoiceover, frame, cue]}>
+      <TimelineSpeaker
+        width={width}
+        muted={muted}
+        label={`narration, ${name}`}
+        testID={`voiceover.mute.${bar.take.id}${suffix}`}
+        disabled={audioDisabled}
+        onToggle={() => onMute(bar.take.id)}
+      />
+      <View
+        style={styles.takeContent}
+        accessible
+        accessibilityRole={onOpen ? 'button' : 'text'}
+        accessibilityLabel={onOpen ? `Edit narration, ${label}` : label}
+        accessibilityValue={muted ? { text: 'Take muted' } : undefined}
+        accessibilityHint={
+          onOpen ? 'Opens the narration controls at the start of this audio.' : undefined
+        }
+        accessibilityState={{ disabled: !!disabled, selected }}
+        onAccessibilityTap={open}
+        accessibilityActions={
+          open && Platform.OS === 'android' ? [{ name: 'activate' }] : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'activate') open?.();
+        }}
+        testID={`voiceover.take.${bar.take.id}${suffix}`}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={VOICEOVER_LABEL_SCALE}
+          style={styles.voiceoverLabel}>
+          {label}
+        </Text>
+      </View>
+      {selected && <View style={styles.selectedVoiceover} />}
     </Animated.View>
   );
 }
@@ -1163,10 +1246,23 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: Accent,
     overflow: 'hidden',
-    justifyContent: 'center',
+    flexDirection: 'row',
   },
-  selectedVoiceover: { borderWidth: 2, borderColor: '#fff' },
-  voiceoverLabel: { fontSize: 11, color: '#fff', paddingHorizontal: 6, fontWeight: '600' },
+  mutedVoiceover: { backgroundColor: '#686870' },
+  takeContent: { flex: 1, justifyContent: 'center' },
+  selectedVoiceover: {
+    ...StyleSheet.absoluteFill,
+    borderWidth: 2,
+    borderRadius: 5,
+    borderColor: '#fff',
+  },
+  voiceoverLabel: {
+    flexShrink: 1,
+    fontSize: 11,
+    color: '#fff',
+    paddingEnd: 6,
+    fontWeight: '600',
+  },
   capFrame: {
     position: 'absolute',
     top: LANE_TOP - 2,

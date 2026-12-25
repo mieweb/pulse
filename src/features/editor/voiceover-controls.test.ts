@@ -30,8 +30,8 @@ function controls(stillId?: string, extendBeat = !!stillId) {
   const press = jest.fn<() => undefined>();
   const release = jest.fn<(cancel?: boolean) => undefined>();
   const owner = voiceoverRecordingActions();
-  const render = (phase: VoiceoverPhase, undoBusy = false) =>
-    owner.forVoiceover({ phase, undoBusy, press, release, stillId }, extendBeat);
+  const render = (phase: VoiceoverPhase, mixBusy = false) =>
+    owner.forVoiceover({ phase, mixBusy, press, release, stillId }, extendBeat);
   return { press, release, resetHold: owner.resetHold, render };
 }
 
@@ -42,7 +42,7 @@ describe('voiceover recording controls', () => {
     expect(toggle).toMatchObject({
       disabled: false,
       accessibilityRole: 'button',
-      accessibilityLabel: 'Start recording voiceover',
+      accessibilityLabel: 'Start recording narration',
       accessibilityState: { disabled: false, busy: false },
     });
     expect(toggle).not.toHaveProperty('onPressIn');
@@ -71,7 +71,7 @@ describe('voiceover recording controls', () => {
     const { toggle, hold } = render(phase, true);
     expect(toggle).toMatchObject({
       disabled: false,
-      accessibilityLabel: 'Stop recording voiceover',
+      accessibilityLabel: 'Stop recording narration',
       accessibilityState: { disabled: false, busy: false },
     });
     expect(hold.disabled).toBe(false);
@@ -184,18 +184,27 @@ type ControlProps = {
   testID?: string;
   accessibilityRole?: string;
   accessibilityState?: { checked?: boolean; disabled?: boolean };
+  accessibilityValue?: { text: string };
   disabled?: boolean;
   onPress?: () => void;
 };
 
-function panel(phase: VoiceoverPhase, extendBeat: boolean) {
+function panel(phase: VoiceoverPhase, extendBeat: boolean, muted?: boolean) {
+  const onMuteTake = jest.fn();
   const onToggleExtendBeat = jest.fn();
   const onDone = jest.fn();
   const { press, release } = controls('picture');
   const voiceover = {
     phase,
     stillId: extendBeat ? 'picture' : undefined,
-    takes: [],
+    takes:
+      muted == null
+        ? []
+        : [
+            { id: 'one', muted: false },
+            { id: 'two', muted },
+          ],
+    selectedTakeId: muted == null ? undefined : 'two',
     press,
     release,
     busy: ['starting', 'recording', 'saving'].includes(phase),
@@ -225,41 +234,68 @@ function panel(phase: VoiceoverPhase, extendBeat: boolean) {
       voiceover,
       extendBeat,
       onToggleExtendBeat,
+      onMuteTake,
       onDone,
       onTranscript: jest.fn(),
     }),
     [],
   );
-  return { rows, buttons, labels, onDone, onToggleExtendBeat };
+  return { rows, buttons, labels, onDone, onToggleExtendBeat, onMuteTake };
 }
 
-it.each([1, 2])('keeps Extend beside Narration and Done beside Start at font scale %s', (scale) => {
-  mockFontScale = scale;
-  for (const extend of [false, true]) {
-    const { rows, buttons, labels, onToggleExtendBeat, onDone } = panel('ready', extend);
-    expect(
-      rows.some(
-        (row) =>
-          row.indexOf('voiceover.extendBeat') > 0 &&
-          row[row.indexOf('voiceover.extendBeat') - 1] === 'voiceover.mute.voiceover',
-      ),
-    ).toBe(true);
-    expect(rows).toContainEqual(['voiceover.record', 'voiceover.toggle', 'voiceover.done']);
-    expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
-    expect(labels).toEqual(
-      expect.arrayContaining(['Start', 'Done', `Extend beat · ${extend ? 'On' : 'Off'}`]),
-    );
-    const toggle = buttons.get('voiceover.extendBeat');
-    expect(toggle).toMatchObject({
-      accessibilityRole: 'switch',
-      accessibilityState: { checked: extend, disabled: false },
-    });
-    toggle?.onPress?.();
-    expect(onToggleExtendBeat).toHaveBeenCalledTimes(1);
-    buttons.get('voiceover.done')?.onPress?.();
-    expect(onDone).toHaveBeenCalledTimes(1);
-  }
-});
+it.each([1, 2])(
+  'offers both timing choices and keeps Done beside Start at font scale %s',
+  (scale) => {
+    mockFontScale = scale;
+    for (const extend of [false, true]) {
+      const { rows, buttons, labels, onToggleExtendBeat, onDone } = panel('ready', extend);
+      expect(buttons.has('voiceover.mute.voiceover')).toBe(false);
+      expect(buttons.has('voiceover.mute.source')).toBe(false);
+      expect(rows).toContainEqual(['voiceover.thisBeat', 'voiceover.acrossBeats']);
+      expect(rows).toContainEqual(['voiceover.record', 'voiceover.toggle', 'voiceover.done']);
+      expect(labels).toContain(scale === 1 ? 'Hold to record' : 'Hold');
+      expect(labels).toEqual(
+        expect.arrayContaining(['Start', 'Done', 'This beat', 'Across beats']),
+      );
+      for (const id of ['voiceover.thisBeat', 'voiceover.acrossBeats']) {
+        const choice = buttons.get(id);
+        const selected = (id === 'voiceover.thisBeat') === extend;
+        expect(choice).toMatchObject({
+          accessibilityRole: 'radio',
+          accessibilityState: { checked: selected, disabled: false },
+        });
+        onToggleExtendBeat.mockClear();
+        choice?.onPress?.();
+        expect(onToggleExtendBeat).toHaveBeenCalledTimes(selected ? 0 : 1);
+      }
+      buttons.get('voiceover.done')?.onPress?.();
+      expect(onDone).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
+it.each([1, 2])(
+  'explains temporary preview silence only during recording at font scale %s',
+  (scale) => {
+    mockFontScale = scale;
+    const status = 'Preview audio temporarily muted';
+    for (const extend of [false, true]) {
+      const { buttons, labels } = panel('recording', extend);
+      expect(labels.join(' ')).toContain('Recording…');
+      expect(labels.join(' ')).toContain(status);
+      expect(buttons.get('voiceover.toggle')).toMatchObject({
+        accessibilityLabel: 'Stop recording narration',
+        accessibilityValue: { text: status },
+        disabled: false,
+      });
+      for (const phase of ['preparing', 'starting', 'ready', 'saving', 'failed'] as const) {
+        const idle = panel(phase, extend);
+        expect(idle.labels.join(' ')).not.toContain(status);
+        expect(idle.buttons.get('voiceover.toggle')?.accessibilityValue).toBeUndefined();
+      }
+    }
+  },
+);
 
 it.each([1, 2])('only offers Fit to beat when recording across beats at font scale %s', (scale) => {
   mockFontScale = scale;
@@ -271,7 +307,8 @@ it.each(['starting', 'recording', 'saving'] as const)(
   'locks the current choice during %s',
   (phase) => {
     const { buttons } = panel(phase, true);
-    expect(buttons.get('voiceover.extendBeat')?.disabled).toBe(true);
+    expect(buttons.get('voiceover.thisBeat')?.disabled).toBe(true);
+    expect(buttons.get('voiceover.acrossBeats')?.disabled).toBe(true);
     expect(buttons.get('voiceover.done')?.disabled).toBe(true);
   },
 );
@@ -292,10 +329,24 @@ it('cancels a pending still start on tap and finishes a live hold on release', (
   const hold = render('ready').hold;
   hold.onPressIn();
   const live = render('recording');
-  expect(live.toggle.accessibilityLabel).toBe('Stop recording voiceover');
+  expect(live.toggle.accessibilityLabel).toBe('Stop recording narration');
   hold.onTouchEnd();
   hold.onTouchCancel();
   expect(press).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenLastCalledWith();
+});
+
+it('offers a labeled action for just the selected take and disables it while recording', () => {
+  mockFontScale = 1;
+  for (const muted of [false, true]) {
+    const { buttons, labels, onMuteTake } = panel('ready', false, muted);
+    expect(labels).toContain(muted ? 'Unmute take' : 'Mute take');
+    buttons.get('voiceover.selectedMute')?.onPress?.();
+    expect(onMuteTake).toHaveBeenCalledWith('two');
+  }
+  expect(panel('recording', false, true).buttons.get('voiceover.selectedMute')?.disabled).toBe(
+    true,
+  );
+  expect(panel('ready', false).buttons.has('voiceover.selectedMute')).toBe(false);
 });

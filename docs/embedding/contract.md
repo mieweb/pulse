@@ -136,8 +136,19 @@ Every request takes an optional `requestId` (default: a new UUID) and an optiona
 Ends the open flow without asking the person. A new take is kept as a draft (`closed`,
 `reason: 'host'`). With `discard: true`, for shared phones, a draft this flow made is deleted and
 the flow ends `canceled`; a draft the flow opened (`edit`, `export`, `record` with `continue`) is
-never deleted. A take being recorded is stopped first, and a Send in progress is finished first. If
-Pulse doesn't end the flow within 5 seconds (30 while a Send is running), PulseKit dismisses it and
+never deleted. A take being recorded is stopped first, and a Send in progress is finished first.
+
+An unsaved photo needs a decision in the recorder. Without `discard: true`, Pulse waits for an
+active photo save. If the save fails or the photo is still under review, the recorder stays open
+for retry or retake. That close request ends there. Call `close()` again after resolving the photo
+or wait for the user to finish the flow. The `open` promise stays pending until the flow ends.
+
+Android Back and VoiceOver escape also wait for a photo save. If the user chose **Record voice**
+and then asked to leave during the save, Pulse saves the photo and follows the exit request
+without opening narration. On iOS, a native attempt to pop the recorder restores the same
+review screen while the photo still needs a decision or a retry.
+
+If Pulse stops responding for 5 seconds (30 while a Send is running), PulseKit dismisses it and
 writes the result itself.
 
 ## Results
@@ -276,9 +287,13 @@ expo-brownfield's `BrownfieldMessaging`, with the same messages on both platform
 | `pulse.released`                            | JS → native | `namespace`                                                   | The runtime closed its library for good; the facade sends it nothing more and starts a fresh one next.                                                                             |
 | `pulse.result`                              | JS → native | `requestId`                                                   | The flow's result file is written; the facade reads it, resolves `open` and dismisses.                                                                                             |
 | `pulse.error`                               | JS → native | `requestId, message`                                          | The embed root couldn't start; the flow ends `failed{runtime.error}`.                                                                                                              |
-| `pulse.ui`                                  | JS → native | `statusBar?, statusBarHidden?, hasTake?, sending?`            | The container's status bar and swipe-to-dismiss, and whether a Send is running (the `close` watchdog waits for it); each field sticks until set again.                              |
+| `pulse.ui`                                  | JS → native | `statusBar?, statusBarHidden?, hasTake?, sending?, photoClose?` | Container settings, Send status and photo progress for a specific close command.                                                                                                   |
 | `pulse.upload`                              | JS → native | `op` (`hello`, `patch`, `attach`, `cancel`, `sweep`), `id`, … | A TUS PATCH for PulseKit's background uploader (`PulseKitBackground.swift`; `PulseKitUploads.kt` on Android).                                                                      |
 | `pulse.upload.progress`, `pulse.upload.end` | native → JS | `id, sent` / `id, ok, status?, …`                             | That PATCH's progress and end.                                                                                                                                                     |
+
+`pulse.ui.photoClose` carries the current non-discard close command’s `callId` and `state`.
+`saving` renews its deadline while the photo is being saved. `blocked` cancels that close
+and leaves the photo available. A late message for an older command has no effect.
 
 Internal `pulse.cmd` methods:
 

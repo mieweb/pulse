@@ -142,9 +142,17 @@ export function narratedStillMs(audioMs: number): number {
 
 export const STILL_FALLBACK_MS = 3000;
 
+/** A photo's silent movie can be resized independently of the retained stabilization source. */
+export function canStabilizeBeat(s: Segment): boolean {
+  return !s.stillImage;
+}
+
 /** A whole photo can resize. A saved final-frame hold has its own narration clock. */
 export function canNarrateStill(s: Segment): s is Segment & { stillImage: string } {
   if (!s.stillImage || s.editedFilename || (s.holdEndMs ?? 0) > 0) return false;
+  // Earlier builds allowed stabilized photos. Extend their last frame like video
+  // so the rendered movie and retained input keep the same source clock.
+  if (s.stabilization || s.stabilizationSource) return false;
   const edit = parseEdit(s.editState);
   return (
     !s.editState ||
@@ -154,6 +162,28 @@ export function canNarrateStill(s: Segment): s is Segment & { stillImage: string
       edit.startMs === 0 &&
       edit.endMs === s.durationMs)
   );
+}
+
+// A legacy edit plays its baked movie. Keep the original edit string intact (including
+// opaque legacy history) and never reapply the original transforms to that movie.
+function bakedMute(s: Segment): { bakedAudioMuted: true; prior: string | null } | undefined {
+  if (!s.editedFilename || !s.editState) return;
+  try {
+    const value = JSON.parse(s.editState);
+    if (
+      value?.bakedAudioMuted === true &&
+      (value.prior === null || typeof value.prior === 'string')
+    )
+      return value;
+  } catch {
+    // Legacy edit states can be opaque.
+  }
+}
+
+export function bakedAudioEdit(s: Segment, muted: boolean): string | null {
+  const marker = bakedMute(s);
+  if (marker) return muted ? s.editState : marker.prior;
+  return muted ? JSON.stringify({ bakedAudioMuted: true, prior: s.editState }) : s.editState;
 }
 
 /** How to play / render this clip (see the header for the three kinds). */
@@ -178,7 +208,7 @@ export function clipRender(s: Segment): ClipRender {
     inMs: 0,
     outMs: s.editedFilename ? (s.editedDurationMs ?? s.durationMs) : s.durationMs,
     speed: 1,
-    muted: false,
+    muted: !!bakedMute(s),
     rotation: 0,
     flipped: false,
     crop: null,
@@ -202,18 +232,26 @@ export function originalVoiceoverLineage(
 export const sameHoldFrame = (before: Segment, after: Segment) =>
   (before.voiceoverLineage ?? before.id) === (after.voiceoverLineage ?? after.id) &&
   clipRender(before).outMs === clipRender(after).outMs;
+
+/** A baked movie's audio override wraps the edit that owns its picture hold. */
+export function pictureBaseWindow(s: Segment) {
+  const marker = bakedMute(s);
+  return parseEdit(marker ? marker.prior : s.editState)?.baseWindow;
+}
+
 /** The part of the visible freeze that the picture owns independently of any recording. */
 export function retainedPictureHold(s: Segment): number {
-  const base = parseEdit(s.editState)?.baseWindow;
+  const base = pictureBaseWindow(s);
   return base && (base.holdAtMs ?? base.endMs) === clipRender(s).outMs ? (base.holdEndMs ?? 0) : 0;
 }
 
 /** Store a freeze at the pictured out-point without restricting future trims to the current edit. */
 export function editWithPictureHold(s: Segment, holdEndMs: number): string {
   const { outMs } = clipRender(s);
-  const defaults = segmentDefaults(s);
+  const marker = bakedMute(s);
+  const defaults = segmentDefaults(marker ? { ...s, editState: marker.prior } : s);
   const base = defaults.baseWindow ?? defaults;
-  return JSON.stringify({
+  const editState = JSON.stringify({
     ...(!s.editedFilename && s.editState && parseEdit(s.editState)
       ? JSON.parse(s.editState)
       : { v: 1, ...defaults }),
@@ -224,6 +262,7 @@ export function editWithPictureHold(s: Segment, holdEndMs: number): string {
       ...(outMs !== base.endMs && { holdAtMs: outMs }),
     },
   });
+  return marker ? JSON.stringify({ ...marker, prior: editState }) : editState;
 }
 
 /** A split or project cut keeps the picture-owned portion visible in this particular piece. */
@@ -286,7 +325,7 @@ export function segmentDefaults(s: Segment): ParsedEdit {
     rotation: 0,
     flipped: false,
     crop: null,
-    muted: false,
+    muted: !!bakedMute(s),
     speed: 1,
     ...(baseWindow && { baseWindow }),
   };
@@ -419,14 +458,15 @@ export function splitSegmentAt(
 
 /**
  * What a clip renders to, as a cache key: its file, plus the canonical edit when it has one.
- * Unedited and legacy-baked clips key on the file alone — the same string as before edits were
+ * Unedited and unmuted legacy-baked clips key on the file alone — the same string as before edits were
  * stored as settings, so their cached exports and transcripts stay valid.
  */
 export function renderKey(s: Segment): string {
-  const file = effFile(s);
+  const { file, muted } = clipRender(s);
   const hold = s.holdEndMs ? `#hold=${s.holdEndMs}` : '';
   const edit = s.editedFilename ? null : canonicalEdit(s.editState);
   if (edit) return `${file}#${edit}${hold}`;
+  if (s.editedFilename && muted) return `${file}#muted${hold}`;
   return (s.stillImage && !s.editedFilename ? `${file}#still=${s.durationMs}` : file) + hold;
 }
 

@@ -35,7 +35,11 @@ function harness(over: Partial<OpenRecorderDeps> = {}) {
   const mounted: (RecorderPlace | null)[] = [];
   const deps: OpenRecorderDeps = {
     sheetGone: async () => void calls.push('sheet-gone'),
-    finalizeRecorders: async () => void calls.push('finalize'),
+    finalizeRecorders: async () => {
+      calls.push('finalize');
+      return true;
+    },
+    recorderHasPendingStill: () => false,
     flushDraftWrites: async () => void calls.push('flush'),
     findOpenDraft: async () => {
       calls.push('find');
@@ -71,6 +75,21 @@ function harness(over: Partial<OpenRecorderDeps> = {}) {
 beforeEach(() => withdrawRecorderPlace());
 
 describe('showRecorder', () => {
+  it('rechecks for a photo taken while the draft lookup was in flight', async () => {
+    let pending = false;
+    const h = harness({
+      canDismiss: () => true,
+      recorderHasPendingStill: () => pending,
+      findOpenDraft: async () => {
+        pending = true;
+        return null;
+      },
+    });
+    await expect(showRecorder(h.target(), h.deps)).rejects.toThrow('not ready to close');
+    expect(h.calls).not.toContain('dismiss');
+    expect(h.pushed).toEqual([]);
+  });
+
   it('saves the take in progress and pending edits before it looks for the place’s draft', async () => {
     const h = harness({ canDismiss: () => true });
     await showRecorder(h.target(), h.deps);
@@ -169,6 +188,26 @@ describe('showRecorder', () => {
 });
 
 describe('createRecorderOpener', () => {
+  it('leaves a pending photo on screen and accepts a later link after review', async () => {
+    let pending = true;
+    const h = harness({
+      canDismiss: () => true,
+      finalizeRecorders: async () => !pending,
+    });
+    const open = createRecorderOpener(h.deps);
+    open(h.target());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.failures()).toBe(1);
+    expect(h.opened).toEqual([]);
+    expect(h.calls).toEqual(['sheet-gone']);
+
+    pending = false;
+    open(h.target());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.opened).toEqual([null]);
+    expect(h.calls).toContain('dismiss');
+  });
+
   it('opens one link’s recorder at a time, in the order the links came', async () => {
     const order: string[] = [];
     let release: () => void = () => {};
@@ -266,7 +305,7 @@ describe('createRecorderOpener', () => {
       let stuck = true;
       const h = harness({
         canDismiss: () => true,
-        finalizeRecorders: () => (stuck ? new Promise(() => {}) : Promise.resolve()),
+        finalizeRecorders: () => (stuck ? new Promise(() => {}) : Promise.resolve(true)),
       });
       const open = createRecorderOpener(h.deps);
       open(h.target('first'));

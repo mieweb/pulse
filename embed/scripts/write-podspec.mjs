@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes cordova-plugin-pulse's PulseKit.podspec for a PulseKit release: an :http source on the
 // release's all-in-one xcframeworks zip, with its :sha256 from the release's SHA256SUMS. With
-// --placeholder it writes the committed 0.0.0-dev file instead. The template is
+// --placeholder it writes the committed development podspec. The template is
 // lib/release-podspec.mjs.
 
 import fs from 'node:fs';
@@ -26,7 +26,7 @@ Options:
   --version <v>      The release version (from the pulsekit-v<version> tag).
   --base-url <url>   Where the release's assets download from
                      (https://github.com/<owner>/<repo>/releases/download/<tag>).
-  --placeholder      Write the committed placeholder (0.0.0-dev, zero checksum).
+  --placeholder      Write the committed placeholder (pod version 0.0.0, zero checksum).
   --out <file>       Where to write (default: ${DEFAULT_OUT}, relative to the repo).
   --check            Write nothing; fail if --out differs from what would be written.
   -h, --help         Show this help.

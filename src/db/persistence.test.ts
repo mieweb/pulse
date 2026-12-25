@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -48,6 +49,7 @@ import {
   assertSchemaCoverage,
   buildProject,
   checkProject,
+  commitCopy,
   isNewerSchema,
   LOCAL_TABLES,
   planCopy,
@@ -58,7 +60,13 @@ import {
 } from './project';
 import * as schema from './schema';
 import { openLibrary, takeSnapshot } from './snapshots';
-import { renderKey, splitSegmentAt } from '@/utils/segment-window';
+import {
+  bakedAudioEdit,
+  clipRender,
+  parseEdit,
+  renderKey,
+  splitSegmentAt,
+} from '@/utils/segment-window';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock(
@@ -194,8 +202,6 @@ function seedFixture(conn: SQLiteDatabase) {
         mergedDurationMs: 4321,
         burnCaptions: true,
         captionY: 0.37,
-        sourceAudioMuted: true,
-        voiceoverMuted: true,
         captionsOff: true,
         voiceoverLayout: JSON.stringify({ starts: [], totalMs: 0 }),
         lastClipNumber: 3,
@@ -310,6 +316,8 @@ function seedFixture(conn: SQLiteDatabase) {
       draftId: D,
       filename: VOICEOVER,
       name: 'Opening narration',
+      recordingId: 'opening-recording',
+      muted: true,
       pictureAnchor: captureVoiceoverAnchor(
         { startMs: 350, recordStartMs: 349.75, durationMs: 2000, trimStartMs: 100 },
         d
@@ -515,6 +523,12 @@ describe('schema-driven project document', () => {
     const conn = await openMigrated();
     seedFixture(conn);
     conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
+    conn.runSync(
+      'UPDATE segments SET stabilization_source=?, stabilization=? WHERE id=?',
+      P(S1, '.mp4'),
+      JSON.stringify({ schemaVersion: 1, algorithm: { name: 'test', version: 1 } }),
+      S2,
+    );
     // Cover the optional compound Undo receipt without changing the other archive fixtures.
     conn.runSync(
       'INSERT INTO voiceover_takes (id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,replaced_sequence,replaced_trim_end_ms) VALUES (?,?,?,1800,2000,0,2000,2,1,2000)',
@@ -545,23 +559,74 @@ describe('schema-driven project document', () => {
     expect(doc.schemaVersion).toBe(APP_SCHEMA_VERSION);
   });
 
-  it('refuses to export when the database has a column schema.ts lacks', async () => {
+  it('exports the same selected draft when unrelated preview tables exist', async () => {
     const conn = await openMigrated();
-    conn.execSync('ALTER TABLE segments ADD COLUMN sneaky text');
+    seedFixture(conn);
+    const before = checkProject(buildProject(conn, { draftIds: [D], now: 1, byteLength }));
+    conn.execSync(`
+      CREATE TABLE endpoint_grants (id text PRIMARY KEY);
+      CREATE TABLE endpoints (grant_id text REFERENCES endpoint_grants(id));
+      INSERT INTO endpoint_grants VALUES ('private-grant');
+      INSERT INTO endpoints VALUES ('private-grant');
+    `);
+    const archive = unzipSync(readFileSync(new File(await exportDrafts(conn, [D], 1)).path));
+    const doc = checkProject(JSON.parse(strFromU8(archive['project.json'])));
+    expect(doc.tables).toEqual(before.tables);
+    expect(doc.media.map((m) => m.path)).toEqual(before.media.map((m) => m.path));
+    expect(conn.getFirstSync('SELECT grant_id FROM endpoints')).toEqual({
+      grant_id: 'private-grant',
+    });
     expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
-      'Export coverage: column segments.sneaky is not in schema.ts',
+      'Export coverage: table endpoint_grants is not in schema.ts',
     );
   });
 
-  it('checks a LOCAL table’s columns too, though it never travels', async () => {
+  it('refuses to omit an unknown table linked to a project clip', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
-    expect(() => assertSchemaCoverage(conn)).not.toThrow();
-    conn.execSync('ALTER TABLE upload_jobs ADD COLUMN sneaky text');
-    expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
-      'Export coverage: column upload_jobs.sneaky is not in schema.ts',
+    conn.execSync('CREATE TABLE clip_notes (clip_id text REFERENCES Segments(id), note text)');
+    conn.runSync("INSERT INTO clip_notes VALUES (?, 'Keep this note')", S1);
+    await expect(exportDrafts(conn, [D], 1)).rejects.toThrow(
+      'Export coverage: table clip_notes is not in schema.ts',
     );
   });
+
+  it('refuses an unknown parent referenced by a project table', async () => {
+    const conn = await openMigrated();
+    conn.execSync(`
+      CREATE TABLE project_descriptions (id text PRIMARY KEY);
+      ALTER TABLE drafts DROP COLUMN description;
+      ALTER TABLE drafts ADD COLUMN description text REFERENCES project_descriptions(id);
+    `);
+    expect(() => buildProject(conn, { draftIds: [D], now: 1, byteLength })).toThrow(
+      'Export coverage: table project_descriptions is not in schema.ts',
+    );
+  });
+
+  it('refuses to export a project column schema.ts lacks in either scope', async () => {
+    const conn = await openMigrated();
+    conn.execSync('ALTER TABLE segments ADD COLUMN sneaky text');
+    for (const draftIds of [[D], undefined]) {
+      expect(() => buildProject(conn, { draftIds, now: 1, byteLength })).toThrow(
+        'Export coverage: column segments.sneaky is not in schema.ts',
+      );
+    }
+  });
+
+  it.each(['upload_jobs', 'settings'])(
+    'checks extra columns on %s only for a whole-library document',
+    async (table) => {
+      const conn = await openMigrated();
+      seedFixture(conn);
+      conn.execSync(`ALTER TABLE ${table} ADD COLUMN sneaky text`);
+      const doc = buildProject(conn, { draftIds: [D, D2], now: 1, byteLength });
+      expect(doc.tables.drafts).toHaveLength(2);
+      expect(doc.tables).not.toHaveProperty(table);
+      expect(() => buildProject(conn, { now: 1, byteLength })).toThrow(
+        `Export coverage: column ${table}.sneaky is not in schema.ts`,
+      );
+    },
+  );
 
   it('exact restore into a fresh migrated database reproduces every row', async () => {
     const source = newDevice();
@@ -720,6 +785,44 @@ describe('schema-driven project document', () => {
         createdVia: 'host', // where it was made stays
       }),
     ]);
+  });
+
+  it('carries the stabilization recipe and original video through YAML exports and copy import', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const source = P('removed-beat', '.mp4');
+    media(source, 'original footage');
+    const recipe = {
+      schemaVersion: 1,
+      algorithm: { name: 'pulse-landmark-stabilization', version: 2 },
+      mode: 'point',
+      anchor: { x: 0.3, y: 0.6 },
+      strength: 1,
+      landmarks: [{ lockedFrames: 14, meanLockedConfidence: 0.85 }],
+    };
+    conn.runSync(
+      'UPDATE segments SET stabilization_source=?, stabilization=? WHERE id=?',
+      source,
+      JSON.stringify(recipe),
+      S2,
+    );
+    const file = await exportDrafts(conn, [D], 1234);
+    for (const uri of [file, await createLibraryBackup(conn, 1000)]) {
+      const archive = unzipSync(readFileSync(new File(uri).path));
+      const beats = parseYaml(strFromU8(archive['pulse.yaml'])).beats;
+      const beat = beats.find((row: { id: string }) => row.id === S2);
+      expect(beat.stabilization).toEqual({ ...recipe, sourceVideo: expect.any(String) });
+      expect(strFromU8(archive[beat.stabilization.sourceVideo])).toBe('original footage');
+    }
+    let next = 0;
+    const [copy] = await importProjectFile(conn, file, () => `prov-copy-${++next}`);
+    const row = conn.getFirstSync<{ stabilization_source: string; stabilization: string }>(
+      'SELECT stabilization_source, stabilization FROM segments WHERE draft_id=? AND stabilization IS NOT NULL',
+      copy,
+    )!;
+    expect(JSON.parse(row.stabilization)).toEqual(recipe);
+    expect(row.stabilization_source).not.toBe(source);
+    expect(readMedia(row.stabilization_source)).toBe('original footage');
   });
 
   it('keeps beat titles and their numbers when importing a .pulse file as a copy', async () => {
@@ -1168,6 +1271,86 @@ function savedUndo(conn: SQLiteDatabase, draftId: string) {
 }
 
 describe('undo history in .pulse files', () => {
+  it('retains tracking details saved between Undo and Redo of a stabilization replacement', async () => {
+    (await openMigrated()).closeSync();
+    const app = appLibrary(true);
+    const conn = app.client.expoDb;
+    const id = await app.drafts.createDraft();
+    const source = P('source', '.mp4', id);
+    const picture = (name: string, stabilization: string) => {
+      const originalFilename = P(name, '.mp4', id);
+      media(originalFilename);
+      return {
+        id: name,
+        originalFilename,
+        durationMs: 1000,
+        stabilizationSource: source,
+        stabilization,
+      };
+    };
+    const original = JSON.stringify({ schemaVersion: 1 });
+    const stamped = (size: number) =>
+      JSON.stringify({ schemaVersion: 1, trackingDetails: 'x'.repeat(size) });
+    const replacement = stamped(700_000);
+    const failed = jest.fn();
+    let session = app.undo!.editorUndoSession(id);
+    let close = session.open(failed);
+    const current = async () => (await app.drafts.segmentsForDraft(id))[0];
+    const replay = async (action: 'undo' | 'redo') => {
+      const row = await current();
+      session.store[action](
+        {
+          clips: [{ id: row.id, editKey: row.editState }],
+          captions: new Map([[row.id, row.captionEdit]]),
+          captionY: null,
+        },
+        () => {
+          throw new Error('Expected a structural edit');
+        },
+      );
+      await app.flushUndo!();
+      expect(failed).not.toHaveBeenCalled();
+    };
+    try {
+      media(source);
+      await app.drafts.addSegment(id, picture('first', original));
+      await app.drafts.replaceBeatPicture(
+        id,
+        { id: 'first', sourceKey: renderKey(await current()) },
+        picture('second', replacement),
+        new AbortController().signal,
+      );
+      await replay('undo');
+      expect((await current()).id).toBe('first');
+      const before = savedUndo(conn, id);
+      const save = (size: number) =>
+        app.drafts.saveBeatTrackingDetails(id, 'first', original, stamped(size));
+      // Each stamp fits independently, but the saved Redo needs both copies of
+      // the first picture alongside the second picture's own measurements.
+      await expect(save(750_000)).rejects.toThrow(/Undo and Redo/);
+      expect(savedUndo(conn, id)).toEqual(before);
+      expect(session.store.getState().future).toEqual(before.future);
+      expect((await current()).stabilization).toBe(original);
+      await save(100);
+      const step = savedUndo(conn, id).future[0];
+      if (step.kind !== 'added') throw new Error('Missing replacement');
+      expect(step.splits?.[0].before.rows[0].stabilization).toBe(stamped(100));
+      expect(step.taken?.replaced?.[0].stabilization).toBe(stamped(100));
+      await replay('redo');
+      expect((await current()).stabilization).toBe(replacement);
+      close();
+      await app.flushUndo!();
+      session = app.undo!.editorUndoSession(id);
+      close = session.open(failed);
+      await replay('undo');
+      expect((await current()).stabilization).toBe(stamped(100));
+    } finally {
+      close();
+      await app.flushUndo!();
+      conn.closeSync();
+    }
+  });
+
   it('reopens and redoes a narration caption edit in an imported draft without changing its source', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
@@ -1283,7 +1466,10 @@ describe('undo history in .pulse files', () => {
     // A regular clip is also portable to readers predating still capture.
     expect(archived).toEqual(
       JSON.parse(sourceSaved, (key, value) =>
-        (key === 'stillImage' || key === 'holdEndMs') && value === null ? undefined : value,
+        ['stillImage', 'holdEndMs', 'stabilization', 'stabilizationSource'].includes(key) &&
+        value === null
+          ? undefined
+          : value,
       ),
     );
     expect(new Set(doc.media.map((m) => m.path))).toEqual(
@@ -1297,6 +1483,7 @@ describe('undo history in .pulse files', () => {
       .where(eq(schema.voiceoverTakes.draftId, copy))
       .get()!;
     expect(copiedVoice.id).not.toBe(V1);
+    expect(copiedVoice.recordingId).toBe('opening-recording');
     expect(copiedVoice.filename.startsWith(`drafts/${copy}/voiceovers/`)).toBe(true);
     expect(readMedia(copiedVoice.filename)).toBe(readMedia(VOICEOVER));
     const history = savedUndo(conn, copy);
@@ -2372,6 +2559,240 @@ describe('snapshots and launch recovery', () => {
     const rows = drizzle(opened.conn, { schema }).select().from(schema.drafts).all();
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect([r.mergedSignature, r.mergedDurationMs]).toEqual([null, null]);
+  });
+});
+
+it('upgrades 0036 without guessing recording links from shared filenames or changing saved mutes', async () => {
+  const conn = await openMigrated(36);
+  conn.runSync("INSERT INTO drafts(id) VALUES('demo')");
+  for (const seq of [1, 2]) {
+    conn.runSync(
+      "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence,muted) VALUES(?,'demo',?,0,1000,0,1000,?,?)",
+      `piece-${seq}`,
+      'drafts/demo/voiceovers/recording.caf',
+      seq,
+      seq - 1,
+    );
+  }
+  await migrateSchema(conn);
+  expect(
+    conn.getAllSync('SELECT recording_id, muted FROM voiceover_takes ORDER BY sequence'),
+  ).toEqual([
+    { recording_id: null, muted: 0 },
+    { recording_id: null, muted: 1 },
+  ]);
+});
+
+describe('0036 individual mutes', () => {
+  it.each(['past', 'future'])(
+    'migrates snapshots on both sides of a baked split in %s',
+    async (stack) => {
+      const src = await openMigrated(35);
+      src.runSync("INSERT INTO drafts(id,source_audio_muted) VALUES('demo',1)");
+      src.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_filename,edited_duration_ms) VALUES('clip','demo',0,'drafts/demo/orig.mp4',2000,'drafts/demo/baked.mp4',1000)",
+      );
+      const db = drizzle(src);
+      const original = db.select().from(schema.segments).get()!;
+      const { left, right } = splitSegmentAt(original, 400, 'right');
+      const pieces = [left, { ...right, order: 1 }];
+      if (stack === 'past') {
+        db.delete(schema.segments).run();
+        db.insert(schema.segments).values(pieces).run();
+      }
+      const before = { draftId: 'demo', order: ['clip'], rows: [original], transcripts: [] };
+      const taken = { ...before, order: ['clip', 'right'], rows: pieces, replaced: [original] };
+      const split = {
+        kind: 'added' as const,
+        ids: [],
+        splits: [{ before, rightId: 'right', fullyRemoved: false }],
+        taken: stack === 'past' ? null : taken,
+      };
+      const baked = {
+        kind: 'state' as const,
+        snapshot: {
+          order: before.order,
+          edits: { clip: null },
+          captions: { clip: null },
+          captionY: null,
+        },
+      };
+      const halves = {
+        kind: 'state' as const,
+        snapshot: {
+          order: taken.order,
+          edits: { clip: left.editState, right: right.editState },
+          captions: { clip: null, right: null },
+          captionY: null,
+        },
+      };
+      const history: PersistedHistory = {
+        version: 1,
+        checkpoint: historyCheckpoint(src, 'demo'),
+        past: stack === 'past' ? [baked, split, halves] : [],
+        future: stack === 'future' ? [halves, split, baked] : [],
+      };
+      src.runSync('UPDATE drafts SET undo_history=?', JSON.stringify(history));
+      await migrateSchema(src);
+      const saved = savedUndo(src, 'demo');
+      const [whole, receipt, parts] = stack === 'past' ? saved.past : saved.future.reverse();
+      expect(whole).toMatchObject({ snapshot: { edits: { clip: null } } });
+      expect(
+        receipt.kind === 'added' && clipRender(receipt.splits![0].before.rows[0]),
+      ).toMatchObject({
+        file: original.editedFilename,
+        muted: true,
+      });
+      expect(parts.kind === 'state' && parseEdit(parts.snapshot.edits.clip)).toMatchObject({
+        baseWindow: { startMs: 0, endMs: 400 },
+        muted: true,
+      });
+      expect(parts.kind === 'state' && parseEdit(parts.snapshot.edits.right)?.muted).toBe(true);
+    },
+  );
+
+  it('upgrades a muted library and backup including baked media, snapshots and dormant additions', async () => {
+    const src = await openMigrated(35);
+    src.runSync("INSERT INTO drafts(id,source_audio_muted,voiceover_muted) VALUES('demo',1,1)");
+    const video = 'drafts/demo/segments/one.mp4';
+    const baked = 'drafts/demo/segments/baked.mp4';
+    const narration = 'drafts/demo/voiceovers/first.caf';
+    const dormant = 'drafts/demo/segments/later.mp4';
+    for (const path of [video, baked, narration, dormant]) media(path);
+    src.runSync(
+      "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES('one','demo',0,?,1500)",
+      video,
+    );
+    src.runSync(
+      "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_filename,edited_duration_ms,edit_state) VALUES('bake','demo',1,?,2000,?,500,?)",
+      video,
+      baked,
+      LEGACY_EDIT,
+    );
+    src.runSync(
+      "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES('first','demo',?,0,1000,0,1000,1)",
+      narration,
+    );
+    const [row] = drizzle(src).select().from(schema.segments).all();
+    const history: PersistedHistory = {
+      version: 1,
+      checkpoint: historyCheckpoint(src, 'demo'),
+      past: [
+        {
+          kind: 'state',
+          snapshot: {
+            order: ['one'],
+            edits: { one: null },
+            captions: { one: null },
+            captionY: null,
+          },
+        },
+      ],
+      future: [
+        {
+          kind: 'added',
+          ids: ['later'],
+          taken: {
+            draftId: 'demo',
+            order: ['one', 'bake', 'later'],
+            rows: [{ ...row, id: 'later', order: 2, originalFilename: dormant }],
+            transcripts: [],
+          },
+        },
+      ],
+    };
+    src.runSync('UPDATE drafts SET undo_history=?', JSON.stringify(history));
+    const backup = oldBackup(src, [video, baked, narration, dormant]);
+    const verify = async (conn: SQLiteDatabase) => {
+      await migrateSchema(conn);
+      const current = drizzle(conn);
+      expect(current.select().from(schema.drafts).get()).toMatchObject({
+        sourceAudioMuted: false,
+        voiceoverMuted: false,
+      });
+      const picture = current.select().from(schema.segments).orderBy(schema.segments.order).all();
+      expect(picture.map(clipRender)).toMatchObject([
+        { file: video, muted: true, outMs: 1500 },
+        { file: baked, muted: true, outMs: 500 },
+      ]);
+      expect(bakedAudioEdit(picture[1], false)).toBe(LEGACY_EDIT);
+      const saved = savedUndo(conn, 'demo');
+      expect(saved.checkpoint).toBe(historyCheckpoint(conn, 'demo'));
+      const snapshot = saved.past[0];
+      expect(snapshot.kind === 'state' && parseEdit(snapshot.snapshot.edits.one)?.muted).toBe(true);
+      const redo = saved.future[0];
+      expect(redo.kind === 'added' && clipRender(redo.taken!.rows[0]).muted).toBe(true);
+      conn.runSync(
+        "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms) VALUES('new','demo',2,?,1500)",
+        video,
+      );
+      conn.runSync(
+        "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES('new','demo',?,2000,1000,0,1000,2)",
+        narration,
+      );
+      await migrateSchema(conn);
+      expect(
+        current
+          .select()
+          .from(schema.segments)
+          .orderBy(schema.segments.order)
+          .all()
+          .map((s) => clipRender(s).muted),
+      ).toEqual([true, true, false]);
+      expect(
+        current
+          .select()
+          .from(schema.voiceoverTakes)
+          .orderBy(schema.voiceoverTakes.sequence)
+          .all()
+          .map((t) => t.muted),
+      ).toEqual([true, false]);
+    };
+    await verify(src);
+    use(newDevice());
+    const dest = await openMigrated();
+    await restoreLibraryBackup(dest, backup, 100);
+    dest.closeSync();
+    const restored = openLibrary(200);
+    expect(restored.restored).toBe(true);
+    await verify(restored.conn);
+  });
+
+  it('translates old project mutes inside the copy and restore transactions', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const doc = buildProject(conn, { now: 1, byteLength });
+    doc.schemaVersion = migrations.journal.entries[35].when;
+    delete doc.tables.voiceover_takes[0].muted;
+    delete doc.tables.voiceover_takes[0].recordingId;
+    const draft = doc.tables.drafts.find((r) => r.id === D)!;
+    draft.voiceoverMuted = true;
+    draft.sourceAudioMuted = true;
+    const verify = (id: string) => {
+      const d = drizzle(conn);
+      expect(d.select().from(schema.drafts).where(eq(schema.drafts.id, id)).get()).toMatchObject({
+        sourceAudioMuted: false,
+        voiceoverMuted: false,
+      });
+      expect(
+        d.select().from(schema.voiceoverTakes).where(eq(schema.voiceoverTakes.draftId, id)).get()
+          ?.muted,
+      ).toBe(true);
+      expect(
+        d
+          .select()
+          .from(schema.segments)
+          .where(eq(schema.segments.draftId, id))
+          .all()
+          .map((r) => clipRender(r).muted),
+      ).toEqual([true, true, true]);
+    };
+    restoreProject(conn, checkProject(doc));
+    verify(D);
+    let n = 0;
+    const plan = planCopy(checkProject(doc), () => `legacy-${++n}`);
+    commitCopy(conn, plan);
+    verify(plan.draftIds[0]);
   });
 });
 

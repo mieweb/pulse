@@ -10,6 +10,25 @@ struct MovieOverlay {
   let x, y, width, height: Int
 }
 
+struct StabilizationFrame {
+  var angle: Double = 0
+  let ms, x, y, w: Double
+  init(ms:Double,x:Double,y:Double,w:Double,angle:Double=0){self.ms=ms;self.x=x;self.y=y;self.w=w;self.angle=angle}
+}
+
+// Match SpotlightVideo's track-relative PTS. Overlay intervals stay on the asset clock.
+func stabilizationFrame(in crops: [StabilizationFrame], at compositionTime: CMTime,
+                        trackStart: CMTime) -> StabilizationFrame? {
+  guard !crops.isEmpty else { return nil }
+  let ms = (compositionTime - trackStart).seconds * 1000
+  var lo = 0, hi = crops.count
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if crops[mid].ms <= ms { lo = mid + 1 } else { hi = mid }
+  }
+  return crops[max(0, lo - 1)]
+}
+
 struct OverlayMovieError: LocalizedError {
   let errorDescription: String?
   init(_ message: String) { errorDescription = message }
@@ -67,7 +86,7 @@ final class OverlayMovieJob {
     return Double(session?.progress ?? 0)
   }
 
-  func run(input: URL, output: URL, width: Int, height: Int, intervals: [MovieOverlay]) async throws {
+  func run(input: URL, output: URL, width: Int, height: Int, intervals: [MovieOverlay], crops: [StabilizationFrame] = []) async throws {
     try Task.checkCancellation()
     let asset = AVURLAsset(url: input, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     guard let track = try await asset.loadTracks(withMediaType: .video).first,
@@ -75,7 +94,7 @@ final class OverlayMovieJob {
           export.supportedFileTypes.contains(.mp4) else {
       throw OverlayMovieError("This movie could not be opened for overlay export.")
     }
-    let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+    let (size, transform, timeRange) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
     let display = CGRect(origin: .zero, size: size).applying(transform).standardized
     guard width > 0, height > 0,
           Int(display.width.rounded()) == width, Int(display.height.rounded()) == height else {
@@ -85,6 +104,17 @@ final class OverlayMovieJob {
     let context = CIContext(options: [.cacheIntermediates: false])
     let composition = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
       let input = request.sourceImage
+      if let f = stabilizationFrame(in: crops, at: request.compositionTime, trackStart: timeRange.start) {
+        let extent = input.extent
+        let cx = extent.minX + (f.x + f.w/2)*extent.width
+        let cy = extent.maxY - (f.y + f.w/2)*extent.height
+        let scaled = input.transformed(by: CGAffineTransform(translationX: -cx, y: -cy))
+          .transformed(by: CGAffineTransform(rotationAngle: f.angle))
+          .transformed(by: CGAffineTransform(scaleX: 1 / f.w, y: 1 / f.w))
+          .transformed(by: CGAffineTransform(translationX: extent.midX, y: extent.midY))
+        request.finish(with: scaled.cropped(to: extent), context: context)
+        return
+      }
       guard let overlay = pictures.interval(at: request.compositionTime.seconds * 1000) else {
         request.finish(with: input, context: context)
         return
@@ -104,6 +134,7 @@ final class OverlayMovieJob {
     // appear or change while a variable-frame-rate recording holds a single source picture.
     composition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
     composition.frameDuration = CMTime(value: 1, timescale: 30)
+    if !crops.isEmpty { composition.sourceTrackIDForFrameTiming = track.trackID }
     composition.renderSize = CGSize(width: width, height: height)
     export.videoComposition = composition
     export.outputFileType = .mp4

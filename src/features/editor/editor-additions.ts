@@ -3,12 +3,14 @@ import {
   anchorForExactPlayhead,
   anchorForPlayhead,
   type ClipAnchor,
+  type EditorReturn,
   timeAtAnchor,
 } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import {
   importMediaAction,
   fromAnotherPulseAction,
+  recordMacAction,
   recordScreenAction,
 } from '@/features/recorder/add-menu-actions';
 
@@ -36,17 +38,16 @@ export function editorAddAnchor(
 }
 
 /**
- * The "+" items. Each adds at its anchor, read once, as the item is picked (the
- * player paused first), and kept: an import's long conversion or a screen take lands there
- * whatever is scrubbed, trimmed or reordered meanwhile. An item whose callback is absent isn't
- * offered (no recorder to open, no screen recording or one already running, no other draft with
- * clips).
+ * The shortcuts and "+" share actions. Each pauses playback and captures its anchor once.
+ * A long import or screen take still lands there after scrubbing, trimming or reordering.
+ * Omit unavailable actions, such as Screen during a broadcast or inside an embedded editor.
  */
 export function editorAddActions({
   anchorNow,
   pause,
   record,
   recordScreen,
+  recordMac,
   importMedia,
   fromAnotherPulse,
 }: {
@@ -56,30 +57,32 @@ export function editorAddActions({
   record?: (anchor: ClipAnchor) => void;
   /** Pulse app only, one take at a time: the clip lands here once the take is stopped. */
   recordScreen?: (anchor: ClipAnchor) => void;
+  recordMac?: (anchor: ClipAnchor) => void;
   /** One clip per selected item, in the order picked. */
   importMedia: (anchor: ClipAnchor) => void;
   /** Copies of another draft's clips, with their edits and captions. */
   fromAnotherPulse?: (anchor: ClipAnchor) => void;
-}): { actions: MenuAction[]; mediaAction: MenuAction } {
+}) {
   const at = (add: (anchor: ClipAnchor) => void) => () => {
     pause();
     add(anchorNow());
   };
+  const cameraAction: MenuAction | undefined = record && {
+    key: 'record',
+    label: 'Camera',
+    icon: 'camera.fill',
+    onPress: at(record),
+  };
+  const screenAction = recordScreen && recordScreenAction(at(recordScreen));
   const mediaAction = importMediaAction(at(importMedia));
   return {
+    cameraAction,
+    screenAction,
     mediaAction,
     actions: [
-      ...(record
-        ? [
-            {
-              key: 'record',
-              label: 'Capture',
-              icon: 'video.badge.plus' as const,
-              onPress: at(record),
-            },
-          ]
-        : []),
-      ...(recordScreen ? [recordScreenAction(at(recordScreen))] : []),
+      ...(cameraAction ? [cameraAction] : []),
+      ...(screenAction ? [screenAction] : []),
+      ...(recordMac ? [recordMacAction(at(recordMac))] : []),
       mediaAction,
       ...(fromAnotherPulse ? [fromAnotherPulseAction(at(fromAnotherPulse))] : []),
     ],
@@ -90,16 +93,17 @@ export function editorAddActions({
 export function editorAddSections(
   videoActions: MenuAction[],
   addSpotlight: (() => void) | undefined,
-  openVoiceover: () => void,
+  openVoiceover: (() => void) | undefined,
 ): MenuAction[][] {
   const sections = [videoActions];
   if (addSpotlight)
     sections.unshift([
       { key: 'spotlight', label: 'Add Spotlight', icon: 'scope', onPress: addSpotlight },
     ]);
-  sections.push([
-    { key: 'voiceover', label: 'Voiceover', icon: 'mic.fill', onPress: openVoiceover },
-  ]);
+  if (openVoiceover)
+    sections.push([
+      { key: 'voiceover', label: 'Narrate', icon: 'mic.fill', onPress: openVoiceover },
+    ]);
   return sections;
 }
 
@@ -158,13 +162,17 @@ export function groupAdditions(
  * Where the playhead goes as the editor takes the clips added (`groupAdditions`): right after the
  * last one (`after`), unless a recorder over the editor came back to it on its Edit (`returnTo`, see
  * `returnEditorTo`): then where that recorder's insert cursor was, or the clip tapped there.
+ * Play starts at zero. A mounted editor waits for the recorder's clip order, while a new
+ * editor can play its first ready timeline (`previewClipIds: null`).
  */
-export type PlayheadGoal = { after: string } | { at: ClipAnchor };
+export type PlayheadGoal =
+  { after: string } | { at: ClipAnchor } | { previewClipIds: readonly string[] | null };
 
 export function playheadGoal(
-  returnTo: ClipAnchor | null,
+  returnTo: EditorReturn | null,
   placeAfter: string | null,
 ): PlayheadGoal | null {
+  if (returnTo?.previewClipIds) return { previewClipIds: returnTo.previewClipIds };
   if (returnTo) return { at: returnTo };
   return placeAfter ? { after: placeAfter } : null;
 }
@@ -172,7 +180,7 @@ export function playheadGoal(
 /**
  * The goal's time on the timeline (`ids`, `starts`, `totalMs` as the editor lays the clips out):
  * the start of the clip after `after` (or the end), or the anchor's boundary (`timeAtAnchor`).
- * Null while `after` isn't among the clips yet (the list a beat behind the insert).
+ * Null while the list is still catching up with the requested placement or preview.
  */
 export function playheadGoalMs(
   goal: PlayheadGoal,
@@ -180,6 +188,13 @@ export function playheadGoalMs(
   starts: readonly number[],
   totalMs: number,
 ): number | null {
+  if ('previewClipIds' in goal) {
+    // A mounted editor's old native item may still look ready while live rows catch up.
+    const expected = goal.previewClipIds;
+    if (expected && (expected.length !== ids.length || expected.some((id, i) => id !== ids[i])))
+      return null;
+    return ids.length ? 0 : null;
+  }
   if ('at' in goal) return timeAtAnchor(goal.at, ids, starts, totalMs);
   const i = ids.indexOf(goal.after);
   if (i < 0) return null;

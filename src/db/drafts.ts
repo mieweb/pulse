@@ -15,15 +15,18 @@ import {
   voiceoverRelPath,
 } from '@/utils/file-store';
 import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip-anchor';
-import { copyCallouts } from '@/core/media/callout';
+import { calloutsFromSegment, copyCallouts } from '@/core/media/callout';
+import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { waitForClipWrites } from '@/core/draft-write-barrier';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
-import { acceptUndoAddition } from '@/core/undo-additions';
-import type { LegacyCutAnchors, Step } from '@/core/types/editor-history';
+import { acceptUndoAddition, type UndoStacks } from '@/core/undo-additions';
+import type { AddedStep, LegacyCutAnchors, Step } from '@/core/types/editor-history';
 import type { CaptionWord } from '@/core/types/transcription';
 import { heldMediaPaths, holdMediaPaths, isMediaHeld } from '@/core/media-holds';
 import {
+  bakedAudioEdit,
   canonicalEdit,
+  canStabilizeBeat,
   clipRender,
   editTimelineMs,
   editWithPictureHold,
@@ -62,6 +65,7 @@ import {
   type AdditionHistory,
 } from './addition-history';
 import { referencedMediaPaths } from './media-refs';
+import { historyCheckpoint } from './undo-history';
 import { bindOpenDraftForPlace, takeNativeReturn, type PairedDestination } from './destinations';
 import {
   assertEditable,
@@ -84,7 +88,11 @@ import {
 } from './schema';
 import { noteHeldFiles } from './held-files';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
-import { parsePersistedHistory } from './persisted-history';
+import {
+  HISTORY_MAX_JSON_BYTES,
+  parsePersistedHistory,
+  serializePersistedHistory,
+} from './persisted-history';
 import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
 import { deleteSavedLink } from './secure-token';
 import {
@@ -105,9 +113,13 @@ const now = sql`(unixepoch('subsec') * 1000)`;
  * draft (`copyClipsInto`) also brings its edit and captions. */
 export type NewSegment = {
   id: string;
+  /** For a retriable delivery, remember this id on this device even after Undo. */
+  localReceiptKey?: string;
   title?: string | null;
   originalFilename: string;
   stillImage?: string | null;
+  stabilizationSource?: string | null;
+  stabilization?: string | null;
   holdEndMs?: number | null;
   durationMs: number;
   thumbnail?: string | null;
@@ -315,6 +327,143 @@ export async function saveProjectDetails(
 /** A beat's optional editorial title, independent of its badge and media. */
 export function setBeatTitle(draftId: string, segmentId: string, title: string): Promise<void> {
   return saveProjectDetails(draftId, { beatTitles: [{ segmentId, title }] });
+}
+
+const trackingTooLarge =
+  'These tracking details are too large to keep Undo and Redo. The beat is unchanged.';
+
+export async function saveBeatTrackingDetails(
+  draftId: string,
+  beatId: string,
+  expectedRecipe: string,
+  recipe: string,
+) {
+  // Avoid writing a many-megabyte stamp even temporarily. The exact receipt
+  // checks below also account for UTF-8, escaping, transcripts and other edits.
+  if (recipe.length > HISTORY_MAX_JSON_BYTES) throw new Error(trackingTooLarge);
+  await beginDraftMutation(draftId);
+  await waitForClipWrites();
+  await waitForUndoHistory();
+  const captured = db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const changed = tx
+      .update(segments)
+      .set({ stabilization: recipe })
+      .where(
+        and(
+          eq(segments.id, beatId),
+          eq(segments.draftId, draftId),
+          eq(segments.stabilization, expectedRecipe),
+        ),
+      )
+      .returning({ id: segments.id })
+      .all();
+    if (!changed.length)
+      throw new Error('This beat changed. Reopen it before saving tracking details.');
+    const history = additionHistoryBefore(expoDb, draftId);
+    const staged = history && stageTrackingDetails(history, beatId, expectedRecipe, recipe);
+    let undoHistory: string | undefined;
+    if (staged?.captured.length) {
+      const next = trimAdditionHistory(expoDb, draftId, staged.stacks);
+      if (
+        next.past.length !== staged.stacks.past.length ||
+        next.future.length !== staged.stacks.future.length
+      )
+        throw new Error(trackingTooLarge);
+      undoHistory = serializePersistedHistory(next);
+    }
+    tx.update(drafts).set({ lastModified: now, undoHistory }).where(eq(drafts.id, draftId)).run();
+    assertTrackingRetained(tx, draftId, beatId, recipe, staged?.stacks);
+    return staged?.captured;
+  });
+  // The open editor holds media by receipt identity. Publish the metadata only
+  // after the row and both stacks commit, without replacing those receipts.
+  for (const row of captured ?? []) row.stabilization = recipe;
+}
+
+// An undone replacement retains the original in both split.before and
+// taken.replaced. A split can also retain the same beat in taken.rows.
+function stageTrackingDetails(
+  history: UndoStacks,
+  beatId: string,
+  expectedRecipe: string,
+  recipe: string,
+) {
+  const captured: Segment[] = [];
+  const update = (row: Segment) => {
+    if (row.id !== beatId || row.stabilization !== expectedRecipe) return row;
+    captured.push(row);
+    return { ...row, stabilization: recipe };
+  };
+  const receipt = (taken: TakenOutClips) => ({
+    ...taken,
+    rows: taken.rows.map(update),
+    replaced: taken.replaced?.map(update),
+  });
+  const rebase = (step: Step): Step =>
+    step.kind === 'added'
+      ? {
+          ...step,
+          taken: step.taken && receipt(step.taken),
+          splits: step.splits?.map((s) => ({ ...s, before: receipt(s.before) })),
+        }
+      : step;
+  return {
+    captured,
+    stacks: { past: history.past.map(rebase), future: history.future.map(rebase) },
+  };
+}
+
+// A stamp can be added directly to an existing beat, or arrive with a fresh render.
+function assertTrackingRetained(
+  tx: Tx,
+  draftId: string,
+  beatId: string,
+  recipe: string,
+  history?: UndoStacks | null,
+) {
+  if (recipe.length > HISTORY_MAX_JSON_BYTES) throw new Error(trackingTooLarge);
+  const base = JSON.parse(recipe);
+  if (!base.trackingDetails) return;
+  delete base.trackingDetails;
+  const row = tx
+    .select()
+    .from(segments)
+    .where(and(eq(segments.id, beatId), eq(segments.draftId, draftId)))
+    .get();
+  if (!row?.stabilizationSource) throw new Error('This beat is missing its stabilization source.');
+
+  // Undoing the addition now needs a larger Redo receipt. An imported beat
+  // can have no such step. A fresh replacement checked it during the swap.
+  const owner = history?.past
+    .slice()
+    .reverse()
+    .find(
+      (step) => step.kind === 'added' && takenSegmentIds(step.ids, step.splits ?? []).has(beatId),
+    );
+  if (history && owner?.kind === 'added')
+    assertUndoRetained(tx, draftId, history, owner, trackingTooLarge);
+
+  // The next swap holds this stamped row twice in its reciprocal receipt.
+  // Exercise that exact write with the current framing and no optional stamp.
+  const preflight = pictureReplacement(
+    draftId,
+    { id: beatId, sourceKey: renderKey(row) },
+    {
+      id: Crypto.randomUUID(),
+      originalFilename: row.stabilizationSource,
+      stabilizationSource: row.stabilizationSource,
+      stabilization: JSON.stringify(base),
+    },
+    { kind: 'checkCapacity' },
+  );
+  tx.run(sql`savepoint tracking_details_swap`);
+  try {
+    preflight(tx);
+  } finally {
+    tx.run(sql`rollback to savepoint tracking_details_swap`);
+    tx.run(sql`release savepoint tracking_details_swap`);
+  }
 }
 
 /** Every segment in the library — drives the global background transcription engine. */
@@ -527,6 +676,52 @@ export async function insertSegments(
     await afterCommit('drop split original', () => dropTakenOut(split.before));
   }
   return segmentIds;
+}
+
+/** A project-local clipboard owns the files of the snapshot until replaced or dismissed. */
+export async function copyBeat(draftId: string, segmentId: string) {
+  await waitForClipWrites();
+  const row = db
+    .select()
+    .from(segments)
+    .where(and(eq(segments.draftId, draftId), eq(segments.id, segmentId)))
+    .get();
+  if (!row) throw new Error('The selected beat is no longer in this project.');
+  const words = db
+    .select()
+    .from(clipTranscripts)
+    .where(eq(clipTranscripts.segmentId, segmentId))
+    .all();
+  const paths = [...rowFiles(row), ...words.map((entry) => entry.file)];
+  const release = holdMediaPaths(paths);
+  return {
+    draftId,
+    dispose() {
+      release();
+      void dropHistoryFiles(paths);
+    },
+    async paste(anchor: ClipAnchor) {
+      const finish = holdMediaPaths(paths);
+      try {
+        const id = Crypto.randomUUID();
+        return await insertSegments(
+          draftId,
+          anchor,
+          [
+            {
+              ...row,
+              id,
+              editState: row.holdEndMs ? editWithPictureHold(row, row.holdEndMs) : row.editState,
+              callouts: copyCallouts(row, Crypto.randomUUID, undefined, id),
+            },
+          ],
+          words.map((entry) => ({ ...entry, segmentId: id })),
+        );
+      } finally {
+        finish();
+      }
+    },
+  };
 }
 
 /**
@@ -886,6 +1081,132 @@ export async function commitTimelineCuts(
   return result;
 }
 
+type BeatPicture = Pick<
+  NewSegment,
+  'id' | 'originalFilename' | 'thumbnail' | 'stabilization' | 'stabilizationSource'
+>;
+
+/** Swap the picture in the same timeline slot. Both pictures share a source clock,
+ * so trims, narration, captions and overlays retain their existing times. */
+export async function replaceBeatPicture(
+  draftId: string,
+  target: { id: string; sourceKey: string },
+  picture: BeatPicture,
+  signal: AbortSignal,
+) {
+  await beginClipMutation(draftId);
+  await waitForClipWrites();
+  await waitForUndoHistory();
+  const replace = pictureReplacement(draftId, target, picture, { kind: 'replace', signal });
+  const history = db.transaction((tx) => {
+    const result = replace(tx);
+    if (picture.stabilization)
+      assertTrackingRetained(tx, draftId, picture.id, picture.stabilization);
+    return result;
+  });
+  invalidateEditWrites([target.id]);
+  acceptUndoAddition(draftId, history.stacks);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(history.removed));
+}
+
+function pictureReplacement(
+  draftId: string,
+  target: { id: string; sourceKey: string },
+  picture: BeatPicture,
+  operation: { kind: 'replace'; signal: AbortSignal } | { kind: 'checkCapacity' },
+) {
+  const checkingCapacity = operation.kind === 'checkCapacity';
+  return (tx: Tx) => {
+    readUploadLock(draftId, tx);
+    const all = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const row = all.find((r) => r.id === target.id);
+    if (
+      (!checkingCapacity && operation.signal.aborted) ||
+      !row ||
+      renderKey(row) !== target.sourceKey
+    )
+      throw new Error('The beat changed. Reopen stabilization and try again.');
+    if (!checkingCapacity && !canStabilizeBeat(row))
+      throw new Error('Stabilization is only available for video beats.');
+    // Follow paths are stored on the retained source and projected at playback.
+    // Saving diagnostics leaves that picture intact, even on older renders
+    // where we lack the geometry needed to move a target to a new picture.
+    if (!checkingCapacity && row.callouts && calloutsFromSegment(row).some((c) => c.follow)) {
+      if (row.stabilization && !readStabilizationGeometry(row.stabilization))
+        throw new Error(
+          'Switch tracked spotlights to Stay fixed before changing this older stabilization.',
+        );
+      if (picture.stabilization && !readStabilizationGeometry(picture.stabilization))
+        throw new Error('Recreate the stabilization preview to preserve tracked spotlights.');
+    }
+    // A capacity check runs inside the save transaction, before the editor
+    // adopts its updated receipts. Use the checkpoint staged by that save.
+    const before = additionHistoryBefore(
+      expoDb,
+      draftId,
+      checkingCapacity ? 'persisted' : 'active',
+    );
+    const transcripts = tx
+      .select()
+      .from(clipTranscripts)
+      .where(eq(clipTranscripts.segmentId, row.id))
+      .all();
+    const split: SplitReceipt = {
+      before: {
+        draftId,
+        order: all.map((r) => r.id),
+        rows: savedReplayRows(tx, draftId, [row]),
+        transcripts,
+      },
+      rightId: picture.id,
+      appliedIds: [picture.id],
+      fullyRemoved: false,
+    };
+    noteHeldFiles(tx, takenFiles(split.before));
+    const caption = parseCaptionEdit(row.captionEdit);
+    tx.delete(segments).where(eq(segments.id, row.id)).run();
+    tx.insert(segments)
+      .values({
+        ...row,
+        ...picture,
+        stabilization: picture.stabilization ?? null,
+        stabilizationSource: picture.stabilizationSource ?? null,
+        voiceoverLineage: row.voiceoverLineage ?? row.id,
+        captionEdit:
+          caption?.file === row.originalFilename
+            ? JSON.stringify({ ...caption, file: picture.originalFilename })
+            : row.captionEdit,
+      })
+      .run();
+    if (transcripts.length)
+      tx.insert(clipTranscripts)
+        .values(
+          transcripts.map((t) => ({
+            ...t,
+            segmentId: picture.id,
+            file: t.file === row.originalFilename ? picture.originalFilename : t.file,
+          })),
+        )
+        .run();
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+    const history = checkpointInsertedClips(expoDb, tx, draftId, before, [picture.id], [split]);
+    assertCutHistoryRetained(
+      tx,
+      draftId,
+      [split],
+      checkingCapacity
+        ? trackingTooLarge
+        : 'This beat is too large to retain its stabilization undo.',
+    );
+    return history;
+  };
+}
+
 /** Shared transaction for additions, standalone splits and bounded transcript cuts. */
 async function commitSegments(
   draftId: string,
@@ -1010,6 +1331,8 @@ async function commitSegments(
             label: String(firstLabel + i),
             title: segment.title ?? null,
             originalFilename: segment.originalFilename,
+            stabilization: segment.stabilization,
+            stabilizationSource: segment.stabilizationSource,
             stillImage: segment.stillImage ?? null,
             holdEndMs: segment.holdEndMs ?? null,
             durationMs: segment.durationMs,
@@ -1028,7 +1351,7 @@ async function commitSegments(
         .run();
     if (receipt) noteHeldFiles(tx, takenFiles(receipt.before));
     if (k > 0 || receipt) {
-      additionHistory = checkpointInsertedClips(
+      const history = checkpointInsertedClips(
         expoDb,
         tx,
         draftId,
@@ -1036,7 +1359,20 @@ async function commitSegments(
         newSegments.map((row) => row.id),
         receipt ? [receipt] : [],
       );
-      if (cut && receipt) assertCutHistoryRetained(tx, draftId, [receipt]);
+      additionHistory = history;
+      // Later inserts can grow the same split's Redo even without a new receipt.
+      if (history.splits?.length)
+        assertCutHistoryRetained(
+          tx,
+          draftId,
+          history.splits,
+          cut ? undefined : 'This split is too large to keep Undo and Redo. The beat is unchanged.',
+        );
+      for (const row of newSegments) {
+        if (row.stabilization)
+          assertTrackingRetained(tx, draftId, row.id, row.stabilization, history.stacks);
+        if (row.localReceiptKey) writeLocalReceipt(tx, { key: row.localReceiptKey, value: row.id });
+      }
     }
     return receipt;
   });
@@ -1058,6 +1394,13 @@ async function commitSegments(
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+function writeLocalReceipt(tx: Tx, receipt: { key: string; value: string }) {
+  tx.insert(localSettings)
+    .values(receipt)
+    .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
+    .run();
+}
+
 /**
  * A cut promises durable Undo and Redo. Inspect the saved (possibly trimmed) applied stack,
  * then run the same Undo row mutation in a rolled-back savepoint: restoring original captions
@@ -1070,7 +1413,6 @@ function assertCutHistoryRetained(
   message = 'This cleanup is too large to keep Undo and Redo. Select fewer words or beats.',
   priorSteps = 0,
 ): void {
-  const tooLarge = () => new Error(message);
   const saved = tx
     .select({ value: drafts.undoHistory })
     .from(drafts)
@@ -1080,19 +1422,31 @@ function assertCutHistoryRetained(
   const includesCuts = (step: Step) =>
     step.kind === 'added' &&
     splits.every((split) => step.splits?.some((candidate) => candidate.rightId === split.rightId));
-  const at = retained?.past.findIndex(includesCuts) ?? -1;
-  const step = retained?.past[at];
+  const step = retained?.past.find(includesCuts);
   if (!retained || retained.past.length <= priorSteps || !step || step.kind !== 'added')
-    throw tooLarge();
+    throw new Error(message);
+  assertUndoRetained(tx, draftId, retained, step, message, priorSteps);
+}
+
+function assertUndoRetained(
+  tx: Tx,
+  draftId: string,
+  retained: UndoStacks,
+  step: AddedStep,
+  message: string,
+  priorSteps = 0,
+): void {
+  const tooLarge = () => new Error(message);
   tx.run(sql`savepoint transcript_cut_undo`);
   try {
     const taken = takeOutSegmentsInTransaction(tx, draftId, step.ids, step.splits ?? []);
     if (!taken) throw tooLarge();
+    const redo = { ...step, taken };
     const undone = trimAdditionHistory(expoDb, draftId, {
-      past: retained.past.filter((_, index) => index !== at),
-      future: [...retained.future, { ...step, taken }],
+      past: retained.past.filter((item) => item !== step),
+      future: [...retained.future, redo],
     });
-    if (undone.past.length < priorSteps || !undone.future.some(includesCuts)) throw tooLarge();
+    if (undone.past.length < priorSteps || !undone.future.includes(redo)) throw tooLarge();
   } finally {
     // Keep the actual cut and its applied checkpoint; only the preflight rows are discarded.
     tx.run(sql`rollback to savepoint transcript_cut_undo`);
@@ -1356,6 +1710,7 @@ async function deleteRowFiles(seg: Segment, current?: Segment): Promise<void> {
 function rowFiles(seg: Segment): string[] {
   const files = [seg.originalFilename, thumbRelPath(seg.draftId, seg.id)];
   if (seg.editedFilename) files.push(seg.editedFilename, editedThumbRelPath(seg.editedFilename));
+  if (seg.stabilizationSource) files.push(seg.stabilizationSource);
   if (seg.stillImage) files.push(seg.stillImage);
   if (seg.thumbnail) files.push(seg.thumbnail);
   const caption = parseCaptionEdit(seg.captionEdit);
@@ -1799,6 +2154,34 @@ export async function setEditState(segmentId: string, editState: string): Promis
   await saveEdit(segmentId, editState);
 }
 
+/** Change only the sound of a legacy rendered movie, without replacing it or its cover. */
+export async function setBakedClipMuted(segmentId: string, muted: boolean): Promise<void> {
+  const source = db.select().from(segments).where(eq(segments.id, segmentId)).get();
+  if (!source?.editedFilename) throw new Error('The edited video is no longer available.');
+  if (clipRender(source).muted === muted) return;
+  const { draftId } = source;
+  await beginClipMutation(draftId);
+  db.transaction((tx) => {
+    readUploadLock(draftId, tx);
+    const row = tx.select().from(segments).where(eq(segments.id, segmentId)).get();
+    if (!row || row.draftId !== draftId || row.editedFilename !== source.editedFilename)
+      throw new Error('The edited video changed. Select it again.');
+    const history = additionHistoryBefore(expoDb, draftId, 'persisted');
+    tx.update(segments)
+      .set({ editState: bakedAudioEdit(row, muted) })
+      .where(eq(segments.id, segmentId))
+      .run();
+    // Baked movies are not editable snapshots. Keep unrelated Undo and Redo attached.
+    let undoHistory: string | undefined;
+    if (history) {
+      history.checkpoint = historyCheckpoint(expoDb, draftId);
+      undoHistory = serializePersistedHistory(history);
+      parsePersistedHistory(undoHistory, draftId);
+    }
+    tx.update(drafts).set({ lastModified: now, undoHistory }).where(eq(drafts.id, draftId)).run();
+  });
+}
+
 /** `setEditState` for a typed edit, stored in its canonical form (which `parseEdit` reads). */
 export async function setClipEdit(segmentId: string, edit: ParsedEdit): Promise<void> {
   const editState = canonicalEdit(JSON.stringify(edit));
@@ -2175,9 +2558,12 @@ export async function duplicateDraft(draftId: string): Promise<string> {
     // Clips can share an original: each file is copied once.
     const copied = new Set<string>();
     for (const seg of source.segments) {
-      const files = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
-        (f): f is string => !!f,
-      );
+      const files = [
+        seg.originalFilename,
+        seg.editedFilename,
+        seg.stillImage,
+        seg.stabilizationSource,
+      ].filter((f): f is string => !!f);
       for (const rel of files) {
         if (copied.has(rel)) continue;
         copied.add(rel);
@@ -2199,6 +2585,8 @@ export async function duplicateDraft(draftId: string): Promise<string> {
         id: newIds.get(seg.id)!,
         draftId: copyId,
         originalFilename: remap(seg.originalFilename),
+        stabilization: seg.stabilization,
+        stabilizationSource: seg.stabilizationSource ? remap(seg.stabilizationSource) : null,
         stillImage: seg.stillImage ? remap(seg.stillImage) : null,
         editedFilename: seg.editedFilename ? remap(seg.editedFilename) : null,
         thumbnail,
@@ -2214,9 +2602,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           descriptionGenerated: source.draft.descriptionGenerated,
           burnCaptions: source.draft.burnCaptions,
           captionY: source.draft.captionY,
-          sourceAudioMuted: source.draft.sourceAudioMuted,
           voiceoverLayout: source.draft.voiceoverLayout,
-          voiceoverMuted: source.draft.voiceoverMuted,
           captionsOff: source.draft.captionsOff,
           isSummary: source.draft.isSummary,
           lastClipNumber: source.draft.lastClipNumber,
@@ -2425,9 +2811,12 @@ export async function prepareClipsCopy(
   const copiedFrom = new Set<string>();
   try {
     for (const [i, seg] of rows.entries()) {
-      const sources = [seg.originalFilename, seg.editedFilename, seg.stillImage].filter(
-        (f): f is string => !!f,
-      );
+      const sources = [
+        seg.originalFilename,
+        seg.editedFilename,
+        seg.stillImage,
+        seg.stabilizationSource,
+      ].filter((f): f is string => !!f);
       let ok = true;
       for (const rel of sources) ok = ok && (await copy(rel));
       if (ok) {
@@ -2440,6 +2829,8 @@ export async function prepareClipsCopy(
           id,
           title: seg.title,
           originalFilename: remap(seg.originalFilename),
+          stabilization: seg.stabilization,
+          stabilizationSource: seg.stabilizationSource ? remap(seg.stabilizationSource) : null,
           stillImage: seg.stillImage ? remap(seg.stillImage) : null,
           holdEndMs: seg.holdEndMs,
           durationMs: seg.durationMs,
@@ -2463,9 +2854,13 @@ export async function prepareClipsCopy(
   // The files of clips skipped part-way (their cover, a first file) go now.
   const used = new Set(
     copies.flatMap((c) =>
-      [c.originalFilename, c.editedFilename, c.stillImage, c.thumbnail].filter(
-        (f): f is string => !!f,
-      ),
+      [
+        c.originalFilename,
+        c.editedFilename,
+        c.stillImage,
+        c.stabilizationSource,
+        c.thumbnail,
+      ].filter((f): f is string => !!f),
     ),
   );
   deleteWritten(used);
@@ -2716,11 +3111,6 @@ export async function insertImportedDraft(
           })),
         )
         .run();
-    if (receipt) {
-      tx.insert(localSettings)
-        .values(receipt)
-        .onConflictDoUpdate({ target: localSettings.key, set: { value: receipt.value } })
-        .run();
-    }
+    if (receipt) writeLocalReceipt(tx, receipt);
   });
 }

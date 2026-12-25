@@ -73,12 +73,12 @@ let layout: typeof defaultLayout;
 jest.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: (q: string) => ({ data: q === 'takes' ? mockTakes : [] }),
 }));
-const mockMute = jest.fn<typeof import('@/db/voiceovers').setAudioTrackMuted>();
+const mockMute = jest.fn<typeof import('@/db/voiceovers').setVoiceoverTakeMuted>();
 const mockAddTake = jest.fn<(input: NewVoiceoverTake) => Promise<unknown>>();
 const mockUndoTake =
   jest.fn<(draftId: string, retain: true, takeId?: string) => Promise<VoiceoverRedo | null>>();
 jest.mock('@/db/voiceovers', () => ({
-  setAudioTrackMuted: (...args: Parameters<typeof mockMute>) => mockMute(...args),
+  setVoiceoverTakeMuted: (...args: Parameters<typeof mockMute>) => mockMute(...args),
   voiceoverTakesQuery: () => 'takes',
   voiceoverSettingsQuery: () => [],
   addVoiceoverTake: (input: NewVoiceoverTake) => mockAddTake(input),
@@ -268,7 +268,7 @@ it('waits for a released take to save before Undo seeks its first audible sample
   expect(ctl.seekTo).toHaveBeenCalledWith(take.startMs, { allowEnd: true });
   expect(ctl.lastMs).toBe(take.startMs);
   expect(ctl.waitUntilSettled).toHaveBeenCalledTimes(2);
-  expect(render(ctl).undoBusy).toBe(false);
+  expect(render(ctl).mixBusy).toBe(false);
 });
 
 it('retries a failed durable save using the original Record position after the playhead moves', async () => {
@@ -676,21 +676,72 @@ it('selects the audible take during playback and on its final paused position', 
   expect(mockUndoTake).toHaveBeenCalledWith('draft', true, 'second');
 });
 
+it('toggles just the tapped take without preparing the microphone or changing the selection', async () => {
+  const ctl = controller(12000);
+  const first = redoReceipt('first', 1000).removed;
+  const second = redoReceipt('second', 9000).removed;
+  mockTakes = [first, { ...second, muted: true }];
+  const editor = render(ctl, false);
+  await editor.toggleTakeMute('second');
+  expect(mockMute).toHaveBeenCalledWith('draft', 'second', false);
+  await editor.toggleTakeMute('first');
+  expect(mockMute).toHaveBeenLastCalledWith('draft', 'first', true);
+  await editor.toggleTakeMute('removed');
+  expect(mockMute).toHaveBeenCalledTimes(2);
+  expect(ctl.seekTo).not.toHaveBeenCalled();
+  expect(ctl.pause).toHaveBeenCalledTimes(2);
+  expect(ctl.ref.prepareVoiceover).not.toHaveBeenCalled();
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+});
+
+it('blocks recording until a pending take mute finishes, even before the panel re-renders', async () => {
+  const ctl = controller(12000);
+  mockTakes = [redoReceipt('first', 1000).removed];
+  const vo = await mount(ctl);
+  const write = deferred<void>();
+  mockMute.mockReturnValueOnce(write.promise);
+  const change = vo.toggleTakeMute('first');
+  vo.press();
+  await drain();
+  expect(render(ctl).mixBusy).toBe(true);
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+  write.resolve();
+  await change;
+  expect(render(ctl).mixBusy).toBe(false);
+});
+
+it('blocks take mute from record press through save', async () => {
+  const ctl = controller(12000);
+  mockTakes = [redoReceipt('first', 1000).removed];
+  const vo = await mount(ctl);
+  vo.press();
+  await vo.toggleTakeMute('first');
+  await drain();
+  await render(ctl).toggleTakeMute('first');
+  render(ctl).release();
+  await render(ctl).toggleTakeMute('first');
+  await drain();
+  expect(mockMute).not.toHaveBeenCalled();
+});
+
 it.each(['undo', 'mute'] as const)(
   'waits for earlier writes and preserves editor history on failed %s',
   async (action) => {
     const ctl = controller(12000);
+    mockTakes = [redoReceipt('first', 1000).removed];
     const vo = await mount(ctl);
     const failures = draftWriteFailureVersion('draft');
     const earlier = deferred<void>();
     const write = deferred<never>();
+    let muteResult: Promise<unknown> | undefined;
     void trackDraftWrite('draft', earlier.promise);
     if (action === 'undo') {
       mockUndoTake.mockReturnValueOnce(write.promise);
       vo.undo();
     } else {
       mockMute.mockReturnValueOnce(write.promise);
-      vo.toggleMute('voiceover');
+      muteResult = expect(vo.toggleTakeMute('first')).rejects.toThrow('draft is uploading');
+      expect(render(ctl).mixBusy).toBe(true);
     }
     await drain();
     const mutate = action === 'undo' ? mockUndoTake : mockMute;
@@ -703,7 +754,12 @@ it.each(['undo', 'mute'] as const)(
     write.reject(new Error('draft is uploading'));
     await exit;
     await drain();
-    expect(render(ctl).error).toBe('draft is uploading');
+    if (action === 'mute') {
+      // The editor displays this error even when Narrate is closed.
+      await muteResult;
+      expect(render(ctl).mixBusy).toBe(false);
+      expect(render(ctl).error).toBeNull();
+    } else expect(render(ctl).error).toBe('draft is uploading');
     expect(draftWriteFailureVersion('draft')).toBe(failures);
     expect(callsBeforeEarlierWriteSettled).toBe(0);
   },
@@ -764,6 +820,31 @@ it('records a whole still from its start past the silent fallback, and can repla
     durationMs: take.durationMs,
     trimStartMs: take.sourceStartMs,
     trimEndMs: 2015,
+  });
+});
+
+it('can narrate the last whole photo from the exact end only in This beat', async () => {
+  segments = [clip('video', 3000), { ...clip('photo', 3000), stillImage: 'photo.jpg' }];
+  layout = { starts: [0, 3000], totalMs: 6000 };
+  const ctl = controller(layout.totalMs);
+  ctl.totalMs = layout.totalMs;
+  const across = await mount(ctl);
+  across.press();
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
+
+  extendBeat = true;
+  stillId = 'photo';
+  const held = render(ctl);
+  held.press();
+  await drain();
+  expect(ctl.ref.startVoiceover).toHaveBeenCalledWith(false, true);
+  expect(ctl.beginBeatRecording).toHaveBeenCalledWith(3000, 6000);
+  held.release();
+  await drain();
+  expect(mockAddTake.mock.calls[0][0]).toMatchObject({
+    stillSegmentId: 'photo',
+    startMs: 3000,
+    recordStartMs: 3000,
   });
 });
 

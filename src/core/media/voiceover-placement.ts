@@ -492,6 +492,11 @@ export function voiceoverParts(
   return take.parts ?? [take];
 }
 
+/** Filter after placement so muting a take never shifts the picture or reveals an older take. */
+export function audibleVoiceoverParts(take: VoiceoverTake): readonly VoiceoverPart[] {
+  return take.muted ? [] : voiceoverParts(take);
+}
+
 export function continuousVoiceoverParts(left: VoiceoverPart, right: VoiceoverPart) {
   return (
     sameTime(left.trimEndMs, right.trimStartMs) &&

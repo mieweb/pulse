@@ -12,6 +12,8 @@ internal object SpotlightMatcher {
   init { System.loadLibrary("pulse_spotlight") }
   external fun create(buffer: ByteBuffer, offset: Int, w: Int, h: Int, row: Int, pixel: Int, x: Double, y: Double): Long
   external fun locate(handle: Long, buffer: ByteBuffer, offset: Int, w: Int, h: Int, row: Int, pixel: Int, reference: Boolean): DoubleArray?
+  external fun sceneMotion(handle: Long): DoubleArray
+  external fun recentFrame(handle: Long): Int
   external fun destroy(handle: Long)
 }
 
@@ -28,7 +30,7 @@ private data class Frame(val pts: Long, val pixels: ByteBuffer, val offset: Int,
 
 internal object SpotlightVideo {
   fun track(uri: Uri, startMs: Double, endMs: Double, referenceMs: Double, x: Double, y: Double,
-            current: () -> Boolean, firstResult: () -> Unit = {}): List<Double> {
+            current: () -> Boolean, includeReferences: Boolean = false, includeMotion: Boolean = false, firstResult: () -> Unit = {}): List<Double> {
     require(uri.scheme == "file" && uri.path != null) { "A local recording is required." }
     require(startMs >= 0 && endMs.isFinite() && referenceMs >= startMs && referenceMs < endMs &&
             x in 0.0..1.0 && y in 0.0..1.0) { "Select a point and a frame inside the spotlight." }
@@ -47,15 +49,17 @@ internal object SpotlightVideo {
         false
       }
       check(matcher != 0L) { "The selected video frame could not be read." }
+      val stride = (if (includeReferences) 6 else 5) + (if (includeMotion) 5 else 0)
       val result = ArrayList<Double>()
       frames(file, start, end, current) { frame ->
-        check(result.size < 36_000 * 5) { "Shorten the spotlight to track fewer than 36,001 video frames." }
+        check(result.size < 36_000 * stride) { "Shorten the spotlight to track fewer than 36,001 video frames." }
+        val recent = if (includeReferences && frame.pts != referencePts) SpotlightMatcher.recentFrame(matcher) else -1
         val p = checkNotNull(SpotlightMatcher.locate(matcher, frame.pixels, frame.offset,
             frame.w, frame.h, frame.row, frame.pixel, referencePts == frame.pts))
-        if (p.size == 8 && result.size >= 5) {
+        if (p.size == 8 && result.size >= stride) {
           // The next decoded picture confirmed the previous PTS at its own position.
           val (prevX, prevY) = rotated(p[4], p[5], frame.rotation)
-          val i = result.size - 4
+          val i = result.size - stride + 1
           result[i] = prevX
           result[i + 1] = prevY
           result[i + 2] = p[6]
@@ -68,6 +72,12 @@ internal object SpotlightVideo {
         result.add(py)
         result.add(p[2])
         result.add(p[3])
+        if (includeReferences) result.add(recent.toDouble())
+        if (includeMotion) {
+          val m = SpotlightMatcher.sceneMotion(matcher)
+          val (dx, dy) = rotated(0.5 + m[0], 0.5 + m[1], frame.rotation)
+          result.addAll(listOf(dx - 0.5, dy - 0.5, m[2], m[3], m[4]))
+        }
         true
       }
       check(result.isNotEmpty()) { "The video frames could not be read." }

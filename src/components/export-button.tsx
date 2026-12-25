@@ -5,14 +5,13 @@ import { Accent, ButtonHeight, Opacity, Radius } from '@/constants/theme';
 
 const HEIGHT = 44;
 
-/** The draft's way on to the export screen, in the recorder and editor's bottom command row: the screen's
+/** The draft's way on to the export screen, in the editor's bottom command row: the screen's
  *  primary action, filled in the accent with the app's button corners scaled to its height. */
 export function ExportButton({
   onPress,
   disabled,
   testID,
   compact = false,
-  narrow = false,
 }: {
   onPress: () => void;
   disabled?: boolean;
@@ -20,8 +19,6 @@ export function ExportButton({
   testID?: string;
   /** An icon-only, full-size target when the action shares an editing toolbar. */
   compact?: boolean;
-  /** Less side padding, for the recorder's row when it's short of room (`commandRowLayout`). */
-  narrow?: boolean;
 }) {
   return (
     <Pressable
@@ -34,7 +31,6 @@ export function ExportButton({
       style={({ pressed }) => [
         styles.button,
         compact && styles.compact,
-        narrow && styles.narrow,
         disabled ? styles.disabled : pressed && styles.pressed,
       ]}>
       {compact ? (
@@ -60,7 +56,6 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: Opacity.pressed },
   compact: { width: HEIGHT, paddingHorizontal: 0 },
-  narrow: { paddingHorizontal: 8 },
   disabled: { opacity: Opacity.disabled },
   text: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

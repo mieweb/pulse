@@ -3,15 +3,17 @@
   "displayName": "CordovaHost",
   "version": "1.0.0",
   "private": true,
-  "description": "Test host: the Pulse Cordova plugin in a cordova-ios 8 app.",
+  "description": "Test host for the Pulse Cordova plugin on iOS and Android.",
   "devDependencies": {
     "cordova": "^13.0.0",
+    "cordova-android": "^15.1.0",
     "cordova-ios": "^8.2.0",
     "cordova-plugin-pulse": "file:../../packages/cordova-plugin-pulse"
   },
   "cordova": {
     "platforms": [
-      "ios"
+      "ios",
+      "android"
     ],
     "plugins": {
       "cordova-plugin-pulse": {}

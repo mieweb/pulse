@@ -13,6 +13,8 @@ export type OverlayInterval = {
   height: number;
 };
 
+export type StabilizationFrame = { ms: number; x: number; y: number; w: number; angle?: number };
+
 type Encoder = {
   createJob(): string;
   encode(
@@ -21,6 +23,13 @@ type Encoder = {
     width: number,
     height: number,
     overlays: readonly OverlayInterval[],
+  ): Promise<string>;
+  stabilize(
+    id: string,
+    input: string,
+    width: number,
+    height: number,
+    frames: readonly StabilizationFrame[],
   ): Promise<string>;
   cancel(id: string): void;
   progress(id: string): number;
@@ -64,12 +73,33 @@ export async function encodeOverlays(
     previousEnd = i.endMs;
   }
   if (!intervals.length) throw new Error('There are no video overlays to encode.');
+  return runJob(signal, (id) => encoder.encode(id, inputUri, width, height, intervals), onProgress);
+}
+
+export function encodeStabilization(
+  input: string,
+  width: number,
+  height: number,
+  frames: readonly StabilizationFrame[],
+  signal: AbortSignal,
+) {
+  if (!encoder?.stabilize) throw new Error('Rebuild Pulse to enable stabilization.');
+  return runJob(signal, (id) => encoder.stabilize(id, input, width, height, frames));
+}
+
+async function runJob(
+  signal: AbortSignal,
+  encode: (id: string) => Promise<string>,
+  onProgress?: (fraction: number) => void,
+) {
+  if (signal.aborted) throw aborted();
+  if (!encoder) throw new Error('The video encoder is unavailable.');
   const job = encoder.createJob();
   const cancel = () => encoder.cancel(job);
   signal.addEventListener('abort', cancel);
   const timer = onProgress ? setInterval(() => onProgress(encoder.progress(job)), 200) : null;
   try {
-    const uri = await encoder.encode(job, inputUri, width, height, intervals);
+    const uri = await encode(job);
     if (signal.aborted) {
       const file = new File(uri);
       if (file.exists) file.delete();

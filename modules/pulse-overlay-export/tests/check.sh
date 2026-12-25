@@ -51,4 +51,13 @@ for name, width, height in [('upright', 160, 96), ('portrait', 96, 160), ('still
     zero_crossings = sum(a < 0 <= b for a, b in zip(sound[200:-201], sound[201:-200]))
     assert 820 < zero_crossings < 900, (name, zero_crossings)
     print(f'{name} verified both PNG positions and timing over {count} decoded MP4 frames with 440 Hz audio.')
+
+movie = 'locked.mp4'
+locked = decode('-map', '0:v:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24')
+assert len(locked) == 160 * 96 * 3 * 60
+for i in range(15, 45):
+    k = ((i * 96 + 32) * 160 + 32) * 3
+    red, green, blue = locked[k:k+3]
+    assert (red > 180 and green < 60) if i < 30 else (green > 180 and red < 60), (i, red, green)
+print('Stabilization held both landmarks at (32, 32) across the transform change.')
 PY

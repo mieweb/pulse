@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 
 import { anchorToRouteParam } from '@/core/clip-anchor';
-import type { RecorderEditAt } from '@/features/recorder/contract';
+import type { RecorderCloseResult, RecorderEditAt } from '@/features/recorder/contract';
 
 /** The stack as this route sees it: enough to tell which screen is under this one. */
 type StackState = { index: number; routes: readonly { name: string; params?: object }[] };
@@ -28,6 +28,12 @@ export function closeToHome() {
   else router.replace('/');
 }
 
+/** Finish a new project in Edit. Closing that editor should lead back to the library. */
+export function closeBlankProject({ draftId, hasClips }: RecorderCloseResult) {
+  if (draftId && hasClips) router.replace({ pathname: '/editor', params: { draftId } });
+  else closeToHome();
+}
+
 /** Preserve a visible recorder's draft and insert point. Coalesce taps queued from another screen. */
 export function openRecorderFromControl(pathname: string) {
   if (pathname !== '/recorder' && pathname !== '/capture-beat') router.navigate('/capture-beat');
@@ -38,6 +44,8 @@ export function openRecorderFromControl(pathname: string) {
  * tapped, else at the insert cursor (`anchorToRouteParam`).
  */
 export function editorParams(draftId: string, at: RecorderEditAt): Record<string, string> {
+  // Play the full project. A clipId by itself would zoom the editor in on just one beat.
+  if ('play' in at) return { draftId, playOnOpen: '1' };
   return 'clipId' in at
     ? { draftId, clipId: at.clipId, ...(at.voiceover ? { narrateStillId: at.clipId } : {}) }
     : { draftId, anchor: anchorToRouteParam(at.anchor) };

@@ -1,7 +1,12 @@
 import { eq, like } from 'drizzle-orm';
 import { Platform } from 'react-native';
 
-import type { CameraFacing, StabilizationMode } from '@/core/types/recorder-prefs';
+import { parsePlaybackRate } from '@/core/media/playback-rate';
+import {
+  type CameraFacing,
+  defaultStabilizationMode,
+  type StabilizationMode,
+} from '@/core/types/recorder-prefs';
 
 import { db } from './client';
 import { settings } from './schema';
@@ -16,7 +21,8 @@ const THEME_PREFERENCE_KEY = 'appearance.theme';
 
 /** Persisted recorder preferences (camera-wide, not per-draft). */
 export const CAMERA_FACING_KEY = 'camera.facing';
-export const CAMERA_STABILIZATION_KEY = 'camera.stabilization';
+const LEGACY_CAMERA_STABILIZATION_KEY = 'camera.stabilization';
+export const CAMERA_STABILIZATION_KEY = 'camera.stabilization.v2';
 export const CAMERA_MUTED_KEY = 'camera.muted';
 
 /** Live-queryable: the selected transcription model id (a single settings row). */
@@ -135,6 +141,16 @@ export function getEditorView(): EditorView | null {
   return view === 'clips' || view === 'timeline' ? view : null;
 }
 
+const PLAYBACK_RATE_KEY = 'editor.playbackRate';
+
+export function getPlaybackRate(): number {
+  return parsePlaybackRate(readEditorSetting(PLAYBACK_RATE_KEY) ?? '') ?? 1;
+}
+
+export function setPlaybackRate(rate: number): Promise<void> {
+  return setSetting(PLAYBACK_RATE_KEY, String(rate));
+}
+
 const PLAYHEAD_SNAP_KEY = 'editor.playheadSnap';
 
 export function getPlayheadSnap(): boolean {
@@ -171,14 +187,17 @@ const STABILIZATION_VALUES: readonly StabilizationMode[] = ['off', 'standard', '
 
 /** Read the persisted recorder preferences, falling back to defaults for missing/unexpected values. */
 export async function getRecorderPrefs(): Promise<RecorderPrefs> {
-  const [facing, stabilization, muted] = await Promise.all([
+  const [facing, stabilization, legacyStabilization, muted] = await Promise.all([
     getSetting(CAMERA_FACING_KEY),
     getSetting(CAMERA_STABILIZATION_KEY),
+    getSetting(LEGACY_CAMERA_STABILIZATION_KEY),
     getSetting(CAMERA_MUTED_KEY),
   ]);
-  const storedStabilization = STABILIZATION_VALUES.includes(stabilization as StabilizationMode)
-    ? (stabilization as StabilizationMode)
-    : 'off';
+  // Earlier builds wrote Off on first open, so only their enabled modes carry forward.
+  const storedStabilization =
+    STABILIZATION_VALUES.find((mode) => mode === stabilization) ??
+    STABILIZATION_VALUES.find((mode) => mode !== 'off' && mode === legacyStabilization) ??
+    defaultStabilizationMode(Platform.OS);
   return {
     facing: facing === 'front' ? 'front' : 'back',
     // 'cinematic' is an iOS-only AVCapture mode; if it was ever persisted on this device before

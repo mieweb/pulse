@@ -3,7 +3,7 @@
     "name": "Pulse",
     "slug": "pulse-camera",
     "owner": "mieweb",
-    "version": "2.10.2",
+    "version": "2.10.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "pulsecam",
@@ -15,7 +15,10 @@
       "appleTeamId": "X5873NL7XM",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "Pulse needs camera access to record video clips for your drafts. For example, when you film a video note, the camera captures the footage that you can then trim, merge, and upload.",
+        "UIBackgroundModes": ["audio"],
+        "NSBonjourServices": ["_pulsecam-ptt._tcp"],
+        "NSLocalNetworkUsageDescription": "Connect to your paired Mac to control screen recording and add captured clips to your Pulse projects.",
+        "NSCameraUsageDescription": "Use the camera to scan a pairing code from Pulse Desktop or record video clips for your drafts.",
         "NSMicrophoneUsageDescription": "Pulse needs microphone access to record sound with your video clips. For example, when you narrate a video note, your voice is captured alongside the footage and saved with the clip."
       }
     },
@@ -37,7 +40,7 @@
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
       ],
       "package": "com.mieweb.pulse",
-      "versionCode": 21020
+      "versionCode": 21030
     },
     "web": {
       "output": "static",

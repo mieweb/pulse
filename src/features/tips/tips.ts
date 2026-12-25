@@ -7,7 +7,7 @@ export type Tip = {
   symbol: IconName;
   /**
    * `callout`: drawn by Pulse and not modal, so a tap on the control it's about still works (the
-   * recorder's tips, where the first tap records). `popover`: the system popover on iOS, which
+   * recorder's tips, where the first tap takes a photo). `popover`: the system popover on iOS, which
    * takes a tap outside just to close itself; fine where nothing is in a hurry. Android draws every
    * tip as a callout.
    */
@@ -21,9 +21,9 @@ export type Tip = {
  * welcome screen says what Pulse is, the tips teach the controls where they are.
  */
 export const TIPS = {
-  record: {
-    title: 'Record a clip',
-    message: 'Tap to start and stop, or hold and let go. Every take adds a clip.',
+  shutter: {
+    title: 'Capture a beat',
+    message: 'Tap for photo · Hold for video',
     symbol: 'video.fill',
     kind: 'callout',
   },
@@ -35,8 +35,14 @@ export const TIPS = {
   },
   edit: {
     title: 'Edit your clips',
-    message: 'Trim, crop, rotate or change the speed of your clips, then export.',
+    message: 'Tap More to edit or export your clips, or to record video hands-free.',
     symbol: 'scissors',
+    kind: 'callout',
+  },
+  narrate: {
+    title: 'Narrate in one tap',
+    message: 'Tap this microphone to open the same controls as + → Narrate.',
+    symbol: 'mic.fill',
     kind: 'callout',
   },
   captions: {

@@ -20,7 +20,11 @@ import {
   prepareOverlay,
 } from './overlay-compositor';
 import { overlayBoundaries, overlayTimeAt, type OverlayCallout } from './overlay-timing';
-import { useCalloutGesture, type CalloutInteraction } from './use-callout-gesture';
+import {
+  useCalloutGesture,
+  type CalloutInteraction,
+  type PreviewGesture,
+} from './use-callout-gesture';
 import type { TranscriptLine } from './whisper';
 
 const NO_CALLOUTS: OverlayCallout[] = [];
@@ -30,6 +34,7 @@ type Props = {
   /** Static callouts, drawn by the same timed overlay compositor as the subtitles. */
   callouts?: readonly OverlayCallout[];
   calloutInteraction?: CalloutInteraction;
+  previewGesture?: PreviewGesture;
   /** Playback time, ms (UI thread). */
   timeMs: SharedValue<number>;
   style: CaptionStyle;
@@ -48,6 +53,7 @@ export function SkiaCaption({
   lines,
   callouts = NO_CALLOUTS,
   calloutInteraction,
+  previewGesture,
   timeMs,
   style,
   width,
@@ -71,6 +77,7 @@ export function SkiaCaption({
     height,
     scale,
     calloutInteraction,
+    previewGesture,
   );
   const yv = useSharedValue(style.y);
   const dragging = useSharedValue(false);
@@ -103,33 +110,43 @@ export function SkiaCaption({
     [onPickUp, onMove, onTap, yv, style.y],
   );
   const { pickUp, move, tap } = callbacks;
+  const { pinch, pan: previewPan, multiTouch, scale: previewScale = 1 } = previewGesture ?? {};
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
+      .maxPointers(1)
       .activeOffsetY([-6, 6])
       .onStart(() => {
+        if (multiTouch?.get()) return;
         dragging.set(true);
         from.set(yv.get());
         scheduleOnRN(pickUp);
       })
       .onUpdate((e) => {
-        if (height > 0)
+        if (height > 0 && dragging.get() && !multiTouch?.get())
           yv.set(
-            Math.min(CAPTION_Y_MAX, Math.max(CAPTION_Y_MIN, from.get() + e.translationY / height)),
+            Math.min(
+              CAPTION_Y_MAX,
+              Math.max(CAPTION_Y_MIN, from.get() + e.translationY / (height * previewScale)),
+            ),
           );
       })
-      .onEnd(() => {
-        scheduleOnRN(move, yv.get());
+      .onEnd((_, success) => {
+        if (!dragging.get()) return;
+        if (success && !multiTouch?.get()) scheduleOnRN(move, yv.get());
+        else yv.set(from.get());
       })
       .onFinalize(() => {
         dragging.set(false);
       });
+    if (pinch) pan.simultaneousWithExternalGesture(pinch);
+    if (previewPan) pan.blocksExternalGesture(previewPan);
     const press = Gesture.Tap()
       .maxDistance(10)
-      .onEnd(() => {
-        scheduleOnRN(tap);
+      .onEnd((_, success) => {
+        if (success && !multiTouch?.get()) scheduleOnRN(tap);
       });
     return Gesture.Exclusive(pan, press);
-  }, [dragging, from, yv, height, pickUp, move, tap]);
+  }, [dragging, from, yv, height, pickUp, move, tap, previewScale, pinch, previewPan, multiTouch]);
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">

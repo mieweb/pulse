@@ -4,8 +4,10 @@ import { createPresence } from '@/utils/presence';
 
 /** What a mounted recorder screen says of itself, read when asked (never cached). */
 export type MountedRecorder = {
-  /** Stop and save the take in progress, as the recorder's Close does. */
-  finalize(): Promise<void>;
+  /** Stop and save the take. False keeps the recorder mounted for photo review or retry. */
+  finalize(): Promise<boolean>;
+  /** A photo is being captured, reviewed or saved, and still needs its source file. */
+  hasPendingStill(): boolean;
   /** The place a link opened it for, if one did. */
   place(): DraftContext | null;
   /** The draft it is on; `null` while it hasn't made one yet. */
@@ -37,9 +39,14 @@ export function registerRecorder(recorder: MountedRecorder): () => void {
   };
 }
 
-/** Stop and save any take in progress, in every mounted recorder. */
-export async function finalizeRecorders(): Promise<void> {
-  await Promise.all([...recorders].map((recorder) => recorder.finalize().catch(() => {})));
+/** External navigation can leave only once every mounted recorder says it is safe. */
+export async function finalizeRecorders(): Promise<boolean> {
+  const results = await Promise.allSettled([...recorders].map((recorder) => recorder.finalize()));
+  return results.every((result) => result.status === 'fulfilled' && result.value);
+}
+
+export function recorderHasPendingStill(): boolean {
+  return [...recorders].some((recorder) => recorder.hasPendingStill());
 }
 
 /** Resolves once no recorder is mounted (its camera released), or after `timeoutMs`. */

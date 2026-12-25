@@ -67,7 +67,9 @@ npm run embed:package:android             # checks the AAR, zips it → embed/ar
   `node ../node_modules/expo-brownfield/bin/cli.js build:android --release --fused` from `embed/`
   instead. Don't use `npx expo-brownfield`: it fetches another version.
 - `embed/artifacts/android-maven` is the Maven repository a host points at. It holds
-  `com.mieweb.pulse:pulsekit` at `embed/app.json`'s version.
+  `com.mieweb.pulse:pulsekit` at the root `package.json` version unless you set
+  `PULSEKIT_VERSION` before prebuild. Check `getInfo().gitSha` and `getInfo().dbSchema` in the
+  host to confirm it loaded your new native build.
 - `complete-android-metadata.mjs` adds the runtime libraries the fused build leaves out of the
   POM and Gradle module (Guava, kotlinx coroutines, atomicfu, kotlinx serialization). Without it,
   `embed:package:android` refuses the build.
@@ -123,6 +125,18 @@ npx cap run android
   `--refresh-dependencies`, or delete `~/.gradle/caches/modules-2/files-2.1/com.mieweb.pulse`.
 
 ### Cordova
+
+On Android, [cordova-android 15](cordova.md#android) applies the plugin's Gradle script to the
+app. It reads `PULSEKIT_ANDROID_LOCAL` directly.
+
+```sh
+export PULSEKIT_ANDROID_LOCAL=/absolute/path/to/pulse/embed/artifacts/android-maven
+npx cordova build android
+```
+
+On iOS, set the path before installing the plugin or running CocoaPods.
+The development npm package is `0.0.0-dev`. Its local pod uses `0.0.0` because RubyGems
+orders `0.0.0-dev` below CocoaPods' default minimum of zero. Published pods use the npm version.
 
 ```sh
 export PULSEKIT_LOCAL=/absolute/path/to/pulse/embed/artifacts/pulsekit-ios/xcframeworks

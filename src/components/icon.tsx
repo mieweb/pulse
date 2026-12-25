@@ -1,9 +1,12 @@
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowRight,
   ArrowLeftToLine,
   ArrowRightToLine,
+  ArrowUp,
   ArrowUpRight,
   AudioWaveform,
   Bug,
@@ -24,6 +27,7 @@ import {
   CloudUpload,
   Columns3,
   Contrast,
+  ClipboardPaste,
   Copy,
   Crosshair,
   Crop,
@@ -42,12 +46,15 @@ import {
   Link,
   Lock,
   Magnet,
+  Maximize,
+  Minimize,
   type LucideIcon,
   Merge,
   MessageSquareText,
   Mic,
   MicOff,
   Minus,
+  Monitor,
   Moon,
   Move,
   MoveHorizontal,
@@ -62,6 +69,7 @@ import {
   RotateCcwSquare,
   RotateCw,
   Scissors,
+  Search,
   Share,
   SlidersHorizontal,
   Sparkles,
@@ -85,7 +93,7 @@ import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTextScale } from '@/hooks/use-text-scale';
 
-export type IconName = SymbolViewProps['name'] | 'magnet';
+export type IconName = SymbolViewProps['name'] | 'magnet' | 'maximize' | 'minimize';
 type SymbolWeight = SymbolViewProps['weight'];
 
 /**
@@ -96,6 +104,9 @@ type SymbolWeight = SymbolViewProps['weight'];
 const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'arrow.clockwise': RotateCw,
   'arrow.counterclockwise': RotateCcw,
+  'arrow.down': ArrowDown,
+  'arrow.left': ArrowLeft,
+  'arrow.up': ArrowUp,
   'arrow.left.and.right': MoveHorizontal,
   'arrow.left.and.right.righttriangle.left.righttriangle.right': FlipHorizontal2,
   'arrow.down.to.line': ArrowDownToLine,
@@ -127,7 +138,9 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   'circle.slash': CircleSlash,
   'clock.arrow.circlepath': History,
   crop: Crop,
+  desktopcomputer: Monitor,
   'doc.on.doc': Copy,
+  'doc.on.clipboard': ClipboardPaste,
   'doc.text': FileText,
   ellipsis: Ellipsis,
   'eye.slash': EyeOff,
@@ -144,6 +157,9 @@ const ANDROID_GLYPHS: Partial<Record<string, LucideIcon>> = {
   link: Link,
   'lock.fill': Lock,
   magnet: Magnet,
+  maximize: Maximize,
+  minimize: Minimize,
+  magnifyingglass: Search,
   'mic.fill': Mic,
   'mic.slash.fill': MicOff,
   minus: Minus,
@@ -236,8 +252,8 @@ export function Icon({
 }: IconProps) {
   const textScale = useTextScale(typeof scalesWithText === 'number' ? scalesWithText : undefined);
   const size = scalesWithText ? Math.round(baseSize * textScale) : baseSize;
-  // The supported iOS symbol catalog has no horseshoe magnet.
-  if (Platform.OS === 'ios' && name !== 'magnet') {
+  // Use the same horseshoe and four-corner playback controls across platforms.
+  if (Platform.OS === 'ios' && name !== 'magnet' && name !== 'maximize' && name !== 'minimize') {
     return (
       <SymbolView name={name} size={size} weight={weight} tintColor={tintColor} style={style} />
     );

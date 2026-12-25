@@ -1,5 +1,6 @@
 import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
+import { migrateIndividualMutes } from './individual-mutes';
 import { bindLegacyPicture } from './voiceover-picture-migration';
 import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
@@ -20,7 +21,12 @@ import {
   trimPersistedHistory,
 } from '@/db/persisted-history';
 import { exportRelPath } from '@/utils/media-paths';
-import { assertStillImageMedia, liveSegmentMediaPaths, referencedMediaPaths } from './media-refs';
+import {
+  assertStabilizationMedia,
+  assertStillImageMedia,
+  liveSegmentMediaPaths,
+  referencedMediaPaths,
+} from './media-refs';
 import * as schema from './schema';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
@@ -129,16 +135,37 @@ export function isNewerSchema(conn: SQLiteDatabase): boolean {
   return version != null && version > APP_SCHEMA_VERSION && !KNOWN_SCHEMA_VERSIONS.has(version);
 }
 
-/**
- * Fail closed when the database and schema.ts disagree: a table or column only the database has
- * (a migration without its schema change) would be left out of every export.
- */
-export function assertSchemaCoverage(conn: SQLiteDatabase): void {
-  const live = conn
-    .getAllSync<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'",
-    )
-    .map((r) => r.name);
+/** Check the tables we transfer and catch new project relationships before silently omitting
+ * them. An explicit local or library scope takes precedence (upload_jobs references drafts). */
+function draftCoverageTables(conn: SQLiteDatabase): Set<string> {
+  const names = new Set(DRAFT_TABLES);
+  const links = conn.getAllSync<{ child: string; parent: string }>(
+    `SELECT lower(t.name) AS child, lower(fk."table") AS parent
+     FROM sqlite_master AS t JOIN pragma_foreign_key_list(t.name) AS fk
+     WHERE t.type = 'table'`,
+  );
+  for (const { child, parent } of links) {
+    if (DRAFT_TABLES.has(parent)) names.add(child);
+    if (DRAFT_TABLES.has(child)) names.add(parent);
+  }
+  for (const name of LOCAL_TABLES) names.delete(name);
+  for (const name of LIBRARY_TABLES) names.delete(name);
+  return names;
+}
+
+/** Refuse to omit a table or column within the document's scope that schema.ts cannot represent. */
+export function assertSchemaCoverage(
+  conn: SQLiteDatabase,
+  scope: ProjectDocument['scope'] = 'library',
+): void {
+  const live =
+    scope === 'selection'
+      ? draftCoverageTables(conn)
+      : conn
+          .getAllSync<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'",
+          )
+          .map((r) => r.name);
   const known = new Map(TABLES.map((t) => [tableName(t), t]));
   for (const name of live) {
     const table = known.get(name);
@@ -217,6 +244,9 @@ function selectRows(conn: SQLiteDatabase, t: SQLiteTable, draftIds?: string[]): 
 // Older readers can also open projects with no overlays or caption burn-in.
 function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.settings) return rows.filter((r) => r.key !== IOS_SCREEN_BEAT_RECEIPT_KEY);
+  // Projects without linked pieces remain readable by builds with individual mutes.
+  if (table === schema.voiceoverTakes)
+    return rows.map(({ recordingId, ...r }) => (recordingId == null ? r : { ...r, recordingId }));
   if (table === schema.drafts)
     return rows.map(({ captionsOff, burnCaptions, ...r }) => ({
       ...r,
@@ -226,13 +256,17 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
       uploadRef: null,
     }));
   if (table === schema.segments)
-    return rows.map(({ callouts, stillImage, holdEndMs, title, ...r }) => ({
-      ...r,
-      ...(title != null && { title }),
-      ...(callouts != null && { callouts }),
-      ...(stillImage != null && { stillImage }),
-      ...(holdEndMs != null && { holdEndMs }),
-    }));
+    return rows.map(
+      ({ callouts, stillImage, holdEndMs, title, stabilization, stabilizationSource, ...r }) => ({
+        ...r,
+        ...(stabilization != null && { stabilization }),
+        ...(stabilizationSource != null && { stabilizationSource }),
+        ...(title != null && { title }),
+        ...(callouts != null && { callouts }),
+        ...(stillImage != null && { stillImage }),
+        ...(holdEndMs != null && { holdEndMs }),
+      }),
+    );
   if (table === schema.uploadDestinations)
     return rows.map((r) => ({ ...r, nativeReturnUrl: null }));
   return rows;
@@ -248,8 +282,9 @@ export function buildProject(
   conn: SQLiteDatabase,
   opts: { draftIds?: string[]; now: number; byteLength: (rel: string) => number | null },
 ): ProjectDocument {
-  assertSchemaCoverage(conn);
   const { draftIds } = opts;
+  const scope = draftIds ? 'selection' : 'library';
+  assertSchemaCoverage(conn, scope);
   const tables: Record<string, Row[]> = {};
   for (const t of CARRIED) {
     const name = tableName(t);
@@ -264,10 +299,19 @@ export function buildProject(
     // against newer live rows. The current draft remains recoverable without that stack.
     if (history && history.checkpoint !== historyCheckpoint(conn, row.id as string)) {
       row.undoHistory = null;
-    } else if (history && /"(?:stillImage|holdEndMs|title)":null/.test(row.undoHistory as string)) {
+    } else if (
+      history &&
+      /"(?:stillImage|holdEndMs|title|stabilization|stabilizationSource)":null/.test(
+        row.undoHistory as string,
+      )
+    ) {
       // Older readers also validate dormant clip rows inside the history string.
       row.undoHistory = JSON.stringify(history, function (key, value) {
-        return (key === 'stillImage' || key === 'holdEndMs' || key === 'title') &&
+        return (key === 'stillImage' ||
+          key === 'holdEndMs' ||
+          key === 'title' ||
+          key === 'stabilization' ||
+          key === 'stabilizationSource') &&
           value === null &&
           typeof this.durationMs === 'number'
           ? undefined
@@ -287,7 +331,7 @@ export function buildProject(
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
-    scope: draftIds ? 'selection' : 'library',
+    scope,
     schemaVersion: schemaVersion(conn),
     exportedAt: opts.now,
     tables: projectSpotlightTables(tables, 'export'),
@@ -334,6 +378,7 @@ function assertHistoryMedia(
   tables: Record<string, Row[]>,
   carried: ReadonlyMap<string, number>,
 ): void {
+  assertStabilizationMedia(tables.segments ?? [], carried);
   assertStillImageMedia(tables.segments ?? [], carried);
   checkVoiceoverCorrections(tables.voiceover_takes ?? [], carried);
   for (const row of tables.drafts ?? []) {
@@ -402,7 +447,12 @@ export function checkProject(value: unknown): ProjectDocument {
     ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
-    (t.voiceover_takes ?? []).some((r) => !draftIds.has(r.draftId))
+    (t.voiceover_takes ?? []).some(
+      (r) =>
+        !draftIds.has(r.draftId) ||
+        (r.muted !== undefined && typeof r.muted !== 'boolean') ||
+        (r.recordingId != null && (typeof r.recordingId !== 'string' || !r.recordingId.trim())),
+    )
   ) {
     throw new Error(DAMAGED_PROJECT);
   }
@@ -505,6 +555,7 @@ export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void
       tx.delete(t).where(replacedRows).run();
     }
     insertAll(tx, projectSpotlightTables(doc.tables, 'import'));
+    migrateIndividualMutes(tx);
     if ((doc.schemaVersion ?? 0) < pictureAnchorVersion) {
       for (const draft of doc.tables.drafts ?? []) bindLegacyPicture(tx, draft.id as string);
     }
@@ -669,6 +720,9 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
       voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
       originalFilename: p(r.originalFilename),
+      ...(typeof r.stabilizationSource === 'string' && {
+        stabilizationSource: p(r.stabilizationSource),
+      }),
       stillImage: p(r.stillImage) ?? null,
       editedFilename: p(r.editedFilename),
       thumbnail: p(r.thumbnail),
@@ -788,5 +842,6 @@ export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
         .where(eq(schema.drafts.id, id))
         .run();
     }
+    migrateIndividualMutes(tx, new Set(plan.draftIds));
   });
 }

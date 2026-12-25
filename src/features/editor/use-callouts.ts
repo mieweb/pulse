@@ -8,6 +8,9 @@ import {
   type FollowTrack,
 } from '@/core/media/callout-follow';
 import { calloutSourcePoint } from '@/core/media/callout-point';
+import { previewPoint, sourcePoint } from '@/core/media/stabilization-camera';
+import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
+import { sampleAt } from '@/features/transcription/overlay-timing';
 import {
   calloutsFromSegment,
   calloutLineage,
@@ -50,8 +53,15 @@ async function trackWindow(
   uri: string,
   window: Omit<FollowTrack, 'samples'>,
   signal: AbortSignal,
-  holdAtMs?: number,
-  referenceOnHold = false,
+  {
+    holdAtMs,
+    stabilization,
+    tappedOnRender,
+  }: {
+    holdAtMs?: number;
+    stabilization?: string | null;
+    tappedOnRender?: boolean;
+  },
 ) {
   const { startMs, endMs, referenceX: x, referenceY: y } = window;
   // A narrated hold repeats the last source picture before the exclusive out-point.
@@ -59,24 +69,46 @@ async function trackWindow(
   const lastPicture = holdAtMs === undefined ? Infinity : Math.max(0, holdAtMs - 0.001);
   const sourceStart = Math.min(startMs, lastPicture);
   const sourceEnd = Math.min(endMs, holdAtMs ?? endMs);
+  const referenceOnHold =
+    tappedOnRender && holdAtMs !== undefined && window.referenceMs >= holdAtMs;
   const referenceMs = referenceOnHold ? lastPicture : window.referenceMs;
   const readStart = Math.min(sourceStart, referenceMs);
   const readEnd = referenceMs >= sourceEnd ? referenceMs + 1 : sourceEnd;
+  const geometry = readStabilizationGeometry(stabilization);
+  // New taps are on the rendered video. A timing extension reuses the saved
+  // reference in original coordinates, which may now be outside the crop.
+  const crop = geometry && (sampleAt(geometry.crops, referenceMs) ?? geometry.crops[0]);
+  const target =
+    geometry && crop && !tappedOnRender ? previewPoint({ x, y }, crop, geometry.aspect) : { x, y };
+  if (target.x < 0 || target.x > 1 || target.y < 0 || target.y > 1)
+    throw new Error(
+      'The reference is outside the stabilized picture. Retarget the spotlight first.',
+    );
   const frames = await trackTarget(
     uri,
-    { startMs: readStart, endMs: readEnd, referenceMs, x, y },
+    { startMs: readStart, endMs: readEnd, referenceMs, ...target },
     signal,
   );
   if (signal.aborted)
     throw Object.assign(new Error('Tracking was cancelled.'), { name: 'AbortError' });
+  const reference =
+    geometry && crop && tappedOnRender ? sourcePoint({ x, y }, crop, geometry.aspect) : { x, y };
   const track = makeFollowTrack(
     {
       ...window,
       startMs: readStart,
       endMs: readEnd,
+      referenceX: reference.x,
+      referenceY: reference.y,
       referenceMs: referenceOnHold ? (frames[frames.length - 1]?.[0] ?? referenceMs) : referenceMs,
     },
-    frames,
+    geometry
+      ? frames.map(([ms, x, y, confidence, locked]) => {
+          const crop = sampleAt(geometry.crops, ms) ?? geometry.crops[0];
+          const p = sourcePoint({ x, y }, crop, geometry.aspect);
+          return [ms, p.x, p.y, confidence, locked];
+        })
+      : frames,
   );
   const visible = sliceFollowTrack(track, sourceStart, sourceEnd);
   return visible.startMs === startMs && visible.endMs === endMs
@@ -141,8 +173,7 @@ async function trackPoint(
       video: { width: video.width, height: video.height, rotation: video.rotation },
     },
     signal,
-    arrow.holdAtMs,
-    arrow.holdAtMs !== undefined && referenceMs >= arrow.holdAtMs,
+    { holdAtMs: arrow.holdAtMs, stabilization: clip.stabilization, tappedOnRender: true },
   );
   const lockEnd = followLockEndMs(follow, startMs, endMs);
   if (lockEnd <= startMs)
@@ -508,7 +539,7 @@ export function useCallouts(draftId: string, rows: readonly Segment[], ready: bo
             endMs: after.endMs,
           },
           signal,
-          after.holdAtMs,
+          { holdAtMs: after.holdAtMs, stabilization: row.stabilization },
         );
         return withDetectedFollowEnd({ ...after, follow });
       });

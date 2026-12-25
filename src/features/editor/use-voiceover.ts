@@ -18,7 +18,7 @@ import {
   addVoiceoverTake,
   type NewVoiceoverTake,
   type VoiceoverRedo,
-  setAudioTrackMuted,
+  setVoiceoverTakeMuted,
   rememberVoiceoverLayout,
   undoVoiceoverTake,
   voiceoverSettingsQuery,
@@ -106,7 +106,7 @@ export function useVoiceover(
   const [previewWindow] = useState(() => voiceoverPreviewWindow(setPreviewBeatCount));
   const [phase, setPhase] = useState<VoiceoverPhase>('preparing');
   const [error, setError] = useState<string | null>(null);
-  const [undoBusy, setUndoBusy] = useState(false);
+  const [mixBusy, setMixBusy] = useState(false);
   const [fitEnabled, setFitEnabled] = useState(false);
   const [feedback, setFeedback] = useState<{
     message: string;
@@ -153,7 +153,9 @@ export function useVoiceover(
       previewCount?: number;
     };
   }>({});
-  const undoing = useRef(false);
+  // A mute or a history write can rebuild the preview. Block a record press immediately,
+  // including the interval before React disables the controls.
+  const writingMix = useRef(false);
   const wasPlaying = useRef(false);
   const session = useRef<VoiceoverSession | null>(null);
 
@@ -164,8 +166,8 @@ export function useVoiceover(
     return () => {
       future.current = [];
       discardRedo(receipts);
-      undoing.current = false;
-      setUndoBusy(false);
+      writingMix.current = false;
+      setMixBusy(false);
       setRedoTake(undefined);
     };
   }, [draftId]);
@@ -341,10 +343,10 @@ export function useVoiceover(
       (narratedStillLineage(redoTake.pictureAnchor) === lineage &&
         redoTake.startMs + takeDuration(redoTake) >
           (narratedStillStart(redoTake.pictureAnchor) ?? Infinity)));
-  const busy = undoBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
+  const busy = mixBusy || phase === 'starting' || phase === 'recording' || phase === 'saving';
   const changeHistory = async (direction: 'undo' | 'redo') => {
     const mic = session.current;
-    if (!mic || undoing.current) return;
+    if (!mic || writingMix.current) return;
     if (mic.phase !== 'ready' && !(direction === 'undo' && mic.phase === 'saving')) return;
     // A queued Undo belongs to the take being saved, even if a different take is under Stop.
     const saving = mic.phase === 'saving' ? recording.current : undefined;
@@ -363,8 +365,8 @@ export function useVoiceover(
     // Own this one until the write settles, even if the editor closes meanwhile.
     const receipt = direction === 'redo' ? receipts.pop() : undefined;
     if (direction === 'redo' && !receipt) return;
-    undoing.current = true;
-    setUndoBusy(true);
+    writingMix.current = true;
+    setMixBusy(true);
     setFeedback(null);
     setError(null);
     ctl.pause();
@@ -425,8 +427,8 @@ export function useVoiceover(
         setError(userMessage(failure, 'Try again.', `${direction} voiceover`));
     } finally {
       if (future.current === receipts) {
-        undoing.current = false;
-        setUndoBusy(false);
+        writingMix.current = false;
+        setMixBusy(false);
         setRedoTake(receipts.at(-1)?.removed);
       }
     }
@@ -436,7 +438,7 @@ export function useVoiceover(
     recordings: rows,
     mix,
     previewBeatCount,
-    canChangeRecording: () => !undoing.current && !session.current?.hasUnfinishedTake,
+    canChangeRecording: () => !writingMix.current && !session.current?.hasUnfinishedTake,
     stillId,
     fitEnabled,
     setFitEnabled,
@@ -445,7 +447,7 @@ export function useVoiceover(
     clearSelection: () => setSelection(undefined),
     leaveForPicture: () => {
       // A touch can arrive before the recording/saving state has rendered.
-      if (undoing.current || session.current?.hasUnfinishedTake) return false;
+      if (writingMix.current || session.current?.hasUnfinishedTake) return false;
       setSelection(undefined);
       return true;
     },
@@ -458,20 +460,23 @@ export function useVoiceover(
     phase,
     error,
     busy,
-    undoBusy,
+    mixBusy,
     hasRedo: showRedo,
-    canRedo: showRedo && !undoBusy && phase === 'ready',
+    canRedo: showRedo && !mixBusy && phase === 'ready',
     canUndo:
-      !undoBusy &&
+      !mixBusy &&
       (phase === 'ready' || phase === 'saving') &&
       ((stillId ? !!stillTake : takes.length > 0) || phase === 'saving'),
     sourceMuted,
     voiceoverMuted,
     retry: () => void session.current?.retry(),
     press: () => {
-      if (undoing.current || session.current?.phase !== 'ready') return;
+      if (writingMix.current || session.current?.phase !== 'ready') return;
       const at = ctl.getPlayheadMs();
-      const startingBeat = recordingBeat(layout, at);
+      // The last photo stays selected at the exact end. A whole-photo take records from
+      // its start, even though there is no timeline left for an across-beats recording.
+      const beatPosition = stillId && at === layout.totalMs ? (layout.starts.at(-1) ?? at) : at;
+      const startingBeat = recordingBeat(layout, beatPosition);
       const segment = startingBeat && segments[startingBeat.index];
       const atStill =
         (extendBeat || stillId) && segment && canNarrateStill(segment) ? segment.id : undefined;
@@ -539,7 +544,7 @@ export function useVoiceover(
     },
     onTime: (ms: number, playing: boolean) => {
       ctl.onTime(ms, playing);
-      if (enabled && !busy && !undoing.current && !ctl.dragging) {
+      if (enabled && !busy && !writingMix.current && !ctl.dragging) {
         if (playing) {
           const takeId = takeAtPlayhead(takes, ms)?.id;
           // The native playhead reports continuously; update the highlight only at a take change.
@@ -561,12 +566,24 @@ export function useVoiceover(
     },
     undo: () => void changeHistory('undo'),
     redo: () => void changeHistory('redo'),
-    toggleMute: (track: 'source' | 'voiceover') => {
-      if (busy) return;
+    toggleTakeMute: async (takeId: string) => {
+      if (busy || writingMix.current || session.current?.hasUnfinishedTake) return;
+      const take = rows.find((row) => row.id === takeId);
+      if (!take) return;
+      const receipts = future.current;
+      writingMix.current = true;
+      setMixBusy(true);
       ctl.pause();
-      void trackAtomicDraftWrite(draftId, () =>
-        setAudioTrackMuted(draftId, track, track === 'source' ? !sourceMuted : !voiceoverMuted),
-      ).catch((failure: unknown) => setError(userMessage(failure, 'Try again.', 'mute voiceover')));
+      try {
+        await trackAtomicDraftWrite(draftId, () =>
+          setVoiceoverTakeMuted(draftId, take.id, !take.muted),
+        );
+      } finally {
+        if (future.current === receipts) {
+          writingMix.current = false;
+          setMixBusy(false);
+        }
+      }
     },
   };
 }

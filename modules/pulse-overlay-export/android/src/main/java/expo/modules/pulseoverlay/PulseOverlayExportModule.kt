@@ -2,6 +2,7 @@ package expo.modules.pulseoverlay
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
@@ -13,6 +14,7 @@ import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
@@ -32,6 +34,39 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
+
+class StabilizationFrame : Record {
+  @Field var ms = 0.0
+  @Field var x = 0.0
+  @Field var y = 0.0
+  @Field var angle = 0.0
+  @Field var w = 1.0
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun stabilizationTransform(crops: List<StabilizationFrame>, aspect: Double = 1.0): MatrixTransformation {
+  // This export renders the entire source in order. Like the tracker, measure from the
+  // first video frame, which can arrive after audio starts and before the first crop.
+  var firstVideoUs: Long? = null
+  return MatrixTransformation { us ->
+    val origin = firstVideoUs ?: us.also { firstVideoUs = it }
+    val index = crops.binarySearchBy((us - origin) / 1000.0) { it.ms }
+    val crop = crops[if (index >= 0) index else maxOf(0, -index - 2)]
+    // Media3 centers the frame at (0, 0), with positive Y up.
+    val scale = (1 / crop.w).toFloat()
+    val dx = ((1 - 2 * crop.x - crop.w) / crop.w).toFloat()
+    val dy = ((2 * crop.y + crop.w - 1) / crop.w).toFloat()
+    Matrix().apply {
+      setScale(scale, scale)
+      postTranslate(dx, dy)
+      if (crop.angle != 0.0) {
+        postScale(aspect.toFloat(), 1f)
+        postRotate(Math.toDegrees(crop.angle).toFloat())
+        postScale((1 / aspect).toFloat(), 1f)
+      }
+    }
+  }
+}
 
 class RasterInterval : Record {
   @Field var startMs = 0.0
@@ -158,6 +193,19 @@ class PulseOverlayExportModule : Module() {
         }
       }
     }
+    AsyncFunction("stabilize") { id: String, input: String, width: Int, height: Int, crops: List<StabilizationFrame>, promise: Promise ->
+      val job = jobs[id]
+      try {
+        requireNotNull(job)
+        val context = requireNotNull(appContext.reactContext?.applicationContext)
+        val file = localFile(input)
+        val timing = OverlayFrameTimes.read(file, emptyList()) { job.cancelled }
+        main.post { export(context, id, job, file, width, height, emptyList(), timing, promise, crops) }
+      } catch (error: Exception) {
+        jobs.remove(id)
+        promise.reject("ERR_STABILIZATION", error.localizedMessage, error)
+      }
+    }
     OnDestroy { jobs.keys.forEach(::cancel) }
   }
 
@@ -168,7 +216,7 @@ class PulseOverlayExportModule : Module() {
   }
 
   private fun export(context: Context, id: String, job: Job, input: File, width: Int, height: Int,
-                     frames: List<RasterInterval>, frameTimes: OverlayFrameTimes, promise: Promise) {
+                     frames: List<RasterInterval>, frameTimes: OverlayFrameTimes, promise: Promise, crops: List<StabilizationFrame> = emptyList()) {
     val output = File(context.cacheDir, "pulse-overlay-$id.mp4")
     var transformer: Transformer? = null
     val holder = ProgressHolder()
@@ -197,9 +245,13 @@ class PulseOverlayExportModule : Module() {
       return
     }
     try {
-      val overlay = TimedPictures(frames, width, height)
+      val effects = if (crops.isEmpty()) {
+        listOf(frameTimes, OverlayEffect(listOf(TimedPictures(frames, width, height))))
+      } else {
+        listOf(stabilizationTransform(crops, width.toDouble()/height))
+      }
       val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
-        .setEffects(Effects(emptyList(), listOf(frameTimes, OverlayEffect(listOf(overlay))))).build()
+        .setEffects(Effects(emptyList(), effects)).build()
       val writer = Transformer.Builder(context)
         .setLooper(Looper.getMainLooper())
         .setVideoMimeType(MimeTypes.VIDEO_H264)

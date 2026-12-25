@@ -13,11 +13,16 @@ type ScrollHandlers = Record<
 let mockFrame: () => void;
 const mockScrollHandlers = jest.fn<(handlers: ScrollHandlers) => void>();
 
-// Exercise the hook's real controller with controlled native completions. React rendering,
-// worklet frames and the audio/device lifecycle aren't needed to reproduce seek ordering.
+// Exercise the controller with controlled native completions. Only the lifecycle tests
+// mount the effects and deliver AppState events.
+let mockMountEffects = false;
+let mockOnAppState: ((state: string) => void) | undefined;
+let mockCleanup: (() => void) | undefined;
 jest.mock('react', () => ({
   useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => {}],
-  useEffect: () => {},
+  useEffect: (effect: () => void | (() => void)) => {
+    if (mockMountEffects) mockCleanup = effect() || undefined;
+  },
 }));
 jest.mock('react-native-reanimated', () => ({
   useSharedValue: (initial: unknown) => {
@@ -33,7 +38,16 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedScrollHandler: (handlers: ScrollHandlers) => mockScrollHandlers(handlers),
 }));
 // Android's seeks unless a test says otherwise (iOS lands on the exact time asked for).
-jest.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }));
+jest.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_: string, handler: (state: string) => void) => {
+      mockOnAppState = handler;
+      return { remove: () => (mockOnAppState = undefined) };
+    },
+  },
+  Platform: { OS: 'android' },
+}));
 const mockPlatform = jest.requireMock<{ Platform: { OS: string } }>('react-native').Platform;
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: () => {} }));
 jest.mock('expo-audio', () => ({ setAudioModeAsync: async () => {} }));
@@ -74,6 +88,7 @@ function preview(...landings: ReturnType<typeof gate>[]) {
     equals: () => false,
     dispose: () => {},
     clips: [],
+    automaticPictureInPicture: false,
     options: {
       width: 1080,
       height: 1920,
@@ -93,6 +108,7 @@ function preview(...landings: ReturnType<typeof gate>[]) {
     play: jest.fn(),
     pause: jest.fn(),
     setScrubbing: jest.fn(),
+    setPlaybackRate: jest.fn(),
     snapshot: async () => '',
     stats: () => ({
       firstFrameMs: -1,
@@ -109,9 +125,77 @@ beforeEach(() => {
   jest.useFakeTimers();
 });
 afterEach(() => {
+  mockMountEffects = false;
+  mockCleanup?.();
+  mockCleanup = undefined;
   jest.clearAllTimers();
   jest.useRealTimers();
   mockPlatform.OS = 'android';
+});
+
+describe('editor Picture in Picture handoff', () => {
+  beforeEach(() => {
+    mockPlatform.OS = 'ios';
+    mockMountEffects = true;
+  });
+
+  it('lets AVKit take an already playing preview and keeps a native pause on return', () => {
+    const { ref } = preview();
+    const { ctl, pictureInPicture } = usePreviewTransport(false, true, 1.5, true);
+    expect(pictureInPicture).toBe(true);
+    ctl.onReady(ref);
+    ctl.onTime(2000, true);
+    ctl.startHold();
+    mockOnAppState!('inactive');
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1.5);
+    mockOnAppState!('background');
+    expect(ref.pause).not.toHaveBeenCalled();
+    ctl.onTime(6500, false);
+    mockOnAppState!('active');
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ctl.getPlayheadMs()).toBe(6500);
+    mockCleanup!();
+    expect(mockOnAppState).toBeUndefined();
+    expect(ref.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not turn a hold from pause into background playback', () => {
+    const { ctl } = usePreviewTransport(false, true, 1, true);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.startHold();
+    ctl.onTime(2200, true);
+    mockOnAppState!('inactive');
+    expect(ref.pause).toHaveBeenCalled();
+    expect(ctl.holdStart).toBeNull();
+  });
+
+  it('cancels a pending restart when backgrounded mid-seek', async () => {
+    const landing = gate();
+    const { ref } = preview(landing);
+    const { ctl } = usePreviewTransport(false, true, 1, true);
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(1000, true);
+    ctl.jumpPreviewTo(4000);
+    mockOnAppState!('inactive');
+    landing.resolve(4000);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('pauses without shell support and never opts in while recording or off screen', () => {
+    expect(usePreviewTransport(true, true, 1, true).pictureInPicture).toBe(false);
+    expect(usePreviewTransport(false, false, 1, true).pictureInPicture).toBe(false);
+    const { ctl, pictureInPicture } = usePreviewTransport();
+    expect(pictureInPicture).toBe(false);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.onTime(1000, true);
+    mockOnAppState!('inactive');
+    expect(ref.pause).toHaveBeenCalled();
+  });
 });
 
 it('snapshots the visible playhead between native playback reports', () => {
@@ -345,6 +429,89 @@ describe('preview initial placement', () => {
 });
 
 describe('preview seek reconciliation', () => {
+  it('distinguishes a newer transport or edit command from native readiness while awaiting Play', () => {
+    const { ctl } = usePreviewTransport();
+    const initial = ctl.getTransportIntent();
+    ctl.onReady(preview().ref);
+    ctl.setTotal(12000);
+    ctl.onStatus(ready(12000));
+    ctl.onTime(3000, false);
+    expect(ctl.getTransportIntent()).toBe(initial);
+    for (const act of [
+      ctl.play,
+      ctl.pause,
+      () => ctl.seekTo(4000),
+      ctl.beginDrag,
+      ctl.cancelPendingPreview,
+    ]) {
+      const before = ctl.getTransportIntent();
+      act();
+      expect(ctl.getTransportIntent()).not.toBe(before);
+    }
+  });
+
+  it('waits for the recorder preview to reach zero through immediate and delayed swap retries', async () => {
+    mockPlatform.OS = 'ios';
+    const old = [gate(), gate(), gate()];
+    const corrected = gate();
+    const native = preview(...old, corrected);
+    const { ctl } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(12000);
+    ctl.onTime(4500, false);
+    ctl.seekTo(0, { playOnLanding: true });
+    for (const answer of old) {
+      answer.resolve(4500);
+      await drain();
+    }
+    expect(native.ref.play).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(100);
+    expect(native.seek.mock.calls).toEqual([[0], [0], [0], [0]]);
+    expect(native.ref.play).not.toHaveBeenCalled();
+    corrected.resolve(0);
+    await drain();
+    jest.advanceTimersByTime(5000);
+    expect(ctl.getPlayheadMs()).toBe(0);
+    expect(native.ref.play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['blur', 'seek', 'edit', 'pause', 'timeout'] as const)(
+    'does not start a superseded recorder preview after %s',
+    async (next) => {
+      mockMountEffects = true;
+      const landing = gate();
+      const { ref } = preview(landing);
+      const { ctl } = usePreviewTransport();
+      ctl.onReady(ref);
+      ctl.setTotal(12000);
+      ctl.seekTo(0, { playOnLanding: true });
+      if (next === 'blur') mockCleanup!();
+      if (next === 'seek') ctl.seekTo(3000);
+      if (next === 'edit') ctl.cancelPendingPreview();
+      if (next === 'pause') ctl.toggle();
+      if (next === 'timeout') jest.advanceTimersByTime(2000);
+      landing.resolve(0);
+      await drain();
+      jest.advanceTimersByTime(5000);
+      expect(ref.play).not.toHaveBeenCalled();
+      expect(ctl.wantsPlayback()).toBe(false);
+      if (next === 'seek') expect(ctl.getPlayheadMs()).toBe(3000);
+    },
+  );
+
+  it('stays paused if every recorder preview seek lands on the old frame', async () => {
+    const native = preview();
+    native.seek.mockResolvedValue(4500);
+    const { ctl } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(12000);
+    ctl.seekTo(0, { playOnLanding: true });
+    await jest.runAllTimersAsync();
+    expect(native.seek).toHaveBeenCalledTimes(3);
+    expect(native.ref.play).not.toHaveBeenCalled();
+    expect(ctl.wantsPlayback()).toBe(false);
+  });
+
   it('holds the next take behind a saved audio rebuild and its return-position seek', async () => {
     const returned = gate();
     const native = preview(returned);
@@ -590,5 +757,320 @@ describe('previewBuildFailed', () => {
         status({ ready: true, durationMs: 5000, error: 'Voiceover was cancelled' }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('full-screen playback', () => {
+  function useTestPlayback(playing: boolean, ...landings: ReturnType<typeof gate>[]) {
+    const { ref, seek } = preview(...landings);
+    const { ctl, values } = usePreviewTransport();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(2000, playing);
+    mockFrame();
+    return { ctl, values, ref, seek };
+  }
+
+  it('queues the latest side tap, then keeps playing if another tap beats the resumed frame', async () => {
+    const first = gate();
+    const second = gate();
+    const third = gate();
+    const { ctl, ref, seek } = useTestPlayback(true, first, second, third);
+    ctl.selectRate(1.5);
+    const forward = () => ctl.jumpPreviewTo(ctl.getPlayheadMs() + 2000);
+    expect(forward()).toBe(true);
+    ctl.onTime(2050, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(4000);
+    expect(forward()).toBe(true);
+    expect(seek.mock.calls).toEqual([[4000]]);
+    first.resolve(4000);
+    await drain();
+    expect(seek.mock.calls).toEqual([[4000], [6000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+    second.resolve(6000);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(1);
+    ctl.onTime(4050, true);
+    ctl.onTime(4000, false);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(6000);
+    expect(forward()).toBe(true);
+    third.resolve(8000);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    ctl.onTime(6000, false);
+    ctl.onTime(6000, true);
+    ctl.onTime(7990, true); // A resumed decoder can report the preceding display frame.
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(8150);
+    expect(ref.setPlaybackRate).toHaveBeenCalledTimes(1);
+    expect(ref.setPlaybackRate).toHaveBeenCalledWith(1.5);
+  });
+
+  it('keeps paused jumps exact across late frames and clamps at both ends', async () => {
+    const { ctl, ref, seek } = useTestPlayback(false);
+    expect(ctl.jumpPreviewTo(-300)).toBe(true);
+    await drain();
+    ctl.onTime(2000, false);
+    ctl.onTime(2040, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(0);
+    expect(ctl.playing).toBe(false);
+    expect(ctl.jumpPreviewTo(11000)).toBe(true);
+    await drain();
+    ctl.onTime(9990, false);
+    expect(ctl.getPlayheadMs()).toBe(10000);
+    expect(seek.mock.calls).toEqual([[0], [10000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('pauses at the end, including when a previous jump was scheduled to resume', async () => {
+    const first = gate();
+    const { ctl, ref } = useTestPlayback(true, first);
+    ctl.jumpPreviewTo(6000);
+    ctl.jumpPreviewTo(18000);
+    first.resolve(6000);
+    await drain();
+    await drain();
+    ctl.onTime(6100, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(10000);
+    expect(ctl.playing).toBe(false);
+    expect(ref.play).not.toHaveBeenCalled();
+  });
+
+  it('keeps a pause requested between native play and its first frame', async () => {
+    const { ctl, ref } = useTestPlayback(false);
+    ctl.play();
+    ctl.jumpPreviewTo(4500);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    ctl.toggle();
+    ctl.onTime(4500, true);
+    ctl.jumpPreviewTo(8200);
+    await drain();
+    expect(ref.play).toHaveBeenCalledTimes(2);
+    expect(ctl.getPlayheadMs()).toBe(8200);
+  });
+
+  it('accepts normal time and rate changes after the first resumed frame', async () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.selectRate(3);
+    ctl.jumpPreviewTo(5000);
+    await drain();
+    ctl.onTime(5000, true);
+    jest.advanceTimersByTime(80);
+    mockFrame();
+    ctl.selectRate(0.5);
+    jest.advanceTimersByTime(40);
+    ctl.onTime(5279, true);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(5279);
+    ctl.startHold();
+    ctl.endHold();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(0.5);
+    expect(ctl.playing).toBe(true);
+    ctl.pause();
+    expect(ctl.playing).toBe(false);
+  });
+
+  it('waits for an iOS retry if a slow scrub lands on the wrong frame just before timeout', async () => {
+    mockPlatform.OS = 'ios';
+    const early = [gate(), gate(), gate()];
+    const { ctl, ref, seek } = useTestPlayback(true, ...early);
+    ctl.beginPreviewScrub();
+    ctl.endPreviewScrub(6500);
+    jest.advanceTimersByTime(1450);
+    for (const answer of early) {
+      answer.resolve(2000);
+      await drain();
+    }
+    jest.advanceTimersByTime(50);
+    expect(ref.play).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(50);
+    await drain();
+    expect(seek).toHaveBeenCalledTimes(4);
+    expect(ctl.getPlayheadMs()).toBe(6500);
+    expect(ref.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('still sends the last jump if an older seek goes unanswered', async () => {
+    const stuck = gate();
+    const final = gate();
+    const { ctl, ref, seek } = useTestPlayback(true, stuck, final);
+    ctl.jumpPreviewTo(5000);
+    ctl.jumpPreviewTo(8000);
+    jest.advanceTimersByTime(1500);
+    expect(seek.mock.calls).toEqual([[5000], [8000]]);
+    expect(ref.play).not.toHaveBeenCalled();
+    final.resolve(8000);
+    await drain();
+    stuck.resolve(5000);
+    await drain();
+    expect(ctl.getPlayheadMs()).toBe(8000);
+    expect(ref.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an unusable, busy, or recording transport alone', () => {
+    const { ctl, ref, seek } = useTestPlayback(false);
+    expect(ctl.jumpPreviewTo(NaN)).toBe(false);
+    ctl.beginDrag();
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.endTrim(4000);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.afterBuild = null;
+    ctl.beginBeatRecording(1000, 5000);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.endBeatRecording();
+    ctl.onStatus({ ...ready(10000), ready: false, error: 'Build failed' });
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.detach();
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    ctl.onReady(ref);
+    ctl.setTotal(0);
+    expect(ctl.jumpPreviewTo(5000)).toBe(false);
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it('runs the playhead at double speed only for the hold without restarting playback', () => {
+    const { ctl, ref } = useTestPlayback(true);
+    jest.advanceTimersByTime(25);
+    mockFrame();
+    ctl.startHold();
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(2225);
+    ctl.endHold();
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(2325);
+    expect(ref.setPlaybackRate).toHaveBeenNthCalledWith(1, 2);
+    expect(ref.setPlaybackRate).toHaveBeenNthCalledWith(2, 1);
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.pause).not.toHaveBeenCalled();
+    expect(ref.seek).not.toHaveBeenCalled();
+  });
+
+  it('release restores a paused start, even when ending a hold twice on exit', () => {
+    const { ctl, ref } = useTestPlayback(false);
+    ctl.startHold();
+    expect(ref.play).toHaveBeenCalledTimes(1);
+    ctl.onTime(2450, true);
+    ctl.endHold();
+    ctl.endHold();
+    expect(ref.pause).toHaveBeenCalledTimes(1);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(ctl.playing).toBe(false);
+  });
+
+  it('does not start after a short hold ends while a seek is outstanding', async () => {
+    const landing = gate();
+    const { ctl, ref } = useTestPlayback(false, landing);
+    ctl.seekTo(4500);
+    ctl.startHold();
+    ctl.endHold();
+    landing.resolve(4500);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1);
+  });
+
+  it.each([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 1.37])(
+    'keeps a %s× choice through a hold, scrub, pause, and a new player',
+    async (rate) => {
+      const { ctl, ref } = useTestPlayback(true);
+      ctl.selectRate(rate);
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2000 + 100 * rate);
+      ctl.startHold();
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2200 + 100 * rate);
+      ctl.endHold();
+      jest.advanceTimersByTime(100);
+      mockFrame();
+      expect(ctl.getPlayheadMs()).toBeCloseTo(2200 + 200 * rate);
+      expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(rate);
+      ctl.beginPreviewScrub();
+      ctl.endPreviewScrub(6500);
+      await drain();
+      ctl.pause();
+      expect(ctl.defaultRate).toBe(rate);
+      ctl.detach();
+      const next = preview().ref;
+      ctl.onReady(next);
+      if (rate === 1) expect(next.setPlaybackRate).not.toHaveBeenCalled();
+      else expect(next.setPlaybackRate).toHaveBeenCalledWith(rate);
+      expect(next.play).not.toHaveBeenCalled();
+    },
+  );
+
+  it('applies the preference before the first play and keeps a paused selection paused', () => {
+    const { ctl } = usePreviewTransport(false, true, 1.75);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    expect(ref.setPlaybackRate).toHaveBeenCalledWith(1.75);
+    ctl.selectRate(0.75);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(0.75);
+    expect(ref.play).not.toHaveBeenCalled();
+    expect(ref.seek).not.toHaveBeenCalled();
+  });
+
+  it('a native stop ends a hold and restores the chosen speed', () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.selectRate(1.35);
+    ctl.startHold();
+    ctl.onTime(10000, false);
+    expect(ref.setPlaybackRate).toHaveBeenLastCalledWith(1.35);
+    expect(ctl.holdStart).toBeNull();
+  });
+
+  it('uses real time in Voiceover even with a saved playback speed', () => {
+    const { ctl } = usePreviewTransport(true, true, 2.5);
+    const { ref } = preview();
+    ctl.onReady(ref);
+    ctl.setTotal(10000);
+    ctl.onTime(1000, true);
+    jest.advanceTimersByTime(100);
+    mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(1100);
+    expect(ref.setPlaybackRate).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'seeks exactly before restoring playback (playing=%s)',
+    async (playing) => {
+      const moving = gate();
+      const final = gate();
+      const { ctl, ref, seek } = useTestPlayback(playing, moving, final);
+      ctl.beginPreviewScrub();
+      expect(ctl.dragging).toBe(true);
+      expect(ref.setScrubbing).toHaveBeenCalledWith(true);
+      ctl.onTarget(3900);
+      ctl.endPreviewScrub(4200);
+      ctl.onTarget(4100); // late UI frame from before release
+      expect(ctl.dragging).toBe(false);
+      expect(ref.setScrubbing).toHaveBeenLastCalledWith(false);
+      moving.resolve(3900);
+      await drain();
+      expect(seek.mock.calls).toEqual([[3900], [4200]]);
+      expect(ref.play).not.toHaveBeenCalled();
+      final.resolve(4200);
+      await drain();
+      expect(ctl.getPlayheadMs()).toBe(4200);
+      expect(ref.play).toHaveBeenCalledTimes(playing ? 1 : 0);
+    },
+  );
+
+  it('a pause during a drag cancels automatic resume', async () => {
+    const { ctl, ref } = useTestPlayback(true);
+    ctl.beginPreviewScrub();
+    ctl.pause();
+    ctl.endPreviewScrub(3000);
+    await drain();
+    expect(ref.play).not.toHaveBeenCalled();
   });
 });

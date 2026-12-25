@@ -32,13 +32,19 @@ export type RecorderCloseResult = {
    * into it before `onClose` runs. An empty draft stays available if its history can restore clips.
    */
   draftId: string | null;
+  /** A saved beat remains after the final take and pending edits have settled. */
+  hasClips: boolean;
 };
 
 /**
  * Where the recorder's Edit opens the editor: on the clip tapped in the bar (`clipId`), else at the
  * insert cursor (`anchor`), so the editor is where the person was in the recorder (#308).
+ * Play carries the visible order so an editor underneath can wait for its live rows.
  */
-export type RecorderEditAt = { clipId: string; voiceover?: true } | { anchor: ClipAnchor };
+export type RecorderEditAt =
+  | { clipId: string; voiceover?: true }
+  | { play: true; clipIds: readonly string[] }
+  | { anchor: ClipAnchor };
 
 export type HardwareShutterProps = {
   holdDurationMs: number;
@@ -61,10 +67,16 @@ export type RecorderScreenProps = {
    * tap until the recorder is focused again.
    */
   onEdit: (draftId: string, at: RecorderEditAt) => void;
+  /** Offer the paired Mac as a source at this recorder's insert cursor. */
+  onRecordMac?: (draftId: string, anchor: ClipAnchor) => void;
+  /** A pending transfer can still supply the first clip after the recorder has closed. */
+  hasPendingTransfer?: (draftId: string) => boolean;
   /** Open Export for the draft; same timing as `onEdit`. */
   onExport: (draftId: string) => void;
   /** Leave the recorder (its ✕, after the take in flight is saved). */
   onClose: (result: RecorderCloseResult) => void;
+  /** Standalone Android routes system Back through Close. PulseKit owns its own Back handler. */
+  handleAndroidBack?: boolean;
   /**
    * Screen recording, from the Pulse app (src/features/screen-capture): with it the "+" offers
    * Record screen and a take's Stop shows here. The embed has none (`npm run check:embed`), and

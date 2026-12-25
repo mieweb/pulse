@@ -126,6 +126,57 @@ describe('the Cordova adapter', () => {
     await expect(client.isOpen()).resolves.toBe(true);
   });
 
+  it('maps Android result files to the Cordova origin and keeps the cache stamp', async () => {
+    const f = fakeCordova();
+    f.fireDeviceReady();
+    const adapter = createCordovaAdapter({
+      ...f.g,
+      cordova: { ...f.g.cordova, platformId: 'android' },
+      location: { origin: 'https://app.local' },
+      document: { ...f.g.document, baseURI: 'https://other.example/' },
+    })!;
+    const client = createPulseClient({ adapter });
+    const seen: string[] = [];
+    client.on('flowResult', (result) => {
+      if (result.status === 'completed' && result.mode === 'file') {
+        seen.push(result.export.webUrl, result.project!.webUrl);
+      }
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    const root = '/data/user/0/org.example/files/PulseKit/org.example-0123456789abcdef/';
+    f.event('flowResult', {
+      status: 'completed',
+      mode: 'file',
+      endedAt: 123,
+      export: { rel: 'results/r.mp4', path: root + 'results/r.mp4', webUrl: '' },
+      project: { rel: 'results/r.project.json', path: root + 'results/r.project.json', webUrl: '' },
+    });
+    expect(seen).toEqual([
+      'https://app.local/__pulsekit__/org.example-0123456789abcdef/results/r.mp4?v=123',
+      'https://app.local/__pulsekit__/org.example-0123456789abcdef/results/r.project.json?v=123',
+    ]);
+  });
+
+  it('keeps Android URL components separate and leaves other app files unmapped', () => {
+    const cordova = { platformId: 'android' };
+    const adapter = createCordovaAdapter({ cordova, location: { origin: 'https://localhost' } })!;
+    const root = '/data/data/org.example/files/PulseKit/ns/';
+    expect(adapter.toWebUrl(root + 'drafts/d1/segments/s1.cover.7.jpg')).toBe(
+      'https://localhost/__pulsekit__/ns/drafts/d1/segments/s1.cover.7.jpg',
+    );
+    expect(adapter.toWebUrl(root + 'results/a #?%.mp4')).toBe(
+      'https://localhost/__pulsekit__/ns/results/a%20%23%3F%25.mp4',
+    );
+    expect(adapter.toWebUrl(root + '../other/results/r.mp4')).toBe('');
+    expect(adapter.toWebUrl('/data/data/org.example/files/private.mp4')).toBe('');
+    expect(createCordovaAdapter({ cordova })!.toWebUrl(root + 'results/r.mp4')).toBe('');
+    const meteor = createCordovaAdapter({
+      cordova,
+      WebAppLocalServer: { localFileSystemUrl: () => 'https://localhost/meteor' },
+    })!;
+    expect(meteor.toWebUrl(root + 'results/r.mp4')).toBe('https://localhost/meteor');
+  });
+
   it('makes file URLs with Meteor first, then WkWebView, else file://', () => {
     const f = fakeCordova();
     expect(createCordovaAdapter(f.g)!.toWebUrl('/a/b.mp4')).toBe(

@@ -1,6 +1,14 @@
 import { beatDisplayName } from '@/utils/beat-name';
-import { anchorAtSlot, anchorSlot, type ClipAnchor, isEnd } from '@/core/clip-anchor';
+import {
+  anchorAtSlot,
+  anchorSlot,
+  type ClipAnchor,
+  type EditorReturn,
+  isEnd,
+} from '@/core/clip-anchor';
+import type { Segment } from '@/db/schema';
 import { formatDuration } from '@/utils/format';
+import { effMs } from '@/utils/segment-window';
 
 import type { RecorderEditAt } from './contract';
 
@@ -37,8 +45,12 @@ export function stepBoundary(k: number, delta: number, count: number): number {
  * Where an editor the recorder goes back to on its Edit puts its playhead (`returnEditorTo`): at the
  * clip tapped in the bar, else at the insert cursor.
  */
-export function editAnchor(at: RecorderEditAt): ClipAnchor & { narrateStillId?: string } {
+export function editAnchor(at: RecorderEditAt): EditorReturn {
   if ('anchor' in at) return at.anchor;
+  if ('play' in at) {
+    const first = at.clipIds[0];
+    return first ? { before: first, previewClipIds: at.clipIds } : { at: 'end' };
+  }
   return at.voiceover ? { before: at.clipId, narrateStillId: at.clipId } : { before: at.clipId };
 }
 
@@ -111,6 +123,18 @@ export function cursorAfterReorder(
 
 /** What the copy needs of a clip: its title, badge number and length on the timeline. */
 export type CursorClip = { label: string | null; title?: string | null; durationMs: number };
+
+/** The cursor, insertion notice and preview duration follow the visible order, even during a drop. */
+export function recorderClipInfo(
+  segments: readonly Segment[],
+  shownIds: readonly string[],
+): CursorClip[] {
+  const byId = new Map(segments.map((s) => [s.id, s]));
+  return shownIds.flatMap((id) => {
+    const s = byId.get(id);
+    return s ? [{ label: s.label, title: s.title, durationMs: effMs(s) }] : [];
+  });
+}
 
 /** A pending inside target, while the right half has not been committed yet. */
 function insideCursor(cursor: ClipAnchor, ids: readonly string[]) {

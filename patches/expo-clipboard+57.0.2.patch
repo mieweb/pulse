@@ -1,0 +1,90 @@
+diff --git a/node_modules/expo-clipboard/ios/ClipboardModule.swift b/node_modules/expo-clipboard/ios/ClipboardModule.swift
+--- a/node_modules/expo-clipboard/ios/ClipboardModule.swift
++++ b/node_modules/expo-clipboard/ios/ClipboardModule.swift
+@@ -1,6 +1,9 @@
+ // Copyright 2018-present 650 Industries. All rights reserved.
+ 
+ import ExpoModulesCore
++#if os(iOS)
++import UniformTypeIdentifiers
++#endif
+ 
+ let onClipboardChanged = "onClipboardChanged"
+ 
+@@ -47,6 +50,38 @@
+     AsyncFunction("hasUrlAsync") { () -> Bool in
+       return UIPasteboard.general.hasURLs
+     }
++
++    #if os(iOS)
++    AsyncFunction("pulseMediaState") { () -> [String: String] in
++      let board = UIPasteboard.general
++      let movie = board.types.contains { UTType($0)?.conforms(to: .movie) == true }
++      return ["revision": String(board.changeCount), "kind": movie ? "video" : board.hasImages ? "image" : "none"]
++    }.runOnQueue(.main)
++
++    AsyncFunction("pulseReadMovie") { (promise: Promise) in
++      guard let provider = UIPasteboard.general.itemProviders.first(where: {
++        $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
++      }) else {
++        promise.reject("ERR_CLIPBOARD_MOVIE", "The clipboard no longer contains a video.")
++        return
++      }
++      provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
++        guard let url else {
++          promise.reject("ERR_CLIPBOARD_MOVIE", error?.localizedDescription ?? "Could not read the video.")
++          return
++        }
++        let output = FileManager.default.temporaryDirectory
++          .appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
++        do {
++          try FileManager.default.copyItem(at: url, to: output)
++          promise.resolve(output.absoluteString)
++        } catch {
++          try? FileManager.default.removeItem(at: output)
++          promise.reject("ERR_CLIPBOARD_MOVIE", error.localizedDescription)
++        }
++      }
++    }.runOnQueue(.main)
++    #endif
+ 
+     // MARK: - Images
+ 
+diff --git a/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt b/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+--- a/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
++++ b/node_modules/expo-clipboard/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+@@ -65,6 +65,34 @@
+         ?: false
+     }
+     // endregion
++
++    AsyncFunction("pulseMediaState") {
++      val description = clipboardManager.primaryClipDescription
++      val kind = when {
++        description?.hasMimeType("video/*") == true -> "video"
++        description?.hasMimeType("image/*") == true -> "image"
++        else -> "none"
++      }
++      mapOf("revision" to description?.timestamp.toString(), "kind" to kind)
++    }
++
++    AsyncFunction("pulseReadMovie") Coroutine { ->
++      val uri = clipboardManager.firstItem?.uri ?: error("The clipboard no longer contains a video.")
++      val resolver = context.contentResolver
++      val mime = resolver.getType(uri)
++      require(mime?.startsWith("video/") == true) { "The clipboard no longer contains a video." }
++      val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "mp4"
++      val output = File.createTempFile("paste-", ".$ext", context.cacheDir)
++      try {
++        requireNotNull(resolver.openInputStream(uri)).use { input ->
++          output.outputStream().use { input.copyTo(it) }
++        }
++        android.net.Uri.fromFile(output).toString()
++      } catch (error: Exception) {
++        output.delete()
++        throw error
++      }
++    }
+ 
+     // region Images
+     AsyncFunction("getImageAsync") Coroutine { options: GetImageOptions ->

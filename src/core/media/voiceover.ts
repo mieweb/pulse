@@ -1,10 +1,10 @@
 import type { MergeOptions } from '@mieweb/pulse-editor';
 
 import type { VoiceoverTake } from '@/db/schema';
-import { voiceoverParts } from './voiceover-placement';
+import { audibleVoiceoverParts } from './voiceover-placement';
 import { absolutize } from '@/utils/file-store';
 
-/** The draft’s narration and track mute settings. Placed takes can have several audible windows. */
+/** The draft's narration and legacy track settings. One take can span several picture windows. */
 export type VoiceoverMix = {
   takes: readonly VoiceoverTake[];
   sourceMuted: boolean;
@@ -25,7 +25,7 @@ export function toVoiceoverMix(
     sourceMuted: mix.sourceMuted,
     voiceoverMuted: mix.voiceoverMuted,
     voiceover: mix.takes.flatMap((take) =>
-      voiceoverParts(take).map((part) => ({
+      audibleVoiceoverParts(take).map((part) => ({
         uri: absolutize(take.filename),
         timelineStartMs: part.startMs,
         sourceStartMs: part.trimStartMs,

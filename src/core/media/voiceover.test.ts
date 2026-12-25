@@ -38,6 +38,33 @@ describe('voiceover native mix', () => {
     });
   });
 
+  it('omits every span of a muted take without muting another take from the same file', () => {
+    const take = {
+      filename: 'shared.caf',
+      startMs: 500,
+      trimStartMs: 0,
+      trimEndMs: 500,
+      muted: false,
+    } as VoiceoverTake;
+    const muted = {
+      ...take,
+      muted: true,
+      parts: [
+        { startMs: 0, trimStartMs: 0, trimEndMs: 250, playbackRate: 1 },
+        { startMs: 1500, trimStartMs: 250, trimEndMs: 500, playbackRate: 1 },
+      ],
+    };
+    const mix = toVoiceoverMix({ ...EMPTY_VOICEOVER, takes: [muted, take] });
+    expect(mix.voiceover).toEqual([
+      {
+        uri: 'file:///docs/shared.caf',
+        timelineStartMs: 500,
+        sourceStartMs: 0,
+        sourceEndMs: 500,
+      },
+    ]);
+  });
+
   it('sends consecutive slow and fast spans of one microphone file to preview and export', () => {
     const take = {
       filename: 'one.caf',

@@ -11,6 +11,15 @@ receipts of sent videos and this install's own settings. Those are covered from
 
 ## Captured still beats
 
+Tapping the recorder shutter keeps a temporary photo and its insertion point for review.
+**Retake** discards the file without adding a beat or an Undo step. **Done** and **Record voice**
+save the photo at that insertion point. If saving fails, the photo stays available for retry.
+A pairing link or a normal PulseKit close waits for the save and leaves the review open
+if the photo still needs a decision. An explicit [host discard](embedding/contract.md#closeoptions)
+still ends the flow.
+**Record voice** opens narration on the saved beat, which stays in the draft even if the user
+closes narration without recording.
+
 New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
 MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
 voiceover and the new picture duration commit together. If the picture needs a longer movie,
@@ -21,6 +30,11 @@ the open and saved Undo stacks follow its new out-point. Explicit trim endpoints
 A split or cut waiting in Redo was recorded against the previous still movie and its ranges.
 Resizing retires that operation and any later Redo steps that relied on it. Earlier photo
 imports and video clips have a null `still_image`.
+
+Beats with a retained source photo are ineligible for stabilization because
+narration can change the length of their silent movie. If an earlier build
+stabilized a photo, Pulse keeps both movies and the recipe. Extending that beat
+with **Narrate → This beat** holds the last frame instead of resizing the movie.
 
 Migration 0033 adds the optional video hold length in `segments.hold_end_ms`. The source
 file and its trim window stay intact. The hold and narration commit together. A take’s
@@ -96,6 +110,18 @@ segment is saved, Pulse acknowledges just that movie and proceeds to the next re
 conversion keeps the source available for Retry or Discard. Older builds’ pending recordings remain
 recoverable through the screen recorder's existing shared-file location.
 
+### Paired Mac recordings on iOS
+
+The iPhone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
+in the same SQLite transaction as the clip, any split and the Undo checkpoint. If that
+transaction fails, Retry can still import the take. If it succeeds but the app exits before
+updating Keychain, Retry uses the local receipt to finish acknowledgement. Undo or deletion
+cannot cause a second import. A live segment with the take ID also identifies a delivery
+from an older build that did not write a receipt.
+
+Only one Mac take can be pending. The next committed Mac take replaces the ID. This receipt
+stays on the recording phone across library restores and contains no media or credentials.
+
 ### Lock Screen recording sessions on iOS
 
 While the phone is locked, the capture extension writes each beat into its system-managed
@@ -163,6 +189,14 @@ view. Opening the picker directly from the video track in **Tracks** captures th
   after the clip.
 - **Tracks** uses the exact playhead position. Inside clip A, a successful addition of X commits
   **A-left → X → A-right** in one SQLite transaction.
+
+To repeat a beat immediately after itself, select it and tap **Duplicate** between Speed and Reset.
+To repeat it elsewhere, select it and tap **Copy** beside **Duplicate**. Move the playhead, then
+choose **+ → Paste**. For example, paste at the start to open with the closing beat.
+The editor keeps the copied trims, speed, picture and sound settings, captions and callouts
+until the clipboard changes or you leave the editor. In the standalone app, **Paste** also imports
+a copied image or video at the playhead. The menu hides Paste for unsupported clipboard contents. Each paste creates an independently editable
+beat that shares the original media. Paste uses the same placement and Undo rules as other additions.
 
 At an existing boundary, either view inserts there; at the end it appends a new clip/beat to the
 existing Pulse. In Tracks, A stays unsplit until the first new clip commits, so canceling or
@@ -253,6 +287,11 @@ view, without inserting media or entering Edit. It is also available in the sele
 It is unavailable at existing clip boundaries or the end. This uses
 the same metadata transaction and retained original as split-and-insert: one Undo rejoins the
 original and one Redo restores the halves, including their captions, transcripts and settings.
+Before committing a split, Pulse checks that both the applied edit and its Redo data
+fit the [history limits](#undo-retention). Both halves retain the full stabilization
+recipe, so a long crop path can exceed the JSON budget on Undo. Pulse also checks
+each addition to a batch that started with a split. If the latest addition cannot
+fit, earlier additions stay in place.
 
 Split availability, captured insertion anchors and storage share a 1 ms timeline tolerance at
 both clip edges, after applying speed. Positions within that tolerance use the existing boundary;
@@ -404,8 +443,8 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   Automatic close or failure cleanup keeps an empty draft with a retained Redo addition and names
   it in the host result. Explicitly discarding a draft made by the current flow still deletes it.
   The recorder and editor share the draft's history. Either screen can redo the addition that
-  emptied a draft. On the recorder, Redo appears beside Undo and Edit remains available in the
-  bottom row. Video export requires live clips.
+  emptied a draft. On the recorder, Redo appears beside Undo and **More → Edit** remains
+  available. Video export requires live clips.
 - **Addition Undo/Redo:** the clip rows, their transcripts and the resulting stacks commit in the
   same SQLite transaction. A failed transaction leaves both at the previous state. Dormant Redo
   rows retain their edits, labels, captions and transcripts; split receipts also retain the
@@ -424,7 +463,7 @@ checkpoint in [`src/db/undo-history.ts`](../src/db/undo-history.ts), and the per
   with its editor Undo step in the same transaction. Undo and Redo check the current take and its
   expected text before applying the correction. This keeps later changes made in the separate
   Voiceover transcript intact. A transferred draft remaps the saved caption edits to its own take
-  and recording file. Whole-take Undo in Voiceover holds the removed audio for Redo while that
+  and recording file. Whole-take Undo in the narration panel holds the removed audio for Redo while that
   draft editor is open. Redo restores the same row and any correction trim in one transaction.
   After a new recording or editor exit, the normal media ownership checks reclaim released
   audio. The held-file journal covers cleanup after an interrupted session. A rejected narration
@@ -521,12 +560,26 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 ## Voiceover takes
 
-iOS editor **+ → Voiceover** stores narration as independent draft-level audio takes with source
-trims and saved video/narration track mutes. Migration `0023`, whole-take Undo, full-draft transfer
+The editor’s **+ → Narrate** action stores narration as independent draft-level audio takes with source
+trims. Migration `0023`, whole-take Undo, full-draft transfer
 and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
 later correction, to the original beats’ picture windows. Split descendants share their beat’s
 identity. Copies of selected video clips start independently, while full-draft duplication and
 transfer preserve the narration attachments.
+
+Migration `0036` adds a `muted` flag to each narration take. Video mutes live in each clip’s
+edit settings. [The conversion](../src/db/individual-mutes.ts) applies old track mutes to
+existing items, including recoverable Undo and Redo media and recordings hidden by corrections.
+It clears the old switches in the same transaction. Launch retries any pending conversion.
+Importing an older project or restoring a backup runs the same conversion. New recordings and
+ordinary imports start unmuted.
+
+Migration `0037` adds a nullable `recording_id` to narration takes. Edited copies preserve
+the link between pieces of one recording through subsequent cuts, duplication and transfer.
+Muting a piece updates its siblings in the same draft, including pieces hidden by corrections.
+Redo picks up the current mute from any surviving sibling. Existing rows stay independent
+because separate recordings can share a filename. Projects omit unset recording IDs. A project
+carrying linked pieces or a new library backup needs a reader with migration `0037`.
 
 Migration `0025` gives older takes their original 1× playback speed. A take keeps its recognized
 words and caption edits in source time. Speed and trim affect where those words land in the draft.
@@ -597,8 +650,15 @@ cause videos to be deleted.
 | Zip | native both ways (`react-native-zip-archive`; `native-zip.ts` writes): flat, each file under its base name; a second file with a taken name (a duplicated draft keeps a shared original's) goes in as a renamed copy. Import unzips beside `drafts/`, checks sizes and MD5s, then moves each file into place. Draft files from before entry names (`media/<path>`) still import | (same) |
 | Out | the share sheet; on Android also **Save to device** (`save-to-device.ts`): the system folder picker first, then a new `application/octet-stream` document in that folder (so the provider keeps the `.pulse` name), copied from the cache in 4 MiB pieces. A partial copy is deleted, and the cache copy is deleted either way | (same) |
 
-**Coverage:** the export refuses a database column that `schema.ts` doesn't define, and a test fails
-if a schema column is missing from the export.
+**Export coverage.** A selected-draft export checks the columns of drafts, segments, draft and
+clip transcripts, and voiceover takes. It also stops if an unrecognized table has a foreign key
+to one of these tables or one of them references it. This protects project data that the exporter
+doesn't yet know how to carry. Unrelated tables, library settings, upload destinations and
+[device-local tables](#local-tables) stay outside the selection. The same rule applies to a
+PulseKit file-mode project.
+
+The whole-library `project.json` check still covers every application table and column. Library
+backups use the separate SQLite copy and manifest path described above.
 
 In a v2 `project.json`, `tables.segments[].spotlights` holds the ordered overlay array as JSON
 text. A fixed Spotlight stores its shape, position and source-time interval. A followed Spotlight
@@ -634,6 +694,14 @@ carry the SQLite database with its existing `callouts` column and Undo format.
   project carry it, and write the setting beside it. A document names `captionsOff` only for a draft whose captions are off, so a
   Pulse from before 0030 still imports drafts with captions on, and refuses one with them off as
   newer instead of turning its captions back on. A draft row without it imports with captions on.
+- The `settings` row `editor.playbackRate` stores the shared preview speed as a decimal from
+  0.5 to 3 with up to two fractional digits. Missing or invalid values default to 1×.
+  This preference travels with a library backup. It leaves individual drafts, clip speed
+  edits and export signatures unchanged. The temporary full-screen hold never writes it.
+- Recorder stabilization preferences travel with the `settings` table. New choices use
+  `camera.stabilization.v2`. When there is no valid choice under that key, Pulse can read enabled
+  modes from the older `camera.stabilization` row. Older versions saved `off` even on first open,
+  so Pulse uses the new default for those rows, including when restoring a backup.
 - Only one restore waits at a time.
 
 **Exports:** a draft's `export.mp4` is the one file rewritten in place, so:
@@ -730,17 +798,17 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 `upload_jobs`, `upload_receipts` and `local_settings` belong to this phone (`LOCAL_TABLES` in
 `src/db/project.ts`):
 
-| Table             | Holds                                                                                                          | Restore                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                               | Goes with the replaced drafts. |
-| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                        | Kept.                          |
-| `local_settings`  | Installation ID, Wi-Fi-only uploads, capture receipts, standalone publish reservations and playback link slot. | Kept.                          |
+| Table             | Holds                                                                                                                              | Restore                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                                                   | Goes with the replaced drafts. |
+| `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                                            | Kept.                          |
+| `local_settings`  | Installation ID, Wi-Fi-only uploads, camera, screen and Mac take receipts, standalone publish reservations and playback link slot. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
   send the first phone's uploads again.
-- The export coverage check still covers their columns, so a new column needs a scope like any
-  other.
+- The whole-library schema check covers their columns. Selected drafts skip these tables even
+  when a local row references a draft, as an outbox job does.
 
 ## Standalone publishing
 
@@ -840,3 +908,46 @@ plugin). In the embed, Pulse then runs no migrations and no housekeeping on it
 (`guardNewerSchema`, `src/db/client.ts`): it still lists, sends and deletes, while every write that
 creates or edits a draft rejects with `storage.newer_schema`. The catalog says `readOnly`. The Pulse
 app is unchanged: it refuses a newer backup and migrates an older one.
+
+### Stabilized beats
+
+Applying stabilization stores the rendered clip, its original input video reference, and a versioned recipe in the selected timeline slot. The replacement and its Undo receipt commit together. A full-source render shares the original media clock, so the beat retains its trim, speed and other edits. Reopening reads the recipe and restabilizes from the retained input. For earlier recipes the editor reconstructs the edited input first. Remove stabilization restores the original picture. Adding a separate beat is available under More options. The
+record includes the originating draft and beat IDs, source edits, render options,
+reference times, normalized tracking points, mode, strength, zoom, algorithm name
+and version, and tracking statistics. Each landmark reports the number of samples
+and locks and the mean and minimum confidence among locked samples. Confidence is
+a matcher score. A landmark with no locks has no confidence average.
+
+Tracking uses the beat's trim on the original media clock. The full-length render
+holds the first and last crops outside the analyzed interval. Both replacement and
+separate-copy covers use the beat's trimmed first frame, crop, rotation and flip.
+
+Since version 8, recipes keep a compact `cropPath` alongside the zoom. Preview and export
+use it to place Follow targets from the retained source onto the stabilized picture
+before applying the beat's own edits. For a new target on a stabilized beat, Pulse
+tracks the rendered video and maps the measurements back to the original source.
+This keeps the original samples intact through
+restabilization, removal and Undo, even without optional tracking details.
+Older renders without a crop path cannot identify which picture a Follow target
+was tracked against. Switch those spotlights to **Stay fixed** before changing
+or removing that stabilization. Saving tracking details leaves the picture and
+Follow paths intact, so it works without switching to **Stay fixed**.
+
+**Save tracking details to beat** adds a versioned trackingDetails record to the recipe. It includes timestamped landmark positions, confidence and lock flags, matcher reference coordinates, available scene motion, crop transforms and confidence bins. The record identifies the measurement algorithm and whether the measurements were recalculated. Reference pictures are sampled from the retained source. Reopening the beat uses the saved measurements.
+
+Before saving tracking details, Pulse checks that the 2 MiB history limit can
+accommodate Undo and Redo for the current beat and its next picture replacement.
+The save updates the beat and all matching copies of its recipe in Undo and Redo
+in one transaction. Saving after Undo therefore survives Redo and a later Undo,
+even after the editor closes.
+If the details would exceed that limit, the beat and its history stay unchanged.
+
+Project exports and library backups containing stabilized beats include a readable
+`pulse.yaml`. Its `sourceVideo` names the original media entry in the archive.
+The project document or backup database carries the same provenance for restore.
+A stabilized beat retains its input even after the original beat is removed.
+Older stabilized renders without a recorded recipe have no provenance to export.
+
+Algorithm version 3 averages tracked positions over a centered window of up to
+100 ms on either side. The window stays inside each continuous run of locked
+samples. This reduces sudden crop movement from noisy matches during a pan.

@@ -1,27 +1,32 @@
-import { probe } from '@mieweb/pulse-editor';
+import { probe, type ProbeResult, type ProbeVideo } from '@mieweb/pulse-editor';
 import { useCallback, useEffect, useState } from 'react';
 
 /** Each file's frame rate (for frame-snapped trims), probed once per file (30 if the probe fails). */
 const frameRates = new Map<string, number>();
-type VideoFormat = NonNullable<Awaited<ReturnType<typeof probe>>['video']>;
-const videoFormats = new Map<string, VideoFormat>();
-const loadingFormats = new Map<string, Promise<VideoFormat | undefined>>();
+const formats = new Map<string, ProbeResult>();
+const loadingFormats = new Map<string, Promise<ProbeVideo | undefined>>();
 
 /** Reuse the editor's format probe when mapping a tap through a clip's crop and rotation. */
 export function videoFormatFor(uri: string) {
-  return videoFormats.get(uri);
+  return formats.get(uri)?.video;
+}
+
+/** A missing waveform can also mean a quiet track, a pending decode or an error. */
+export function hasSourceAudio(uri: string): boolean | undefined {
+  const format = formats.get(uri);
+  return format && !!format.audio;
 }
 
 /** A fast tap shares an in-flight timeline probe or starts its clip's probe immediately. */
-export async function loadVideoFormat(uri: string): Promise<VideoFormat | undefined> {
+export async function loadVideoFormat(uri: string): Promise<ProbeVideo | undefined> {
   const known = videoFormatFor(uri);
   if (known) return known;
   const pending = loadingFormats.get(uri);
   if (pending) return pending;
   const read = probe(uri)
-    .then(({ video }) => {
-      if (video) videoFormats.set(uri, video);
-      return video;
+    .then((format) => {
+      if (format.video) formats.set(uri, format);
+      return format.video;
     })
     .finally(() => {
       loadingFormats.delete(uri);

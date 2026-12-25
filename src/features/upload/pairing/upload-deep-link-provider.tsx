@@ -15,10 +15,12 @@ import { Platform } from 'react-native';
 import { addDestination, hasNativeReturnForPlace, placeHoldsLink } from '@/db/destinations';
 import { findOpenDraftForContext } from '@/db/drafts';
 import { isOnboardingComplete } from '@/db/settings';
+import { isDesktopLink } from '@/features/desktop-remote/invitation';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { offerRecorderPlace } from '@/features/recorder/link-place';
 import {
   finalizeRecorders,
+  recorderHasPendingStill,
   recorderOnScreen,
   recordersGone,
 } from '@/features/recorder/recorder-presence';
@@ -138,6 +140,7 @@ type PlaceLink = UploadDeepLink & { place: LinkPlace };
 const openRecorder = createRecorderOpener({
   sheetGone: () => pairingSheetPresence.whenGone(SCREEN_GONE_TIMEOUT_MS),
   finalizeRecorders,
+  recorderHasPendingStill,
   flushDraftWrites,
   findOpenDraft: findOpenDraftForContext,
   recorderOnScreen,
@@ -497,7 +500,9 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
       .catch(() => null)
       .then((initial) => {
         if (initial) handleUrl(initial, true);
-        return checkDeferredPairing(!!initial && !!pairingLinkParams(initial, LINK_HOST));
+        return checkDeferredPairing(
+          !!initial && (isDesktopLink(initial) || !!pairingLinkParams(initial, LINK_HOST)),
+        );
       })
       .then((found) => {
         if (found?.kind === 'link') confirmLink(found.url);

@@ -83,7 +83,7 @@ describe('project timeline cuts', () => {
       { startMs: 800, endMs: 1200 },
     ]);
     expect(() => planProjectEdit(source({ segments: [intro], takes: [v] }), narration)).toThrow(
-      /voiceover take/,
+      /narration take/,
     );
     const segments = [intro, picture];
     const voiceoverLayout = savePictureLayout(segments, { starts: [0, 1920], totalMs: 11920 });
@@ -169,6 +169,19 @@ describe('project timeline cuts', () => {
     expect(() => planProjectEdit(source({ takes: [v], voiceoverMuted: true }), narration)).toThrow(
       /Unmute/,
     );
+  });
+
+  it('ignores a muted take in both cut modes even when its words are missing', () => {
+    const silent = take(4000, 1000, { muted: true });
+    const audible = take(1000, 500);
+    expect(planProjectEdit(source({ takes: [silent, audible] }), narration)).toMatchObject({
+      matchCount: 1,
+      windows: [{ startMs: 1000, endMs: 1500 }],
+    });
+    const transcripts = new Map([transcript('screen', word('beep', 200))]);
+    const muted = source({ takes: [silent], transcripts });
+    expect(planProjectEdit(muted, cue).windows).toEqual([{ startMs: 1990, endMs: 2100 }]);
+    expect(() => planProjectEdit(muted, narration)).toThrow(/Unmute a narration take/);
   });
 
   it('distinguishes missing/stale captions from a complete transcript with no cue; never invents ranges', () => {

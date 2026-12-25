@@ -64,7 +64,7 @@ export const drafts = sqliteTable(
     captionY: real('caption_y'),
     // Include the draft's visible captions in completed movies when enabled.
     burnCaptions: integer('burn_captions', { mode: 'boolean' }).notNull().default(false),
-    // Draft-level audio channels. Capture monitoring never writes these saved mix choices.
+    // Legacy track switches. Migration 0036 applies these to existing clips and takes only.
     sourceAudioMuted: integer('source_audio_muted', { mode: 'boolean' }).notNull().default(false),
     voiceoverMuted: integer('voiceover_muted', { mode: 'boolean' }).notNull().default(false),
     // The person turned this draft's captions off (the embed's per-video switch, O6): none are
@@ -133,6 +133,8 @@ export const segments = sqliteTable(
     originalFilename: text('original_filename').notNull(),
     // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
     stillImage: text('still_image'),
+    stabilizationSource: text('stabilization_source'),
+    stabilization: text('stabilization'),
     // Extra timeline time showing the last edited frame, after the motion and source audio end.
     holdEndMs: integer('hold_end_ms'),
     durationMs: integer('duration_ms').notNull(),
@@ -181,6 +183,9 @@ export const voiceoverTakes = sqliteTable(
     trimStartMs: real('trim_start_ms').notNull(),
     trimEndMs: real('trim_end_ms').notNull(),
     playbackRate: real('playback_rate').notNull().default(1),
+    muted: integer('muted', { mode: 'boolean' }).notNull().default(false),
+    // Pieces of a copied recording share a mute within this draft. Null means an independent take.
+    recordingId: text('recording_id'),
     transcriptModel: text('transcript_model'),
     transcriptStatus: text('transcript_status', { enum: ['done', 'error'] }),
     transcriptWords: text('transcript_words'),
@@ -387,10 +392,18 @@ export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCa
 // Older Undo snapshots can predate picture lineage, callouts, beat titles, and narration holds.
 export type Segment = Omit<
   typeof segments.$inferSelect,
-  'voiceoverLineage' | 'callouts' | 'title' | 'stillImage' | 'holdEndMs'
+  | 'voiceoverLineage'
+  | 'callouts'
+  | 'title'
+  | 'stillImage'
+  | 'holdEndMs'
+  | 'stabilizationSource'
+  | 'stabilization'
 > & {
   title?: string | null;
   stillImage?: string | null;
+  stabilizationSource?: string | null;
+  stabilization?: string | null;
   holdEndMs?: number | null;
   callouts?: string | null;
   voiceoverLineage?: string | null;

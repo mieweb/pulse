@@ -14,7 +14,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { haptics } from '@/utils/haptics';
 
 import { dragZoom } from './drag-zoom.gen';
-import { RECORD_HOLD_MS } from './recording-hold';
+import { RECORD_HOLD_MS, TOUCH_HOLD_MS } from './recording-hold';
 
 /** Pinch scale is multiplicative and VisionCamera's `zoom` is an absolute factor, so the pinch
  * scale maps onto the factor. We raise the raw scale to this exponent (>1) to make the pinch a
@@ -22,7 +22,8 @@ import { RECORD_HOLD_MS } from './recording-hold';
 const PINCH_SENSITIVITY = 1.3;
 
 export function useRecorderGestures({
-  onToggle,
+  onPhoto,
+  onStop,
   onHoldStart,
   onHoldEnd,
   onFocus,
@@ -33,7 +34,8 @@ export function useRecorderGestures({
   minZoom,
   maxZoom,
 }: {
-  onToggle: () => void;
+  onPhoto: () => void;
+  onStop: () => void;
   onHoldStart: () => void;
   onHoldEnd: () => void;
   onFocus: (x: number, y: number) => void;
@@ -59,9 +61,10 @@ export function useRecorderGestures({
   const chipTarget = useSharedValue(-1);
   const dragBase = useSharedValue(0);
   const pinchBase = useSharedValue(0);
+  // Keep the intent at touch-down. If a take ends under the finger, a stop tap must not
+  // turn into a photo, and a zoom drag must not start another recording.
+  const recordingAtDown = useSharedValue(false);
   const holdActive = useSharedValue(false);
-  // The hold started a take (rather than drag-zooming one a tap started), so its release ends it.
-  const holdStartsTake = useSharedValue(false);
   // A finger is down on the record button and no hold has taken over yet — the button's
   // touch-down feedback (taps only act on release, so this is the only immediate response).
   const pressed = useSharedValue(false);
@@ -76,21 +79,21 @@ export function useRecorderGestures({
 
   // The gestures are memoized but the recorder's callbacks are recreated each render —
   // dispatch through refs so a gesture never calls a stale closure over recording state.
-  const onToggleRef = useRef(onToggle);
+  const onPhotoRef = useRef(onPhoto);
+  const onStopRef = useRef(onStop);
   const onHoldStartRef = useRef(onHoldStart);
   const onHoldEndRef = useRef(onHoldEnd);
   const onFocusRef = useRef(onFocus);
-  onToggleRef.current = onToggle;
+  onPhotoRef.current = onPhoto;
+  onStopRef.current = onStop;
   onHoldStartRef.current = onHoldStart;
   onHoldEndRef.current = onHoldEnd;
   onFocusRef.current = onFocus;
 
-  // Haptics fire before the recorder acts: they're muted while a clip records (recorder.tsx), so
-  // a start haptic after capture began would never be felt, and a stop tap gives none.
-  const fireToggle = useCallback(() => {
-    haptics.tap();
-    onToggleRef.current();
-  }, []);
+  // Still capture gives its own tap feedback. The hold haptic has to fire before the recorder
+  // mutes haptics for the take.
+  const firePhoto = useCallback(() => onPhotoRef.current(), []);
+  const fireStop = useCallback(() => onStopRef.current(), []);
   const fireHoldStart = useCallback(() => {
     haptics.pickUp();
     onHoldStartRef.current();
@@ -111,18 +114,20 @@ export function useRecorderGestures({
     // cross-component touch coordination to race against the button.
     const holdPan = Gesture.Pan()
       .enabled(shutterEnabled)
-      .activateAfterLongPress(RECORD_HOLD_MS)
+      .activateAfterLongPress(TOUCH_HOLD_MS)
       // Touch-down on the button, before tap or hold has been decided.
       .onBegin(() => {
+        recordingAtDown.set(recordingShown.get());
         pressed.set(true);
       })
       .onStart(() => {
         // The hold's own scale takes over from the press, in the same frame as its haptic.
         pressed.set(false);
-        holdActive.set(true);
-        holdStartsTake.set(!recordingShown.get());
-        recordingShown.set(true);
         dragBase.set(zoomSv.get());
+        // On an existing take a long press only zooms. Its release must not stop that take.
+        if (recordingAtDown.get() || recordingShown.get()) return;
+        holdActive.set(true);
+        recordingShown.set(true);
         scheduleOnRN(fireHoldStart);
       })
       .onUpdate((e) => {
@@ -134,18 +139,22 @@ export function useRecorderGestures({
         // Fires on END and CANCELLED alike (unmount, navigation) — the stop always lands.
         if (holdActive.get()) {
           holdActive.set(false);
-          if (holdStartsTake.get()) recordingShown.set(false);
+          recordingShown.set(false);
           scheduleOnRN(fireHoldEnd);
         }
       });
 
     const recordTap = Gesture.Tap()
       .enabled(shutterEnabled)
-      .maxDuration(RECORD_HOLD_MS) // a completed hold can never also fire the toggle
+      .maxDuration(TOUCH_HOLD_MS)
       .onEnd((_e, success) => {
-        if (!success) return;
-        recordingShown.set(!recordingShown.get());
-        scheduleOnRN(fireToggle);
+        if (!success || recordingAtDown.get() !== recordingShown.get()) return;
+        if (recordingAtDown.get()) {
+          recordingShown.set(false);
+          scheduleOnRN(fireStop);
+        } else {
+          scheduleOnRN(firePhoto);
+        }
       });
 
     // Two-finger pinch on the preview surface, mapped multiplicatively onto the zoom factor.
@@ -177,7 +186,8 @@ export function useRecorderGestures({
   }, [
     enabled,
     shutterEnabled,
-    fireToggle,
+    firePhoto,
+    fireStop,
     fireHoldStart,
     fireHoldEnd,
     fireFocus,
@@ -186,7 +196,7 @@ export function useRecorderGestures({
     dragBase,
     pinchBase,
     holdActive,
-    holdStartsTake,
+    recordingAtDown,
     recordingShown,
     pressed,
     minSv,

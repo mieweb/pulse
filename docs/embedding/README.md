@@ -17,8 +17,8 @@ result. Follow it top to bottom; it links to the other pages for each topic.
 | [drafts.md](drafts.md)                   | List, count, rename, move and delete drafts from your own screens.              |
 | [accounts.md](accounts.md)               | Keep each signed-in person's videos apart, and clean up after sign-out.         |
 | [capacitor.md](capacitor.md)             | See what is specific to a Capacitor 8 app.                                      |
-| [android.md](android.md)                 | Run Pulse in your Capacitor app on Android phones.                              |
-| [cordova.md](cordova.md)                 | See what is specific to a Cordova (cordova-ios 8) app, including Meteor's.      |
+| [android.md](android.md)                 | Run Pulse in Capacitor or Cordova on Android phones.                              |
+| [cordova.md](cordova.md)                 | Set up cordova-ios 8 or cordova-android 15, including Meteor hosts.      |
 | [timehuddle-ios.md](timehuddle-ios.md)   | Wire Pulse into TimeHuddle's iOS project (SwiftPM patch and native-sync check). |
 | [contract.md](contract.md)               | Look up a method, a result, an error code or the versioning rules.              |
 | [dev-loop.md](dev-loop.md)               | Build PulseKit yourself, run your app against it, and read its logs.            |
@@ -37,12 +37,18 @@ of using `@mieweb/pulse-embed`, so copy their project setup, not their page code
   and `export` (Export on a draft). The person can move between recorder, editor and Export inside
   one flow. There is no Pulse home screen and no drafts list inside Pulse; your app shows the
   drafts with the [drafts API](drafts.md).
+- **Playback inside the editor and Export.** A PulseKit build from current source includes
+  full-screen editor playback, zoom and scrubbing. The editor and Export share the preview speed
+  without changing the exported video. The embedded player pauses in the background. Automatic
+  Picture in Picture is enabled only in the standalone iOS app. There is no separate player
+  entry. The 0.1.0 native libraries predate these controls, so updating the client alone won't
+  add them. See [building PulseKit locally](dev-loop.md).
 - **One flow at a time, one result per flow**: completed (sent, or the MP4 handed back), closed
   (the take was kept as a draft), canceled (nothing was kept) or failed (with an error code).
 - **Results survive a reload.** Pulse writes each result to disk before it tells your page. If
   your page reloads while Pulse is open, or your app is killed before your page handled a result,
-  the result waits in `pendingResults()` until you `acknowledge()` it. A flow cut short by the app
-  being killed has no result.
+  the result waits in `pendingResults()` until you `acknowledge()` it. See how Android handles
+  [an interrupted flow](android.md#when-android-stops-or-restarts-your-app).
 - **Uploads that outlive Pulse.** In `uploadMode: 'pulse'`, Send queues the video and Pulse closes.
   Pulse asks your page for an upload target, sends the video to your PulseVault server, and keeps
   going in the background and with the phone locked. See [uploads.md](uploads.md).
@@ -50,15 +56,14 @@ of using `@mieweb/pulse-embed`, so copy their project setup, not their page code
   with `setAccount()`. Before it, only `getInfo()`, `configure()`, `prewarm()` and
   `listNamespaces()` work: see [accounts.md](accounts.md).
 - **Phones only.** iPhone with iOS 16.4 or later, and Android phones with Android 10 or later
-  through the Capacitor plugin ([android.md](android.md)). Your Android app can target Android 7.0;
-  below Android 10, Pulse reports `supported: false` with `unsupportedReason: 'os'`. iPad, Mac (Designed for iPad) and
-  Android tablets report `supported: false`. The Cordova plugin's Android side is still a stub:
-  `isAvailable()` is false there and every other call rejects with `unsupported`.
+  ([android.md](android.md)). Your Android app can install from Android 7.0. Below Android 10,
+  Pulse reports `supported: false` with `unsupportedReason: 'os'`. iPad, Mac (Designed for iPad)
+  and Android tablets report `supported: false`.
 
 ## Versions
 
-PulseKit is published as release candidates, which are prereleases: GitHub tags
-`pulsekit-v<x.y.z>-rc.<n>`, and the npm dist-tag `rc`. Install with `@rc`. Until npm publishing is switched on (see [releasing.md](releasing.md#the-first-npm-version-of-a-new-package)), install from the GitHub Release instead: every release attaches the three npm packages as `.tgz` files, for example
+Until [npm publishing](releasing.md#the-first-npm-version-of-a-new-package) starts, GitHub
+Releases carry the three packages as `.tgz` files. For Capacitor 8 with PulseKit 0.1.0, run
 
 ```sh
 V=0.1.0
@@ -66,9 +71,9 @@ BASE=https://github.com/mieweb/pulse/releases/download/pulsekit-v$V
 npm install --save-exact $BASE/mieweb-pulse-embed-$V.tgz $BASE/mieweb-capacitor-pulse-$V.tgz
 ```
 
-For Cordova: `npm install --save-exact $BASE/mieweb-pulse-embed-$V.tgz`, then
-`npx cordova plugin add $BASE/cordova-plugin-pulse-$V.tgz`. A final release goes to
-the npm `latest` tag ([releasing.md](releasing.md#tags-and-versions)).
+**Cordova requires a newer plugin than 0.1.0.** That release has an Android stub and a podspec
+that CocoaPods cannot evaluate. Until the next release, use the
+[Cordova source installation](cordova.md#install) on either platform.
 
 The three npm packages are released together with the same version. Install them at the same
 exact version (`--save-exact`). `npm view @mieweb/pulse-embed dist-tags` lists what is published.
@@ -80,7 +85,7 @@ exact version (`--save-exact`). `npm view @mieweb/pulse-embed dist-tags` lists w
 
 | You need              | Capacitor app                                       | Cordova app                                      |
 | --------------------- | --------------------------------------------------- | ------------------------------------------------ |
-| Framework             | Capacitor 8, iOS project on Swift Package Manager   | cordova-ios 8 or later                           |
+| Framework             | Capacitor 8, iOS project on Swift Package Manager   | cordova-ios 8+ or cordova-android 15+             |
 | iOS deployment target | 16.4 or later                                       | 16.4 or later                                    |
 | Node                  | 22 or later (Capacitor 8's CLI)                     | 20.17 or later (cordova 13 and cordova-ios 8)    |
 | Mac tools             | Xcode 26                                            | Xcode 26 and CocoaPods                           |
@@ -96,10 +101,10 @@ exact version (`--save-exact`). `npm view @mieweb/pulse-embed dist-tags` lists w
 - Somewhere for the video to go: a server with PulseVault and an upload route for Pulse to reach
   through your page (`uploadMode: 'pulse'`, [uploads.md](uploads.md)), or your own upload endpoint
   for the MP4 (`uploadMode: 'file'`).
-- For Android (Capacitor only): `minSdkVersion` 24 or higher, and the setup in
+- For Android use `minSdkVersion` 24 or higher and the setup in
   [android.md](android.md): PulseKit's Maven repository, backup rules, and the notification
   permission if you want the upload notification shown.
-- A fallback for where Pulse isn't available: a desktop browser, a tablet, Cordova on Android.
+- A fallback for where Pulse isn't available: a desktop browser, a tablet or an older phone.
 
 ## Add Pulse, step by step
 
@@ -124,21 +129,13 @@ npx cap sync ios
 ```
 
 For Android, add PulseKit's Maven repository first ([android.md](android.md#add-pulsekits-repository)),
-then `npx cap sync android`.
+then `npx cap sync android`. For minified builds using 0.1.0, include the
+[additional R8 rules](android.md#release-builds-and-r8).
 
-Cordova, from your app's root:
+For Cordova, follow [Install](cordova.md#install) and the [Android setup](cordova.md#android)
+or [iOS setup](cordova.md#set-up-your-app). Android hosts can skip the `Info.plist` step.
 
-```sh
-# from the Release (now)
-V=0.1.0; BASE=https://github.com/mieweb/pulse/releases/download/pulsekit-v$V
-npm install --save-exact $BASE/mieweb-pulse-embed-$V.tgz
-npx cordova plugin add $BASE/cordova-plugin-pulse-$V.tgz
-# from npm (once publishing is on)
-npm install --save-exact @mieweb/pulse-embed@rc
-npx cordova plugin add cordova-plugin-pulse@rc
-```
-
-The plugin brings in PulseKit's frameworks from the PulseKit GitHub Release: through Swift Package
+On iOS, a released plugin brings in PulseKit's frameworks from the PulseKit GitHub Release: through Swift Package
 Manager for Capacitor (one zip per framework), through CocoaPods for Cordova (one zip of them all),
 about 70 MB either way. Each download is checked against the SHA-256 the release lists. To build
 against a PulseKit you built yourself, see
@@ -175,6 +172,7 @@ events. Your `AppDelegate` hands those events to PulseKit; the code is in
 
 ### 4. Configure Pulse on every page load
 
+With the Capacitor 0.1.0 client, [load `@capacitor/core`](capacitor.md#set-up-your-app) first.
 Call `configure()` once per page load, before any other Pulse call. `uploadMode` decides what
 Export's primary action does:
 
@@ -211,8 +209,7 @@ session rejects with `restart_required`; [accounts.md](accounts.md) says what to
 ### 6. Open Pulse where it can run
 
 `isAvailable()` is false in a desktop browser, on an iPad, on an Android tablet, on iOS before 16.4
-and in a Cordova app on Android. Show your fallback there: a link, a QR code to the Pulse app, a
-file input.
+and on Android before 10. Show your fallback there, such as a link, a QR code or a file input.
 
 Where it's true, open one of the three entries. Each resolves with a `FlowResult` when the flow
 ends, which can be minutes later:
@@ -316,7 +313,8 @@ async function handleResult(result: FlowResult) {
   or an iPhone Simulator. For Android, `npx cap sync android`, then `npx cap run android` on a
   phone.
 - **Cordova:** `npx cordova build ios --emulator` (or `--device`), or open
-  `platforms/ios/App.xcworkspace` in Xcode and run it there.
+  `platforms/ios/App.xcworkspace` in Xcode and run it there. On Android use
+  [`npx cordova build android`](cordova.md#android).
 
 The first build downloads PulseKit's frameworks; later builds use the Swift Package Manager or
 CocoaPods cache.
@@ -335,8 +333,10 @@ Pulse's copy. The draft itself stays until you call `retireDraft(draftId)`.
 
 Use this before a release exists, or to try a change to Pulse in your app.
 
-1. Build PulseKit on a Mac: [dev-loop.md](dev-loop.md#build-pulsekit). The frameworks land in
-   `embed/artifacts/pulsekit-ios/xcframeworks/` in the Pulse repo.
+1. For iOS, [build PulseKit on a Mac](dev-loop.md#build-pulsekit) or use the verified 0.1.0
+   `PulseKit-xcframeworks.zip` with the Cordova plugin. For Android,
+   [build the Maven repository](dev-loop.md#build-pulsekit-for-android) or unpack a compatible
+   [release archive](android.md#add-pulsekits-repository).
 2. Pack the npm packages, from the Pulse repo's root. `npm pack` builds `@mieweb/pulse-embed`
    first.
 
@@ -351,20 +351,20 @@ Use this before a release exists, or to try a change to Pulse in your app.
    `cordova-plugin-pulse-0.0.0-dev.tgz`. Copy the ones you need into your app, for example into
    `vendor/`, so your lockfile doesn't point at `/tmp`.
 
-3. Install them in your app:
+3. Set the native library path **before** installing the plugin.
+   - Android: set `PULSEKIT_ANDROID_LOCAL` to the absolute path of the Maven repository.
+   - iOS: the development packages require `PULSEKIT_LOCAL` because they have no release URL.
+     For [Capacitor](dev-loop.md#capacitor), start Xcode with the variable set.
+     For [Cordova](dev-loop.md#cordova), set it to a directory of frameworks or the verified
+     `PulseKit-xcframeworks.zip` and leave it set for builds.
+
+4. Install them in your app:
    - Capacitor:
      `npm install --save-exact ./vendor/mieweb-pulse-embed-0.0.0-dev.tgz ./vendor/mieweb-capacitor-pulse-0.0.0-dev.tgz`
    - Cordova: `npm install --save-exact ./vendor/mieweb-pulse-embed-0.0.0-dev.tgz`, then
-     `npx cordova plugin add /absolute/path/to/pulse/embed/packages/cordova-plugin-pulse`
+     `npx cordova plugin add file:./vendor/cordova-plugin-pulse-0.0.0-dev.tgz`
 
-4. Point the plugin at your frameworks with `PULSEKIT_LOCAL`. The repo's `Package.swift` and
-   `PulseKit.podspec` are placeholders for version `0.0.0-dev` and can't download anything, so a
-   local build always needs it:
-   - Capacitor: [dev-loop.md](dev-loop.md#capacitor). Xcode has to be started with the variable.
-   - Cordova: [dev-loop.md](dev-loop.md#cordova). Set it before `cordova prepare ios`.
-
-> **UNTESTED** as a whole. Packing has been run, and the reference hosts take the plugins from the
-> repo the same way, but these steps haven't been run in a separate app.
+See the [support matrix](support-matrix.md) for the host builds and native flows tested.
 
 ## Test without a phone
 
@@ -423,7 +423,7 @@ Check each of these in your app:
       `MiewebCapacitorPulse`. Cordova: after `npx cordova prepare ios`, `plugins/cordova-plugin-pulse/`
       exists and `platforms/ios/Podfile` has `pod 'PulseKit'`.
 - [ ] The iOS deployment target is 16.4 or later.
-- [ ] Android: `minSdkVersion` is 24 or higher, `android/build.gradle` lists PulseKit's repository,
+- [ ] On Android, `minSdkVersion` is 24 or higher, Gradle resolves the matching PulseKit library,
       and your backup rules exclude `PulseKit` ([android.md](android.md)).
 - [ ] The app's `Info.plist` has `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`,
       `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, and

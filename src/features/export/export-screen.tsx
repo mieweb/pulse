@@ -26,6 +26,7 @@ import {
 import { shareAsync } from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PlaybackRateButton } from '@/components/playback-rate-button';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionHeader } from '@/components/section-header';
 import { StateMessage } from '@/components/state-message';
@@ -42,6 +43,7 @@ import {
   Spacing,
 } from '@/constants/theme';
 import { isOnline, subscribeNetwork } from '@/core/network';
+import { usePlaybackRate } from '@/hooks/use-playback-rate';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import { db } from '@/db/client';
 import { libraryNewerSchema } from '@/db/host-context';
@@ -168,6 +170,7 @@ export function ExportScreen({
   draftId,
   primaryAction,
   policy,
+  automaticPictureInPicture = false,
   photosAddPurpose = true,
   onClose,
   onTrim,
@@ -532,7 +535,10 @@ export function ExportScreen({
             uri={state.outputPath}
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
-            playbackBlocked={busy || sending}
+            playbackBlocked={
+              busy || sending || (automaticPictureInPicture && photos.status === 'saving')
+            }
+            automaticPictureInPicture={automaticPictureInPicture}
             meta={[
               formatClipCount(clips.length),
               formatDuration(state.durationMs),
@@ -976,6 +982,7 @@ function MergedPreview({
   width,
   availableHeight,
   playbackBlocked,
+  automaticPictureInPicture,
   meta,
   note,
 }: {
@@ -983,6 +990,7 @@ function MergedPreview({
   width: number;
   availableHeight: number;
   playbackBlocked: boolean;
+  automaticPictureInPicture: boolean;
   /** Clip count, duration and rendered file size, just above the video. */
   meta: string;
   /** Over the top of the video: what's missing from the captions, if anything. */
@@ -992,7 +1000,9 @@ function MergedPreview({
   const player = useVideoPlayer(toFileUri(uri), (p) => {
     p.pause();
   });
-  const { isPlaying, togglePlay } = useExportPlayback(player, playbackBlocked);
+  // The small speed label needs stronger contrast than an icon on the light backdrop.
+  const playbackSurface = mode === 'light' ? styles.lightPlayback : ControlScrim.dark;
+  const { rate, chooseRate } = usePlaybackRate();
   // Measure the metadata too: Dynamic Type and wrapping change its actual height.
   const [metadataHeight, setMetadataHeight] = useState(0);
   const [playbackHeight, setPlaybackHeight] = useState(0);
@@ -1003,6 +1013,13 @@ function MergedPreview({
   );
   const cardWidth = card.width;
   const cardHeight = card.height;
+  const { isPlaying, togglePlay, pictureInPicture } = useExportPlayback(
+    player,
+    playbackBlocked,
+    rate,
+    chooseRate,
+    automaticPictureInPicture && cardWidth > 0,
+  );
 
   return (
     <View style={styles.previewFrame} testID="export.preview">
@@ -1024,7 +1041,7 @@ function MergedPreview({
               contentFit="contain"
               nativeControls
               fullscreenOptions={{ enable: false }}
-              allowsPictureInPicture={false}
+              {...pictureInPicture}
               // Android: the default SurfaceView ignores the card's clipping, so the video would
               // draw square corners over the rounded card. A TextureView clips like any view.
               surfaceType="textureView"
@@ -1045,12 +1062,21 @@ function MergedPreview({
           testID="export.play"
           style={({ pressed }) => [
             styles.playButton,
-            ControlScrim[mode],
+            playbackSurface,
             playbackBlocked && styles.disabled,
             pressed && styles.pressed,
           ]}>
           <Icon name={isPlaying ? 'pause.fill' : 'play.fill'} size={20} tintColor="#fff" />
         </Pressable>
+        <View style={[styles.rateButton, playbackSurface]}>
+          <PlaybackRateButton
+            rate={rate}
+            onChange={chooseRate}
+            tintColor="#fff"
+            disabled={playbackBlocked}
+            testID="export.playbackRate"
+          />
+        </View>
       </View>
     </View>
   );
@@ -1141,7 +1167,14 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     marginBottom: META_GAP,
   },
-  previewPlayback: { marginTop: META_GAP },
+  previewPlayback: {
+    marginTop: META_GAP,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  lightPlayback: { backgroundColor: 'rgba(0,0,0,0.56)', borderColor: 'transparent' },
+  rateButton: { borderRadius: 22, borderWidth: StyleSheet.hairlineWidth },
   playButton: {
     width: 44,
     height: 44,

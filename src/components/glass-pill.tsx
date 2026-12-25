@@ -1,9 +1,9 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import { View, type ViewProps } from 'react-native';
 
 /**
- * The recorder-chrome pill: the shared container for controls floating over the camera preview
- * (close button, control rail, lens chips). On iOS 26+ it renders native Liquid Glass
+ * The shared container for controls floating over a camera or playback preview.
+ * On iOS 26+ it renders native Liquid Glass
  * (expo-glass-effect's GlassView); everywhere else — Android and older iOS — it falls back to
  * the flat dark scrim these controls have always used. Callers pass shape styles (size, radius,
  * layout) and NO backgroundColor: the pill owns its surface so the two paths stay consistent.
@@ -22,12 +22,17 @@ import { StyleSheet, View, type ViewProps } from 'react-native';
  */
 const LIQUID_GLASS = isLiquidGlassAvailable();
 
-export function GlassPill({ style, children, ...rest }: ViewProps) {
+export function GlassPill({
+  style,
+  children,
+  tintColor = 'rgba(0,0,0,0.35)',
+  ...rest
+}: ViewProps & { tintColor?: string }) {
   if (LIQUID_GLASS) {
     return (
       <GlassView
         glassEffectStyle="clear"
-        tintColor="rgba(0,0,0,0.35)"
+        tintColor={tintColor}
         colorScheme="dark"
         style={style}
         {...rest}>
@@ -36,12 +41,8 @@ export function GlassPill({ style, children, ...rest }: ViewProps) {
     );
   }
   return (
-    <View style={[styles.fallback, style]} {...rest}>
+    <View style={[{ backgroundColor: tintColor }, style]} {...rest}>
       {children}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  fallback: { backgroundColor: 'rgba(0,0,0,0.35)' },
-});

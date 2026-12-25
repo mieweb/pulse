@@ -73,6 +73,9 @@ flowchart TB
 
 ### Recording & camera
 
+- Tap the shutter to take a photo. Choose **Retake** to discard it, **Done** to keep it, or **Record voice** to keep it and open [narration](docs/voiceover.md#narrating-a-camera-still). Tap **Start** when you’re ready to speak.
+- Hold the shutter to record video and release to finish. For hands-free recording, tap **More → Record video**, then tap the shutter to stop.
+- The beat strip below the shutter shows the project duration. Tap **Play** to preview the project. The lens selector sits at the bottom between **Close** and **More**.
 - Open **About → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)
 - On iOS 18 or later, add **Pulse Camera** in Control Center’s **Add a Control** gallery or choose it for a bottom Lock Screen control while customizing your wallpaper. When the iPhone is locked, this opens Pulse’s capture extension. Hold the round shutter to record, slide up or down to zoom, and release to add a beat to the bottom strip. Unlock and open Pulse to find the session’s beats in one new project.
 - To switch from Apple Camera to Pulse, add **Pulse Camera** to Control Center. With Apple Camera open, open Control Center and tap **Pulse Camera**. [iPhone Control Center guide](https://support.apple.com/guide/iphone/use-and-customize-control-center-iph59095ec58/27/ios/27)
@@ -80,19 +83,23 @@ flowchart TB
 - On an iPhone with an Action button, go to **Settings → Action Button**, swipe to **Controls**, tap **Choose a Control**, and select **Pulse Camera**. The first hold opens the recorder. Release the button and wait for the live camera preview before starting a take.
 - On iPhones with a physical Camera Control, open **Settings → Camera → Camera Control** and select **Pulse**. Click the Camera Control using your configured single or double click to open the recorder. [Apple’s setup guide](https://support.apple.com/guide/iphone/iph3940f00d2/ios)
 - In the unlocked recorder, record at least one clip, then lightly press the lower-right Camera Control and slide to choose where the next take goes. The cursor in the clip strip follows your finger. You can also tap a gap in the strip. [Camera Control setup and gestures](docs/one-handed-navigation.md#ios-system-camera-controls)
-- With the camera live, hold the circular shutter or hardware shutter to record and release to finish. Quick taps or clicks start and stop a hands-free take.
+- With the camera live, hold the hardware shutter to record and release to finish. A quick click starts a hands-free take and a second click stops it.
 - Multi-clip segmented recording with [VisionCamera](https://react-native-vision-camera.com) v5 — segments append to one draft with a live segment bar and drag-to-reorder
-- Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, lens selection, and stabilization levels (off / on / high / auto), all persisted across sessions
+- Front/back flip, torch, mic mute, tap-to-focus, pinch-to-zoom, and lens selection
+- In the Pulse recorder, rear-camera stabilization defaults to **High** on iOS and **On** on Android for future takes on supported cameras. A previous **Off** uses the new default after updating. Before recording, open **More → Tools** and tap the globe to change the level. Pulse remembers that choice.
+- **High** requests iOS cinematic stabilization, which can crop the frame more and add capture latency. **Auto** lets the camera system choose a mode for the device and recording format.
 - Call-aware capture: a custom native module (audio-interruption detection on iOS, audio-mode detection on Android) gates the microphone when the audio session is interrupted so recordings don't silently freeze
 - In the recorder or editor, tap **+ → Videos and photos**. Select up to 20 videos and photos in the order you want them to play, then confirm once with **Add** (the checkmark on iPhone). Each video becomes a clip, and each photo becomes a three-second clip.
-- Tap **Undo** beside Record to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **Edit** in the bottom row to continue at the insert cursor. The recorder and editor share the draft’s history.
+- Tap **Undo** beside the shutter to take back a recording, import, or clip reorder. **Redo** appears beside Undo, even when undoing empties the clip strip. Tap **More → Edit** to continue at the insert cursor. The recorder and editor share the draft’s history.
 
 ### Editing & export
 
 - On iPhone, open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
-  project**: **Blank project** opens the camera, while creating a new **Summary** opens its
-  collected beats in the recorder. Use the editor’s Add menu to record more into the same draft.
+  project**. Choose **Blank project** to open the camera. After your first video or saved photo,
+  tap **✕** at the lower left to start editing. If the project is empty, **✕** takes you back
+  to the library. A new **Summary** opens its collected beats in the recorder.
+  Use the editor’s Add menu to record more into the same draft.
   An empty existing draft stays in Edit so you can add media or restore clips retained for Redo.
 - Tap the project title or its pencil above the preview to open **Project details**. The lower
   toolbar’s **Description** button opens the same sheet with the description ready to edit.
@@ -111,14 +118,39 @@ flowchart TB
   In **Cards**, each beat has a numbered badge and its title underneath when named. In **Tracks**, the video
   tiles and the preview at the playhead show the title when present, or the beat number when untitled.
   The preview follows the playhead as you scrub or play. Single-file uploads use beat titles as chapter names. They do not burn those titles into the picture.
+- Tap the four corners beside **Cards** and **Tracks** to watch the editor preview full screen.
+  Tap or drag the playback bar to seek. A playing video resumes there and a paused video stays paused.
+  White ticks mark the breaks between beats while you scrub, even with Snap off.
+  Tap the inward corners to return to editing with the same zoom and Snap setting.
+- In full screen, tap the left or right third to jump back or forward **10 seconds**.
+  Tap the center to play or pause. The first jump reveals arrows on both sides. Tap one
+  chevron for **5 seconds**, two for **10 seconds** or three for the **previous or next beat**.
+  Quick taps add up. The total and arrows fade a second after the last tap.
+- On a supported iPhone or iPad, start playback in the editor, full screen or the Export
+  preview and go Home to keep watching in **Picture in Picture**. The editor's floating
+  window shows the edited video at its original framing. Preview zoom, captions and
+  callouts drawn over the editor stay in the app. Export shows the finished file.
+  If needed, enable **Settings → General → Picture in Picture → Start PiP Automatically**.
+- Tap the speed beside **Play** to choose **0.5×**, **0.75×**, **1×**, **1.25×**, **1.5×**,
+  **1.75×**, **2×**, **2.5×** or **3×**. Choose **Custom** to enter a speed from 0.5× to 3×
+  with up to two decimal places. The editor, full-screen player and Export preview share
+  your choice across projects and app restarts. The initial speed is 1×.
+- Hold the full-screen picture for a temporary **2×**. Lift your finger to resume at the
+  selected speed or return to pause. Narration records at 1×. Preview speed leaves clip speed
+  edits and the exported video unchanged.
+- Pinch the preview to zoom in up to 4× while playing or paused. Drag an empty part of the picture to look around.
+  For one-handed use, tap the magnifying glass beside Play for zoom buttons, direction arrows and **Fit**.
+  Zoom affects only the preview. Your crop, timeline scale and exported video stay the same.
 - Editor Close, contextual tools (including Split), Undo/Redo and compact Export share one lower toolbar.
-  Recorder Close/Export and export Close are lower too. See the
+  The recorder keeps **Close** and **More → Export** at the bottom. Export also has a lower **Close** button. See the
   [one-handed navigation audit](docs/one-handed-navigation.md) for scope, remaining gesture/sheet
   work and validation requirements.
 - Long-press **Undo** or **Redo** in the editor, or tap the history button between them, to see upcoming steps in order. Tap an entry with a beat and time to move the playhead there. Then tap **Undo** or **Redo** when you’re ready to apply the first step in that list.
 - Per-clip trim and transforms are saved as settings over the untouched source and rendered at export
-- In **Tracks**, tap the target button to add a spotlight, the filmstrip to insert videos or photos, or the microphone to open Voiceover at the playhead.
-- The **+** at the right edge opens the full Add menu in both views. **Add Spotlight** comes first, the video sources are grouped in the middle, and **Voiceover** comes last. Choose **Capture** to open the camera at the insertion point. **Cards** inserts at the nearest clip boundary without splitting: before the clip in its first half, after it in its second half, and after it at the midpoint. **Tracks** inserts at the exact playhead. At the end, either view appends a new clip/beat to the existing Pulse.
+- In **Tracks** and **Cards**, tap **Camera** on the left to take photos or record video. On the right, the picture button opens **Videos and photos**. Tap **Screen** above it to record another app. On iPhone, confirm **Start Broadcast** in the iOS sheet and return to Pulse to stop recording.
+- In **Tracks**, **Add Spotlight** sits above Camera and **Narrate** below it. The microphone opens [narration controls](docs/voiceover.md). Choose **This beat** to hold the picture as you speak or **Across beats** to keep cuts in place.
+- In **Tracks**, tap the speaker on a waveform or narration bar to [mute that beat or recording](docs/voiceover.md#controlling-audio). A crossed-out speaker means muted. A dash means there’s no audio.
+- The **+** below the picture button opens the full menu in either view, including **Other Pulse** and **Paste** when available. Shortcuts and menu items use the same insertion point. **Cards** inserts at the nearest clip boundary, with a midpoint tie going after the clip. **Tracks** inserts at the exact playhead. At the end, either view appends a new beat.
 - In Tracks, adding X inside A produces **A-left → X → A-right**, with both halves sharing the source video. One Undo restores A and removes X; Redo restores the insertion. Canceling or failing before the first new clip commits leaves A unsplit.
 - Each split half keeps its own source bounds: trim handles and Reset cannot reveal the sibling's footage. Reset clears that half's transforms and speed without rejoining the clip.
 - To split without adding media, move the playhead inside a clip and tap **Split** on the main toolbar; opening Edit or selecting a clip is unnecessary. Split is also available in the clip toolbar. It works in Cards and Tracks views, preserves the clip's edits and captions, and supports one-step Undo/Redo. Split is disabled at clip boundaries and the end.
@@ -221,7 +253,7 @@ The server side lives in [`pulsevault-mieweb/`](pulsevault-mieweb/): a Fastify p
 Requires **Node.js ≥ 24.3.0** (the `engines` field in `package.json`; CI uses Node 24).
 
 ```bash
-# 1. Clone with the PulseVault submodule (or, in an existing clone: git submodule update --init)
+# 1. Clone with the PulseVault and pulse-editor submodules (existing clone: git submodule update --init)
 git clone --recurse-submodules https://github.com/mieweb/pulse.git && cd pulse
 
 # 2. Install dependencies
@@ -232,6 +264,11 @@ npm run ios       # or: npm run android
 ```
 
 Pulse uses native modules (VisionCamera, Whisper, FFmpeg), so it needs a **dev build**, not Expo Go.
+
+Preview speed and iOS Picture in Picture use the native `PulsePreview` bindings.
+Run `git submodule update --init modules/pulse-editor` after pulling this change.
+For an existing iOS project run `npx expo prebuild --platform ios` to pick up the audio
+background mode, then rebuild with `npm run ios`. On Android rebuild with `npm run android`.
 
 For Xcode 27 builds, `plugins/with-ios-scene-lifecycle.js` enables Expo's existing scene
 delegate during prebuild. iOS 27 requires this lifecycle for apps built with its SDK;
@@ -252,6 +289,10 @@ are both version 27 or later; an older fallback stops the build. This addresses
 Apple's ITMS-90725 SDK warning and the April 2027 upload requirement. Run the workflow
 with `upload_to_testflight=false` to validate an archive, then enable upload on `main`
 for the next TestFlight build. Signing continues to use the existing read-only match profiles.
+
+After testing, use [Submit to App Store](.github/workflows/submit-to-app-store.yml) on `main`
+to send the selected TestFlight build to Apple for review. The [release guide](docs/app-store.md)
+covers previewing What's New, submitting the update and releasing it manually after approval.
 
 The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this app is built against. It holds the protocol JSON Schemas that `src/features/upload/core/protocol.gen.ts` is generated from, and it is the server used by the integration suite (see [Testing](#testing)).
 
@@ -275,22 +316,23 @@ PulseKit is Pulse packaged for other apps: a Capacitor or Cordova app opens Puls
 record, edit or export one video, and gets one result back. Pulse then uploads the video to the
 app's own server through PulseVault, carrying on after Pulse closes and with the phone locked, or
 hands the app the finished MP4 instead. The app's own screens list each signed-in person's drafts
-and their upload states without opening Pulse. It runs on iPhone with iOS 16.4 or later, and, in a
-Capacitor app, on Android phones with Android 7.0 or later ([Android setup](docs/embedding/android.md)).
-The Cordova plugin's Android side is still a stub: `isAvailable()` is false there, and the app shows
-its own fallback.
+and their upload states without opening Pulse. Both plugins support iPhone with iOS 16.4 or later
+and Android phones with Android 10 or later ([Android setup](docs/embedding/android.md)).
+For Cordova, use the [source packages](docs/embedding/cordova.md) until the next release.
+The 0.1.0 plugin has an Android stub and a CocoaPods loading error.
 
-| Package                                                        | Used by        | What it is                                                         |
-| -------------------------------------------------------------- | -------------- | ------------------------------------------------------------------ |
-| [`@mieweb/pulse-embed`](embed/packages/pulse-embed/)           | Every host     | The client your page calls, its types, React hooks and a test fake |
-| [`@mieweb/capacitor-pulse`](embed/packages/capacitor-pulse/)   | Capacitor 8    | The native plugin: Swift Package Manager on iOS, Maven on Android  |
-| [`cordova-plugin-pulse`](embed/packages/cordova-plugin-pulse/) | cordova-ios 8+ | The native plugin, through CocoaPods                               |
+| Package                                                        | Used by     | What it is                                                         |
+| -------------------------------------------------------------- | ----------- | ------------------------------------------------------------------ |
+| [`@mieweb/pulse-embed`](embed/packages/pulse-embed/)           | Every host  | The client your page calls, its types, React hooks and a test fake |
+| [`@mieweb/capacitor-pulse`](embed/packages/capacitor-pulse/)   | Capacitor 8 | The native plugin: Swift Package Manager on iOS, Maven on Android  |
+| [`cordova-plugin-pulse`](embed/packages/cordova-plugin-pulse/) | Cordova     | The native plugin through CocoaPods on iOS and Maven on Android    |
 
-The three are published together, at one version, as release candidates (prereleases) on the npm
-`rc` tag. In a Capacitor app:
+Keep the client and plugin at the same version. Until npm publication, install from the
+[GitHub Release](docs/embedding/README.md#versions). For Capacitor 8 with PulseKit 0.1.0:
 
 ```sh
-npm install --save-exact @mieweb/pulse-embed@rc @mieweb/capacitor-pulse@rc
+BASE=https://github.com/mieweb/pulse/releases/download/pulsekit-v0.1.0
+npm install --save-exact "$BASE/mieweb-pulse-embed-0.1.0.tgz" "$BASE/mieweb-capacitor-pulse-0.1.0.tgz"
 npx cap sync ios
 ```
 

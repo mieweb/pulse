@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { useStatusBarTop } from '@/core/status-bar/status-bar';
+import { statusBarAppearance } from '@/core/status-bar/status-bar-stack';
 import { useThemeMode } from '@/hooks/use-theme';
 
 import type { UiSender } from './messaging';
@@ -16,7 +17,7 @@ import type { UiSender } from './messaging';
 export function EmbedStatusBar({ ui }: { ui: UiSender }): null {
   const top = useStatusBarTop();
   const fallback = useThemeMode() === 'dark' ? 'light' : 'dark';
-  const style = top ?? fallback;
-  useEffect(() => ui({ statusBar: style, statusBarHidden: false }), [ui, style]);
+  const { style, hidden } = statusBarAppearance(top, fallback);
+  useEffect(() => ui({ statusBar: style, statusBarHidden: hidden }), [ui, style, hidden]);
   return null;
 }

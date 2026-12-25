@@ -1,5 +1,6 @@
 import { expect, it } from '@jest/globals';
 import { makeFollowTrack, sliceFollowTrack } from '@/core/media/callout-follow';
+import { stabilizationGeometry } from '@/core/media/stabilization-follow';
 import type { Callout } from '@/db/callouts';
 import type { Segment } from '@/db/schema';
 import { makeExportOverlays } from '@/features/export/export-overlays';
@@ -382,6 +383,29 @@ it('hides one second into each temporary loss in playback time and shows the fir
   ]);
   expect(project(2).motion).toEqual(project(2, true).motion);
   expect(project(0.5).motion?.[1]).toMatchObject({ ms: 1274.5, visible: false });
+
+  // The held point moves with the camera during a loss, without resetting its timeout.
+  const stabilization = JSON.stringify(
+    stabilizationGeometry(
+      [
+        { ms: 0, x: 0, y: 0, w: 0.5 },
+        { ms: 300, x: 0.125, y: 0, w: 0.5 },
+      ],
+      1080,
+      1920,
+    ),
+  );
+  const visible = { starts: [0], totalMs: 3000 };
+  const [stabilized] = layoutCallouts([tracked], [{ ...other, stabilization }], visible);
+  expect(stabilized.motion?.slice(0, 3)).toMatchObject([
+    { ms: 0, x: 0.5, visible: true },
+    { ms: 300, x: 0.25, visible: true },
+    { ms: 1137.25, visible: false },
+  ]);
+  expect(stabilized.review).toEqual(normal.review);
+  const broken = { ...other, stabilization: '{"cropPath":{"version":42}}' };
+  const fixed = { ...tracked, id: 'fixed', follow: undefined };
+  expect(layoutCallouts([tracked, fixed], [broken], visible).map((c) => c.id)).toEqual(['fixed']);
 
   // Fractional PTS that are exactly one second apart must not produce a transparent frame.
   const oneSecond = makeFollowTrack(meta, [

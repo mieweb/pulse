@@ -18,6 +18,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { EDGE_SLACK, nextPageStart, partialChildren, type Span } from './tool-row-fit';
 import { speedLabel } from './timeline-geometry';
+import type { ClipAudio } from './track-audio';
 
 export const TOOLBAR_HEIGHT = 60;
 const FLIP_ICON = 'arrow.left.and.right.righttriangle.left.righttriangle.right';
@@ -33,6 +34,7 @@ type Tool = {
   onPress: () => void;
   disabled?: boolean;
   destructive?: boolean;
+  muted?: boolean;
   /** Working on it: a spinner in place of the glyph (still tappable). */
   busy?: boolean;
   /** A tip's anchor, laid over the glyph. */
@@ -41,7 +43,7 @@ type Tool = {
 
 function ToolButton({ tool }: { tool: Tool }) {
   const theme = useTheme();
-  const color = tool.destructive ? Accent : theme.text;
+  const color = tool.destructive || tool.muted ? Accent : theme.text;
   return (
     <Pressable
       onPress={tool.onPress}
@@ -49,7 +51,7 @@ function ToolButton({ tool }: { tool: Tool }) {
       accessibilityRole="button"
       accessibilityLabel={tool.accessibilityLabel ?? tool.label}
       accessibilityHint={tool.accessibilityHint}
-      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy }}
+      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy, selected: tool.muted }}
       style={({ pressed }) => [
         styles.tool,
         tool.disabled && styles.disabled,
@@ -199,8 +201,8 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 type Props = {
   beatTitle: string | null;
   onTitle?: () => void;
-  muted: boolean;
-  onNarrate?: () => void;
+  audio: ClipAudio;
+  muteDisabled: boolean;
   speed: number;
   editable: boolean;
   edited: boolean;
@@ -209,30 +211,39 @@ type Props = {
   onSplit: () => void;
   onFlip: () => void;
   onRotate: () => void;
+  stabilized?: boolean;
+  onStabilize?: () => void;
   onCrop: () => void;
   onMute: () => void;
   onSpeed: () => void;
+  onCopy: () => void;
+  onDuplicate?: () => void;
   onReset: () => void;
   onDelete: () => void;
   /** Leave edit mode. */
   onDone: () => void;
 };
 
+function clipAudioTool(p: Props): Tool {
+  if (p.audio === 'missing') {
+    return { key: 'mute', label: 'No audio', icon: 'minus', disabled: true, onPress: p.onMute };
+  }
+  const muted = p.audio === 'muted';
+  return {
+    key: 'mute',
+    label: muted ? 'Unmute' : 'Mute',
+    accessibilityLabel: muted ? 'Unmute clip' : 'Mute clip',
+    icon: muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
+    muted,
+    onPress: p.onMute,
+    disabled: p.muteDisabled,
+  };
+}
+
 /** Frequent edits come first; ✓ and the tools scroll together across the full row. */
 export function ClipToolbar(p: Props) {
   const theme = useTheme();
   const tools: Tool[] = [
-    ...(p.onNarrate
-      ? [
-          {
-            key: 'narrate',
-            label: 'Narrate',
-            accessibilityLabel: 'Narrate this still',
-            icon: 'mic.fill' as const,
-            onPress: p.onNarrate,
-          },
-        ]
-      : []),
     {
       key: 'title',
       label: 'Beat title',
@@ -240,6 +251,7 @@ export function ClipToolbar(p: Props) {
       onPress: () => p.onTitle?.(),
       disabled: !p.onTitle,
     },
+    clipAudioTool(p),
     {
       key: 'delete',
       label: 'Delete',
@@ -258,21 +270,39 @@ export function ClipToolbar(p: Props) {
       disabled: !p.editable,
     },
     {
+      key: 'duplicate',
+      label: 'Duplicate',
+      accessibilityLabel: 'Duplicate beat',
+      icon: 'doc.on.doc',
+      onPress: () => p.onDuplicate?.(),
+      disabled: !p.onDuplicate,
+    },
+    {
+      key: 'copy',
+      label: 'Copy',
+      accessibilityLabel: 'Copy beat',
+      icon: 'doc.on.doc',
+      onPress: p.onCopy,
+    },
+    {
       key: 'reset',
       label: 'Reset',
       icon: 'arrow.counterclockwise',
       onPress: p.onReset,
       disabled: !p.edited,
     },
+    ...(p.onStabilize
+      ? [
+          {
+            key: 'stabilize',
+            label: p.stabilized ? 'Edit stabilization' : 'Stabilize',
+            text: p.stabilized ? '🔒' : '◎',
+            onPress: p.onStabilize,
+            disabled: !p.editable,
+          },
+        ]
+      : []),
     { key: 'crop', label: 'Crop', icon: 'crop', onPress: p.onCrop, disabled: !p.editable },
-    {
-      key: 'mute',
-      label: p.muted ? 'Unmute' : 'Mute',
-      accessibilityLabel: p.muted ? 'Unmute clip' : 'Mute clip',
-      icon: p.muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
-      onPress: p.onMute,
-      disabled: !p.editable,
-    },
     { key: 'flip', label: 'Flip', icon: FLIP_ICON, onPress: p.onFlip, disabled: !p.editable },
     {
       key: 'rotate',

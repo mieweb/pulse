@@ -2,14 +2,19 @@ import { describe, expect, it } from '@jest/globals';
 
 import type { Segment } from '@/db/schema';
 import {
+  bakedAudioEdit,
   canonicalEdit,
+  canNarrateStill,
+  canStabilizeBeat,
   clipRender,
   editTimelineMs,
+  editWithPictureHold,
   effFile,
   effMs,
   indexAtGlobalMs,
   parseEdit,
   resetSegmentEdit,
+  retainedPictureHold,
   segmentDefaults,
   segmentEditValue,
   segmentOffsets,
@@ -45,6 +50,18 @@ const edit = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
+it('excludes photos from stabilization even when trimmed, retimed or already stabilized', () => {
+  const photo = seg({ stillImage: 'photo.jpg' });
+  expect(canNarrateStill(photo)).toBe(true);
+  expect(canStabilizeBeat(photo)).toBe(false);
+  expect(canStabilizeBeat({ ...photo, editState: edit({ speed: 2 }) })).toBe(false);
+  const stabilized = { stabilization: '{}', stabilizationSource: 'retained.mp4' };
+  expect(canStabilizeBeat({ ...photo, ...stabilized })).toBe(false);
+  expect(canNarrateStill({ ...photo, ...stabilized })).toBe(false);
+  expect(canStabilizeBeat(seg({}))).toBe(true);
+  expect(canStabilizeBeat(seg(stabilized))).toBe(true);
+});
+
 describe('clipRender', () => {
   it('plays an unedited clip whole', () => {
     expect(clipRender(seg({}))).toMatchObject({ file: 'orig.mp4', inMs: 0, outMs: 1000, speed: 1 });
@@ -79,6 +96,21 @@ describe('clipRender', () => {
       seg({ editedFilename: 'edit.mp4', editedDurationMs: 400, editState: edit() }),
     );
     expect(r).toMatchObject({ file: 'edit.mp4', inMs: 0, outMs: 400, speed: 1, rotation: 0 });
+  });
+
+  it('keeps a baked movie muted through a picture hold copy and retains the hold on unmute', () => {
+    const movie = seg({ editedFilename: 'baked.mp4', editedDurationMs: 400, holdEndMs: 300 });
+    const held = { ...movie, editState: editWithPictureHold(movie, 100) };
+    const muted = { ...held, editState: bakedAudioEdit(held, true) };
+    expect(retainedPictureHold(muted)).toBe(100);
+
+    const copy = { ...muted, id: 'copy', editState: editWithPictureHold(muted, 300) };
+    expect(clipRender(copy)).toMatchObject({ file: 'baked.mp4', outMs: 400, muted: true });
+    expect(retainedPictureHold(copy)).toBe(300);
+    const audible = { ...copy, editState: bakedAudioEdit(copy, false) };
+    expect(clipRender(audible)).toEqual(clipRender(movie));
+    expect(retainedPictureHold(audible)).toBe(300);
+    expect(audible.editState).toBe(editWithPictureHold(movie, 300));
   });
 
   it('treats an unusable editState as unedited and clamps the window to the source', () => {

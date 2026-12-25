@@ -6,8 +6,11 @@ host warnings and name entry can use a scrolling fallback with a keyboard-aware 
 the bottom Back control stays outside that scroll view. Secondary actions wrap and have 44-point tap targets.
 
 The preview opens paused. The visible Play/Pause button has a native accessibility label and
-works alongside the native seek controls. Leaving the screen, opening Share or Send, or
-backgrounding the app pauses playback; returning waits for Play. Playback completion retains
+works alongside the native seek controls. Leaving the screen or opening Share or Send pauses
+playback. On supported standalone iOS devices a playing preview can now continue in
+[Picture in Picture](../one-handed-navigation.md#inspecting-the-playback-preview).
+The original background-pause checks below still apply when Picture in Picture is unavailable.
+Playback completion retains
 the existing silent seek back to the start. Regeneration remounts a paused player. Captions and
 export/send rules are unchanged.
 

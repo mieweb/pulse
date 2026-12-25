@@ -2,8 +2,15 @@ import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 
-import { anchorFromRouteParam, returnEditorTo } from '@/core/clip-anchor';
+import {
+  anchorFromRouteParam,
+  anchorToRouteParam,
+  type ClipAnchor,
+  returnEditorTo,
+} from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
+import { remote } from '@/features/desktop-remote/session';
+import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
 import { editAnchor } from '@/features/recorder/insert-point';
 import { peekRecorderPlace, takeRecorderPlace } from '@/features/recorder/link-place';
 import { RecorderScreen } from '@/features/recorder/recorder-screen';
@@ -11,17 +18,31 @@ import { rememberCaptureProject, screenBeatInbox } from '@/features/screen-captu
 import { screenCapturePort } from '@/features/screen-capture/screen-capture';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
 import { HardwareShutter } from '@/shell/standalone/camera-controls';
-import { closeToHome, editorBelow, editorParams } from '@/shell/standalone/navigation';
+import {
+  closeBlankProject,
+  closeToHome,
+  editorBelow,
+  editorParams,
+} from '@/shell/standalone/navigation';
+
+const recordMac = (draftId: string, anchor: ClipAnchor) =>
+  router.push({
+    pathname: '/desktop-remote',
+    params: { draftId, returnTo: 'recorder', anchor: anchorToRouteParam(anchor) },
+  });
+const hasPendingTransfer = (draftId: string) => remote.snapshot().session?.take?.draft === draftId;
 
 /**
- * The recorder route: params in, the editor and Export pushed over it, ✕ back to the screen
- * under it. Opened from an editor's Add clips (`returnTo=editor`), its Edit goes back to that
+ * The recorder route: params in, the editor and Export pushed over it. For a new blank project
+ * with a beat, ✕ replaces the recorder with Edit. Otherwise ✕ returns to the previous screen.
+ * Opened from an editor's Add clips (`returnTo=editor`), its Edit goes back to that
  * editor rather than pushing another one. `anchor` (`anchorToRouteParam`) is where its clips go in
  * the draft at first. Edit opens the editor where the person was here: the clip tapped, else the
  * insert cursor.
  */
 export default function RecorderRoute() {
   const focused = useIsFocused();
+  const pairedMac = usePairedMac();
   const navigation = useNavigation();
   const placeLabels = usePlaceLabels();
   // A link for a place opens the recorder for that place: a draft made here is recorded for it,
@@ -51,6 +72,8 @@ export default function RecorderRoute() {
       <RecorderScreen
         draftId={draftId}
         newDraft={newDraft}
+        onRecordMac={pairedMac ? recordMac : undefined}
+        hasPendingTransfer={hasPendingTransfer}
         onEdit={(id, at) => {
           // Back to the editor underneath (it shows the new clips, with its undo), its playhead at
           // the clip tapped or the cursor. Without that editor right under it (a restored stack,
@@ -63,9 +86,8 @@ export default function RecorderRoute() {
           }
         }}
         onExport={(id) => router.push({ pathname: '/export', params: { draftId: id } })}
-        // Back to the screen underneath: the editor when it opened this recorder (the flow carries
-        // on there, with the new clips), else Home.
-        onClose={closeToHome}
+        onClose={blankProject === '1' ? closeBlankProject : closeToHome}
+        handleAndroidBack={Platform.OS === 'android'}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.
         screenCapture={screenCapturePort}
         reserveForCapture={focused && blankProject === '1' && screenBeatInbox !== null}

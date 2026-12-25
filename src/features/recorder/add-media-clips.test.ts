@@ -60,10 +60,10 @@ const mockConform = jest.fn<typeof import('@/utils/contract-gate').conformToCont
 jest.mock('@/utils/contract-gate', () => ({
   conformToContract: (...args: Parameters<typeof mockConform>) => mockConform(...args),
 }));
-const mockThumbnail = jest.fn(async (_video: string, _out: string) => false);
+const mockThumbnail = jest.fn<typeof import('@/utils/video').generateThumbnailFile>();
 jest.mock('@/utils/video', () => ({
   getDurationMs: async () => 3000,
-  generateThumbnailFile: (video: string, out: string) => mockThumbnail(video, out),
+  generateThumbnailFile: (...args: Parameters<typeof mockThumbnail>) => mockThumbnail(...args),
   coverFailed: () => {},
   markCoverInFlight: () => {},
 }));
@@ -77,12 +77,20 @@ jest.mock('expo-crypto', () => {
 import { anchorAtSlot, type ClipAnchor, onClipsAdded } from '@/core/clip-anchor';
 import { setClipWriteBarrier } from '@/core/draft-write-barrier';
 import { expoDb } from '@/db/client';
-import { addSegment, createDraft, deleteDraft, segmentsForDraft } from '@/db/drafts';
+import {
+  addSegment,
+  createDraft,
+  deleteDraft,
+  dropTakenOut,
+  segmentsForDraft,
+  takeOutSegments,
+} from '@/db/drafts';
+import { hasLocalReceipt } from '@/db/local-settings';
 import { env } from '@/test-support/expo-fs-node';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import { canNarrateStill, renderKey } from '@/utils/segment-window';
 import { isStillImagePath } from '@/utils/media-paths';
-import { storeClip } from './add-external-clip';
+import { addExternalClip, storeClip } from './add-external-clip';
 import { addMediaClips, type PickedMedia } from './add-media-clips';
 /* eslint-enable import/first */
 
@@ -150,6 +158,52 @@ function video(name: string): PickedMedia {
   return { uri: `file://${path}`, type: 'video' };
 }
 const signal = () => new AbortController().signal;
+
+describe('retriable clip deliveries', () => {
+  it('retains the last committed delivery across Undo and replaces it only with the next delivery', async () => {
+    const draft = await createDraft();
+    const key = 'test.lastTake';
+    const deliver = (id: string) =>
+      addExternalClip(video(id).uri, draft, id, {
+        signal: signal(),
+        localReceiptKey: key,
+      });
+    await deliver('first-take');
+    const taken = await takeOutSegments(['first-take']);
+    expect(ids(draft)).toEqual([]);
+    expect(hasLocalReceipt(key, 'first-take')).toBe(true);
+    await dropTakenOut(taken!);
+    await addExternalClip(video('ordinary').uri, draft, 'ordinary', { signal: signal() });
+    expect(hasLocalReceipt(key, 'first-take')).toBe(true);
+    await deliver('next-take');
+    expect(hasLocalReceipt(key, 'first-take')).toBe(false);
+    expect(hasLocalReceipt(key, 'next-take')).toBe(true);
+  });
+
+  it('rolls back the clip and does not announce an addition when the receipt cannot commit', async () => {
+    const draft = await abc();
+    const before = await segmentsForDraft(draft);
+    const added = jest.fn();
+    const stop = onClipsAdded(added);
+    conn.runSync(`CREATE TRIGGER reject_receipt BEFORE INSERT ON local_settings
+      WHEN NEW.key = 'test.failedTake' BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END`);
+    try {
+      await expect(
+        addExternalClip(video('failed').uri, draft, 'failed', {
+          signal: signal(),
+          localReceiptKey: 'test.failedTake',
+          anchor: { before: before[1].id },
+        }),
+      ).rejects.toThrow(/receipt write failed|local_settings/);
+      expect(await segmentsForDraft(draft)).toEqual(before);
+      expect(hasLocalReceipt('test.failedTake', 'failed')).toBe(false);
+      expect(added).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      conn.runSync('DROP TRIGGER reject_receipt');
+    }
+  });
+});
 
 describe('addMediaClips', () => {
   it('retains each full photo after the picker releases it and leaves videos at their own length', async () => {
@@ -442,6 +496,52 @@ describe('addMediaClips', () => {
     });
     expect(result).toMatchObject({ cancelled: false, skipped: [] });
     expect(result.added).toHaveLength(1);
+  });
+});
+
+describe('stabilized beat covers', () => {
+  it.each(['replace', 'copy'])('renders the retained edit for %s', async (action) => {
+    const draftId = await createDraft();
+    const editState = JSON.stringify({
+      startMs: 750,
+      endMs: 2750,
+      speed: 1,
+      rotation: 1,
+      flipped: true,
+      crop: { x: 0.2, y: 0.1, w: 0.5, h: 0.7 },
+    });
+    await addSegment(draftId, {
+      id: `${draftId}-original`,
+      originalFilename: `drafts/${draftId}/segments/source.mp4`,
+      durationMs: 3000,
+      editedDurationMs: 2000,
+      editState,
+    });
+    const [source] = await segmentsForDraft(draftId);
+    const original = join(env.docDir, source.originalFilename);
+    mkdirSync(dirname(original), { recursive: true });
+    writeFileSync(original, 'original');
+    const segmentId = `${draftId}-stabilized`;
+    mockThumbnail.mockImplementation(async (_video, out) => {
+      writeFileSync(out.replace(/^file:\/\//, ''), 'cover');
+      return true;
+    });
+    await storeClip(video('stabilized').uri, {
+      draftId,
+      segmentId,
+      replace: action === 'replace' ? { id: source.id, sourceKey: renderKey(source) } : undefined,
+      copyEdits: source,
+      owned: false,
+      signal: signal(),
+      anchor: { at: 'end' },
+    });
+    const stored = (await segmentsForDraft(draftId)).find((row) => row.id === segmentId)!;
+    expect(stored.editState).toBe(editState);
+    expect(mockThumbnail).toHaveBeenCalledWith(
+      expect.stringContaining(stored.originalFilename),
+      expect.stringContaining(stored.thumbnail!),
+      { editState, startMs: 750 },
+    );
   });
 });
 

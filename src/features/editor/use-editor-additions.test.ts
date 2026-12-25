@@ -4,6 +4,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import {
   expectClipsAdded,
   noteClipsAdded,
+  returnEditorTo,
   takeClipsAdded,
   takeClipSplits,
   type ClipAnchor,
@@ -69,8 +70,9 @@ jest.mock('@/db/drafts', () => ({
 jest.mock('@/features/recorder/from-another-pulse', () => ({
   useFromAnotherPulse: () => ({ action: null, sheet: null }),
 }));
+let mockScreen = { phase: 'idle', starting: false, importing: false };
 jest.mock('@/features/recorder/screen-take', () => ({
-  useScreenTake: () => ({ phase: 'idle', importing: false }),
+  useScreenTake: () => mockScreen,
 }));
 type ImportOptions = { onWriting: (id: string) => void };
 const mockImport =
@@ -94,6 +96,7 @@ const mockEnd = jest.fn<(key: string) => void>();
 const mockRecord =
   jest.fn<(ids: string[], splits?: readonly SplitReceipt[], key?: string) => void>();
 const mockSeek = jest.fn();
+let transportIntent: number;
 const clip = (id: string) => ({
   id,
   edit: {
@@ -152,6 +155,8 @@ beforeEach(() => {
   mockIndex = 0;
   mockEffects = [];
   mockId = 0;
+  transportIntent = 0;
+  mockScreen = { phase: 'idle', starting: false, importing: false };
   cleanups = [];
   converting = gate();
   mockImport.mockImplementation(() => converting.promise);
@@ -165,6 +170,7 @@ beforeEach(() => {
     focused: true,
     view: 'timeline',
     previewReady: true,
+    getTransportIntent: () => transportIntent,
     pause: () => {},
     seekTo: mockSeek,
     recordAdded: mockRecord,
@@ -180,6 +186,183 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('recorder timeline preview', () => {
+  it('leaves a newer selection alone when the native timeline becomes ready', () => {
+    props = { ...props, playOnOpen: true, previewReady: false };
+    render();
+    transportIntent++;
+    props = { ...props, previewReady: true, clips: [clip('a'), clip('b')] };
+    render();
+    expect(mockSeek).not.toHaveBeenCalled();
+  });
+
+  it.each(['return', 'fallback'] as const)(
+    'a scrub before the %s cancels Play without dropping the added beat from Undo',
+    (when) => {
+      const leaveEditMode = jest.fn();
+      props = { ...props, focused: false, leaveEditMode };
+      render();
+      noteClipsAdded({ draftId: 'd', segmentIds: ['new'] });
+      returnEditorTo('d', { before: 'a', previewClipIds: ['a', 'new'] });
+      props.focused = true;
+      render();
+      if (when === 'fallback') jest.advanceTimersByTime(0);
+      transportIntent++;
+      jest.advanceTimersByTime(2000);
+      expect(mockRecord).toHaveBeenCalledWith(['new'], [], undefined);
+      if (when === 'return') expect(leaveEditMode).not.toHaveBeenCalled();
+      props.clips = [clip('a'), clip('new')];
+      render();
+      expect(mockSeek).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ignores the empty-editor reset and captures fresh intent on a later camera return', () => {
+    props = { ...props, playOnOpen: true, clips: [], previewReady: false };
+    render();
+    transportIntent++;
+    props = { ...props, clips: [clip('a')], previewReady: true };
+    render();
+    expect(mockSeek).toHaveBeenCalledWith(0, { playOnLanding: true });
+    transportIntent++;
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a', previewClipIds: ['a'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockSeek).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens at zero and plays only once, after native readiness and focus', () => {
+    props = { ...props, playOnOpen: true, focused: false, previewReady: false };
+    render();
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(6000);
+    expect(mockSeek).not.toHaveBeenCalled();
+    props.previewReady = true;
+    render();
+    expect(mockSeek).toHaveBeenCalledWith(0, { playOnLanding: true });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    props.focused = false;
+    render();
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to a mounted editor, waits for its new first beat and keeps Undo', () => {
+    props.focused = false;
+    render();
+    noteClipsAdded({ draftId: 'd', segmentIds: ['new'] });
+    returnEditorTo('d', { before: 'new', previewClipIds: ['new', 'a'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockRecord).toHaveBeenCalledWith(['new'], [], undefined);
+    expect(mockSeek).not.toHaveBeenCalled();
+    props = { ...props, clips: [clip('new'), clip('a')], previewReady: false };
+    render();
+    expect(mockSeek).not.toHaveBeenCalled();
+    props.previewReady = true;
+    render();
+    expect(mockSeek).toHaveBeenCalledWith(0, { playOnLanding: true });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start the old native item when the first beat is unchanged', () => {
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a', previewClipIds: ['a', 'b'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockSeek).not.toHaveBeenCalled();
+    props = { ...props, clips: [clip('a'), clip('b')] };
+    render();
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(2000);
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays the latest native-ready list if an edit superseded the recorder order', () => {
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a', previewClipIds: ['a', 'gone'] });
+    props.focused = true;
+    render();
+    jest.advanceTimersByTime(2000);
+    expect(mockSeek).toHaveBeenCalledWith(0, { playOnLanding: true });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a pending play request on blur, and an ordinary edit remains paused', () => {
+    props = { ...props, playOnOpen: true, previewReady: false };
+    render();
+    props.focused = false;
+    render();
+    returnEditorTo('d', { before: 'a' });
+    props = { ...props, focused: true, previewReady: true };
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockSeek.mock.calls).toEqual([[0]]);
+  });
+});
+
+describe('paired Mac display', () => {
+  it('waits for openOver, preserves the exact cut and records the returned clip and split together', () => {
+    const onRecordMac = jest.fn();
+    const openOver = jest.fn<(go: () => void) => void>();
+    const pause = jest.fn();
+    props = { ...props, openOver, onRecordMac, pause };
+    const mac = render().actions.find((action) => action.label === 'Mac display')!;
+    expect(mac.icon).toBe('desktopcomputer');
+    mac.onPress();
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(onRecordMac).not.toHaveBeenCalled();
+    openOver.mock.calls[0][0]();
+    expect(onRecordMac).toHaveBeenCalledWith('d', {
+      before: 'a',
+      split: { sourceMs: 1000, sourceKey: 'a', rightId: 'id-1', offsetMs: 1000 },
+    });
+
+    props = { ...props, focused: false };
+    render();
+    const receipt = split('mac-take');
+    noteClipsAdded({ draftId: 'd', segmentIds: ['mac-take'], split: receipt });
+    expect(mockRecord).not.toHaveBeenCalled();
+    props = {
+      ...props,
+      focused: true,
+      clips: ['a', 'mac-take', 'right'].map(clip),
+      layout: { starts: [0, 1000, 3000], totalMs: 6000 },
+    };
+    render();
+    jest.advanceTimersByTime(0);
+    expect(mockRecord).toHaveBeenCalledWith(['mac-take'], [receipt], undefined);
+    expect(mockSeek).toHaveBeenCalledWith(3000);
+  });
+
+  it('omits Mac display without pairing and while a phone screen take is active', () => {
+    const mac = () => render().actions.find((action) => action.key === 'mac-display');
+    expect(mac()).toBeUndefined();
+    props.onRecordMac = jest.fn();
+    for (const busy of [
+      { starting: true },
+      { phase: 'live' },
+      { phase: 'stopping' },
+      { importing: true },
+    ]) {
+      mockScreen = { phase: 'idle', starting: false, importing: false, ...busy };
+      expect(mac()).toBeUndefined();
+    }
+    mockScreen = { phase: 'idle', starting: false, importing: false };
+    expect(mac()).toBeDefined();
+  });
 });
 
 describe('editor media batch ownership', () => {

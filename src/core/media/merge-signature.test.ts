@@ -87,11 +87,12 @@ describe('narration export freshness', () => {
   const mix = { takes: [take], sourceMuted: false, voiceoverMuted: false };
   const signature = exportSignature(clips, audio, mix);
 
-  it('includes narration placement, source trim and both saved track mute settings', () => {
+  it('includes narration placement, source trim, take mute and legacy track settings', () => {
     for (const changed of [
       { ...mix, sourceMuted: true },
       { ...mix, voiceoverMuted: true },
       { ...mix, takes: [] },
+      { ...mix, takes: [{ ...take, muted: true }] },
       { ...mix, takes: [{ ...take, startMs: 1500 }] },
       { ...mix, takes: [{ ...take, trimStartMs: 200 }] },
       { ...mix, takes: [{ ...take, trimEndMs: 5000 }] },
@@ -113,5 +114,8 @@ describe('narration export freshness', () => {
     expect(
       exportSignature(clips, audio, { takes: [], sourceMuted: false, voiceoverMuted: false }),
     ).toBe(exportSignature(clips, audio));
+    expect(exportSignature(clips, audio, { ...mix, takes: [{ ...take, muted: true }] })).toBe(
+      exportSignature(clips, audio),
+    );
   });
 });

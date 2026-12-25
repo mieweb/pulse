@@ -5,6 +5,7 @@ import { copyCallouts } from '@/core/media/callout';
 import { holdMediaPaths } from '@/core/media-holds';
 import { projectEditLayout } from '@/core/media/voiceover-layout';
 import {
+  audibleVoiceoverParts,
   captureVoiceoverAnchor,
   continuousVoiceoverParts,
   narratedVideoEnd,
@@ -165,6 +166,7 @@ function pictureRows(
   draftId: string,
   files: Map<string, string>,
   transcripts: ClipTranscript[],
+  muteSource: boolean,
 ) {
   const rows: Segment[] = [];
   const words: ClipTranscript[] = [];
@@ -177,6 +179,7 @@ function pictureRows(
       JSON.stringify({
         ...settings,
         ...source,
+        muted: muteSource || settings.muted,
         baseWindow: retainedBaseWindow(segment, source, piece.holdEndMs),
       }),
     )!;
@@ -189,6 +192,9 @@ function pictureRows(
       voiceoverLineage: null,
       holdEndMs: piece.holdEndMs || null,
       originalFilename: destination,
+      stabilizationSource: segment.stabilizationSource
+        ? files.get(segment.stabilizationSource)!
+        : null,
       stillImage: segment.stillImage ? files.get(segment.stillImage)! : null,
       durationMs: segment.editedFilename
         ? (segment.editedDurationMs ?? segment.durationMs)
@@ -240,6 +246,8 @@ function narrationRows(
   const rows: VoiceoverTake[] = [];
   for (const { parts, ...take } of placeVoiceoverTakes(source.takes, source.segments, layout)) {
     const owner = narratedVideoEnd(take.pictureAnchor);
+    // Keep the link across disjoint windows and later copies, even if media paths change.
+    const recordingId = take.recordingId ?? Crypto.randomUUID();
     let firstPart = 0;
     for (const run of runs) {
       const groups: VoiceoverPart[][] = [];
@@ -279,6 +287,8 @@ function narrationRows(
         files.set(take.filename, filename);
         const row: VoiceoverTake = {
           ...take,
+          recordingId,
+          muted: source.draft.voiceoverMuted || take.muted,
           id,
           draftId,
           filename,
@@ -397,24 +407,25 @@ export async function applyProjectCut(request: ProjectCutRequest) {
     keptById.get(id)!.push({ ...piece.source, holdEndMs: piece.holdEndMs });
     files.add(clipRender(piece.segment).file);
   }
-  const narration = placeVoiceoverTakes(source.takes, source.segments, layout).filter((take) =>
-    take.parts.some((part) =>
-      pieces.some(
-        ({ timeline }) =>
-          timeline.endMs > part.startMs && timeline.startMs < part.startMs + takeDuration(part),
+  const narration = placeVoiceoverTakes(source.takes, source.segments, layout).filter(
+    (take) =>
+      !source.draft.voiceoverMuted &&
+      audibleVoiceoverParts(take).some((part) =>
+        pieces.some(
+          ({ timeline }) =>
+            timeline.endMs > part.startMs && timeline.startMs < part.startMs + takeDuration(part),
+        ),
       ),
-    ),
   );
-  if (mode === 'narration' && (source.draft.voiceoverMuted || !narration.length))
+  if (mode === 'narration' && !narration.length)
     throw new Error('The edit contains no audible placed narration.');
-  if (!source.draft.voiceoverMuted) narration.forEach((take) => files.add(take.filename));
+  narration.forEach((take) => files.add(take.filename));
   const plans = new Map<string, TimelineCutPlan>();
   for (const segment of source.segments) {
     const kept = keptById.get(segment.id) ?? [];
     const { inMs, outMs, speed, muted } = clipRender(segment);
-    // Source-track mute is a project setting. Silence only retained beats when necessary so
-    // future recordings are unaffected and Undo naturally restores the exact original mix.
-    const muteSource = mode === 'narration' && !source.draft.sourceAudioMuted && !muted;
+    // Muting only the retained beats leaves future recordings alone and makes the cut undoable.
+    const muteSource = mode === 'narration' && !muted;
     if (
       kept.length === 1 &&
       kept[0].startMs === inMs &&
@@ -464,15 +475,25 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
   const { pieces, durationMs } = picturePieces(source, windows, layout);
   const files = new Map<string, string>();
   for (const { segment } of pieces) {
-    for (const file of [clipRender(segment).file, segment.stillImage]) {
+    for (const file of [
+      clipRender(segment).file,
+      segment.stillImage,
+      segment.stabilizationSource,
+    ]) {
       if (!file || files.has(file)) continue;
       const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1] ?? 'mp4';
       files.set(file, `drafts/${draftId}/segments/${Crypto.randomUUID()}.${ext}`);
     }
   }
-  const { rows, words } = pictureRows(pieces, draftId, files, source.transcripts);
+  const { rows, words } = pictureRows(
+    pieces,
+    draftId,
+    files,
+    source.transcripts,
+    mode === 'narration' || source.draft.sourceAudioMuted,
+  );
   const narration = narrationRows(source, layout, pieces, rows, draftId, files);
-  if (mode === 'narration' && (!narration.length || source.draft.voiceoverMuted))
+  if (mode === 'narration' && !narration.some((take) => !take.muted))
     throw new Error('The edit contains no audible placed narration.');
   const release = holdMediaPaths(files.keys());
   try {
@@ -491,8 +512,6 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
           captionY: source.draft.captionY,
           burnCaptions: source.draft.burnCaptions,
           captionsOff: source.draft.captionsOff,
-          sourceAudioMuted: mode === 'narration' || source.draft.sourceAudioMuted,
-          voiceoverMuted: source.draft.voiceoverMuted,
           lastClipNumber: rows.length,
         })
         .run();

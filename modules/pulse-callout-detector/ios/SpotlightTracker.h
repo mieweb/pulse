@@ -22,6 +22,11 @@ SpotlightPoint spotlightLocate(SpotlightTracker *tracker, const uint8_t *luma,
 // source picture's validated point. Keep that picture's original timestamp.
 int spotlightConfirmedPrevious(SpotlightTracker *tracker,
                                SpotlightPoint *point);
+// Source picture that supplied the currently available adaptive template (-1 if absent).
+int spotlightRecentFrame(const SpotlightTracker *tracker);
+// Similarity motion about the image center, encoded axes, normalized translation.
+typedef struct { double dx, dy, roll, scale; int valid; } SpotlightMotion;
+SpotlightMotion spotlightSceneMotion(const SpotlightTracker *tracker);
 void spotlightDestroy(SpotlightTracker *tracker);
 #ifdef __cplusplus
 }

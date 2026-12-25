@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class TrackingRegion : Record {
   @Field var startMs = 0.0
   @Field var endMs = 0.0
+  @Field var includeMotion = false
+  @Field var includeReferences = false
   @Field var referenceMs = 0.0
   @Field var x = 0.0
   @Field var y = 0.0
@@ -23,6 +25,8 @@ class PulseCalloutDetectorModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PulseCalloutDetector")
+    Constant("supportsSceneMotion") { true }
+    Constant("supportsReferenceFrames") { true }
     Function("replaceTrackingRequest") { generation.incrementAndGet() }
     AsyncFunction("trackTarget") { id: Int, uri: String, region: TrackingRegion, promise: Promise ->
       queue.execute {
@@ -30,7 +34,7 @@ class PulseCalloutDetectorModule : Module() {
           val current = { id == generation.get() }
           check(current()) { "Tracking was cancelled." }
           val samples = SpotlightVideo.track(Uri.parse(uri), region.startMs, region.endMs,
-              region.referenceMs, region.x, region.y, current)
+              region.referenceMs, region.x, region.y, current, region.includeReferences, region.includeMotion)
           check(current()) { "Tracking was cancelled." }
           promise.resolve(samples)
         } catch (e: Exception) {

@@ -17,6 +17,43 @@ const SUMS = [
 
 const BASE = 'https://github.com/mieweb/pulse/releases/download/pulsekit-v1.2.3-rc.1';
 
+// CocoaPods evaluates a whole podspec in the Pod module. Running an extracted helper at
+// Ruby's top level misses scoping errors that make a syntactically valid podspec unloadable.
+const hasRuby = spawnSync('ruby', ['-v']).status === 0;
+function evaluatePodspec(text: string, local = '', tmp = os.tmpdir()) {
+  const evaluate = `
+    require 'json'
+    require 'rubygems'
+    module Pod
+      class Spec
+        attr_accessor :name, :version, :summary, :homepage, :author, :source, :platform, :vendored_frameworks
+        def initialize
+          yield self
+        end
+      end
+      def self.load_spec
+        eval(STDIN.read, nil, 'PulseKit.podspec')
+      end
+    end
+    spec = Pod.load_spec
+    puts JSON.generate(
+      source: spec.source, version: spec.version,
+      installable: Gem::Requirement.default.satisfied_by?(Gem::Version.new(spec.version))
+    )
+  `;
+  const run = spawnSync('ruby', ['-e', evaluate], {
+    env: { ...process.env, PULSEKIT_LOCAL: local, TMPDIR: tmp },
+    input: text,
+    encoding: 'utf8',
+  });
+  if (run.status !== 0) throw new Error(run.stderr);
+  return JSON.parse(run.stdout) as {
+    source: { http: string; sha256?: string };
+    version: string;
+    installable: boolean;
+  };
+}
+
 describe('xcframeworksZipSha256', () => {
   it('takes the all-in-one zip’s checksum, not PulseKit’s own', () => {
     expect(xcframeworksZipSha256(SUMS)).toBe(hex('3'));
@@ -32,12 +69,15 @@ describe('xcframeworksZipSha256', () => {
 describe('renderPodspec', () => {
   const text = renderPodspec({ version: '1.2.3-rc.1', baseUrl: BASE, sha256: hex('3') });
 
-  it('downloads the release zip over :http and checks it with :sha256', () => {
-    expect(text).toContain(`PULSEKIT_RELEASE_URL = '${BASE}/PulseKit-xcframeworks.zip'`);
-    expect(text).toContain(`PULSEKIT_RELEASE_SHA256 = '${hex('3')}'`);
-    expect(text).toContain(
-      'return { :http => PULSEKIT_RELEASE_URL, :sha256 => PULSEKIT_RELEASE_SHA256 } if local.empty?',
-    );
+  (hasRuby ? it : it.skip)('evaluates the release source in the Pod module', () => {
+    expect(evaluatePodspec(text)).toEqual({
+      source: { http: `${BASE}/PulseKit-xcframeworks.zip`, sha256: hex('3') },
+      version: '1.2.3-rc.1',
+      installable: true,
+    });
+  });
+
+  it('sets the release version, vendored frameworks and platform', () => {
     expect(text).toContain("s.version = '1.2.3-rc.1'");
     expect(text).toContain("s.vendored_frameworks = '*.xcframework'");
     expect(text).toContain("s.platform = :ios, '15.0'");
@@ -56,6 +96,13 @@ describe('renderPodspec', () => {
 });
 
 describe('the committed PulseKit.podspec', () => {
+  (hasRuby ? it : it.skip)('satisfies the default CocoaPods version requirement', () => {
+    expect(evaluatePodspec(placeholderPodspec())).toMatchObject({
+      version: '0.0.0',
+      installable: true,
+    });
+  });
+
   it('is the generator’s placeholder, so the template has one home', () => {
     const committed = fs.readFileSync(
       path.join(__dirname, '../../packages/cordova-plugin-pulse/PulseKit.podspec'),
@@ -67,17 +114,14 @@ describe('the committed PulseKit.podspec', () => {
 
 describe('the PULSEKIT_LOCAL zip', () => {
   const text = placeholderPodspec();
-  // The podspec's source picker on its own, without CocoaPods.
-  const picker = text.slice(text.indexOf('def pulsekit_source'), text.indexOf('\nend\n') + 5);
-
   it('is named by a fingerprint of the files inside the frameworks, not their folders’ mtimes', () => {
-    expect(picker).not.toContain('File.mtime');
-    expect(picker).toContain('Digest::SHA256.file(full)');
-    expect(picker).toContain('zip = "#{prefix}-#{fingerprint.hexdigest[0, 16]}.zip"');
+    expect(text).not.toContain('File.mtime');
+    expect(text).toContain('Digest::SHA256.file(full)');
+    expect(text).toContain('zip = "#{prefix}-#{fingerprint.hexdigest[0, 16]}.zip"');
   });
 
   // Runs the picker with Ruby and zip, as `pod install` would (both are on macOS and CI's Ubuntu).
-  const tools = ['ruby', 'zip'].every((t) => spawnSync(t, ['-v']).status === 0);
+  const tools = hasRuby && spawnSync('zip', ['-v']).status === 0;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsekit-local-test-'));
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -89,19 +133,7 @@ describe('the PULSEKIT_LOCAL zip', () => {
     fs.writeFileSync(binary, 'build-1');
     const tmp = path.join(root, 'tmp');
     fs.mkdirSync(tmp);
-    const script = path.join(root, 'picker.rb');
-    fs.writeFileSync(
-      script,
-      `require 'digest'\nrequire 'tmpdir'\n${picker}\nputs pulsekit_source[:http]\n`,
-    );
-    const pick = () => {
-      const run = spawnSync('ruby', [script], {
-        env: { ...process.env, PULSEKIT_LOCAL: frameworks, TMPDIR: tmp },
-        encoding: 'utf8',
-      });
-      expect(run.stderr).toBe('');
-      return run.stdout.trim().replace(/^file:\/\//, '');
-    };
+    const pick = () => evaluatePodspec(text, frameworks, tmp).source.http.replace(/^file:\/\//, '');
 
     const first = pick();
     expect(fs.existsSync(first)).toBe(true);

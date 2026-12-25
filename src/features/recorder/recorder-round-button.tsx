@@ -11,6 +11,7 @@ import { CONTROLS_FADE } from './record-button';
 export function RecorderRoundButton({
   onPress,
   disabled,
+  expanded,
   busy = false,
   progress = null,
   label,
@@ -21,6 +22,7 @@ export function RecorderRoundButton({
 }: {
   onPress: () => void;
   disabled: boolean;
+  expanded?: boolean;
   busy?: boolean;
   progress?: number | null;
   /** Screen-reader label. */
@@ -45,7 +47,7 @@ export function RecorderRoundButton({
         hitSlop={2}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityState={{ busy, disabled: disabled || busy }}
+        accessibilityState={{ busy, expanded, disabled: disabled || busy }}
         accessibilityValue={
           ring != null
             ? { min: 0, max: 100, now: Math.round(ring * 100), text: progressText }
@@ -53,11 +55,11 @@ export function RecorderRoundButton({
         }
         style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
         {ring != null ? (
-          <ProgressRing progress={ring} color="#000" trackColor="rgba(0,0,0,0.15)" />
+          <ProgressRing progress={ring} color="#fff" trackColor="rgba(255,255,255,0.22)" />
         ) : busy ? (
-          <ActivityIndicator size="small" color="#000" />
+          <ActivityIndicator size="small" color="#fff" />
         ) : (
-          <Icon name={icon} size={24} weight="medium" tintColor="#000" />
+          <Icon name={icon} size={24} weight="medium" tintColor="#fff" />
         )}
         {busy && progressCount ? (
           <BatchCount text={progressCount} color="#fff" background="#000" />
@@ -72,7 +74,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#fff',
+    backgroundColor: 'rgba(18,18,18,0.64)',
     alignItems: 'center',
     justifyContent: 'center',
   },

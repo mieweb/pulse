@@ -58,7 +58,9 @@ is released: one release always carries both platforms.
    Once npm publishing is on, `npm install --save-exact @mieweb/capacitor-pulse@rc` works too.
 6. On Android, unzip the release's `PulseKit-android-maven.zip`, list it in the host's
    `android/build.gradle` ([android.md](android.md#add-pulsekits-repository)), and check the same
-   two things on an Android 10+ phone.
+   two things on an Android 10+ phone. Run a [minified Release build](android.md#release-builds-and-r8)
+   with the new AAR's own consumer rules. Record, let the Export preview finish, then check that
+   **Use this video** returns one result with matching promise, event and inbox IDs.
 
 A green run is not enough on its own: `pulsekit-v0.1.0-rc.4` built, packaged and published a
 release whose `PulseKit` binary had no `PulseKit` class, because the facade's Swift files were

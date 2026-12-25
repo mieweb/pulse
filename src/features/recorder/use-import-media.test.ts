@@ -218,3 +218,15 @@ it('stays busy while the picker prepares its files and stops if they arrive in t
   expect(mockSetProgress).toHaveBeenLastCalledWith(null);
   expect(mockDelete).toHaveBeenCalledTimes(3);
 });
+
+it.each(['video', 'image'] as const)(
+  'imports a clipboard %s at the chosen anchor',
+  async (type) => {
+    const item = { type, uri: 'file:///cache/pasted-media' };
+    await picker()('d', anchor, { readClipboard: async () => item });
+    expect(mockPermission).not.toHaveBeenCalled();
+    expect(mockPick).not.toHaveBeenCalled();
+    expect(mockAdd).toHaveBeenCalledWith([item], 'd', expect.objectContaining({ anchor }));
+    expect(mockDelete).toHaveBeenCalledWith(item.uri);
+  },
+);
