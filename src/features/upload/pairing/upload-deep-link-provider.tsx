@@ -37,6 +37,7 @@ import { createPresence } from '@/utils/presence';
 import { checkDeferredPairing } from './deferred-pairing';
 import {
   type LinkPlace,
+  MP4_EXAMPLE_URL,
   pairingLinkParams,
   parseUploadDeepLink,
   type UploadDeepLink,
@@ -499,6 +500,8 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
     void getInitialURL()
       .catch(() => null)
       .then((initial) => {
+        // A first launch into the sample shouldn't interrupt playback with a paste prompt.
+        if (initial === MP4_EXAMPLE_URL) return null;
         if (initial) handleUrl(initial, true);
         return checkDeferredPairing(
           !!initial && (isDesktopLink(initial) || !!pairingLinkParams(initial, LINK_HOST)),

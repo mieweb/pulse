@@ -103,6 +103,7 @@ export function readReturnUrl(
 
 /** Path of the https pairing link on the link host (#252). */
 export const PAIRING_LINK_PATH = '/pulse/open';
+export const MP4_EXAMPLE_URL = 'pulsecam:///mp4-example';
 
 /**
  * The parameter string of a pairing link, or `null` when `url` isn't one. Two forms carry the
@@ -114,7 +115,7 @@ export const PAIRING_LINK_PATH = '/pulse/open';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
-  if (isDesktopLink(url)) return null;
+  if (isDesktopLink(url) || url === MP4_EXAMPLE_URL) return null;
   // The guide's public links share the original pairing scheme. Reserve only its
   // documented route and topic parameter so historical pairing links still work.
   if (url === CAMERA_WIDGET_URL || /^pulsecam:\/\/\/ios-setup(?:\?topic=[a-z-]+)?$/.test(url))

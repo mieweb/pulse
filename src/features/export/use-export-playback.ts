@@ -28,7 +28,7 @@ export function useExportPlayback(
   automaticPictureInPicture = false,
 ) {
   const focused = useScreenFocused();
-  const { isPlaying, togglePlay } = useParkedPlayback(player);
+  const { isPlaying, togglePlay, seekTo } = useParkedPlayback(player);
   const lastWrite = useRef<number | null>(null);
   const pipAllowed = automaticPictureInPicture && focused && !blocked;
   const pipPlayer = useRef<VideoPlayer | null>(null);
@@ -102,6 +102,7 @@ export function useExportPlayback(
 
   return {
     isPlaying,
+    seekTo,
     pictureInPicture: {
       ref: view,
       allowsPictureInPicture: pipAllowed,
