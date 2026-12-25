@@ -10,8 +10,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, View, type ViewProps } from 'react-native';
-import { GestureDetector, type PanGesture } from 'react-native-gesture-handler';
+import { ActivityIndicator, StyleSheet, View, type ViewProps } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -39,22 +39,19 @@ import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
-import { watchDismissGesture } from './watch-dismiss';
+import { useWatchDismiss } from './watch-dismiss';
 import { WatchThread } from './watch-thread';
 
 function PlayerScreen({
   onClose = closeToHome,
   onAccessibilityEscape = onClose,
-  previewPan,
+  preview,
   ...props
-}: ViewProps & { onClose?: () => void; previewPan?: PanGesture }) {
-  const focused = useIsFocused();
-  const swipe = useMemo(() => {
-    const gesture = watchDismissGesture(focused, onClose);
-    // Reserve the very edge for Close even while the rest of the picture pans.
-    if (previewPan) gesture.blocksExternalGesture(previewPan);
-    return gesture;
-  }, [focused, onClose, previewPan]);
+}: ViewProps & {
+  onClose?: () => void;
+  preview?: ReturnType<typeof usePreviewGestures>['zoom']['overlay'];
+}) {
+  const swipe = useWatchDismiss(useIsFocused(), onClose, preview);
   return (
     <GestureDetector gesture={swipe}>
       <View onAccessibilityEscape={onAccessibilityEscape} {...props} />
@@ -182,14 +179,6 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     } else if (expanded) setExpanded(false);
     else close();
   }, [expanded, preparing, close]);
-  useEffect(() => {
-    if (!focused || (!expanded && !preparing)) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      dismiss();
-      return true;
-    });
-    return () => sub.remove();
-  }, [focused, expanded, preparing, dismiss]);
   const reply = async () => {
     if (!ready || pending.current) return;
     ctl.pause();
@@ -233,7 +222,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   return (
     <PlayerScreen
       style={styles.screen}
-      previewPan={gestures.zoom.overlay.pan}
+      preview={gestures.zoom.overlay}
       onClose={close}
       onAccessibilityEscape={dismiss}
       onLayout={({

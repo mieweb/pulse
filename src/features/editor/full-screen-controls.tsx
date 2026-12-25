@@ -219,10 +219,7 @@ export function usePlaybackRow({
   const timeStyle = wrapTransport ? styles.wrappedTimes : inlineTimes;
   const times = (
     <View
-      style={[
-        styles.times,
-        timeAtEnd ? styles.endTimes : splitTimes ? styles.splitTimes : timeStyle,
-      ]}
+      style={[styles.times, !timeAtEnd && (splitTimes ? styles.splitTimes : timeStyle)]}
       pointerEvents="none"
       accessibilityElementsHidden={fullScreen}
       importantForAccessibility={fullScreen ? 'no-hide-descendants' : 'auto'}>
@@ -336,11 +333,10 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  // Keep all buttons together below the timer if it no longer fits beside them.
-  playerRow: { flexWrap: 'wrap-reverse', marginStart: -8 },
+  // Keep Close at the physical swipe edge, even when the timer wraps above the buttons.
+  playerRow: { direction: 'ltr', flexWrap: 'wrap-reverse', marginStart: -8 },
   playerCommands: { flexGrow: 1 },
   playerButtons: { marginHorizontal: 'auto' },
-  endTimes: { direction: 'ltr' },
   measure: { opacity: 0 },
   playerElapsed: { ...StyleSheet.absoluteFill, textAlign: 'right' },
   wrapped: { flexDirection: 'column', alignItems: 'stretch' },
