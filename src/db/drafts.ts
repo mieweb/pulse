@@ -58,6 +58,7 @@ import {
   setCaptionY,
 } from './captions';
 import { db, expoDb } from './client';
+import { findLinkedProject } from './editor-link';
 import {
   additionHistoryBefore,
   checkpointHistoryStacks,
@@ -1604,10 +1605,15 @@ function readUploadLock(draftId: string, reader: Pick<typeof db, 'select'> = db)
  * Before an edit or delete changes the draft: refuse while it uploads (`assertNotUploading`), and
  * take a queued, paused or failed outbox job out (pulse-schema.md §3.3), so the job never sends
  * the cut from before the edit and the host's target is released. The next Send makes a new
- * clientKey. A draft without a job (every standalone one) costs no more than the lock check.
+ * clientKey. A deletion also checks that no live shared project owns the draft.
  */
-async function takeOutForChange(draftId: string, reason: JobChangeReason): Promise<void> {
-  if (readUploadLock(draftId)) cancelJobForChange(draftId, reason);
+function takeOutForChange(draftId: string, reason: JobChangeReason): void {
+  const job = readUploadLock(draftId);
+  if (reason === 'deleted' && findLinkedProject(draftId))
+    throw new Error(
+      'This draft is linked to a shared Pulse and cannot be deleted while sharing is active.',
+    );
+  if (job) cancelJobForChange(draftId, reason);
 }
 
 /**
@@ -2248,36 +2254,50 @@ function invalidateEditWrites(ids: readonly string[]): void {
 
 // A filler cleanup can create many source ranges. Decode their covers one at a time, including
 // replay, instead of opening a native decoder for every retained word boundary at once.
-function queueSplitCovers(ids: readonly string[]): void {
+function queueSplitCovers(ids: readonly string[]) {
+  queueMissingCovers(ids, 'split');
+}
+
+/** Remote pictures also need local covers. Never put decoded images on the sync path. */
+export function queueMissingCovers(ids: readonly string[], source: 'split' | 'projection') {
   const queued = ids.map((id) => ({ id, editRev: latestEditRev.get(id) }));
   void (async () => {
     for (const { id, editRev } of queued)
-      await afterCommit('split cover', () => refreshSplitCover(id, editRev));
+      await afterCommit(source + ' cover', () => refreshMissingCover(id, editRev, source));
   })();
 }
 
-/** A split's new right half needs its own first-frame cover, never the left half's image. */
-async function refreshSplitCover(
+/** Check the render key again before installing the newly decoded image. */
+async function refreshMissingCover(
   segmentId: string,
   queuedEditRev: number | undefined,
+  source: 'split' | 'projection',
 ): Promise<void> {
   // A cover waiting behind another decoder must never supersede a newer user edit.
   if (latestEditRev.get(segmentId) !== queuedEditRev) return;
   const rev = coverRev();
-  latestEditRev.set(segmentId, rev);
+  // A projection refresh must not take priority over a local edit already in flight.
+  if (source === 'split') latestEditRev.set(segmentId, rev);
+  const expectedRev = source === 'split' ? rev : queuedEditRev;
   const [row] = await db.select().from(segments).where(eq(segments.id, segmentId));
-  const edit = parseEdit(row?.editState);
-  if (!row || row.thumbnail != null || !edit?.baseWindow || latestEditRev.get(segmentId) !== rev)
+  const edit = row?.editedFilename ? null : parseEdit(row?.editState);
+  if (
+    !row ||
+    row.thumbnail != null ||
+    (source === 'split' && !edit?.baseWindow) ||
+    latestEditRev.get(segmentId) !== expectedRev
+  )
     return;
   const key = renderKey(row);
   const coverRel = editCoverRelPath(row.draftId, segmentId, rev);
-  const ok = await generateThumbnailFile(absolutize(row.originalFilename), absolutize(coverRel), {
-    editState: row.editState!,
-    startMs: edit.startMs,
-  }).catch(() => false);
+  const ok = await generateThumbnailFile(
+    absolutize(row.editedFilename ?? row.originalFilename),
+    absolutize(coverRel),
+    edit ? { editState: row.editState!, startMs: edit.startMs } : undefined,
+  ).catch(() => false);
   const applied =
     ok &&
-    latestEditRev.get(segmentId) === rev &&
+    latestEditRev.get(segmentId) === expectedRev &&
     db.transaction((tx) => {
       const current = tx.select().from(segments).where(eq(segments.id, segmentId)).get();
       if (!current || current.thumbnail != null || renderKey(current) !== key) return false;
@@ -2922,8 +2942,10 @@ export async function deleteDraft(draftId: string): Promise<void> {
   // No `assertEditable`: a library a newer Pulse migrated still deletes (AD34). The job goes
   // first, through the outbox, so the host releases its target and the TUS uploads are deleted
   // (the FK cascade would drop the row without either).
-  await takeOutForChange(draftId, 'deleted');
-  await db.delete(drafts).where(eq(drafts.id, draftId));
+  // No await between checking the link and deleting the rows. Sharing can start
+  // from another screen while a confirmation dialog is open.
+  takeOutForChange(draftId, 'deleted');
+  db.delete(drafts).where(eq(drafts.id, draftId)).run();
   deleteDraftMedia(draftId);
   await deleteSavedLink(draftId);
 }

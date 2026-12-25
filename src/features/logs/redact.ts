@@ -57,6 +57,9 @@ const PARAM = new RegExp(String.raw`(^|[?&#;\s,(])(${SECRET_KEY})(=)[^&\s"'<>#;,
 /** `Bearer abc…` / `Basic abc…` wherever it appears: 8 characters or more, so prose ("Basic plan") stays. */
 const SCHEME = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/g;
 
+/** A nearby invitation carries a single-use credential in its URL fragment. */
+const NEARBY_INVITATION = /((?:pulsecam|pulsenearby):\/\/nearby#)[^\s"'<>]+/gi;
+
 /** A capability token or JWT: base64url JSON (`eyJ…`) and at least one more dotted part. */
 const TOKEN_SHAPED = /\beyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]+){1,2}/g;
 
@@ -93,5 +96,6 @@ export function redact(text: string): string {
     .replace(KEY_COLON, (_m, key: string, sep: string) => `${key}${sep}${REDACTED}`)
     .replace(PARAM, (_m, lead: string, key: string, eq: string) => `${lead}${key}${eq}${REDACTED}`)
     .replace(SCHEME, (_m, scheme: string, space: string) => `${scheme}${space}${REDACTED}`)
+    .replace(NEARBY_INVITATION, `$1${REDACTED}`)
     .replace(TOKEN_SHAPED, REDACTED);
 }

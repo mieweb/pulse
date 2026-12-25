@@ -1,4 +1,5 @@
 import { CAMERA_WIDGET_URL } from '@/constants/camera-widget';
+import { isNearbyLink } from '@/features/collab/invitation-link';
 import { isDesktopLink } from '@/features/desktop-remote/invitation';
 import { decodeCapabilityClaims } from '@/features/upload/core/capability-token';
 import { cleanDisplayText, codePointLength, cutToFit } from '@/utils/display-text';
@@ -115,7 +116,7 @@ export const MP4_EXAMPLE_URL = 'pulsecam:///mp4-example';
  * Parsed by hand (not via expo-linking) so this stays a dependency-free pure function.
  */
 export function pairingLinkParams(url: string, linkHost?: string | null): string | null {
-  if (isDesktopLink(url) || url === MP4_EXAMPLE_URL) return null;
+  if (isDesktopLink(url) || isNearbyLink(url) || url === MP4_EXAMPLE_URL) return null;
   // The guide's public links share the original pairing scheme. Reserve only its
   // documented route and topic parameter so historical pairing links still work.
   if (url === CAMERA_WIDGET_URL || /^pulsecam:\/\/\/ios-setup(?:\?topic=[a-z-]+)?$/.test(url))

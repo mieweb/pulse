@@ -28,6 +28,7 @@ export function DraftMenu(props: DraftMenuProps) {
         }
         hitSlop={{ top: 10, bottom: 10, left: props.besidePill ? 2 : 10, right: 10 }}
         accessibilityRole="button"
+        testID="drafts.options"
         accessibilityLabel="Draft options"
         style={({ pressed }) => [styles.more, { opacity: pressed ? Opacity.pressedGlyph : 1 }]}>
         <Icon name="ellipsis" size={18} tintColor={theme.textSecondary} />

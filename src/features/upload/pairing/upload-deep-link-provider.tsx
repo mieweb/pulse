@@ -15,6 +15,7 @@ import { Platform } from 'react-native';
 import { addDestination, hasNativeReturnForPlace, placeHoldsLink } from '@/db/destinations';
 import { findOpenDraftForContext } from '@/db/drafts';
 import { isOnboardingComplete } from '@/db/settings';
+import { isNearbyLink } from '@/features/collab/invitation-link';
 import { isDesktopLink } from '@/features/desktop-remote/invitation';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
 import { offerRecorderPlace } from '@/features/recorder/link-place';
@@ -504,7 +505,10 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
         if (initial === MP4_EXAMPLE_URL) return null;
         if (initial) handleUrl(initial, true);
         return checkDeferredPairing(
-          !!initial && (isDesktopLink(initial) || !!pairingLinkParams(initial, LINK_HOST)),
+          !!initial &&
+            (isDesktopLink(initial) ||
+              isNearbyLink(initial) ||
+              !!pairingLinkParams(initial, LINK_HOST)),
         );
       })
       .then((found) => {
