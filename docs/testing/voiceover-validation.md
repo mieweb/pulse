@@ -160,8 +160,8 @@ remain unverified. Cancellation/retry has source coverage; controlled native lif
 still needs hardware review.
 
 Fresh before-tap / after-tap images and the simulator report are linked above. Raw microphone
-audio is excluded from repository artifacts. The native mix harness and PCM writer checks are
-reproducible from the submodule; generated media stays outside the repository.
+audio is excluded from repository artifacts. See the [native checks](../voiceover.md#reproducing-checks)
+to run the mix harness and PCM writer checks. Generated media stays outside the repository.
 
 In the November 25 prototype, recording at an earlier position added an overlapping take.
 Phase 2 adds replacement and transcript assistance. The [current Voiceover guide](../voiceover.md)

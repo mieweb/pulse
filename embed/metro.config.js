@@ -32,7 +32,7 @@ const stubs = {
   // Only pairing (src/features/upload/pairing) and the Pulse app's routes use it, and the embed
   // bundles neither: a guard, should one reach the bundle.
   'expo-linking': path.join(__dirname, 'src/stubs/linking.ts'),
-  // The submodule, bundled from its TypeScript source as the app does.
+  // Bundle the editor from its TypeScript source, as the standalone app does.
   '@mieweb/pulse-editor': path.join(pulseEditor, 'src/index.tsx'),
 };
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

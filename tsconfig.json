@@ -9,7 +9,7 @@
       // resolution can't find the bare import's types. Metro resolves it at runtime via the
       // `main` fallback; this points TS at the published declarations.
       "whisper.rn": ["./node_modules/whisper.rn/lib/typescript/index"],
-      // Local native module (git submodule, autolinked from modules/ — see metro.config.js).
+      // Expo autolinks the native editor from modules/. Match Metro's source path.
       "@mieweb/pulse-editor": ["./modules/pulse-editor/src/index.tsx"],
       // The host package (embed/packages/pulse-embed) from source; jest.config.js maps the same.
       "@mieweb/pulse-embed": ["./embed/packages/pulse-embed/src/index.ts"],
