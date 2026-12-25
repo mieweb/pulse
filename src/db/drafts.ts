@@ -474,10 +474,11 @@ function assertTrackingRetained(
 /** The place a draft is recorded for: a link's server and `ref` (see `drafts.contextServer`). */
 export type DraftContext = { server: string; ref: string };
 
+// Keep the on-disk key so replies saved by earlier versions remain discoverable.
 const REPLY_PREFIX = 'watchReply.';
 
-/** Only the original's non-secret identity and playhead survive closing Watch. */
-export function watchReplyParent(draftId: string) {
+/** Only the original's non-secret identity and playhead survive closing the player. */
+export function playerReplyParent(draftId: string) {
   const position = db
     .select({ value: localSettings.value })
     .from(localSettings)
@@ -491,7 +492,7 @@ export function watchReplyParent(draftId: string) {
 }
 
 /** Only local drafts with footage are playable. The index never grants access to the original. */
-export function watchReplies(source: string) {
+export function playerReplies(source: string) {
   const prefix = source + '#';
   return db
     .select({
@@ -3157,7 +3158,7 @@ export async function burnUploadPairing(
 }
 
 /** Read Keychain only for drafts with a prior delivery. Older releases used the draft-id slot.
- * The current delivery is separate so a previous watch URL never grants a newer host return. */
+ * The current delivery is separate so a previous playback URL never grants a newer host return. */
 export async function publishedLinkCandidates() {
   return db
     .select({

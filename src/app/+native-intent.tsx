@@ -5,7 +5,11 @@ import { isNearbyLink, receiveNearbyLink } from '@/features/collab/invitation-li
 import { isDesktopLink, receiveDesktopLink } from '@/features/desktop-remote/invitation';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import { LINK_HOST } from '@/features/upload/pairing/link-host';
-import { isWatchLink, parseWatchLink, preparePlayback } from '@/features/upload/pairing/watch-link';
+import {
+  isPlayerLink,
+  parsePlayerLink,
+  preparePlayback,
+} from '@/features/upload/pairing/player-link';
 
 /**
  * A pairing link, in either form (`pulsecam://?…` or the https link, #252), is data, not a
@@ -14,9 +18,9 @@ import { isWatchLink, parseWatchLink, preparePlayback } from '@/features/upload/
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {
   try {
-    if (isWatchLink(path, LINK_HOST)) {
-      const request = preparePlayback(parseWatchLink(path, LINK_HOST));
-      return `/watch?request=${request}`;
+    if (isPlayerLink(path, LINK_HOST)) {
+      const request = preparePlayback(parsePlayerLink(path, LINK_HOST));
+      return `/player?request=${request}`;
     }
     if (isNearbyLink(path)) {
       receiveNearbyLink(path);

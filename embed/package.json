@@ -72,7 +72,7 @@
           "pulse-camera-capture",
           "pulse-desktop-remote",
           "pulse-nearby",
-          "pulse-watch"
+          "pulse-player"
         ],
         "buildFromSource": [
           "expo-file-system"

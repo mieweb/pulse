@@ -51,7 +51,7 @@ export type UploadTargets = {
   /** A separate, explicit action for the web page a finished upload came from. */
   webReturn(returnTo: ReturnTo | null | undefined): WebReturn | null;
   /** Opens a finished upload's link. */
-  watch(url: string): Promise<void>;
+  openPlayer(url: string): Promise<void>;
   /** Offers a finished upload's link in the share sheet. */
   share(url: string): Promise<void>;
 };
@@ -65,7 +65,7 @@ export const NO_TARGETS: UploadTargets = {
   resolvePicked: async () => null,
   nativeReturn: null,
   webReturn: () => null,
-  watch: async () => {},
+  openPlayer: async () => {},
   share: async () => {},
 };
 

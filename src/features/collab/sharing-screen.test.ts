@@ -128,7 +128,7 @@ jest.mock('@/components/project-thumbnail', () => ({ ProjectThumbnail: () => nul
 jest.mock('@/db/drafts', () => ({ draftDisplayName: (name: string) => name }));
 jest.mock('@/features/upload/core/use-uploads', () => ({
   useDraftUploadState: () => ({ status: 'idle' }),
-  useWatchLinkAt: (id: string | null) =>
+  usePlaybackLinkAt: (id: string | null) =>
     id === 'published' ? { url: 'https://example.test', shareable: true, expiresAt: null } : null,
 }));
 jest.mock('@/features/upload/core/phase-label', () => ({}));
@@ -201,7 +201,7 @@ it('offers collaboration on unlocked drafts separately from sharing a playback l
   const props = {
     draftId: 'd',
     uploading: false,
-    watchLink: { url: 'https://example.test', expiresAt: null, shareable: true },
+    playbackLink: { url: 'https://example.test', expiresAt: null, shareable: true },
     onRename: noop,
     onDelete: noop,
     onDuplicate: noop,
@@ -209,6 +209,7 @@ it('offers collaboration on unlocked drafts separately from sharing a playback l
   expect(draftMenuActions(props).some((a) => a.key === 'collaborate')).toBe(false);
   const enabled = { ...props, onCollaborate: collaborate };
   const linked = draftMenuActions({ ...enabled, shared: true });
+  expect(linked.find((action) => action.key === 'player')?.label).toBe('Player');
   expect(linked.find((action) => action.key === 'collaborate')?.label).toBe('Sharing');
   expect(linked.some((action) => action.key === 'delete')).toBe(false);
   expect(draftMenuActions({ ...enabled, uploading: true }).map((a) => a.key)).toEqual([
@@ -225,7 +226,7 @@ it('offers only recovery on a damaged Home draft while retaining the upload lock
     draftId: 'local',
     uploading: false,
     shared: true,
-    watchLink: null,
+    playbackLink: null,
     onRecover: jest.fn(),
     onRename: noop,
     onCollaborate: noop,

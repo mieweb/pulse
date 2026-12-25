@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import { redirectSystemPath } from '@/app/+native-intent';
 import { clearNearbyLink, getNearbyLink } from '@/features/collab/invitation-link';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
-import { clearPlayback, playbackUrl } from '@/features/upload/pairing/watch-link';
+import { clearPlayback, playbackUrl } from '@/features/upload/pairing/player-link';
 import { openRecorderFromControl } from './navigation';
 
 jest.mock('expo', () => ({ requireOptionalNativeModule: jest.fn() }));
@@ -90,16 +90,21 @@ it('opens the MP4 page’s exact example link on cold and warm launches without 
   expect(pairingLinkParams(`${path}?v=1`)).toBe('v=1');
 });
 
-it('keeps watch links out of pairing and their credentials out of navigation on cold and warm starts', () => {
+it('keeps player links out of pairing and their credentials out of navigation on cold and warm starts', () => {
   const id = '10203040-0102-0304-0506-0123456789ab';
   const host = 'links.example.org';
   let previous: string | undefined;
   for (const initial of [true, false]) {
-    for (const base of ['pulsecam:///watch', `https://${host}/pulse/watch`]) {
+    for (const base of [
+      'pulsecam:///player',
+      'pulsecam:///watch',
+      `https://${host}/pulse/player`,
+      `https://${host}/pulse/watch`,
+    ]) {
       const path = `${base}#id=${id}&token=view-only`;
       expect(pairingLinkParams(path, host)).toBeNull();
       const route = redirectSystemPath({ path, initial });
-      expect(route).toMatch(/^\/watch\?request=\d+$/);
+      expect(route).toMatch(/^\/player\?request=\d+$/);
       const request = String(route).split('=')[1];
       expect(request).not.toBe(previous);
       clearPlayback(previous);
@@ -113,10 +118,13 @@ it('keeps watch links out of pairing and their credentials out of navigation on 
   expect(playbackUrl(previous)).toBeNull();
 });
 
-it('ignores supplied media hosts and stale playback requests on the watch route', () => {
-  const path = 'pulsecam:///watch?request=1&url=https://example.org/video';
-  expect(pairingLinkParams(path)).toBeNull();
-  const route = redirectSystemPath({ path, initial: false });
-  expect(route).toMatch(/^\/watch\?request=\d+$/);
-  expect(playbackUrl(String(route).split('=')[1])).toBeNull();
-});
+it.each(['player', 'watch'])(
+  'ignores supplied media hosts and stale requests on /%s',
+  (routeName) => {
+    const path = `pulsecam:///${routeName}?request=1&url=https://example.org/video`;
+    expect(pairingLinkParams(path)).toBeNull();
+    const route = redirectSystemPath({ path, initial: false });
+    expect(route).toMatch(/^\/player\?request=\d+$/);
+    expect(playbackUrl(String(route).split('=')[1])).toBeNull();
+  },
+);

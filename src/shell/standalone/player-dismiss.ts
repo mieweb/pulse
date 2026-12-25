@@ -1,46 +1,67 @@
 import { useNavigation } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { BackHandler } from 'react-native';
+import { BackHandler, type View } from 'react-native';
 import { Gesture, type PanGesture, type PinchGesture } from 'react-native-gesture-handler';
-import { useSharedValue } from 'react-native-reanimated';
+import { measure, useSharedValue, type AnimatedRef } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { closeToHome } from './navigation';
 
-export type WatchPreview = { pan: PanGesture; pinch: PinchGesture; bottom: number };
+export type PlayerPreview = {
+  pan: PanGesture;
+  pinch: PinchGesture;
+  bottom: number;
+  thread?: AnimatedRef<View>;
+};
 
-// Keep one guard for the whole route, including loading, playback and retries.
-// A queued swipe can arrive after another exit has already requested Back.
-export function useWatchClose() {
+// Expo queues pushes and Back. The first action wins until the player regains focus.
+export function usePlayerNavigation() {
   const navigation = useNavigation();
-  const canClose = useRef(false);
+  const available = useRef(false);
   useLayoutEffect(() => {
-    canClose.current = true;
+    const enable = () => {
+      available.current = true;
+    };
+    enable();
+    const unsubscribe = navigation.addListener('focus', enable);
     return () => {
       // A new playback request can replace this one on the same focused route.
-      canClose.current = false;
+      unsubscribe();
+      available.current = false;
     };
-  }, []);
-  return useCallback(() => {
-    if (!canClose.current || !navigation.isFocused()) return;
-    canClose.current = false;
-    closeToHome();
   }, [navigation]);
+  const navigate = useCallback(
+    (action: () => void) => {
+      if (!available.current || !navigation.isFocused()) return;
+      available.current = false;
+      try {
+        action();
+      } catch (error) {
+        available.current = true;
+        throw error;
+      }
+    },
+    [navigation],
+  );
+  const close = useCallback(() => navigate(closeToHome), [navigate]);
+  return { close, navigate };
 }
 
-export function useWatchDismiss(focused: boolean, close: () => void, preview?: WatchPreview) {
+export function usePlayerDismiss(focused: boolean, close: () => void, preview?: PlayerPreview) {
+  const navigation = useNavigation();
   const origin = useSharedValue<{ x: number; y: number } | null>(null);
-  const { pan, pinch, bottom = Infinity } = preview ?? {};
+  const { pan, pinch, bottom = Infinity, thread } = preview ?? {};
 
   // Android can claim the edge swipe before the player sees it.
   useEffect(() => {
     if (!focused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
       close();
       return true;
     });
     return () => sub.remove();
-  }, [focused, close]);
+  }, [focused, close, navigation]);
 
   return useMemo(() => {
     const swipe = Gesture.Pan()
@@ -58,6 +79,21 @@ export function useWatchDismiss(focused: boolean, close: () => void, preview?: W
           manager.fail();
           return;
         }
+        // Measure on the UI thread at touch-down, before the list can scroll or resize.
+        if (thread) {
+          const panel = measure(thread);
+          if (
+            !panel ||
+            (touch.absoluteX >= panel.pageX &&
+              touch.absoluteX < panel.pageX + panel.width &&
+              touch.absoluteY >= panel.pageY &&
+              touch.absoluteY < panel.pageY + panel.height)
+          ) {
+            origin.set(null);
+            manager.fail();
+            return;
+          }
+        }
         origin.set({ x: touch.x, y: touch.y });
       })
       .onEnd(({ x, y, velocityX }, success) => {
@@ -71,5 +107,5 @@ export function useWatchDismiss(focused: boolean, close: () => void, preview?: W
     if (pan) swipe.blocksExternalGesture(pan);
     if (pinch) swipe.simultaneousWithExternalGesture(pinch);
     return swipe;
-  }, [focused, close, origin, pan, pinch, bottom]);
+  }, [focused, close, origin, pan, pinch, bottom, thread]);
 }

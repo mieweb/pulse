@@ -1,5 +1,6 @@
 const title = document.getElementById('title');
-const watch = document.getElementById('watch');
+// Cached copies of the old page still use the original element ID.
+const player = document.getElementById('player') ?? document.getElementById('watch');
 const invalid = document.getElementById('invalid');
 const video = document.getElementById('video');
 const app = document.getElementById('app');
@@ -10,11 +11,11 @@ const fragment =
 
 function showLink() {
   const match = !location.search && fragment.exec(location.hash);
-  watch.hidden = !match;
+  player.hidden = !match;
   invalid.hidden = !!match;
   fallback.hidden = true;
   video.hidden = false;
-  title.textContent = match ? 'Shared video' : 'Invalid watch link';
+  title.textContent = match ? 'Shared video' : 'Invalid video link';
   if (!match) {
     app.removeAttribute('href');
     direct.removeAttribute('href');
@@ -26,6 +27,7 @@ function showLink() {
   }
   const [, id, token] = match;
   const source = `https://pulse.os.mieweb.org/pulsevault/artifacts/${id}?token=${token}`;
+  // Older installed apps only recognize the original playback link.
   app.href = `pulsecam:///watch#id=${id}&token=${token}`;
   direct.href = source;
   video.src = source;

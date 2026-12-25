@@ -534,17 +534,17 @@ describe('launch check', () => {
     // What the killed run created is left to server retention (its URLs died with it).
     expect(mockCancelTus).not.toHaveBeenCalled();
     // Saved links come back after a restart until they expire; expired ones are forgotten.
-    await eventually(() => uploads.getWatchLink('shared') !== null);
-    expect(uploads.getWatchLink('shared')).toMatchObject({
+    await eventually(() => uploads.getPlaybackLink('shared') !== null);
+    expect(uploads.getPlaybackLink('shared')).toMatchObject({
       url: 'https://v/shared',
       shareable: true,
     });
-    expect(uploads.getWatchLink('plain')).toEqual({
+    expect(uploads.getPlaybackLink('plain')).toEqual({
       url: 'https://v/plain',
       expiresAt: null,
       shareable: true,
     });
-    expect(uploads.getWatchLink('stale')).toBeNull();
+    expect(uploads.getPlaybackLink('stale')).toBeNull();
     expect(secure.links.has('stale')).toBe(false);
     // Idempotent: a second call is the same launch.
     expect(uploads.prepareLaunch()).toBe(launch);
@@ -649,7 +649,7 @@ describe('upload', () => {
     expect(uploads.getDraftState('d1').status).toBe('idle');
     expect(mockToast).toHaveBeenCalledWith('Uploaded');
     // This private delivery has no playback URL to save or share.
-    expect(uploads.getWatchLink('d1')).toBeNull();
+    expect(uploads.getPlaybackLink('d1')).toBeNull();
     expect(savedReceipt('d1')?.url ?? null).toBeNull();
     expect(mockCopy).not.toHaveBeenCalled();
     expect(mockNotifyComplete).toHaveBeenCalledWith(false);
@@ -752,7 +752,7 @@ describe('upload', () => {
 
     expect(db.status.get('d2')).toBeNull();
     expect(uploads.getDraftState('d2').status).toBe('idle');
-    expect(uploads.getWatchLink('d2')).toBeNull();
+    expect(uploads.getPlaybackLink('d2')).toBeNull();
     // The instruction first (the toast shows two lines), then the reason and the step.
     expect(mockToast).toHaveBeenCalledWith(
       'Upload failed — open a new link to try again. (Video: Rejected)',
@@ -829,7 +829,7 @@ describe('upload', () => {
     );
     expect(db.status.get('h1')).toBe('uploaded');
     expect(db.artifact.get('h1')).toBe('art-h1-second-link');
-    expect(uploads.getWatchLink('h1')).toBeNull();
+    expect(uploads.getPlaybackLink('h1')).toBeNull();
   });
 });
 
@@ -842,7 +842,7 @@ describe('cancel', () => {
     await uploads.cancel('c1');
     expect(db.status.get('c1')).toBeNull();
     expect(uploads.getDraftState('c1').status).toBe('idle');
-    expect(uploads.getWatchLink('c1')).toBeNull();
+    expect(uploads.getPlaybackLink('c1')).toBeNull();
     // The three related files and the in-flight video.
     expect(mockCancelTus).toHaveBeenCalledTimes(4);
     expect(mockCancelTus).toHaveBeenCalledWith(`${SERVER}/upload/art-dest-c1`, 'tok');
@@ -880,7 +880,7 @@ describe('cancel', () => {
 
     await uploads.cancel('c2');
     expect(db.status.get('c2')).toBe('uploaded');
-    expect(uploads.getWatchLink('c2')).toBeNull();
+    expect(uploads.getPlaybackLink('c2')).toBeNull();
     expect(mockCancelTus).not.toHaveBeenCalled();
   });
 
@@ -896,7 +896,7 @@ describe('cancel', () => {
 
     expect(db.log).not.toContain('uploaded:c3');
     expect(uploads.getDraftState('c3').status).toBe('idle');
-    expect(uploads.getWatchLink('c3')).toBeNull();
+    expect(uploads.getPlaybackLink('c3')).toBeNull();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -1006,8 +1006,8 @@ describe('view links', () => {
     expect(mockRequestViewLink).toHaveBeenCalledWith(
       expect.objectContaining({ server: SERVER, artifactId: 'art-dest-v1', token: 'tok' }),
     );
-    await eventually(() => uploads.getWatchLink('v1')?.shareable === true);
-    expect(uploads.getWatchLink('v1')).toEqual({ ...link, shareable: true });
+    await eventually(() => uploads.getPlaybackLink('v1')?.shareable === true);
+    expect(uploads.getPlaybackLink('v1')).toEqual({ ...link, shareable: true });
     await eventually(() => !!savedReceipt('v1')?.url);
     expect(savedReceipt('v1')).toEqual(link);
     // The view link is what's copied, and the one announcement says so.
@@ -1027,7 +1027,7 @@ describe('view links', () => {
     // Already uploaded, with the direct link for the user's own browser. The announcement waits
     // for the link to copy (up to its timeout), so nothing is announced yet.
     expect(db.status.get('v0')).toBe('uploaded');
-    expect(uploads.getWatchLink('v0')).toBeNull();
+    expect(uploads.getPlaybackLink('v0')).toBeNull();
     expect(mockToast).not.toHaveBeenCalled();
     // The next upload isn't queued behind the unanswered request.
     await claim('v0b');
@@ -1042,7 +1042,7 @@ describe('view links', () => {
     await eventually(() => db.status.get('v2') === 'uploaded');
 
     expect(mockRequestViewLink).toHaveBeenCalled();
-    expect(uploads.getWatchLink('v2')).toBeNull();
+    expect(uploads.getPlaybackLink('v2')).toBeNull();
     expect(savedReceipt('v2')?.url ?? null).toBeNull();
   });
 
@@ -1058,7 +1058,7 @@ describe('view links', () => {
     });
     await eventually(() => db.status.get('v3') === 'uploaded');
 
-    expect(uploads.getWatchLink('v3')).toEqual({
+    expect(uploads.getPlaybackLink('v3')).toEqual({
       url: `${SERVER}/artifacts/art-open`,
       expiresAt: null,
       shareable: true,
@@ -1130,7 +1130,7 @@ describe('view links', () => {
     await claim('v4', 'v4-second-link');
     await eventually(() => videoCalls().length > 0);
 
-    expect(uploads.getWatchLink('v4')?.url).toBe('https://v/old');
+    expect(uploads.getPlaybackLink('v4')?.url).toBe('https://v/old');
     expect(savedReceipt('v4')?.url).toBe('https://v/old');
     await uploads.cancel('v4');
   });
@@ -1398,7 +1398,7 @@ describe('outbox jobs', () => {
       expiresAt: Date.now() + 60_000,
     });
     await resumed.prepareLaunch();
-    await eventually(() => resumed.getWatchLink(draftId)?.shareable === true);
+    await eventually(() => resumed.getPlaybackLink(draftId)?.shareable === true);
     expect(mockReplyTarget).toHaveBeenCalledTimes(1);
     expect(mockReserve).toHaveBeenCalledTimes(1);
     expect(
@@ -1467,7 +1467,7 @@ describe('outbox jobs', () => {
         release.resolve();
         cleanup.mockRestore();
       }
-      await eventually(() => manager.getWatchLink(id)?.url === SERVER + '/play');
+      await eventually(() => manager.getPlaybackLink(id)?.url === SERVER + '/play');
       expect(
         library.get('SELECT upload_status, upload_server FROM drafts WHERE id = ?', id),
       ).toEqual({
@@ -1501,7 +1501,7 @@ describe('outbox jobs', () => {
       expiresAt: Date.now() + 60_000,
     });
     await publish(manager, id, SERVER);
-    await eventually(() => manager.getWatchLink(id)?.url === SERVER + '/play');
+    await eventually(() => manager.getPlaybackLink(id)?.url === SERVER + '/play');
     expect(mockReserve).toHaveBeenCalledTimes(1);
   });
 
@@ -1586,12 +1586,12 @@ describe('outbox jobs', () => {
     await eventually(() => manager.getDraftState(id).status === 'paused');
     const resumed = launchWithLibrary(false).manager;
     mockRequestViewLink.mockResolvedValue({
-      url: PUBLIC_VAULT_SERVER + '/watch',
+      url: PUBLIC_VAULT_SERVER + '/player',
       expiresAt: Date.now() + 60000,
     });
     mockUploadViaTus.mockResolvedValueOnce({ resourceUrl: resource });
     await resumed.prepareLaunch();
-    await eventually(() => resumed.getWatchLink(id)?.shareable === true);
+    await eventually(() => resumed.getPlaybackLink(id)?.shareable === true);
     expect(pack).toHaveBeenCalledTimes(1);
     expect(
       mockUploadViaTus.mock.calls.map(([opts]) => [
@@ -1633,7 +1633,7 @@ describe('outbox jobs', () => {
       });
       const reopened = launchWithLibrary(false).manager;
       await reopened.prepareLaunch();
-      await eventually(() => reopened.getWatchLink(id)?.shareable === true);
+      await eventually(() => reopened.getPlaybackLink(id)?.shareable === true);
       expect(mockUploadViaTus).toHaveBeenCalledTimes(1);
       expect(mockUploadViaTus.mock.calls[0][0]).toMatchObject({ resumeUrl: resource, token });
     },
@@ -1729,7 +1729,7 @@ describe('outbox jobs', () => {
       expiresAt: Date.now() + 60000,
     });
     await publish(nextLaunch, id, SERVER);
-    await eventually(() => nextLaunch.getWatchLink(id)?.url === SERVER + '/read');
+    await eventually(() => nextLaunch.getPlaybackLink(id)?.url === SERVER + '/read');
   });
 
   it('restarts a publish on the same reservation, skips finished parts, and retries the read-only link without sending any bytes twice', async () => {
@@ -1751,7 +1751,7 @@ describe('outbox jobs', () => {
     expect(saved).toContain('id-thumbnail');
     expect(saved).toContain('upload/video-reservation');
     expect(saved).not.toContain('owner-private-credential');
-    expect(manager.getWatchLink('publish1')).toBeNull();
+    expect(manager.getPlaybackLink('publish1')).toBeNull();
 
     // A new app process uses the persisted rows and the secure credential. Its first request
     // after sending the remaining video bytes loses the read-only link response.
@@ -1766,15 +1766,15 @@ describe('outbox jobs', () => {
     // A tap while launch recovery still owns this draft must not replace its reservation.
     await Promise.all([launch, publish(resumed, 'publish1')]);
     await eventually(() => resumed.getDraftState('publish1').status === 'paused');
-    expect(resumed.getWatchLink('publish1')).toBeNull();
+    expect(resumed.getPlaybackLink('publish1')).toBeNull();
     expect(mockUploadViaTus.mock.calls.map(([o]) => o.kind)).toEqual(['video']);
     mockRequestViewLink.mockResolvedValue({
       url: 'https://vault.test/read-only',
       expiresAt: Date.now() + 60000,
     });
     await resumed.retry('publish1');
-    await eventually(() => resumed.getWatchLink('publish1')?.shareable === true);
-    expect(resumed.getWatchLink('publish1')?.url).toBe('https://vault.test/read-only');
+    await eventually(() => resumed.getPlaybackLink('publish1')?.shareable === true);
+    expect(resumed.getPlaybackLink('publish1')?.url).toBe('https://vault.test/read-only');
     expect(library.get("SELECT upload_status FROM drafts WHERE id='publish1'")).toEqual({
       upload_status: 'uploaded',
     });
@@ -1794,7 +1794,7 @@ describe('outbox jobs', () => {
       const id = 'gone-upload';
       const artifactId = 'video-reservation';
       const resource = PUBLIC_VAULT_SERVER + '/upload/expired';
-      const link = PUBLIC_VAULT_SERVER + '/watch';
+      const link = PUBLIC_VAULT_SERVER + '/player';
       addDraft(library, id, null);
       mockPrepareFiles.mockResolvedValueOnce(sendFiles(id));
       acceptPackedMp4().mockResolvedValueOnce({
@@ -1825,14 +1825,14 @@ describe('outbox jobs', () => {
         );
       await manager.retry(id);
       if (complete) {
-        await eventually(() => manager.getWatchLink(id)?.url === link);
+        await eventually(() => manager.getPlaybackLink(id)?.url === link);
         expect(mockUploadViaTus).toHaveBeenCalledTimes(2);
       } else {
         await eventually(() => manager.getDraftState(id).status === 'paused');
         const reopened = launchWithLibrary(false).manager;
         mockUploadViaTus.mockImplementationOnce(async (opts) => ({ resourceUrl: created(opts) }));
         await reopened.prepareLaunch();
-        await eventually(() => reopened.getWatchLink(id)?.url === link);
+        await eventually(() => reopened.getPlaybackLink(id)?.url === link);
         expect(
           mockUploadViaTus.mock.calls.map(([opts]) => [opts.artifactId, opts.resumeUrl]),
         ).toEqual([
@@ -1875,7 +1875,7 @@ describe('outbox jobs', () => {
     }));
     mockRequestViewLink.mockResolvedValue({ url: SERVER + '/read', expiresAt: Date.now() + 60000 });
     await publish(manager, 'publish2', SERVER);
-    await eventually(() => manager.getWatchLink('publish2')?.url === SERVER + '/read');
+    await eventually(() => manager.getPlaybackLink('publish2')?.url === SERVER + '/read');
     expect(mockUploadViaTus.mock.calls.every(([opts]) => opts.server === SERVER)).toBe(true);
   });
 
@@ -2171,7 +2171,7 @@ describe('outbox jobs', () => {
       library.get("SELECT artifact_id FROM upload_destinations WHERE id='paired-row'"),
     ).toBeNull();
     expect(await secureStore.getDestinationToken('paired-row')).toBeNull();
-    expect(manager.getWatchLink(draftId)).toBeNull();
+    expect(manager.getPlaybackLink(draftId)).toBeNull();
     mockUploadViaTus.mockClear().mockImplementation(async (opts) => {
       expect(opts).toMatchObject({
         kind: 'video',
@@ -2186,7 +2186,7 @@ describe('outbox jobs', () => {
     const resumed = launchWithLibrary(false).manager;
     await resumed.prepareLaunch();
     await eventually(() => resumed.getAnnouncement(draftId) !== null);
-    expect(resumed.getWatchLink(draftId)?.url).toBe(viewUrl);
+    expect(resumed.getPlaybackLink(draftId)?.url).toBe(viewUrl);
     expect(resumed.getAnnouncement(draftId)?.returnTo).toEqual(returnTo);
     expect(
       library.get(
@@ -2203,16 +2203,16 @@ describe('outbox jobs', () => {
     expect(mockReserve).not.toHaveBeenCalled();
     const reopened = launchWithLibrary(false).manager;
     await reopened.prepareLaunch();
-    await eventually(() => reopened.getWatchLink(draftId) !== null);
+    await eventually(() => reopened.getPlaybackLink(draftId) !== null);
     expect(reopened.getAnnouncement(draftId)?.returnTo).toEqual(returnTo);
     // A later attempt aimed at another Vault cannot claim to have delivered to Huddle.
     mockPrepareFiles.mockRejectedValueOnce(new Error('preparation failed'));
     await expect(publish(reopened, draftId)).rejects.toThrow();
-    expect(reopened.getWatchLink(draftId)?.url).toBe(viewUrl);
+    expect(reopened.getPlaybackLink(draftId)?.url).toBe(viewUrl);
     expect(reopened.getAnnouncement(draftId)?.returnTo).toBeNull();
     const afterFailure = launchWithLibrary(false).manager;
     await afterFailure.prepareLaunch();
-    expect(afterFailure.getWatchLink(draftId)?.url).toBe(viewUrl);
+    expect(afterFailure.getPlaybackLink(draftId)?.url).toBe(viewUrl);
     expect(afterFailure.getAnnouncement(draftId)).toBeNull();
   });
 
@@ -2229,7 +2229,7 @@ describe('outbox jobs', () => {
     await publish(manager, draftId);
     await eventually(() => mockToast.mock.calls.some(([text]) => text.includes('won’t share')));
     expect(manager.getDraftState(draftId).status).toBe('idle');
-    expect(manager.getWatchLink(draftId)).toBeNull();
+    expect(manager.getPlaybackLink(draftId)).toBeNull();
     expect(library.get('SELECT upload_status FROM drafts WHERE id=?', draftId)).toEqual({
       upload_status: null,
     });
@@ -2245,7 +2245,7 @@ describe('outbox jobs', () => {
     addDraft(library, draftId, 'uploaded');
     secure.links.set(draftId, { url: 'https://another-vault.example.test/older', expiresAt: null });
     await manager.prepareLaunch();
-    expect(manager.getWatchLink(draftId)).not.toBeNull();
+    expect(manager.getPlaybackLink(draftId)).not.toBeNull();
     library.run(
       'INSERT INTO upload_destinations (id,server,artifact_id,ref) VALUES (?,?,?,?)',
       'paired-row',
@@ -2287,7 +2287,7 @@ describe('outbox jobs', () => {
     await manager.retry(draftId);
     await eventually(() => manager.getAnnouncement(draftId)?.returnTo?.url === returnTo.url);
     expect(manager.getDraftState(draftId).status).toBe('idle');
-    expect(manager.getWatchLink(draftId)).toBeNull();
+    expect(manager.getPlaybackLink(draftId)).toBeNull();
     expect(mockCopy).not.toHaveBeenCalled();
     expect(mockUploadViaTus).toHaveBeenCalledTimes(4);
     expect(JSON.stringify([...secure.links.values()])).not.toContain(token);
@@ -2299,7 +2299,7 @@ describe('outbox jobs', () => {
     ).toEqual({ upload_status: 'uploaded', upload_ref: ref, upload_artifact_id: artifactId });
     const reopened = launchWithLibrary(false).manager;
     await reopened.prepareLaunch();
-    expect(reopened.getWatchLink(draftId)).toBeNull();
+    expect(reopened.getPlaybackLink(draftId)).toBeNull();
     expect(reopened.getAnnouncement(draftId)?.returnTo).toEqual(returnTo);
   });
 
@@ -2317,7 +2317,7 @@ describe('outbox jobs', () => {
       mockRequestViewLink.mockResolvedValueOnce({ url: publicUrl, expiresAt: Date.now() + 60_000 });
       tusWith();
       await publish(manager, draftId);
-      await eventually(() => manager.getWatchLink(draftId)?.url === publicUrl);
+      await eventually(() => manager.getPlaybackLink(draftId)?.url === publicUrl);
 
       let finishVideo: (() => void) | undefined;
       tusWith(async () => {
@@ -2337,7 +2337,7 @@ describe('outbox jobs', () => {
         merged: { path: '/legacy.mp4', durationMs: 1000 },
       });
       await eventually(() => !!finishVideo);
-      expect(manager.getWatchLink(draftId)?.url).toBe(publicUrl);
+      expect(manager.getPlaybackLink(draftId)?.url).toBe(publicUrl);
       if (outcome === 'receipt write failure') {
         const keys = jest.requireMock<typeof import('@/db/secure-token')>('@/db/secure-token');
         jest.mocked(keys.setSavedLink).mockRejectedValueOnce(new Error('Keychain unavailable'));
@@ -2355,8 +2355,8 @@ describe('outbox jobs', () => {
       if (delivered) expect(mockCancelTus).not.toHaveBeenCalled();
       const expectedUrl = delivered ? null : publicUrl;
       expect({
-        afterUpload: manager.getWatchLink(draftId)?.url ?? null,
-        afterRelaunch: reopened.getWatchLink(draftId)?.url ?? null,
+        afterUpload: manager.getPlaybackLink(draftId)?.url ?? null,
+        afterRelaunch: reopened.getPlaybackLink(draftId)?.url ?? null,
       }).toEqual({ afterUpload: expectedUrl, afterRelaunch: expectedUrl });
       expect(reopened.getAnnouncement(draftId)?.returnTo ?? null).toEqual(
         outcome === 'success' ? returnTo : null,
@@ -2375,17 +2375,17 @@ describe('outbox jobs', () => {
     }));
     mockRequestViewLink.mockResolvedValue({ url: priorUrl, expiresAt: Date.now() + 60000 });
     await publish(manager, draftId, SERVER);
-    await eventually(() => manager.getWatchLink(draftId)?.url === priorUrl);
+    await eventually(() => manager.getPlaybackLink(draftId)?.url === priorUrl);
     await eventually(
       () => !library.get("SELECT value FROM local_settings WHERE key LIKE 'anonymousPublish.%'"),
     );
 
     mockPrepareFiles.mockRejectedValueOnce(new Error('disk full'));
     await expect(publish(manager, draftId)).rejects.toThrow();
-    expect(manager.getWatchLink(draftId)?.url).toBe(priorUrl);
+    expect(manager.getPlaybackLink(draftId)?.url).toBe(priorUrl);
     const reopened = launchWithLibrary(false).manager;
     await reopened.prepareLaunch();
-    await eventually(() => reopened.getWatchLink(draftId)?.url === priorUrl);
+    await eventually(() => reopened.getPlaybackLink(draftId)?.url === priorUrl);
     expect(reopened.getAnnouncement(draftId)).toBeNull();
 
     const { setSavedLink } =
@@ -2411,10 +2411,10 @@ describe('outbox jobs', () => {
     await reopened.cancel(draftId);
     release();
     await eventually(() => secure.links.has(draftId));
-    expect(reopened.getWatchLink(draftId)?.url).toBe(priorUrl);
+    expect(reopened.getPlaybackLink(draftId)?.url).toBe(priorUrl);
     const afterCancel = launchWithLibrary(false).manager;
     await afterCancel.prepareLaunch();
-    await eventually(() => afterCancel.getWatchLink(draftId)?.url === priorUrl);
+    await eventually(() => afterCancel.getPlaybackLink(draftId)?.url === priorUrl);
     expect(afterCancel.getAnnouncement(draftId)).toBeNull();
     expect(library.get('SELECT upload_status FROM drafts WHERE id=?', draftId)).toEqual({
       upload_status: null,
@@ -2447,15 +2447,15 @@ describe('outbox jobs', () => {
     secure.links.set(validId, { url: validUrl, expiresAt: null });
 
     await manager.prepareLaunch();
-    expect(manager.getWatchLink(draftId)).toBeNull();
-    expect(manager.getWatchLink(validId)?.url).toBe(validUrl);
+    expect(manager.getPlaybackLink(draftId)).toBeNull();
+    expect(manager.getPlaybackLink(validId)?.url).toBe(validUrl);
     mockPrepareFiles.mockRejectedValueOnce(new Error('preparation failed'));
     await expect(publish(manager, draftId)).rejects.toThrow();
 
     const reopened = launchWithLibrary(false).manager;
     await reopened.prepareLaunch();
-    expect(reopened.getWatchLink(draftId)).toBeNull();
-    expect(reopened.getWatchLink(validId)?.url).toBe(validUrl);
+    expect(reopened.getPlaybackLink(draftId)).toBeNull();
+    expect(reopened.getPlaybackLink(validId)?.url).toBe(validUrl);
   });
 
   it('discovers an older unindexed link after a failed first republish without reading unrelated drafts', async () => {
@@ -2470,7 +2470,7 @@ describe('outbox jobs', () => {
     jest.mocked(getSavedLink).mockClear();
     const fresh = launchWithLibrary(false).manager;
     await fresh.prepareLaunch();
-    expect(fresh.getWatchLink('upgraded')?.url).toBe(SERVER + '/read');
+    expect(fresh.getPlaybackLink('upgraded')?.url).toBe(SERVER + '/read');
     expect(getSavedLink).toHaveBeenCalledTimes(1);
     expect(getSavedLink).toHaveBeenCalledWith('upgraded');
   });

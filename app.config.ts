@@ -72,8 +72,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       ...config.android,
-      // The whole `/pulse/` prefix, so a later path (`/pulse/watch`) needs no new release; iOS
-      // takes its paths from the association file instead.
+      // The whole `/pulse/` prefix covers current and legacy player links.
+      // iOS takes its paths from the association file instead.
       intentFilters: [
         {
           action: 'VIEW',

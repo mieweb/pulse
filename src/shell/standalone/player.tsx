@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedRef, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
@@ -38,12 +38,14 @@ import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { replySource } from './reply-source';
-import { useWatchDismiss, type WatchPreview } from './watch-dismiss';
-import { WatchThread } from './watch-thread';
+import { usePlayerDismiss, type PlayerPreview } from './player-dismiss';
+import { PlayerThread } from './player-thread';
 
-const ScrubberGestureExclusion =
-  Platform.OS === 'android' && requireOptionalNativeModule('PulseWatchScrubber')
-    ? requireNativeView<ViewProps>('PulseWatchScrubber')
+const GestureExclusion =
+  Platform.OS === 'android' && requireOptionalNativeModule('PulsePlayerGestureExclusion')
+    ? requireNativeView<
+        ViewProps & { onGestureInset: (event: { nativeEvent: { inset: number } }) => void }
+      >('PulsePlayerGestureExclusion')
     : null;
 
 function PlayerScreen({
@@ -53,9 +55,9 @@ function PlayerScreen({
   ...props
 }: ViewProps & {
   onClose: () => void;
-  preview?: WatchPreview;
+  preview?: PlayerPreview;
 }) {
-  const swipe = useWatchDismiss(useIsFocused(), onClose, preview);
+  const swipe = usePlayerDismiss(useIsFocused(), onClose, preview);
   return (
     <GestureDetector gesture={swipe}>
       <View onAccessibilityEscape={onAccessibilityEscape} {...props} />
@@ -90,7 +92,7 @@ export function PlayerMessage({
       )}
       {retry && <PrimaryButton label="Try again" onPress={retry} />}
       {children}
-      <CloseButton onClose={onClose} label="Close video" testID="watch.close" />
+      <CloseButton onClose={onClose} label="Close video" testID="player.close" />
     </PlayerScreen>
   );
 }
@@ -101,9 +103,10 @@ type Movie = {
   playOnOpen?: boolean;
   onError: () => void;
   onClose: () => void;
+  navigate: (action: () => void) => void;
 };
 
-export function WatchPlayer(props: Movie) {
+export function Player(props: Movie) {
   return (
     <ScreenFocusProvider focused={useIsFocused()}>
       <MoviePreview {...props} />
@@ -111,13 +114,15 @@ export function WatchPlayer(props: Movie) {
   );
 }
 
-function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
+function MoviePreview({ uri, beats, playOnOpen, onError, onClose, navigate }: Movie) {
   const focused = useScreenFocused();
   useStatusBarStyle(focused ? 'hidden' : null);
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const source = replySource(uri);
   const [expanded, setExpanded] = useState(false);
+  const [gestureInset, setGestureInset] = useState(0);
+  const thread = useAnimatedRef<View>();
   const [preparing, setPreparing] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -203,7 +208,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
     try {
       const draftId = await createFrameReply(uri, atMs, controller.signal);
       if (draftId && !controller.signal.aborted)
-        router.push({ pathname: '/editor', params: { draftId, view: 'timeline' } });
+        navigate(() => router.push({ pathname: '/editor', params: { draftId, view: 'timeline' } }));
     } catch {
       if (!controller.signal.aborted)
         showToast({
@@ -232,10 +237,22 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
     controlsHeight,
   });
   const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
+  const exclusion = GestureExclusion && focused && (
+    <GestureExclusion
+      onGestureInset={({ nativeEvent }) => setGestureInset(Math.ceil(nativeEvent.inset))}
+      pointerEvents="none"
+      importantForAccessibility="no"
+      style={StyleSheet.absoluteFill}
+    />
+  );
   return (
     <PlayerScreen
       style={styles.screen}
-      preview={{ ...gestures.zoom.overlay, bottom: controlsHeight ? viewport.height - bottom : 0 }}
+      preview={{
+        ...gestures.zoom.overlay,
+        bottom: controlsHeight ? viewport.height - bottom : 0,
+        thread: expanded ? thread : undefined,
+      }}
       onClose={close}
       onAccessibilityEscape={dismiss}
       onLayout={({
@@ -268,7 +285,10 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
           <PrimaryButton label="Cancel reply" onPress={dismiss} />
         </View>
       )}
-      <WatchThread
+      <PlayerThread
+        ref={thread}
+        navigate={navigate}
+        maxWidth={viewport.width - 2 * gestureInset}
         uri={uri}
         preparing={preparing}
         ready={ready}
@@ -292,16 +312,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
         }}
       />
       <FullScreenControls
-        scrubberGestureExclusion={
-          ScrubberGestureExclusion &&
-          focused && (
-            <ScrubberGestureExclusion
-              pointerEvents="none"
-              importantForAccessibility="no"
-              style={StyleSheet.absoluteFill}
-            />
-          )
-        }
+        scrubberGestureExclusion={exclusion}
         ctl={ctl}
         values={{ timeMs }}
         layout={layout}
@@ -318,7 +329,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
         holding={holding}
         leadingAction={
           <CommandButton
-            testID="watch.close"
+            testID="player.close"
             icon="xmark"
             size={22}
             tintColor="#fff"
@@ -328,7 +339,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, onClose }: Movie) {
         }
         action={
           <CommandButton
-            testID="watch.reply"
+            testID="player.reply"
             icon="arrowshape.turn.up.left.fill"
             size={22}
             tintColor="#fff"

@@ -1,4 +1,4 @@
-import type { watchReplies } from '@/db/drafts';
+import type { playerReplies } from '@/db/drafts';
 import type { VideoReplyPage, VideoReplyResult } from '@/features/upload/core/video-replies';
 import type { ExampleBeat } from './example-beats';
 
@@ -23,7 +23,7 @@ export function applyReplyPage(
  * Keep view credentials out of list data and keys. The player looks them up on tap. */
 export function threadEntries(
   beats: ExampleBeat[],
-  drafts: ReturnType<typeof watchReplies>,
+  drafts: ReturnType<typeof playerReplies>,
   shared: VideoReplyPage | null,
   durationMs: number,
 ): Entry[] {

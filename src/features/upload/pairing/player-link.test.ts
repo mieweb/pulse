@@ -9,21 +9,21 @@ jest.mock('expo/fetch', () => ({
 }));
 
 const host = 'mieweb.github.io';
-const page = `https://${host}/pulse/watch`;
-const app = 'pulsecam:///watch';
+const sharedPage = `https://${host}/pulse/watch`;
+const sharedApp = 'pulsecam:///watch';
 const artifacts = 'https://pulse.os.mieweb.org/pulsevault/artifacts/';
 const id = 'ADBD911e-15e8-495c-b42c-1a7db2010c00';
 const token = 'view.abc_12-XY';
 const fragment = `#id=${id}&token=${token}`;
 const direct = `${artifacts}${id}?token=${token}`;
-let watch: typeof import('./watch-link');
+let player: typeof import('./player-link');
 
 beforeEach(() => {
   mockFetch.mockReset();
   jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected global fetch'));
   // A new process has no cached Pages readiness or pending playback request.
   jest.isolateModules(() => {
-    watch = jest.requireActual('./watch-link');
+    player = jest.requireActual('./player-link');
   });
 });
 
@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 // Exercise the browser player and the native parser with the same inputs.
-const script = new Script(readFileSync(resolve(__dirname, '../../../../pages/watch.js'), 'utf8'));
+const script = new Script(readFileSync(resolve(__dirname, '../../../../pages/player.js'), 'utf8'));
 function openPage(address: string) {
   class Element {
     href?: string;
@@ -67,17 +67,20 @@ function openPage(address: string) {
   };
 }
 
-describe('public watch links', () => {
+describe('public player links', () => {
   it.each([token, 'x', 'A'.repeat(4096)])(
     'round-trips a supported token through the page and app',
     (viewToken) => {
       const hash = `#id=${id}&token=${viewToken}`;
       const expected = `${artifacts}${id}?token=${viewToken}`;
-      expect(watch.isWatchLink(page + hash, host)).toBe(true);
-      expect(watch.parseWatchLink(page + hash, host)).toBe(expected);
-      const browser = openPage(page + hash);
-      expect(browser).toEqual({ source: expected, appLink: app + hash, invalid: false });
-      expect(watch.parseWatchLink(browser.appLink!)).toBe(expected);
+      for (const page of [sharedPage, `https://${host}/pulse/player`]) {
+        expect(player.isPlayerLink(page + hash, host)).toBe(true);
+        expect(player.parsePlayerLink(page + hash, host)).toBe(expected);
+        const browser = openPage(page + hash);
+        expect(browser).toEqual({ source: expected, appLink: sharedApp + hash, invalid: false });
+        expect(player.parsePlayerLink(browser.appLink!)).toBe(expected);
+      }
+      expect(player.parsePlayerLink('pulsecam:///player' + hash)).toBe(expected);
     },
   );
 
@@ -94,10 +97,15 @@ describe('public watch links', () => {
     fragment.replace('&token=', '&TOKEN='),
     `#id=${id}&token=${'a'.repeat(4097)}`,
     `?token=${token}${fragment}`,
-  ])('rejects malformed watch parameters in both native and browser playback', (suffix) => {
-    expect(watch.parseWatchLink(page + suffix, host)).toBeNull();
-    expect(watch.parseWatchLink(app + suffix)).toBeNull();
-    expect(openPage(page + suffix)).toEqual({
+  ])('rejects malformed player parameters in both native and browser playback', (suffix) => {
+    for (const base of [
+      sharedPage,
+      sharedApp,
+      `https://${host}/pulse/player`,
+      'pulsecam:///player',
+    ])
+      expect(player.parsePlayerLink(base + suffix, host)).toBeNull();
+    expect(openPage(sharedPage + suffix)).toEqual({
       source: undefined,
       appLink: undefined,
       invalid: true,
@@ -107,30 +115,35 @@ describe('public watch links', () => {
   it('leaves other origins, schemes and routes to their own handlers', () => {
     for (const base of [
       'https://elsewhere.test/pulse/watch',
+      'https://elsewhere.test/pulse/player',
       `http://${host}/pulse/watch`,
+      `http://${host}/pulse/player`,
       `https://${host}/pulse/open`,
-      page + '/extra',
+      sharedPage + '/extra',
+      `https://${host}/pulse/player/extra`,
       'pulsecam://watch',
+      'pulsecam://player',
       'pulsecam:///record',
     ]) {
-      expect(watch.isWatchLink(base + fragment, host)).toBe(false);
-      expect(watch.parseWatchLink(base + fragment, host)).toBeNull();
+      expect(player.isPlayerLink(base + fragment, host)).toBe(false);
+      expect(player.parsePlayerLink(base + fragment, host)).toBeNull();
     }
-    expect(watch.parseWatchLink(page + fragment, null)).toBeNull();
+    expect(player.parsePlayerLink(sharedPage + fragment, null)).toBeNull();
+    expect(player.parsePlayerLink(`https://${host}/pulse/player${fragment}`, null)).toBeNull();
   });
 
   it('keeps only the latest pending video and puts an opaque identifier in navigation', () => {
-    const first = watch.preparePlayback(direct);
-    const second = watch.preparePlayback(direct + '-new');
+    const first = player.preparePlayback(direct);
+    const second = player.preparePlayback(direct + '-new');
     expect(second).not.toBe(first);
     expect(second).not.toContain(token);
-    expect(watch.playbackUrl(first)).toBeNull();
-    watch.clearPlayback(first);
-    expect(watch.playbackUrl(second)).toBe(direct + '-new');
-    watch.clearPlayback(second);
-    expect(watch.playbackUrl(second)).toBeNull();
-    const invalid = watch.preparePlayback(null);
-    expect(watch.playbackUrl(invalid)).toBeNull();
+    expect(player.playbackUrl(first)).toBeNull();
+    player.clearPlayback(first);
+    expect(player.playbackUrl(second)).toBe(direct + '-new');
+    player.clearPlayback(second);
+    expect(player.playbackUrl(second)).toBeNull();
+    const invalid = player.preparePlayback(null);
+    expect(player.playbackUrl(invalid)).toBeNull();
   });
 });
 
@@ -142,11 +155,11 @@ describe('sharing a playback URL', () => {
       direct.replace('?token=', '?owner='),
       direct + '&other=1',
       direct + '#fragment',
-      page + fragment,
+      sharedPage + fragment,
     ]) {
-      await expect(watch.sharedPlaybackUrl(url, host)).resolves.toBe(url);
+      await expect(player.sharedPlaybackUrl(url, host)).resolves.toBe(url);
     }
-    await expect(watch.sharedPlaybackUrl(direct, null)).resolves.toBe(direct);
+    await expect(player.sharedPlaybackUrl(direct, null)).resolves.toBe(direct);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
@@ -162,14 +175,14 @@ describe('sharing a playback URL', () => {
         new Response(null, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
       );
     for (let i = 0; i < 4; i++)
-      await expect(watch.sharedPlaybackUrl(direct, host)).resolves.toBe(direct);
-    await expect(watch.sharedPlaybackUrl(direct, host)).resolves.toBe(page + fragment);
-    await expect(watch.sharedPlaybackUrl(direct + '-new', host)).resolves.toBe(
-      page + fragment + '-new',
+      await expect(player.sharedPlaybackUrl(direct, host)).resolves.toBe(direct);
+    await expect(player.sharedPlaybackUrl(direct, host)).resolves.toBe(sharedPage + fragment);
+    await expect(player.sharedPlaybackUrl(direct + '-new', host)).resolves.toBe(
+      sharedPage + fragment + '-new',
     );
     expect(mockFetch).toHaveBeenCalledTimes(5);
     for (const [url, request] of mockFetch.mock.calls) {
-      expect(url).toBe(page);
+      expect(url).toBe(sharedPage);
       expect(new Headers(request?.headers).has('authorization')).toBe(false);
       expect(request).toMatchObject({
         method: 'HEAD',

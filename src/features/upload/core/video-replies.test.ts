@@ -1,5 +1,5 @@
 import { afterEach, expect, it, jest } from '@jest/globals';
-import { watchReplyParent } from '@/db/drafts';
+import { playerReplyParent } from '@/db/drafts';
 import { PUBLIC_VAULT_SERVER } from './publish-reservation';
 import {
   isPublicVideo,
@@ -8,7 +8,7 @@ import {
   videoReplyTarget,
 } from './video-replies';
 
-jest.mock('@/db/drafts', () => ({ watchReplyParent: jest.fn() }));
+jest.mock('@/db/drafts', () => ({ playerReplyParent: jest.fn() }));
 jest.mock('expo/fetch', () => ({
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
 }));
@@ -23,7 +23,7 @@ const signal = new AbortController().signal;
 
 afterEach(() => {
   jest.restoreAllMocks();
-  jest.mocked(watchReplyParent).mockReset();
+  jest.mocked(playerReplyParent).mockReset();
 });
 
 it('retains only the exact mounted parent across nested players and renewed links', () => {
@@ -31,13 +31,13 @@ it('retains only the exact mounted parent across nested players and renewed link
   const closeChild = registerReplySource(base + child + '?token=child.view');
   const closeRefresh = registerReplySource(source + '?token=renewed');
   try {
-    jest.mocked(watchReplyParent).mockReturnValue({ source, atMs: 99 });
+    jest.mocked(playerReplyParent).mockReturnValue({ source, atMs: 99 });
     expect(videoReplyTarget('draft')).toEqual({ artifactId: parent, token: 'renewed', atMs: 99 });
     closeRefresh();
     expect(videoReplyTarget('draft')?.token).toBe('parent.view');
     close();
     expect(videoReplyTarget('draft')).toBeNull();
-    jest.mocked(watchReplyParent).mockReturnValue({ source: base + child, atMs: 0 });
+    jest.mocked(playerReplyParent).mockReturnValue({ source: base + child, atMs: 0 });
     expect(videoReplyTarget('other')?.token).toBe('child.view');
   } finally {
     closeRefresh();

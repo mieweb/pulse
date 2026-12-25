@@ -1,14 +1,26 @@
-import { expect, it, jest } from '@jest/globals';
+import { beforeEach, expect, it, jest } from '@jest/globals';
 import { router } from 'expo-router';
 import { BackHandler } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
+import { measure } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { useWatchClose, useWatchDismiss } from './watch-dismiss';
+import { usePlayerDismiss, usePlayerNavigation, type PlayerPreview } from './player-dismiss';
 
 let mockIsFocused = () => true;
+let mockRefocus: () => void;
+beforeEach(() => {
+  mockIsFocused = () => true;
+  jest.clearAllMocks();
+});
 jest.mock('expo-router', () => ({
-  useNavigation: () => ({ isFocused: mockIsFocused }),
+  useNavigation: () => ({
+    isFocused: mockIsFocused,
+    addListener: (event: string, listener: () => void) => {
+      if (event === 'focus') mockRefocus = listener;
+      return jest.fn();
+    },
+  }),
   router: { canGoBack: jest.fn(() => true), back: jest.fn(), replace: jest.fn() },
 }));
 jest.mock('react-native-gesture-handler', () => ({
@@ -34,6 +46,7 @@ jest.mock('react-native', () => ({
   BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
 }));
 jest.mock('react-native-reanimated', () => ({
+  measure: jest.fn(),
   useSharedValue: (value: unknown) => ({
     get: () => value,
     set: (next: unknown) => (value = next),
@@ -43,9 +56,13 @@ jest.mock('react-native-worklets', () => ({
   scheduleOnRN: jest.fn((callback: () => void) => callback()),
 }));
 
-function usePlayer(focused = true, close: () => void = jest.fn()) {
-  const preview = { pan: Gesture.Pan(), pinch: Gesture.Pinch(), bottom: 700 };
-  const gesture = useWatchDismiss(focused, close, preview);
+function usePlayer(
+  focused = true,
+  close: () => void = jest.fn(),
+  thread?: PlayerPreview['thread'],
+) {
+  const preview = { pan: Gesture.Pan(), pinch: Gesture.Pinch(), bottom: 700, thread };
+  const gesture = usePlayerDismiss(focused, close, preview);
   const manager = {
     handlerTag: 1,
     begin: jest.fn(),
@@ -151,8 +168,8 @@ it.each<[string, number, number, number, boolean, number]>([
   expect(close).toHaveBeenCalledTimes(closes);
 });
 
-it('routes system Back to Close only while Watch is focused', () => {
-  const listen = jest.mocked(BackHandler.addEventListener).mockClear();
+it('routes system Back to Close only while the player is focused', () => {
+  const listen = jest.mocked(BackHandler.addEventListener);
   const remove = jest.fn();
   listen.mockReturnValueOnce({ remove });
   const { close } = usePlayer();
@@ -168,13 +185,9 @@ it('routes system Back to Close only while Watch is focused', () => {
 it.each(['button', 'Android Back'])(
   'ignores a queued swipe after the %s closes a reply',
   (exit) => {
-    const back = jest.mocked(router.back).mockClear();
-    const queue = jest
-      .mocked(scheduleOnRN)
-      .mockClear()
-      .mockImplementationOnce(() => {});
-    mockIsFocused = () => true;
-    const close = useWatchClose();
+    const back = router.back;
+    const queue = jest.mocked(scheduleOnRN).mockImplementationOnce(() => {});
+    const { close } = usePlayerNavigation();
     const { down, end } = usePlayer(true, close);
     down(4);
     end(125);
@@ -193,13 +206,13 @@ it.each(['button', 'Android Back'])(
 );
 
 it('checks live focus without consuming the paused parent’s close', () => {
-  const back = jest.mocked(router.back).mockClear();
+  const back = router.back;
   let top = 'parent';
   mockIsFocused = () => top === 'parent';
-  const closeParent = useWatchClose();
+  const { close: closeParent } = usePlayerNavigation();
   top = 'reply';
   mockIsFocused = () => top === 'reply';
-  const closeReply = useWatchClose();
+  const { close: closeReply } = usePlayerNavigation();
   closeParent();
   expect(back).not.toHaveBeenCalled();
   closeReply();
@@ -211,16 +224,74 @@ it('checks live focus without consuming the paused parent’s close', () => {
 });
 
 it('ignores the previous request on a reused route and closes a root player once', () => {
-  mockIsFocused = () => true;
-  const replace = jest.mocked(router.replace).mockClear();
+  const replace = router.replace;
   jest.mocked(router.canGoBack).mockReturnValueOnce(false);
-  const stale = useWatchClose();
+  const { close: stale } = usePlayerNavigation();
   mockUnmount();
-  const close = useWatchClose();
+  const { close } = usePlayerNavigation();
   stale();
   expect(replace).not.toHaveBeenCalled();
   close();
   close();
   expect(replace).toHaveBeenCalledTimes(1);
   expect(replace).toHaveBeenCalledWith('/');
+});
+
+it('leaves Back to the new screen before the previous listener is removed', () => {
+  let focused = true;
+  mockIsFocused = () => focused;
+  const { close } = usePlayer();
+  const [type, back] = jest.mocked(BackHandler.addEventListener).mock.lastCall!;
+  focused = false;
+  expect(back({ type, timeStamp: 1 })).toBe(false);
+  expect(close).not.toHaveBeenCalled();
+});
+
+it('keeps a queued swipe from popping the editor and re-enables Close on return', () => {
+  const { close, navigate } = usePlayerNavigation();
+  const queue = jest.mocked(scheduleOnRN).mockImplementationOnce(() => {});
+  const { down, end } = usePlayer(true, close);
+  down(8);
+  end(120);
+  const [swipe] = queue.mock.lastCall!;
+  const openEditor = jest.fn();
+  navigate(openEditor);
+  swipe();
+  navigate(openEditor);
+  expect(openEditor).toHaveBeenCalledTimes(1);
+  expect(router.back).not.toHaveBeenCalled();
+
+  mockRefocus();
+  close();
+  expect(router.back).toHaveBeenCalledTimes(1);
+});
+
+it('ignores late frame preparation if Close already won', () => {
+  const { close, navigate } = usePlayerNavigation();
+  const openEditor = jest.fn();
+  close();
+  navigate(openEditor);
+  expect(openEditor).not.toHaveBeenCalled();
+  expect(router.back).toHaveBeenCalledTimes(1);
+});
+
+it('reserves the measured thread at touch-down and leaves exposed picture swipes available', () => {
+  const thread = jest.fn() as unknown as PlayerPreview['thread'];
+  const panel = { pageX: 14, pageY: 420, width: 332, height: 280, x: 14, y: 420 };
+  jest.mocked(measure).mockReturnValue(panel);
+  const { down, end, manager, close } = usePlayer(true, undefined, thread);
+  down(20, 500);
+  end(175, 500);
+  expect(manager.fail).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  down(13, 500);
+  end(175, 500);
+  down(20, 419);
+  end(175, 419);
+  expect(close).toHaveBeenCalledTimes(2);
+
+  jest.mocked(measure).mockReturnValue({ ...panel, pageY: 380 });
+  down(20, 419);
+  end(175, 419);
+  expect(close).toHaveBeenCalledTimes(2);
 });

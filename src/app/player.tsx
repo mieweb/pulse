@@ -3,19 +3,19 @@ import { useEffect, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
-import { clearPlayback, playbackUrl } from '@/features/upload/pairing/watch-link';
-import { useWatchClose } from '@/shell/standalone/watch-dismiss';
-import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
+import { clearPlayback, playbackUrl } from '@/features/upload/pairing/player-link';
+import { usePlayerNavigation } from '@/shell/standalone/player-dismiss';
+import { Player, PlayerMessage } from '@/shell/standalone/player';
 import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
 
-export default function WatchRoute() {
+export default function PlayerRoute() {
   const { request, playOnOpen } = useLocalSearchParams<{ request?: string; playOnOpen?: string }>();
-  return <Watch key={request} request={request} playOnOpen={playOnOpen === '1'} />;
+  return <PlaybackRequest key={request} request={request} playOnOpen={playOnOpen === '1'} />;
 }
 
-function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
-  const close = useWatchClose();
+function PlaybackRequest({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
+  const { close, navigate } = usePlayerNavigation();
   const [uri] = useState(() => playbackUrl(request));
   const [beats, setBeats] = useState<ExampleBeat[]>([]);
   const [failed, setFailed] = useState(false);
@@ -54,11 +54,12 @@ function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean 
       </PlayerMessage>
     );
   return (
-    <WatchPlayer
+    <Player
       uri={uri}
       beats={beats}
       playOnOpen={playOnOpen}
       onClose={close}
+      navigate={navigate}
       onError={() => setFailed(true)}
     />
   );

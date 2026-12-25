@@ -36,7 +36,7 @@ import { hostOf, shortHost } from '@/utils/format';
 import { createPresence } from '@/utils/presence';
 
 import { checkDeferredPairing } from './deferred-pairing';
-import { isWatchLink } from './watch-link';
+import { isPlayerLink } from './player-link';
 import {
   type LinkPlace,
   MP4_EXAMPLE_URL,
@@ -503,7 +503,7 @@ export function UploadDeepLinkProvider({ children }: { children: React.ReactNode
       .catch(() => null)
       .then((initial) => {
         // A first launch into the player shouldn't interrupt playback with a paste prompt.
-        if (initial === MP4_EXAMPLE_URL || (initial && isWatchLink(initial, LINK_HOST)))
+        if (initial === MP4_EXAMPLE_URL || (initial && isPlayerLink(initial, LINK_HOST)))
           return null;
         if (initial) handleUrl(initial, true);
         return checkDeferredPairing(

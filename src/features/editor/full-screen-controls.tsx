@@ -259,7 +259,7 @@ export function usePlaybackRow({
       accessibilityLabel={playing ? 'Pause' : 'Play'}
       accessibilityState={{ disabled }}
       testID="editor.play"
-      style={[styles.play, dimmed && styles.playBlocked]}>
+      style={[styles.buttonSlot, dimmed && styles.playBlocked]}>
       <Icon name={playing ? 'pause.fill' : 'play.fill'} size={22} tintColor={tint} />
     </Pressable>
   );
@@ -286,7 +286,8 @@ export function FullScreenControls({
   });
   const buttons = (
     <View style={[styles.row, !!leadingAction && styles.playerButtons]}>
-      {zoomButton}
+      {/* Keep the player timer and scrubber in place while Zoom is unavailable. */}
+      {zoomButton || (leadingAction && <View style={styles.buttonSlot} pointerEvents="none" />)}
       {play}
       {rateButton}
       {action}
@@ -347,6 +348,6 @@ const styles = StyleSheet.create({
   wrappedTimes: { justifyContent: 'center' },
   time: { fontSize: 13, fontVariant: ['tabular-nums'], padding: 0, margin: 0 },
   timeNow: { minWidth: 46 },
-  play: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  buttonSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   playBlocked: { opacity: 0.4 },
 });

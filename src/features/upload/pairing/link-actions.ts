@@ -3,15 +3,15 @@ import { Platform, Share } from 'react-native';
 
 import { parseAllowedUrl } from './allowed-url';
 import { LINK_HOST } from './link-host';
-import { preparePlayback, sharedPlaybackUrl } from './watch-link';
+import { preparePlayback, sharedPlaybackUrl } from './player-link';
 
-/** Watch the stored, read-only Vault URL directly, even when the Vault is local. */
-export async function watchUpload(url: string): Promise<void> {
+/** Play the stored, read-only Vault URL directly, even when the Vault is local. */
+export async function playUpload(url: string): Promise<void> {
   const parsed = parseAllowedUrl(url);
   const valid =
     parsed && !parsed.username && !parsed.password && /\/artifacts\/[^/]+$/.test(parsed.pathname);
   const request = preparePlayback(valid ? url : null);
-  router.navigate({ pathname: '/watch', params: { request } });
+  router.navigate({ pathname: '/player', params: { request } });
 }
 
 /**

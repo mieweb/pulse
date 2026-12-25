@@ -1,25 +1,28 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Ref } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
-import { watchReplies } from '@/db/drafts';
+import { playerReplies } from '@/db/drafts';
 import { CommandButton } from '@/features/editor/editor-controls';
 import {
   isPublicVideo,
   loadVideoReplies,
   registerReplySource,
 } from '@/features/upload/core/video-replies';
-import { preparePlayback } from '@/features/upload/pairing/watch-link';
+import { preparePlayback } from '@/features/upload/pairing/player-link';
 import { formatCount, formatDuration } from '@/utils/format';
 import type { ExampleBeat } from './example-beats';
 import { replySource } from './reply-source';
 import { applyReplyPage, type SharedThread, threadEntries } from './thread-entries';
 
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
-export function WatchThread({
+export function PlayerThread({
+  ref,
+  navigate,
+  maxWidth,
   uri,
   preparing,
   ready,
@@ -32,6 +35,9 @@ export function WatchThread({
   bottom,
   height,
 }: {
+  ref: Ref<View>;
+  navigate: (action: () => void) => void;
+  maxWidth: number;
   uri: string;
   preparing: boolean;
   ready: boolean;
@@ -44,13 +50,13 @@ export function WatchThread({
   bottom: number;
   height: number;
 }) {
-  const [drafts, setDrafts] = useState<ReturnType<typeof watchReplies>>([]);
+  const [drafts, setDrafts] = useState<ReturnType<typeof playerReplies>>([]);
   const [shared, setShared] = useState<SharedThread | null>(null);
   const [request, setRequest] = useState<{ before?: number } | null>(null);
   const publicVideo = isPublicVideo(uri);
   useScreenFocusEffect(
     useCallback(() => {
-      setDrafts(watchReplies(replySource(uri)));
+      setDrafts(playerReplies(replySource(uri)));
       if (publicVideo) setRequest({});
     }, [uri, publicVideo]),
   );
@@ -95,7 +101,16 @@ export function WatchThread({
         : 'Beats'
     : (beats[current]?.title ?? (replyCount ? null : 'Replies'));
   return (
-    <View key={fontScale} style={[styles.panel, { bottom }, expanded && styles.open]}>
+    <View
+      ref={ref}
+      collapsable={false}
+      key={fontScale}
+      style={[
+        styles.panel,
+        { bottom },
+        expanded && styles.open,
+        expanded && { maxWidth: Math.min(480, maxWidth) },
+      ]}>
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
@@ -160,14 +175,18 @@ export function WatchThread({
                     onSeek(item.startMs);
                     if ('sharedIndex' in item && shared) {
                       // A push keeps the paused parent underneath its reply, even for
-                      // two consecutive Watch screens. Only the opaque request enters history.
-                      const request = preparePlayback(shared.replies[item.sharedIndex].url);
-                      router.push({ pathname: '/watch', params: { request, playOnOpen: '1' } });
-                    } else if ('draftId' in item)
-                      router.push({
-                        pathname: '/editor',
-                        params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
+                      // two consecutive player screens. Only the opaque request enters history.
+                      navigate(() => {
+                        const request = preparePlayback(shared.replies[item.sharedIndex].url);
+                        router.push({ pathname: '/player', params: { request, playOnOpen: '1' } });
                       });
+                    } else if ('draftId' in item)
+                      navigate(() =>
+                        router.push({
+                          pathname: '/editor',
+                          params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
+                        }),
+                      );
                   }}>
                   <View style={styles.name}>
                     <Text numberOfLines={2} style={[styles.text, selected && styles.selected]}>
@@ -190,7 +209,7 @@ export function WatchThread({
                     style={styles.seek}
                     disabled={!ready}
                     accessibilityRole="button"
-                    accessibilityLabel={'Watch original at ' + time}
+                    accessibilityLabel={'Go to original at ' + time}
                     onPress={() => onSeek(item.startMs)}>
                     <Text maxFontSizeMultiplier={MaxTextScale} style={[styles.time, styles.link]}>
                       {time}
@@ -204,7 +223,7 @@ export function WatchThread({
       )}
       <View style={styles.row}>
         <Pressable
-          testID="watch.thread"
+          testID="player.thread"
           style={styles.toggle}
           accessibilityRole="button"
           disabled={!expanded && !ready}
@@ -237,7 +256,7 @@ export function WatchThread({
           <CommandButton
             icon="arrow.clockwise"
             label="Refresh replies"
-            testID="watch.refreshReplies"
+            testID="player.refreshReplies"
             disabled={!!request}
             onPress={() => setRequest({})}
             tintColor="#fff"
@@ -257,7 +276,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     overflow: 'hidden',
   },
-  open: { width: '92%', maxWidth: 480, backgroundColor: 'rgba(17,17,19,0.94)' },
+  open: { width: '92%', backgroundColor: 'rgba(17,17,19,0.94)' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   toggle: {
     flexDirection: 'row',
