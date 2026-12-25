@@ -26,6 +26,7 @@ type Props = {
   onClose: () => void;
   onSharedPulses?: () => void;
   sharedIds?: ReadonlySet<string>;
+  hiddenBeatProjects?: ReadonlySet<string>;
   onOpenBeat?: (projectId: string, beatId: string) => void;
 };
 const tabs = ['All beats', 'Shared Pulses', 'On disk'] as const;
@@ -37,6 +38,7 @@ export function LibraryCatalogScreen({
   onOpenBeat,
   onSharedPulses,
   sharedIds,
+  hiddenBeatProjects,
 }: Props) {
   const { data, refreshing, failed, refresh } = catalog;
   const [tab, setTab] = useState<'All beats' | 'On disk'>('All beats');
@@ -47,14 +49,17 @@ export function LibraryCatalogScreen({
   const beats = tab === 'All beats';
   const term = query.trim().toLocaleLowerCase();
   const rows = useMemo(() => {
-    const items: Row[] = (beats ? index?.beats : index?.files) ?? [];
+    const items: Row[] =
+      (beats
+        ? index?.beats.filter((item) => !hiddenBeatProjects?.has(item.projectId))
+        : index?.files) ?? [];
     if (!term) return items;
     return items.filter((item) => {
       const fields =
         'beat' in item ? [item.beat.title, item.projectTitle] : [item.path, ...item.owners];
       return fields.some((value) => value.toLocaleLowerCase().includes(term));
     });
-  }, [term, index, beats]);
+  }, [term, index, beats, hiddenBeatProjects]);
 
   function renderItem({ item }: { item: Row }) {
     if ('beat' in item) {

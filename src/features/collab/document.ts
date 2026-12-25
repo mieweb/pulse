@@ -38,6 +38,7 @@ function stage(directory: Directory, saved: Saved, known: ReadonlySet<string>) {
 
 type Edit = Pick<
   Replica,
+  | 'applyEditor'
   | 'insertAfter'
   | 'renameProject'
   | 'placeAfter'
@@ -111,6 +112,11 @@ export class PulseDocument {
     return parseManifest(this.yaml);
   }
 
+  atHistory(history: readonly string[]): Manifest {
+    if (this.closed) throw new Error('Reopen this Pulse before continuing');
+    return this.replica.atHistory(history);
+  }
+
   get canUndo() {
     return !this.closed && !this.recovered && this.replica.canUndo;
   }
@@ -135,7 +141,8 @@ export class PulseDocument {
     validate?: (revision: Manifest) => void,
   ) {
     if (this.recovered) throw new Error('Recovered Pulse is read-only');
-    const { history, id, owner, editor } = this.revision;
+    const { history, id, owner } = this.revision;
+    const initialEditor = this.replica.initialEditor;
     this.closed = true;
     // Never hand out the mutable replica. A callback could retain it or mutate after an await.
     Reflect.apply(this.replica[method], this.replica, args);
@@ -145,7 +152,7 @@ export class PulseDocument {
       next.id !== id ||
       next.owner?.id !== owner?.id ||
       next.owner?.name !== owner?.name ||
-      next.editor !== editor
+      this.replica.initialEditor !== initialEditor
     )
       throw new Error('Pulse identity changed');
     validate?.(next);

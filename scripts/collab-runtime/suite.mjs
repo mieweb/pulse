@@ -1,5 +1,6 @@
 import '../../src/features/collab/replica.test.ts';
 import '../../src/features/collab/concurrent-undo.test.ts';
+import '../../src/features/collab/editor-delta.test.ts';
 import { Replica } from '../../src/features/collab/replica.ts';
 import { expect, passed } from './assertions.mjs';
 

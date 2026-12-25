@@ -117,6 +117,8 @@ const mockSession = jest.fn(() => ({
   open: () => mockRelease,
   store: { beginBatch: mockBeginBatch, endBatch: mockEndBatch },
 }));
+const mockLinkedProject = jest.fn<() => string | undefined>();
+jest.mock('@/db/editor-link', () => ({ findLinkedProject: () => mockLinkedProject() }));
 const mockHasRetainedUndo = jest.fn<() => boolean>();
 const mockDeleteTimelineClip = jest.fn<(draftId: string, id: string) => Promise<void>>();
 jest.mock('@/features/editor/persistent-editor-history', () => ({
@@ -393,6 +395,14 @@ describe('leaving a recorder whose last clip was taken out', () => {
     await finishCleanup();
 
     expect(mockHasRetainedUndo).toHaveBeenCalledTimes(1);
+    expect(mockDeleteDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps a shared timeline even when its last beat was removed on another device', async () => {
+    await recordTake();
+    mockLinkedProject.mockReturnValueOnce('linked');
+    unmount();
+    await finishCleanup();
     expect(mockDeleteDraft).not.toHaveBeenCalled();
   });
 

@@ -1,11 +1,11 @@
 {
   "version": "2.10.3",
-  "date": "2026-12-16",
+  "date": "2026-12-24",
   "notes": [
-    "Pulse Nearby has its own library. Your regular Pulse drafts stay in Pulse. Start with + → Blank project and record a short test clip.",
-    "Return to Home and choose … → Collaborate on that draft. Enter your name, review what gets shared and create a shared Pulse. The original draft stays separate.",
-    "Under Sharing, choose Invite editor or Link my Mac. Send the code privately. Keep this app open and allow Local Network access. On the other device, paste the code in Join a Pulse.",
-    "Try renaming a beat while the other device trims it. With a linked Mac running, background the owner’s phone and check that Host switches to the Mac. Offline edits should sync when you reconnect.",
-    "For movie export, use Copy to drafts. That copy edits independently. Screen broadcasting and lock-screen camera controls stay with regular Pulse. Phone networking and background behavior still need testing."
+    "Pulse Nearby has its own library. Try the compact camera controls, record a clip or take a photo, then tap Edit to return to the timeline.",
+    "On Home, tap … → Collaborate on a draft. Enter your name, review which recordings will be shared and tap Invite editor. The same draft stays on Home.",
+    "Send the invitation privately. On the second device, open the link, enter a name and tap Join. Both devices need this build, Local Network access and the same Wi-Fi.",
+    "Trim a clip on one device and rename another on the other device. Watch both changes appear in the regular editor. Export there as usual. Use Sharing to manage access or resolve competing trims.",
+    "Close and reopen Pulse Nearby on both devices. Open the project from Home without another invitation. Keep Pulse open nearby to sync, or leave a linked Mac running. Reconnection and camera behavior still need testing on real devices."
   ]
 }

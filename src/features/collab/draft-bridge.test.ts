@@ -6,7 +6,15 @@ import { Directory, File } from 'expo-file-system';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
 import { isMediaHeld } from '@/core/media-holds';
 import { db, expoDb } from '@/db/client';
-import { drafts, segments, clipTranscripts, draftTranscripts, voiceoverTakes } from '@/db/schema';
+import { readEditorLink, saveEditorLink } from '@/db/editor-link';
+import {
+  drafts,
+  localSettings,
+  segments,
+  clipTranscripts,
+  draftTranscripts,
+  voiceoverTakes,
+} from '@/db/schema';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -15,10 +23,14 @@ import { bakedAudioEdit, clipRender, parseEdit, segmentSignature } from '@/utils
 import { documentDir } from '@/utils/storage-root';
 import { librarySource } from './catalog-source';
 import { PulseDocument } from './document';
-import { copyToDraft, shareDraft } from './draft-bridge';
+import { copyToDraft, shareDraft, prepareSharedDraft } from './draft-bridge';
 import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
-import { originalUri, projectFolder } from './originals';
+import { initialLink, syncEditor } from './editor-sync';
+import { Room } from './room';
+import { owned, key } from './access';
+import { originals, originalUri, projectFolder } from './originals';
 
+jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: () => {} }));
 jest.mock('@/core/commit-pulse-revision', () => ({ commitPulseRevision: jest.fn() }));
 jest.mock('./nearby', () => ({
   hashFile: async (uri: string) => {
@@ -44,6 +56,7 @@ const folders = () =>
 const publish = jest.mocked(commitPulseRevision);
 
 beforeEach(() => {
+  db.delete(localSettings).run();
   new File(absolutize(legacy)).write('pristine');
   publish.mockReset().mockImplementation((uri, expected, next, staged) => {
     const current = new File(uri, 'pulse.yaml');
@@ -424,4 +437,134 @@ it('indexes every shared media owner without duplicating repeated narration sour
       .beats.filter((row) => row.projectId === 'shared')
       .map((b) => b.availability),
   ).toEqual(['missing', 'local']);
+});
+
+const projectId = '1'.repeat(32);
+function openRoom(asEditor = false) {
+  const room = new Room(
+    { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
+    {
+      list: () => [projectId],
+      save: jest.fn(),
+      access: () => null,
+      open: () => PulseDocument.open(projectFolder(projectId)),
+      join: () => {
+        throw new Error('unexpected join');
+      },
+      media: originals,
+    },
+  );
+  const access = owned(projectId, owner);
+  room.restore(
+    asEditor
+      ? { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } }
+      : access,
+  );
+  return room;
+}
+async function linkedOwner() {
+  const prepared = await prepareSharedDraft('test', projectId, owner);
+  saveEditorLink(projectId, initialLink(prepared));
+  return openRoom();
+}
+
+it('keeps the same draft, beat IDs, media and private fields while applying incoming edits and reopening', async () => {
+  db.update(drafts).set({ uploadServer: 'private', nativeReturnUrl: 'privateCallback' }).run();
+  const room = await linkedOwner();
+  await syncEditor(room);
+  expect(publish).toHaveBeenCalledTimes(1);
+  room.edit(['rename', 'a', 'Incoming']);
+  room.edit(['placeAfter', 'b', null]);
+  await syncEditor(room);
+  expect(draft('test')).toMatchObject({
+    uploadServer: 'private',
+    nativeReturnUrl: 'privateCallback',
+  });
+  expect(clips('test').map((c) => c.id)).toEqual(['b', 'a']);
+  expect(clips('test')[1]).toMatchObject({ title: 'Incoming', originalFilename: fileA });
+  db.update(segments).set({ title: 'From the regular editor' }).where(eq(segments.id, 'b')).run();
+  await syncEditor(room);
+  const restarted = openRoom();
+  await syncEditor(restarted);
+  expect(restarted.getSnapshot().current!.revision.beats[0].title).toBe('From the regular editor');
+  expect(db.select().from(drafts).all()).toHaveLength(1);
+  expect(publish).toHaveBeenCalledTimes(4);
+  expect(publish.mock.calls.at(-1)![2]).not.toContain('private');
+});
+
+it('merges a local write with an unseen remote change and replays an interrupted acknowledgement only once', async () => {
+  const room = await linkedOwner();
+  db.update(segments).set({ title: 'Local' }).where(eq(segments.id, 'a')).run();
+  room.edit(['rename', 'b', 'Remote']);
+  await syncEditor(room);
+  expect(clips('test').map((c) => c.title)).toEqual(['Local', 'Remote']);
+  const saved = readEditorLink(projectId)!;
+  db.update(drafts).set({ name: 'New name' }).run();
+  await syncEditor(room);
+  const version = room.getSnapshot().current!.revision.revision;
+  saveEditorLink(projectId, saved);
+  const restarted = openRoom();
+  await syncEditor(restarted);
+  expect(restarted.getSnapshot().current!.revision.revision).toBe(version);
+  expect(readEditorLink(projectId)!.history).toEqual(
+    restarted.getSnapshot().current!.revision.history,
+  );
+  expect(draft('test').name).toBe('New name');
+});
+
+it('waits for media, materializes one normal editor on a guest, and stops sharing after leave', async () => {
+  const doc = await shareDraft('test', projectId, owner);
+  const guest = openRoom(true);
+  const media = new File(originalUri(projectId, doc.revision.beats[0].assetId));
+  const bytes = media.bytesSync();
+  media.delete();
+  expect(await syncEditor(guest)).toMatchObject({ waiting: true });
+  expect(db.select().from(drafts).all()).toHaveLength(1);
+  media.write(bytes);
+  const { link } = await syncEditor(guest);
+  const id = link!.draftId;
+  expect(id).not.toBe('test');
+  expect(clips(id)[0].id).not.toBe('a');
+  expect(new File(absolutize(clips(id)[0].originalFilename)).bytesSync()).toEqual(bytes);
+  db.update(segments)
+    .set({ title: 'Guest edit' })
+    .where(eq(segments.id, clips(id)[0].id))
+    .run();
+  await syncEditor(guest);
+  expect(guest.getSnapshot().current!.revision.beats[0]).toMatchObject({
+    id: 'a',
+    title: 'Guest edit',
+  });
+  expect(clips('test')[0].title).toBeNull();
+  expect((await syncEditor(openRoom(true))).link!.draftId).toBe(id);
+  expect(db.select().from(drafts).all()).toHaveLength(2);
+  await guest.leave();
+  db.update(drafts).set({ name: 'Only mine' }).where(eq(drafts.id, id)).run();
+  await syncEditor(guest);
+  expect(guest.getSnapshot().current!.revision.title).not.toBe('Only mine');
+  expect(readEditorLink(projectId)!.left).toBe(true);
+});
+
+it('publishes new camera footage once, and will not replace a local change arriving during staging', async () => {
+  const room = await linkedOwner();
+  const path = 'drafts/test/segments/new.mov';
+  new File(absolutize(path)).write('camera');
+  db.insert(segments)
+    .values({ id: 'cam', draftId: 'test', order: 2, originalFilename: path, durationMs: 1234 })
+    .run();
+  await syncEditor(room);
+  const last = room.getSnapshot().current!.revision.beats[2];
+  expect(last.id).toBe('cam');
+  expect(new File(originalUri(projectId, last.assetId)).textSync()).toBe('camera');
+  room.edit(['rename', 'a', 'Peer']);
+  const projecting = syncEditor(room);
+  db.update(drafts).set({ name: 'Concurrent' }).run();
+  expect(await projecting).toMatchObject({ retry: true });
+  await syncEditor(room);
+  expect(draft('test').name).toBe('Concurrent');
+  expect(clips('test')[0].title).toBe('Peer');
+  expect(room.getSnapshot().current!.revision.title).toBe('Concurrent');
+  expect(
+    publish.mock.calls.flatMap((c) => c[3]).filter((p) => p === 'media/' + last.assetId),
+  ).toHaveLength(1);
 });

@@ -9,19 +9,33 @@ requires applicability, flow evidence and reviewed exceptions.
 
 ## Nearby editing
 
-The [existing library](images/library-catalog/after.png) now has a [Collaborate command](images/nearby/options.png)
-and [Shared Pulses in the browser](images/nearby/browser.png). Two iOS 27.3 simulators exercised
-the [owner confirmation](images/nearby/create.png) and [connected devices](images/nearby/everyone.png)
-on iPhone 17 Pro and [joining](images/nearby/join-final.png), [Mac hosting](images/nearby/mac-host.png)
-and [offline restart](images/nearby/reopened.png) on iPhone 16e. The [owner received the edits](images/nearby/converged.png).
-The iPhone 16e also completed [Copy to drafts](images/nearby/copylarge.png) at the extra-large
-accessibility text size. The other screens used the default size.
+An iPhone 17 simulator running iOS 27.3 at default text size exercised the change from
+[the separate editor](images/nearby/timeline/before.png) to the regular video timeline.
+The test used an isolated Pulse Nearby installation and a temporary Mac peer on the same machine.
+The owner screenshots use silent portrait clips derived from the [development fixture](../assets/dev/README.md).
+Those clips opened on a black preview in both builds. The Mac test video rendered on the
+simulator, including during the frame comparison and offline export.
 
-Back, Cancel and confirmation actions stay at the bottom. Apple's Paste control, draft menu,
-picker and share sheet use system interaction. The app supplies buttons for moving beats.
-The draft options trigger, early beat rows, hosting switch and first device rows can sit above
-the lower half on short lists. Their reach needs follow-up. Physical reach with each hand,
-keyboard and focus at all text sizes, spoken VoiceOver and RTL remain open checks.
+| Operation | Simulator evidence |
+| --- | --- |
+| Share the draft already being edited | [Private editor](images/nearby/timeline/owner-private-editor.png) → [Recording consent](images/nearby/timeline/collaborate.png) → [Private invitation](images/nearby/timeline/invite.png) → [Same editor](images/nearby/timeline/owner-editor.png). The original draft ID and all three beats stayed in place. |
+| Join from a link | [Join](images/nearby/timeline/final-join-prompt.png) asks for a display name without showing a secret or requesting a second paste. |
+| Return later | [Home](images/nearby/timeline/owner-home.png) shows ownership and sync status on the normal cards. The guest reconnected after quitting and reopening the app without a second invitation. |
+| Follow a remote edit | The iPhone paused [1.9 seconds into the first clip](images/nearby/timeline/final-01-paused.png). The Mac moved the eight-second clip ahead of it. [At 9.9 seconds](images/nearby/timeline/final-02-reordered.png) the preview pixels matched and the editor stayed paused. |
+| Add a recording | [The compact camera](images/nearby/timeline/final-camera.png) showed the current beats and insertion point. Close [returned to the paused editor](images/nearby/timeline/final-camera-return.png) at 9.9 seconds. The simulator had no capture device. |
+| Export while offline | With the Mac disconnected, [the normal export](images/nearby/timeline/export-complete.png) produced a 14.000-second MP4 from both clips. The test stopped before sharing or saving to Photos. |
+| End access | [Sharing](images/nearby/timeline/owner-sharing.png) → [End sharing confirmation](images/nearby/timeline/end-confirm.png) → [Private draft](images/nearby/timeline/end-private.png). The owner's original ID and three clips remained. |
+
+**Collaborate** and **Sharing** are in the regular tool row. **More** pages through controls
+when space is tight. At Accessibility Medium, [Show more tools](images/nearby/timeline/large-type-more.png)
+led to [Sharing and Done](images/nearby/timeline/large-type-sharing.png).
+Close, history and Export keep their regular positions. Cancel, Done and
+confirmation buttons stay at the bottom. The OS owns the Paste control and share sheet.
+Draft options and the first device rows can sit above the lower half. Use the editor's lower
+tools to open Sharing. Individual device rows still need physical reach review with each hand.
+Small screens, the full range of text sizes, keyboard focus, spoken VoiceOver and RTL remain open for this flow.
+The earlier [browser](images/nearby/browser.png) and [joining](images/nearby/join-final.png)
+screenshots predate this change.
 
 ## Shared MP4 format guide
 

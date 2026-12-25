@@ -83,9 +83,10 @@ export function makeInvitation(now: number) {
   };
 }
 export function parseInvitation(code: string, now: number) {
-  const match = /^pulsecam:\/\/nearby#1\.([a-f0-9]{32})\.([a-f0-9]{64})\.(\d{13})$/.exec(
-    code.trim(),
-  );
+  const match =
+    /^(?:pulsecam|pulsenearby):\/\/nearby#1\.([a-f0-9]{32})\.([a-f0-9]{64})\.(\d{13})$/.exec(
+      code.trim(),
+    );
   if (!match) throw new Error('Paste a complete private Pulse invitation.');
   const expires = Number(match[3]);
   if (expires <= now || expires > now + invitationTTL + 60_000)

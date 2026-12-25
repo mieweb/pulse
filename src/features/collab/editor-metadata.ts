@@ -1,4 +1,4 @@
-// Immutable editor settings travel with a Pulse. Validate before letting peer data name
+// Validate the initial editor settings and merged revisions before letting peer data name
 // files or become legacy rows. In particular, no settings, file paths or undo snapshots
 // are permitted inside a caption, overlay, stabilization recipe or narration anchor.
 import * as z from 'zod/v4-mini';

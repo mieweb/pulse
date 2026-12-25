@@ -63,7 +63,7 @@ import { env } from '@/test-support/expo-fs-node';
 import { dropBakedEdits } from '@/db/baked-edits-migration';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
-import { expoDb } from '@/db/client';
+import { db, expoDb } from '@/db/client';
 import {
   addSegment,
   createDraft,
@@ -75,12 +75,15 @@ import * as draftFunctions from '@/db/drafts';
 import * as fileStore from '@/utils/file-store';
 import * as video from '@/utils/video';
 import { makeExportOverlays } from '@/features/export/export-overlays';
-import { renderKey } from '@/utils/segment-window';
+import { canonicalEdit, renderKey } from '@/utils/segment-window';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
 import { referencedMediaPaths } from '@/db/media-refs';
 import { historyCheckpoint } from '@/db/undo-history';
 import {
+  canProjectEditor,
+  checkpointEditorProjection,
+  editorProjectionBaseline,
   deleteTimelineClip,
   editorUndoSession,
   hasRetainedUndo,
@@ -182,6 +185,143 @@ afterEach(async () => {
   for (const close of closeCallbacks) close();
   closeCallbacks.clear();
   await waitForUndoHistory();
+});
+
+describe('remote editor projection', () => {
+  function project(draftId: string, replace: () => void) {
+    const publish = db.transaction((tx) => {
+      const before = editorProjectionBaseline(draftId);
+      replace();
+      return checkpointEditorProjection(tx, draftId, before);
+    });
+    publish();
+  }
+
+  it('keeps local Undo and Redo while preserving a collaborator’s order, captions and edits', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const active = open(id);
+    active.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await waitForUndoHistory();
+    const remote = canonicalEdit(speedEdit)!;
+    const caption = JSON.stringify({ file: a.relative, words: [] });
+    project(id, () => {
+      conn.runSync('UPDATE segments SET sort_order = -1 WHERE id = ?', a.id);
+      conn.runSync(
+        'UPDATE segments SET sort_order = 0, edit_state = ?, edited_duration_ms = 500 WHERE id = ?',
+        remote,
+        b.id,
+      );
+      conn.runSync(
+        'UPDATE segments SET sort_order = 1, caption_edit = ? WHERE id = ?',
+        caption,
+        a.id,
+      );
+      conn.runSync('UPDATE drafts SET caption_y = 0.7 WHERE id = ?', id);
+    });
+    expect(saved(id)?.checkpoint).toBe(historyCheckpoint(expoDb, id));
+    expect(active.store.getState().past).toHaveLength(1);
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(clipRows(id)).toEqual([
+      { id: b.id, editState: remote, captionEdit: null },
+      { id: a.id, editState: null, captionEdit: caption },
+    ]);
+    expect(present(id).captionY).toBe(0.7);
+    const reopened = open(id);
+    reopened.store.redo(present(id), (diff) => apply(id, diff));
+    await reopened.close();
+    expect(clipRows(id)[0]).toMatchObject({ id: b.id, editState: remote });
+    expect(clipRows(id)[1]).toMatchObject({ id: a.id, captionEdit: caption });
+    expect(canonicalEdit(clipRows(id)[1].editState)).toBe(canonicalEdit(speedEdit));
+    expect(present(id).captionY).toBe(0.7);
+  });
+
+  it('does not publish a rolled-back projection and removes Redo of the same remote field on commit', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const active = open(id);
+    active.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await waitForUndoHistory();
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    const state = active.store.getState();
+    expect(state.future).toHaveLength(1);
+    const remote = canonicalEdit(JSON.stringify({ ...JSON.parse(speedEdit), speed: 3 }))!;
+    const update = () =>
+      conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', remote, a.id);
+    expect(() =>
+      db.transaction((tx) => {
+        const before = editorProjectionBaseline(id);
+        update();
+        checkpointEditorProjection(tx, id, before);
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(active.store.getState()).toBe(state);
+    expect(saved(id)?.future).toHaveLength(1);
+    expect(clipRows(id)[0].editState).toBeNull();
+    project(id, update);
+    expect(active.store.getState()).toMatchObject({ past: [], future: [] });
+    expect(saved(id)).toBeNull();
+    await active.close();
+    expect(open(id).store.getState().future).toEqual([]);
+    expect(clipRows(id)[0].editState).toBe(remote);
+  });
+
+  it('defers across open batches, queued editor writes and asynchronous Undo', async () => {
+    const id = await createDraft();
+    await add(id, 'a');
+    const active = open(id);
+    await active.store.beginBatch('photos');
+    await waitForUndoHistory();
+    expect(canProjectEditor(id)).toBe(false);
+    expect(() => editorProjectionBaseline(id)).toThrow('pending');
+    active.store.endBatch('photos');
+    await waitForUndoHistory();
+    expect(canProjectEditor(id)).toBe(true);
+    const write = trackDraftWrite(id, Promise.resolve());
+    expect(canProjectEditor(id)).toBe(false);
+    await write;
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    expect(canProjectEditor(id)).toBe(false);
+    await waitForUndoHistory();
+    expect(canProjectEditor(id)).toBe(true);
+  });
+
+  it('never binds an interrupted checkpoint to fresh rows while the editor is closed', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    expect(saved(id)?.past).toHaveLength(1);
+    conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', speedEdit, a.id);
+    project(id, () => conn.runSync('UPDATE drafts SET caption_y = 0.6 WHERE id = ?', id));
+    expect(saved(id)).toBeNull();
+    expect(open(id).store.getState().past).toEqual([]);
+    expect(clipRows(id)[0].editState).toBe(speedEdit);
+  });
+
+  it('keeps dormant media on the closed editor’s Redo stack through an unrelated remote edit', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const active = open(id);
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(clipRows(id).map((row) => row.id)).toEqual([a.id]);
+    project(id, () =>
+      conn.runSync('UPDATE segments SET edit_state = ? WHERE id = ?', speedEdit, a.id),
+    );
+    expect(saved(id)?.future).toHaveLength(1);
+    expect(existsSync(b.absolute)).toBe(true);
+    const reopened = open(id);
+    reopened.store.redo(present(id), (diff) => apply(id, diff));
+    await reopened.close();
+    expect(clipRows(id)).toMatchObject([{ id: a.id, editState: speedEdit }, { id: b.id }]);
+    expect(existsSync(b.absolute)).toBe(true);
+  });
 });
 
 describe('persistent editor Undo on a migrated library', () => {

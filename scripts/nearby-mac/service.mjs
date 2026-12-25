@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { cutBounds } from '../../src/features/collab/editor-metadata';
-import { Room } from '../../src/features/collab/room';
+import { RoomFamily } from '../../src/features/collab/room-family';
 import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
@@ -59,7 +59,7 @@ const store = {
   },
   media: originals,
 };
-const room = new Room(nearby, store);
+const room = new RoomFamily(nearby, store);
 const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 function publish(error) {
   const snapshot = room.getSnapshot();

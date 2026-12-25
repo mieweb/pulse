@@ -1,9 +1,18 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { Modal } from 'react-native';
 
 import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/core/clip-anchor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import type { EditorView } from '@/db/settings';
+import { sharing } from '@/features/collab/sharing';
+import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
+import {
+  isLinked,
+  projectForDraft,
+  sharingIssue,
+  sharingLabel,
+} from '@/features/collab/sharing-view';
 import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
 import { EditorScreen } from '@/features/editor/editor-screen';
 import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
@@ -52,6 +61,26 @@ export default function EditorRoute() {
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
+  const { projects } = useSyncExternalStore(
+    sharing.subscribe,
+    sharing.getSnapshot,
+    sharing.getSnapshot,
+  );
+  const project = projectForDraft(projects, draftId);
+  const [access, setAccess] = useState<SharingEntry | null>(null);
+  const showSharing = useCallback(
+    (title: string) => {
+      // Re-read after the editor has flushed its writes. Access may have changed in the meantime.
+      const current = projectForDraft(sharing.getSnapshot().projects, draftId);
+      setAccess(
+        current && isLinked(current)
+          ? { kind: 'manage', projectId: current.id }
+          : { kind: 'create', draftId, title },
+      );
+    },
+    [draftId],
+  );
+  const closeSharing = useCallback(() => setAccess(null), []);
   const mediaClipboard = useMediaClipboard(focused);
   const pairedMac = usePairedMac();
   useEffect(() => {
@@ -65,7 +94,7 @@ export default function EditorRoute() {
   const aiEditing = isAiEditingEnabled();
   const reviewDurationMs = Number(reviewMs);
   return (
-    <ScreenFocusProvider focused={focused}>
+    <ScreenFocusProvider focused={focused && !access}>
       <EditorScreen
         draftId={draftId}
         allowEmpty
@@ -82,6 +111,15 @@ export default function EditorRoute() {
         }
         onClose={close}
         onExport={openExport}
+        collaboration={
+          sharing.available
+            ? {
+                label: project && sharingLabel(project),
+                blockedExport: !!project && !!sharingIssue(project),
+                onPress: showSharing,
+              }
+            : undefined
+        }
         onAiEdit={aiEditing ? openAiEdit : undefined}
         onAddClips={addClips}
         onRecordMac={pairedMac ? recordMac : undefined}
@@ -91,6 +129,11 @@ export default function EditorRoute() {
         onOpenModelSheet={openModelSheet}
         placeLabels={placeLabels}
       />
+      {access && (
+        <Modal onRequestClose={closeSharing}>
+          <SharingScreen entry={access} onClose={closeSharing} onOpenDraft={closeSharing} />
+        </Modal>
+      )}
     </ScreenFocusProvider>
   );
 }

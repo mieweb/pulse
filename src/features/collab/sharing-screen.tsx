@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -8,70 +8,60 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { label, parseInvitation } from './access';
 import { sharing } from './sharing';
+import { Access, createInvitation, type InvitationDetails } from './sharing-access';
 import { Field, Page, Row, useOperation } from './sharing-controls';
-import { SharedEditor } from './sharing-editor';
+import { isLinked, sharingLabel } from './sharing-view';
+
+type Selection =
+  | { kind: 'open'; projectId: string; beatId?: string }
+  | { kind: 'manage'; projectId: string; invitation?: InvitationDetails; inviteError?: string };
 
 export type SharingEntry =
   | { kind: 'list' }
   | { kind: 'create'; draftId: string; title: string }
-  | { kind: 'open'; projectId: string; beatId: string };
+  | { kind: 'join'; invitation?: string }
+  | Selection;
 
-type Props = { entry: SharingEntry; onClose: () => void; onOpenDraft: (id: string) => void };
+type Props = {
+  entry: SharingEntry;
+  onClose: () => void;
+  onOpenDraft: (id: string, clipId?: string) => void;
+};
 
 export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
   const state = useSyncExternalStore(sharing.subscribe, sharing.getSnapshot, sharing.getSnapshot);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(
+    entry.kind === 'open' || entry.kind === 'manage' ? entry : null,
+  );
   const [joining, setJoining] = useState(false);
   const { run, busy, error } = useOperation();
 
-  useEffect(() => {
-    if (entry.kind !== 'open') return;
-    void run(async () => {
-      await sharing.open(entry.projectId);
-      setSelected(entry.projectId);
-    });
-  }, [entry, run]);
-
-  const ready = () => {
-    const id = sharing.getSnapshot().current?.id;
-    if (!id) throw new Error('Couldn’t open this Pulse. Try again.');
-    setJoining(false);
-    setSelected(id);
-  };
-  const back = () => (entry.kind === 'list' ? setSelected(null) : onClose());
-  if (selected) {
-    if (state.current?.id !== selected) {
-      return (
-        <Page title="Shared Pulses" back={back} error={state.error}>
-          <ThemedText>
-            This Pulse is no longer open. Your saved work stays on this device.
-          </ThemedText>
-        </Page>
-      );
-    }
+  if (!sharing.available) {
     return (
-      <SharedEditor
-        key={selected}
-        session={state.current}
-        error={state.error}
-        initialBeat={entry.kind === 'open' ? entry.beatId : undefined}
-        onBack={back}
-        onOpenDraft={onOpenDraft}
-      />
-    );
-  }
-  if (entry.kind === 'open') {
-    return (
-      <Page title="Open shared Pulse" back={onClose} error={error || state.error}>
-        {!error && <ActivityIndicator accessibilityLabel="Opening Pulse" />}
+      <Page title="Nearby editing unavailable" back={onClose} backLabel="Close">
+        <ThemedText>
+          Open the invitation in a version of Pulse that supports nearby editing.
+        </ThemedText>
       </Page>
     );
   }
-  if (entry.kind === 'create' || joining) {
+  if (selected) {
+    const back = () => {
+      if (entry.kind === 'list') setSelected(null);
+      else if (entry.kind === 'create') onOpenDraft(entry.draftId);
+      else onClose();
+    };
+    return <SelectedProject entry={selected} onClose={back} onOpenDraft={onOpenDraft} />;
+  }
+  if (entry.kind === 'create' || entry.kind === 'join' || joining) {
     return (
       <Connect
         draft={entry.kind === 'create' ? entry : undefined}
-        onReady={ready}
+        invitation={entry.kind === 'join' ? entry.invitation : undefined}
+        onReady={(selection) => {
+          setJoining(false);
+          setSelected(selection);
+        }}
         onCancel={() => {
           if (state.joining) sharing.cancelJoin();
           if (joining) setJoining(false);
@@ -80,6 +70,7 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
       />
     );
   }
+  const projects = state.projects.filter(isLinked);
   return (
     <Page
       title="Shared Pulses"
@@ -88,26 +79,21 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
       error={error || state.error}
       action={{ label: 'Join', icon: 'link', disabled: busy, onPress: () => setJoining(true) }}>
       <ThemedText themeColor="textSecondary">
-        Edit offline and sync when the host is nearby. To share a draft, open its options and choose
-        Collaborate.
+        Shared projects also appear on Home. Open one to edit as usual. Nearby devices sync
+        automatically while Pulse is open.
       </ThemedText>
-      {busy && <ActivityIndicator accessibilityLabel="Opening Pulse" />}
-      {state.projects.map((project) => (
+      <View style={styles.space} />
+      {projects.map((project) => (
         <Row
           key={project.id}
           testID="sharing.project"
           title={project.title}
-          detail={`Owned by ${project.owner}`}
+          detail={sharingLabel(project)}
           disabled={busy}
-          onPress={() =>
-            void run(async () => {
-              await sharing.open(project.id);
-              ready();
-            })
-          }
+          onPress={() => setSelected({ kind: 'open', projectId: project.id })}
         />
       ))}
-      {!state.projects.length && <ThemedText type="headline">No shared Pulses yet</ThemedText>}
+      {!projects.length && <ThemedText type="headline">No shared Pulses yet</ThemedText>}
       {!!state.error && (
         <Row
           title="Try again"
@@ -120,37 +106,133 @@ export function SharingScreen({ entry, onClose, onOpenDraft }: Props) {
   );
 }
 
+/** Once a local draft is available, every path to editing uses the ordinary editor route. */
+function SelectedProject({ entry, onClose, onOpenDraft }: Props & { entry: Selection }) {
+  const state = useSyncExternalStore(sharing.subscribe, sharing.getSnapshot, sharing.getSnapshot);
+  const { run, error, busy } = useOperation();
+  const { projectId } = entry;
+  const project = state.projects.find((project) => project.id === projectId);
+  const session = state.current?.id === projectId ? state.current : null;
+  const opened = useRef(false);
+  const beatId = entry.kind === 'open' ? entry.beatId : undefined;
+  const clipId = beatId && project?.draftId ? sharing.localBeatId(projectId, beatId) : undefined;
+  const missingBeat = !!beatId && !clipId;
+  const draftId = project?.draftId;
+  useEffect(() => {
+    if (sharing.getSnapshot().current?.id !== projectId) void run(() => sharing.open(projectId));
+  }, [projectId, run]);
+  useEffect(() => {
+    if (
+      !session ||
+      session.recovered ||
+      entry.kind !== 'open' ||
+      !draftId ||
+      missingBeat ||
+      opened.current
+    )
+      return;
+    opened.current = true;
+    onOpenDraft(draftId, clipId);
+  }, [session, entry.kind, draftId, clipId, missingBeat, onOpenDraft]);
+  const retry = () =>
+    void run(async () => {
+      await sharing.start();
+      await sharing.open(projectId);
+    });
+  const problem = error || project?.error || (!session ? state.error : null);
+  if (
+    session &&
+    (entry.kind === 'manage' ||
+      session.left ||
+      session.recovered ||
+      (!draftId && (project?.conflicts || project?.waiting || problem)))
+  ) {
+    return (
+      <Access
+        session={session}
+        hasDraft={!!draftId}
+        syncError={problem}
+        inviteError={entry.kind === 'manage' ? entry.inviteError : undefined}
+        initialInvitation={entry.kind === 'manage' ? entry.invitation : undefined}
+        waiting={project?.waiting}
+        onRetry={retry}
+        onBack={onClose}
+        onLeave={onClose}
+      />
+    );
+  }
+  const unavailable = missingBeat && !!draftId && !project?.waiting;
+  return (
+    <Page
+      title={project?.title || 'Opening Pulse'}
+      back={onClose}
+      backLabel="Close"
+      error={problem}
+      action={
+        draftId && missingBeat
+          ? { label: 'Open project', onPress: () => onOpenDraft(draftId) }
+          : undefined
+      }>
+      {!problem && !unavailable && <ActivityIndicator accessibilityLabel="Opening Pulse" />}
+      <ThemedText accessibilityLiveRegion="polite">
+        {unavailable ? 'This beat is no longer in the project.' : project?.status}
+      </ThemedText>
+      {project?.waiting && (
+        <ThemedText>
+          Waiting for recordings. Keep Pulse open on both devices. You can return to Home while they
+          sync.
+        </ThemedText>
+      )}
+      {!!problem && (
+        <Row title="Try again" icon="arrow.clockwise" disabled={busy} onPress={retry} />
+      )}
+    </Page>
+  );
+}
+
 function Connect({
   draft,
+  invitation,
   onReady,
   onCancel,
 }: {
   draft?: Extract<SharingEntry, { kind: 'create' }>;
-  onReady: () => void;
+  invitation?: string;
+  onReady: (selection: Selection) => void;
   onCancel: () => void;
 }) {
   const theme = useTheme();
   const [name, setName] = useState('');
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(invitation ?? '');
+  const [invalid, setInvalid] = useState(() => {
+    if (!invitation) return null;
+    try {
+      parseInvitation(invitation, Date.now());
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Invalid invitation.';
+    }
+  });
   const [consent, setConsent] = useState(false);
   const { busy, error, run } = useOperation();
   const paste = (text: string) => {
     // Invitations are one-time credentials. Never put them in a password field,
     // where iOS can offer to save or autofill the secret for a future visit.
+    setInvalid(null);
     setCode('');
     parseInvitation(text, Date.now());
     setCode(text.trim());
   };
   const disabled =
-    busy || !label.safeParse(name.trim()).success || (draft ? !consent : !code.trim());
+    busy || !!invalid || !label.safeParse(name.trim()).success || (draft ? !consent : !code.trim());
   return (
     <Page
       title={draft ? 'Collaborate' : 'Join a Pulse'}
       back={onCancel}
       backLabel={busy && draft ? 'Close' : 'Cancel'}
-      error={error}
+      error={error || invalid}
       action={{
-        label: draft ? 'Create shared Pulse' : 'Join',
+        label: draft ? 'Invite editor' : 'Join',
         disabled,
         busy,
         truncate: 'never',
@@ -158,25 +240,42 @@ function Connect({
           void run(async () => {
             if (draft) await sharing.create(draft.draftId, name.trim());
             else await sharing.join(code.trim(), name.trim());
-            onReady();
+            const projectId = sharing.getSnapshot().current?.id;
+            if (!projectId) throw new Error('Couldn’t open this Pulse. Try again.');
+            if (!draft) return onReady({ kind: 'open', projectId });
+            // The draft is linked even if issuing its first invitation fails. Retry in Sharing,
+            // never by making a second project.
+            try {
+              const invitation = await createInvitation('editor');
+              onReady({ kind: 'manage', projectId, invitation });
+            } catch (error) {
+              onReady({
+                kind: 'manage',
+                projectId,
+                inviteError:
+                  error instanceof Error
+                    ? error.message
+                    : 'Couldn’t create an invitation. Tap Invite editor to try again.',
+              });
+            }
           }),
       }}>
       {draft ? (
         <>
           <ThemedText type="headline">{draft.title}</ThemedText>
           <ThemedText>
-            Create an independent shared Pulse. Your original draft stays separate and keeps its
-            edit history.
+            Keep editing this project as usual. Everyone’s changes appear on the same timeline.
+            Editors stay connected until you revoke access or they leave.
           </ThemedText>
           <ThemedText>
-            Editors can change the project and save copies. Previous Undo steps, usage and upload
-            details stay private.
+            Editors can keep copies of recordings. Your previous undo history and upload details
+            stay private.
           </ThemedText>
         </>
       ) : (
         <ThemedText>
-          Ask the owner for a private invitation. Join while the host is nearby and connected to the
-          same local network.
+          Join once on the same local network as the owner. After that, open the project from Home.
+          Changes sync automatically when a host is nearby.
         </ThemedText>
       )}
       <View style={styles.space} />
@@ -212,35 +311,36 @@ function Connect({
       ) : (
         <>
           <ThemedText accessibilityLiveRegion="polite" type="subheadlineEmphasized">
-            {code ? 'Private invitation ready' : 'Paste your private invitation'}
+            {code && !invalid ? 'Private invitation ready' : 'Paste your private invitation'}
           </ThemedText>
-          {Clipboard.isPasteButtonAvailable ? (
-            <Clipboard.ClipboardPasteButton
-              testID="sharing.paste"
-              acceptedContentTypes={['url', 'plain-text']}
-              displayMode="iconAndLabel"
-              cornerStyle="capsule"
-              backgroundColor={theme.accent}
-              foregroundColor="#ffffff"
-              style={styles.paste}
-              onPress={(data) => {
-                if (!busy) void run(() => paste(data.type === 'text' ? data.text : ''));
-              }}
-            />
-          ) : (
-            <Row
-              testID="sharing.paste"
-              title="Paste code"
-              icon="doc.on.clipboard"
-              disabled={busy}
-              onPress={() => void run(async () => paste(await Clipboard.getStringAsync()))}
-            />
-          )}
+          {(!code || invalid || error) &&
+            (Clipboard.isPasteButtonAvailable ? (
+              <Clipboard.ClipboardPasteButton
+                testID="sharing.paste"
+                acceptedContentTypes={['url', 'plain-text']}
+                displayMode="iconAndLabel"
+                cornerStyle="capsule"
+                backgroundColor={theme.accent}
+                foregroundColor="#ffffff"
+                style={styles.paste}
+                onPress={(data) => {
+                  if (!busy) void run(() => paste(data.type === 'text' ? data.text : ''));
+                }}
+              />
+            ) : (
+              <Row
+                testID="sharing.paste"
+                title="Paste code"
+                icon="doc.on.clipboard"
+                disabled={busy}
+                onPress={() => void run(async () => paste(await Clipboard.getStringAsync()))}
+              />
+            ))}
         </>
       )}
       {busy && (
         <ThemedText accessibilityLiveRegion="polite">
-          {draft ? 'Preparing the shared copy…' : 'Connecting to the host…'}
+          {draft ? 'Preparing your invitation…' : 'Connecting to the host…'}
         </ThemedText>
       )}
     </Page>

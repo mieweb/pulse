@@ -30,7 +30,8 @@ the combined toolbar, existing-project entry, Summary and persistent Undo/Redo o
 **Pulse Nearby** uses `com.mieweb.pulse.nearby.ios` and a separate iOS sandbox and Keychain
 access group. It starts with an empty library. The regular Pulse keeps its recording app group,
 camera and broadcast extensions, universal links and `pulsecam` scheme. Pulse Nearby registers
-`pulsenearby` and its own bundle ID. Paste collaboration codes inside the app.
+`pulsenearby` and its own bundle ID. Open a private `pulsenearby://` invitation in the test app, or paste the
+link into **Library → Shared Pulses → Join**. Update both participants before testing live edits.
 
 Use a fresh checkout with the native submodules available and no generated `ios/` directory.
 Expo uses the generated project for subsequent builds, so changing environment variables alone
@@ -51,13 +52,15 @@ new bundle ID and test device. Verify the display name, app ID, URL schemes, abs
 extensions and shared groups, and the exact release notes in the signed bundle. Refresh the notes
 for each handoff. With both variables unset, a fresh prebuild uses the regular app identity.
 
-Start with **+ → Blank project** and a short recording. See
+Start with **+ → Blank project** and a short recording. Share it once. Close both apps, reopen
+them and confirm the same Home drafts reconnect. Change a title on one device while the other
+shows the timeline. Check that camera → Edit returns to that same project. See
 [Edit a Pulse together](../persistence.md#edit-a-pulse-together) for pairing and offline editing.
 
-On an iPhone 17 Pro simulator with iOS 27.3 at default text size, both apps launched with
+During the original identity check on an iPhone 17 Pro simulator with iOS 27.3 at default text size, both apps launched with
 [separate Home Screen labels](../images/nearby/side-by-side.png). Installing Pulse Nearby left
 the regular app's data container unchanged. The [regular About screen](../images/nearby/baseline-about.png)
-and [test build's About screen](../images/nearby/nearby-notes.png) both use the Pulse header and
-icon. All five test notes were present in the accessibility tree. Physical verification covered
-installation and launch only. No new phone controls were added. Spoken VoiceOver, physical reach
+and [updated test build's About screen](../images/nearby/nearby-notes.png) both use the Pulse header and
+icon. On an iPhone 17 simulator, all five updated test notes matched the bundle and the accessibility tree. Physical verification covered
+installation and launch only. Spoken VoiceOver, physical reach
 and collaboration over a real local network remain unverified for this build.

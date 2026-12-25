@@ -182,7 +182,7 @@ export function Status({ session }: { session: Session }) {
         {session.role === 'owner' ? ' (you)' : ''}
       </ThemedText>
       <ThemedText type="subheadline">
-        Host · {host || (hosting ? 'This iPhone' : 'None connected')}
+        Host · {host || (hosting ? 'This device' : 'None connected')}
       </ThemedText>
       <ThemedText type="footnote" accessibilityLiveRegion="polite" themeColor="textSecondary">
         {status}

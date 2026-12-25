@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -31,6 +31,12 @@ import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { librarySource } from '@/features/collab/catalog-source';
 import { sharing } from '@/features/collab/sharing';
 import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
+import {
+  catalogVisibility,
+  isLinked,
+  projectForDraft,
+  sharingLabel,
+} from '@/features/collab/sharing-view';
 import { canSaveToDevice } from '@/features/draft-transfer/save-to-device';
 import { useDraftTransfer } from '@/features/draft-transfer/use-draft-transfer';
 import { LibraryCatalogScreen, useLibraryCatalog } from '@/features/library-catalog';
@@ -69,12 +75,11 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
   const catalog = useLibraryCatalog(librarySource);
   const [browsing, setBrowsing] = useState(false);
   const [shared, setShared] = useState<SharingEntry | null>(null);
-  useEffect(() => {
-    if (sharing.available)
-      void sharing.start().catch(() => {
-        // The sharing screen reports service errors and lets the user retry.
-      });
-  }, []);
+  const { projects } = useSyncExternalStore(
+    sharing.subscribe,
+    sharing.getSnapshot,
+    sharing.getSnapshot,
+  );
   const closeSharing = () => {
     if (sharing.getSnapshot().joining) sharing.cancelJoin();
     setShared(null);
@@ -411,11 +416,14 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
           ]}
           renderItem={({ item }) => {
             const name = pendingRename?.id === item.id ? pendingRename.name : item.name;
+            const project = projectForDraft(projects, item.id);
+            const linked = project && isLinked(project);
             return (
               <DraftCard
                 id={item.id}
                 uploadStatus={item.uploadStatus}
                 name={name}
+                sharingLabel={project && sharingLabel(project)}
                 placeLabel={placeLabels(item.contextServer, item.contextRef)}
                 firstSegmentFilename={item.firstSegmentFilename}
                 firstSegmentThumbnail={item.firstSegmentThumbnail}
@@ -442,14 +450,19 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
                     uploading={item.uploadStatus === 'uploading'}
                     besidePill={item.uploadStatus === 'uploaded'}
                     onRename={() => setEditingDraftId(item.id)}
+                    shared={linked}
                     onCollaborate={
                       sharing.available
                         ? () =>
-                            setShared({
-                              kind: 'create',
-                              draftId: item.id,
-                              title: name || 'Untitled',
-                            })
+                            setShared(
+                              linked
+                                ? { kind: 'manage', projectId: project.id }
+                                : {
+                                    kind: 'create',
+                                    draftId: item.id,
+                                    title: name || 'Untitled',
+                                  },
+                            )
                         : undefined
                     }
                     onDuplicate={() => copyDraft(item.id)}
@@ -575,26 +588,28 @@ export function DraftsScreen({ onRecord, onOpenDraft, onAbout, onClose }: Drafts
           <SharingScreen
             entry={shared}
             onClose={closeSharing}
-            onOpenDraft={(id) => {
+            onOpenDraft={(id, clipId) => {
               closeSharing();
               setBrowsing(false);
-              onOpenDraft(id);
+              if (
+                visibleDrafts.some((draft) => draft.id === id && draft.uploadStatus === 'uploading')
+              ) {
+                showToast({ kind: 'error', title: 'Wait for this project to finish uploading.' });
+                return;
+              }
+              onOpenDraft(id, clipId);
             }}
           />
         ) : browsing ? (
           <LibraryCatalogScreen
             onSharedPulses={sharing.available ? () => setShared({ kind: 'list' }) : undefined}
-            sharedIds={
-              sharing.available
-                ? new Set(sharing.getSnapshot().projects.map((project) => project.id))
-                : undefined
-            }
+            {...catalogVisibility(projects, catalog.data?.projects ?? [])}
             catalog={catalog}
             onClose={() => setBrowsing(false)}
             onOpenBeat={(draftId, clipId) => {
               if (
                 sharing.available &&
-                sharing.getSnapshot().projects.some((project) => project.id === draftId)
+                projects.some((project) => project.id === draftId && isLinked(project))
               ) {
                 setShared({ kind: 'open', projectId: draftId, beatId: clipId });
                 return;

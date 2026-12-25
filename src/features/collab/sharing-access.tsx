@@ -1,35 +1,95 @@
+import Constants from 'expo-constants';
 import { useState } from 'react';
 import { Share, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { useNow } from '@/hooks/use-now';
 import { copyToClipboard } from '@/utils/clipboard';
-import { invitationTTL } from './access';
+import { parseInvitation } from './access';
 import { sharing } from './sharing';
+import { ResolveTrim } from './sharing-trim';
 import { Page, Row, Status, useOperation, type Session } from './sharing-controls';
+
+export type InvitationDetails = {
+  kind: 'code';
+  role: 'editor' | 'host';
+  code: string;
+  expires: number;
+};
+
+export async function createInvitation(role: 'editor' | 'host'): Promise<InvitationDetails> {
+  const raw = await sharing.invite(role);
+  const code =
+    Constants.expoConfig?.scheme === 'pulsenearby'
+      ? raw.replace(/^pulsecam:/, 'pulsenearby:')
+      : raw;
+  return { kind: 'code', role, code, expires: parseInvitation(code, Date.now()).expires };
+}
 
 type Panel =
   | { kind: 'invite'; role: 'editor' | 'host' }
-  | { kind: 'code'; role: 'editor' | 'host'; code: string; expires: number }
+  | InvitationDetails
+  | { kind: 'trim'; id: string }
   | { kind: 'revoke'; name: string; channel: string }
   | { kind: 'stop' }
+  | { kind: 'end' }
   | { kind: 'leave' };
 
 export function Access({
   session,
+  hasDraft = true,
+  initialInvitation,
+  inviteError,
+  syncError,
+  waiting,
+  onRetry,
   onBack,
   onLeave,
 }: {
   session: Session;
+  hasDraft?: boolean;
+  initialInvitation?: InvitationDetails;
+  inviteError?: string;
+  syncError?: string | null;
+  waiting?: boolean;
+  onRetry?: () => void;
   onBack: () => void;
   onLeave: () => void;
 }) {
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(initialInvitation ?? null);
+  const [invitationError, setInvitationError] = useState(inviteError);
   const { busy, error, run } = useOperation();
   const owner = session.role === 'owner';
   const cancel = () => setPanel(null);
+  if (session.left || session.recovered)
+    return (
+      <Page title={session.recovered ? 'Recovery required' : 'Sharing ended'} back={onBack}>
+        <ThemedText>
+          {session.recovered
+            ? 'This Pulse was recovered from a previous revision. Sharing is paused to protect your edits.'
+            : hasDraft
+              ? 'You can keep editing your private copy. Changes no longer sync with other devices.'
+              : 'Sharing ended before this project finished downloading. No further changes will sync.'}
+        </ThemedText>
+      </Page>
+    );
+  if (panel?.kind === 'trim') {
+    const beat = session.revision.beats.find((beat) => beat.id === panel.id);
+    if (beat?.conflicts.length) return <ResolveTrim beat={beat} onBack={cancel} />;
+    return (
+      <Page title="Trim resolved" back={cancel}>
+        <ThemedText>The latest trim is already on the timeline.</ThemedText>
+      </Page>
+    );
+  }
   if (panel?.kind === 'code')
-    return <Invitation invitation={panel} onBack={cancel} hosting={session.hosting} />;
+    return (
+      <Invitation
+        invitation={panel}
+        onBack={panel === initialInvitation ? onBack : cancel}
+        hosting={session.hosting}
+      />
+    );
   if (panel) {
     const [title, message, confirm] = confirmation(panel);
     return (
@@ -45,11 +105,10 @@ export function Access({
           onPress: () =>
             void run(async () => {
               if (panel.kind === 'invite') {
-                const expires = Date.now() + invitationTTL;
-                const code = await sharing.invite(panel.role);
-                setPanel({ kind: 'code', code, role: panel.role, expires });
-              } else if (panel.kind === 'leave') {
-                await sharing.leave();
+                setPanel(await createInvitation(panel.role));
+              } else if (panel.kind === 'leave' || panel.kind === 'end') {
+                if (panel.kind === 'end') await sharing.endSharing();
+                else await sharing.leave();
                 onLeave();
               } else {
                 if (panel.kind === 'stop') await sharing.setHosting(false);
@@ -64,22 +123,46 @@ export function Access({
     );
   }
   return (
-    <Page title="Sharing" back={onBack} error={error}>
+    <Page
+      title="Sharing"
+      back={onBack}
+      backLabel="Done"
+      error={error || syncError || invitationError}>
       <Status session={session} />
+      {waiting && (
+        <ThemedText accessibilityLiveRegion="polite">
+          Waiting for recordings. Keep Pulse open on both devices to finish syncing before export.
+        </ThemedText>
+      )}
+      <View style={{ flexGrow: 1 }} />
+      {!!syncError && onRetry && <Row title="Try again" icon="arrow.clockwise" onPress={onRetry} />}
+      {session.revision.beats.map((beat, index) =>
+        beat.conflicts.length ? (
+          <Row
+            key={beat.id}
+            testID="sharing.resolve"
+            title={beat.title || 'Beat ' + (index + 1)}
+            icon="scissors"
+            detail="Choose a trim before exporting"
+            disabled={busy}
+            onPress={() => setPanel({ kind: 'trim', id: beat.id })}
+          />
+        ) : null,
+      )}
       {session.role !== 'editor' && (
         <>
           <ThemedText type="footnote" themeColor="textSecondary">
-            Keep Pulse open while hosting. You can go back to your edits and keep hosting.
+            Keep Pulse open on both devices to sync nearby. Editors reconnect automatically.
           </ThemedText>
           {session.role === 'host' && !session.ownerConnected && (
             <ThemedText type="footnote">
-              Reconnect to the owner’s iPhone to renew hosting permission. You can keep editing
+              Reconnect to the owner’s device to renew hosting permission. You can keep editing
               offline until then.
             </ThemedText>
           )}
           <Row
             testID="sharing.host"
-            title={session.hosting ? 'Stop hosting' : 'Host on this iPhone'}
+            title={session.hosting ? 'Stop hosting' : 'Host on this device'}
             icon="link"
             disabled={busy}
             onPress={() =>
@@ -111,11 +194,10 @@ export function Access({
           </ThemedText>
         );
       })}
-      <View style={{ flexGrow: 1 }} />
       {owner ? (
         <>
           {!session.hosting && (
-            <ThemedText>Start hosting on this iPhone to create invitations.</ThemedText>
+            <ThemedText>Start hosting on this device to create invitations.</ThemedText>
           )}
           <Row
             testID="sharing.invite"
@@ -123,7 +205,10 @@ export function Access({
             detail="Give someone permission to edit this Pulse."
             icon="square.and.arrow.up"
             disabled={busy || !session.hosting}
-            onPress={() => setPanel({ kind: 'invite', role: 'editor' })}
+            onPress={() => {
+              setInvitationError(undefined);
+              setPanel({ kind: 'invite', role: 'editor' });
+            }}
           />
           <Row
             testID="sharing.mac"
@@ -132,6 +217,12 @@ export function Access({
             icon="link"
             disabled={busy || !session.hosting}
             onPress={() => setPanel({ kind: 'invite', role: 'host' })}
+          />
+          <Row
+            title="End sharing"
+            destructive
+            disabled={busy || !hasDraft}
+            onPress={() => setPanel({ kind: 'end' })}
           />
         </>
       ) : (
@@ -146,7 +237,7 @@ export function Access({
   );
 }
 
-function confirmation(panel: Exclude<Panel, { kind: 'code' }>) {
+function confirmation(panel: Exclude<Panel, { kind: 'code' | 'trim' }>) {
   switch (panel.kind) {
     case 'invite':
       return panel.role === 'host'
@@ -171,6 +262,12 @@ function confirmation(panel: Exclude<Panel, { kind: 'code' }>) {
         'Stop hosting?',
         'Other devices can keep editing offline. They can sync again when a host is available.',
         'Stop hosting',
+      ];
+    case 'end':
+      return [
+        'End sharing for everyone?',
+        'This draft becomes private. Invitations and access for all devices are revoked. Downloaded copies stay on each device. An offline Mac can keep hosting for up to 24 hours.',
+        'End sharing',
       ];
     case 'leave':
       return [
@@ -210,7 +307,7 @@ function Invitation({
               disabled: busy,
               onPress: () =>
                 void run(async () => {
-                  await Share.share({ message: invitation.code });
+                  await Share.share(mac ? { message: invitation.code } : { url: invitation.code });
                 }),
             }
           : undefined
@@ -218,10 +315,11 @@ function Invitation({
       <ThemedText>
         {mac
           ? 'Paste this single-use code on your own Mac only.'
-          : 'Send this single-use invitation to one editor. Anyone with the code can use it first.'}
+          : 'Send this private link to one editor. Anyone with the link can use it first. Once joined, they keep access until you revoke it or they leave.'}
       </ThemedText>
       <ThemedText>
-        Codes expire after 10 minutes or sooner if hosting stops or switches devices.
+        The invitation expires after 10 minutes or when you stop hosting. Keep Pulse open while they
+        join.
       </ThemedText>
       <ThemedText type="headline">
         {expired

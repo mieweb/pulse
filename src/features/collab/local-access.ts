@@ -5,7 +5,6 @@ import { documentDir } from '@/utils/storage-root';
 
 import { accessSchema, randomId, type Access } from './access';
 import { PulseDocument } from './document';
-import { parseManifest } from './replica';
 import { originals, projectFolder } from './originals';
 import type { RoomStore } from './room';
 
@@ -66,14 +65,12 @@ export const localStore: RoomStore = {
         (d) =>
           d instanceof Directory &&
           /^[a-f0-9]{32}$/.test(d.name) &&
-          new File(d, 'pulse.yaml').exists,
+          (new File(d, 'pulse.yaml').exists || new File(d, 'pulse.yaml.previous').exists),
       )
       .map((d) => d.name);
   },
   save,
   access: read,
-  // Read only the manifest for the picker. Opening replays and verifies all edit records.
-  summary: (id) => parseManifest(new File(projectFolder(id), 'pulse.yaml').textSync()),
   open: (id) => PulseDocument.open(projectFolder(id)),
   join(id, seed, validate) {
     const folder = projectFolder(id);

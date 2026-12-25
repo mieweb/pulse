@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import '@/test-support/project-cut-fixture';
 import { Directory, env } from '@/test-support/expo-fs-node';
 import { db } from '@/db/client';
-import { drafts } from '@/db/schema';
+import { saveEditorLink } from '@/db/editor-link';
+import { drafts, localSettings } from '@/db/schema';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -62,6 +63,7 @@ describe('Pulse documents in the production library catalog', () => {
     // Reuse the migrated test library and its temporary sandbox. One stale legacy row, one
     // document with no row. Neither the previous file index nor pulse.db owns either cut.
     db.delete(drafts).run();
+    db.delete(localSettings).run();
     db.insert(drafts).values({ id: 'p1', name: 'Stale title' }).run();
     env.docDir = join(env.docDir, 'Documents');
     env.cacheDir = join(env.docDir, 'Cache');
@@ -104,6 +106,30 @@ describe('Pulse documents in the production library catalog', () => {
       { document: true, availability: 'missing' },
       { document: true, projectTitle: 'Highlights', availability: 'local' },
     ]);
+  });
+
+  it('shows a shared Pulse once and falls back to the editor draft if the document is missing', async () => {
+    db.insert(drafts).values({ id: 'view', name: 'Local editor copy' }).run();
+    const link = {
+      draftId: 'view',
+      writerId: 'owner',
+      history: [],
+      stamp: 'cut',
+      files: [],
+      clips: [],
+      takes: [],
+    };
+    saveEditorLink('p2', link);
+    const listed = async () => {
+      const catalog = await discover(librarySource, null, new AbortController().signal);
+      return catalog!.projects.map((p) => p.title).sort();
+    };
+    expect(await listed()).toEqual(['Highlights', 'Interview']);
+    saveEditorLink('p2', { ...link, left: true });
+    expect(await listed()).toEqual(['Highlights', 'Interview', 'Local editor copy']);
+    saveEditorLink('p2', link);
+    rmSync(join(env.docDir, second));
+    expect(await listed()).toEqual(['Interview', 'Local editor copy']);
   });
 
   it('does not let a hand edit reuse the verification of the same history', async () => {

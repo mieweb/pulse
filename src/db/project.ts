@@ -2,7 +2,7 @@ import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { migrateIndividualMutes } from './individual-mutes';
 import { bindLegacyPicture } from './voiceover-picture-migration';
-import { eq, getTableColumns, inArray, is, ne, sql } from 'drizzle-orm';
+import { eq, getTableColumns, inArray, is, like, ne, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -89,15 +89,19 @@ const LIBRARY_TABLES = new Set(['settings', 'upload_destinations']);
 /**
  * Tables that never travel: the upload outbox, the receipts of sent drafts and this install's own
  * values. No document or library backup carries them, and a document naming one is refused. A
- * restore keeps this phone's receipts and values; the jobs go with the drafts it replaces.
+ * restore keeps this phone's receipts and preferences. Jobs and editor checkpoints
+ * belong to the drafts it replaces.
  */
 export const LOCAL_TABLES = new Set(['upload_jobs', 'upload_receipts', 'local_settings']);
+// An editor checkpoint describes the exact local rows it was committed with. A
+// restored cut can have the same draft ID and entirely different content.
+const editorLinks = () => like(schema.localSettings.key, schema.EDITOR_LINK_PREFIX + '%');
 const isLocal = (t: SQLiteTable) => LOCAL_TABLES.has(tableName(t));
 /** The tables documents and restores carry, parents first. */
 const CARRIED = TABLES.filter((t) => !isLocal(t));
 /**
- * What a restore keeps of this phone's LOCAL rows: the receipts and its own values. A restore
- * replaces every draft, so each outbox job goes with its draft.
+ * A restore carries receipts and local preferences. It discards the editor
+ * checkpoints in local_settings and the whole outbox.
  */
 const KEPT_BY_RESTORE = TABLES.filter((t) => isLocal(t) && t !== schema.uploadJobs);
 
@@ -541,13 +545,15 @@ function insertAll(
 /**
  * Exact restore: the library becomes the document's rows, in one transaction. The caller puts
  * the media back first (same paths) — rows never point at files that aren't there yet. This
- * phone's receipts and local settings stay as they were; the outbox jobs go with the drafts the
- * restore replaces (as the foreign key's cascade would delete them).
+ * phone's receipts and preferences stay. Outbox jobs and editor links go with the
+ * drafts the restore replaces. A backup must never publish old rows as new edits.
  */
 export function restoreProject(conn: SQLiteDatabase, doc: ProjectDocument): void {
   if (doc.scope !== 'library') throw new Error('Only a library backup can replace the library.');
   drizzle(conn).transaction((tx) => {
     tx.delete(schema.uploadJobs).run();
+    if (hasTable(conn, schema.localSettings))
+      tx.delete(schema.localSettings).where(editorLinks()).run();
     for (const t of [...CARRIED].reverse()) {
       // Leave a pre-upgrade receipt on this phone for the screen recorder to reconcile.
       const replacedRows =
@@ -589,8 +595,8 @@ export function clearLocalTables(conn: SQLiteDatabase): void {
 
 /**
  * Before a library backup's database (`to`) replaces this phone's (`from`), as `restoreProject`
- * does for a document: `to` gets this phone's receipts and local settings instead of any it has,
- * and no outbox jobs (the restore replaces every draft). New restores stage a schema with LOCAL
+ * does for a document: `to` gets this phone's receipts and local preferences instead of any it has,
+ * and no outbox jobs or editor links. New restores stage a schema with LOCAL
  * tables. Older staged files can predate those tables. On a read failure, strip the incoming
  * phone's LOCAL rows and its pre-upgrade screen recording receipt.
  */
@@ -626,6 +632,8 @@ export function carryLocalTables(from: SQLiteDatabase, to: SQLiteDatabase): void
             .run();
         }
       }
+      if (target.includes(schema.localSettings))
+        tx.delete(schema.localSettings).where(editorLinks()).run();
     });
   } catch (e) {
     console.warn('[db] this phone’s local rows could not be carried into the restore', e);

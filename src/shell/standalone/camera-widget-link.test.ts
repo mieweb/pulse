@@ -5,6 +5,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { router } from 'expo-router';
 
 import { redirectSystemPath } from '@/app/+native-intent';
+import { clearNearbyLink, getNearbyLink } from '@/features/collab/invitation-link';
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import { openRecorderFromControl } from './navigation';
 
@@ -59,6 +60,22 @@ it('opens setup topics without offering to pair a server', () => {
     expect(redirectSystemPath({ path, initial: false })).toBe(path);
   }
   expect(pairingLinkParams('pulsecam:///ios-setup?v=1')).toBe('v=1');
+});
+
+it('keeps private collaboration links out of routes and upload pairing on cold and warm launches', () => {
+  let previous = getNearbyLink();
+  for (const path of ['pulsecam://nearby#private', 'pulsenearby://nearby#private']) {
+    for (const initial of [true, false]) {
+      expect(redirectSystemPath({ path, initial })).toBe('/join-pulse');
+      expect(pairingLinkParams(path)).toBeNull();
+      expect(getNearbyLink()?.code).toBe(path);
+    }
+    clearNearbyLink(previous);
+    expect(getNearbyLink()?.code).toBe(path);
+    previous = getNearbyLink();
+  }
+  clearNearbyLink(previous);
+  expect(getNearbyLink()).toBeNull();
 });
 
 it('opens the MP4 page’s exact example link on cold and warm launches without pairing', () => {

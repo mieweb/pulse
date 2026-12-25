@@ -39,7 +39,7 @@ function device(name) {
       for (let i = 0; i < 600; i++) {
         if (child.exitCode !== null) throw new Error('Process quit during ' + label);
         if (state?.error) throw new Error(name + ' ' + label + ' ' + state.error);
-        if (state && check(state.current)) return;
+        if (state && check(state.current, state.projects)) return;
         await delay(50);
       }
       throw new Error(
@@ -51,7 +51,10 @@ function device(name) {
       d.send('invite', { role });
       await d.until('invite', () => invitation);
       target.send('join', { code: invitation, displayName });
-      await target.until('pair', (s) => s?.role === role && s.owner === 'Test owner');
+      await target.until(
+        'pair',
+        (s) => s?.id === d.state.id && s.role === role && s.owner === 'Test owner',
+      );
       await target.until('download', (s) => s.revision.beats[0]?.uri);
       assert.deepEqual(
         readFileSync(fileURLToPath(target.state.revision.beats[0].uri)),
@@ -78,8 +81,8 @@ try {
     [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, '--test'],
     { stdio: 'inherit' },
   );
-  const phone = device('owner'),
-    mac = device('mac');
+  let phone = device('owner');
+  const mac = device('mac');
   let editor = device('editor');
   phone.send('fixture', { path: movie });
   await phone.until('start', (s) => s?.role === 'owner');
@@ -108,6 +111,38 @@ try {
   for (const d of [phone, editor, mac]) await d.until('converge', edited);
   await editor.until('receipt', (s) => s.status.startsWith('Edits synced'));
   console.log('Reopened pending work offline, rejoined, persisted and converged.');
+  // Restart both applications with two saved memberships. Without opening the
+  // same project (or issuing another invitation), each edits the other's hidden one.
+  const first = phone.state.id;
+  phone.send('fixture', { path: movie });
+  await phone.until('second project', (s) => s && s.id !== first);
+  const second = phone.state.id;
+  await phone.pair(editor, 'editor', 'Editor');
+  await Promise.all([phone.stop(), editor.stop()]);
+  phone = device('owner');
+  editor = device('editor');
+  await Promise.all(
+    [phone, editor].map((d) => d.until('startup', (_, projects) => projects.length === 2)),
+  );
+  phone.send('open', { id: first });
+  editor.send('open', { id: second });
+  await phone.until('first project', (s) => s?.id === first);
+  await editor.until('other project', (s) => s?.id === second);
+  phone.send('edit', { command: ['renameProject', 'First project'] });
+  editor.send('edit', { command: ['renameProject', 'Second project'] });
+  for (const d of [phone, editor]) {
+    await d.until(
+      'automatic reconnect',
+      (_, projects) =>
+        projects.some((p) => p.id === first && p.title === 'First project') &&
+        projects.some((p) => p.id === second && p.title === 'Second project'),
+    );
+  }
+  assert.equal(phone.state.id, first);
+  assert.equal(editor.state.id, second);
+  console.log('Both projects resumed after restart and synced away from the selected timeline.');
+  editor.send('open', { id: first });
+  await editor.until('return to first project', (s) => s?.id === first && s.ownerConnected);
   const peer = phone.state.peers.find((p) => p.name === 'Editor');
   phone.send('revoke', { channel: peer.channel });
   await phone.until('revoke', (s) => s.peers.length === 1);

@@ -6,7 +6,8 @@ import { encodeUtf8 } from 'lib0/string';
 import { parse, stringify } from 'yaml';
 import * as Y from 'yjs';
 
-import { playbackDuration } from './editor-metadata';
+import { beatDelta, beatSettings, projectDelta, projectSettings } from './editor-delta';
+import { checkedBeat, playbackDuration } from './editor-metadata';
 
 type Placement = { beatId: string; token: string };
 type Cut = { id: string; startMs: number; endMs: number; observed: string[] };
@@ -34,6 +35,38 @@ export type Manifest = {
   history: string[];
   pending: string[];
 };
+export type EditorRevision = Pick<Manifest, 'id' | 'title' | 'editor'> & {
+  beats: Omit<Manifest['beats'][number], 'durationMs' | 'conflicts'>[];
+  history?: readonly string[];
+  writerId?: string;
+  submission?: string;
+};
+
+type Source = Pick<BeatInput, 'assetId' | 'sourceDurationMs' | 'title' | 'editor'>;
+type Replacement = Source & { token: string; startMs: number; endMs: number };
+
+// Longest subsequence still in the old order. Moving a single beat should
+// publish one placement, leaving other editors' unrelated moves untouched.
+function unchangedOrder(before: Map<string, number>, after: EditorRevision['beats']) {
+  const tails: number[] = [];
+  const prior: number[] = [];
+  for (const [index, beat] of after.entries()) {
+    const position = before.get(beat.id);
+    if (position === undefined) continue;
+    let low = 0,
+      high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (before.get(after[tails[mid]].id)! < position) low = mid + 1;
+      else high = mid;
+    }
+    prior[index] = tails[low - 1];
+    tails[low] = index;
+  }
+  const kept = new Set<string>();
+  for (let i = tails.at(-1); i !== undefined; i = prior[i]) kept.add(after[i].id);
+  return kept;
+}
 
 export const digest = (data: string | Uint8Array) =>
   toHexString(sha256(typeof data === 'string' ? encodeUtf8(data) : data));
@@ -71,7 +104,7 @@ export function parseManifest(yaml: string): Manifest {
 
 // Each proposal supersedes only the proposals its author actually saw. Walk back to the
 // last common cut when two unobserved proposals coexist, including a late third choice.
-function choices(cuts: Cut[], sourceDurationMs: number) {
+function choices(cuts: Cut[], source: Source | Replacement) {
   const heads = (all: Cut[]) =>
     all.filter((c) => !all.some((other) => other.observed.includes(c.id)));
   let current = heads(cuts);
@@ -79,17 +112,17 @@ function choices(cuts: Cut[], sourceDurationMs: number) {
   while (current.length > 1) {
     current = heads(cuts.filter((c) => current.every((head) => head.observed.includes(c.id))));
   }
-  const { startMs, endMs } = current[0] ?? { startMs: 0, endMs: sourceDurationMs };
+  const { startMs, endMs } =
+    current[0] ?? ('token' in source ? source : { startMs: 0, endMs: source.sourceDurationMs });
   return { startMs, endMs, durationMs: endMs - startMs, conflicts };
 }
 
 export class Replica {
   private readonly doc = new Y.Doc();
   private readonly meta = this.doc.getMap<string>('project');
-  private readonly sources =
-    this.doc.getMap<Pick<BeatInput, 'assetId' | 'sourceDurationMs' | 'title' | 'editor'>>(
-      'sources',
-    );
+  private readonly sources = this.doc.getMap<Source>('sources');
+  private readonly settings = this.doc.getArray<ReturnType<typeof projectDelta>>('project-edits');
+  private readonly submissions = this.doc.getMap<boolean>('editor-submissions');
   private readonly inserted = this.doc.getMap<boolean>('inserted');
   private readonly order = this.doc.getArray<Placement>('order');
   private readonly history = new Map<string, Uint8Array>();
@@ -98,7 +131,7 @@ export class Replica {
     trackedOrigins: new Set([this]),
     // Undo removes the insertion. Keep its source available for recovery when a
     // peer has already moved or retitled the beat.
-    deleteFilter: (item) => item.parent !== this.sources,
+    deleteFilter: (item) => item.parent !== this.sources && item.parent !== this.submissions,
   });
 
   // A Y.Map assignment discards the concurrent loser, so undoing the winner can
@@ -202,6 +235,150 @@ export class Replica {
     this.doc.transact(command, this);
   }
 
+  private observed(history: readonly string[]) {
+    const base = new Replica();
+    for (const key of history) base.receive(this.update(key));
+    if (base.meta.get('id') !== this.meta.get('id')) throw new Error('Missing editor baseline.');
+    return base;
+  }
+
+  atHistory(history: readonly string[]) {
+    return this.observed(history).manifest();
+  }
+
+  get initialEditor() {
+    return this.meta.get('editor');
+  }
+
+  private source(id: string): Source | Replacement {
+    const revisions = this.doc.getArray<Replacement>('replacements:' + id);
+    const source = revisions.length ? revisions.get(revisions.length - 1) : this.sources.get(id);
+    if (!source) throw new Error('Unknown beat');
+    return source;
+  }
+
+  private cuts(id: string, source: Source | Replacement) {
+    return this.doc.getMap<Cut>(
+      'token' in source ? 'replacement-cuts:' + source.token : 'cuts:' + id,
+    );
+  }
+
+  private edits(id: string, source: Source | Replacement) {
+    return this.doc.getArray<ReturnType<typeof beatDelta>>(
+      'token' in source ? 'replacement-edits:' + source.token : 'editor:' + id,
+    );
+  }
+
+  private planBeat(
+    before: EditorRevision['beats'][number],
+    after: EditorRevision['beats'][number],
+    changes: (() => void)[],
+  ) {
+    const { id, title, assetId, sourceDurationMs, startMs, endMs, editor } = after;
+    if (!this.sources.has(id)) throw new Error('Unknown beat');
+    if (before.title !== title) changes.push(() => this.record('title:' + id, title));
+    if (before.caption !== after.caption) changes.push(() => this.setCaption(id, after.caption));
+    const newSource = before.assetId !== assetId || before.sourceDurationMs !== sourceDurationMs;
+    const trimmed = before.startMs !== startMs || before.endMs !== endMs;
+    if (!newSource && !trimmed && before.editor === editor) return;
+    const source = this.source(id);
+    const next = checkedBeat(after);
+    const old = before.editor === editor ? next : checkedBeat(before);
+    if (
+      newSource ||
+      !equalityDeep(old?.edit?.baseWindow, next?.edit?.baseWindow) ||
+      !!old?.bakedFrom !== !!next?.bakedFrom
+    ) {
+      // Replacing a recording or splitting it changes the allowed source
+      // window. A concurrent trim of the old window cannot address this one.
+      const replacement = {
+        token: uuidv4(),
+        title: source.title,
+        assetId,
+        sourceDurationMs,
+        startMs,
+        endMs,
+        ...(editor && { editor }),
+      };
+      changes.push(() => this.doc.getArray<Replacement>('replacements:' + id).push([replacement]));
+      return;
+    }
+    if (next && editor !== before.editor) {
+      const edits = this.edits(id, source);
+      const delta = beatDelta(source.editor || edits.length ? old : undefined, next);
+      if (delta.edit || Object.keys(delta.fields).length) changes.push(() => edits.push([delta]));
+    }
+    if (trimmed) changes.push(() => this.trim(id, startMs, endMs));
+  }
+
+  /** Publish one ordinary-editor save, never an entire replacement project. */
+  applyEditor(before: EditorRevision, after: EditorRevision) {
+    if (before.id !== this.meta.get('id') || after.id !== before.id)
+      throw new Error('Wrong Pulse.');
+    const { history, submission } = before;
+    if (submission && this.submissions.has(submission)) return;
+    if (
+      history &&
+      (history.length !== this.history.size || history.some((key) => !this.history.has(key)))
+    ) {
+      // Disk writes and media staging can race a received update. Generate our
+      // change against what this editor saw, so a new trim remains concurrent
+      // and unobserved caption characters and placements survive.
+      const base = this.observed(history);
+      base.applyEditor({ ...before, history: undefined }, after);
+      this.undoManager.stopCapturing();
+      for (const update of base.pending) Y.applyUpdate(this.doc, update, this);
+      return;
+    }
+    const positions = new Map(before.beats.map((b, i) => [b.id, i]));
+    const live = new Set(after.beats.map((b) => b.id));
+    if (positions.size !== before.beats.length || live.size !== after.beats.length)
+      throw new Error('Duplicate editor beat.');
+    // A Yjs transaction batches updates but cannot roll back a thrown error.
+    // Validate and prepare all changed fields before writing the first one.
+    const changes: (() => void)[] = [];
+    if (submission) changes.push(() => this.submissions.set(submission, true));
+    if (before.title !== after.title) changes.push(() => this.record('project-title', after.title));
+    if (after.editor !== undefined && after.editor !== before.editor) {
+      const delta = projectDelta(
+        this.initialEditor || this.settings.length ? before.editor : undefined,
+        after.editor,
+      );
+      if (delta.takes.length || Object.keys(delta.fields).length)
+        changes.push(() => this.settings.push([delta]));
+    }
+    const writer = before.writerId ?? 'editor';
+    // Keep a distinct callback scope for deferred writes on Hermes.
+    positions.forEach((_, id) => {
+      if (!live.has(id))
+        changes.push(() => this.doc.getArray<string>('deleted:' + id).push([writer]));
+    });
+    const kept = unchangedOrder(positions, after.beats);
+    after.beats.forEach((beat, index) => {
+      const { id } = beat;
+      if (!id || !beat.assetId) throw new Error('Invalid editor beat.');
+      const anchor = after.beats[index - 1]?.id ?? null;
+      const prior = positions.get(id);
+      if (prior !== undefined) {
+        if (!kept.has(id)) changes.push(() => this.place(id, anchor));
+        this.planBeat(before.beats[prior], beat, changes);
+      } else if (this.sources.has(id)) {
+        // Undo a local removal without resurrecting a concurrent deletion
+        // by someone else or overwriting their edits to this hidden beat.
+        changes.push(() => {
+          const deletions = this.doc.getArray<string | boolean>('deleted:' + id);
+          for (let i = deletions.length - 1; i >= 0; i--)
+            if (deletions.get(i) === writer) deletions.delete(i);
+          this.place(id, anchor);
+        });
+      } else {
+        checkedBeat(beat);
+        changes.push(() => this.insert(beat, anchor));
+      }
+    });
+    if (changes.length) this.edit(() => changes.forEach((apply) => apply()));
+  }
+
   insertAfter(beat: BeatInput, after: string | null) {
     this.edit(() => this.insert(beat, after));
   }
@@ -260,9 +437,8 @@ export class Replica {
   }
 
   trim(id: string, startMs: number, endMs: number) {
-    const source = this.sources.get(id);
+    const source = this.source(id);
     if (
-      !source ||
       !Number.isFinite(startMs) ||
       !Number.isFinite(endMs) ||
       startMs < 0 ||
@@ -270,7 +446,7 @@ export class Replica {
       endMs > source.sourceDurationMs
     )
       throw new Error('Invalid trim');
-    const cuts = this.doc.getMap<Cut>('cuts:' + id);
+    const cuts = this.cuts(id, source);
     const op = uuidv4();
     const observed = [...cuts.keys()].sort();
     this.edit(() => cuts.set(op, { id: op, startMs, endMs, observed }));
@@ -285,20 +461,22 @@ export class Replica {
   }
 
   beat(id: string) {
-    const source = this.sources.get(id);
-    if (!source) throw new Error('Unknown beat');
-    const cuts = this.doc.getMap<Cut>('cuts:' + id);
+    const source = this.source(id);
+    const editor = beatSettings(source.editor, this.edits(id, source).toArray());
+    const cuts = this.cuts(id, source);
     const cut = choices(
       [...cuts.keys()].sort().map((k) => cuts.get(k)!),
-      source.sourceDurationMs,
+      source,
     );
     return {
       id,
-      ...source,
+      assetId: source.assetId,
+      sourceDurationMs: source.sourceDurationMs,
+      ...(editor !== undefined && { editor }),
       title: this.current('title:' + id) ?? source.title,
       caption: this.doc.getText('caption:' + id).toString(),
       ...cut,
-      durationMs: playbackDuration(source.editor, cut.startMs, cut.endMs),
+      durationMs: playbackDuration(editor, cut.startMs, cut.endMs),
     };
   }
 
@@ -344,6 +522,7 @@ export class Replica {
 
   private manifest(): Manifest {
     const history = [...this.history.keys()];
+    const editor = projectSettings(this.initialEditor, this.settings.toArray());
     return {
       format: 'pulse-document',
       version: 1,
@@ -351,7 +530,7 @@ export class Replica {
       ...(this.meta.has('ownerId')
         ? { owner: { id: this.meta.get('ownerId')!, name: this.meta.get('ownerName')! } }
         : {}),
-      ...(this.meta.has('editor') ? { editor: this.meta.get('editor')! } : {}),
+      ...(editor !== undefined && { editor }),
       title: this.current('project-title') ?? this.meta.get('title')!,
       revision: digest([...history].sort().join('')),
       beats: this.beats,

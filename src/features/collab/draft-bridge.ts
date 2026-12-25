@@ -6,6 +6,7 @@ import { holdMediaPaths } from '@/core/media-holds';
 import { mergedSignature } from '@/core/media/merge-signature';
 import { parseCaptionEdit, serializeCaptionEdit } from '@/db/captions';
 import { db, expoDb } from '@/db/client';
+import { isEditorMediaPath } from '@/db/editor-link';
 import { assertEditable } from '@/db/host-context';
 import {
   APP_SCHEMA_VERSION,
@@ -48,7 +49,7 @@ import {
   type ProjectMetadata,
 } from './editor-metadata';
 import { originalUri, projectFolder, stageOriginal, verifyOriginal } from './originals';
-import { digest, type Manifest, type Owner } from './replica';
+import { digest, type EditorRevision as Revision, type Manifest, type Owner } from './replica';
 
 const json = (value: unknown) => (value == null ? null : JSON.stringify(value));
 function decoded(value: string | null) {
@@ -106,37 +107,37 @@ function materializeCaption(b: Revision['beats'][number], seed: BeatMetadata['ca
   return [...prefix, { text: b.caption, t0, t1, start: true }, ...suffix];
 }
 
-function snapshot(draftId: string) {
-  assertSchemaCoverage(expoDb, 'selection');
-  return db.transaction((tx) => {
-    const draft = tx.select().from(drafts).where(eq(drafts.id, draftId)).get();
-    if (!draft) throw new Error('This draft no longer exists.');
-    const clips = tx
-      .select()
-      .from(segments)
-      .where(eq(segments.draftId, draftId))
-      .orderBy(segments.order)
-      .all();
-    if (!clips.length) throw new Error('Add a beat before sharing this draft.');
-    const takes = tx.select().from(voiceoverTakes).where(eq(voiceoverTakes.draftId, draftId)).all();
-    const merged = tx
-      .select()
-      .from(draftTranscripts)
-      .where(eq(draftTranscripts.draftId, draftId))
-      .get();
-    const transcripts = tx
-      .select({ row: clipTranscripts })
-      .from(clipTranscripts)
-      .innerJoin(segments, eq(clipTranscripts.segmentId, segments.id))
-      .where(eq(segments.draftId, draftId))
-      .all();
-    return { draft, clips, takes, merged, transcripts: transcripts.map((t) => t.row) };
-  });
+// Synchronous reads also work inside the projection transaction.
+export function readEditorRows(draftId: string) {
+  const draft = db.select().from(drafts).where(eq(drafts.id, draftId)).get();
+  if (!draft) throw new Error('This draft no longer exists.');
+  const clips = db
+    .select()
+    .from(segments)
+    .where(eq(segments.draftId, draftId))
+    .orderBy(segments.order)
+    .all();
+  const takes = db
+    .select()
+    .from(voiceoverTakes)
+    .where(eq(voiceoverTakes.draftId, draftId))
+    .orderBy(voiceoverTakes.sequence, voiceoverTakes.id)
+    .all();
+  const merged = db
+    .select()
+    .from(draftTranscripts)
+    .where(eq(draftTranscripts.draftId, draftId))
+    .get();
+  const transcripts = db
+    .select({ row: clipTranscripts })
+    .from(clipTranscripts)
+    .innerJoin(segments, eq(clipTranscripts.segmentId, segments.id))
+    .where(eq(segments.draftId, draftId))
+    .orderBy(clipTranscripts.segmentId, clipTranscripts.model)
+    .all();
+  return { draft, clips, takes, merged, transcripts: transcripts.map((t) => t.row) };
 }
 
-type Revision = Pick<Manifest, 'id' | 'title' | 'editor'> & {
-  beats: Omit<Manifest['beats'][number], 'durationMs' | 'conflicts'>[];
-};
 // Old merged captions are in project time. Bind them to their exact cut, without
 // exposing any local file paths from the legacy signature.
 const timeline = (beats: Revision['beats']) =>
@@ -199,14 +200,18 @@ function sharedBeat(
   };
 }
 
-function sharedRevision(
-  source: ReturnType<typeof snapshot>,
+export function sharedRevision(
+  source: ReturnType<typeof readEditorRows>,
   projectId: string,
   assets: Map<string, string>,
+  ids?: { clips: Map<string, string>; takes: Map<string, string> },
 ): Revision {
   const { draft, clips, takes, transcripts, merged } = source;
   const asset = (path: string) => assets.get(path)!;
-  const beats = clips.map((s) => sharedBeat(s, transcripts, asset));
+  const beats = clips.map((s) => ({
+    ...sharedBeat(s, transcripts, asset),
+    id: ids?.clips.get(s.id) ?? s.id,
+  }));
   const current =
     merged &&
     (merged.signature === segmentSignature(clips) ||
@@ -230,7 +235,7 @@ function sharedRevision(
     lastClipNumber: draft.lastClipNumber,
     createdAt: draft.createdAt,
     voiceovers: takes.map((t) => ({
-      id: t.id,
+      id: ids?.takes.get(t.id) ?? t.id,
       name: t.name,
       pictureAnchor: decoded(t.pictureAnchor),
       assetId: asset(t.filename),
@@ -275,13 +280,7 @@ function reserve(id: string) {
   return folder;
 }
 
-/** Fork a snapshot. A shared project has no writable link to the original draft. */
-export async function shareDraft(
-  draftId: string,
-  projectId: string,
-  owner: Owner,
-): Promise<PulseDocument> {
-  const source = snapshot(draftId);
+export function draftMedia(source: ReturnType<typeof readEditorRows>) {
   const paths = new Set<string>();
   for (const clip of source.clips)
     for (const path of [
@@ -293,9 +292,18 @@ export async function shareDraft(
       if (path !== null) paths.add(path);
   for (const take of source.takes) paths.add(take.filename);
   for (const path of paths) {
-    if (!/^drafts\/[\w-]+\/(?:segments|voiceovers)\/[\w.-]+\.\w+$/.test(path))
-      throw new Error('This draft contains an invalid recording path.');
+    if (!isEditorMediaPath(path)) throw new Error('This draft contains an invalid recording path.');
   }
+  return paths;
+}
+
+/** Capture the exact baseline that was staged, even if recording continues during the copy. */
+export async function prepareSharedDraft(draftId: string, projectId: string, owner: Owner) {
+  assertEditable();
+  assertSchemaCoverage(expoDb, 'selection');
+  const source = db.transaction(() => readEditorRows(draftId));
+  if (!source.clips.length) throw new Error('Add a beat before sharing this draft.');
+  const paths = draftMedia(source);
   const folder = reserve(projectId);
   const release = holdMediaPaths(paths);
   try {
@@ -304,17 +312,22 @@ export async function shareDraft(
     const initial = sharedRevision(source, projectId, assets);
     // Enforce the same editor compatibility gate in both directions before publishing.
     forEditor(initial);
-    return PulseDocument.create(
+    const doc = PulseDocument.create(
       folder,
       { ...initial, owner },
       [...new Set(assets.values())].map((id) => 'media/' + id),
     );
+    return { doc, initial, assets, source };
   } catch (error) {
     deleteDraftDir(projectId); // Retains any history or manifest left by interrupted publication.
     throw error;
   } finally {
     release();
   }
+}
+
+export async function shareDraft(draftId: string, projectId: string, owner: Owner) {
+  return (await prepareSharedDraft(draftId, projectId, owner)).doc;
 }
 
 function legacyBeat(
@@ -371,22 +384,34 @@ function legacyBeat(
   return row;
 }
 
-// Adapt in memory to the existing selection-copy pipeline. It owns fresh IDs, all
-// filename/signature remaps, validation and transactional insertion into the editor.
-function forEditor(revision: Revision) {
-  const { id: draftId, beats } = revision;
+// The ordinary editor keeps stable, installation-local row IDs and recording paths.
+// Selection copies and live updates share the same validation and metadata conversion.
+export function forEditor(
+  revision: Revision,
+  target?: {
+    draftId: string;
+    clip: (id: string) => string;
+    take: (id: string) => string;
+    path: (asset: string, dir: string) => string;
+  },
+) {
+  const { beats } = revision;
+  const draftId = target?.draftId ?? revision.id;
   const sources = new Map<string, string>();
   const path = (asset: string, dir = 'segments') => {
-    const rel = 'drafts/' + draftId + '/' + dir + '/' + asset;
+    const rel = target?.path(asset, dir) ?? 'drafts/' + draftId + '/' + dir + '/' + asset;
     sources.set(rel, asset);
     return rel;
   };
   const { voiceovers = [], merged, ...settings } = projectMetadata(revision.editor) ?? {};
-  const clips = beats.map((b, i) => legacyBeat(b, draftId, i, path));
+  const clips = beats.map((b, i) => ({
+    ...legacyBeat(b, draftId, i, path),
+    id: target?.clip(b.id) ?? b.id,
+  }));
   const transcripts = beats.flatMap((b, i) =>
     (beatMetadata(b.editor)?.transcripts ?? []).map((t) => ({
       ...t,
-      segmentId: b.id,
+      segmentId: clips[i].id,
       file: clipRender(clips[i]).file,
       words: json(t.words),
     })),
@@ -395,6 +420,7 @@ function forEditor(revision: Revision) {
     const filename = path(assetId, 'voiceovers');
     return {
       ...t,
+      id: target?.take(t.id) ?? t.id,
       draftId,
       filename,
       pictureAnchor: json(t.pictureAnchor),
@@ -408,50 +434,51 @@ function forEditor(revision: Revision) {
       'These older merged captions cannot be moved onto a changed timeline. Review them in the original draft first.',
     );
   const now = Date.now();
+  const tables = {
+    drafts: [
+      {
+        ...settings,
+        id: draftId,
+        name: revision.title || null,
+        lastModified: now,
+        // Like Duplicate, this copy must not advance the recipient’s summary cutoff.
+        summaryCutoffAt: null,
+      },
+    ],
+    segments: clips,
+    clip_transcripts: transcripts,
+    voiceover_takes: takes,
+    draft_transcripts:
+      merged && sameCut
+        ? [
+            {
+              draftId,
+              signature: segmentSignature(clips),
+              model: merged.model,
+              status: merged.status,
+              lines: json(merged.lines),
+              editedLines: json(merged.editedLines),
+              createdAt: merged.createdAt,
+              durationMs: merged.durationMs,
+            },
+          ]
+        : [],
+  };
   const project = checkProject({
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
     scope: 'selection',
     schemaVersion: APP_SCHEMA_VERSION,
     exportedAt: now,
-    tables: {
-      drafts: [
-        {
-          ...settings,
-          id: draftId,
-          name: revision.title || null,
-          lastModified: now,
-          // Like Duplicate, this copy must not advance the recipient’s summary cutoff.
-          summaryCutoffAt: null,
-        },
-      ],
-      segments: clips,
-      clip_transcripts: transcripts,
-      voiceover_takes: takes,
-      draft_transcripts:
-        merged && sameCut
-          ? [
-              {
-                draftId,
-                signature: segmentSignature(clips),
-                model: merged.model,
-                status: merged.status,
-                lines: json(merged.lines),
-                editedLines: json(merged.editedLines),
-                createdAt: merged.createdAt,
-                durationMs: merged.durationMs,
-              },
-            ]
-          : [],
-    },
+    tables,
     media: [...sources].map(([path, asset]) => {
-      const byteLength = new File(originalUri(draftId, asset)).size;
+      const byteLength = new File(originalUri(revision.id, asset)).size;
       if (!byteLength)
         throw new Error('Wait for all original recordings to arrive before making a draft.');
       return { path, byteLength };
     }),
   });
-  return { project, sources };
+  return { project, sources, tables };
 }
 
 /** Make an independent, editable local draft. Never publish rows pointing at missing media. */

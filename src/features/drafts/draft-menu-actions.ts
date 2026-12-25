@@ -9,6 +9,7 @@ export type DraftMenuProps = {
   /** The draft's live watch link, from the card (`null` if it has none). */
   watchLink: WatchLink | null;
   onRename: () => void;
+  shared?: boolean;
   onCollaborate?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -22,6 +23,7 @@ export function draftMenuActions({
   uploading,
   watchLink,
   onRename,
+  shared,
   onCollaborate,
   onDuplicate,
   onDelete,
@@ -54,13 +56,23 @@ export function draftMenuActions({
       ? [
           {
             key: 'collaborate',
-            label: 'Collaborate',
+            label: shared ? 'Sharing' : 'Collaborate',
             icon: 'link',
             onPress: onCollaborate,
           } satisfies MenuAction,
         ]
       : []),
     { key: 'duplicate', label: 'Duplicate', icon: 'doc.on.doc', onPress: onDuplicate },
-    { key: 'delete', label: 'Delete', icon: 'trash', destructive: true, onPress: onDelete },
+    ...(!shared
+      ? [
+          {
+            key: 'delete',
+            label: 'Delete',
+            icon: 'trash',
+            destructive: true,
+            onPress: onDelete,
+          } satisfies MenuAction,
+        ]
+      : []),
   ];
 }

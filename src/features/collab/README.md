@@ -2,7 +2,8 @@
 
 Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the iPhone
 and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
-keeps a replica. SQLite holds rebuildable library entries for these documents. The
+keeps a replica. SQLite holds the rebuildable catalog and the ordinary editor's local working rows.
+Keep the working rows until their pending changes have been committed to the document. The
 [collaboration plan](../../../docs/collaborative-editing-plan.md)
 also covers migration of personal drafts, which still depend on `pulse.db`.
 
@@ -33,9 +34,33 @@ the winning move then hid B entirely. [The regression tests](concurrent-undo.tes
 other move to survive Undo and the winning position to return on Redo. A delete remains effective
 until its author undoes it. A conflicting trim shows the last agreed range and stores both choices.
 
+## The ordinary editor
+
+[Sharing](sharing.ts) starts once after the standalone database migrations. [RoomFamily](room-family.ts)
+restores each membership and maintains a room per project. Choosing a project only selects whose
+permissions to manage. Leaving the sheet, changing projects and relaunching require no new invitation.
+The owner's draft keeps its ID. Each enrolled guest gets one local draft after all required media
+arrives. Older independent projects stay separate from similarly named private drafts.
+
+- [The bridge](draft-bridge.ts) maps the editor's allowlisted fields to stable document IDs.
+  Upload, host and callback details, derived files, jobs and private Undo stay local. Originals
+  include hidden footage. Incompatible legacy caption edits can block sharing.
+- [Editor sync](editor-sync.ts) coalesces committed editor writes. It stages new media only,
+  then submits a single [field delta](editor-delta.ts) against the updates the person saw.
+  A submission ID makes retries safe after an interrupted local checkpoint. Newer peer edits
+  merge with those changes. A missing recording delays publication into the open timeline.
+- Before replacing rows, recheck the membership, observed revision, local rows and active writes.
+  Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
+  transaction. Keep stable local IDs, preserve unaffected Undo and remove stale conflicting steps.
+  Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.
+  Library restore excludes these checkpoints so old backups cannot publish over a live timeline.
+- The working document uses immutable media. The editor retains its conventional playback paths.
+  These copies cost disk space. Startup currently opens every enrolled history. Large-library
+  startup, media storage and long-session performance still need measurement.
+
 ## Nearby connections
 
-The owner's iPhone admits each new device. The [room](room.ts) advertises opaque channel IDs with
+The owner's iPhone or iPad admits each new device. The [room](room.ts) advertises opaque channel IDs with
 Bonjour and uses the [same Swift transport](../../../modules/pulse-nearby/ios/NearbyTransport.swift)
 on both platforms. TLS 1.2 uses a 256-bit pre-shared secret with AES-128-GCM. The code grants access
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
@@ -44,8 +69,8 @@ account verification. The owner identity in the document is fixed. Permissions a
 - A [pairing code](access.ts) is a ten-minute, single-use bearer credential. The owner creates a
   separate key for each admitted device and a separate key for each linked Mac and editor pair.
   Only the owner can issue invitations or revoke access. A Mac cannot admit new editors. Renewal
-  of alternate connections requires contact with the owner. Permissions last up to 24 hours and
-  refresh every six hours while connected. Stopping one host leaves the other hosts available.
+  of alternate connections requires contact with the owner. Alternate host routes last up to 24 hours and
+  refresh every six hours while connected. Direct membership persists until revoked or left.
 - The iPhone stores credentials in its local Keychain. The Mac stores them in private files under
   `~/Library/Application Support/Pulse Nearby/Access`, alongside the separate `drafts` folder.
   Neither credentials nor routing information enter YAML or the catalog. Retain the owner's
@@ -61,12 +86,6 @@ account verification. The owner identity in the document is fixed. Permissions a
   before publishing or advertising availability. An edit can arrive before its recording.
   [Protocol](protocol.ts) limits include 2 MiB frames, 24,000 history IDs per inventory and
   1,400,000 bytes of initial edit data per invitation. Large histories need further work.
-- [The draft bridge](draft-bridge.ts) copies a snapshot in either direction. It validates
-  [editor metadata](editor-metadata.ts), verifies media and uses the existing transactional copy
-  path for a private draft. Legacy Undo, jobs, settings and upload credentials stay private.
-  Original media, including hidden footage, can be recovered by an invited editor. Unsupported
-  cuts and incompatible legacy caption edits block copying. A shared edit never writes to the
-  source draft. Record into a personal draft or add existing video to the shared timeline.
 
 ## Build and verify
 
@@ -104,7 +123,15 @@ reproduction of the yorm 0.1.0 persistence failure. This transport uses the loca
 
 ## Evidence and remaining work
 
-Two iOS 27.3 simulators (17 Pro and 16e) and the Mac service connected with a two-beat synthetic
+An iOS 27.3 iPhone 17 simulator joined a temporary Mac peer through an invitation. Mac edits
+renamed a beat, shortened the cut from ten to six seconds and added a second beat, all while the
+regular editor stayed open. The Mac received the simulator's project rename. After an iOS relaunch
+without pairing, further changes arrived. A reorder retained the exact paused frame and the
+compact camera returned to that position. With the Mac disconnected, the normal export wrote
+a two-clip MP4 with a measured duration of 14.000 seconds. [Screenshots and limits](../../../docs/one-handed-navigation.md#nearby-editing)
+include the owner sharing and ending access on the same local draft.
+
+In the earlier separate editor, two iOS 27.3 simulators (17 Pro and 16e) and the Mac service connected with a two-beat synthetic
 recording. With the owner in the background, the editor renamed a beat and the Mac trimmed it.
 After the Mac stopped hosting, a local caption survived an editor restart. Reconnecting the owner
 produced identical beats and revision digests, four verified records and one identical original on

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
+import { env } from '@/test-support/expo-fs-node';
 import {
   addMember,
   grantsFor,
@@ -19,12 +20,21 @@ import {
   type Member,
 } from './access';
 import { PulseDocument } from './document';
+import { localStore } from './local-access';
 import type { NearbyEvent, NearbyTransport } from './nearby';
 import { originals } from './originals';
 import { encode, parseMessage, parsePairing, wire, type Message, type Pairing } from './protocol';
-import { Room } from './room';
+import { RoomFamily } from './room-family';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
+jest.mock('expo-secure-store', () => {
+  const secrets = new Map<string, string>();
+  return {
+    getItem: (key: string) => secrets.get(key) ?? null,
+    setItem: (key: string, value: string) => secrets.set(key, value),
+    deleteItemAsync: async (key: string) => secrets.delete(key),
+  };
+});
 jest.mock('@/core/commit-pulse-revision', () => ({ commitPulseRevision: jest.fn() }));
 
 const project = randomId();
@@ -73,7 +83,7 @@ class Radio implements NearbyTransport {
 let root: string;
 let folder: Directory;
 let radio: Radio;
-let room: Room;
+let room: RoomFamily;
 let access: Access;
 const read = jest.fn<typeof originals.read>();
 const publish = jest.mocked(commitPulseRevision);
@@ -82,6 +92,7 @@ const reopened = () => PulseDocument.open(folder);
 beforeEach(async () => {
   jest.useFakeTimers({ doNotFake: ['setImmediate'] });
   root = mkdtempSync(join(tmpdir(), 'pulse-room-'));
+  env.docDir = root;
   folder = new Directory(root, 'local');
   radio = new Radio();
   access = members;
@@ -91,7 +102,7 @@ beforeEach(async () => {
     .mockReset()
     .mockImplementation((uri, _expected, next) => new File(uri, 'pulse.yaml').write(next));
   PulseDocument.create(folder, { id: project, owner, title: 'Before', beats: [] });
-  room = new Room(radio, {
+  room = new RoomFamily(radio, {
     access: (id) => (id === project ? access : null),
     save: (next) => {
       access = next;
@@ -100,7 +111,7 @@ beforeEach(async () => {
     join: () => {
       throw new Error('Unexpected join');
     },
-    list: () => [project],
+    list: () => [],
     media: { ...originals, read },
   });
   await room.start();
@@ -149,6 +160,7 @@ it('keeps membership changes and hosting off an editor device', async () => {
   await room.open(project);
   await expect(room.invite('host')).rejects.toThrow(/owner/);
   await expect(room.revoke(mac.channel)).rejects.toThrow(/owner/);
+  await expect(room.endSharing()).rejects.toThrow(/owner/);
   await expect(room.setHosting(true)).rejects.toThrow(/owner/);
   expect([...radio.links]).toEqual([[editor.channel, false]]);
   expect(room.getSnapshot().current?.hosting).toBe(false);
@@ -171,6 +183,20 @@ it('revokes a live editor and withdraws its route from the linked host', async (
   await radio.deliver(editor.channel, 'open');
   await radio.deliver(editor.channel, { type: 'want', id: reopened().revision.history[0] });
   expect(radio.sent(editor.channel)).toEqual([]);
+});
+
+it('can return the owner’s draft to private editing and permanently cancel outstanding invitations', async () => {
+  await room.open(project);
+  await room.invite('editor');
+  await radio.deliver(editor.channel, 'open');
+  await room.endSharing();
+  expect(access).toMatchObject({ left: true, hosting: false, members: [], pairs: [] });
+  expect(radio.links.size).toBe(0);
+  expect(room.getSnapshot().current?.left).toBe(true);
+  room.setActive(false);
+  room.setActive(true);
+  expect(radio.links.size).toBe(0);
+  await expect(room.invite('editor')).rejects.toThrow(/hosting/);
 });
 
 it('expires an isolated Mac’s editor route without blocking local edits or reconnection to the owner', async () => {
@@ -239,7 +265,8 @@ it.each(['bad digest', 'disk full'])(
     expect(reopened().revision.title).toBe('Before');
     expect(room.getSnapshot().error).toBeTruthy();
 
-    await room.open(project);
+    jest.advanceTimersByTime(5000);
+    expect(radio.links.has(editor.channel)).toBe(true);
     await radio.deliver(editor.channel, 'open');
     await radio.deliver(editor.channel, { type: 'have', ids: [id] });
     await radio.deliver(editor.channel, {
@@ -306,4 +333,188 @@ it('keeps the Mac available when an editor cannot reach the owner’s phone', as
     error: null,
     current: { host: 'Mac', owner: owner.name, status: 'Edits synced with connected devices' },
   });
+});
+
+it('keeps the owner available across the library while another document is being edited', async () => {
+  room.dispose();
+  const second = randomId();
+  const otherFolder = new Directory(root, 'other');
+  PulseDocument.create(otherFolder, { id: second, owner, title: 'Other', beats: [] });
+  const self: Member = { ...key(), name: 'Me', role: 'editor' };
+  const joined = { ...owned(second, owner), hosting: false, self };
+  const records = new Map<string, Access>([
+    [project, members],
+    [second, joined],
+  ]);
+  const open = jest.fn((id: string) => PulseDocument.open(id === second ? otherFolder : folder));
+  room = new RoomFamily(radio, {
+    list: () => [project, second, randomId()],
+    access: (id) => records.get(id) ?? null,
+    open,
+    save: (a) => records.set(a.id, a),
+    join: () => {
+      throw new Error('Unexpected join');
+    },
+    media: originals,
+  });
+  await room.start();
+  expect(room.getSnapshot().current).toBeNull();
+  expect(room.rooms()).toHaveLength(2);
+  expect(radio.links.get(editor.channel)).toBe(true);
+  expect(radio.links.get(self.channel)).toBe(false);
+  await radio.deliver(editor.channel, 'open');
+  await radio.deliver(self.channel, 'open');
+  await room.open(project);
+  const code = await room.invite('editor');
+  const invite = parseInvitation(code, Date.now());
+  await room.open(second);
+  await room.start();
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(room.getSnapshot().current).toMatchObject({ id: second, ownerConnected: true });
+  const changed = jest.fn();
+  room.subscribe(changed);
+  radio.send.mockClear();
+  room.get(project)!.edit(['renameProject', 'Updated']);
+  expect(changed).toHaveBeenCalled();
+  expect(room.getSnapshot().projects).toContainEqual({
+    id: project,
+    title: 'Updated',
+    owner: owner.name,
+  });
+  expect(room.getSnapshot().current?.revision.title).toBe('Other');
+  expect(parseMessage(project, radio.sent(editor.channel)[0]).type).toBe('have');
+  expect(radio.sent(self.channel)).toEqual([]);
+
+  room.setActive(false);
+  expect(radio.links.size).toBe(0);
+  room.setActive(true);
+  expect(radio.links.get(editor.channel)).toBe(true);
+  expect(radio.links.get(self.channel)).toBe(false);
+  await radio.deliver(invite.channel, { type: 'join', name: 'Guest' });
+  expect(records.get(project)!.members.at(-1)?.name).toBe('Guest');
+  expect(records.get(second)).toBe(joined);
+  expect(room.getSnapshot().current?.id).toBe(second);
+  await room.leave();
+  room.dispose();
+  await room.start();
+  expect(radio.links.has(editor.channel)).toBe(true);
+  expect(radio.links.has(self.channel)).toBe(false);
+  expect(room.get(second)?.getSnapshot().current?.left).toBe(true);
+});
+
+it('joins once with the test scheme and uses only the saved member key through expiry and app restart', async () => {
+  room.dispose();
+  const token = makeInvitation(Date.now());
+  const doc = reopened();
+  const seed = doc.update(doc.revision.history[0]);
+  const destination = new Directory(root, 'guest');
+  let saved: Access | null = null;
+  const persist = jest.fn((record: Access) => {
+    saved = record;
+  });
+  room = new RoomFamily(radio, {
+    list: () => (saved ? [project] : []),
+    access: () => saved,
+    open: () => PulseDocument.open(destination),
+    save: persist,
+    join: (_, initial, check) => PulseDocument.join(destination, initial, check),
+    media: originals,
+  });
+  const joining = room.join(token.code.replace('pulsecam:', 'pulsenearby:'), editor.name);
+  await radio.deliver(token.channel, 'open');
+  await radio.deliver(token.channel, {
+    type: 'welcome',
+    project,
+    owner,
+    member: editor,
+    seed: encode(seed),
+  });
+  await joining;
+  expect(room.getSnapshot().current?.id).toBe(project);
+  expect([...radio.links]).toEqual([[editor.channel, false]]);
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(persist.mock.calls)).not.toContain(token.secret);
+  room.dispose();
+  expect(radio.links.size).toBe(0);
+  jest.setSystemTime(Date.now() + lease * 3);
+  await room.start();
+  expect([...radio.links]).toEqual([[editor.channel, false]]);
+  await radio.deliver(editor.channel, 'open');
+  expect(room.get(project)?.getSnapshot().current?.ownerConnected).toBe(true);
+  await radio.deliver(editor.channel, { type: 'removed' });
+  expect(radio.links.size).toBe(0);
+  room.dispose();
+  await room.start();
+  expect(radio.links.size).toBe(0);
+  expect(room.get(project)?.getSnapshot().current?.left).toBe(true);
+});
+
+it('will not replace or stop another timeline’s transport when given its own invitation', async () => {
+  await room.open(project);
+  const code = await room.invite('editor');
+  const token = parseInvitation(code, Date.now());
+  expect(() => room.join(code, 'Self')).toThrow('another device');
+  expect(radio.links.get(token.channel)).toBe(true);
+  expect(room.getSnapshot().joining).toBe(false);
+  // A URL may arrive before iOS has reactivated the owner’s listener.
+  room.setActive(false);
+  const rejected = expect(room.join(code, 'Self')).rejects.toThrow('Couldn’t join');
+  room.setActive(true);
+  await rejected;
+  expect(radio.links.get(token.channel)).toBe(true);
+  await radio.deliver(token.channel, { type: 'join', name: 'Real editor' });
+  expect(access.members.at(-1)?.name).toBe('Real editor');
+});
+
+it('keeps a recovered revision visible without starting links, changing permission or accepting edits', async () => {
+  room.dispose();
+  const dir = new Directory(root, 'drafts', project);
+  PulseDocument.create(dir, { id: project, owner, title: 'Before', beats: [] });
+  localStore.save(members);
+  const current = new File(dir, 'pulse.yaml');
+  const previous = new File(dir, 'pulse.yaml.previous');
+  current.moveSync(previous);
+  room = new RoomFamily(radio, localStore);
+  await room.start();
+  expect(room.rooms()).toHaveLength(1);
+  await room.open(project);
+  expect(room.getSnapshot().current).toMatchObject({
+    recovered: true,
+    left: true,
+    hosting: false,
+    revision: { title: 'Before' },
+  });
+  expect(radio.links.size).toBe(0);
+  expect(() => room.edit(['renameProject', 'Lost'])).toThrow('read-only');
+  await expect(room.invite('editor')).rejects.toThrow('read-only');
+  await expect(room.revoke(editor.channel)).rejects.toThrow('read-only');
+  await expect(room.setHosting(true)).rejects.toThrow('read-only');
+  await expect(room.leave()).rejects.toThrow('read-only');
+  expect(localStore.access(project)).toEqual(members);
+  expect(new File(dir, 'pulse.yaml').exists).toBe(false);
+  expect(previous.exists).toBe(true);
+});
+
+it('skips copied and damaged projects and respects a saved pause when restoring the others', async () => {
+  room.dispose();
+  const healthy = randomId();
+  const paused = randomId();
+  const copied = randomId();
+  const damaged = randomId();
+  for (const id of [healthy, paused, copied, damaged]) {
+    const dir = new Directory(root, 'drafts', id);
+    PulseDocument.create(dir, { id, owner, title: 'Project', beats: [] });
+    if (id === copied) continue;
+    localStore.save({ ...members, id, hosting: id !== paused });
+    if (id === damaged) new File(dir, 'pulse.yaml').write('Interrupted transfer');
+  }
+  room = new RoomFamily(radio, localStore);
+  await room.start();
+  expect(room.getSnapshot().error).toContain('retained');
+  expect(room.get(copied)).toBeUndefined();
+  expect(room.get(damaged)).toBeUndefined();
+  expect(room.get(paused)?.getSnapshot().current?.hosting).toBe(false);
+  await radio.deliver(editor.channel, 'open');
+  expect(room.get(healthy)?.getSnapshot().current?.peers[0].connected).toBe(true);
+  expect(room.get(paused)?.getSnapshot().current?.peers[0].connected).toBe(false);
 });

@@ -4,9 +4,11 @@ A **shared Pulse** lives in its own folder. Its [working document](../src/featur
 owns the timeline, edit history and references to recordings. The library's SQLite catalog can
 be rebuilt from the documents and files. [Nearby editing](#edit-a-pulse-together) works offline.
 
-**Existing drafts** still use `pulse.db` and the files its rows point to under `Documents/drafts/`.
-A `.pulse` export or library backup contains a snapshot of those drafts. It does **not** back up
-the separate shared documents, their pending edits or access permissions.
+**Keep `pulse.db`.** It owns personal drafts and holds the ordinary editor's local view of shared
+timelines, including pending local edits and private Undo. A `.pulse` export or library backup
+can include those editable snapshots. It omits shared history, delivery receipts and access
+permissions. A restored snapshot stays private. Enrollment on the same installation can rebuild
+the linked timeline from the working document.
 
 PulseKit, Pulse inside another app, keeps one such library per signed-in person, each in a folder
 of its own (a namespace), and adds three tables that never leave the phone: the upload outbox, the
@@ -40,31 +42,34 @@ and enlarged text. VoiceOver, RTL, small phones and physical reach with either h
 
 ## Edit a Pulse together
 
-1. On iPhone, open a draft's **… → Collaborate**. Enter your display name and review which
-   recordings you'll share. **Create shared Pulse** makes an independent project. Your original
-   draft and its Undo history stay on this phone. Editors can keep copies of the source media,
-   including footage outside the visible trims.
-2. Open **Sharing** on the owner's iPhone. Use **Invite editor** for another person or **Link my Mac**
-   for a trusted Mac that can host while the phone is away. Send each single-use code privately.
-   It expires after ten minutes. Anyone who gets it first can claim its permissions.
-3. Keep the project open on the owner's phone and allow local network access. On another iPhone,
-   choose **Library → Shared Pulses → Join**. On a [Mac](../src/features/collab/README.md#build-and-verify),
-   choose **Join a Pulse**. Enter a display name, paste the invitation and join. Only one project
-   per app can sync at a time. Reopen the project after restarting the phone app.
-4. Rename, reorder, trim or remove beats, edit captions, or add video. Each device saves locally.
-   A linked Mac can continue hosting for authorized editors while its app is running and its
-   permission is current. If no host is available, keep editing. The next connection exchanges
-   the saved changes. When two people trim the same beat differently, choose a range to resolve it.
-5. For full editing or export, use **Copy to drafts** on iPhone. This creates an independent draft
-   from the selected revision once the originals are available and trim conflicts are resolved.
-   Later changes to the draft stay private. Keep the shared document for continued collaboration.
+1. On iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
+   editor's tools. Enter your name, review the recording access and tap **Invite editor**.
+   The draft stays in place. Editors receive the originals, including footage outside your trims.
+2. Send the private link to one person. Keep Pulse open on the same Wi-Fi and allow Local Network
+   access. Open the link on the other device, enter a name and tap **Join**. If the app cannot open
+   the link directly, paste it in **Library → Shared Pulses → Join**. The first device to use the
+   invitation claims it. Unused invitations expire after ten minutes.
+3. From then on, open the project from Home like any other video. Record more footage with the
+   normal camera, edit on the timeline and export there. **Sharing** manages access. It can be
+   under **More** on a narrow screen. Use it to review competing trims before exporting.
+4. All enrolled projects reconnect while Pulse is open, even when you view another project.
+   If nobody is hosting nearby, continue editing offline. The next connection exchanges saved
+   edits and recordings. Incoming edits appear in place when the recordings are available.
+5. In **Sharing**, the owner can invite another editor, revoke a device or choose **Link my Mac**.
+   On a [Mac](../src/features/collab/README.md#build-and-verify), open **Join a Pulse** and paste the
+   private invitation. Leave the Mac app running to host existing participants while the phone is away.
 
-**Owner** identifies the person who shared the project. **Host** identifies the device currently
-coordinating edits. Hosting can change without transferring ownership. The owner can revoke a
-device in **Sharing**. A disconnected Mac can continue serving an authorized editor until it
-reconnects or its 24-hour permission expires. Leaving or receiving a revocation saves a read-only
-local copy. Previously downloaded recordings remain on that device. Rejoining an ended membership
-on the same installation is currently unsupported. See the [access and recovery limits](../src/features/collab/README.md#nearby-connections).
+**Ownership and access.** Changing hosts keeps the same owner. Use **End sharing** to revoke
+everyone and return the owner's draft to private editing. **Stop hosting** only pauses this host. Membership survives relaunch until
+revocation or leaving. A disconnected Mac can serve authorized editors until it reconnects to the
+owner or its 24-hour permission expires. A device that is offline at revocation may only see that
+it cannot reconnect. Previously downloaded originals remain on that device. After leaving or
+receiving a revocation, the last available draft becomes private. Rejoining an ended membership on
+the same installation is currently unsupported. See the [connection limits](../src/features/collab/README.md#nearby-connections).
+
+**Upgrading the early preview.** The previous build created a distinct shared project and kept
+the source draft private. Both remain available. Look for the owner under the project title to
+identify the shared one. Pulse never assumes two projects belong together based on their names.
 
 ## Captured still beats
 

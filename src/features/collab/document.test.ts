@@ -64,6 +64,26 @@ it('publishes only new files and reopens pending edits without SQLite', () => {
   expect(digest(doc.pending[0].bytes)).toBe(change.id);
 });
 
+it('reopens an observed timeline and retries an uncertain editor commit only once', () => {
+  const doc = create();
+  const before = { ...doc.revision, submission: 'edit-1', writerId: 'phone' };
+  const after = { ...before, beats: [{ ...before.beats[0], startMs: 500 }] };
+  doc.commit(['rename', 'A', 'Opening']);
+  const flush = publish.getMockImplementation()!;
+  publish.mockImplementationOnce((...args) => {
+    flush(...args);
+    throw new Error('uncertain');
+  });
+  expect(() => doc.commit(['applyEditor', before, after])).toThrow('uncertain');
+  const recovered = reopen();
+  expect(recovered.atHistory(before.history).beats).toEqual(before.beats);
+  const saved = recovered.revision;
+  recovered.commit(['applyEditor', before, after]);
+  expect(reopen().revision).toEqual(saved);
+  expect(saved.pending).toHaveLength(2);
+  expect(saved.beats).toMatchObject([{ id: 'A', title: 'Opening', startMs: 500 }]);
+});
+
 it('keeps a delayed dependency, pending deletion and exact delivery IDs across compaction', () => {
   const phone = create();
   // A second device starts from the identical committed revision in its own folder.

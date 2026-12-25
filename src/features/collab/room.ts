@@ -6,7 +6,7 @@ import {
   lease,
   makeInvitation,
   owned,
-  parseInvitation,
+  type parseInvitation,
   withoutMember,
   type Access,
   type Key,
@@ -31,7 +31,6 @@ import { cutBounds } from './editor-metadata';
 export type RoomStore = {
   access(id: string): Access | null;
   save(access: Access): void;
-  summary?(id: string): Pick<Manifest, 'id' | 'title' | 'owner'>;
   open(id: string): PulseDocument;
   join(id: string, seed: Uint8Array, validate: (m: Manifest) => void): PulseDocument;
   list(): string[];
@@ -63,8 +62,10 @@ export type SharingState = {
     host: string | null;
     hosting: boolean;
     left: boolean;
+    recovered?: boolean;
     ownerConnected: boolean;
     status: string;
+    activity?: 'Hosting' | 'Offline' | 'Syncing' | 'Synced';
     peers: readonly {
       channel: string;
       name: string;
@@ -93,13 +94,12 @@ export class Room {
   private unavailable = new Map<string, Set<string>>();
   private active = true;
   private renewal = 0;
-  private snapshot: SharingState = { projects: [], current: null, joining: false, error: null };
+  private snapshot: Omit<SharingState, 'projects'> = { current: null, joining: false, error: null };
   private listeners = new Set<() => void>();
-  private unsubscribe?: () => void;
-  private timer?: ReturnType<typeof setInterval>;
+  private retryAt?: number;
   private serial = Promise.resolve();
   constructor(
-    private readonly net: NearbyTransport,
+    private readonly net: Pick<NearbyTransport, 'start' | 'stop' | 'send'>,
     private readonly store: RoomStore,
     private readonly now = () => Date.now(),
   ) {}
@@ -110,54 +110,21 @@ export class Room {
     };
   };
   getSnapshot = () => this.snapshot;
-  get available() {
-    return this.net.available;
+  // Finish a disk commit or media hash before consuming this project's next frame.
+  // A busy project must never block another project's transport.
+  receive(event: NearbyEvent) {
+    this.serial = this.serial
+      .then(() => this.onEvent(event))
+      .catch(() => this.failLink(event.channel));
   }
-
-  start = async () => {
-    if (!this.available) return;
-    if (!this.unsubscribe) {
-      this.unsubscribe = this.net.subscribe((event) => {
-        // Finish a disk commit or a media hash before consuming the next frame.
-        this.serial = this.serial
-          .then(() => this.onEvent(event))
-          .catch(() => this.failLink(event.channel));
-      });
-      this.timer = setInterval(() => this.tick(), 5000);
-    }
-    const projects = [];
-    let damaged = false;
-    try {
-      for (const id of this.store.list()) {
-        try {
-          const access = this.store.access(id);
-          if (!access) continue;
-          const revision = this.store.summary?.(id) ?? this.store.open(id).revision;
-          if (revision.id !== id || revision.owner?.id !== access.owner.id) throw new Error();
-          projects.push({ id, title: revision.title, owner: access.owner.name });
-        } catch {
-          damaged = true;
-        }
-      }
-    } catch {
-      damaged = true;
-    }
-    this.snapshot = { ...this.snapshot, projects };
-    this.publish(
-      damaged ? 'Some shared projects could not be opened. Their files have been retained.' : null,
-    );
-  };
   dispose() {
+    this.listeners.clear();
     this.setActive(false);
     this.cancelJoin();
-    clearInterval(this.timer);
-    this.unsubscribe?.();
-    this.unsubscribe = undefined;
   }
   private publish(error: string | null = this.snapshot.error) {
     const s = this.session;
     let current: SharingState['current'] = null;
-    let projects = this.snapshot.projects;
     if (s) {
       const { access, revision, doc } = s;
       const role = access.self?.role ?? 'owner';
@@ -170,28 +137,39 @@ export class Room {
         const inventory = this.inventories.get(l.channel);
         return inventory && revision.history.every((id) => inventory.has(id));
       });
-      const status = access.left
-        ? 'Saved on this device · Sharing ended'
-        : !connected.length
-          ? access.hosting && this.active
-            ? 'Hosting · Waiting for a nearby device'
-            : 'Saved on this device · Waiting for a host'
-          : this.requested.size || waiting || !ready
-            ? 'Saved on this device · Syncing edits'
-            : missing
-              ? `Edits synced · Waiting for ${missing} recording${missing === 1 ? '' : 's'}`
-              : 'Edits synced with connected devices';
+      const syncing = this.requested.size > 0 || waiting > 0 || !ready;
+      const status = doc.recovered
+        ? 'Recovered previous revision · Read only'
+        : access.left
+          ? 'Saved on this device · Sharing ended'
+          : !connected.length
+            ? access.hosting && this.active
+              ? 'Hosting · Waiting for a nearby device'
+              : 'Saved on this device · Waiting for a host'
+            : syncing
+              ? 'Saved on this device · Syncing edits'
+              : missing
+                ? `Edits synced · Waiting for ${missing} recording${missing === 1 ? '' : 's'}`
+                : 'Edits synced with connected devices';
       current = {
         id: access.id,
         owner: access.owner.name,
         role,
         hosting: access.hosting,
         left: access.left,
+        recovered: doc.recovered,
         ownerConnected: connected.some((l) => l.role === 'owner'),
         status,
+        activity: !connected.length
+          ? access.hosting && this.active
+            ? 'Hosting'
+            : 'Offline'
+          : syncing || missing
+            ? 'Syncing'
+            : 'Synced',
         host:
           access.hosting && this.active
-            ? (access.self?.name ?? access.owner.name + '’s iPhone')
+            ? (access.self?.name ?? access.owner.name + '’s device')
             : (host?.name ?? null),
         peers: (access.self
           ? access.grants
@@ -212,14 +190,8 @@ export class Room {
         canUndo: doc.canUndo,
         canRedo: doc.canRedo,
       };
-      if (!projects.some((p) => p.id === access.id && p.title === revision.title)) {
-        projects = [
-          { id: access.id, title: revision.title, owner: access.owner.name },
-          ...projects.filter((p) => p.id !== access.id),
-        ];
-      }
     }
-    this.snapshot = { projects, current, error, joining: !!this.joining };
+    this.snapshot = { current, error, joining: !!this.joining };
     this.listeners.forEach((listener) => listener());
   }
   private resetLinks() {
@@ -231,6 +203,7 @@ export class Room {
     this.invitations.clear();
     this.unavailable.clear();
     this.download = undefined;
+    this.retryAt = undefined;
   }
   setActive = (active: boolean) => {
     this.active = active;
@@ -243,13 +216,17 @@ export class Room {
     } else {
       this.tick();
       this.configure();
-      for (const invite of this.invitations.values()) this.connect(invite, true);
-      if (this.joining) this.connect(this.joining, false);
+      for (const invite of this.invitations.values()) this.reconnect(invite, true);
+      if (this.joining) this.reconnect(this.joining, false);
     }
     this.publish();
   };
-  private connect(k: Key, listen: boolean) {
-    this.net.start(k.channel, k.secret, listen);
+  private reconnect(k: Key, listen: boolean) {
+    try {
+      this.net.start(k.channel, k.secret, listen);
+    } catch {
+      this.failLink(k.channel);
+    }
   }
   private configure() {
     const a = this.session?.access;
@@ -259,7 +236,7 @@ export class Room {
         wanted.set(a.self.channel, {
           ...a.self,
           role: 'owner',
-          name: a.owner.name + '’s iPhone',
+          name: a.owner.name + '’s device',
           listen: false,
         });
         if (a.self.role === 'editor' || a.hosting) {
@@ -283,7 +260,7 @@ export class Room {
     for (const [channel, link] of wanted) {
       const start = !this.links.has(channel);
       this.links.set(channel, link);
-      if (start) this.connect(link, link.listen);
+      if (start) this.reconnect(link, link.listen);
     }
   }
   private disconnected(channel: string) {
@@ -298,15 +275,18 @@ export class Room {
       return this.cancelJoin('Couldn’t join. Check the invitation and local network access.');
     this.net.stop(channel);
     this.disconnected(channel);
-    this.links.delete(channel);
-    this.invitations.delete(channel);
+    if (this.links.delete(channel)) this.retryAt = this.now() + 5000;
+    if (this.invitations.delete(channel))
+      return this.publish('This invitation has stopped working. Send a new invitation.');
     this.publish(
-      'Sync paused on one connection. Check your network and available storage, then reopen this Pulse.',
+      'Sync paused on one connection. Check your network and available storage. Pulse will retry.',
     );
   }
   private activate(access: Access, doc: PulseDocument) {
+    // Recovery is a view of a previous revision, never an instruction to write over
+    // either file, send older data to peers or change the device's real membership.
     if (doc.recovered)
-      throw new Error('This Pulse needs recovery. The verified revision is read-only.');
+      access = { ...access, left: true, hosting: false, grants: [], members: [], pairs: [] };
     const revision = doc.revision;
     const assets = new Set(checkRevision(revision, access.id, access.owner));
     this.resetLinks();
@@ -321,14 +301,15 @@ export class Room {
     this.store.save(access);
     this.activate(access, doc);
   };
-  open = async (id: string) => {
-    if (this.session?.access.id === id && !this.snapshot.error) return;
-    const access = this.store.access(id);
-    if (!access) throw new Error('This device cannot open that shared Pulse.');
-    this.activate(access, this.store.open(id));
-  };
+  restore(access: Access) {
+    this.activate(access, this.store.open(access.id));
+  }
+  atHistory(history: readonly string[]): Manifest {
+    return this.require().doc.atHistory(history);
+  }
   private require() {
     if (!this.session) throw new Error('Open a shared Pulse first.');
+    if (this.session.doc.recovered) throw new Error('The recovered revision is read-only.');
     return this.session;
   }
   private replaceAccess(access: Access) {
@@ -350,24 +331,20 @@ export class Room {
   invite = async (role: Member['role']) => {
     const { access, doc, revision } = this.require();
     if (access.self || !access.hosting || !this.active)
-      throw new Error('Start hosting on the owner’s phone first.');
+      throw new Error('Start hosting on the owner’s device first.');
     if (doc.update(revision.history[0]).length > 1_400_000)
       throw new Error('This project’s initial edit data is too large to share.');
     const invite = { ...makeInvitation(this.now()), role };
+    this.net.start(invite.channel, invite.secret, true);
     this.invitations.set(invite.channel, invite);
-    this.connect(invite, true);
     return invite.code;
   };
-  join = (code: string, display: string) => {
-    const token = parseInvitation(code, this.now());
+  join = (token: ReturnType<typeof parseInvitation>, display: string) => {
     const name = displayName(display);
-    if (this.invitations.has(token.channel))
-      throw new Error('Use this invitation on another device.');
-    this.cancelJoin();
     return new Promise<void>((resolve, reject) => {
       this.joining = { ...token, name, failures: 0, resolve, reject };
       this.publish(null);
-      this.connect(token, false);
+      if (this.active) this.reconnect(token, false);
     });
   };
   cancelJoin = (reason = 'Joining was cancelled.') => {
@@ -388,7 +365,7 @@ export class Room {
       )
         throw new Error();
       if (this.store.access(frame.project))
-        return this.cancelJoin('This Pulse is already on this device. Open it from Shared Pulses.');
+        return this.cancelJoin('This Pulse is already on this device. Open it from your library.');
       const doc = this.store.join(frame.project, decode(frame.seed), (m) =>
         checkRevision(m, frame.project, frame.owner),
       );
@@ -429,7 +406,7 @@ export class Room {
   }
   private refreshRoutes() {
     const a = this.session?.access;
-    if (!a || a.self) return;
+    if (!a || a.self || a.left) return;
     for (const channel of this.connected) this.routes(channel);
     this.renewal = this.now() + lease / 4;
   }
@@ -447,8 +424,27 @@ export class Room {
     this.replaceAccess(next);
     this.refreshRoutes();
   }
+  endSharing = async () => {
+    const { access } = this.require();
+    if (access.self) throw new Error('Only the owner can end sharing.');
+    if (access.left) return;
+    // Persist the whole revocation before closing any device connection.
+    const ended = { ...access, left: true, hosting: false, members: [], pairs: [], grants: [] };
+    this.store.save(ended);
+    for (const { channel } of access.members) {
+      try {
+        this.send(channel, { type: 'removed' });
+      } catch {
+        // An unreachable member cannot block revocation of the rest.
+      }
+    }
+    this.require().access = ended;
+    this.resetLinks();
+    this.publish(null);
+  };
   leave = async () => {
     const { access } = this.require();
+    if (access.left) return;
     if (!access.self) throw new Error('Stop hosting or remove a device from Sharing.');
     if (this.connected.has(access.self.channel)) this.send(access.self.channel, { type: 'leave' });
     this.detach();
@@ -463,7 +459,7 @@ export class Room {
       self: access.self ? { ...access.self, ...key() } : null,
     });
   }
-  private tick() {
+  tick() {
     const time = this.now();
     for (const [id, token] of this.invitations)
       if (token.expires <= time) {
@@ -473,7 +469,11 @@ export class Room {
     if (this.joining && this.joining.expires <= time)
       this.cancelJoin('Invitation expired. Request a new one.');
     if (!this.active) return;
-    if ([...this.links.values()].some((l) => l.expires && l.expires <= time)) {
+    if (
+      (this.retryAt !== undefined && this.retryAt <= time) ||
+      [...this.links.values()].some((l) => l.expires && l.expires <= time)
+    ) {
+      this.retryAt = undefined;
       this.configure();
       this.fetchMedia();
       this.publish();

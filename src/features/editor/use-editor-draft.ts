@@ -19,12 +19,12 @@ import {
   resetSegmentEdit,
   segmentDefaults,
   segmentEditValue,
-  segmentSignature,
   type ParsedEdit,
 } from '@/utils/segment-window';
 import { userMessage } from '@/utils/user-message';
 import { useClipTranscription } from '@/features/transcription/use-clip-transcription';
 
+import { editorTimelineKey } from './projection-playhead';
 import {
   getWrites,
   onWriteFailure,
@@ -205,7 +205,7 @@ export function useEditorDraft(draftId: string) {
 
   // Clips change identity only when what they render changes (a new array rebuilds the preview):
   // a cover landing later, or a label, keeps the same clips.
-  const signature = segmentSignature(segments);
+  const signature = useMemo(() => editorTimelineKey(segments), [segments]);
   const [built, setBuilt] = useState<{ signature: string; clips: EditorClip[] } | null>(null);
   let clips = built?.clips ?? [];
   if (built?.signature !== signature) {
@@ -336,6 +336,7 @@ export function useEditorDraft(draftId: string) {
     /** Saved stacks cannot be consumed until the initial clip rows have loaded successfully. */
     ready: updatedAt !== undefined && error === undefined,
     clips,
+    timelineKey: signature,
     orderedRows,
     /** The clips' rows as they play now (pending edits applied), for the captions. */
     segments,

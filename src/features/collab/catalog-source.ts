@@ -1,5 +1,7 @@
 import { File } from 'expo-file-system';
 
+import { readEditorLink } from '@/db/editor-link';
+import type { CatalogSource } from '@/features/library-catalog/catalog';
 import { withDocuments, type DocumentReader } from '@/features/library-catalog/documents';
 import { beatDisplayName } from '@/utils/beat-name';
 import { documentDir } from '@/utils/storage-root';
@@ -47,6 +49,21 @@ export const readDocument: DocumentReader = (location, id, previous) => {
 
 // Asset IDs name immutable files inside this document. Never look for a matching basename
 // elsewhere in the library. A remote asset can be listed before the corresponding file arrives.
-export const librarySource = withDocuments(readDocument, (assetId, id) =>
+const projectsWithDocuments = withDocuments(readDocument, (assetId, id) =>
   /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(assetId) ? `drafts/${id}/media/${assetId}` : null,
 );
+
+export const librarySource: CatalogSource = async (files, signal) => {
+  const projects = await projectsWithDocuments(files, signal);
+  // Keep the local editor's row as a fallback if the working document is
+  // unavailable. Once verified, the document supplies the authoritative beats.
+  const projections = new Set<string>();
+  for (const project of projects) {
+    if (!project.location.endsWith('/pulse.yaml')) continue;
+    const link = readEditorLink(project.id);
+    if (link && !link.left) projections.add(link.draftId);
+  }
+  return projects.filter(
+    (project) => project.location.endsWith('/pulse.yaml') || !projections.has(project.id),
+  );
+};

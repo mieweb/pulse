@@ -21,6 +21,7 @@ type Props = {
   /** Persisted upload status, so the card can show its own upload state on the cover. */
   uploadStatus?: 'uploading' | 'uploaded' | null;
   name: string | null;
+  sharingLabel?: string;
   /** The label of the place it was recorded for, while that place's destination is in the pool:
    * what an unnamed draft is called. */
   placeLabel?: string | null;
@@ -55,6 +56,7 @@ export function DraftCard({
   id,
   uploadStatus,
   name,
+  sharingLabel,
   placeLabel = null,
   firstSegmentFilename,
   firstSegmentThumbnail,
@@ -142,6 +144,14 @@ export function DraftCard({
           ) : (
             <ThemedText type="headline" numberOfLines={1}>
               {draftDisplayName(name, placeLabel)}
+            </ThemedText>
+          )}
+          {sharingLabel && (
+            <ThemedText
+              type="footnote"
+              numberOfLines={enlargedText ? 2 : 1}
+              themeColor="textSecondary">
+              {sharingLabel}
             </ThemedText>
           )}
           {/* One line at the default text size, shrinking a little to fit a card narrowed by the

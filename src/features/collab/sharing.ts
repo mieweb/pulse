@@ -1,77 +1,209 @@
+import { addDatabaseChangeListener } from 'expo-sqlite';
 import { AppState } from 'react-native';
-import {
-  launchImageLibraryAsync,
-  UIImagePickerPreferredAssetRepresentationMode,
-} from 'expo-image-picker';
 
+import { db } from '@/db/client';
+import { findLinkedProject, readEditorLink, saveEditorLink } from '@/db/editor-link';
 import { displayName, randomId } from './access';
-import { copyToDraft, shareDraft } from './draft-bridge';
+import { prepareSharedDraft, readEditorRows } from './draft-bridge';
+import { initialLink, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
-import { stageOriginal } from './originals';
-import { Room } from './room';
-export type { SharingState } from './room';
+import type { Room, SharingState as Rooms } from './room';
+import { RoomFamily } from './room-family';
 
-const room = new Room(nearby, localStore);
+type Project = Rooms['projects'][number] &
+  Pick<NonNullable<Rooms['current']>, 'role' | 'left' | 'status' | 'activity' | 'recovered'> & {
+    draftId?: string;
+    waiting: boolean;
+    conflicts: boolean;
+    error?: string | null;
+  };
+export type SharingState = Omit<Rooms, 'projects'> & { projects: readonly Project[] };
+
+const family = new RoomFamily(nearby, localStore);
+const listeners = new Set<() => void>();
+const projections = new Map<string, EditorSync & { error?: string }>();
+const running = new Map<Room, Promise<void>>();
+const dirty = new Set<Room>();
+const creating = new Map<string, Promise<void>>();
+let snapshot: SharingState = { projects: [], current: null, joining: false, error: null };
 let listening = false;
-export const sharing = {
-  available: room.available,
-  subscribe: room.subscribe,
-  getSnapshot: room.getSnapshot,
-  start: async () => {
-    if (!listening && room.available) {
-      listening = true;
-      AppState.addEventListener('change', (state) => room.setActive(state === 'active'));
-    }
-    await room.start();
-  },
-  open: room.open,
-  join: room.join,
-  invite: room.invite,
-  cancelJoin: () => room.cancelJoin(),
-  leave: room.leave,
-  setHosting: room.setHosting,
-  revoke: room.revoke,
-  edit: room.edit,
-  mediaUri: room.mediaUri,
-  async create(draftId: string, ownerName: string) {
-    const owner = { id: ownerId(), name: displayName(ownerName) };
-    const doc = await shareDraft(draftId, randomId(), owner);
-    room.useNew(doc);
-  },
-  async addVideo() {
-    const project = room.getSnapshot().current;
-    if (!project || project.left) throw new Error('Open a shared project first.');
-    const result = await launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function publish() {
+  const state = family.getSnapshot();
+  const projects = state.projects.map((project) => {
+    const { current, error } = family.get(project.id)!.getSnapshot();
+    const { role, left, status, activity, recovered, revision } = current!;
+    const projection = projections.get(project.id);
+    return {
+      ...project,
+      role,
+      left,
+      status,
+      activity,
+      recovered,
+      draftId: projection?.link?.draftId,
+      waiting: !!projection?.waiting,
+      conflicts: revision.beats.some((beat) => beat.conflicts.length > 0),
+      error: projection?.error ?? error,
+    };
+  });
+  snapshot = { ...state, projects };
+  listeners.forEach((listener) => listener());
+}
+
+// A projection can publish another room update or several SQLite notifications.
+// Coalesce them, retaining a trailing pass for edits made during media I/O.
+function synchronize(room: Room) {
+  dirty.add(room);
+  const pending = running.get(room);
+  if (pending) return pending;
+  const operation = Promise.resolve()
+    .then(async () => {
+      while (dirty.delete(room)) {
+        const current = room.getSnapshot().current;
+        if (!current) break;
+        const { id } = current;
+        const previous = projections.get(id);
+        try {
+          const result = await syncEditor(room);
+          if (result.retry) {
+            schedule();
+            continue;
+          }
+          projections.set(id, result);
+          if (
+            previous?.error ||
+            previous?.waiting !== result.waiting ||
+            previous?.link?.stamp !== result.link?.stamp ||
+            previous?.link?.draftId !== result.link?.draftId
+          )
+            publish();
+        } catch {
+          projections.set(id, {
+            ...previous,
+            error:
+              'Couldn’t sync this timeline. Your local edits are saved. Check storage and try again.',
+          });
+          publish();
+          dirty.delete(room);
+        }
+      }
+    })
+    .finally(() => {
+      running.delete(room);
+      if (dirty.has(room)) void synchronize(room);
     });
-    if (result.canceled) return;
-    const clip = result.assets[0];
-    if (!clip.duration || clip.duration < 1)
-      throw new Error('Choose a video with a readable duration.');
-    const assetId = await stageOriginal(project.id, clip.uri);
-    const current = room.getSnapshot().current;
-    if (current?.id !== project.id)
-      throw new Error('The open project changed. Add the video again.');
-    const beats = current.revision.beats;
-    room.edit(
-      [
-        'insertAfter',
-        {
-          id: randomId(),
-          title: 'Beat ' + (beats.length + 1),
-          assetId,
-          sourceDurationMs: clip.duration,
-        },
-        beats.at(-1)?.id ?? null,
-      ],
-      ['media/' + assetId],
-    );
+  running.set(room, operation);
+  return operation;
+}
+
+function schedule() {
+  if (timer || !family.rooms().length) return;
+  timer = setTimeout(() => {
+    timer = undefined;
+    for (const room of family.rooms()) void synchronize(room);
+  }, 120);
+}
+const watched = new Set([
+  'drafts',
+  'segments',
+  'clip_transcripts',
+  'draft_transcripts',
+  'voiceover_takes',
+]);
+const observed = new WeakMap<Room, Rooms['current']>();
+function changed() {
+  for (const room of family.rooms()) {
+    const { current } = room.getSnapshot();
+    if (!current) continue;
+    const previous = observed.get(room);
+    observed.set(room, current);
+    if (!projections.has(current.id)) {
+      try {
+        projections.set(current.id, { link: readEditorLink(current.id) });
+      } catch {
+        projections.set(current.id, { error: 'Couldn’t read this timeline’s saved link.' });
+      }
+    }
+    if (current.revision !== previous?.revision || current.left !== previous.left)
+      void synchronize(room);
+  }
+  publish();
+}
+
+async function start() {
+  if (!family.available) return;
+  if (!listening) {
+    listening = true;
+    family.subscribe(changed);
+    addDatabaseChangeListener(({ tableName }) => {
+      if (watched.has(tableName)) schedule();
+    });
+    AppState.addEventListener('change', (state) => {
+      family.setActive(state === 'active');
+      schedule();
+    });
+  }
+  await family.start();
+  await Promise.all(family.rooms().map(synchronize));
+}
+
+async function open(id: string) {
+  await family.open(id);
+  await synchronize(family.get(id)!);
+}
+
+async function create(draftId: string, ownerName: string) {
+  const linked = findLinkedProject(draftId);
+  if (linked) return open(linked);
+  const owner = { id: ownerId(), name: displayName(ownerName) };
+  const id = randomId();
+  const prepared = await prepareSharedDraft(draftId, id, owner);
+  const link = initialLink(prepared);
+  db.transaction(() => {
+    // Staging may outlive the sheet. A deleted draft must never be enrolled.
+    readEditorRows(draftId);
+    saveEditorLink(id, link);
+    family.useNew(prepared.doc);
+  });
+  await synchronize(family.get(id)!);
+}
+
+export const sharing = {
+  available: family.available,
+  getSnapshot: () => snapshot,
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   },
-  async copyToDraft() {
-    const project = room.getSnapshot().current;
-    if (!project) throw new Error('Open a shared project first.');
-    return copyToDraft(project.revision);
+  start,
+  open,
+  create(draftId: string, ownerName: string) {
+    const pending = creating.get(draftId);
+    if (pending) return pending;
+    const operation = create(draftId, ownerName).finally(() => creating.delete(draftId));
+    creating.set(draftId, operation);
+    return operation;
   },
+  async join(code: string, display: string) {
+    await family.join(code, display);
+    const current = family.getSnapshot().current;
+    if (current) await synchronize(family.get(current.id)!);
+  },
+  localBeatId(id: string, beat: string) {
+    const revision = family.get(id)?.getSnapshot().current?.revision;
+    if (!revision?.beats.some((b) => b.id === beat)) return;
+    return projections.get(id)?.link?.clips.find(([wire]) => wire === beat)?.[1];
+  },
+  invite: family.invite,
+  cancelJoin: () => family.cancelJoin(),
+  leave: family.leave,
+  endSharing: family.endSharing,
+  setHosting: family.setHosting,
+  revoke: family.revoke,
+  edit: family.edit,
 };
