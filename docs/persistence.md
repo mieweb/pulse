@@ -944,7 +944,7 @@ the key at most 128 characters, the label at most 120, each JSON column at most 
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `upload_jobs`     | One row per sent draft that hasn't retired: the outbox. Cascades with its draft.                                                   | Goes with the replaced drafts. |
 | `upload_receipts` | A retired draft's name, place, outcome and dates, for 7 days. No media.                                                            | Kept.                          |
-| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts, standalone publish reservations and playback link slot. | Kept.                          |
+| `local_settings`  | Installation ID, collaborator name, Wi-Fi-only uploads, camera, screen and Mac take receipts, publish reservations, playback link slot and local reply index. | Kept.                          |
 
 - No `.pulse` file or library backup carries them, and an import that names one is refused as
   damaged. A backup restored on another phone must not give two phones one installation id, or
@@ -970,7 +970,11 @@ Cancel releases the local draft and records its pending TUS deletions in the sam
 
 ### Published playback links
 
-**Watch** uses the saved Vault URL. The native player streams the video and separately reads up to the first 1 MiB for the published MP4’s XMP beat markers. An unreadable or incomplete chapter list leaves the normal player controls available. The bundled [format example](../pages/mp4-format.html) uses the same player with its own local chapter list.
+**Watch** uses the saved Vault URL. The native player streams the video and separately reads up to the first 1 MiB for the published MP4’s XMP beat markers. An unreadable or incomplete chapter list leaves the normal player controls available. The bundled [format example](../pages/mp4-format.html) uses the same player with its own local chapter list. Both reuse the [editor’s full-screen controls](../src/features/editor/full-screen-controls.tsx). The [movie transport](../src/shell/standalone/movie-transport.ts) maps streaming playback to the editor’s playhead, gestures and beat jumps.
+
+**Reply** pauses the original and [decodes one frame](../src/shell/standalone/create-frame-reply.ts) at the selected time. The existing photo importer creates a new personal draft with a still that can grow with narration. The player retains its place beneath the editor. The original video is never imported into the draft. The decoder can request media ranges from the server.
+
+The thread overlay lists this device’s replies alongside the source beats. Creating a reply records `watchReply.<draftId>` in `local_settings` in the same transaction as the new draft. The value holds the Vault origin and artifact path, or a fixed name for the example, followed by the original playhead in milliseconds. It excludes the query, fragment and credentials. A refreshed link to the same artifact finds the same drafts. Empty drafts are hidden and deleting a draft removes its index entry. Project transfers and backups include the ordinary reply media and edits. The index stays on the device. Publishing the reply creates a separate video and does not add anything to another person's thread or change the original.
 
 For a public PulseVault view link, the app checks the bare `https://mieweb.github.io/pulse/watch` page before sharing or copying a link. It caches a successful HTML response for the session. If the page is unavailable or the check times out, the app shares the original Vault URL. Other Vaults always keep their own URLs and skip the check.
 
