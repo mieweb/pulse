@@ -1,6 +1,6 @@
 import { useIsFocused, useNavigation } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { BackHandler } from 'react-native';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { BackHandler, View, type ViewProps } from 'react-native';
 
 import { closeToHome } from './navigation';
 
@@ -23,6 +23,15 @@ export function usePlayerBack() {
 }
 
 export type PlayerBack = ReturnType<typeof usePlayerBack>;
+
+export function PlayerScreen({
+  back,
+  onClose,
+  ...props
+}: ViewProps & { back: PlayerBack; onClose: () => void }) {
+  useImperativeHandle(back, () => onClose, [onClose]);
+  return <View {...props} onAccessibilityEscape={onClose} />;
+}
 
 // Expo queues pushes and Back. The first action wins until the player regains focus.
 export function usePlayerNavigation() {

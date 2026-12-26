@@ -2,11 +2,26 @@ import { beforeEach, expect, it, jest } from '@jest/globals';
 import { router } from 'expo-router';
 import { BackHandler } from 'react-native';
 
-import { usePlayerBack, usePlayerNavigation } from './player-dismiss';
+import {
+  PlayerScreen,
+  usePlayerBack,
+  usePlayerNavigation,
+  type PlayerBack,
+} from './player-dismiss';
 
 let mockIsFocused = () => true;
-type LayoutEffect = () => (() => void) | undefined;
-const mockLayoutEffects = new Map<LayoutEffect, ReturnType<LayoutEffect>>();
+type Effect = () => (() => void) | void;
+const mockLayoutEffects = new Map<Effect, ReturnType<Effect>>();
+const mockPassiveEffects: Effect[] = [];
+function mockLayoutEffect(effect: Effect) {
+  mockLayoutEffects.set(effect, effect());
+}
+function flushPassiveEffects() {
+  const cleanups = mockPassiveEffects.splice(0).map((effect) => effect());
+  return () => {
+    for (const cleanup of cleanups) cleanup?.();
+  };
+}
 function mockUnmount() {
   for (const cleanup of mockLayoutEffects.values()) cleanup?.();
   mockLayoutEffects.clear();
@@ -21,7 +36,7 @@ function mockRefocus() {
 beforeEach(() => {
   mockIsFocused = () => true;
   mockLayoutEffects.clear();
-  mockCleanup = undefined;
+  mockPassiveEffects.length = 0;
   jest.clearAllMocks();
 });
 jest.mock('expo-router', () => ({
@@ -29,40 +44,49 @@ jest.mock('expo-router', () => ({
   useNavigation: () => ({ isFocused: mockIsFocused }),
   router: { canGoBack: jest.fn(() => true), back: jest.fn(), replace: jest.fn() },
 }));
-let mockCleanup: (() => void) | undefined;
 jest.mock('react', () => ({
+  ...jest.requireActual<typeof import('react')>('react'),
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
-  useLayoutEffect: (effect: LayoutEffect) => {
-    mockLayoutEffects.set(effect, effect());
+  useLayoutEffect: mockLayoutEffect,
+  useImperativeHandle: (ref: PlayerBack, create: () => () => void) => {
+    mockLayoutEffect(() => {
+      ref.current = create();
+      return () => {
+        ref.current = null;
+      };
+    });
   },
-  useEffect: (effect: () => (() => void) | undefined) => {
-    mockCleanup?.();
-    mockCleanup = effect();
-  },
+  useEffect: (effect: Effect) => mockPassiveEffects.push(effect),
 }));
 jest.mock('react-native', () => ({
+  View: 'View',
   BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
 }));
+
 it('routes system Back to Close only while the player is focused', () => {
   const listen = jest.mocked(BackHandler.addEventListener);
   const remove = jest.fn();
   listen.mockReturnValueOnce({ remove });
   const close = jest.fn();
-  usePlayerBack().current = close;
+  PlayerScreen({ back: usePlayerBack(), onClose: close });
+  const blur = flushPassiveEffects();
   const [event, back] = listen.mock.lastCall!;
   expect(event).toBe('hardwareBackPress');
   expect(back({ type: event, timeStamp: 1 })).toBe(true);
   expect(close).toHaveBeenCalledTimes(1);
   mockIsFocused = () => false;
+  blur();
   usePlayerBack();
+  flushPassiveEffects();
   expect(remove).toHaveBeenCalledTimes(1);
   expect(listen).toHaveBeenCalledTimes(1);
 });
 
 it('handles Close and Android Back together only once', () => {
   const { close } = usePlayerNavigation();
-  usePlayerBack().current = close;
+  PlayerScreen({ back: usePlayerBack(), onClose: close });
+  flushPassiveEffects();
   const [type, press] = jest.mocked(BackHandler.addEventListener).mock.lastCall!;
   close();
   expect(press({ type, timeStamp: 1 })).toBe(true);
@@ -73,7 +97,8 @@ it('routes Back to the replacement request before passive effects run', () => {
   const back = usePlayerBack();
   const first = usePlayerNavigation();
   const oldClose = jest.fn(first.close);
-  back.current = oldClose;
+  PlayerScreen({ back, onClose: oldClose });
+  flushPassiveEffects();
   const listen = jest.mocked(BackHandler.addEventListener);
   const [type, press] = listen.mock.lastCall!;
 
@@ -81,7 +106,8 @@ it('routes Back to the replacement request before passive effects run', () => {
   mockUnmount();
   const next = usePlayerNavigation();
   const newClose = jest.fn(next.close);
-  back.current = newClose;
+  PlayerScreen({ back, onClose: newClose });
+  // Fire the existing listener after layout, before any new passive effects run.
   first.close();
   expect(router.back).not.toHaveBeenCalled();
   expect(press({ type, timeStamp: 1 })).toBe(true);
@@ -90,7 +116,6 @@ it('routes Back to the replacement request before passive effects run', () => {
   expect(newClose).toHaveBeenCalledTimes(1);
   expect(router.back).toHaveBeenCalledTimes(1);
   mockUnmount();
-  back.current = null;
   expect(press({ type, timeStamp: 2 })).toBe(false);
 });
 
@@ -147,7 +172,8 @@ it('leaves Back to the new screen before the previous listener is removed', () =
   let focused = true;
   mockIsFocused = () => focused;
   const close = jest.fn();
-  usePlayerBack().current = close;
+  PlayerScreen({ back: usePlayerBack(), onClose: close });
+  flushPassiveEffects();
   const [type, back] = jest.mocked(BackHandler.addEventListener).mock.lastCall!;
   focused = false;
   expect(back({ type, timeStamp: 1 })).toBe(false);

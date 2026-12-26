@@ -4,7 +4,6 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   useCallback,
   useEffect,
-  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,7 +37,7 @@ import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { replySource } from './reply-source';
-import type { PlayerBack, usePlayerNavigation } from './player-dismiss';
+import { PlayerScreen, type PlayerBack, type usePlayerNavigation } from './player-dismiss';
 import { PlayerThread } from './player-thread';
 
 const GestureExclusion =
@@ -47,15 +46,6 @@ const GestureExclusion =
         ViewProps & { onGestureInset: (event: { nativeEvent: { inset: number } }) => void }
       >('PulsePlayerGestureExclusion')
     : null;
-
-function PlayerScreen({
-  back,
-  onClose,
-  ...props
-}: ViewProps & { back: PlayerBack; onClose: () => void }) {
-  useImperativeHandle(back, () => onClose, [onClose]);
-  return <View {...props} onAccessibilityEscape={onClose} />;
-}
 
 export function PlayerMessage({
   back,
@@ -87,7 +77,9 @@ export function PlayerMessage({
       )}
       {retry && <PrimaryButton label="Try again" onPress={retry} />}
       {children}
-      <CloseButton onClose={onClose} label="Close video" testID="player.close" />
+      <View style={styles.closeRow}>
+        <CloseButton onClose={onClose} label="Close video" testID="player.close" />
+      </View>
     </PlayerScreen>
   );
 }
@@ -364,6 +356,7 @@ const styles = StyleSheet.create({
     gap: Spacing.three,
     paddingHorizontal: Spacing.three,
   },
+  closeRow: { alignSelf: 'stretch', flexDirection: 'row', direction: 'ltr' },
   screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
   cancel: { position: 'absolute', alignSelf: 'center' },
 });
