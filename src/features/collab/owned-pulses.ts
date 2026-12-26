@@ -2,6 +2,7 @@ import { and, desc, eq, like, sql } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { drafts, EDITOR_LINK_PREFIX, localSettings, segments } from '@/db/schema';
+import { cleanDisplayText } from '@/utils/display-text';
 import { identifier } from './access';
 import type { Room } from './room';
 
@@ -35,7 +36,13 @@ export function ownedPulses(
     .all();
   return rows.flatMap(({ key, personal, title, lastModified }) => {
     const id = key.slice(EDITOR_LINK_PREFIX.length);
-    if (!identifier.safeParse(id).success) return [];
+    if (
+      !identifier.safeParse(id).success ||
+      !Number.isSafeInteger(lastModified) ||
+      lastModified < 0 ||
+      !Number.isFinite(new Date(lastModified).getTime())
+    )
+      return [];
     const session = getRoom(id)?.getSnapshot().current;
     if (
       session
@@ -47,6 +54,6 @@ export function ownedPulses(
         : !personal
     )
       return [];
-    return [{ id, title: (title ?? '').slice(0, 240), lastModified }];
+    return [{ id, title: cleanDisplayText(title, 120) ?? '', lastModified }];
   });
 }

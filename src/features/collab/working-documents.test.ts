@@ -42,7 +42,15 @@ jest.mock('@/core/commit-pulse-revision', () => ({
       .digest('hex');
   },
 }));
-jest.mock('./nearby', () => ({ nearby: { available: false } }));
+jest.mock('./nearby', () => ({
+  nearby: {
+    available: false,
+    subscribe: () => () => {},
+    start: jest.fn(),
+    stop: jest.fn(),
+    send: jest.fn(),
+  },
+}));
 
 const publish = jest.mocked(commitPulseRevision);
 const owner = { id: 'b'.repeat(32), name: 'Alex' };
@@ -990,4 +998,36 @@ it('lists only active personal drafts and rooms hosted by the local owner, using
   }
   room.restore({ ...access, left: true });
   expect(list()).toEqual([]);
+});
+
+it('selects the right draft when local Collaborate races a pull, and rechecks consent before enrollment', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  jest.doMock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+  jest.doMock('./local-access', () => ({
+    ownerId: () => owner.id,
+    localStore: { access: () => null, save: jest.fn(), list: () => [], media: originals },
+  }));
+  try {
+    const { sharing } = jest.requireActual<typeof import('./sharing')>('./sharing');
+    stop = (await sharing.startDocuments()).stop;
+    const other = await createDraft({ name: 'Other' });
+    await record(other, 'other');
+    await waitForUndoHistory();
+    await sharing.create('test', owner.name);
+    expect(sharing.getSnapshot().current?.id).toBe(findLinkedProject('test'));
+    const project = findEditorProject(other)!;
+    let granted = true;
+    const cancelled = sharing.offerLinked(project, () => granted);
+    granted = false;
+    await expect(cancelled).rejects.toThrow();
+    expect(readEditorLink(project)?.personal).toBe(true);
+    const remote = sharing.offerLinked(project, () => true);
+    const local = sharing.create(other, owner.name);
+    const [code] = await Promise.all([remote, local]);
+    expect(sharing.getSnapshot().current?.id).toBe(project);
+    expect(sharing.getSnapshot().projects).toHaveLength(2);
+    sharing.cancelInvitation(project, code);
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -515,12 +515,13 @@ function ProjectChooser({
     {
       id: 'browseDevices',
       title: 'Browse devices',
-      detail: 'Open a Pulse from a linked phone or tablet',
+      detail: 'Edit a Pulse from another device',
       icon: 'folder',
       color: SystemColors.purple[mode],
       onPress: onBrowseDevices,
     },
   ] as const;
+  const compact = options.every(({ onPress }) => onPress);
   return (
     <View style={[styles.backdrop, { paddingTop: insets.top }]}>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
@@ -558,6 +559,7 @@ function ProjectChooser({
                     <View
                       style={[
                         styles.choiceBody,
+                        compact && styles.compactChoice,
                         index > 0 && {
                           borderTopWidth: StyleSheet.hairlineWidth,
                           borderTopColor: theme.border,
@@ -630,6 +632,7 @@ const styles = StyleSheet.create({
     paddingEnd: Spacing.three,
     paddingVertical: Spacing.three,
   },
+  compactChoice: { minHeight: 52, paddingVertical: Spacing.two },
   choiceText: { flex: 1, gap: Spacing.half },
   input: {
     fontSize: 17,

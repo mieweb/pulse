@@ -6,7 +6,7 @@ import { db } from '@/db/client';
 import { findLinkedProject, readEditorLink } from '@/db/editor-link';
 import { collaboratorName, setCollaboratorName } from '@/db/local-settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
-import { displayName } from './access';
+import { displayName, randomId } from './access';
 import { recoverPrivateDraft } from './draft-bridge';
 import { editorPresence } from './editor-presence';
 import { enableSharedHistory, syncEditor, type EditorSync } from './editor-sync';
@@ -268,9 +268,13 @@ export const sharing = {
       throw new Error('This Pulse already has a separate copy on this device.');
     return true;
   },
-  async joinLinked(code: string, project: string, owner: string) {
-    await family.join(code, savedName() ?? 'My device', 'editor', { project, owner });
-    await synchronize(family.get(project)!);
+  joinLinked(code: string, project: string, owner: string) {
+    // Distinguish unnamed editors in Manage access without publishing a pairing name
+    // or installation identifier to other participants in the room.
+    const display = savedName() ?? 'Linked editor ' + randomId().slice(0, 4).toUpperCase();
+    return family
+      .join(code, display, 'editor', { project, owner })
+      .then(() => synchronize(family.get(project)!));
   },
   startDocuments: () => startWorkingDocuments(family.get),
   available: family.available,

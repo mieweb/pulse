@@ -186,6 +186,44 @@ the Android offer, but neither request reached code comparison. The Android emul
 own private subnet, did not find the iPhone offer. Repeat on a shared LAN before signing off
 on cross-platform linking.
 
+### Browse a linked device
+
+Start at **Home → + → Browse devices**. Choosing a device opens its list. **Manage access**
+controls the opposite direction. **Back** or **Cancel** remains available while the list or
+a project loads. An offline or denied connection still offers access settings. The list offers
+search, paging and **Refresh**. The keyboard and Local Network permission prompt are OS-owned.
+
+| Platform | Evidence |
+| --- | --- |
+| iPhone 17e simulator, iOS 27.3 | Home + [before](images/nearby/browse/before.png) · [after](images/nearby/browse/after.png) · [AX5 text](images/nearby/browse/large.png) · [access grant](images/nearby/browse/access.png) |
+| iPad Pro 11-inch (M5) simulator, iPadOS 27.3 | [Available draft](images/nearby/browse/catalog.png) · [same draft in the editor](images/nearby/browse/editor.png) |
+| Android 16 ARM64 emulator | [Home +](images/nearby/browse/android-menu.png) · [My Devices](images/nearby/browse/android-devices.png) · [200% text](images/nearby/browse/android-large.png) |
+
+**Apple simulators.** Linked on the previous build and upgraded both apps in place. At default
+text size, browsing started off in both directions. Granting access refreshed the open iPad list.
+Revoking removed the title from the accessibility tree. After re-enabling access, one tap opened
+a three-clip draft. Playback advanced, all three original file hashes matched and opening it
+again left one draft. An offline speed change on the iPad and an owner rename on the iPhone
+each reached the other device after reconnection. A third simulator saw no title before its own
+grant, then opened the already shared draft. The iPad could not offer this guest draft back.
+Unlinking cleared the iPad list and left its existing membership and the third device intact.
+
+**Android emulator.** With the updated JavaScript in a compatible Pulse Test shell, the menu,
+device list, link controls, Back and Close worked at default and 200% text. On the 1080 × 2340
+display, all five menu rows fit below the midpoint at default size. At 200%, Blank project sits
+above the midpoint and Summary crosses it. Browse devices and Cancel stay below it. The iPhone
+simulator found the Android offer but its request failed before confirmation. The emulator did
+not find the iPhone offer on its private subnet. Repeat on a shared LAN with physical devices.
+
+**Reach and accessibility.** At default size on the 390 × 844 point iPhone, all five menu
+rows fit below the midpoint. Blank project starts at y=450. Browse devices and Cancel are
+centered at y=713 and y=784. At AX5, the menu scrolls so text can wrap. Browse devices and
+Cancel remain low, but Blank project and Summary sit above mid-screen. Recheck these earlier
+actions and long device lists on small phones before accepting the reach exception. The Apple
+checks used accessibility identifiers, labels and scrolling, including menu and device navigation
+at AX5. Both-hand reach, spoken VoiceOver and TalkBack, RTL layout and direct Wi-Fi on physical
+hardware remain unverified. These screenshots establish layout only.
+
 ### Syncing help and leaving a Pulse
 
 On an iPhone 17e simulator running iOS 27.3, **Learn more about syncing** appeared near the bottom

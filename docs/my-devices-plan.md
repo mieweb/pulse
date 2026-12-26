@@ -35,15 +35,16 @@ a second invitation or comparing codes again. Both apps must be open.
 - [ ] **Check connectivity.** Exercise local Wi-Fi and the Apple peer-to-peer path when no
       access point is available. Wi-Fi must be enabled for direct Apple connections. Keep
       Android interoperability on a shared network and report its separate limitations.
-- [ ] **Verify and document.** Record automated checks, phone and tablet UI evidence,
+- [x] **Verify and document.** Record automated checks, phone and tablet UI evidence,
       accessibility coverage and remaining hardware checks in the PR. Document how to stop
       browsing separately from revoking an existing editor.
 
 The [device-link tests](../src/features/collab/device-links.test.ts) cover per-peer permissions,
 cancellation and stale replies. [Room tests](../src/features/collab/room.test.ts) check the
 selected project, owner and grant at admission. [Working document tests](../src/features/collab/working-documents.test.ts)
-check the catalog. On iPhone 17e and iPad Pro 11-inch simulators, an existing pair started private,
-the iPad list cleared on revocation and a pull opened the same draft with three matching originals.
+check the catalog. [Simulator results and UI evidence](one-handed-navigation.md#browse-a-linked-device)
+cover the existing and newly linked pairs, pull, playback, revocation, unlinking, repeat opening
+and offline editing. The Android emulator check reached discovery but could not complete pairing.
 [RouteCheck](../modules/pulse-nearby/tests/RouteCheck.swift) exercises Apple fallback with the
 LAN result hidden on loopback. Physical radio checks remain open.
 
@@ -52,7 +53,7 @@ LAN result hidden on loopback. Physical radio checks remain open.
 - [x] Automated checks cover unapproved links, an extra peer, pre-confirmation requests and
       guest project exclusion. Revocation and unlinking cancel unclaimed requests. An editor
       already admitted by the owner keeps project membership until separately removed.
-- [ ] Pull a private draft and an already shared draft. Edit on both sides, reconnect after
+- [x] Pull a private draft and an already shared draft. Edit on both sides, reconnect after
       offline changes and confirm a single shared timeline and playable recordings.
 - [ ] On a real iPhone and iPad, repeat pairing, browse, pull and sync on shared Wi-Fi and
       with Wi-Fi enabled but no access point. Check both hands and large text.

@@ -1,5 +1,6 @@
 import * as z from 'zod/v4-mini';
 
+import { cleanDisplayText } from '@/utils/display-text';
 import { identifier, parseInvitation, randomId } from './access';
 import { deviceLinks, type DeviceLinks } from './device-links';
 import { sharing } from './sharing';
@@ -47,6 +48,7 @@ type Pending = {
   receive(frame: Message): void;
   fail(reason: string): void;
 };
+const handoffLifetime = 60_000;
 const unavailable = 'Couldn’t open this Pulse. Refresh the list and try again.';
 const offline = 'Connection lost. Keep Pulse open and update both devices if needed.';
 const denied =
@@ -120,9 +122,16 @@ export class LinkedLibrary {
 
   private async offer(id: string, request: string, project: string) {
     this.withdraw(id);
-    const offer: Pull = { request, project, timer: setTimeout(() => this.withdraw(id), 60_000) };
+    const deadline = Date.now() + handoffLifetime;
+    const offer: Pull = {
+      request,
+      project,
+      timer: setTimeout(() => this.withdraw(id), handoffLifetime),
+    };
     this.offers.set(id, offer);
-    const valid = () => this.offers.get(id) === offer && !!this.peer(id)?.allowBrowse;
+    // A suspended JS timer cannot extend the window for a project claim.
+    const valid = () =>
+      Date.now() < deadline && this.offers.get(id) === offer && !!this.peer(id)?.allowBrowse;
     try {
       const code = await this.projects.offerLinked(project, valid);
       if (!valid()) return this.projects.cancelInvitation(project, code);
@@ -210,7 +219,7 @@ export class LinkedLibrary {
         }
         reject(new Error(reason));
       };
-      const timer = setTimeout(() => fail(offline), project ? 60_000 : 12_000);
+      const timer = setTimeout(() => fail(offline), project ? handoffLifetime : 12_000);
       this.pending.set(id, {
         request,
         fail,
@@ -237,7 +246,7 @@ export class LinkedLibrary {
       for (const item of frame.items) {
         if (seen.has(item.id)) return fail(unavailable);
         seen.add(item.id);
-        items.push(item);
+        items.push({ ...item, title: cleanDisplayText(item.title, 120) ?? '' });
       }
       if (!frame.more) done(items);
     });
@@ -252,8 +261,11 @@ export class LinkedLibrary {
       (frame, done, fail) => {
         if (frame.type !== 'join' || channel) return fail(unavailable);
         try {
-          channel = parseInvitation(frame.code, Date.now()).channel;
-          void this.projects.joinLinked(frame.code, project, id).then(
+          const token = parseInvitation(frame.code, Date.now());
+          const joined = this.projects.joinLinked(frame.code, project, id);
+          // Only cancel a join we actually started. A busy room family rejects synchronously.
+          channel = token.channel;
+          void joined.then(
             () => done(project),
             () => fail(unavailable),
           );

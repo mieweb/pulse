@@ -734,3 +734,30 @@ it('ignores stale and unsolicited handoffs and bounds waiting on old clients', a
   await waiting;
   expect(guest.joinLinked).not.toHaveBeenCalled();
 });
+
+it('checks a handoff deadline even before its cleanup timer can run', async () => {
+  const { phone, tablet, target, owner, toPhone } = await libraries();
+  phone.links.setBrowseAccess(tablet.id, true);
+  const attempt = expect(target.pull(phone.id, project.id)).rejects.toThrow();
+  toPhone();
+  const valid = owner.offerLinked.mock.calls[0][1];
+  expect(valid()).toBe(true);
+  jest.setSystemTime(Date.now() + 60_001);
+  expect(valid()).toBe(false);
+  target.cancel(phone.id);
+  await attempt;
+});
+
+it('does not cancel another join when the library cannot start its own', async () => {
+  const { phone, tablet, target, guest, toPhone, toTablet } = await libraries();
+  phone.links.setBrowseAccess(tablet.id, true);
+  guest.joinLinked.mockImplementationOnce(() => {
+    throw new Error('Busy');
+  });
+  const attempt = expect(target.pull(phone.id, project.id)).rejects.toThrow();
+  toPhone();
+  await Promise.resolve();
+  toTablet();
+  await attempt;
+  expect(guest.cancelJoin).not.toHaveBeenCalled();
+});
