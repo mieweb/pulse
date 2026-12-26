@@ -1,10 +1,18 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
-import { createElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import {
+  createElement,
+  useEffect,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { AppState, BackHandler } from 'react-native';
 
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { deviceLinks } from './device-links';
+import { linkedLibrary } from './linked-library';
 import { MyDevicesScreen } from './my-devices-screen';
+import { SharingScreen } from './sharing-screen';
 import type { Field, Page, Row } from './sharing-controls';
 import type { useDeviceOffer } from './use-nearby-offer';
 
@@ -22,15 +30,98 @@ function mockState(initial: unknown) {
 jest.mock('react', () => ({
   ...jest.requireActual<typeof import('react')>('react'),
   useState: mockState,
+  useRef: (current: unknown) => mockState({ current })[0],
+  useEffect: jest.fn(),
 }));
+let mockVisible: (ids: string[]) => void;
+type ListItem = { id: string };
 jest.mock('react-native', () => ({
   AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
   BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
-  View: () => null,
+  View: ({ children }: { children: ReactNode }) => children,
+  KeyboardAvoidingView: ({ children }: { children: ReactNode }) => children,
+  Platform: { OS: 'ios' },
+  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+  TextInput: ({ value, onChangeText }: ComponentProps<typeof Field>) => {
+    mockEditName = onChangeText;
+    return value;
+  },
+  Pressable: ({
+    testID,
+    onPress,
+    disabled,
+    children,
+  }: {
+    testID: string;
+    onPress: () => void;
+    disabled: boolean;
+    children: ReactNode;
+  }) => {
+    if (!disabled) mockButtons.set(testID, onPress);
+    return children;
+  },
+  FlatList: ({
+    data,
+    renderItem,
+    onViewableItemsChanged,
+    ListEmptyComponent,
+  }: {
+    data: ListItem[];
+    renderItem: (row: { item: ListItem }) => ReactElement;
+    onViewableItemsChanged: (event: { viewableItems: { item: ListItem }[] }) => void;
+    ListEmptyComponent: ReactNode;
+  }) => {
+    mockVisible = (ids) =>
+      onViewableItemsChanged({
+        viewableItems: data.filter((item) => ids.includes(item.id)).map((item) => ({ item })),
+      });
+    const { cloneElement } = jest.requireActual<typeof import('react')>('react');
+    return data.length
+      ? data.map((item) => cloneElement(renderItem({ item }), { key: item.id }))
+      : ListEmptyComponent;
+  },
   useWindowDimensions: () => ({ height: 667, fontScale: 1 }),
 }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+}));
+jest.mock('expo-image', () => ({
+  Image: ({ source, cachePolicy }: { source: { uri: string }; cachePolicy: string }) =>
+    `${source.uri} (cache: ${cachePolicy})`,
+}));
+jest.mock('@/components/icon', () => ({ Icon: ({ name }: { name: string }) => name }));
+jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
+jest.mock('@/hooks/use-now', () => ({ useNow: () => 10_000 }));
+jest.mock('@/hooks/use-thumbnail', () => ({
+  useThumbnail: () => {
+    throw new Error('Remote cards must not resolve local files');
+  },
+}));
+jest.mock('@/components/themed-view', () => ({
+  ThemedView: ({ children }: { children: ReactNode }) => children,
+}));
+type Button = { label: string; testID: string; onPress: () => void };
+jest.mock('@/components/primary-button', () => ({
+  PrimaryButton: ({ label, testID, onPress }: Button) => {
+    mockButtons.set(testID, onPress);
+    return label;
+  },
+}));
+jest.mock('@/components/button-pair', () => ({
+  ButtonPair: ({ primary, secondary }: { primary: Button; secondary: Button }) => {
+    mockButtons.set('back', secondary.onPress);
+    mockButtons.set(primary.testID, primary.onPress);
+    return [secondary.label, primary.label];
+  },
+}));
+jest.mock('expo-localization', () => ({ getCalendars: () => [] }));
 jest.mock('expo-device', () => ({ modelName: 'iPhone', deviceName: 'Private full name' }));
-jest.mock('@/constants/theme', () => ({ MaxTextScale: 1.79 }));
+jest.mock('@/constants/theme', () => ({
+  MaxTextScale: 1.79,
+  Spacing: {},
+  Radius: {},
+  CardShadow: {},
+}));
 jest.mock('@/core/navigation/focus', () => ({ useScreenFocusEffect: jest.fn() }));
 jest.mock('@/components/themed-text', () => ({
   ThemedText: ({ children }: { children: ReactNode }) => children,
@@ -54,11 +145,30 @@ jest.mock('./sharing-controls', () => ({
   },
 }));
 const mockSnapshot: {
-  devices: { id: string; name: string; connected: boolean }[];
+  needsSetup?: boolean;
+  devices: { id: string; name: string; connected: boolean; allowBrowse: boolean }[];
   error: string | null;
 } = { devices: [], error: null };
 jest.mock('./device-links', () => ({
-  deviceLinks: { start: jest.fn(), unlink: jest.fn(), getSnapshot: () => mockSnapshot },
+  deviceLinks: {
+    start: jest.fn(),
+    unlink: jest.fn(),
+    setBrowseAccess: jest.fn(),
+    enableExisting: jest.fn(),
+    getSnapshot: () => mockSnapshot,
+  },
+}));
+jest.mock('./linked-library', () => ({
+  linkedLibrary: {
+    browse: jest.fn(),
+    thumbnail: jest.fn(),
+    pull: jest.fn(),
+    cancel: jest.fn(),
+    subscribe: jest.fn(() => jest.fn()),
+  },
+}));
+jest.mock('./sharing-screen', () => ({
+  SharingScreen: jest.fn(() => 'Sharing'),
 }));
 const mockNearby = {
   available: true,
@@ -75,17 +185,36 @@ const mockNearby = {
 jest.mock('./use-nearby-offer', () => ({ useDeviceOffer: () => mockNearby }));
 
 const onClose = jest.fn();
+const onOpenDraft = jest.fn();
+let previousPanel: unknown;
 function render(state = mockNearby.state) {
   mockNearby.state = state;
+  // Each new panel mounts a fresh set of children below the parent's panel and name.
+  if (previousPanel !== mockSlots[0]) {
+    previousPanel = mockSlots[0];
+    mockSlots.splice(2);
+  }
   mockSlot = 0;
   mockButtons.clear();
-  return renderToStaticMarkup(createElement(MyDevicesScreen, { onClose }));
+  return renderToStaticMarkup(createElement(MyDevicesScreen, { onClose, onOpenDraft }));
+}
+
+function tap(id: string) {
+  mockButtons.get(id)!();
+  return render();
+}
+
+function chooseTablet(connected: boolean) {
+  mockSnapshot.devices = [{ id: 'paired', name: 'Tablet', connected, allowBrowse: false }];
+  render();
+  return tap('devices.linked');
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockSlots = [];
   mockSnapshot.devices = [];
+  mockSnapshot.needsSetup = false;
   mockSnapshot.error = null;
   mockNearby.available = true;
   render({ kind: 'idle' });
@@ -112,7 +241,9 @@ it('offers only after an explicit tap, with an editable public name', () => {
   expect(mockNearby.approve).not.toHaveBeenCalled();
   mockButtons.get('devices.match')!();
   expect(mockNearby.approve).toHaveBeenCalledTimes(1);
-  expect(render({ kind: 'sent' })).toContain('Device linked');
+  mockSnapshot.devices = [{ id: 'linked', name: 'Tablet', connected: true, allowBrowse: true }];
+  expect(render({ kind: 'sent', linkedId: 'linked' })).toContain('Browse Pulses');
+  expect(tap('devices.browseLinked')).toContain('Looking for Pulses');
   mockButtons.get('back')!();
   expect(render()).toContain('My Devices');
 });
@@ -198,11 +329,10 @@ it('retries loading saved devices and never applies a stale unlink to a replacem
   mockButtons.get('devices.retry')!();
   expect(deviceLinks.start).toHaveBeenCalledTimes(1);
   mockSnapshot.error = null;
-  mockSnapshot.devices = [{ id: 'first', name: 'Tablet', connected: false }];
-  render();
-  mockButtons.get('devices.linked')!();
-  expect(render()).toContain('Unlink device?');
-  mockSnapshot.devices = [{ id: 'second', name: 'Tablet', connected: true }];
+  chooseTablet(false);
+  tap('devices.manage');
+  expect(tap('devices.confirmUnlink')).toContain('Unlink device?');
+  mockSnapshot.devices = [{ id: 'second', name: 'Tablet', connected: true, allowBrowse: false }];
   expect(render()).toContain('My Devices');
   expect(mockButtons.has('devices.unlink')).toBe(false);
   expect(deviceLinks.unlink).not.toHaveBeenCalled();
@@ -210,17 +340,18 @@ it('retries loading saved devices and never applies a stale unlink to a replacem
 
 it('confirms before unlinking and keeps failed removals retryable without leaking storage details', () => {
   mockNearby.available = false;
-  mockSnapshot.devices = [{ id: 'paired', name: 'Tablet', connected: false }];
-  expect(render()).toContain('Offline');
-  expect(mockButtons.has('devices.link')).toBe(false);
-  mockButtons.get('devices.linked')!();
-  expect(render()).toContain('Unlink device?');
-  mockButtons.get('back')!();
+  expect(render()).not.toContain('Link device');
+  expect(chooseTablet(false)).toContain('Offline');
+  tap('devices.manage');
+  expect(tap('devices.confirmUnlink')).toContain('Unlink device?');
+  expect(tap('back')).toContain('Manage access');
   expect(deviceLinks.unlink).not.toHaveBeenCalled();
   mockSnapshot.devices[0].connected = true;
-  expect(render()).toContain('Connected');
-  mockButtons.get('devices.linked')!();
-  render();
+  tap('back');
+  expect(tap('back')).toContain('Connected');
+  tap('devices.linked');
+  tap('devices.manage');
+  tap('devices.confirmUnlink');
   jest.mocked(deviceLinks.unlink).mockImplementationOnce(() => {
     throw new Error('Private details');
   });
@@ -231,4 +362,184 @@ it('confirms before unlinking and keeps failed removals retryable without leakin
   mockButtons.get('devices.unlink')!();
   expect(deviceLinks.unlink).toHaveBeenCalledWith('paired');
   expect(render()).toContain('My Devices');
+});
+
+it('keeps access private until the owner agrees and allows stopping new access offline', () => {
+  const offline = chooseTablet(false);
+  expect(offline).toContain('Manage access');
+  expect(offline).toContain('update Pulse on both devices');
+  const notice = tap('devices.manage');
+  expect(notice).toContain('Tablet can’t browse');
+  expect(notice).toContain('original recordings');
+  expect(notice).toContain('deleted');
+  expect(notice).toContain('Allow browsing');
+  expect(deviceLinks.setBrowseAccess).not.toHaveBeenCalled();
+  jest.mocked(deviceLinks.setBrowseAccess).mockImplementationOnce(() => {
+    throw new Error('Private storage detail');
+  });
+  const failure = tap('devices.access');
+  expect(failure).toContain('Couldn’t change access');
+  expect(failure).not.toContain('Private storage detail');
+  tap('devices.access');
+  expect(deviceLinks.setBrowseAccess).toHaveBeenLastCalledWith('paired', true);
+  mockSnapshot.devices[0].allowBrowse = true;
+  expect(render()).toContain('Stop browsing');
+  expect(render()).toContain('Revoke access');
+  tap('devices.access');
+  expect(deviceLinks.setBrowseAccess).toHaveBeenLastCalledWith('paired', false);
+  expect(linkedLibrary.browse).not.toHaveBeenCalled();
+  expect(deviceLinks.unlink).not.toHaveBeenCalled();
+});
+
+const drafts = [
+  {
+    id: 'a',
+    title: 'Interview',
+    lastModified: 1,
+    segmentCount: 2,
+    durationMs: 3000,
+    hasThumbnail: true,
+  },
+  {
+    id: 'b',
+    title: 'City tour',
+    lastModified: 2,
+    segmentCount: 1,
+    durationMs: 220,
+    hasThumbnail: false,
+  },
+];
+
+it('shows the full Home-style list, searches and hands one pull to normal Sharing', async () => {
+  jest.mocked(linkedLibrary.browse).mockResolvedValueOnce(drafts);
+  jest.mocked(linkedLibrary.pull).mockResolvedValueOnce('joined');
+  expect(chooseTablet(true)).toContain('Looking for Pulses');
+  const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
+  await Promise.resolve();
+  expect(linkedLibrary.browse).toHaveBeenCalledWith('paired');
+  const list = render();
+  expect(list).toContain('2 Pulses');
+  expect(list).toContain('Interview');
+  expect(list).toContain('2 clips · 0:03 · Just now');
+  expect(list).toContain('City tour');
+  expect(list).toContain('1 clip · 0:01 · Just now');
+  expect(list).toContain('video.fill');
+  expect(list).not.toContain('More Pulses');
+  expect(mockButtons.has('devices.manage')).toBe(true);
+  expect(mockButtons.has('devices.refresh')).toBe(true);
+  expect(mockButtons.has('back')).toBe(true);
+  mockEditName!('missing');
+  expect(render()).toContain('No matches');
+  mockEditName!('INTER');
+  expect(render()).toContain('Interview');
+  const open = mockButtons.get('devices.project')!;
+  open();
+  open();
+  expect(render()).toContain('Opening Interview');
+  expect(linkedLibrary.pull).toHaveBeenCalledTimes(1);
+  expect(linkedLibrary.pull).toHaveBeenCalledWith('paired', 'a');
+  expect(deviceLinks.setBrowseAccess).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(render()).toContain('Sharing');
+  expect(jest.mocked(SharingScreen).mock.lastCall![0]).toEqual({
+    entry: { kind: 'open', projectId: 'joined' },
+    onClose,
+    onOpenDraft,
+  });
+  blur?.();
+});
+
+it('loads only visible remote covers into memory and ignores stale results', async () => {
+  const pending = Promise.withResolvers<string>();
+  jest.mocked(linkedLibrary.browse).mockResolvedValueOnce(drafts);
+  jest
+    .mocked(linkedLibrary.thumbnail)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce('data:image/jpeg;base64,new');
+  chooseTablet(true);
+  const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
+  await Promise.resolve();
+  const runCoverEffects = () =>
+    jest
+      .mocked(useEffect)
+      .mock.calls.slice(-2)
+      .map(([effect]) => effect());
+  render();
+  runCoverEffects();
+  expect(linkedLibrary.thumbnail).not.toHaveBeenCalled();
+  mockVisible(['a', 'b']);
+  render();
+  const cleanups = runCoverEffects();
+  expect(linkedLibrary.thumbnail).toHaveBeenCalledTimes(1);
+  expect(linkedLibrary.thumbnail).toHaveBeenCalledWith('paired', 'a');
+  mockVisible([]);
+  cleanups.forEach((cleanup) => cleanup?.());
+  pending.resolve('data:image/jpeg;base64,old');
+  await pending.promise;
+  expect(render()).not.toContain('data:image');
+  mockVisible(['a']);
+  render();
+  runCoverEffects();
+  await Promise.resolve();
+  expect(render()).toContain('data:image/jpeg;base64,new (cache: none)');
+  blur?.();
+});
+
+it('clears stale titles on revocation, offers retry, and reloads on a new grant', async () => {
+  jest
+    .mocked(linkedLibrary.browse)
+    .mockResolvedValueOnce(drafts)
+    .mockRejectedValueOnce(new Error('Allow browsing on the other device.'))
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(drafts);
+  chooseTablet(true);
+  const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
+  const changed = jest.mocked(linkedLibrary.subscribe).mock.lastCall![0];
+  await Promise.resolve();
+  changed('other');
+  expect(render()).toContain('Interview');
+  changed('paired');
+  expect(render()).not.toContain('Interview');
+  await Promise.resolve();
+  expect(render()).toContain('Allow browsing on the other device.');
+  expect(mockButtons.has('devices.project')).toBe(false);
+  tap('devices.refresh');
+  await Promise.resolve();
+  expect(render()).toContain('No Pulses available');
+  changed('paired');
+  await Promise.resolve();
+  expect(render()).toContain('Interview');
+  mockSnapshot.devices[0].connected = false;
+  expect(render()).toContain('Offline');
+  expect(mockButtons.has('devices.project')).toBe(false);
+  blur?.();
+});
+
+it('cancels an unfinished pull on dismissal and ignores late success', async () => {
+  const pull = Promise.withResolvers<string>();
+  jest.mocked(linkedLibrary.browse).mockResolvedValueOnce(drafts);
+  jest.mocked(linkedLibrary.pull).mockReturnValueOnce(pull.promise);
+  chooseTablet(true);
+  const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
+  await Promise.resolve();
+  render();
+  expect(tap('devices.project')).toContain('Cancel');
+  tap('back');
+  blur?.();
+  expect(linkedLibrary.cancel).toHaveBeenCalledWith('paired');
+  pull.resolve('late');
+  await pull.promise;
+  expect(render()).toContain('My Devices');
+  expect(SharingScreen).not.toHaveBeenCalled();
+});
+
+it('offers setup in My Devices only for an older link and explains access before confirmation', () => {
+  mockSnapshot.needsSetup = true;
+  expect(render()).toContain('Connect my devices');
+  tap('devices.enableExisting');
+  expect(deviceLinks.enableExisting).toHaveBeenCalledTimes(1);
+  tap('devices.link');
+  const confirm = render({ kind: 'verify', code: '123456' });
+  expect(confirm).toContain('original recordings');
+  expect(confirm).toContain('connect to each other');
 });

@@ -43,6 +43,10 @@ class PulseNearbyModule : Module() {
 
     Function("wifiAwarePermissions") { wifi?.permissions() }
     Function("refreshNearby") { wifi?.refresh() }
+    Function("devicePublicKey") { privateKey: String -> DeviceAgreement.publicKey(privateKey) }
+    Function("devicePair") { privateKey: String, localId: String, remotePublic: String, remoteId: String ->
+      DeviceAgreement.pair(privateKey, localId, remotePublic, remoteId)
+    }
 
     Function("start") { channel: String, secret: String, listen: Boolean ->
       transport.start(channel, secret, listen)

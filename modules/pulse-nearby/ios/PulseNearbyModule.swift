@@ -20,6 +20,12 @@ public final class PulseNearbyModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PulseNearby")
     Events("onNearby", "onNearbyOffer")
+    Function("devicePublicKey") { (privateKey: String) throws in
+      try DeviceAgreement.publicKey(privateKey)
+    }
+    Function("devicePair") { (privateKey: String, localID: String, remotePublic: String, remoteID: String) throws in
+      try DeviceAgreement.pair(privateKey, localID, remotePublic, remoteID)
+    }
     Function("wifiAwareSupported") { self.aware.routes != nil }
     AsyncFunction("pairWifiAware") { [weak appContext] (publish: Bool) async throws in
       let context = appContext

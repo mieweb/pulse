@@ -220,7 +220,7 @@ function findDevice() {
 it.each([true, false])(
   'requires confirmation on the finder too (finder first: %s)',
   async (first) => {
-    const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+    const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue(offer.id);
     const { finder, emit } = findDevice();
     const invitation = makeDeviceInvitation();
     const receive = () => emit({ type: 'invitation', invitation });
@@ -236,14 +236,14 @@ it.each([true, false])(
     expect(link).toHaveBeenCalledTimes(1);
     expect(link).toHaveBeenCalledWith(invitation, offer.name, false);
     await Promise.resolve();
-    expect(finder.getSnapshot().kind).toBe('sent');
+    expect(finder.getSnapshot()).toEqual({ kind: 'sent', linkedId: offer.id });
     expect(sharing.join).not.toHaveBeenCalled();
     link.mockRestore();
   },
 );
 
 it('does not treat a project invitation as a personal link or reuse an abandoned session', () => {
-  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue(offer.id);
   const { finder, emit } = findDevice();
   finder.approve();
   emit(invitation);
@@ -258,7 +258,7 @@ it('does not treat a project invitation as a personal link or reuse an abandoned
 });
 
 it('issues a separate credential only after a match and waits for the linked peer', async () => {
-  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue();
+  const link = jest.spyOn(deviceLinks, 'link').mockResolvedValue(offer.id);
   const cancel = jest.spyOn(deviceLinks, 'cancelLink');
   const shown = createDeviceOffer();
   shown.offer(' Phone ');

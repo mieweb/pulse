@@ -43,6 +43,7 @@ type Props = {
   onBlankProject: () => void;
   onDesktopRemote?: () => void;
   onCollaborate?: () => void;
+  onBrowseDevices?: () => void;
   onCreated: (draftId: string) => void;
   onOpenSummary: (draftId: string) => void;
 };
@@ -59,6 +60,7 @@ export function NewProjectScreen({
   onBlankProject,
   onDesktopRemote,
   onCollaborate,
+  onBrowseDevices,
   onCreated,
   onOpenSummary,
 }: Props) {
@@ -182,6 +184,7 @@ export function NewProjectScreen({
           onBlankProject={onBlankProject}
           onDesktopRemote={onDesktopRemote}
           onCollaborate={onCollaborate}
+          onBrowseDevices={onBrowseDevices}
           onSummary={() => {
             setSummaryOpen(true);
             setError(null);
@@ -465,8 +468,12 @@ function ProjectChooser({
   onBlankProject,
   onDesktopRemote,
   onCollaborate,
+  onBrowseDevices,
   onSummary,
-}: Pick<Props, 'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate'> & {
+}: Pick<
+  Props,
+  'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate' | 'onBrowseDevices'
+> & {
   onSummary: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -505,7 +512,16 @@ function ProjectChooser({
       color: SystemColors.teal[mode],
       onPress: onCollaborate,
     },
+    {
+      id: 'browseDevices',
+      title: 'Browse devices',
+      detail: 'Edit a Pulse from another device',
+      icon: 'folder',
+      color: SystemColors.purple[mode],
+      onPress: onBrowseDevices,
+    },
   ] as const;
+  const compact = options.every(({ onPress }) => onPress);
   return (
     <View style={[styles.backdrop, { paddingTop: insets.top }]}>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
@@ -543,6 +559,7 @@ function ProjectChooser({
                     <View
                       style={[
                         styles.choiceBody,
+                        compact && styles.compactChoice,
                         index > 0 && {
                           borderTopWidth: StyleSheet.hairlineWidth,
                           borderTopColor: theme.border,
@@ -615,6 +632,7 @@ const styles = StyleSheet.create({
     paddingEnd: Spacing.three,
     paddingVertical: Spacing.three,
   },
+  compactChoice: { minHeight: 52, paddingVertical: Spacing.two },
   choiceText: { flex: 1, gap: Spacing.half },
   input: {
     fontSize: 17,

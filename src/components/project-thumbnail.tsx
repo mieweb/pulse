@@ -22,8 +22,21 @@ export function ProjectThumbnail({
   editState?: string | null;
   children?: ReactNode;
 }) {
-  const theme = useTheme();
   const image = useThumbnail(thumbnail, filename, editState);
+  return <ProjectCover image={image}>{children}</ProjectCover>;
+}
+
+/** Remote covers already have an image source. They never resolve through the local file store. */
+export function ProjectCover({
+  image,
+  transient,
+  children,
+}: {
+  image?: ReturnType<typeof useThumbnail>;
+  transient?: boolean;
+  children?: ReactNode;
+}) {
+  const theme = useTheme();
   return (
     <View
       style={[
@@ -31,7 +44,13 @@ export function ProjectThumbnail({
         { backgroundColor: theme.backgroundSelected, borderColor: theme.border },
       ]}>
       {image ? (
-        <Image source={image} style={styles.image} contentFit="cover" accessible={false} />
+        <Image
+          source={image}
+          style={styles.image}
+          contentFit="cover"
+          cachePolicy={transient ? 'none' : undefined}
+          accessible={false}
+        />
       ) : (
         <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
       )}

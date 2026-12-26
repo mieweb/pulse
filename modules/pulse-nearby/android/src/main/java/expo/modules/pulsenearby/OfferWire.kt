@@ -1,6 +1,7 @@
 package expo.modules.pulsenearby
 
 import java.io.DataInputStream
+import java.math.BigInteger
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -13,6 +14,42 @@ import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
+import org.bouncycastle.util.encoders.Hex
+
+// Match DeviceAgreement in NearbyOffers.swift. The introducer only relays
+// public keys. Each endpoint derives the same direct connection credentials.
+internal object DeviceAgreement {
+  private val key = Regex("[0-9a-f]{64}")
+  private val modulus = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
+
+  private fun localKey(text: String): X25519PrivateKeyParameters {
+    require(key.matches(text) && text.any { it != '0' })
+    return X25519PrivateKeyParameters(Hex.decodeStrict(text), 0)
+  }
+
+  fun publicKey(privateKey: String): String =
+    Hex.toHexString(localKey(privateKey).generatePublicKey().encoded)
+
+  fun pair(privateKey: String, localId: String, remotePublic: String, remoteId: String): Map<String, String> {
+    require(OfferWire.validId(localId) && OfferWire.validId(remoteId) && localId != remoteId)
+    val local = localKey(privateKey)
+    val localPublic = Hex.toHexString(local.generatePublicKey().encoded)
+    require(key.matches(remotePublic) && localPublic != remotePublic)
+    val remote = Hex.decodeStrict(remotePublic)
+    require(BigInteger(1, remote.reversedArray()) < modulus)
+    val shared = ByteArray(32)
+    local.generateSecret(X25519PublicKeyParameters(remote, 0), shared, 0)
+    require(shared.any { it != 0.toByte() })
+    val endpoints = listOf(localId + localPublic, remoteId + remotePublic).sorted().joinToString("")
+    fun derive(purpose: String, size: Int): String {
+      val hkdf = HKDFBytesGenerator(SHA256Digest())
+      val info = "pulse-introduction/v1/$purpose".toByteArray()
+      hkdf.init(HKDFParameters(shared, endpoints.toByteArray(), info))
+      return Hex.toHexString(ByteArray(size).also { hkdf.generateBytes(it, 0, size) })
+    }
+    return mapOf("channel" to derive("channel", 16), "secret" to derive("psk", 32))
+  }
+}
 
 // The TXT version separates discovery. Bind that choice to the comparison code,
 // sealed messages and invitation type even if the listing is mislabelled.

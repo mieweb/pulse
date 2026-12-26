@@ -154,6 +154,7 @@ final class NearbyRoutes {
   private let queue: DispatchQueue
   private let aware: NearbyAwareRouting?
   private let parameters: NWParameters
+  private let makeBrowser: (NWBrowser.Descriptor, NWParameters) -> NWBrowser
   private var browsers: [Path: NWBrowser] = [:]
   private var results: [Path: [String: NWBrowser.Result]] = [:]
   private var labels: [Path: [String: String]] = [:]
@@ -168,6 +169,10 @@ final class NearbyRoutes {
   private var retryPending = false
   private var fallbackReady: DispatchTime?
 
+  // A direct Wi-Fi interface can still be coming up after Bonjour finds the
+  // peer. Keep the pending connection through .waiting until its deadline.
+  var waitsForPeerPath: Bool { active == .apple }
+
   var connectTimeout: TimeInterval {
     switch active {
     case .lan: return 3
@@ -177,12 +182,14 @@ final class NearbyRoutes {
   }
 
   init(service: String, offerVersion: String = "1", parameters: NWParameters, queue: DispatchQueue,
-       aware: NearbyAwareRouting?) {
+       aware: NearbyAwareRouting?,
+       makeBrowser: @escaping (NWBrowser.Descriptor, NWParameters) -> NWBrowser = NWBrowser.init(for:using:)) {
     self.service = service
     self.offerVersion = offerVersion
     self.parameters = parameters
     self.queue = queue
     self.aware = aware
+    self.makeBrowser = makeBrowser
   }
 
   func start(update: (([String: String]) -> Void)? = nil, failed: @escaping () -> Void) {
@@ -243,7 +250,7 @@ final class NearbyRoutes {
     let descriptor: NWBrowser.Descriptor = offers
       ? .bonjourWithTXTRecord(type: service, domain: "local.")
       : .bonjour(type: service, domain: "local.")
-    let browser = NWBrowser(for: descriptor, using: options)
+    let browser = makeBrowser(descriptor, options)
     browsers[path] = browser
     browser.stateUpdateHandler = { [weak self, weak browser] state in
       guard let self, let browser, self.browsers[path] === browser else { return }

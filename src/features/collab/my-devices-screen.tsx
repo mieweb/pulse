@@ -7,14 +7,26 @@ import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { validOfferName } from './access';
 import { deviceLinks } from './device-links';
+import { LinkedDeviceScreen } from './linked-device-screen';
 import { Field, Page, Row } from './sharing-controls';
 import { VerificationCode } from './sharing-nearby';
+import { SharingScreen } from './sharing-screen';
 import { useDeviceOffer } from './use-nearby-offer';
 
-type Panel = 'list' | 'link' | { id: string; error?: string };
+type Panel =
+  | 'list'
+  | 'link'
+  | { view: 'browse' | 'access' | 'unlink'; id: string; error?: string }
+  | { view: 'open'; projectId: string };
 
-export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
-  const { devices, error } = useSyncExternalStore(
+export function MyDevicesScreen({
+  onClose,
+  onOpenDraft,
+}: {
+  onClose: () => void;
+  onOpenDraft: (id: string) => void;
+}) {
+  const { devices, error, needsSetup } = useSyncExternalStore(
     deviceLinks.subscribe,
     deviceLinks.getSnapshot,
     deviceLinks.getSnapshot,
@@ -23,7 +35,11 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState(modelName?.trim() || 'My device');
   const nearby = useDeviceOffer();
   const { state, stop, decline } = nearby;
-  const selected = typeof panel === 'object' && devices.find((device) => device.id === panel.id);
+  const selected =
+    typeof panel === 'object' &&
+    panel.view !== 'open' &&
+    devices.find((device) => device.id === panel.id);
+  const open = useCallback((projectId: string) => setPanel({ view: 'open', projectId }), []);
 
   useScreenFocusEffect(
     useCallback(() => {
@@ -41,8 +57,10 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
 
   const back = useCallback(() => {
     if (panel !== 'link') {
-      if (selected) setPanel('list');
-      else onClose();
+      if (typeof panel === 'object' && panel.view !== 'open' && selected) {
+        if (panel.view === 'browse') setPanel('list');
+        else setPanel({ view: panel.view === 'unlink' ? 'access' : 'browse', id: selected.id });
+      } else onClose();
       return;
     }
     if (state.kind === 'request') return decline();
@@ -60,13 +78,80 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
     }, [back]),
   );
 
+  if (typeof panel === 'object' && panel.view === 'open') {
+    return (
+      <SharingScreen
+        entry={{ kind: 'open', projectId: panel.projectId }}
+        onClose={onClose}
+        onOpenDraft={onOpenDraft}
+      />
+    );
+  }
   if (typeof panel === 'object' && selected) {
+    const { id, name, connected, allowBrowse } = selected;
+    if (panel.view === 'browse') {
+      return (
+        <LinkedDeviceScreen
+          key={id}
+          id={id}
+          name={name}
+          connected={connected}
+          onBack={back}
+          onManage={() => setPanel({ view: 'access', id })}
+          onOpen={open}
+        />
+      );
+    }
+    if (panel.view === 'access') {
+      const changeAccess = () => {
+        try {
+          deviceLinks.setBrowseAccess(id, !allowBrowse);
+          setPanel({ view: 'access', id });
+        } catch {
+          setPanel({ view: 'access', id, error: 'Couldn’t change access. Try again.' });
+        }
+      };
+      return (
+        <Page
+          title="Manage access"
+          back={back}
+          error={panel.error}
+          action={{
+            label: allowBrowse ? 'Stop browsing' : 'Allow browsing',
+            testID: 'devices.access',
+            onPress: changeAccess,
+            truncate: 'never',
+          }}>
+          <ThemedText type="headline" accessibilityLiveRegion="polite">
+            {allowBrowse
+              ? `${name} can browse your Pulses on this device.`
+              : `${name} can’t browse your Pulses on this device.`}
+          </ThemedText>
+          <ThemedText>
+            {allowBrowse
+              ? 'Stopping browsing blocks new access. To stop syncing an existing Pulse, open Sharing for that Pulse and choose Revoke access for the editor.'
+              : `Allow ${name} to browse and edit any Pulse you own here, including new ones, without asking again. Pulses shared with you stay private.`}
+          </ThemedText>
+          <ThemedText themeColor="textSecondary">
+            Editors can keep saved edit history, text and original recordings, including deleted and
+            trimmed footage.
+          </ThemedText>
+          <View style={{ flexGrow: 1 }} />
+          <Row
+            title="Unlink device"
+            testID="devices.confirmUnlink"
+            destructive
+            onPress={() => setPanel({ view: 'unlink', id })}
+          />
+        </Page>
+      );
+    }
     const unlink = () => {
       try {
-        deviceLinks.unlink(selected.id);
+        deviceLinks.unlink(id);
         setPanel('list');
       } catch {
-        setPanel({ id: selected.id, error: 'Couldn’t unlink this device. Try again.' });
+        setPanel({ view: 'unlink', id, error: 'Couldn’t unlink this device. Try again.' });
       }
     };
     return (
@@ -76,10 +161,10 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
         back={back}
         error={panel.error}
         action={{ label: 'Unlink', testID: 'devices.unlink', onPress: unlink }}>
-        <ThemedText type="headline">{selected.name}</ThemedText>
+        <ThemedText type="headline">{name}</ThemedText>
         <ThemedText>
-          These devices will stop reconnecting. If the other device is offline, remove this link
-          there too.
+          This removes the link between these two devices. Other pairs stay linked. If the other
+          device is offline, unlink there too.
         </ThemedText>
         <ThemedText themeColor="textSecondary">
           This won’t change access to shared projects or Pulse Desktop remote pairings.
@@ -104,12 +189,13 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
               : undefined
         }>
         <ThemedText>
-          Link devices you own. They reconnect when Pulse is open on the same Wi-Fi network.
+          {devices.length
+            ? 'Choose a device to browse its Pulses.'
+            : 'Link your own devices to browse and edit Pulses.'}
         </ThemedText>
-        <ThemedText themeColor="textSecondary">
-          Linking shares no projects and grants no capture or model access. To sync one project,
-          choose … → Collaborate on its draft.
-        </ThemedText>
+        {!devices.length && (
+          <ThemedText themeColor="textSecondary">For one Pulse, use Collaborate.</ThemedText>
+        )}
         <View style={{ flexGrow: 1 }} />
         {!nearby.available && (
           <ThemedText>Nearby linking is unavailable in this version of Pulse.</ThemedText>
@@ -117,7 +203,16 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
         {!devices.length && !error && (
           <ThemedText type="headline">No linked devices yet</ThemedText>
         )}
-        <DeviceRows devices={devices} select={(id) => setPanel({ id })} />
+        {needsSetup && (
+          <Row
+            title="Connect my devices"
+            detail="Let previously linked devices browse all your Pulses and connect to each other. Devices you turned off stay off."
+            icon="link"
+            testID="devices.enableExisting"
+            onPress={() => deviceLinks.enableExisting()}
+          />
+        )}
+        <DeviceRows devices={devices} select={(id) => setPanel({ view: 'browse', id })} />
       </Page>
     );
   }
@@ -128,8 +223,8 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
     return (
       <Page title="Link device" backLabel="Cancel" back={back}>
         <ThemedText>
-          On the same Wi-Fi, open My Devices → Link device on both devices. Show one and find it on
-          the other.
+          Keep Wi-Fi on. Show one device and find it on the other. With Android, use the same
+          network.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <Field
@@ -148,8 +243,7 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
           </ThemedText>
         )}
         <ThemedText type="footnote" themeColor="textSecondary">
-          If you show this device, anyone nearby or on this network can see its name for two
-          minutes. If you search, only the device you choose sees the name.
+          Showing this device makes its name visible nearby for two minutes.
         </ThemedText>
         <Row
           title="Show this device"
@@ -207,15 +301,15 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
           <ThemedText accessibilityLiveRegion="polite">{state.name} wants to link.</ThemedText>
         )}
         <ThemedText>
-          Anyone can choose a device name. Only link devices you own. Check that all six digits
-          match on both screens.
+          Only link devices you own. Your linked devices will connect to each other and can edit all
+          your Pulses, including future drafts, original recordings and saved history.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <VerificationCode code={state.code} />
         <ThemedText accessibilityLiveRegion="polite">
           {confirmed
             ? 'Waiting for the other device to confirm…'
-            : 'Confirm the match on both devices.'}
+            : 'Check all six digits on both devices.'}
         </ThemedText>
       </Page>
     );
@@ -223,9 +317,24 @@ export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
 
   if (state.kind === 'sent') {
     return (
-      <Page title="Device linked" backLabel="Done" back={back}>
+      <Page
+        title="Device linked"
+        backLabel="Done"
+        back={back}
+        action={
+          state.linkedId
+            ? {
+                label: 'Browse Pulses',
+                testID: 'devices.browseLinked',
+                onPress: () => {
+                  stop();
+                  setPanel({ view: 'browse', id: state.linkedId! });
+                },
+              }
+            : undefined
+        }>
         <ThemedText accessibilityLiveRegion="polite">
-          Linking shares no projects and grants no capture or model access.
+          You can now open each other’s Pulses.
         </ThemedText>
       </Page>
     );
@@ -265,7 +374,7 @@ function DeviceRows({
   devices,
   select,
 }: {
-  devices: readonly { id: string; name: string; connected?: boolean }[];
+  devices: readonly { id: string; name: string; connected?: boolean; allowBrowse?: boolean }[];
   select: (id: string) => void;
 }) {
   const { height, fontScale } = useWindowDimensions();
@@ -277,16 +386,23 @@ function DeviceRows({
   const current = page < count ? page : 0;
   return (
     <>
-      {devices.slice(current * size, (current + 1) * size).map(({ id, name, connected }) => (
-        <Row
-          key={id}
-          testID={connected === undefined ? 'devices.request' : 'devices.linked'}
-          title={name}
-          detail={connected === undefined ? 'Request link' : connected ? 'Connected' : 'Offline'}
-          icon={connected ? 'checkmark.circle.fill' : 'link'}
-          onPress={() => select(id)}
-        />
-      ))}
+      {devices
+        .slice(current * size, (current + 1) * size)
+        .map(({ id, name, connected, allowBrowse }) => (
+          <Row
+            key={id}
+            testID={connected === undefined ? 'devices.request' : 'devices.linked'}
+            title={name}
+            detail={
+              connected === undefined
+                ? 'Request link'
+                : (connected ? 'Connected' : 'Offline') +
+                  (allowBrowse ? ' · Can browse your Pulses' : '')
+            }
+            icon={connected ? 'checkmark.circle.fill' : 'link'}
+            onPress={() => select(id)}
+          />
+        ))}
       {count > 1 && (
         <Row
           testID="devices.more"

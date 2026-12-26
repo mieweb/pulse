@@ -1,11 +1,10 @@
 import { Icon } from '@/components/icon';
-import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ProgressRing } from '@/components/progress-ring';
 import { PROJECT_THUMB_RADIUS, ProjectThumbnail } from '@/components/project-thumbnail';
-import { ThemedText } from '@/components/themed-text';
-import { CardShadow, MaxTextScale, Radius, Spacing } from '@/constants/theme';
+import { CardShadow, MaxTextScale, Spacing } from '@/constants/theme';
 import { draftDisplayName } from '@/db/drafts';
 import { shareUploadLink } from '@/features/upload/pairing/link-actions';
 import type { PlaybackLink } from '@/features/upload/core/upload-manager';
@@ -13,10 +12,10 @@ import { useDraftUploadState, usePlaybackLinkAt } from '@/features/upload/core/u
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useTheme } from '@/hooks/use-theme';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
-import { formatClipCount, formatDuration } from '@/utils/format';
-import { formatRelativeDate } from '@/utils/relative-date';
 
-type Props = {
+import { DraftListCard, type DraftDetails } from './draft-list';
+
+type Props = DraftDetails & {
   id: string;
   /** Persisted upload status, so the card can show its own upload state on the cover. */
   uploadStatus?: 'uploading' | 'uploaded' | null;
@@ -31,11 +30,6 @@ type Props = {
   firstSegmentThumbnail?: string | null;
   /** The first clip's edit (settings), applied to the runtime fallback. */
   firstSegmentEditState?: string | null;
-  segmentCount: number;
-  durationMs: number;
-  lastModified: number;
-  /** Wall-clock time the date label is relative to (the home screen's `useNow`). */
-  now: number;
   /** Swaps the name for an inline text input; entered via long press or the ⋯ menu. */
   editing?: boolean;
   /** Multi-select mode: the ⋯ menu is replaced by a checkbox and onPress toggles selection. */
@@ -76,8 +70,6 @@ export function DraftCard({
   onSubmitName,
 }: Props) {
   const theme = useTheme();
-  const [pressed, setPressed] = useState(false);
-  const enlargedText = useWindowDimensions().fontScale > 1;
 
   // An upload in progress is a ring on the cover — from the live state, or the persisted status
   // until the launch check settles a draft a killed app left `uploading`. A finished one gets a
@@ -90,26 +82,24 @@ export function DraftCard({
   const link = usePlaybackLinkAt(uploading ? null : id, now);
 
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: pressed && !editing ? theme.backgroundSelected : theme.card },
-      ]}>
-      <Pressable
-        testID="drafts.card"
-        accessible={!editing}
-        accessibilityRole={selectionMode ? 'checkbox' : 'button'}
-        accessibilityState={selectionMode ? { checked: selected } : { disabled: blocked }}
-        accessibilityHint={
-          paused && !selectionMode ? 'Opens options to retry or cancel this upload' : undefined
-        }
-        disabled={editing || (!selectionMode && blocked)}
-        hitSlop={Spacing.two}
-        onPress={paused && !selectionMode ? onPausedPress : onPress}
-        onLongPress={selectionMode || uploading ? undefined : onLongPress}
-        onPressIn={() => setPressed(true)}
-        onPressOut={() => setPressed(false)}
-        style={styles.content}>
+    <DraftListCard
+      title={draftDisplayName(name, placeLabel)}
+      testID="drafts.card"
+      accessibilityHint={
+        paused && !selectionMode ? 'Opens options to retry or cancel this upload' : undefined
+      }
+      segmentCount={segmentCount}
+      durationMs={durationMs}
+      lastModified={lastModified}
+      now={now}
+      sharingLabel={sharingLabel}
+      selected={selected}
+      selectionMode={selectionMode}
+      blocked={blocked}
+      paused={paused}
+      onPress={paused && !selectionMode ? onPausedPress : onPress}
+      onLongPress={selectionMode || uploading ? undefined : onLongPress}
+      cover={
         <ProjectThumbnail
           filename={firstSegmentFilename}
           thumbnail={firstSegmentThumbnail}
@@ -132,77 +122,35 @@ export function DraftCard({
             </View>
           )}
         </ProjectThumbnail>
-
-        <View style={styles.body}>
-          {editing ? (
-            <TextInput
-              defaultValue={name ?? ''}
-              placeholder="Name this draft"
-              placeholderTextColor={theme.textSecondary}
-              autoFocus
-              selectTextOnFocus
-              maxLength={DRAFT_NAME_MAX_LENGTH}
-              // The name it replaces stops at the app's text ceiling; so does the field.
-              maxFontSizeMultiplier={MaxTextScale}
-              returnKeyType="done"
-              onEndEditing={(e) => onSubmitName?.(dropSplitSurrogate(e.nativeEvent.text).trim())}
-              style={[styles.nameInput, { color: theme.text }]}
-            />
-          ) : (
-            <ThemedText type="headline" numberOfLines={1}>
-              {draftDisplayName(name, placeLabel)}
-            </ThemedText>
-          )}
-          {sharingLabel && (
-            <ThemedText
-              type="footnote"
-              numberOfLines={enlargedText ? 2 : 1}
-              themeColor="textSecondary">
-              {sharingLabel}
-            </ThemedText>
-          )}
-          {/* One line at the default text size, shrinking a little to fit a card narrowed by the
-            link button beside ⋯, so every card is the same height. Larger text wraps the date onto
-            a second line instead of cutting it off. */}
-          <ThemedText
-            themeColor="textSecondary"
-            type="subheadline"
-            numberOfLines={enlargedText ? 2 : 1}
-            adjustsFontSizeToFit={!enlargedText}
-            minimumFontScale={0.85}>
-            {paused ? (
-              'Upload paused'
-            ) : (
-              <>
-                {formatClipCount(segmentCount)} · {formatDuration(cardDuration(durationMs))} ·{' '}
-                {formatRelativeDate(lastModified, now)}
-              </>
-            )}
-          </ThemedText>
-        </View>
-
-        {selectionMode && (
-          <View style={styles.more}>
-            <Icon
-              name={selected ? 'checkmark.circle.fill' : 'circle'}
-              size={22}
-              tintColor={selected ? theme.accent : theme.textSecondary}
-            />
+      }
+      input={
+        editing && (
+          <TextInput
+            defaultValue={name ?? ''}
+            placeholder="Name this draft"
+            placeholderTextColor={theme.textSecondary}
+            autoFocus
+            selectTextOnFocus
+            maxLength={DRAFT_NAME_MAX_LENGTH}
+            // The name it replaces stops at the app's text ceiling; so does the field.
+            maxFontSizeMultiplier={MaxTextScale}
+            returnKeyType="done"
+            onEndEditing={(e) => onSubmitName?.(dropSplitSurrogate(e.nativeEvent.text).trim())}
+            style={[styles.nameInput, { color: theme.text }]}
+          />
+        )
+      }
+      trailing={
+        !selectionMode &&
+        !editing &&
+        !paused && (
+          <View style={styles.trailing}>
+            {link && <LinkButton link={link} name={name} />}
+            {menu?.(link)}
           </View>
-        )}
-        {paused && !selectionMode && !editing && (
-          <View style={styles.more}>
-            <Icon name="ellipsis" size={18} tintColor={theme.textSecondary} />
-          </View>
-        )}
-      </Pressable>
-      {!selectionMode && !editing && !paused && (
-        <View style={styles.trailing}>
-          {link && <LinkButton link={link} name={name} />}
-          {menu?.(link)}
-        </View>
-      )}
-    </View>
+        )
+      }
+    />
   );
 }
 
@@ -230,17 +178,6 @@ function LinkButton({ link, name }: { link: PlaybackLink; name: string | null })
   );
 }
 
-/**
- * The total as the card shows it. `formatDuration` rounds to whole seconds, so a draft of one
- * very short clip (a tap of the shutter) read "0:00", as if it held nothing. Anything recorded
- * reads at least one second; only an empty draft reads 0:00.
- */
-function cardDuration(ms: number): number {
-  return ms > 0 ? Math.max(ms, 1000) : 0;
-}
-
-/** Concentric with the card: its radius less the padding between them. */
-
 const styles = StyleSheet.create({
   uploadScrim: {
     position: 'absolute',
@@ -253,21 +190,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
     borderRadius: PROJECT_THUMB_RADIUS,
     borderCurve: 'continuous',
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    padding: Spacing.two,
-    paddingRight: Spacing.three,
-    borderRadius: Radius.card,
-    borderCurve: 'continuous',
-    ...CardShadow,
-  },
-  content: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  body: {
-    flex: 1,
-    gap: 2,
   },
   nameInput: {
     // Match the name Text (headline: 17/22, semibold) exactly so swapping in the input never changes the
@@ -290,12 +212,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     ...CardShadow,
-  },
-  // The trailing slot's size: the selection checkbox, and the ⋯ menu beside it (draft-menu.tsx).
-  more: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

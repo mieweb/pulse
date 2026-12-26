@@ -48,13 +48,30 @@ describe('redact', () => {
   });
 
   it('blanks nearby invitations from production and the isolated test app', () => {
-    for (const scheme of ['pulsecam', 'pulsenearby']) {
-      const url = scheme + '://nearby#';
+    for (const url of ['pulsecam://nearby#', 'pulsenearby://nearby#', 'pulsecam://device#']) {
       const line = JSON.stringify({ url: url + '1.private-channel.private-code.123' });
       const safe = JSON.stringify({ url: url + REDACTED });
       expect(redactEntry(line)).toBe(safe);
       expect(redact(safe)).toBe(safe);
     }
+  });
+
+  it('keeps library titles and project handoffs out of shared diagnostics', () => {
+    for (const frame of [
+      { type: 'page', title: 'Field notes' },
+      { type: 'join', code: 'private' },
+      { type: 'cover', jpeg: 'private' },
+    ]) {
+      const text = 'library/1/' + JSON.stringify(frame);
+      expect(redactEntry('received ' + text)).toBe('received ' + REDACTED);
+      expect(redactEntry(JSON.stringify({ data: text }))).not.toMatch(/Field notes|private/);
+    }
+  });
+
+  it('removes device contacts and public keys from shared diagnostics', () => {
+    const text = 'library/1/circle/1/{"introduce":{"name":"Work tablet","publicKey":"key"}}';
+    expect(redactEntry('received ' + text)).toBe('received ' + REDACTED);
+    expect(redactEntry(JSON.stringify({ data: text }))).not.toContain('Work tablet');
   });
 
   it('blanks token parameters in links, in the query or the fragment', () => {

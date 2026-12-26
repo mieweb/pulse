@@ -69,7 +69,38 @@ private final class Device {
 
 @main
 private enum OfferCheck {
-  static func main() {
+  // Same vector as Android OfferWireTest, generated independently with Python cryptography.
+  static func checkDeviceAgreement() throws {
+    let phone = String(repeating: "01", count: 16), tablet = String(repeating: "ab", count: 16)
+    let a = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    let b = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    let ap = try DeviceAgreement.publicKey(a), bp = try DeviceAgreement.publicKey(b)
+    precondition(ap == "8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285f")
+    precondition(bp == "358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254")
+    let first = try DeviceAgreement.pair(a, phone, bp, tablet)
+    let second = try DeviceAgreement.pair(b, tablet, ap, phone)
+    let swapped = try DeviceAgreement.pair(a, tablet, bp, phone)
+    precondition(first == second && first != swapped)
+    precondition(first == [
+      "channel": "81e6d41559978f2cad55bffbafadf727",
+      "secret": "0d8e5f4f286a891bca2ce1bbe6a06d17fe4ee3beac577506866a57122e7b1850",
+    ])
+    let zero = String(repeating: "00", count: 32)
+    for invalid in [ap, zero, bp.uppercased(), String(bp.dropLast()), String(bp.dropLast(2)) + "d4",
+                    "ed" + String(repeating: "ff", count: 30) + "7f"] {
+      precondition((try? DeviceAgreement.pair(a, phone, invalid, tablet)) == nil)
+    }
+    for invalid in [a.uppercased(), zero, ""] {
+      precondition((try? DeviceAgreement.publicKey(invalid)) == nil)
+    }
+    for invalid in [phone, tablet.uppercased(), ""] {
+      precondition((try? DeviceAgreement.pair(a, phone, bp, invalid)) == nil)
+    }
+    print("Endpoint agreement, identity binding and invalid key rejection passed")
+  }
+
+  static func main() throws {
+    try checkDeviceAgreement()
     let invalid = Device()
     invalid.nearby.offerNearby(session: invalid.id, name: String(repeating: "a", count: 61))
     invalid.expect("error")

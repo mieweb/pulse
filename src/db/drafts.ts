@@ -135,7 +135,7 @@ export type NewSegment = {
 };
 
 /** A draft list row's columns: its segment count, trim-aware duration, and cover clip. */
-const draftListFields = {
+export const draftListFields = {
   id: drafts.id,
   name: drafts.name,
   lastModified: drafts.lastModified,

@@ -57,8 +57,8 @@ const PARAM = new RegExp(String.raw`(^|[?&#;\s,(])(${SECRET_KEY})(=)[^&\s"'<>#;,
 /** `Bearer abc…` / `Basic abc…` wherever it appears: 8 characters or more, so prose ("Basic plan") stays. */
 const SCHEME = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/g;
 
-/** A nearby invitation carries a single-use credential in its URL fragment. */
-const NEARBY_INVITATION = /((?:pulsecam|pulsenearby):\/\/nearby#)[^\s"'<>]+/gi;
+/** Both project and device invitations carry credentials in their URL fragments. */
+const NEARBY_INVITATION = /((?:pulsecam|pulsenearby):\/\/(?:nearby|device)#)[^\s"'<>]+/gi;
 
 /** A capability token or JWT: base64url JSON (`eyJ…`) and at least one more dotted part. */
 const TOKEN_SHAPED = /\beyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]+){1,2}/g;
@@ -83,7 +83,9 @@ export function redactEntry(text: string): string {
 }
 
 export function redact(text: string): string {
+  // Drop the full private catalog or handoff if a native diagnostic includes a frame.
   return text
+    .replace(/library\/1\/(?:circle\/1\/)?\{[^\r\n]*/g, REDACTED)
     .replace(
       JSON_FIELD,
       (_m, q: string, key: string, sep: string) => `${q}${key}${q}${sep}"${REDACTED}"`,

@@ -23,6 +23,7 @@ import { PulseDocument } from './document';
 import { readEditorRows } from './draft-bridge';
 import { beatMetadata, projectMetadata } from './editor-metadata';
 import { originals, projectFolder } from './originals';
+import { ownedPulses, ownedThumbnail } from './owned-pulses';
 import { digest, Replica, type EditorRevision } from './replica';
 import { rewindTimeline } from './timeline-change';
 import { Room } from './room';
@@ -41,7 +42,15 @@ jest.mock('@/core/commit-pulse-revision', () => ({
       .digest('hex');
   },
 }));
-jest.mock('./nearby', () => ({ nearby: { available: false } }));
+jest.mock('./nearby', () => ({
+  nearby: {
+    available: false,
+    subscribe: () => () => {},
+    start: jest.fn(),
+    stop: jest.fn(),
+    send: jest.fn(),
+  },
+}));
 
 const publish = jest.mocked(commitPulseRevision);
 const owner = { id: 'b'.repeat(32), name: 'Alex' };
@@ -947,3 +956,112 @@ it.each(['private', 'shared', 'shared with a later edit'])(
     }
   },
 );
+
+it('lists only active personal drafts and rooms hosted by the local owner, using document IDs', async () => {
+  await start();
+  const project = doc('test').revision.id;
+  const list = () => ownedPulses((id) => (id === project ? room : undefined), owner.id);
+  await createDraft({ name: 'Empty' });
+  const host = await createDraft({ name: 'Host app' });
+  await record(host, 'embedded');
+  db.update(drafts).set({ createdVia: 'host' }).where(eq(drafts.id, host)).run();
+  db.insert(localSettings)
+    .values({ key: 'nearby.editor.' + 'e'.repeat(32), value: '{' })
+    .run();
+  expect(list()).toEqual([
+    {
+      id: project,
+      title: 'Original',
+      lastModified: expect.any(Number),
+      segmentCount: 2,
+      durationMs: expect.any(Number),
+      hasThumbnail: false,
+    },
+  ]);
+  expect(ownedPulses(() => undefined, owner.id, 'a'.repeat(32))).toEqual([]);
+  const published = db.transaction(() => enrollDocument('test', owner));
+  // Do not assume an orphaned or still-restoring shared draft belongs to this installation.
+  expect(list()).toEqual([]);
+  const access = owned(project, owner);
+  room = new Room(
+    { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
+    {
+      list: () => [],
+      access: () => access,
+      save: jest.fn(),
+      media: originals,
+      open: () => published,
+      join: () => {
+        throw new Error('unexpected join');
+      },
+    },
+  );
+  room.restore(access);
+  expect(list().map(({ id }) => id)).toEqual([project]);
+  expect(ownedPulses(() => room, 'c'.repeat(32))).toEqual([]);
+  await room.setHosting(false);
+  expect(list()).toEqual([]);
+  for (const role of ['editor', 'host'] as const) {
+    room.restore({ ...access, self: { ...key(), role, name: 'Guest' } });
+    expect(list()).toEqual([]);
+  }
+  room.restore({ ...access, left: true });
+  expect(list()).toEqual([]);
+});
+
+it('selects the right draft when local Collaborate races a pull, and rechecks consent before enrollment', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  jest.doMock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+  jest.doMock('./local-access', () => ({
+    ownerId: () => owner.id,
+    localStore: { access: () => null, save: jest.fn(), list: () => [], media: originals },
+  }));
+  try {
+    const { sharing } = jest.requireActual<typeof import('./sharing')>('./sharing');
+    stop = (await sharing.startDocuments()).stop;
+    const other = await createDraft({ name: 'Other' });
+    await record(other, 'other');
+    await waitForUndoHistory();
+    await sharing.create('test', owner.name);
+    expect(sharing.getSnapshot().current?.id).toBe(findLinkedProject('test'));
+    const project = findEditorProject(other)!;
+    let granted = true;
+    const cancelled = sharing.offerLinked(project, () => granted);
+    granted = false;
+    await expect(cancelled).rejects.toThrow();
+    expect(readEditorLink(project)?.personal).toBe(true);
+    const remote = sharing.offerLinked(project, () => true);
+    const local = sharing.create(other, owner.name);
+    const [code] = await Promise.all([remote, local]);
+    expect(sharing.getSnapshot().current?.id).toBe(project);
+    expect(sharing.getSnapshot().projects).toHaveLength(2);
+    sharing.cancelInvitation(project, code);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('matches the Home duration and reads only a bounded local cover for the requested owner draft', async () => {
+  await start();
+  const project = doc('test').revision.id;
+  const cover = 'drafts/test/segments/legacy.thumb.jpg';
+  const file = new File(absolutize(cover));
+  file.write(Uint8Array.of(255, 216, 255, 0));
+  db.update(segments)
+    .set({ thumbnail: cover, editedDurationMs: 1275, holdEndMs: 400 })
+    .where(eq(segments.draftId, 'test'))
+    .run();
+  const fetch = () => ownedThumbnail(() => undefined, owner.id, project);
+  const list = () => ownedPulses(() => undefined, owner.id);
+  expect(list()[0]).toMatchObject({ segmentCount: 2, durationMs: 3350, hasThumbnail: true });
+  expect(JSON.stringify(list())).not.toContain('legacy');
+  expect(fetch()).toBe('/9j/AA==');
+  expect(ownedThumbnail(() => undefined, owner.id, 'a'.repeat(32))).toBeUndefined();
+  file.write(new Uint8Array(100_000));
+  expect(fetch()).toBeUndefined();
+  file.write('non-jpeg');
+  expect(fetch()).toBeUndefined();
+  db.update(segments).set({ thumbnail: 'drafts/other/segments/legacy.thumb.jpg' }).run();
+  expect(list()[0].hasThumbnail).toBe(false);
+  expect(fetch()).toBeUndefined();
+});

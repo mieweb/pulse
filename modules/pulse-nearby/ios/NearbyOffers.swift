@@ -8,8 +8,56 @@ private func offerID() -> String {
   UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 }
 
-private func validID(_ id: String) -> Bool {
-  id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+private func validHex(_ text: String, count: Int) -> Bool {
+  text.utf8.count == count && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+private func validID(_ id: String) -> Bool { validHex(id, count: 32) }
+
+// A trusted device introduces two public keys. Only the endpoints derive their
+// direct connection credentials. Match DeviceAgreement in Android OfferWire.kt.
+enum DeviceAgreement {
+  private enum Failure: Error { case invalidKey }
+
+  private static func bytes(_ text: String) throws -> Data {
+    guard validHex(text, count: 64) else { throw Failure.invalidKey }
+    return Data(stride(from: 0, to: 64, by: 2).map { UInt8(text.dropFirst($0).prefix(2), radix: 16)! })
+  }
+
+  private static func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func localKey(_ text: String) throws -> Curve25519.KeyAgreement.PrivateKey {
+    let seed = try bytes(text)
+    guard seed.contains(where: { $0 != 0 }) else { throw Failure.invalidKey }
+    return try .init(rawRepresentation: seed)
+  }
+
+  static func publicKey(_ privateKey: String) throws -> String {
+    hex(try localKey(privateKey).publicKey.rawRepresentation)
+  }
+
+  static func pair(_ privateKey: String, _ localID: String, _ remotePublic: String,
+                   _ remoteID: String) throws -> [String: String] {
+    guard validID(localID), validID(remoteID), localID != remoteID else { throw Failure.invalidKey }
+    let local = try localKey(privateKey)
+    let localPublic = hex(local.publicKey.rawRepresentation)
+    let remote = try bytes(remotePublic)
+    // Accept only the canonical little-endian encoding, below 2^255 - 19.
+    let modulus: [UInt8] = [0xed] + Array(repeating: 0xff, count: 30) + [0x7f]
+    guard localPublic != remotePublic, remote.reversed().lexicographicallyPrecedes(modulus.reversed())
+    else { throw Failure.invalidKey }
+    let shared = try local.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: remote))
+    guard shared.withUnsafeBytes({ $0.contains(where: { $0 != 0 }) }) else { throw Failure.invalidKey }
+    let endpoints = [localID + localPublic, remoteID + remotePublic].sorted().joined()
+    func derive(_ purpose: String, _ size: Int) -> String {
+      let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(endpoints.utf8),
+        sharedInfo: Data(("pulse-introduction/v1/" + purpose).utf8), outputByteCount: size)
+      return key.withUnsafeBytes { hex(Data($0)) }
+    }
+    return ["channel": derive("channel", 16), "secret": derive("psk", 32)]
+  }
 }
 
 private func validName(_ name: String) -> Bool {
@@ -268,6 +316,7 @@ private final class OfferSession {
           self.routes = nil
           ready(self)
         }
+      case .waiting where self.routes?.waitsForPeerPath == true: break
       case .failed, .cancelled, .waiting: self.disconnect()
       default: break
       }

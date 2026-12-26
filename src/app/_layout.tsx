@@ -16,6 +16,7 @@ import {
 import { expoDb } from '@/db/client';
 import { type BuildConfig, readBuildInfo } from '@/features/about/build-info';
 import { deviceLinks } from '@/features/collab/device-links';
+import { linkedLibrary } from '@/features/collab/linked-library';
 import { sharing } from '@/features/collab/sharing';
 import {
   removeLeftoverRestores,
@@ -102,11 +103,13 @@ function ThemedNavigation() {
       void sharing.start().catch(() => {
         // Sharing surfaces the service error and provides a retry.
       });
+    const stopLibrary = linkedLibrary.start();
     deviceLinks.onAppStateChange(AppState.currentState);
     const subscription = AppState.addEventListener('change', deviceLinks.onAppStateChange);
     return () => {
       subscription.remove();
       deviceLinks.setActive(false);
+      stopLibrary();
     };
   }, []);
   // The full-screen screens (recorder, editor, export, welcome) appear and go at once, like a

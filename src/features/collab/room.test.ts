@@ -1533,3 +1533,62 @@ it('skips copied and damaged projects and respects a saved pause when restoring 
   expect(room.get(healthy)?.getSnapshot().current?.peers[0].connected).toBe(true);
   expect(room.get(paused)?.getSnapshot().current?.peers[0].connected).toBe(false);
 });
+
+it('rechecks linked browsing permission before admitting an editor and leaves other invitations alone', async () => {
+  await room.open(project);
+  const manual = parseInvitation(await room.invite('editor'), Date.now());
+  let allowed = true;
+  const token = parseInvitation(
+    await room.get(project)!.invite('editor', () => allowed),
+    Date.now(),
+  );
+  await radio.deliver(token.channel, { type: 'identify' });
+  allowed = false;
+  await radio.deliver(token.channel, { type: 'join', name: 'Tablet' });
+  expect(saveAccess).not.toHaveBeenCalled();
+  expect(radio.links.has(token.channel)).toBe(false);
+  expect(radio.links.has(manual.channel)).toBe(true);
+  expect(radio.sent(token.channel).map(parsePairing)).toEqual([
+    { type: 'identified', project, role: 'editor' },
+  ]);
+});
+
+it('keeps the current room selected when another device starts sharing a private draft', async () => {
+  await room.open(project);
+  const second = randomId();
+  const doc = PulseDocument.create(new Directory(root, 'second'), {
+    id: second,
+    owner,
+    title: 'Second',
+    beats: [],
+  });
+  room.useNew(doc, false);
+  expect(room.getSnapshot().current?.id).toBe(project);
+  expect(room.get(second)?.getSnapshot().current?.role).toBe('owner');
+});
+
+it.each(['project', 'owner'] as const)(
+  'refuses a linked handoff for a different %s',
+  async (mismatch) => {
+    const token = makeInvitation(Date.now());
+    const id = randomId();
+    const joining = room.join(token.code, editor.name, 'editor', {
+      project: mismatch === 'project' ? randomId() : id,
+      owner: randomId(),
+    });
+    const rejected = expect(joining).rejects.toThrow('Couldn’t join');
+    await radio.deliver(token.channel, 'open');
+    await radio.deliver(token.channel, { type: 'identified', project: id, role: 'editor' });
+    if (mismatch === 'owner') {
+      await radio.deliver(token.channel, {
+        type: 'welcome',
+        project: id,
+        owner,
+        member: editor,
+        seed: encode(new Uint8Array([1])),
+      });
+    } else expect(radio.sent(token.channel).map(parsePairing)).toEqual([{ type: 'identify' }]);
+    await rejected;
+    expect(saveAccess).not.toHaveBeenCalled();
+  },
+);

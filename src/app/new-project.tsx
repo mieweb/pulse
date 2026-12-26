@@ -1,7 +1,7 @@
 import { router, useIsFocused } from 'expo-router';
 
 import { ScreenFocusProvider } from '@/core/navigation/focus';
-import { nearbyOffersAvailable } from '@/features/collab/use-nearby-offer';
+import { deviceOffersAvailable, nearbyOffersAvailable } from '@/features/collab/use-nearby-offer';
 import { supportsDesktop } from '@/features/desktop-remote/session';
 import { NewProjectScreen } from '@/features/project-summary/new-project-screen';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
@@ -26,6 +26,7 @@ export default function NewProjectRoute() {
         onBlankProject={startBlank}
         onDesktopRemote={supportsDesktop ? () => router.push('/desktop-remote') : undefined}
         onCollaborate={nearbyOffersAvailable ? () => router.replace('/join-pulse') : undefined}
+        onBrowseDevices={deviceOffersAvailable ? () => router.replace('/my-devices') : undefined}
         onCreated={openProject}
         onOpenSummary={reviewSummary}
       />

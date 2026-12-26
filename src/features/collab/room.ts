@@ -54,6 +54,7 @@ type Invitation = ReturnType<typeof makeInvitation> & {
   role: Member['role'];
   identified?: boolean;
   claimed?: boolean;
+  allowed?: () => boolean;
 };
 type Session = {
   access: Access;
@@ -82,7 +83,9 @@ type Connection = {
   incoming?: { ids: string[]; updates: Uint8Array[]; bytes: number };
   lastSent?: string;
 };
+export type LinkedSelection = { project: string; owner: string };
 type Joining = ReturnType<typeof parseInvitation> & {
+  selection?: LinkedSelection;
   name: string;
   expectedRole?: Member['role'];
   identified?: Extract<Pairing, { type: 'identified' }>;
@@ -453,13 +456,13 @@ export class Room {
       throw new Error('Only an owner device can host.');
     this.replaceAccess({ ...access, hosting });
   };
-  invite = async (role: Member['role']) => {
+  invite = async (role: Member['role'], allowed?: () => boolean) => {
     const { access, doc, revision } = this.require();
     if (access.self || !access.hosting || !this.active)
       throw new Error('Start hosting on the owner’s device first.');
     if (doc.update(revision.history[0]).length > maxSeedBytes)
       throw new Error('This project’s initial edit data is too large to share.');
-    const invite = { ...makeInvitation(this.now()), role };
+    const invite = { ...makeInvitation(this.now()), role, allowed };
     this.net.start(invite.channel, invite.secret, true);
     this.invitations.set(invite.channel, invite);
     return invite.code;
@@ -476,10 +479,11 @@ export class Room {
     token: ReturnType<typeof parseInvitation>,
     display: string,
     expectedRole?: Member['role'],
+    selection?: LinkedSelection,
   ) => {
     const name = displayName(display);
     return new Promise<void>((resolve, reject) => {
-      this.joining = { ...token, name, expectedRole, failures: 0, resolve, reject };
+      this.joining = { ...token, name, expectedRole, selection, failures: 0, resolve, reject };
       this.publish(null);
       if (this.active) this.reconnect(token, false);
     });
@@ -498,6 +502,7 @@ export class Room {
       if (pending.expires <= this.now()) throw new Error();
       if (frame.type === 'identified') {
         if (pending.expectedRole && frame.role !== pending.expectedRole) throw new Error();
+        if (pending.selection && pending.selection.project !== frame.project) throw new Error();
         if (pending.identified) {
           if (
             pending.identified.project !== frame.project ||
@@ -509,6 +514,7 @@ export class Room {
       } else if (
         frame.type !== 'welcome' ||
         frame.project !== pending.identified?.project ||
+        (pending.selection && frame.owner.id !== pending.selection.owner) ||
         frame.member.role !== pending.identified.role ||
         frame.member.name !== pending.name
       )
@@ -544,6 +550,8 @@ export class Room {
       return;
     }
     if (invite.claimed) return;
+    // The permission may have changed since discovery or even since identification.
+    if (invite.allowed && !invite.allowed()) return this.cancelInvitation(invite.code);
     // Older guests send a claim immediately. Return the challenge without issuing
     // a credential or consuming the invitation until this connection identifies.
     if (frame.type === 'identify' || (frame.type === 'join' && !invite.identified)) {
