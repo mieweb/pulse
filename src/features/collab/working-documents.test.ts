@@ -23,6 +23,7 @@ import { PulseDocument } from './document';
 import { readEditorRows } from './draft-bridge';
 import { beatMetadata, projectMetadata } from './editor-metadata';
 import { originals, projectFolder } from './originals';
+import { ownedPulses } from './owned-pulses';
 import { digest, Replica, type EditorRevision } from './replica';
 import { rewindTimeline } from './timeline-change';
 import { Room } from './room';
@@ -947,3 +948,46 @@ it.each(['private', 'shared', 'shared with a later edit'])(
     }
   },
 );
+
+it('lists only active personal drafts and rooms hosted by the local owner, using document IDs', async () => {
+  await start();
+  const project = doc('test').revision.id;
+  const list = () => ownedPulses((id) => (id === project ? room : undefined), owner.id);
+  await createDraft({ name: 'Empty' });
+  const host = await createDraft({ name: 'Host app' });
+  await record(host, 'embedded');
+  db.update(drafts).set({ createdVia: 'host' }).where(eq(drafts.id, host)).run();
+  db.insert(localSettings)
+    .values({ key: 'nearby.editor.' + 'e'.repeat(32), value: '{' })
+    .run();
+  expect(list()).toEqual([{ id: project, title: 'Original', lastModified: expect.any(Number) }]);
+  expect(ownedPulses(() => undefined, owner.id, 'a'.repeat(32))).toEqual([]);
+  const published = db.transaction(() => enrollDocument('test', owner));
+  // Do not assume an orphaned or still-restoring shared draft belongs to this installation.
+  expect(list()).toEqual([]);
+  const access = owned(project, owner);
+  room = new Room(
+    { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
+    {
+      list: () => [],
+      access: () => access,
+      save: jest.fn(),
+      media: originals,
+      open: () => published,
+      join: () => {
+        throw new Error('unexpected join');
+      },
+    },
+  );
+  room.restore(access);
+  expect(list().map(({ id }) => id)).toEqual([project]);
+  expect(ownedPulses(() => room, 'c'.repeat(32))).toEqual([]);
+  await room.setHosting(false);
+  expect(list()).toEqual([]);
+  for (const role of ['editor', 'host'] as const) {
+    room.restore({ ...access, self: { ...key(), role, name: 'Guest' } });
+    expect(list()).toEqual([]);
+  }
+  room.restore({ ...access, left: true });
+  expect(list()).toEqual([]);
+});

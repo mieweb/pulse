@@ -34,6 +34,63 @@ private final class PairedDevice: NearbyAwareRouting {
 
 @main
 private enum RouteCheck {
+  // Hide the service from the LAN-only browser. The broader browser still
+  // discovers a real Bonjour service on loopback, without a paired Aware radio.
+  // This exercises the Apple fallback policy, not the physical Wi-Fi link.
+  static func checkAppleFallback(offer: Bool) {
+    let queue = DispatchQueue(label: "nearby.apple.test")
+    let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let service = "_pulse-route._tcp"
+    let name = offer ? "Link test" : nil
+    let parameters = NWParameters.tcp
+    parameters.requiredInterfaceType = .loopback
+    parameters.prohibitedInterfaceTypes = [.cellular]
+    let server = NearbyPublisher()
+    let search = NearbyRoutes(service: service, offerVersion: "2", parameters: parameters,
+                              queue: queue, aware: nil) { descriptor, options in
+      precondition(options.prohibitedInterfaceTypes?.contains(.cellular) == true)
+      options.requiredInterfaceType = .loopback
+      let empty = NWBrowser.Descriptor.bonjour(type: "_pulse-absent._tcp", domain: "local.")
+      return NWBrowser(for: options.includePeerToPeer ? descriptor : empty, using: options)
+    }
+    let received = DispatchSemaphore(value: 0)
+    let start = DispatchTime.now()
+    let failed = { () -> Void in fatalError("No direct route without a LAN result") }
+    func select() {
+      search.select(id: id, label: name ?? "") { peer in
+        precondition(DispatchTime.now() >= start + NearbyRoutePlan.appleDelay)
+        precondition(search.waitsForPeerPath && search.connectTimeout == 5)
+        precondition(peer.parameters.includePeerToPeer)
+        precondition(peer.parameters.prohibitedInterfaceTypes?.contains(.cellular) == true)
+        peer.start(queue: queue)
+        peer.send(content: Data([1]), completion: .contentProcessed { error in
+          precondition(error == nil)
+          peer.cancel()
+        })
+      }
+    }
+    queue.sync {
+      server.start(service: service, id: id, name: name, offerVersion: "2", parameters: parameters,
+                   queue: queue, aware: nil, ready: {}, failed: failed) { peer in
+        peer.start(queue: queue)
+        peer.receive(minimumIncompleteLength: 1, maximumLength: 1) { bytes, _, _, error in
+          precondition(error == nil && bytes == Data([1]))
+          peer.cancel()
+          received.signal()
+        }
+      }
+      if let name {
+        search.start(update: { if $0[id] == name { select() } }, failed: failed)
+      } else {
+        search.start(failed: failed)
+        select()
+      }
+      precondition(!search.waitsForPeerPath)
+    }
+    precondition(received.wait(timeout: .now() + 12) == .success)
+    queue.sync { search.stop(); server.stop() }
+  }
+
   static func main() {
     typealias Path = NearbyRoutePlan.Path
     let all = Set(Path.allCases)
@@ -63,6 +120,10 @@ private enum RouteCheck {
     precondition(plan.next([.aware]) == .aware)
     plan = NearbyRoutePlan()
     precondition(plan.next(all) == .lan)
+
+    checkAppleFallback(offer: true)
+    checkAppleFallback(offer: false)
+    print("Device offer and private channel discovery without a LAN result passed on loopback.")
 
     let queue = DispatchQueue(label: "nearby.route.test")
     let adapter = PairedDevice()

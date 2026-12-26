@@ -2,10 +2,12 @@ import { afterEach, expect, it, jest } from '@jest/globals';
 
 import { makeInvitation, randomId } from './access';
 import { DeviceLinks, makeDeviceInvitation, parseDeviceInvitation } from './device-links';
+import { LinkedLibrary } from './linked-library';
 import type { NearbyEvent, NearbyTransport } from './nearby';
 import { separateChannels } from './nearby-scope';
 
 jest.mock('./private-record', () => ({}));
+jest.mock('./sharing', () => ({ sharing: {} }));
 
 function endpoint() {
   const id = randomId();
@@ -97,10 +99,13 @@ it('saves separate authenticated links, reconnects after relaunch and removes bo
   expect(phone.store.save).not.toHaveBeenCalled();
   connect();
   await linked;
-  const snapshot = { devices: [{ id: tablet.id, name: 'Tablet', connected: true }], error: null };
+  const snapshot = {
+    devices: [{ id: tablet.id, name: 'Tablet', connected: true, allowBrowse: false }],
+    error: null,
+  };
   expect(phone.links.getSnapshot()).toEqual(snapshot);
   expect(tablet.links.getSnapshot().devices).toEqual([
-    { id: phone.id, name: 'Phone', connected: true },
+    { id: phone.id, name: 'Phone', connected: true, allowBrowse: false },
   ]);
   phone.emit(channel, 'close');
   expect(phone.links.getSnapshot().devices[0].connected).toBe(false);
@@ -220,7 +225,7 @@ it('keeps the original key when the peer completed enrollment and rejects a fres
   expect(tablet.net.stop).not.toHaveBeenCalledWith(original.channel);
   original.connect();
   expect(tablet.links.getSnapshot().devices).toEqual([
-    { id: phone.id, name: 'Phone', connected: true },
+    { id: phone.id, name: 'Phone', connected: true, allowBrowse: false },
   ]);
 });
 
@@ -242,7 +247,7 @@ it('recovers if the key was committed but clearing the receipt marker failed', a
   tablet.restart();
   connect();
   expect(tablet.links.getSnapshot().devices).toEqual([
-    { id: phone.id, name: 'Phone', connected: true },
+    { id: phone.id, name: 'Phone', connected: true, allowBrowse: false },
   ]);
 });
 
@@ -264,7 +269,7 @@ it('permits a fresh confirmed pairing if the peer never committed and its abort 
   retry.connect();
   await retry.linked;
   expect(tablet.links.getSnapshot().devices).toEqual([
-    { id: phone.id, name: 'Phone', connected: true },
+    { id: phone.id, name: 'Phone', connected: true, allowBrowse: false },
   ]);
   expect(tablet.net.stop).toHaveBeenCalledWith(channel);
 });
@@ -513,4 +518,219 @@ it('reserves native channels independently of project invitations and filters ev
   deviceNearby.stop('one');
   nearby.start('one', 'c', false);
   expect(net.start).toHaveBeenCalledTimes(3);
+});
+
+it('grants browsing only in the chosen direction and preserves it across a verified reconnect', async () => {
+  const { phone, tablet, channel, connect, linked, deliver } = pair();
+  const receive = jest.fn();
+  phone.links.onLibraryMessage(receive);
+  expect(() => phone.links.setBrowseAccess(tablet.id, true)).toThrow();
+  expect(() => tablet.links.sendLibrary(phone.id, 'browse')).toThrow();
+  connect();
+  await linked;
+  phone.links.setBrowseAccess(tablet.id, true);
+  expect(tablet.links.getSnapshot().devices[0].allowBrowse).toBe(false);
+  phone.restart();
+  phone.links.onLibraryMessage(receive);
+  tablet.emit(channel, 'close');
+  expect(() => phone.links.sendLibrary(tablet.id, 'private')).toThrow();
+  connect();
+  expect(phone.links.getSnapshot().devices[0].allowBrowse).toBe(true);
+  tablet.links.sendLibrary(phone.id, 'browse');
+  deliver(tablet, phone);
+  expect(receive).toHaveBeenCalledWith(tablet.id, 'browse');
+  phone.store.save.mockImplementationOnce(() => {
+    throw new Error('locked');
+  });
+  expect(() => phone.links.setBrowseAccess(tablet.id, false)).toThrow();
+  expect(phone.links.getSnapshot().devices[0].allowBrowse).toBe(true);
+  phone.links.setBrowseAccess(tablet.id, false);
+  phone.restart();
+  expect(phone.links.getSnapshot().devices[0].allowBrowse).toBe(false);
+});
+
+it('rejects library messages before the peer confirms its durable link', async () => {
+  const { phone, tablet, channel, stage, linked } = pair();
+  const receive = jest.fn();
+  phone.links.onLibraryMessage(receive);
+  stage();
+  phone.emit(channel, 'message', 'library/1/{}');
+  await expect(linked).rejects.toThrow();
+  tablet.links.setActive(false);
+  expect(receive).not.toHaveBeenCalled();
+});
+
+const project = { id: randomId(), title: 'Interview', lastModified: 123456 };
+
+function projects() {
+  return {
+    ownedPulses: jest.fn(() => [project]),
+    offerLinked: jest.fn(
+      async (_project: string, _valid: () => boolean) => makeInvitation(Date.now()).code,
+    ),
+    existingLinked: jest.fn(() => false),
+    joinLinked: jest.fn(async (_code: string, _project: string, _owner: string) => {}),
+    cancelInvitation: jest.fn<() => void>(),
+    cancelJoin: jest.fn<() => void>(),
+  };
+}
+
+async function libraries() {
+  jest.useFakeTimers();
+  const session = pair();
+  const { phone, tablet, connect, linked, deliver } = session;
+  const owner = projects();
+  const guest = projects();
+  const source = new LinkedLibrary(phone.links, owner);
+  const target = new LinkedLibrary(tablet.links, guest);
+  source.start();
+  target.start();
+  connect();
+  await linked;
+  const toPhone = () => deliver(tablet, phone);
+  const toTablet = () => deliver(phone, tablet);
+  return { ...session, owner, guest, source, target, toPhone, toTablet };
+}
+
+it('sends no titles, keys or project existence hints to an unapproved link even on a direct pull', async () => {
+  const { phone, tablet, target, owner, toPhone, toTablet } = await libraries();
+  for (const attempt of [() => target.browse(phone.id), () => target.pull(phone.id, project.id)]) {
+    const result = expect(attempt()).rejects.toThrow('Allow browsing');
+    toPhone();
+    const response = phone.net.send.mock.calls[0][1];
+    expect(JSON.parse(response.slice('library/1/'.length))).toEqual({
+      type: 'denied',
+      request: expect.any(String),
+    });
+    toTablet();
+    await result;
+  }
+  expect(owner.ownedPulses).not.toHaveBeenCalled();
+  expect(owner.offerLinked).not.toHaveBeenCalled();
+  phone.links.setBrowseAccess(tablet.id, true);
+  toTablet();
+  const pending = target.browse(phone.id);
+  toPhone();
+  toTablet();
+  await expect(pending).resolves.toEqual([project]);
+});
+
+it('binds the catalog and pull to the granted peer, not an identity in the request', async () => {
+  const { phone, tablet, target, owner, guest, toPhone, toTablet } = await libraries();
+  const other = endpoint();
+  const second = pair(phone, other);
+  second.connect();
+  await second.linked;
+  phone.links.setBrowseAccess(tablet.id, true);
+  other.links.sendLibrary(
+    phone.id,
+    JSON.stringify({ type: 'list', request: randomId(), id: tablet.id }),
+  );
+  second.deliver(other, phone);
+  expect(owner.ownedPulses).not.toHaveBeenCalled();
+  other.links.sendLibrary(phone.id, JSON.stringify({ type: 'list', request: randomId() }));
+  second.deliver(other, phone);
+  expect(phone.net.send.mock.calls).toEqual([
+    [second.channel, expect.stringContaining('"denied"')],
+  ]);
+  phone.net.send.mockClear();
+  const items = Array.from({ length: 201 }, () => ({ ...project, id: randomId() }));
+  owner.ownedPulses.mockReturnValueOnce(items);
+  const listed = target.browse(phone.id);
+  toPhone();
+  expect(phone.net.send).toHaveBeenCalledTimes(3);
+  toTablet();
+  await expect(listed).resolves.toEqual(items);
+  const joined = target.pull(phone.id, items[0].id);
+  toPhone();
+  await Promise.resolve();
+  toTablet();
+  await expect(joined).resolves.toBe(items[0].id);
+  expect(guest.joinLinked).toHaveBeenCalledWith(expect.any(String), items[0].id, phone.id);
+  guest.existingLinked.mockReturnValue(true);
+  await expect(target.pull(phone.id, items[0].id)).resolves.toBe(items[0].id);
+  expect(guest.joinLinked).toHaveBeenCalledTimes(1);
+  expect(tablet.net.send).not.toHaveBeenCalled();
+});
+
+it.each(['revoke', 'unlink', 'disconnect', 'cancel', 'timeout'] as const)(
+  'withdraws a pending linked handoff on %s, including credentials returned after cancellation',
+  async (reason) => {
+    const { phone, tablet, channel, owner, target, toPhone, toTablet, guest } = await libraries();
+    phone.links.setBrowseAccess(tablet.id, true);
+    let finish!: (code: string) => void;
+    owner.offerLinked.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const invalidated = jest.fn();
+    target.subscribe(invalidated);
+    const attempt = expect(target.pull(phone.id, project.id)).rejects.toThrow();
+    toPhone();
+    const valid = owner.offerLinked.mock.calls[0][1];
+    expect(valid()).toBe(true);
+    if (reason === 'revoke') phone.links.setBrowseAccess(tablet.id, false);
+    if (reason === 'unlink') phone.links.unlink(tablet.id);
+    if (reason === 'disconnect') {
+      phone.emit(channel, 'close');
+      tablet.emit(channel, 'close');
+    }
+    if (reason === 'cancel') {
+      target.cancel(phone.id);
+      toPhone();
+    }
+    if (reason === 'timeout') jest.advanceTimersByTime(60_001);
+    toTablet();
+    await attempt;
+    expect(valid()).toBe(false);
+    const code = makeInvitation(Date.now()).code;
+    finish(code);
+    await Promise.resolve();
+    expect(owner.cancelInvitation).toHaveBeenCalledWith(project.id, code);
+    expect(guest.joinLinked).not.toHaveBeenCalled();
+    expect(phone.net.send).not.toHaveBeenCalled();
+    if (reason === 'revoke') expect(invalidated).toHaveBeenCalledWith(phone.id);
+  },
+);
+
+it('cancels only the specific pending join when permission is revoked after sending the code', async () => {
+  const { phone, tablet, owner, target, toPhone, toTablet, guest } = await libraries();
+  phone.links.setBrowseAccess(tablet.id, true);
+  guest.joinLinked.mockImplementationOnce(() => new Promise<void>(() => {}));
+  const token = makeInvitation(Date.now());
+  owner.offerLinked.mockResolvedValueOnce(token.code);
+  const attempt = expect(target.pull(phone.id, project.id)).rejects.toThrow();
+  toPhone();
+  await Promise.resolve();
+  toTablet();
+  expect(guest.joinLinked).toHaveBeenCalled();
+  phone.links.setBrowseAccess(tablet.id, false);
+  toTablet();
+  await attempt;
+  expect(guest.cancelJoin).toHaveBeenCalledWith(token.channel);
+  expect(owner.cancelInvitation).toHaveBeenCalledWith(project.id, token.code);
+});
+
+it('ignores stale and unsolicited handoffs and bounds waiting on old clients', async () => {
+  const { phone, tablet, target, guest, toTablet } = await libraries();
+  const waiting = expect(target.browse(phone.id)).rejects.toThrow('update both');
+  const request = JSON.parse(tablet.net.send.mock.calls[0][1].slice('library/1/'.length)).request;
+  const token = makeInvitation(Date.now());
+  for (const data of [
+    JSON.stringify({ type: 'join', request: randomId(), code: token.code }),
+    JSON.stringify({
+      type: 'page',
+      request,
+      items: [{ ...project, lastModified: Number.MAX_SAFE_INTEGER }],
+      more: false,
+    }),
+    'not-json',
+  ])
+    phone.links.sendLibrary(tablet.id, data);
+  toTablet();
+  jest.advanceTimersByTime(12_001);
+  await waiting;
+  expect(guest.joinLinked).not.toHaveBeenCalled();
 });

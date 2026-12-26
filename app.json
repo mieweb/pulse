@@ -23,7 +23,7 @@
           "_pulse-nearby._tcp": { "Publishable": {}, "Subscribable": {} }
         },
         "NSBonjourServices": ["_pulsecam-ptt._tcp", "_pulse-edit._tcp", "_pulse-offer._tcp"],
-        "NSLocalNetworkUsageDescription": "Find or offer nearby projects, sync edits and recordings, or connect to your paired Mac to control screen recording and add clips to your projects.",
+        "NSLocalNetworkUsageDescription": "Link your devices, browse and share nearby projects, sync edits and recordings, or control screen recording on your paired Mac.",
         "NSCameraUsageDescription": "Use the camera to scan a pairing code from Pulse Desktop or record video clips for your drafts.",
         "NSMicrophoneUsageDescription": "Pulse needs microphone access to record sound with your video clips. For example, when you narrate a video note, your voice is captured alongside the footage and saved with the clip."
       }

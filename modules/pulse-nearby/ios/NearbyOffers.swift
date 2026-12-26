@@ -268,6 +268,7 @@ private final class OfferSession {
           self.routes = nil
           ready(self)
         }
+      case .waiting where self.routes?.waitsForPeerPath == true: break
       case .failed, .cancelled, .waiting: self.disconnect()
       default: break
       }

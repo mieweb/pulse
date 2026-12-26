@@ -1,7 +1,7 @@
 import { parseInvitation, type Member } from './access';
 import type { PulseDocument } from './document';
 import type { NearbyTransport } from './nearby';
-import { Room, type RoomStore, type SharingState } from './room';
+import { Room, type LinkedSelection, type RoomStore, type SharingState } from './room';
 
 // Membership belongs to the installation, not the screen showing the project.
 // Each document has one live writer, even while another timeline is on screen.
@@ -177,19 +177,26 @@ export class RoomFamily {
     this.selected = room;
     this.publish();
   };
-  useNew = (doc: PulseDocument) => {
+  useNew = (doc: PulseDocument, select = true) => {
     if (this.get(doc.revision.id)) throw new Error('This Pulse is already open.');
     const room = this.create();
     room.useNew(doc);
-    this.selected = this.remember(room);
+    this.remember(room);
+    if (select) this.selected = room;
     this.publish();
   };
-  join = (code: string, display: string, expectedRole?: Member['role']) => {
+  join = (
+    code: string,
+    display: string,
+    expectedRole?: Member['role'],
+    selection?: LinkedSelection,
+  ) => {
+    if (selection && this.pending) throw new Error('Another Pulse is already joining.');
     const token = parseInvitation(code, this.now());
     if (this.channels.has(token.channel)) throw new Error('Use this invitation on another device.');
     this.cancelJoin();
     const room = this.create();
-    const attempt = room.join(token, display, expectedRole);
+    const attempt = room.join(token, display, expectedRole, selection);
     this.pending = room;
     this.publish();
     return attempt

@@ -12,6 +12,7 @@ import { editorPresence } from './editor-presence';
 import { enableSharedHistory, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
+import { ownedPulses } from './owned-pulses';
 import { OversizedUpdateError } from './protocol';
 import type { Room, SharingState as Rooms } from './room';
 import { RoomFamily } from './room-family';
@@ -37,7 +38,7 @@ const listeners = new Set<() => void>();
 const projections = new Map<string, EditorSync & { error?: string }>();
 const running = new Map<Room, Promise<void>>();
 const dirty = new Set<Room>();
-const creating = new Map<string, Promise<void>>();
+const creating = new Map<string, Promise<string>>();
 let snapshot: SharingState = { projects: [], current: null, joining: false, error: null };
 let listening = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -208,22 +209,69 @@ function rememberName(name: string) {
   }
 }
 
-async function create(draftId: string, ownerName: string) {
-  const linked = findLinkedProject(draftId);
-  if (linked) return open(linked);
+async function enroll(
+  draftId: string,
+  ownerName: string,
+  linked?: { project: string; valid: () => boolean },
+) {
+  const existing = findLinkedProject(draftId);
+  if (existing) return existing;
   const owner = { id: ownerId(), name: displayName(ownerName) };
   await flushDraftWrites();
   await waitForUndoHistory();
   const id = db.transaction(() => {
+    if (
+      linked &&
+      (!linked.valid() ||
+        !ownedPulses(family.get, owner.id, linked.project).length ||
+        readEditorLink(linked.project)?.draftId !== draftId)
+    )
+      throw new Error('Access changed.');
     const doc = enrollDocument(draftId, owner);
-    family.useNew(doc);
+    family.useNew(doc, false);
     return doc.revision.id;
   });
-  rememberName(owner.name);
-  await synchronize(family.get(id)!);
+  if (!linked) rememberName(owner.name);
+  return id;
+}
+
+function ensureShared(...args: Parameters<typeof enroll>) {
+  const [draftId] = args;
+  const pending = creating.get(draftId);
+  if (pending) return pending;
+  const operation = enroll(...args).finally(() => creating.delete(draftId));
+  creating.set(draftId, operation);
+  return operation;
+}
+
+// A remote pull must never change the project selected in the owner's Sharing UI.
+async function offerLinked(project: string, valid: () => boolean) {
+  if (!valid() || !ownedPulses(family.get, ownerId(), project).length) throw new Error();
+  const link = readEditorLink(project);
+  if (!link || link.left) throw new Error();
+  if (link.personal) {
+    const id = await ensureShared(link.draftId, savedName() ?? 'Owner', { project, valid });
+    if (id !== project) throw new Error();
+  }
+  const room = family.get(project);
+  if (!room || !valid() || !ownedPulses(family.get, ownerId(), project).length) throw new Error();
+  return room.invite('editor', valid);
 }
 
 export const sharing = {
+  ownedPulses: () => ownedPulses(family.get, ownerId()),
+  offerLinked,
+  existingLinked(project: string, owner: string) {
+    const current = family.get(project)?.getSnapshot().current;
+    if (!current) return false;
+    if (current.left || current.recovered || current.revision.owner?.id !== owner)
+      throw new Error('This Pulse already has a separate copy on this device.');
+    return true;
+  },
+  async joinLinked(code: string, project: string, owner: string) {
+    await family.join(code, savedName() ?? 'My device', 'editor', { project, owner });
+    await synchronize(family.get(project)!);
+  },
   startDocuments: () => startWorkingDocuments(family.get),
   available: family.available,
   getSnapshot: () => snapshot,
@@ -238,12 +286,9 @@ export const sharing = {
   savedName,
   membershipName: family.membershipName,
   prepareExport,
-  create(draftId: string, ownerName: string) {
-    const pending = creating.get(draftId);
-    if (pending) return pending;
-    const operation = create(draftId, ownerName).finally(() => creating.delete(draftId));
-    creating.set(draftId, operation);
-    return operation;
+  async create(draftId: string, ownerName: string) {
+    // A simultaneous remote pull may be enrolling this draft without selecting it.
+    await open(await ensureShared(draftId, ownerName));
   },
   async join(code: string, display: string, expectedRole?: 'editor') {
     await family.join(code, display, expectedRole);

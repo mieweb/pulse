@@ -43,6 +43,7 @@ type Props = {
   onBlankProject: () => void;
   onDesktopRemote?: () => void;
   onCollaborate?: () => void;
+  onBrowseDevices?: () => void;
   onCreated: (draftId: string) => void;
   onOpenSummary: (draftId: string) => void;
 };
@@ -59,6 +60,7 @@ export function NewProjectScreen({
   onBlankProject,
   onDesktopRemote,
   onCollaborate,
+  onBrowseDevices,
   onCreated,
   onOpenSummary,
 }: Props) {
@@ -182,6 +184,7 @@ export function NewProjectScreen({
           onBlankProject={onBlankProject}
           onDesktopRemote={onDesktopRemote}
           onCollaborate={onCollaborate}
+          onBrowseDevices={onBrowseDevices}
           onSummary={() => {
             setSummaryOpen(true);
             setError(null);
@@ -465,8 +468,12 @@ function ProjectChooser({
   onBlankProject,
   onDesktopRemote,
   onCollaborate,
+  onBrowseDevices,
   onSummary,
-}: Pick<Props, 'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate'> & {
+}: Pick<
+  Props,
+  'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate' | 'onBrowseDevices'
+> & {
   onSummary: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -504,6 +511,14 @@ function ProjectChooser({
       icon: 'person.2',
       color: SystemColors.teal[mode],
       onPress: onCollaborate,
+    },
+    {
+      id: 'browseDevices',
+      title: 'Browse devices',
+      detail: 'Open a Pulse from a linked phone or tablet',
+      icon: 'folder',
+      color: SystemColors.purple[mode],
+      onPress: onBrowseDevices,
     },
   ] as const;
   return (

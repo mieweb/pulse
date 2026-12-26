@@ -5,15 +5,14 @@ phone or tablet, Mac or Windows PC to sync directly with another linked device o
 network. Phones and tablets work together without a desktop. Pulse Desktop will join the same
 group on Mac first, then on Windows.
 
-**Available now.** On iPhone, iPad and Android, open
-[About → My Devices](persistence.md#link-your-own-devices) to link two devices by comparing
-six digits. Pulse saves the link, reconnects when both apps are open and lets you unlink.
-Link each pair directly. A link shares no projects and grants no capture or model access.
+**Available now.** [Link two phones or tablets](persistence.md#link-your-own-devices) by
+comparing six digits. Each pair reconnects when both apps are open. Links start private.
+[Allow browsing](persistence.md#browse-a-linked-device) to open your drafts on demand from a
+specific device. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single
+draft. Neither choice grants capture or model access.
 
-**Planned.** Add project choices to each link using the [collaboration engine](../src/features/collab/README.md)
-for history, recordings and offline edits. Until then, use
-[Collaborate](persistence.md#edit-a-pulse-together) for each project you want to edit on another
-device. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
+**Planned.** Add automatic sync settings for selected projects or all owned projects, including
+new ones. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
 
 ## Browse and pull from a linked device
 
@@ -21,16 +20,16 @@ Record on an iPhone, open **Home → + → Browse devices** on an iPad, choose t
 a Pulse. The iPad joins that same draft. The phone can stay in Pulse without someone handling
 a second invitation or comparing codes again. Both apps must be open.
 
-- [ ] **Grant access once per direction.** Keep new and existing links private by default.
+- [x] **Grant access once per direction.** Keep new and existing links private by default.
       Let the owner allow a specific linked device to browse and join owned drafts. Explain
       that editors can receive originals and saved history, including deleted footage.
-- [ ] **Browse from Home.** Show connected devices and their available Pulses, with clear
+- [x] **Browse from Home.** Show connected devices and their available Pulses, with clear
       offline, empty, denied, incompatible and retry states. Keep access controls reachable.
-- [ ] **Protect the catalog.** Require a completed, authenticated pair and a current grant
+- [x] **Protect the catalog.** Require a completed, authenticated pair and a current grant
       for both listing and joining. Exclude guest projects. Keep draft details and credentials
       out of discovery, logs, the clipboard and other peers. Clear stale lists on disconnect
       or revocation and reject stale requests.
-- [ ] **Pull into the existing editor.** Start or reuse collaboration on the owner, enroll
+- [x] **Pull into the existing editor.** Start or reuse collaboration on the owner, enroll
       only the requesting editor and resume through normal Sharing. Avoid duplicate drafts
       and preserve ongoing edits, downloads and unrelated invitations.
 - [ ] **Check connectivity.** Exercise local Wi-Fi and the Apple peer-to-peer path when no
@@ -40,10 +39,19 @@ a second invitation or comparing codes again. Both apps must be open.
       accessibility coverage and remaining hardware checks in the PR. Document how to stop
       browsing separately from revoking an existing editor.
 
+The [device-link tests](../src/features/collab/device-links.test.ts) cover per-peer permissions,
+cancellation and stale replies. [Room tests](../src/features/collab/room.test.ts) check the
+selected project, owner and grant at admission. [Working document tests](../src/features/collab/working-documents.test.ts)
+check the catalog. On iPhone 17e and iPad Pro 11-inch simulators, an existing pair started private,
+the iPad list cleared on revocation and a pull opened the same draft with three matching originals.
+[RouteCheck](../modules/pulse-nearby/tests/RouteCheck.swift) exercises Apple fallback with the
+LAN result hidden on loopback. Physical radio checks remain open.
+
 ### Acceptance checks
 
-- [ ] A third nearby device, an unapproved link and a guest cannot list titles or join by ID.
-      Revoking permission or unlinking stops new access, including requests already in flight.
+- [x] Automated checks cover unapproved links, an extra peer, pre-confirmation requests and
+      guest project exclusion. Revocation and unlinking cancel unclaimed requests. An editor
+      already admitted by the owner keeps project membership until separately removed.
 - [ ] Pull a private draft and an already shared draft. Edit on both sides, reconnect after
       offline changes and confirm a single shared timeline and playable recordings.
 - [ ] On a real iPhone and iPad, repeat pairing, browse, pull and sync on shared Wi-Fi and
@@ -58,11 +66,12 @@ your personal Mac under **My Devices** or invite a studio computer to one draft 
 Desktop remote pairing keeps its original permissions.
 
 **My Devices** links devices you own. They reconnect automatically on the local network until
-you unlink them. The planned sync settings apply to each device separately.
+you unlink them. Each device has separate access settings.
 
 - **No projects** is the default. Linking alone shares no projects.
-- **Selected projects.** Choose which projects this device syncs.
-- **All my projects.** Sync every project you own, including ones you create later. Exclude
+- **On demand.** Allow browsing. Only drafts you open on that device begin syncing.
+- **Selected projects (planned).** Choose which projects this device syncs.
+- **All my projects (planned).** Sync every project you own, including ones you create later. Exclude
   projects someone else shared with you.
 
 Grant capture and model access separately. Enabling project sync grants neither permission.

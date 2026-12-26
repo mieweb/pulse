@@ -251,6 +251,7 @@ private final class NearbyLink {
         self.delay = 0.5
         self.event("open", presence: negotiated == presenceProtocol)
         self.receive(peer)
+      case .waiting where self.routes?.waitsForPeerPath == true: break
       case .failed, .cancelled, .waiting: self.drop(peer)
       default: break
       }

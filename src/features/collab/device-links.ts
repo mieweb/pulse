@@ -14,6 +14,7 @@ const device = z.strictObject({
   channel: identifier,
   secret: memberSchema.shape.secret,
   listen: z.boolean(),
+  allowBrowse: z.optional(z.boolean()),
   // A staged link may expire. Once we send a durable receipt the peer may
   // already be using this key, even if its own receipt never reached us.
   enrollment: z.optional(z.union([z.strictObject({ expires: z.int() }), z.literal('committed')])),
@@ -26,7 +27,7 @@ const record = z.strictObject({
 type Device = z.infer<typeof device>;
 type Store = { load(): unknown; save(value: z.infer<typeof record>): void; identity(): string };
 type Snapshot = {
-  devices: readonly { id: string; name: string; connected: boolean }[];
+  devices: readonly { id: string; name: string; connected: boolean; allowBrowse: boolean }[];
   error: string | null;
 };
 type Pending = Key & {
@@ -54,9 +55,10 @@ export function parseDeviceInvitation(code: string) {
 }
 
 // Each side starts the authenticated Nearby channel only after local confirmation.
-// This protocol has no project, media, capture or model commands.
+// Only fully committed, re-identified peers may exchange library requests.
 export class DeviceLinks {
   private devices?: Device[];
+  private library?: (id: string, data: string) => void;
   private cleanupPending = false;
   private pending?: Pending;
   private active = true;
@@ -82,11 +84,32 @@ export class DeviceLinks {
     };
   };
 
+  onLibraryMessage(receive: (id: string, data: string) => void) {
+    this.library = receive;
+    return () => {
+      if (this.library === receive) this.library = undefined;
+    };
+  }
+
+  sendLibrary(id: string, data: string) {
+    const peer = this.devices?.find((d) => d.id === id && !d.enrollment);
+    if (!peer || this.connections.get(peer.channel) !== 'connected') throw new Error(invalid);
+    this.net.send(peer.channel, 'library/1/' + data);
+  }
+
+  setBrowseAccess(id: string, allowBrowse: boolean) {
+    const peer = this.devices?.find((d) => d.id === id && !d.enrollment);
+    if (!this.devices || !peer) throw new Error(invalid);
+    this.save(this.devices.map((d) => (d === peer ? { ...d, allowBrowse } : d)));
+    this.publish();
+  }
+
   private publish(error: string | null = this.snapshot.error) {
     this.snapshot = {
       devices: (this.devices ?? [])
         .filter((d) => !d.enrollment)
-        .map(({ id, name, channel }) => ({
+        .map(({ id, name, channel, allowBrowse }) => ({
+          allowBrowse: allowBrowse === true,
           id,
           name,
           connected: this.connections.get(channel) === 'connected',
@@ -270,6 +293,7 @@ export class DeviceLinks {
       }
       if (type === 'open') {
         this.connections.set(channel, 'open');
+        if (state === 'connected') this.publish();
         this.net.send(channel, 'device/2/' + identifier.parse(this.store.identity()));
         return;
       }
@@ -277,6 +301,10 @@ export class DeviceLinks {
       const pending = this.pending?.channel === channel ? this.pending : undefined;
       const saved = this.devices.find((d) => d.channel === channel);
       const peer = saved ?? pending?.replacement;
+      if (state === 'connected' && saved && !saved.enrollment && data?.startsWith('library/1/')) {
+        this.library?.(saved.id, data.slice('library/1/'.length));
+        return;
+      }
       if (data === 'unlink') {
         if (saved && state !== 'open') this.save(this.devices.filter((d) => d.channel !== channel));
         this.rejectPending(channel);

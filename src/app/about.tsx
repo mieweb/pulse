@@ -437,7 +437,7 @@ export default function AboutScreen() {
               disabled={sharing !== null}
               accessibilityRole="button"
               accessibilityLabel="My Devices"
-              accessibilityHint="Link or unlink your own devices on the local network"
+              accessibilityHint="Link your devices, browse their Pulses and manage access"
               accessibilityState={{ disabled: sharing !== null }}
               testID="about.myDevices"
               style={({ pressed }) => [

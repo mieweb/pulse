@@ -278,9 +278,24 @@ account verification. The owner identity in the document is fixed. Permissions a
   cancels a pending attempt. If private storage is locked during cancellation, Pulse drops
   the staged key from memory and retries its removal before reconnecting. Until a write
   succeeds, a process restart can still recover the stage within the original offer deadline.
-  The channel accepts only identification, acknowledgement and unlink messages. It grants no
-  project membership, file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
-  either use of Nearby from replacing the other’s connections.
+  [Channel ownership](nearby-scope.ts) keeps device channels separate from project channels.
+- **[Browse devices](linked-library.ts)** adds versioned library messages after both receipts.
+  The source checks a device-private, directional grant on that authenticated connection. Older
+  links have no grant. Update both apps before browsing. Older clients close a connection on an
+  unknown message. Only explicit pairing advertises the chosen device label. No library data or
+  credentials enter public discovery, navigation parameters or the clipboard.
+  [The catalog](owned-pulses.ts) returns only the document ID, title and modification time of
+  app drafts with clips, using an active personal link or a locally owned, hosted room. Results
+  are scoped to one request and peer. The receiving screen discards them when access changes
+  or the device disconnects.
+- **[Pulling a draft](sharing.ts)** rechecks ownership and access before enrolling a private
+  document and issuing an editor-only invitation over the device channel. The owner keeps their
+  current room selected. A pending handoff lasts at most one minute. Cancellation, unlink,
+  disconnect and loss of permission retire unclaimed invitations. [Room](room.ts) checks
+  permission again before admission. The receiver verifies the selected project ID, editor
+  role and linked owner ID before saving access. History and recordings use ordinary project
+  connections. Once the owner saves membership, closing the screen or disabling browsing does
+  not remove it, even if a receipt is lost. Revoke existing editors in Sharing.
 - **Nearby project offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
   (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
