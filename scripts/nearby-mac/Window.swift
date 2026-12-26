@@ -7,6 +7,7 @@ private struct Snapshot: Decodable {
   var projects: [Project] = []
   var current: Session?
   var error: String?
+  var fatal: Bool?
 }
 
 private struct Project: Decodable, Identifiable {
@@ -270,11 +271,6 @@ private final class DesktopService: ObservableObject {
       failure = "The nearby service is missing. Reinstall the app."
       return
     }
-    let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/Pulse Nearby")
-    guard let lock = try? LibraryLock(root: root) else {
-      failure = "The shared library is busy or unavailable. Quit all copies of Pulse Desktop and Pulse Nearby, then reopen the app."
-      return
-    }
     // A service exit during an edit must surface as a failed write, not a SIGPIPE crash.
     signal(SIGPIPE, SIG_IGN)
     let child = Process()
@@ -289,14 +285,12 @@ private final class DesktopService: ObservableObject {
     child.environment = ProcessInfo.processInfo.environment.filter {
       $0.key != "NODE_OPTIONS" && $0.key != "NODE_PATH"
     }
-    // The library lock and the service must always refer to the same home directory.
+    // Keep the service in the app user’s library even if the launcher overrides HOME.
     child.environment?["HOME"] = NSHomeDirectory()
     child.currentDirectoryURL = service.deletingLastPathComponent()
     child.standardInput = input
     child.standardOutput = output
     child.standardError = FileHandle.nullDevice
-    // Hold the lock until the service actually exits, including during shutdown.
-    child.terminationHandler = { _ in withExtendedLifetime(lock) {} }
     do { try child.run() } catch {
       failure = "Could not start the nearby service. Quit and reopen the app."
       return
@@ -319,6 +313,10 @@ private final class DesktopService: ObservableObject {
           guard let state = try? JSONDecoder().decode(Snapshot.self, from: data) else {
             self?.fail("Could not read an update from the nearby service.")
             continue
+          }
+          if state.fatal == true, let message = state.error {
+            self?.fail(message)
+            return
           }
           if state.current?.id != self?.state.current?.id || state.current?.left == true {
             self?.people.activity = nil

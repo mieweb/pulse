@@ -7,10 +7,7 @@ struct WindowCheck {
     let files = FileManager.default
     let root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
     defer { try? files.removeItem(at: root) }
-    let lock = try LibraryLock(root: root)
-    withExtendedLifetime(lock) {
-      precondition((try? LibraryLock(root: root)) == nil)
-    }
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
     let clip = root.appendingPathComponent("Field notes.mp4")
     try Data([1, 2, 3]).write(to: clip)
     let original = DesktopRecording(clip)!
@@ -36,7 +33,7 @@ struct WindowCheck {
     let alias = root.appendingPathComponent("Alias.mp4")
     try files.createSymbolicLink(at: alias, withDestinationURL: clip)
     precondition(DesktopRecording(alias) == nil)
-    print("Exclusive library access, recording identity, destination checks and save receipts passed.")
+    print("Recording identity, destination checks and save receipts passed.")
   }
 
   @MainActor

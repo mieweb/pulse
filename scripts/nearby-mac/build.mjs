@@ -99,7 +99,6 @@ if (!test) {
     'AVKit',
     '-target',
     target,
-    join(here, 'LibraryLock.swift'),
     join(here, 'Window.swift'),
     '-o',
     join(bin, desktop ? 'PulseShared.dylib' : 'PulseNearby'),

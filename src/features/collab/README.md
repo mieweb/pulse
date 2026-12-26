@@ -548,8 +548,11 @@ the service helpers and the app under the existing Pulse Desktop identity.
 
 Quit Pulse Nearby first. **Shared Pulses** opens one editor window in Pulse Desktop, using the
 existing projects and access records in `~/Library/Application Support/Pulse Nearby`. Both new
-builds lock the library while the service runs. Pulse Desktop also checks for older running
-copies of Pulse Nearby. Closing the editor leaves hosting active until Pulse Desktop quits.
+builds use an exclusive `.writer.lock` in that library. The service acquires the lock before
+opening projects and shares it with the revision writer and media transport. If the window
+process or service crashes, the library stays busy until the last writer exits. Reopen the
+app after shutdown completes. Pulse Desktop also checks for older running copies of Pulse
+Nearby. Closing the editor leaves hosting active until Pulse Desktop quits.
 
 Choose **Join a Pulse** for an editor or host invitation. Recorder projects remain separate.
 The people button beside a recording lets you select a shared project and confirm **Add Recording**.

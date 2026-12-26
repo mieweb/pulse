@@ -14,9 +14,18 @@ import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
 import { cleanDisplayText } from '../../src/utils/display-text';
-import { recordingChanged, resources, root } from './storage.mjs';
+import { libraryLock, recordingChanged, resources, root } from './storage.mjs';
 
-const transport = spawn(join(resources, 'nearby'), [root], { stdio: ['pipe', 'pipe', 'inherit'] });
+if (libraryLock === null) {
+  const error =
+    'The shared library is busy or unavailable. Quit all copies of Pulse Desktop and Pulse Nearby, then reopen the app.';
+  fs.writeSync(1, JSON.stringify({ projects: [], fatal: true, error }) + '\n');
+  process.exit(1);
+}
+
+const transport = spawn(join(resources, 'nearby'), [root], {
+  stdio: ['pipe', 'pipe', 'inherit', libraryLock],
+});
 const send = (frame) => transport.stdin.write(JSON.stringify(frame) + '\n');
 const events = createInterface({ input: transport.stdout });
 let measured = false;
