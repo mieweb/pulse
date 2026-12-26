@@ -26,7 +26,7 @@ export function MyDevicesScreen({
   onClose: () => void;
   onOpenDraft: (id: string) => void;
 }) {
-  const { devices, error } = useSyncExternalStore(
+  const { devices, error, needsSetup } = useSyncExternalStore(
     deviceLinks.subscribe,
     deviceLinks.getSnapshot,
     deviceLinks.getSnapshot,
@@ -163,8 +163,8 @@ export function MyDevicesScreen({
         action={{ label: 'Unlink', testID: 'devices.unlink', onPress: unlink }}>
         <ThemedText type="headline">{name}</ThemedText>
         <ThemedText>
-          These devices will stop reconnecting and browsing each other’s Pulses. If the other device
-          is offline, remove this link there too.
+          This removes the link between these two devices. Other pairs stay linked. If the other
+          device is offline, unlink there too.
         </ThemedText>
         <ThemedText themeColor="textSecondary">
           This won’t change access to shared projects or Pulse Desktop remote pairings.
@@ -189,19 +189,28 @@ export function MyDevicesScreen({
               : undefined
         }>
         <ThemedText>
-          Choose a device to browse its Pulses or manage access. Keep Pulse open and Wi-Fi on for
-          both devices. For Android, use the same network.
+          {devices.length
+            ? 'Choose a device to browse its Pulses.'
+            : 'Link your own devices to browse and edit Pulses.'}
         </ThemedText>
-        <ThemedText themeColor="textSecondary">
-          Linking keeps your Pulses private until you allow browsing. To share just one Pulse,
-          choose … → Collaborate on its draft.
-        </ThemedText>
+        {!devices.length && (
+          <ThemedText themeColor="textSecondary">For one Pulse, use Collaborate.</ThemedText>
+        )}
         <View style={{ flexGrow: 1 }} />
         {!nearby.available && (
           <ThemedText>Nearby linking is unavailable in this version of Pulse.</ThemedText>
         )}
         {!devices.length && !error && (
           <ThemedText type="headline">No linked devices yet</ThemedText>
+        )}
+        {needsSetup && (
+          <Row
+            title="Connect my devices"
+            detail="Let previously linked devices browse all your Pulses and connect to each other. Devices you turned off stay off."
+            icon="link"
+            testID="devices.enableExisting"
+            onPress={() => deviceLinks.enableExisting()}
+          />
         )}
         <DeviceRows devices={devices} select={(id) => setPanel({ view: 'browse', id })} />
       </Page>
@@ -214,8 +223,8 @@ export function MyDevicesScreen({
     return (
       <Page title="Link device" backLabel="Cancel" back={back}>
         <ThemedText>
-          Turn on Wi-Fi and open My Devices → Link device on both devices. For Android, use the same
-          network. Show one device and find it on the other.
+          Keep Wi-Fi on. Show one device and find it on the other. With Android, use the same
+          network.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <Field
@@ -234,8 +243,7 @@ export function MyDevicesScreen({
           </ThemedText>
         )}
         <ThemedText type="footnote" themeColor="textSecondary">
-          If you show this device, anyone nearby or on this network can see its name for two
-          minutes. If you search, only the device you choose sees the name.
+          Showing this device makes its name visible nearby for two minutes.
         </ThemedText>
         <Row
           title="Show this device"
@@ -293,15 +301,15 @@ export function MyDevicesScreen({
           <ThemedText accessibilityLiveRegion="polite">{state.name} wants to link.</ThemedText>
         )}
         <ThemedText>
-          Anyone can choose a device name. Only link devices you own. Check that all six digits
-          match on both screens.
+          Only link devices you own. Your linked devices will connect to each other and can edit all
+          your Pulses, including future drafts, original recordings and saved history.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <VerificationCode code={state.code} />
         <ThemedText accessibilityLiveRegion="polite">
           {confirmed
             ? 'Waiting for the other device to confirm…'
-            : 'Confirm the match on both devices.'}
+            : 'Check all six digits on both devices.'}
         </ThemedText>
       </Page>
     );
@@ -309,10 +317,24 @@ export function MyDevicesScreen({
 
   if (state.kind === 'sent') {
     return (
-      <Page title="Device linked" backLabel="Done" back={back}>
+      <Page
+        title="Device linked"
+        backLabel="Done"
+        back={back}
+        action={
+          state.linkedId
+            ? {
+                label: 'Browse Pulses',
+                testID: 'devices.browseLinked',
+                onPress: () => {
+                  stop();
+                  setPanel({ view: 'browse', id: state.linkedId! });
+                },
+              }
+            : undefined
+        }>
         <ThemedText accessibilityLiveRegion="polite">
-          Browsing is off. To let the other device browse your Pulses, choose it in My Devices and
-          tap Manage access.
+          You can now open each other’s Pulses.
         </ThemedText>
       </Page>
     );

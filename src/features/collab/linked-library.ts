@@ -8,12 +8,23 @@ import { sharing } from './sharing';
 const item = z.strictObject({
   id: identifier,
   title: z.string().check(z.maxLength(240)),
+  segmentCount: z.int().check(z.gte(1)),
+  durationMs: z.number().check(z.gte(0), z.lte(Number.MAX_SAFE_INTEGER)),
+  hasThumbnail: z.boolean(),
   lastModified: z.int().check(z.gte(0), z.lte(8_640_000_000_000_000)),
 });
 type Item = z.infer<typeof item>;
 const request = { request: identifier };
 const message = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('list'), ...request }),
+  z.strictObject({ type: z.literal('list'), ...request, cards: z.optional(z.literal(true)) }),
+  z.strictObject({ type: z.literal('thumbnail'), ...request, project: identifier }),
+  z.strictObject({
+    type: z.literal('cover'),
+    ...request,
+    jpeg: z.nullable(
+      z.string().check(z.maxLength(131072), z.regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/)),
+    ),
+  }),
   z.strictObject({ type: z.literal('pull'), ...request, project: identifier }),
   z.strictObject({ type: z.literal('cancel'), ...request }),
   z.strictObject({ type: z.literal('changed') }),
@@ -31,6 +42,7 @@ type Message = z.infer<typeof message>;
 type Projects = Pick<
   typeof sharing,
   | 'ownedPulses'
+  | 'ownedThumbnail'
   | 'offerLinked'
   | 'joinLinked'
   | 'existingLinked'
@@ -51,8 +63,7 @@ type Pending = {
 const handoffLifetime = 60_000;
 const unavailable = 'Couldn’t open this Pulse. Refresh the list and try again.';
 const offline = 'Connection lost. Keep Pulse open and update both devices if needed.';
-const denied =
-  'On the other device, open + → Browse devices, choose this device, then tap Manage access → Allow browsing.';
+const denied = 'On the other device, open + → Browse devices and enable browsing for this device.';
 
 // The authenticated connection supplies the peer identity. Never accept it from a request.
 // The device channel carries only the catalog and a short-lived project handoff. All edits,
@@ -60,6 +71,7 @@ const denied =
 export class LinkedLibrary {
   private listeners = new Set<(id: string) => void>();
   private pending = new Map<string, Pending>();
+  private covers = new Map<string, { id: string; finish(jpeg?: string): void }>();
   private offers = new Map<string, Pull>();
   private viewers = new Map<string, boolean>();
 
@@ -81,6 +93,7 @@ export class LinkedLibrary {
           } else this.viewers.delete(id);
         }
       }
+      for (const cover of this.covers.values()) if (!this.peer(cover.id)) cover.finish();
       for (const [id, pending] of this.pending) if (!this.peer(id)) pending.fail(offline);
     });
     return () => {
@@ -88,6 +101,7 @@ export class LinkedLibrary {
       unsubscribe();
       for (const id of this.offers.keys()) this.withdraw(id);
       for (const pending of this.pending.values()) pending.fail(offline);
+      for (const cover of this.covers.values()) cover.finish();
       this.viewers.clear();
     };
   }
@@ -154,6 +168,7 @@ export class LinkedLibrary {
       return;
     }
     if (frame.type === 'changed') {
+      this.cancelCovers(id);
       this.pending.get(id)?.fail('Browsing access changed. Refresh the list.');
       this.listeners.forEach((listener) => listener(id));
       return;
@@ -163,18 +178,36 @@ export class LinkedLibrary {
       if (this.offers.get(id)?.request === request) this.withdraw(id);
       return;
     }
-    if (frame.type === 'list' || frame.type === 'pull') {
+    if (frame.type === 'list' || frame.type === 'pull' || frame.type === 'thumbnail') {
       this.viewers.set(id, peer.allowBrowse);
       if (!peer.allowBrowse) return this.send(id, { type: 'denied', request });
       if (frame.type === 'pull') return void this.offer(id, request, frame.project);
       try {
+        if (frame.type === 'thumbnail') {
+          const jpeg = this.projects.ownedThumbnail(frame.project) ?? null;
+          return this.send(id, { type: 'cover', request, jpeg });
+        }
         const items = this.projects.ownedPulses();
         for (let i = 0; i === 0 || i < items.length; i += 100) {
+          const slice = items.slice(i, i + 100);
+          // Older callers strictly validate the original three-field rows.
+          if (!frame.cards) {
+            this.links.sendLibrary(
+              id,
+              JSON.stringify({
+                type: 'page',
+                request,
+                more: i + 100 < items.length,
+                items: slice.map(({ id, title, lastModified }) => ({ id, title, lastModified })),
+              }),
+            );
+            continue;
+          }
           if (
             !this.send(id, {
               type: 'page',
               request,
-              items: items.slice(i, i + 100),
+              items: slice,
               more: i + 100 < items.length,
             })
           )
@@ -185,6 +218,11 @@ export class LinkedLibrary {
       }
       return;
     }
+    const cover = this.covers.get(request);
+    if (cover?.id === id) {
+      cover.finish(frame.type === 'cover' ? (frame.jpeg ?? undefined) : undefined);
+      return;
+    }
     const pending = this.pending.get(id);
     if (pending?.request !== request) return;
     if (frame.type === 'denied') pending.fail(denied);
@@ -192,7 +230,28 @@ export class LinkedLibrary {
     else pending.receive(frame);
   };
 
+  // Covers load independently for visible rows. They cannot supersede a list or a pull.
+  thumbnail(id: string, project: string): Promise<string | undefined> {
+    if (!this.peer(id) || this.covers.size >= 64) return Promise.resolve(undefined);
+    const request = randomId();
+    return new Promise((resolve) => {
+      const finish = (jpeg?: string) => {
+        clearTimeout(timer);
+        this.covers.delete(request);
+        resolve(jpeg ? 'data:image/jpeg;base64,' + jpeg : undefined);
+      };
+      const timer = setTimeout(finish, 12_000);
+      this.covers.set(request, { id, finish });
+      if (!this.send(id, { type: 'thumbnail', request, project })) finish();
+    });
+  }
+
+  private cancelCovers(id: string) {
+    for (const cover of this.covers.values()) if (cover.id === id) cover.finish();
+  }
+
   cancel(id: string) {
+    this.cancelCovers(id);
     this.pending.get(id)?.fail('Cancelled.');
   }
 
@@ -232,7 +291,12 @@ export class LinkedLibrary {
             fail,
           ),
       });
-      if (!this.send(id, project ? { type: 'pull', request, project } : { type: 'list', request }))
+      if (
+        !this.send(
+          id,
+          project ? { type: 'pull', request, project } : { type: 'list', request, cards: true },
+        )
+      )
         fail(offline);
     });
   }

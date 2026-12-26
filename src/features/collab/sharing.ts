@@ -12,7 +12,7 @@ import { editorPresence } from './editor-presence';
 import { enableSharedHistory, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
-import { ownedPulses } from './owned-pulses';
+import { ownedPulses, ownedThumbnail } from './owned-pulses';
 import { OversizedUpdateError } from './protocol';
 import type { Room, SharingState as Rooms } from './room';
 import { RoomFamily } from './room-family';
@@ -260,6 +260,7 @@ async function offerLinked(project: string, valid: () => boolean) {
 
 export const sharing = {
   ownedPulses: () => ownedPulses(family.get, ownerId()),
+  ownedThumbnail: (project: string) => ownedThumbnail(family.get, ownerId(), project),
   offerLinked,
   existingLinked(project: string, owner: string) {
     const current = family.get(project)?.getSnapshot().current;

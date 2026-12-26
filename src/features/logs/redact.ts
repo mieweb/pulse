@@ -85,7 +85,7 @@ export function redactEntry(text: string): string {
 export function redact(text: string): string {
   // Drop the full private catalog or handoff if a native diagnostic includes a frame.
   return text
-    .replace(/library\/1\/\{[^\r\n]*/g, REDACTED)
+    .replace(/library\/1\/(?:circle\/1\/)?\{[^\r\n]*/g, REDACTED)
     .replace(
       JSON_FIELD,
       (_m, q: string, key: string, sep: string) => `${q}${key}${q}${sep}"${REDACTED}"`,

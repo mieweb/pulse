@@ -60,11 +60,18 @@ describe('redact', () => {
     for (const frame of [
       { type: 'page', title: 'Field notes' },
       { type: 'join', code: 'private' },
+      { type: 'cover', jpeg: 'private' },
     ]) {
       const text = 'library/1/' + JSON.stringify(frame);
       expect(redactEntry('received ' + text)).toBe('received ' + REDACTED);
       expect(redactEntry(JSON.stringify({ data: text }))).not.toMatch(/Field notes|private/);
     }
+  });
+
+  it('removes device contacts and public keys from shared diagnostics', () => {
+    const text = 'library/1/circle/1/{"introduce":{"name":"Work tablet","publicKey":"key"}}';
+    expect(redactEntry('received ' + text)).toBe('received ' + REDACTED);
+    expect(redactEntry(JSON.stringify({ data: text }))).not.toContain('Work tablet');
   });
 
   it('blanks token parameters in links, in the query or the fragment', () => {

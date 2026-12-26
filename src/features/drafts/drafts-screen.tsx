@@ -2,7 +2,6 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Modal,
   Platform,
   Pressable,
@@ -46,13 +45,13 @@ import { useToast } from '@/features/toast/toast-provider';
 import { dropClipJobs } from '@/features/transcription/clip-queue';
 import { DestinationsFloat } from '@/features/upload/pairing/destinations-float';
 import { usePlaceLabels } from '@/features/upload/pairing/use-destinations';
-import { useNow } from '@/hooks/use-now';
 import { useTheme, useThemePreference } from '@/hooks/use-theme';
 import { formatCount } from '@/utils/format';
 import { userMessage } from '@/utils/user-message';
 
 import type { DraftsScreenProps } from './contract';
 import { DraftCard } from './draft-card';
+import { DraftList } from './draft-list';
 import { DraftMenu } from './draft-menu';
 import { PausedUploadSheet } from './paused-upload-sheet';
 
@@ -62,9 +61,6 @@ const DevSeedRow = __DEV__
   ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- must stay conditional (see above)
     (require('@/dev/dev-seed-row') as typeof import('@/dev/dev-seed-row')).DevSeedRow
   : null;
-
-/** How often the cards' date labels ("Just now", "Today, 2:30 PM", …) re-evaluate. */
-const DATE_LABEL_REFRESH_MS = 60_000;
 
 /**
  * Home: the drafts, newest first, with rename, duplicate, delete and `.pulse` import and export,
@@ -94,9 +90,6 @@ export function DraftsScreen({
   };
   // What an unnamed draft recorded for a place is called: that place's label, live from the pool.
   const placeLabels = usePlaceLabels();
-  // One clock for every card's date label, so "Just now" and "Today" move on (and roll over at
-  // midnight) without a DB write.
-  const now = useNow(DATE_LABEL_REFRESH_MS);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [pausedDraftId, setPausedDraftId] = useState<string | null>(null);
   // Name shown ahead of the DB write; dropped once the live query reflects it.
@@ -419,14 +412,11 @@ export function DraftsScreen({
           />
         </View>
       ) : (
-        <FlatList
+        <DraftList
           data={[...incoming, ...visibleDrafts]}
           keyExtractor={(item) => ('owner' in item ? 'incoming:' + item.id : item.id)}
-          contentContainerStyle={[
-            styles.list,
-            { paddingBottom: insets.bottom + Spacing.six + Spacing.four },
-          ]}
-          renderItem={({ item }) => {
+          contentContainerStyle={{ paddingBottom: insets.bottom + Spacing.six + Spacing.four }}
+          renderItem={(item, now) => {
             if ('owner' in item)
               return (
                 <IncomingProjectCard
@@ -810,10 +800,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
-  },
-  list: {
-    paddingHorizontal: Spacing.three,
-    gap: Spacing.two,
   },
   empty: { flex: 1, justifyContent: 'center' },
   fab: {

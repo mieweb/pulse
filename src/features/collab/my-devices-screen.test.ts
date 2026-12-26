@@ -1,5 +1,11 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
-import { createElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import {
+  createElement,
+  useEffect,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { AppState, BackHandler } from 'react-native';
 
 import { useScreenFocusEffect } from '@/core/navigation/focus';
@@ -25,16 +31,97 @@ jest.mock('react', () => ({
   ...jest.requireActual<typeof import('react')>('react'),
   useState: mockState,
   useRef: (current: unknown) => mockState({ current })[0],
+  useEffect: jest.fn(),
 }));
+let mockVisible: (ids: string[]) => void;
+type ListItem = { id: string };
 jest.mock('react-native', () => ({
   AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
   BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
-  View: () => null,
+  View: ({ children }: { children: ReactNode }) => children,
+  KeyboardAvoidingView: ({ children }: { children: ReactNode }) => children,
+  Platform: { OS: 'ios' },
+  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+  TextInput: ({ value, onChangeText }: ComponentProps<typeof Field>) => {
+    mockEditName = onChangeText;
+    return value;
+  },
+  Pressable: ({
+    testID,
+    onPress,
+    disabled,
+    children,
+  }: {
+    testID: string;
+    onPress: () => void;
+    disabled: boolean;
+    children: ReactNode;
+  }) => {
+    if (!disabled) mockButtons.set(testID, onPress);
+    return children;
+  },
+  FlatList: ({
+    data,
+    renderItem,
+    onViewableItemsChanged,
+    ListEmptyComponent,
+  }: {
+    data: ListItem[];
+    renderItem: (row: { item: ListItem }) => ReactElement;
+    onViewableItemsChanged: (event: { viewableItems: { item: ListItem }[] }) => void;
+    ListEmptyComponent: ReactNode;
+  }) => {
+    mockVisible = (ids) =>
+      onViewableItemsChanged({
+        viewableItems: data.filter((item) => ids.includes(item.id)).map((item) => ({ item })),
+      });
+    const { cloneElement } = jest.requireActual<typeof import('react')>('react');
+    return data.length
+      ? data.map((item) => cloneElement(renderItem({ item }), { key: item.id }))
+      : ListEmptyComponent;
+  },
   useWindowDimensions: () => ({ height: 667, fontScale: 1 }),
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+}));
+jest.mock('expo-image', () => ({
+  Image: ({ source, cachePolicy }: { source: { uri: string }; cachePolicy: string }) =>
+    `${source.uri} (cache: ${cachePolicy})`,
+}));
+jest.mock('@/components/icon', () => ({ Icon: ({ name }: { name: string }) => name }));
+jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}) }));
+jest.mock('@/hooks/use-now', () => ({ useNow: () => 10_000 }));
+jest.mock('@/hooks/use-thumbnail', () => ({
+  useThumbnail: () => {
+    throw new Error('Remote cards must not resolve local files');
+  },
+}));
+jest.mock('@/components/themed-view', () => ({
+  ThemedView: ({ children }: { children: ReactNode }) => children,
+}));
+type Button = { label: string; testID: string; onPress: () => void };
+jest.mock('@/components/primary-button', () => ({
+  PrimaryButton: ({ label, testID, onPress }: Button) => {
+    mockButtons.set(testID, onPress);
+    return label;
+  },
+}));
+jest.mock('@/components/button-pair', () => ({
+  ButtonPair: ({ primary, secondary }: { primary: Button; secondary: Button }) => {
+    mockButtons.set('back', secondary.onPress);
+    mockButtons.set(primary.testID, primary.onPress);
+    return [secondary.label, primary.label];
+  },
 }));
 jest.mock('expo-localization', () => ({ getCalendars: () => [] }));
 jest.mock('expo-device', () => ({ modelName: 'iPhone', deviceName: 'Private full name' }));
-jest.mock('@/constants/theme', () => ({ MaxTextScale: 1.79 }));
+jest.mock('@/constants/theme', () => ({
+  MaxTextScale: 1.79,
+  Spacing: {},
+  Radius: {},
+  CardShadow: {},
+}));
 jest.mock('@/core/navigation/focus', () => ({ useScreenFocusEffect: jest.fn() }));
 jest.mock('@/components/themed-text', () => ({
   ThemedText: ({ children }: { children: ReactNode }) => children,
@@ -58,6 +145,7 @@ jest.mock('./sharing-controls', () => ({
   },
 }));
 const mockSnapshot: {
+  needsSetup?: boolean;
   devices: { id: string; name: string; connected: boolean; allowBrowse: boolean }[];
   error: string | null;
 } = { devices: [], error: null };
@@ -66,12 +154,14 @@ jest.mock('./device-links', () => ({
     start: jest.fn(),
     unlink: jest.fn(),
     setBrowseAccess: jest.fn(),
+    enableExisting: jest.fn(),
     getSnapshot: () => mockSnapshot,
   },
 }));
 jest.mock('./linked-library', () => ({
   linkedLibrary: {
     browse: jest.fn(),
+    thumbnail: jest.fn(),
     pull: jest.fn(),
     cancel: jest.fn(),
     subscribe: jest.fn(() => jest.fn()),
@@ -124,6 +214,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSlots = [];
   mockSnapshot.devices = [];
+  mockSnapshot.needsSetup = false;
   mockSnapshot.error = null;
   mockNearby.available = true;
   render({ kind: 'idle' });
@@ -150,7 +241,9 @@ it('offers only after an explicit tap, with an editable public name', () => {
   expect(mockNearby.approve).not.toHaveBeenCalled();
   mockButtons.get('devices.match')!();
   expect(mockNearby.approve).toHaveBeenCalledTimes(1);
-  expect(render({ kind: 'sent' })).toContain('Device linked');
+  mockSnapshot.devices = [{ id: 'linked', name: 'Tablet', connected: true, allowBrowse: true }];
+  expect(render({ kind: 'sent', linkedId: 'linked' })).toContain('Browse Pulses');
+  expect(tap('devices.browseLinked')).toContain('Looking for Pulses');
   mockButtons.get('back')!();
   expect(render()).toContain('My Devices');
 });
@@ -299,19 +392,42 @@ it('keeps access private until the owner agrees and allows stopping new access o
 });
 
 const drafts = [
-  { id: 'a', title: 'Interview', lastModified: 1 },
-  { id: 'b', title: 'City tour', lastModified: 2 },
+  {
+    id: 'a',
+    title: 'Interview',
+    lastModified: 1,
+    segmentCount: 2,
+    durationMs: 3000,
+    hasThumbnail: true,
+  },
+  {
+    id: 'b',
+    title: 'City tour',
+    lastModified: 2,
+    segmentCount: 1,
+    durationMs: 220,
+    hasThumbnail: false,
+  },
 ];
 
-it('searches and pages through remote Pulses, then hands one pull to normal Sharing', async () => {
+it('shows the full Home-style list, searches and hands one pull to normal Sharing', async () => {
   jest.mocked(linkedLibrary.browse).mockResolvedValueOnce(drafts);
   jest.mocked(linkedLibrary.pull).mockResolvedValueOnce('joined');
   expect(chooseTablet(true)).toContain('Looking for Pulses');
   const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
   await Promise.resolve();
   expect(linkedLibrary.browse).toHaveBeenCalledWith('paired');
-  expect(render()).toContain('Interview');
-  expect(tap('devices.moreProjects')).toContain('City tour');
+  const list = render();
+  expect(list).toContain('2 Pulses');
+  expect(list).toContain('Interview');
+  expect(list).toContain('2 clips · 0:03 · Just now');
+  expect(list).toContain('City tour');
+  expect(list).toContain('1 clip · 0:01 · Just now');
+  expect(list).toContain('video.fill');
+  expect(list).not.toContain('More Pulses');
+  expect(mockButtons.has('devices.manage')).toBe(true);
+  expect(mockButtons.has('devices.refresh')).toBe(true);
+  expect(mockButtons.has('back')).toBe(true);
   mockEditName!('missing');
   expect(render()).toContain('No matches');
   mockEditName!('INTER');
@@ -330,6 +446,42 @@ it('searches and pages through remote Pulses, then hands one pull to normal Shar
     onClose,
     onOpenDraft,
   });
+  blur?.();
+});
+
+it('loads only visible remote covers into memory and ignores stale results', async () => {
+  const pending = Promise.withResolvers<string>();
+  jest.mocked(linkedLibrary.browse).mockResolvedValueOnce(drafts);
+  jest
+    .mocked(linkedLibrary.thumbnail)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce('data:image/jpeg;base64,new');
+  chooseTablet(true);
+  const blur = jest.mocked(useScreenFocusEffect).mock.lastCall![0]();
+  await Promise.resolve();
+  const runCoverEffects = () =>
+    jest
+      .mocked(useEffect)
+      .mock.calls.slice(-2)
+      .map(([effect]) => effect());
+  render();
+  runCoverEffects();
+  expect(linkedLibrary.thumbnail).not.toHaveBeenCalled();
+  mockVisible(['a', 'b']);
+  render();
+  const cleanups = runCoverEffects();
+  expect(linkedLibrary.thumbnail).toHaveBeenCalledTimes(1);
+  expect(linkedLibrary.thumbnail).toHaveBeenCalledWith('paired', 'a');
+  mockVisible([]);
+  cleanups.forEach((cleanup) => cleanup?.());
+  pending.resolve('data:image/jpeg;base64,old');
+  await pending.promise;
+  expect(render()).not.toContain('data:image');
+  mockVisible(['a']);
+  render();
+  runCoverEffects();
+  await Promise.resolve();
+  expect(render()).toContain('data:image/jpeg;base64,new (cache: none)');
   blur?.();
 });
 
@@ -379,4 +531,15 @@ it('cancels an unfinished pull on dismissal and ignores late success', async () 
   await pull.promise;
   expect(render()).toContain('My Devices');
   expect(SharingScreen).not.toHaveBeenCalled();
+});
+
+it('offers setup in My Devices only for an older link and explains access before confirmation', () => {
+  mockSnapshot.needsSetup = true;
+  expect(render()).toContain('Connect my devices');
+  tap('devices.enableExisting');
+  expect(deviceLinks.enableExisting).toHaveBeenCalledTimes(1);
+  tap('devices.link');
+  const confirm = render({ kind: 'verify', code: '123456' });
+  expect(confirm).toContain('original recordings');
+  expect(confirm).toContain('connect to each other');
 });

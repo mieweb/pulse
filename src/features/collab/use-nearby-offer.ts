@@ -32,7 +32,8 @@ export const deviceOffersAvailable =
   typeof native?.browseDevices === 'function' && typeof native.offerDevice === 'function';
 
 type State =
-  | { kind: 'idle' | 'offering' | 'sending' | 'sent' | 'declined' | 'ended' }
+  | { kind: 'idle' | 'offering' | 'sending' | 'declined' | 'ended' }
+  | { kind: 'sent'; linkedId?: string }
   | { kind: 'requesting' | 'joining' }
   | { kind: 'browsing'; offers: readonly Offer[] }
   | { kind: 'request'; name: string; code: string }
@@ -102,8 +103,8 @@ function createSession(device: boolean) {
     deviceCode = code;
     publish({ kind: 'joining' });
     try {
-      await deviceLinks.link(code, peerName, !!owner);
-      if (session === id) finish({ kind: 'sent' });
+      const linkedId = await deviceLinks.link(code, peerName, !!owner);
+      if (session === id) finish({ kind: 'sent', linkedId });
     } catch (error) {
       if (session === id)
         finish(error instanceof Error ? { kind: 'error', message: error.message } : failure);

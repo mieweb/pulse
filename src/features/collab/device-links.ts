@@ -2,12 +2,25 @@ import type { AppStateStatus } from 'react-native';
 import * as z from 'zod/v4-mini';
 
 import { identifier, key, memberSchema, validOfferName, type Key } from './access';
+import { deviceAgreement, type DeviceAgreement } from './device-agreement';
 import { deviceNearby, type NearbyEvent, type NearbyTransport } from './nearby';
 import { ownerId, readPrivateRecord, savePrivateRecord } from './private-record';
 
 const lifetime = 120_000;
 const invalid = 'Couldn’t link these devices. Try again on both devices.';
 const storageError = 'Couldn’t open your device links. Unlock this device and try again.';
+// An extension of the private library channel. Earlier library clients safely ignore it.
+const circlePrefix = 'library/1/circle/1/';
+const publicKey = memberSchema.shape.secret;
+const contact = z.strictObject({
+  id: identifier,
+  name: z.string().check(z.refine(validOfferName)),
+  publicKey,
+});
+const circleMessage = z.union([
+  z.strictObject({ publicKey: z.nullable(publicKey) }),
+  z.strictObject({ introduce: contact }),
+]);
 const device = z.strictObject({
   id: identifier,
   name: z.string().check(z.refine(validOfferName)),
@@ -15,6 +28,10 @@ const device = z.strictObject({
   secret: memberSchema.shape.secret,
   listen: z.boolean(),
   allowBrowse: z.optional(z.boolean()),
+  // Older links never consented to introductions. Only share confirmed contacts.
+  circle: z.optional(z.boolean()),
+  publicKey: z.optional(publicKey),
+  via: z.optional(identifier),
   // A staged link may expire. Once we send a durable receipt the peer may
   // already be using this key, even if its own receipt never reached us.
   enrollment: z.optional(z.union([z.strictObject({ expires: z.int() }), z.literal('committed')])),
@@ -22,6 +39,8 @@ const device = z.strictObject({
 const record = z.strictObject({
   version: z.literal(1),
   devices: z.array(device),
+  privateKey: z.optional(memberSchema.shape.secret),
+  blocked: z.optional(z.array(identifier)),
   pending: z.optional(device),
 });
 type Device = z.infer<typeof device>;
@@ -29,6 +48,7 @@ type Store = { load(): unknown; save(value: z.infer<typeof record>): void; ident
 type Snapshot = {
   devices: readonly { id: string; name: string; connected: boolean; allowBrowse: boolean }[];
   error: string | null;
+  needsSetup?: boolean;
 };
 type Pending = Key & {
   code: string;
@@ -37,7 +57,7 @@ type Pending = Key & {
   name: string;
   listen: boolean;
   timer: ReturnType<typeof setTimeout>;
-  resolve(): void;
+  resolve(id: string): void;
   reject(error: Error): void;
 };
 
@@ -59,6 +79,8 @@ export function parseDeviceInvitation(code: string) {
 export class DeviceLinks {
   private devices?: Device[];
   private library?: (id: string, data: string) => void;
+  private privateKey?: string;
+  private blocked: string[] = [];
   private cleanupPending = false;
   private pending?: Pending;
   private active = true;
@@ -74,6 +96,7 @@ export class DeviceLinks {
   constructor(
     private net: NearbyTransport,
     private store: Store,
+    private agreement: DeviceAgreement | undefined = deviceAgreement,
   ) {}
 
   getSnapshot = () => this.snapshot;
@@ -100,8 +123,140 @@ export class DeviceLinks {
   setBrowseAccess(id: string, allowBrowse: boolean) {
     const peer = this.devices?.find((d) => d.id === id && !d.enrollment);
     if (!this.devices || !peer) throw new Error(invalid);
-    this.save(this.devices.map((d) => (d === peer ? { ...d, allowBrowse } : d)));
+    // On older links the per-device switch grants browsing only. Introducing other
+    // devices requires the separate, visible Connect my devices action.
+    const next = { ...peer, allowBrowse };
+    this.updatePeer(peer, next);
     this.publish();
+    this.announce(next);
+  }
+
+  // A single, visible opt-in for older installations. Never undo a previous Stop browsing.
+  enableExisting() {
+    if (!this.devices) return;
+    try {
+      this.save(
+        this.devices.map((peer) =>
+          peer.enrollment || peer.circle
+            ? peer
+            : { ...peer, circle: true, allowBrowse: peer.allowBrowse ?? true },
+        ),
+      );
+      this.publish();
+      for (const peer of this.devices) this.announce(peer);
+    } catch {
+      this.publish(storageError);
+    }
+  }
+
+  // Delete provisional links with their sponsor. Completed links have their own independent
+  // trust relationship. A removed ID stays blocked until an in-person comparison succeeds.
+  private updatePeer(peer: Device, next?: Device) {
+    const removed = this.devices!.filter(
+      (d) => d.via === peer.id && (!next?.allowBrowse || !next.publicKey),
+    );
+    const rest = this.devices!.filter((d) => !removed.includes(d));
+    this.save(
+      next ? rest.map((d) => (d === peer ? next : d)) : rest.filter((d) => d !== peer),
+      next ? this.blocked : [...new Set([...this.blocked, peer.id])],
+    );
+    for (const d of removed) this.stop(d.channel);
+  }
+
+  private sendCircle(peer: Device, frame: z.infer<typeof circleMessage>) {
+    if (this.connections.get(peer.channel) !== 'connected') return;
+    try {
+      this.net.send(peer.channel, circlePrefix + JSON.stringify(frame));
+    } catch {
+      // A dropped introduction is retried when the authenticated connection reopens.
+    }
+  }
+
+  private announce(peer: Device) {
+    if (
+      !this.agreement ||
+      !peer.circle ||
+      peer.enrollment ||
+      this.connections.get(peer.channel) !== 'connected'
+    )
+      return;
+    if (!this.privateKey) this.save(this.devices!, this.blocked, key().secret);
+    this.sendCircle(peer, {
+      publicKey: peer.allowBrowse ? this.agreement.publicKey(this.privateKey!) : null,
+    });
+  }
+
+  private circle(peer: Device, text: string) {
+    if (!this.agreement || !peer.circle || !this.privateKey || !this.devices || text.length > 1024)
+      return;
+    let frame: z.infer<typeof circleMessage>;
+    try {
+      frame = circleMessage.parse(JSON.parse(text));
+    } catch {
+      return;
+    }
+    if ('publicKey' in frame) {
+      const publicKey = frame.publicKey ?? undefined;
+      if (publicKey && peer.publicKey && publicKey !== peer.publicKey) return;
+      const sender = { ...peer, publicKey };
+      if (publicKey !== peer.publicKey) {
+        this.updatePeer(peer, sender);
+        // The first announcement may have arrived before the other end enabled its old link.
+        if (publicKey) this.announce(sender);
+      }
+      if (!sender.allowBrowse || !publicKey) return;
+      // Each side learns only the other's public contact. An offline peer gets the same
+      // introduction on its next authenticated reconnect. Never forward a channel key.
+      for (const other of this.devices) {
+        if (
+          other.id === sender.id ||
+          !other.circle ||
+          !other.publicKey ||
+          other.enrollment ||
+          !other.allowBrowse
+        )
+          continue;
+        this.sendCircle(sender, {
+          introduce: { id: other.id, name: other.name, publicKey: other.publicKey },
+        });
+        this.sendCircle(other, { introduce: { id: sender.id, name: sender.name, publicKey } });
+      }
+      return;
+    }
+    const { id, name, publicKey } = frame.introduce;
+    const local = this.store.identity();
+    if (
+      !peer.allowBrowse ||
+      !peer.publicKey ||
+      id === local ||
+      this.blocked.includes(id) ||
+      this.devices.some((d) => d.id === id || d.publicKey === publicKey) ||
+      this.devices.filter((d) => d.via).length >= 32
+    )
+      return;
+    let pair: Key;
+    try {
+      pair = this.agreement.pair(this.privateKey, local, publicKey, id);
+    } catch {
+      return;
+    }
+    if (this.connections.has(pair.channel) || this.devices.some((d) => d.channel === pair.channel))
+      return;
+    // Both endpoints derive the same dedicated credential. A referral alone never permits
+    // browsing. The new peer still has to prove possession and finish the receipt handshake.
+    const next = {
+      ...pair,
+      id,
+      name,
+      publicKey,
+      listen: local < id,
+      allowBrowse: true,
+      circle: true,
+      via: peer.id,
+      enrollment: { expires: Date.now() + 24 * 60 * 60_000 },
+    };
+    this.save([...this.devices, next]);
+    this.start();
   }
 
   private publish(error: string | null = this.snapshot.error) {
@@ -115,6 +270,9 @@ export class DeviceLinks {
           connected: this.connections.get(channel) === 'connected',
         })),
       error,
+      ...((this.devices ?? []).some((d) => !d.enrollment && !d.circle && d.allowBrowse !== false)
+        ? { needsSetup: true }
+        : {}),
     };
     this.listeners.forEach((listener) => listener());
   }
@@ -124,22 +282,28 @@ export class DeviceLinks {
     try {
       if (!this.devices) {
         const saved = this.store.load();
-        const { devices, pending } =
-          saved === null ? { devices: [], pending: undefined } : record.parse(saved);
+        const parsed = record.parse(saved === null ? { version: 1, devices: [] } : saved);
+        const { devices, pending } = parsed;
+        this.privateKey = parsed.privateKey;
+        this.blocked = parsed.blocked ?? [];
         if (
           new Set(devices.map((d) => d.channel)).size !== devices.length ||
           new Set(devices.map((d) => d.id)).size !== devices.length
         )
           throw new Error();
         // The old preview's pending record has no deadline or commit protocol.
-        const live = devices.filter(
-          (d) => typeof d.enrollment !== 'object' || d.enrollment.expires > Date.now(),
-        );
-        if (pending || live.length !== devices.length)
-          this.store.save({ version: 1, devices: live });
-        this.devices = live;
+        this.cleanupPending = !!pending;
+        this.devices = devices;
       }
-      if (this.cleanupPending) this.save(this.devices);
+      // Suspension cancels cleanup timers. Expire uncommitted introductions before
+      // reopening their native channels, including on a warm resume.
+      const expired = this.devices.filter(
+        (d) => typeof d.enrollment === 'object' && d.enrollment.expires <= Date.now(),
+      );
+      if (this.cleanupPending || expired.length) {
+        this.save(this.devices.filter((d) => !expired.includes(d)));
+        for (const peer of expired) this.stop(peer.channel);
+      }
       this.unsubscribe ??= this.net.subscribe(this.receive);
       for (const peer of this.devices) {
         if (this.connections.has(peer.channel)) continue;
@@ -178,7 +342,7 @@ export class DeviceLinks {
     this.connections.set(peer.channel, 'waiting');
   }
 
-  async link(code: string, name: string, listen: boolean): Promise<void> {
+  async link(code: string, name: string, listen: boolean): Promise<string> {
     const { channel, secret, expires } = parseDeviceInvitation(code);
     this.start();
     if (
@@ -205,8 +369,15 @@ export class DeviceLinks {
     if (this.pending?.code === code) this.disconnect(this.pending.channel);
   }
 
-  private save(devices: Device[]) {
-    this.store.save({ version: 1, devices });
+  private save(devices: Device[], blocked = this.blocked, privateKey = this.privateKey) {
+    this.store.save({
+      version: 1,
+      devices,
+      ...(privateKey && { privateKey }),
+      ...(blocked.length && { blocked }),
+    });
+    this.blocked = blocked;
+    this.privateKey = privateKey;
     this.devices = devices;
     this.cleanupPending = false;
   }
@@ -274,7 +445,7 @@ export class DeviceLinks {
   unlink(id: string) {
     const peer = this.devices?.find((d) => d.id === id);
     if (!peer || !this.devices) return;
-    this.save(this.devices.filter((d) => d.id !== id));
+    this.updatePeer(peer);
     const state = this.connections.get(peer.channel);
     if (state === 'identified' || state === 'committed' || state === 'connected')
       this.notifyUnlink(peer.channel);
@@ -302,11 +473,15 @@ export class DeviceLinks {
       const saved = this.devices.find((d) => d.channel === channel);
       const peer = saved ?? pending?.replacement;
       if (state === 'connected' && saved && !saved.enrollment && data?.startsWith('library/1/')) {
-        this.library?.(saved.id, data.slice('library/1/'.length));
+        if (data.startsWith(circlePrefix)) this.circle(saved, data.slice(circlePrefix.length));
+        else this.library?.(saved.id, data.slice('library/1/'.length));
         return;
       }
       if (data === 'unlink') {
-        if (saved && state !== 'open') this.save(this.devices.filter((d) => d.channel !== channel));
+        if (saved && state !== 'open') {
+          if (saved.enrollment) this.save(this.devices.filter((d) => d !== saved));
+          else this.updatePeer(saved);
+        }
         this.rejectPending(channel);
         this.stop(channel);
         return this.publish();
@@ -324,7 +499,16 @@ export class DeviceLinks {
               'Already linked. Unlink the old connection on both devices first.',
             );
           const { name, secret, listen, expires } = pending;
-          const candidate = { id, name, channel, secret, listen, enrollment: { expires } };
+          const candidate = {
+            id,
+            name,
+            channel,
+            secret,
+            listen,
+            allowBrowse: true,
+            circle: true,
+            enrollment: { expires },
+          };
           // The peer may have completed the original link and reject this retry.
           // Keep its recoverable key until both sides accept the replacement.
           if (previous) pending.replacement = candidate;
@@ -337,9 +521,12 @@ export class DeviceLinks {
           if (peer.enrollment.expires <= Date.now()) return this.disconnect(channel);
           const previous = this.devices.find((d) => d.id === peer.id);
           if (previous && !previous.enrollment) return this.disconnect(channel);
+          // The other endpoint can keep this link as soon as it receives our durable
+          // receipt. Losing the last reply must not leave recovery tied to the sponsor.
+          const { via: _via, ...independent } = peer;
           this.save([
             ...this.devices.filter((d) => d !== previous),
-            { ...peer, enrollment: 'committed' },
+            { ...independent, enrollment: 'committed' },
           ]);
           if (previous && previous.channel !== channel) this.stop(previous.channel);
           this.cancelRecovery(channel);
@@ -347,17 +534,21 @@ export class DeviceLinks {
         this.connections.set(channel, 'committed');
         this.net.send(channel, 'committed');
       } else if (state === 'committed' && data === 'committed' && saved) {
+        const { enrollment: _enrollment, via: _via, ...confirmed } = saved;
         if (saved.enrollment) {
-          const { enrollment: _enrollment, ...confirmed } = saved;
-          this.save(this.devices.map((d) => (d === saved ? confirmed : d)));
+          this.save(
+            this.devices.map((d) => (d === saved ? confirmed : d)),
+            this.blocked.filter((id) => id !== saved.id),
+          );
         }
         if (pending) {
           this.pending = undefined;
           clearTimeout(pending.timer);
-          pending.resolve();
+          pending.resolve(saved.id);
         }
         this.connections.set(channel, 'connected');
         this.publish();
+        this.announce(confirmed);
       } else this.disconnect(channel);
     } catch {
       this.disconnect(channel);

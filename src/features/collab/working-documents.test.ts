@@ -23,7 +23,7 @@ import { PulseDocument } from './document';
 import { readEditorRows } from './draft-bridge';
 import { beatMetadata, projectMetadata } from './editor-metadata';
 import { originals, projectFolder } from './originals';
-import { ownedPulses } from './owned-pulses';
+import { ownedPulses, ownedThumbnail } from './owned-pulses';
 import { digest, Replica, type EditorRevision } from './replica';
 import { rewindTimeline } from './timeline-change';
 import { Room } from './room';
@@ -968,7 +968,16 @@ it('lists only active personal drafts and rooms hosted by the local owner, using
   db.insert(localSettings)
     .values({ key: 'nearby.editor.' + 'e'.repeat(32), value: '{' })
     .run();
-  expect(list()).toEqual([{ id: project, title: 'Original', lastModified: expect.any(Number) }]);
+  expect(list()).toEqual([
+    {
+      id: project,
+      title: 'Original',
+      lastModified: expect.any(Number),
+      segmentCount: 2,
+      durationMs: expect.any(Number),
+      hasThumbnail: false,
+    },
+  ]);
   expect(ownedPulses(() => undefined, owner.id, 'a'.repeat(32))).toEqual([]);
   const published = db.transaction(() => enrollDocument('test', owner));
   // Do not assume an orphaned or still-restoring shared draft belongs to this installation.
@@ -1030,4 +1039,29 @@ it('selects the right draft when local Collaborate races a pull, and rechecks co
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('matches the Home duration and reads only a bounded local cover for the requested owner draft', async () => {
+  await start();
+  const project = doc('test').revision.id;
+  const cover = 'drafts/test/segments/legacy.thumb.jpg';
+  const file = new File(absolutize(cover));
+  file.write(Uint8Array.of(255, 216, 255, 0));
+  db.update(segments)
+    .set({ thumbnail: cover, editedDurationMs: 1275, holdEndMs: 400 })
+    .where(eq(segments.draftId, 'test'))
+    .run();
+  const fetch = () => ownedThumbnail(() => undefined, owner.id, project);
+  const list = () => ownedPulses(() => undefined, owner.id);
+  expect(list()[0]).toMatchObject({ segmentCount: 2, durationMs: 3350, hasThumbnail: true });
+  expect(JSON.stringify(list())).not.toContain('legacy');
+  expect(fetch()).toBe('/9j/AA==');
+  expect(ownedThumbnail(() => undefined, owner.id, 'a'.repeat(32))).toBeUndefined();
+  file.write(new Uint8Array(100_000));
+  expect(fetch()).toBeUndefined();
+  file.write('non-jpeg');
+  expect(fetch()).toBeUndefined();
+  db.update(segments).set({ thumbnail: 'drafts/other/segments/legacy.thumb.jpg' }).run();
+  expect(list()[0].hasThumbnail).toBe(false);
+  expect(fetch()).toBeUndefined();
 });
