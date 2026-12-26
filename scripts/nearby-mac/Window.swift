@@ -7,6 +7,7 @@ private struct Snapshot: Decodable {
   var projects: [Project] = []
   var current: Session?
   var error: String?
+  var fatal: Bool?
 }
 
 private struct Project: Decodable, Identifiable {
@@ -17,6 +18,7 @@ private struct Session: Decodable, Identifiable {
   let id, owner, role, status: String
   let host, folder: String?
   let left: Bool
+  let recovered: Bool?
   let hosting, canUndo, canRedo: Bool
   let peers: [Peer]
   let revision: Revision
@@ -246,6 +248,7 @@ final class PendingSave {
 // The bundled service owns the document and all credentials. Never echo either pipe.
 @MainActor
 private final class DesktopService: ObservableObject {
+  private let movieSave = PendingSave()
   @Published private(set) var state = Snapshot()
   @Published private(set) var failure: String?
   let people = RoomPeople()
@@ -258,13 +261,14 @@ private final class DesktopService: ObservableObject {
   private func fail(_ message: String) {
     failure = message
     save.fail(message)
+    movieSave.fail(message)
   }
 
   func start() {
     guard process == nil else { return }
     guard let node = Bundle.main.url(forResource: "node", withExtension: nil),
           let service = Bundle.main.url(forResource: "service", withExtension: "cjs") else {
-      failure = "The nearby service is missing. Reinstall Pulse Nearby."
+      failure = "The nearby service is missing. Reinstall the app."
       return
     }
     // A service exit during an edit must surface as a failed write, not a SIGPIPE crash.
@@ -272,16 +276,23 @@ private final class DesktopService: ObservableObject {
     let child = Process()
     let output = Pipe()
     child.executableURL = node
+    #if PULSE_DESKTOP
+    // The signed recorder needs no JIT exception for the collaboration process.
+    child.arguments = ["--jitless", service.path]
+    #else
     child.arguments = [service.path]
+    #endif
     child.environment = ProcessInfo.processInfo.environment.filter {
       $0.key != "NODE_OPTIONS" && $0.key != "NODE_PATH"
     }
+    // Keep the service in the app user’s library even if the launcher overrides HOME.
+    child.environment?["HOME"] = NSHomeDirectory()
     child.currentDirectoryURL = service.deletingLastPathComponent()
     child.standardInput = input
     child.standardOutput = output
     child.standardError = FileHandle.nullDevice
     do { try child.run() } catch {
-      failure = "Could not start the nearby service. Reopen Pulse Nearby."
+      failure = "Could not start the nearby service. Quit and reopen the app."
       return
     }
     process = child
@@ -292,6 +303,7 @@ private final class DesktopService: ObservableObject {
           let data = Data(line.utf8)
           if let reply = try? JSONDecoder().decode(SaveReply.self, from: data) {
             self?.save.receive(reply)
+            self?.movieSave.receive(reply)
             continue
           }
           if let activity = try? JSONDecoder().decode(RoomActivity.self, from: data) {
@@ -302,6 +314,10 @@ private final class DesktopService: ObservableObject {
             self?.fail("Could not read an update from the nearby service.")
             continue
           }
+          if state.fatal == true, let message = state.error {
+            self?.fail(message)
+            return
+          }
           if state.current?.id != self?.state.current?.id || state.current?.left == true {
             self?.people.activity = nil
           }
@@ -311,7 +327,7 @@ private final class DesktopService: ObservableObject {
       } catch {}
       if !Task.isCancelled {
         self?.people.activity = nil
-        self?.fail("The nearby service stopped. Reopen Pulse Nearby.")
+        self?.fail("The nearby service stopped. Quit and reopen the app.")
       }
     }
   }
@@ -319,11 +335,17 @@ private final class DesktopService: ObservableObject {
   func stop() {
     reader?.cancel()
     try? input.fileHandleForWriting.close()
-    if let process, process.isRunning { process.terminate() }
+    // EOF disposes the rooms and closes the transport. Keep the parent responsive.
+    if let process {
+      self.process = nil
+      DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+        if process.isRunning { process.terminate() }
+      }
+    }
   }
 
   func send(_ op: String, _ fields: [String: Any] = [:]) {
-    guard process?.isRunning == true else { return fail("The nearby service stopped. Reopen Pulse Nearby.") }
+    guard process?.isRunning == true else { return fail("The nearby service stopped. Quit and reopen the app.") }
     var command = fields
     command["op"] = op
     guard var line = try? JSONSerialization.data(withJSONObject: command) else {
@@ -333,7 +355,7 @@ private final class DesktopService: ObservableObject {
     let message = line
     writes.async { [weak self, handle = input.fileHandleForWriting] in
       do { try handle.write(contentsOf: message) } catch {
-        Task { @MainActor in self?.fail("Could not send the command. Reopen Pulse Nearby.") }
+        Task { @MainActor in self?.fail("Could not send the command. Quit and reopen the app.") }
       }
     }
   }
@@ -358,17 +380,89 @@ private final class DesktopService: ObservableObject {
                   "version": session.revision.version])
   }
 
-  func addVideo(_ url: URL, project: String) async {
+  func addVideo(_ url: URL, project: String, recordingIdentity: String? = nil,
+                finish: ((String?) -> Void)? = nil) async {
     do {
       let duration = try await pictureDurationMs(AVURLAsset(url: url))
-      guard state.current?.id == project, state.current?.left == false else { return }
-      send("addVideo", ["project": project, "path": url.path, "durationMs": duration])
+      guard state.current?.id == project, state.current?.left == false, state.current?.recovered != true else {
+        finish?("The shared Pulse changed. Select it again.")
+        return
+      }
+      var fields: [String: Any] = ["project": project, "path": url.path, "durationMs": duration]
+      if let recordingIdentity { fields["recordingIdentity"] = recordingIdentity }
+      if let finish { fields["requestId"] = movieSave.begin(finish) }
+      send("addVideo", fields)
     } catch {
-      failure = "Could not read this video. Choose a playable local movie."
+      let message = "Could not read this video. Choose a playable local movie."
+      if let finish { finish(message) } else { failure = message }
     }
   }
 }
 
+#if PULSE_DESKTOP
+// Pulse Desktop supplies the window. The editor, service and project storage are shared
+// with the standalone companion and never pass through the recorder webview.
+@MainActor
+final class SharedLibrary {
+  private let service = DesktopService()
+  let handoff = RecordingHandoff()
+
+  func start() { service.start() }
+  func stop() { service.stop() }
+  var view: some View {
+    VStack(spacing: 0) {
+      HandoffBar(handoff: handoff)
+      LibraryView()
+    }
+    .environmentObject(service)
+    .frame(minWidth: 940, minHeight: 610)
+  }
+}
+
+private struct HandoffBar: View {
+  @EnvironmentObject var service: DesktopService
+  @ObservedObject var handoff: RecordingHandoff
+
+  var body: some View {
+    if let clip = handoff.clip {
+      let current = service.state.current
+      let editable = current?.left == false && current?.recovered != true && service.failure == nil
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Image(systemName: "film.stack")
+          Text(clip.url.lastPathComponent).bold().lineLimit(1).truncationMode(.middle)
+          Spacer()
+          if handoff.saving { ProgressView().controlSize(.small) }
+          Button("Cancel") { handoff.cancel() }
+          Button("Add to Pulse…") {
+            if let current, editable {
+              handoff.destination = .init(id: current.id, title: current.revision.title, owner: current.owner)
+            }
+          }.buttonStyle(.borderedProminent).disabled(!editable)
+        }
+        Text(handoff.error ?? (editable ? "Review the destination before sharing this recording."
+                               : "Select a shared Pulse in the sidebar or join one to add a copy of this recording."))
+          .font(.callout).foregroundStyle(handoff.error == nil ? Color.secondary : Color.red)
+      }
+      .disabled(handoff.saving)
+      .padding().background(.bar)
+      .alert(item: $handoff.destination) { target in
+        Alert(title: Text("Add “" + clip.url.lastPathComponent + "” to “" + target.name + "”?"),
+              message: Text(target.owner + " and other editors can keep the entire original recording, even if you remove it later."),
+              primaryButton: .default(Text("Add Recording")) {
+                guard handoff.confirm(clip, target: target, selected: service.state.current?.id) else { return }
+                Task {
+                  await service.addVideo(clip.url, project: target.id, recordingIdentity: clip.identity) {
+                    handoff.finished($0)
+                  }
+                }
+              }, secondaryButton: .cancel())
+      }
+      Divider()
+    }
+  }
+}
+#else
 #if !PULSE_NEARBY_CHECK
 @main
 #endif
@@ -388,6 +482,8 @@ struct PulseNearbyApp: App {
     .defaultSize(width: 1160, height: 750)
   }
 }
+
+#endif
 
 private struct LibraryView: View {
   @EnvironmentObject var service: DesktopService

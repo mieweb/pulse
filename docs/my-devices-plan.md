@@ -10,6 +10,11 @@ comparing six digits. New links automatically enable [browsing](persistence.md#b
 and introduce other trusted devices. Each pair reconnects directly when both apps are open. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single
 draft. Neither choice grants capture or model access.
 
+**Mac test build.** In [Pulse Desktop](../src/features/collab/README.md#shared-pulses-in-pulse-desktop),
+choose **Shared Pulses → Join a Pulse** to accept an invitation for one project. You can
+also confirm a copy of a finished Mac recording into that project. Personal linking and
+**Browse devices** on Mac are still planned. Existing recording remote permissions stay separate.
+
 **Planned.** Add automatic sync settings for selected projects or all owned projects, including
 new ones. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
 

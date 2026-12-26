@@ -1,9 +1,18 @@
 // Three independent service processes, each with its own Swift transport, C++ writer and
 // temporary library. Test-only commands are compiled out of the distributable companion.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, renameSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -117,6 +126,64 @@ function device(name) {
   return d;
 }
 
+// Keep exactly one writer alive after the UI pipe closes and Node is killed.
+// Use the real service and flock helper, with a gate at the writer's entry point.
+async function checkWriterLock(writer) {
+  const bin = mkdtempSync(join(root, 'writer-'));
+  const env = { ...process.env, PULSE_NEARBY_TEST: '1', PULSE_FIXTURE_ROOT: join(bin, 'library') };
+  const service = join(bin, 'service.cjs');
+  copyFileSync(join(app, 'Contents/Resources/service.cjs'), service);
+  copyFileSync(join(app, 'Contents/Resources/commit'), join(bin, 'commit.native'));
+  const gate = `#!/bin/bash
+if [ "$1" = "--lock-library" ]; then exec "$0.native" "$@"; fi
+: > "$0.ready"
+for i in {1..200}; do
+  [ -e "$0.release" ] && exit 0
+  sleep 0.05
+done
+exit 1
+`;
+  writeFileSync(join(bin, 'commit'), gate, { mode: 0o700 });
+  writeFileSync(join(bin, 'nearby'), writer === 'nearby' ? gate : '#!/bin/sh\nexit 0\n', {
+    mode: 0o700,
+  });
+  const reopen = () =>
+    spawnSync(process.execPath, [service], { env, input: '', encoding: 'utf8', timeout: 3000 });
+  const assertBusy = () => {
+    const result = reopen();
+    assert.equal(result.status, 1, result.stderr);
+    const response = JSON.parse(result.stdout);
+    assert.equal(response.fatal, true);
+    assert.match(response.error, /library is busy/);
+  };
+  const child = spawn(process.execPath, [service], { env, stdio: ['pipe', 'ignore', 'inherit'] });
+  const exited = once(child, 'exit');
+  try {
+    if (writer === 'commit')
+      child.stdin.write(JSON.stringify({ op: 'fixture', path: movie }) + '\n');
+    const ready = join(bin, writer + '.ready');
+    for (let i = 0; i < 200 && !existsSync(ready); i++) await delay(25);
+    assert.ok(existsSync(ready), writer + ' did not start');
+    child.stdin.end();
+    assertBusy();
+    child.kill('SIGKILL');
+    assert.equal((await exited)[1], 'SIGKILL');
+    assertBusy();
+  } finally {
+    child.kill('SIGKILL');
+    await exited;
+    writeFileSync(join(bin, writer + '.release'), '');
+  }
+  let result;
+  for (let i = 0; i < 30; i++) {
+    await delay(50);
+    result = reopen();
+    if (result.status === 0) break;
+  }
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  console.log('Library stayed locked through UI and service exit until ' + writer + ' exited.');
+}
+
 async function checkPreviews(phone, editor, id) {
   for (const d of [phone, editor]) {
     d.send('open', { id });
@@ -194,10 +261,13 @@ try {
       '-parse-as-library',
       '-D',
       'PULSE_NEARBY_CHECK',
+      '-D',
+      'PULSE_DESKTOP',
       '-framework',
       'AVKit',
       '-target',
       `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.0`,
+      fileURLToPath(new URL('./DesktopWindow.swift', import.meta.url)),
       fileURLToPath(new URL('./Window.swift', import.meta.url)),
       fileURLToPath(new URL('./WindowCheck.swift', import.meta.url)),
       '-o',
@@ -211,6 +281,8 @@ try {
     [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, '--test'],
     { stdio: 'inherit' },
   );
+  await checkWriterLock('nearby');
+  await checkWriterLock('commit');
   let phone = device('owner');
   const mac = device('mac');
   let editor = device('editor');
@@ -408,7 +480,23 @@ try {
   );
   assert.equal(interrupted.id, first);
   assert.equal(interrupted.revision.beats.length, 1);
-  phone.send('addVideo', fields);
+  const staleRequest = await phone.request('addVideo', { ...fields, project: second });
+  assert.equal(staleRequest.saved, false);
+  assert.match(staleRequest.error, /project changed/);
+  const invalidMovie = await phone.request('addVideo', { ...fields, durationMs: 0 });
+  assert.equal(invalidMovie.saved, false);
+  // Simulate a path being replaced after confirmation, while the Mac reads
+  // duration. Use the real Swift identity, including full-width inode numbers.
+  const identify = () => execFileSync(windowCheck, [path], { encoding: 'utf8' }).trim();
+  const recordingIdentity = identify();
+  renameSync(path, path + '.original');
+  writeFileSync(path, randomBytes(8192));
+  const replaced = await phone.request('addVideo', { ...fields, recordingIdentity });
+  assert.equal(replaced.saved, false);
+  assert.match(replaced.error, /recording changed/);
+  assert.equal(phone.state.revision.beats.length, 1);
+  const imported = await phone.request('addVideo', { ...fields, recordingIdentity: identify() });
+  assert.equal(imported.saved, true);
   await phone.until(
     'import into original project',
     (s) => s?.id === first && s.revision.beats.length === 2,
