@@ -15,6 +15,41 @@ for history, recordings and offline edits. Until then, use
 [Collaborate](persistence.md#edit-a-pulse-together) for each project you want to edit on another
 device. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
 
+## Browse and pull from a linked device
+
+Record on an iPhone, open **Home → + → Browse devices** on an iPad, choose the phone and tap
+a Pulse. The iPad joins that same draft. The phone can stay in Pulse without someone handling
+a second invitation or comparing codes again. Both apps must be open.
+
+- [ ] **Grant access once per direction.** Keep new and existing links private by default.
+      Let the owner allow a specific linked device to browse and join owned drafts. Explain
+      that editors can receive originals and saved history, including deleted footage.
+- [ ] **Browse from Home.** Show connected devices and their available Pulses, with clear
+      offline, empty, denied, incompatible and retry states. Keep access controls reachable.
+- [ ] **Protect the catalog.** Require a completed, authenticated pair and a current grant
+      for both listing and joining. Exclude guest projects. Keep draft details and credentials
+      out of discovery, logs, the clipboard and other peers. Clear stale lists on disconnect
+      or revocation and reject stale requests.
+- [ ] **Pull into the existing editor.** Start or reuse collaboration on the owner, enroll
+      only the requesting editor and resume through normal Sharing. Avoid duplicate drafts
+      and preserve ongoing edits, downloads and unrelated invitations.
+- [ ] **Check connectivity.** Exercise local Wi-Fi and the Apple peer-to-peer path when no
+      access point is available. Wi-Fi must be enabled for direct Apple connections. Keep
+      Android interoperability on a shared network and report its separate limitations.
+- [ ] **Verify and document.** Record automated checks, phone and tablet UI evidence,
+      accessibility coverage and remaining hardware checks in the PR. Document how to stop
+      browsing separately from revoking an existing editor.
+
+### Acceptance checks
+
+- [ ] A third nearby device, an unapproved link and a guest cannot list titles or join by ID.
+      Revoking permission or unlinking stops new access, including requests already in flight.
+- [ ] Pull a private draft and an already shared draft. Edit on both sides, reconnect after
+      offline changes and confirm a single shared timeline and playable recordings.
+- [ ] On a real iPhone and iPad, repeat pairing, browse, pull and sync on shared Wi-Fi and
+      with Wi-Fi enabled but no access point. Check both hands and large text.
+- [ ] Check Android and iOS on a shared network. Record any unverified combination explicitly.
+
 ## Two ways to connect
 
 Choose by the access you want to grant. Pulse Desktop will support both choices. For example, link
