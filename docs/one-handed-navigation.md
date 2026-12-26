@@ -95,6 +95,13 @@ The owner screenshots use silent portrait clips derived from the [development fi
 Those clips opened on a black preview in both builds. The Mac test video rendered on the
 simulator, including during the frame comparison and offline export.
 
+The older consent and invitation screenshots below predate sharing saved edit history. The
+[current owner checkbox](images/undo-delete/consent.png) includes earlier edits, text and
+original recordings, including deleted and trimmed footage. An iPhone 17 simulator running
+iOS 27.3 required this checkbox before enabling **Invite editor**. At Accessibility Medium,
+scrolling revealed the complete checkbox text above the fixed action buttons. The existing-project
+**Share history** confirmation, physical thumb reach and spoken VoiceOver need device checks.
+
 | Operation | Simulator evidence |
 | --- | --- |
 | Share the draft already being edited | [Private editor](images/nearby/timeline/owner-private-editor.png) → [Recording consent](images/nearby/timeline/collaborate.png) → [Private invitation](images/nearby/timeline/invite.png) → [Same editor](images/nearby/timeline/owner-editor.png). The original draft ID and all three beats stayed in place. |
@@ -730,7 +737,8 @@ and Back at y=787. Physical thumb reach remains unverified. [Pairing and recover
 ## Inspecting editor Undo and Redo
 
 Tap **Edit history** between the editor’s Undo and Redo buttons, or hold either arrow to open its list.
-The first row is the next edit that arrow will apply. Tap a row with a timeline location to close
+Private documents open **Timeline** first. Shared documents open **Shared** first. In **Undo** or **Redo**, the first row
+is the next edit that arrow will apply. Tap a row with a timeline location to close
 the sheet and move the playhead to that beat. This works for earlier entries too. A subsequent
 tap on the arrow applies the first step, regardless of which entry you inspected.
 For a caption sentence split or merge, the jump takes you to the word where the boundary changed.
@@ -787,6 +795,40 @@ Close sits below both lists. The simulator used accessibility identifiers and la
 The editor’s Delete button also provides a tap alternative to dragging a clip to the
 recorder’s trash. Recorder drag behavior on hardware, reach with either hand, spoken
 VoiceOver, small screens, Android and RTL remain unverified.
+
+### Restore a deleted clip without undoing later work
+
+Open **Edit history → Undo history** and find the **Delete clip** entry. Tap the **Restore** button
+that names the clip. The sheet closes and the clip returns to the timeline. This adds a new step.
+**Undo** removes just the restored clip. If there are steps in Redo, the sheet warns that restoring
+will clear them.
+
+On an iPhone 17 simulator running iOS 27.3, the test deleted **Interview**, then changed **Opening**
+to 1.2×. The [previous history row](images/undo-delete/restore-before-history.png) only reported
+that Interview was absent. [Restore Interview](images/undo-delete/restore-after-history.png)
+put it back between Opening and Closing and kept the speed change. Undo, Redo and relaunch
+preserved the three original recording files. Three taps on Undo then reversed the restoration,
+the speed change and the deletion in order.
+
+The simulator activated **Restore Interview** by its accessibility identifier at default text and
+[Accessibility Medium](images/undo-delete/restore-after-history-large.png). The button was 354
+points wide at both sizes, directly above **Close** in the lower half. Physical reach with each
+hand, spoken VoiceOver, small screens, RTL and Android remain unverified.
+
+On the same simulator, [Shared](images/undo-delete/shared-history.png) and
+[Shared at Accessibility Medium](images/undo-delete/shared-history-large.png) showed both
+edits made before starting collaboration. **Restore Interview** brought the clip back between
+its neighbors and preserved Opening at 1.2×. The sheet explains that this changes the timeline
+for everyone. The owner could still inspect personal Undo and Redo, and the restored recording
+survived relaunch. Guest recovery was exercised with simulated peer connections.
+
+On an iPhone 17 simulator running iOS 27.3, an in-place upgrade kept the same footage,
+deletion and later speed edit. The clock opened the private [Timeline](images/undo-delete/personal-timeline.png)
+at Large and [Accessibility Medium](images/undo-delete/personal-timeline-large.png).
+The accessibility tree exposed the Timeline history tab, Restore Interview and Close.
+Restore retained Opening at 1.2× and restored Interview in its original position.
+Relaunch retained the restore, and the arrows undid and redid it. Physical reach, spoken
+VoiceOver, RTL and Android interaction remain unverified.
 
 ## Recorder Undo and Redo
 

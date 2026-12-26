@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
+import * as Y from 'yjs';
 
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
 import { PulseDocument } from './document';
@@ -43,6 +44,29 @@ beforeEach(() => {
   });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+it('refuses a peer assigning ownership to a legacy private document', () => {
+  const doc = create();
+  const forged = new Y.Doc();
+  forged.getMap('project').set('ownerId', 'a'.repeat(32));
+  forged.getMap('project').set('ownerName', 'Attacker');
+  expect(() => doc.commit(['receive', Y.encodeStateAsUpdate(forged)])).toThrow('identity');
+  expect(reopen().revision.owner).toBeUndefined();
+});
+
+it('isolates revision readers and validation callbacks from the committed snapshot', () => {
+  const doc = create();
+  const view = doc.revision;
+  view.history.length = 0;
+  view.beats[0].title = 'Not an edit';
+  expect(doc.revision).toEqual(reopen().revision);
+  doc.commit(['rename', 'A', 'Saved'], [], (next) => {
+    next.beats[0].title = 'Not the saved title';
+    next.history.length = 0;
+  });
+  expect(doc.revision).toEqual(reopen().revision);
+  expect(doc.revision.beats[0].title).toBe('Saved');
+});
 
 it('publishes only new files and reopens pending edits without SQLite', () => {
   const doc = create();
@@ -236,7 +260,7 @@ it('rejects unsafe paths, unsupported formats and untracked pending records befo
   const revision = doc.revision;
   for (const change of [
     { history: ['../outside'], revision: digest('../outside') },
-    { version: 2 },
+    { version: 3 },
     { pending: ['absent'] },
   ]) {
     file.write(stringify({ ...revision, ...change }));

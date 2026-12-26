@@ -81,7 +81,8 @@ export default function RootLayout() {
       recovery={<StandaloneRecovery restore={restoreFromRecovery} />}
       // Unzipped restores and imports a crash left behind: nothing of this version is writing
       // them yet.
-      afterMigrations={removeLeftoverRestores}>
+      afterMigrations={removeLeftoverRestores}
+      openDocuments={sharing.startDocuments}>
       {/* The Pulse app uploads to destinations paired from links. */}
       <UploadStrategyContext.Provider value={poolProvider}>
         <ThemedNavigation />

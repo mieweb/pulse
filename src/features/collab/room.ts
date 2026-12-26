@@ -2,6 +2,7 @@ import {
   addMember,
   displayName,
   grantsFor,
+  identifier,
   key,
   lease,
   makeInvitation,
@@ -30,7 +31,7 @@ import {
   type Message,
   type Pairing,
 } from './protocol';
-import { digest, type Manifest } from './replica';
+import { digest, maxSeedBytes, type BeatInput, type Manifest } from './replica';
 import { cutBounds } from './editor-metadata';
 
 export type RoomStore = {
@@ -159,6 +160,25 @@ export class Room {
     };
   };
   getSnapshot = () => this.snapshot;
+  /** A rebuild can identify this member's own replay cursor without publishing a credential. */
+  get localWriterId() {
+    const { access } = this.require();
+    if (access.legacyWriterId) return access.legacyWriterId;
+    return access.self
+      ? digest('writer/' + access.id + '/' + access.self.channel).slice(0, 32)
+      : access.id;
+  }
+  /** Persist an existing editor's random ID before publishing its first checkpoint.
+   * Changing the writer would also break Undo for deletions already in the room. */
+  rememberWriter(writerId: string) {
+    if (writerId === this.localWriterId) return;
+    const session = this.require();
+    if (session.access.legacyWriterId || session.access.left)
+      throw new Error('The editor does not match the saved membership.');
+    const access = { ...session.access, legacyWriterId: identifier.parse(writerId) };
+    this.store.save(access);
+    session.access = access;
+  }
   get localDisplayName() {
     const access = this.session?.access;
     return access?.self?.name ?? access?.owner.name;
@@ -381,6 +401,15 @@ export class Room {
   atHistory(history: readonly string[]): Manifest {
     return this.require().doc.atHistory(history);
   }
+  planRestore(input: BeatInput, previous?: string, next?: string) {
+    return this.require().doc.planRestore(input, previous, next);
+  }
+  earlierDeletions() {
+    const { access, doc } = this.require();
+    if (!this.active || access.left || access.self)
+      throw new Error('Only the active owner can review earlier deletions.');
+    return doc.earlierDeletions();
+  }
   private require() {
     if (!this.session) throw new Error('Open a shared Pulse first.');
     if (this.session.doc.recovered) throw new Error('The recovered revision is read-only.');
@@ -428,7 +457,7 @@ export class Room {
     const { access, doc, revision } = this.require();
     if (access.self || !access.hosting || !this.active)
       throw new Error('Start hosting on the owner’s device first.');
-    if (doc.update(revision.history[0]).length > 1_400_000)
+    if (doc.update(revision.history[0]).length > maxSeedBytes)
       throw new Error('This project’s initial edit data is too large to share.');
     const invite = { ...makeInvitation(this.now()), role };
     this.net.start(invite.channel, invite.secret, true);
@@ -632,13 +661,24 @@ export class Room {
   private announce(except?: string) {
     for (const channel of this.connected.keys()) if (channel !== except) this.offer(channel);
   }
-  private commit(command: Command, media: string[] = []) {
+  private commit(command: Command, media: string[] = [], sender?: Link['role']) {
     const s = this.require();
     try {
       s.doc.commit(
         command,
         media,
-        (revision) => checkRevision(revision, s.access.id, s.access.owner),
+        (revision) => {
+          // Editors may receive the owner's opt-in through an authorized Mac.
+          // The owner's own document never accepts a remote opt-in.
+          if (
+            command[0] === 'receive' &&
+            !s.revision.activity &&
+            revision.activity &&
+            (!s.access.self || (sender !== 'owner' && sender !== 'host'))
+          )
+            throw new Error('Only the owner can enable shared history.');
+          checkRevision(revision, s.access.id, s.access.owner);
+        },
         (bytes) => checkRecordSize(bytes, command[0] === 'applyEditor'),
       );
       s.revision = s.doc.revision;
@@ -684,6 +724,10 @@ export class Room {
   ) => {
     const { revision, access } = this.require();
     if (access.left) throw new Error('You left this project. Make a local draft to edit it.');
+    if (command[0] === 'enableHistory') {
+      if (access.self) throw new Error('Only the owner can enable shared history.');
+      if (revision.activity) throw new Error('This Pulse already shares its history.');
+    }
     if (command[0] === 'trim') {
       const beat = revision.beats.find((b) => b.id === command[1]);
       if (!beat) throw new Error('The beat is no longer in this Pulse.');
@@ -851,7 +895,7 @@ export class Room {
         // Only a successful publication may advance the page or send receipts.
         const missing = batch.updates.filter((_, i) => !s.history.has(batch.ids[i]));
         if (missing.length) {
-          this.commit(['receive', ...missing]);
+          this.commit(['receive', ...missing], [], link.role);
           this.announce(channel);
         }
         peer.incoming = undefined;

@@ -461,7 +461,7 @@ private struct JoinView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text("Join a Pulse").font(.title2.bold())
-      Text("Paste the owner’s invitation and choose your display name. While you edit, other editors can see your name, activity and playhead position.")
+      Text("Paste the owner’s invitation and choose your display name. Editors can keep earlier edits, text and original recordings, including deleted and trimmed footage. While you edit, other editors can see your name, activity and playhead position.")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Form {
         TextField("Display name", text: $name, prompt: Text("My Mac"))

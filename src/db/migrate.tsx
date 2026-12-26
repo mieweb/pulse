@@ -81,7 +81,7 @@ function launchNotice(): Notice | null {
     return {
       icon: 'exclamationmark.triangle.fill',
       title: 'Pulse repaired your library',
-      message: `Its database was damaged, so Pulse went back to its copy from ${formatDateTime(library.recoveredFrom)}. Changes after that are gone; your videos are still on this phone.`,
+      message: `Its database was damaged, so Pulse went back to its copy from ${formatDateTime(library.recoveredFrom)}. Pulse will check your saved documents for more recent edits. Your videos are still on this phone.`,
     };
   }
   if (library.restoreFailed) {
@@ -113,7 +113,12 @@ let migrated = false;
 let noticeSeen = false;
 
 /** The gate's once-per-runtime run (exported for tests). */
-export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Promise<void> {
+let documentsUnavailable = false;
+export function runMigrations(
+  mode: PulseMode,
+  afterMigrations?: () => void,
+  openDocuments?: MigrationGateProps['openDocuments'],
+): Promise<void> {
   // An embedded library a newer PulseKit migrated has nothing run on it: no migrations, data
   // migrations or housekeeping (written for this build's schema, not the newer one). It still
   // lists, sends and deletes; editing is refused (`guardNewerSchema`).
@@ -132,6 +137,8 @@ export function runMigrations(mode: PulseMode, afterMigrations?: () => void): Pr
       } catch (e) {
         console.warn('[cleanup] after-migrations housekeeping failed', e);
       }
+      // Install the document writer before any editor, capture or incoming-link route runs.
+      documentsUnavailable = !!(await openDocuments?.())?.failures.size;
       // Explicitly held/evicted undo media: durable history and live rows keep referenced files.
       // A library recovered or restored this launch only forgets the list: its rows may not be
       // the ones the list was written against.
@@ -173,10 +180,17 @@ type MigrationGateProps = {
    * removes unzipped restores a crash left behind). A throw is logged, never fatal.
    */
   afterMigrations?: () => void;
+  openDocuments?: () => Promise<{ failures: ReadonlySet<string> }>;
   children: ReactNode;
 };
 
-export function MigrationGate({ mode, recovery, afterMigrations, children }: MigrationGateProps) {
+export function MigrationGate({
+  mode,
+  recovery,
+  afterMigrations,
+  openDocuments,
+  children,
+}: MigrationGateProps) {
   // Schema migrations (drizzle's expo-sqlite migrator), then the one-shot data migrations (file
   // moves, transforms — e.g. the legacy Pulse ≤1.2.x draft import), then the shell's housekeeping
   // and the leftover sweeps (undone clips, RNVT), all before the library renders. Nothing runs on
@@ -188,7 +202,16 @@ export function MigrationGate({ mode, recovery, afterMigrations, children }: Mig
 
   useEffect(() => {
     if (migrated || library.failed || library.restoreIncomplete) return;
-    runMigrations(mode, afterMigrations).then(() => setReady(true), setError);
+    runMigrations(mode, afterMigrations, openDocuments).then(() => {
+      if (documentsUnavailable)
+        setNotice({
+          icon: 'exclamationmark.triangle.fill',
+          title: 'Some Pulses need attention',
+          message:
+            'Pulse kept the original drafts and files. Some documents could not be opened or converted. Check available storage and reopen Pulse to try again.',
+        });
+      setReady(true);
+    }, setError);
     // Once per mount: the mode and the shell's housekeeping are fixed for a shell's lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

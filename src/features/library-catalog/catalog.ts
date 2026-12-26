@@ -12,6 +12,9 @@ export type CatalogProject = {
   revision: string;
   location: string;
   beats: readonly CatalogBeat[];
+  /** A verified live document can resolve its editor projection. The disposable JSON
+   * cache never stores or grants navigation to a private draft. */
+  localEditor?: () => { draftId: string; clips: ReadonlyMap<string, string> } | undefined;
   /** Narration and other references that belong to a whole project. */
   assets?: readonly CatalogAsset[];
 };
@@ -53,6 +56,11 @@ export function browse(catalog: Catalog) {
   }
   const beats = catalog.projects.flatMap((project) => {
     if (project.location.endsWith('/pulse.yaml')) documents.set(project.id, project.title);
+    const resolve =
+      !unavailable(project.location, catalog.unknown) && typeof project.localEditor === 'function'
+        ? project.localEditor
+        : undefined;
+    const editor = resolve?.();
     link(project.assets ?? [], project.title);
     return project.beats.map((beat) => {
       link(beat.assets, `${project.title} · ${beat.title}`);
@@ -61,8 +69,19 @@ export function browse(catalog: Catalog) {
         unavailable(project.location, catalog.unknown) ||
         required.some(({ path }) => path && unavailable(path, catalog.unknown));
       const missing = required.some(({ path }) => !path || !paths.has(path));
+      const clipId = editor?.clips.get(beat.id);
+      const localBeat =
+        editor && clipId
+          ? () => {
+              // A scan can outlive an enrollment, a leave or a new projection.
+              const current = resolve?.();
+              if (current?.draftId === editor.draftId && current.clips.get(beat.id) === clipId)
+                return { draftId: editor.draftId, clipId };
+            }
+          : undefined;
       return {
         key: JSON.stringify([project.id, beat.id]),
+        localBeat,
         projectId: project.id,
         projectTitle: project.title,
         document: project.location.endsWith('/pulse.yaml'),

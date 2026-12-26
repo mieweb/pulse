@@ -1,19 +1,32 @@
 # Persistence
 
-A **shared Pulse** lives in its own folder. Its [working document](../src/features/collab/README.md)
-owns the timeline, edit history and references to recordings. The library's SQLite catalog can
-be rebuilt from the documents and files. [Nearby editing](#edit-a-pulse-together) works offline.
+In the standalone app each new Pulse has a [working document](../src/features/collab/README.md)
+from creation. A private Pulse needs only `pulse.yaml` and the originals in `media/`. The YAML
+contains the timeline, transcript timings, narration, edit history and current Undo and Redo
+steps. The history starts with the first edit. For example, changing a beat’s speed keeps its
+previous speed even after the change leaves Undo. `pulse.yaml.previous` is a recovery copy.
 
-**Keep `pulse.db`.** It owns personal drafts and holds the ordinary editor's local view of shared
-timelines, including pending local edits and private Undo. A `.pulse` export or library backup
-can include those editable snapshots. It omits shared history, delivery receipts and access
-permissions. A restored snapshot stays private. Enrollment on the same installation can rebuild
-the linked timeline from the working document.
+Starting [collaboration](#edit-a-pulse-together) creates a Yjs document in the same folder.
+The Pulse keeps its ID, earlier edits and deleted footage. Once shared, keep the whole folder
+together, including the Yjs updates in `history/`. Those updates are required to merge edits
+made on different devices.
 
-PulseKit, Pulse inside another app, keeps one such library per signed-in person, each in a folder
-of its own (a namespace), and adds three tables that never leave the phone: the upload outbox, the
-receipts of sent videos and this install's own settings. Those are covered from
-[Namespaces](#namespaces-pulsekit) on; everything before them applies to both shells.
+**Keep `pulse.db`.** The editor and recorder use SQLite rows to work with the current cut.
+The app can rebuild these rows from a verified document. SQLite also holds device-specific
+settings, upload jobs and legacy drafts that couldn’t be converted. Pulse converts those drafts
+one at a time on launch and leaves the originals in place. Conversion can take time and requires
+space for verified copies of the media. A failed conversion retains the draft for a later retry.
+
+A `.pulse` transfer is still a snapshot. It carries the selected drafts’ retained Undo and Redo
+stacks in `project.json` and the recordings those steps need. Its supplemental YAML describes
+stabilization. Transfers and library backups omit the full activity log, delivery receipts and
+room permissions. Restoring a library backup sets the previous private working documents
+aside in `previous-libraries/` so they cannot overwrite the restored drafts. A published movie
+contains only the finished cut.
+
+PulseKit, Pulse inside another app, continues to store drafts and replay history in its own
+SQLite library per signed-in person. Its upload outbox, delivery receipts and installation
+settings stay on the phone. See [Namespaces](#namespaces-pulsekit).
 
 ## Browse the library
 
@@ -27,7 +40,7 @@ can use the same file. A dropped recording stays unassigned until someone adds i
 The [catalog](../src/features/library-catalog/catalog.ts) lives in `pulse-library-catalog-v1.db` in
 this library's cache directory. It contains project pointers and summaries, beat IDs and media
 references, file metadata and inaccessible paths. It can be rebuilt. Keep the separate `pulse.db`,
-which still owns existing drafts. A verified [working document](../src/features/collab/README.md)
+which stores private settings and any drafts awaiting conversion. A verified [working document](../src/features/collab/README.md)
 supplies its own listing. Tap a shared beat to open it when this device has a local membership
 record. Files discovered without that record stay visible in the catalog.
 
@@ -104,7 +117,9 @@ Sending a `.pulse` file gives the recipient an independent copy. Later edits won
 1. On Android, iPhone or iPad, choose **… → Collaborate** on a Home draft or **Collaborate** in the
    editor's tools. Enter your name, review the recording access and tap **Invite editor**.
    Everyone edits this draft in place. Use **Duplicate** first if you want a separate private
-   starting copy. Editors receive the originals, including footage outside your trims.
+   starting copy. Collaborators can keep all saved edits, text and original recordings,
+   including deleted footage and footage outside your trims. Publishing a finished video
+   does not give viewers this access. Upload credentials and callbacks stay on your device.
 2. Keep both apps open, turn on Wi-Fi and allow local network access if prompted. Pulse
    [tries the shared network first](../src/features/collab/README.md#connection-priority).
    For transfers between Android and iPhone or iPad, use the same local network. Two
@@ -164,12 +179,33 @@ unavailable or the frame falls outside your cut, the jump is unavailable. A devi
 syncing without anyone in the editor. Closing the editor removes your marker. Recent arrivals,
 departures and editing activity disappear after five minutes and stay out of the project history.
 
-**Undo and Redo.** Each device keeps its own history. Other devices see the resulting edits when
-they sync. On Android, iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
-on the device that deleted it, even offline or after reopening the draft. Deletions made on
-older builds have no saved step to replay. If two people delete the same clip, each must
-undo their own deletion before the clip returns to the shared timeline. If someone retitled
-the clip while you had it deleted, their title returns with the clip.
+**Edit history.** Tap the clock between the two arrows. **Timeline** lists edits in a private
+Pulse, including edits that have left the replay stacks. After enrollment, **Shared**
+shows the latest shared changes first, then the owner’s saved history from before history
+sharing began. A joining device can open this list even with empty Undo and Redo stacks.
+While earlier history downloads, the current cut can still open. A **Restore** button beside
+a deleted beat brings it back for everyone without rewinding later work. The device that
+restored it gets a new Undo step. A newer deletion of that beat supersedes the older button.
+
+New collaborations include this history with the owner’s consent. For an existing collaboration,
+update all devices. The owner opens **Sharing**, taps **Manage access** if the activity sheet
+appears, then selects **Share history** and confirms. Existing and future collaborators can
+receive history still saved on each editor’s device as it reconnects. The [local retention limits](#undo-retention)
+apply to the older stacks available for conversion. Even if Undo no longer has a deletion,
+the upgrade checks for a beat and recording still saved in the older shared document.
+These appear as **Earlier deletion** because the deletion time is unknown. Pulse
+cannot recreate edits or footage that no longer exist in either place. Each writer’s replay
+checkpoint travels with the document. Each device uses only its own checkpoint for the arrows.
+Downloaded copies can remain after access ends.
+
+**Undo and Redo.** On Android, iPhone and iPad, you can [undo a deleted clip](#editor-operations-and-undo)
+even offline or after reopening the draft. The back arrow reverses your last available change. The forward arrow
+reapplies a change you undid. Hold either to inspect that list. A collaborator’s edits do
+not become steps on your arrows. For example, a new title on another beat preserves your
+earlier deletion and the edits before it. If two people delete the same beat, ordinary Undo
+reverses each person’s own deletion. Shared Restore reverses the deletions already visible
+on the restoring device. A concurrent deletion can still keep that beat hidden. A title
+edited while the beat was hidden returns with it.
 
 Undoing your speed change keeps a collaborator’s mute. Crop, rotation and flip stay together
 because the crop depends on how the picture was oriented. Update every device for this
@@ -393,8 +429,11 @@ or its first surviving piece has since been deleted.
 **Delete clip** in the editor and dropping a clip on the recorder’s trash both record one
 Undo step. Undo restores the same clip between its neighbors, including its trim, speed, title,
 captions and transcript. Redo removes it again. The step survives closing the project and
-restarting Pulse, even when you delete the last clip. Open **Edit history** to see which clip
-will return. Deletions made before this change have no saved step to replay.
+restarting Pulse, even when you delete the last clip. To keep later work, open **Edit history**,
+find the deletion in **Timeline**, **Undo history** or **Shared** and tap **Restore** next to the clip name.
+Pulse uses the surviving neighbors to place the clip. Restore is a new edit, so it clears Redo.
+Undo immediately afterward removes just that clip. A split or compound cut still needs ordinary
+Undo. A deletion that was never recorded has no saved step to restore.
 
 Choosing a media action in the editor’s **+** menu captures the insertion target for the current
 view. Opening the picker directly from the video track in **Tracks** captures the same target.
@@ -714,8 +753,16 @@ leaving a contiguous usable chain closest to the current draft.
 
 ### Undo retention
 
-Each draft retains at most **100 steps across both stacks**, **256 MiB of unique media referenced
-only by history**, and **2 MiB of UTF-8 JSON including its checkpoint**. Shared media is counted
+These limits govern the two replay stacks. The working document records activity separately.
+Removing an entry from Undo or clearing Redo leaves that activity and its original media in
+the Pulse folder. An earlier whole-beat deletion can still offer **Restore**.
+Before changing the timeline, Restore checks the full cut with the beat back in place and
+the Redo step that would retain its recordings and transcripts after Undo. If either step
+cannot fit, the timeline and existing history stay unchanged.
+
+Each device retains at most **100 local steps across both stacks** for a draft, **256 MiB of
+unique media referenced only by history**, and **2 MiB of UTF-8 JSON including its checkpoint**.
+Shared media is counted
 once, and a file still used by live rows does not consume the history-only media budget. Eviction
 removes the oldest Undo step first, then the farthest Redo step, until all limits hold. An open
 media import can temporarily exceed the step limit in memory; saved checkpoints still enforce all
@@ -943,7 +990,7 @@ remove those files. Cover generation, including Reset, writes a fresh revision r
 overwriting a thumbnail already captured by an archive. Deferred explicit deletion candidates
 are retried by the launch cleanup journal; unrelated recovery files are never swept.
 
-**Restore order:**
+**Restore order**
 1. The current library is snapshotted. From the recovery screen, where there's no sound library,
    it isn't; the damaged database is set aside at the next launch instead.
 2. Files new to the phone move into place.
@@ -952,6 +999,13 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
    database went in), so old rows never point at a restored file.
 5. If a file can't be moved after the database went in, the library is held behind a message until
    a later launch finishes the move. The restore is never half undone.
+6. After the media moves, Pulse renames the restore marker to `.pulse-pending-documents`,
+   even when the backup needs no replacement files. Before scanning drafts, the standalone
+   app moves the previous private documents to `previous-libraries/`. If neither revision
+   can be verified, the entire folder moves there with its media and any room updates.
+   A verified shared revision, including a read-only recovery copy, keeps its folder and ID.
+   Pulse clears the marker after the moves finish. An interrupted launch resumes this step
+   before it can rediscover drafts excluded from the backup.
 
 **Free space and versions:**
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.

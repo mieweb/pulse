@@ -7,6 +7,10 @@ import type { useNearbyOffer } from './use-nearby-offer';
 
 type Nearby = ReturnType<typeof useNearbyOffer>;
 
+// A project first shared by an older version may start with just the cut at that time.
+export const editorAccessNotice =
+  'Editors can keep copies of original recordings and text. The project can include earlier edits and deleted or trimmed footage.';
+
 export function OfferName({ name, setName }: { name: string; setName: (value: string) => void }) {
   return (
     <>
@@ -73,10 +77,7 @@ export function OfferNearby({
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <VerificationCode code={state.code} />
-        <ThemedText>
-          Tapping Codes match lets them edit and keep the original recordings, including trimmed
-          footage.
-        </ThemedText>
+        <ThemedText>Tapping Codes match gives them editing access. {editorAccessNotice}</ThemedText>
       </Page>
     );
   }

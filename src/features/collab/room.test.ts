@@ -36,6 +36,7 @@ import {
 } from './protocol';
 import { RoomFamily } from './room-family';
 import { digest, Replica } from './replica';
+import { deletionEntry } from './shared-activity';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('./nearby', () => ({ hashFile: jest.fn() }));
@@ -403,6 +404,8 @@ it('keeps membership changes and hosting off an editor device', async () => {
   await expect(room.revoke(mac.channel)).rejects.toThrow(/owner/);
   await expect(room.endSharing()).rejects.toThrow(/owner/);
   await expect(room.setHosting(true)).rejects.toThrow(/owner/);
+  expect(() => room.edit(['enableHistory'])).toThrow(/owner/);
+  expect(() => room.get(project)!.earlierDeletions()).toThrow(/owner/);
   expect([...radio.links]).toEqual([[editor.channel, false]]);
   expect(room.getSnapshot().current?.hosting).toBe(false);
 });
@@ -476,6 +479,8 @@ it('can return the owner’s draft to private editing and permanently cancel out
   expect(access).toMatchObject({ left: true, hosting: false, members: [], pairs: [] });
   expect(radio.links.size).toBe(0);
   expect(room.getSnapshot().current?.left).toBe(true);
+  expect(() => room.edit(['enableHistory'])).toThrow(/left/);
+  expect(() => room.get(project)!.earlierDeletions()).toThrow(/owner/);
   room.setActive(false);
   room.setActive(true);
   expect(radio.links.size).toBe(0);
@@ -485,6 +490,8 @@ it('can return the owner’s draft to private editing and permanently cancel out
 it('expires an isolated Mac’s editor route without blocking local edits or reconnection to the owner', async () => {
   access = { ...owned(project, owner), self: mac };
   await room.open(project);
+  expect(() => room.edit(['enableHistory'])).toThrow(/owner/);
+  expect(() => room.get(project)!.earlierDeletions()).toThrow(/owner/);
   await radio.deliver(mac.channel, 'open');
   const grants = grantsFor(members, mac.channel, Date.now());
   await radio.deliver(mac.channel, { type: 'routes', grants });
@@ -521,6 +528,187 @@ it('does not disclose unrelated media or accept a request from another project',
   expect(radio.sent(editor.channel)).toEqual([]);
   expect(radio.links.has(editor.channel)).toBe(false);
 });
+
+it('lets the active owner inspect legacy deletions without writing or sending a revision', async () => {
+  await room.open(project);
+  const active = room.get(project)!;
+  const beat = { id: 'old', title: 'Old', assetId: digest('old') + '.mp4', sourceDurationMs: 2000 };
+  room.edit(['insertAfter', beat, null]);
+  room.edit(['remove', beat.id]);
+  await radio.deliver(editor.channel, 'open');
+  const prior = active.getSnapshot();
+  publish.mockClear();
+  radio.send.mockClear();
+  const found = active.earlierDeletions();
+  expect(found).toMatchObject([{ deleted: beat }]);
+  found[0].deleted.title = 'Changed copy';
+  expect(active.earlierDeletions()).toMatchObject([{ deleted: beat }]);
+  expect(active.getSnapshot()).toBe(prior);
+  expect(publish).not.toHaveBeenCalled();
+  expect(radio.send).not.toHaveBeenCalled();
+  room.setActive(false);
+  expect(() => active.earlierDeletions()).toThrow(/owner/);
+  room.setActive(true);
+  room.edit(['enableHistory']);
+  expect(() => active.earlierDeletions()).toThrow(/already/);
+});
+
+it('enables shared history once, without changing the seed or consuming Undo and Redo', async () => {
+  await room.open(project);
+  const seed = reopened().revision.history[0];
+  room.edit(['renameProject', 'Before opt-in']);
+  const archive = { document: digest('archive') + '.json', assets: [] };
+  room.edit(['enableHistory', archive], ['media/' + archive.document]);
+  expect(publish.mock.calls.at(-1)?.[3]).toContain('media/' + archive.document);
+  expect(reopened().revision).toMatchObject({ activity: [], archive });
+  expect(() => room.edit(['enableHistory'])).toThrow('already');
+  room.edit(['undo']);
+  expect(reopened().revision).toMatchObject({ title: 'Before', archive });
+  room.edit(['redo']);
+  const saved = reopened().revision;
+  expect(saved.history[0]).toBe(seed);
+  expect(saved.title).toBe('Before opt-in');
+  expect(saved.archive).toEqual(archive);
+  expect(saved.activity?.map((e) => e.kind)).toEqual(['undo', 'redo']);
+});
+
+it.each(['owner', 'guest'])(
+  'checks the sender of a first history update on a %s device',
+  async (role) => {
+    const guest = role === 'guest';
+    const grants = grantsFor(members, editor.channel, Date.now());
+    if (guest) access = { ...owned(project, owner), self: editor, hosting: false, grants };
+    await room.open(project);
+    // An owner can send their change to a linked Mac before the editor reconnects.
+    // A guest cannot push their own activation to the owner.
+    const channel = guest ? grants[0].channel : editor.channel;
+    const doc = reopened();
+    const peer = Replica.fromUpdate(doc.update(doc.revision.history[0]));
+    peer.enableHistory();
+    const [bytes] = peer.pending;
+    const id = digest(bytes);
+    await radio.deliver(channel, 'open');
+    await radio.deliver(channel, { type: 'have', ids: [id] });
+    await radio.deliver(channel, { type: 'record', id, bytes: encode(bytes) });
+    expect(reopened().revision.activity).toEqual(guest ? [] : undefined);
+    const acknowledged = radio
+      .sent(channel)
+      .some((data) => parseMessage(project, data)?.type === 'saved');
+    expect(acknowledged).toBe(guest);
+  },
+);
+
+it.each([
+  { existing: false, inline: true },
+  { existing: true, inline: true },
+  { existing: false, inline: false },
+  { existing: true, inline: false },
+])(
+  'transfers history and deleted footage and syncs Restore back (existing $existing, inline $inline)',
+  async ({ existing, inline }) => {
+    const movie = new Uint8Array(chunkSize + 15);
+    const older = new Uint8Array([1, 2, 3]);
+    const json = new TextEncoder().encode('{"version":1}');
+    const assetId = digest(movie) + '.mov';
+    const archive = { document: digest(json) + '.json', assets: [digest(older) + '.mp4'] };
+    const prior = JSON.stringify({
+      version: 1,
+      past: [],
+      future: [],
+      earlier: [
+        deletionEntry({
+          receiptId: 'prior',
+          deleted: { id: 'old', assetId: archive.assets[0], title: 'Older', sourceDurationMs: 500 },
+        }),
+      ],
+    });
+    const files = new Map([
+      [assetId, movie],
+      [archive.assets[0], older],
+    ]);
+    if (!inline) files.set(archive.document, json);
+    folder = new Directory(root, 'owner');
+    const source = PulseDocument.create(folder, {
+      id: project,
+      owner,
+      archive: !existing && !inline ? archive : undefined,
+      priorHistory: !existing && inline ? prior : undefined,
+      writerId: 'owner',
+      title: 'Interview',
+      beats: [{ id: 'a', title: 'Opening', assetId, sourceDurationMs: 1000 }],
+    });
+    const destination = new Directory(root, 'guest');
+    PulseDocument.join(destination, source.update(source.revision.history[0]), (revision) =>
+      protocol.checkRevision(revision, project, owner),
+    );
+    has.mockImplementation((_, id) => files.has(id));
+    read.mockImplementation((_, id, offset) => {
+      const bytes = files.get(id)!;
+      return { bytes: bytes.slice(offset, offset + chunkSize), total: bytes.length };
+    });
+    const guestRadio = new Radio();
+    const guest = new RoomFamily(guestRadio, {
+      ...localStore,
+      access: () => ({ ...owned(project, owner), self: editor, hosting: false }),
+      save: jest.fn(),
+      open: () => PulseDocument.open(destination),
+      list: () => [],
+    });
+    // Deliver the actual requests, chunks, Yjs records and receipts between the two rooms.
+    const { channel } = editor;
+    let toGuest = 0;
+    let toOwner = 0;
+    const exchange = async () => {
+      for (let i = 0; i < 50; i++) {
+        const out = radio.sent(channel)[toGuest];
+        const back = guestRadio.sent(channel)[toOwner];
+        if (!out && !back) return;
+        if (out) {
+          toGuest++;
+          await guestRadio.event({ channel, type: 'message', data: out });
+        }
+        if (back) {
+          toOwner++;
+          await radio.event({ channel, type: 'message', data: back });
+        }
+      }
+      throw new Error('The two rooms did not finish exchanging records.');
+    };
+    try {
+      await room.open(project);
+      await guest.open(project);
+      if (existing) room.edit(['enableHistory', inline ? prior : archive, 'owner']);
+      room.edit(['remove', 'a']);
+      await radio.deliver(channel, 'open');
+      await guestRadio.deliver(channel, 'open');
+      await exchange();
+      const saved = PulseDocument.open(destination).revision;
+      expect(saved.beats).toEqual([]);
+      expect(saved.archive).toEqual(inline ? undefined : archive);
+      if (inline) {
+        expect(saved.priorHistory).toEqual({ ...JSON.parse(prior), assets: archive.assets });
+        expect(saved.undoByWriter?.owner).toEqual(saved.priorHistory);
+      }
+      expect(guest.getSnapshot().current?.download).toBeUndefined();
+      for (const [id, bytes] of files)
+        expect(digest(new File(originals.uri(project, id)).bytesSync())).toBe(digest(bytes));
+      const deletion = saved.activity![0];
+      guest.edit(['restoreBeat', deletion.deleted!, deletion.previous, deletion.next]);
+      if (inline) guest.edit(['saveHistory', 'guest', prior]);
+      await exchange();
+      if (inline) expect(reopened().revision.undoByWriter?.guest).toEqual(saved.priorHistory);
+      expect(reopened().revision.beats).toMatchObject([{ id: 'a', title: 'Opening', assetId }]);
+      expect(reopened().revision.activity).toEqual(
+        PulseDocument.open(destination).revision.activity,
+      );
+      expect(reopened().revision.activity?.map((e) => e.kind)).toEqual(['delete', 'restore']);
+      expect(PulseDocument.open(destination).pending).toEqual([]);
+    } finally {
+      guest.dispose();
+      has.mockImplementation(originals.has);
+    }
+  },
+);
 
 async function openDownload(
   assets: string[],
@@ -1311,6 +1499,8 @@ it('keeps a recovered revision visible without starting links, changing permissi
   });
   expect(radio.links.size).toBe(0);
   expect(() => room.edit(['renameProject', 'Lost'])).toThrow('read-only');
+  expect(() => room.edit(['enableHistory'])).toThrow('read-only');
+  expect(() => room.get(project)!.earlierDeletions()).toThrow('read-only');
   await expect(room.invite('editor')).rejects.toThrow('read-only');
   await expect(room.revoke(editor.channel)).rejects.toThrow('read-only');
   await expect(room.setHosting(true)).rejects.toThrow('read-only');

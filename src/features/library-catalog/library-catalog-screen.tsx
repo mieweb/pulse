@@ -78,6 +78,7 @@ export function LibraryCatalogScreen({
     if ('beat' in item) {
       const { beat, projectId, projectTitle, availability } = item;
       const shared = sharedIds?.has(projectId);
+      const readOnly = item.document && !shared && !item.localBeat;
       const status =
         availability === 'unknown'
           ? ' · Location unavailable'
@@ -90,11 +91,11 @@ export function LibraryCatalogScreen({
           <ThemedText type="subheadline" themeColor="textSecondary">
             {projectTitle} · {formatDuration(beat.durationMs)}
             {status}
-            {shared ? ' · Shared' : item.document ? ' · Read-only document' : ''}
+            {shared ? ' · Shared' : readOnly ? ' · Read-only document' : ''}
           </ThemedText>
         </>
       );
-      return onOpenBeat && (!item.document || shared) ? (
+      return onOpenBeat && !readOnly ? (
         <Pressable
           accessibilityRole="button"
           accessibilityHint="Open this beat in its project"
@@ -102,7 +103,12 @@ export function LibraryCatalogScreen({
             styles.row,
             { backgroundColor: pressed ? theme.backgroundSelected : theme.card },
           ]}
-          onPress={() => onOpenBeat(projectId, beat.id)}>
+          onPress={() => {
+            if (shared || !item.localBeat) return onOpenBeat(projectId, beat.id);
+            const local = item.localBeat();
+            if (local) onOpenBeat(local.draftId, local.clipId);
+            else refresh();
+          }}>
           {content}
         </Pressable>
       ) : (

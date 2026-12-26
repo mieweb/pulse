@@ -31,6 +31,7 @@ import * as schema from './schema';
 import { legacyCaptionsOffRow } from './legacy-captions-off';
 import { IOS_SCREEN_BEAT_RECEIPT_KEY } from './screen-beat-receipt';
 import { checkpointForRows, historyCheckpoint, historyOwners } from './undo-history';
+import { documentConnection } from './document-transactions';
 import { projectSpotlightTables } from './project-spotlights';
 
 // The `pulse-project` document (v2): every row of the chosen drafts — or of the whole library —
@@ -820,7 +821,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
 
 /** Commit a copy's rows in one transaction, once its files are in place. */
 export function commitCopy(conn: SQLiteDatabase, plan: CopyPlan): void {
-  drizzle(conn).transaction((tx) => {
+  drizzle(documentConnection(conn)).transaction((tx) => {
     insertAll(tx, plan.rows);
     for (const row of plan.rows.drafts ?? []) {
       if (!row.captionsOff) continue;

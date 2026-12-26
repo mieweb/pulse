@@ -11,18 +11,22 @@ import { useTheme } from '@/hooks/use-theme';
 import { CommandButton } from './editor-controls';
 import type { HistoryDirection, HistoryPreviewRow } from './history-preview';
 
+export type HistoryTab = HistoryDirection | 'shared';
+
 export function HistoryButtons({
+  hasSharedHistory,
   canUndo,
   canRedo,
   onUndo,
   onRedo,
   onOpen,
 }: {
+  hasSharedHistory?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  onOpen: (direction: HistoryDirection) => void;
+  onOpen: (direction: HistoryTab) => void;
 }) {
   return (
     <>
@@ -38,8 +42,8 @@ export function HistoryButtons({
       <CommandButton
         icon="clock.arrow.circlepath"
         label="Edit history"
-        onPress={() => onOpen(canUndo ? 'undo' : 'redo')}
-        disabled={!canUndo && !canRedo}
+        onPress={() => onOpen(hasSharedHistory ? 'shared' : canUndo ? 'undo' : 'redo')}
+        disabled={!canUndo && !canRedo && !hasSharedHistory}
         testID="editor.history"
       />
       <CommandButton
@@ -55,22 +59,39 @@ export function HistoryButtons({
   );
 }
 
-const directions = { undo: 'Undo history', redo: 'Redo history' } as const;
+const directions = {
+  undo: 'Undo history',
+  redo: 'Redo history',
+  shared: 'Shared history',
+} as const;
+const shortLabels = { undo: 'Undo', redo: 'Redo', shared: 'Shared' };
+const personalTabs: HistoryTab[] = ['undo', 'redo'];
+const allTabs: HistoryTab[] = [...personalTabs, 'shared'];
 
 type SheetProps = {
-  direction: HistoryDirection;
-  onDirection: (direction: HistoryDirection) => void;
+  personalDocument?: boolean;
+  hasSharedHistory?: boolean;
+  direction: HistoryTab;
+  onDirection: (direction: HistoryTab) => void;
   rows: readonly HistoryPreviewRow[];
   onJump: (atMs: number) => void;
+  onRestore: (receiptId: string) => void;
+  restoreDisabled: boolean;
+  hasRedo: boolean;
   onClose: () => void;
   screenCapture?: ScreenCapturePort;
 };
 
 export function HistoryPreviewSheet({
+  personalDocument,
+  hasSharedHistory,
   direction,
   onDirection,
   rows,
   onJump,
+  onRestore,
+  restoreDisabled,
+  hasRedo,
   onClose,
   screenCapture,
 }: SheetProps) {
@@ -114,13 +135,17 @@ export function HistoryPreviewSheet({
             <View
               accessibilityRole="tablist"
               style={[styles.tabs, { backgroundColor: theme.backgroundElement }]}>
-              {(['undo', 'redo'] as const).map((value) => {
+              {(hasSharedHistory ? allTabs : personalTabs).map((value) => {
                 const selected = direction === value;
                 return (
                   <Pressable
                     key={value}
                     accessibilityRole="tab"
-                    accessibilityLabel={directions[value]}
+                    accessibilityLabel={
+                      personalDocument && value === 'shared'
+                        ? 'Timeline history'
+                        : directions[value]
+                    }
                     accessibilityState={{ selected }}
                     testID={`editor.history.${value}`}
                     onPress={() => {
@@ -131,7 +156,11 @@ export function HistoryPreviewSheet({
                     <ThemedText
                       type="subheadlineEmphasized"
                       style={[styles.tabText, { color: selected ? theme.background : theme.text }]}>
-                      {directions[value]}
+                      {personalDocument && value === 'shared'
+                        ? 'Timeline'
+                        : hasSharedHistory
+                          ? shortLabels[value]
+                          : directions[value]}
                     </ThemedText>
                   </Pressable>
                 );
@@ -146,12 +175,49 @@ export function HistoryPreviewSheet({
               scrollEventThrottle={16}>
               {rows.length === 0 && (
                 <ThemedText style={styles.empty} themeColor="textSecondary">
-                  Nothing to {direction}.
+                  {direction === 'shared'
+                    ? personalDocument
+                      ? 'No timeline edits yet.'
+                      : 'No shared edits yet.'
+                    : 'Nothing to ' + direction + '.'}
                 </ThemedText>
               )}
-              {rows.map(({ key, title, location, atMs }, index) => {
+              {rows.map(({ key, title, location, atMs, restore }, index) => {
                 const step = index + 1;
-                const label = step === 1 ? `Next ${direction} · ${title}` : `${step}. ${title}`;
+                const label =
+                  direction === 'shared'
+                    ? title
+                    : step === 1
+                      ? `Next ${direction} · ${title}`
+                      : `${step}. ${title}`;
+                if (restore && direction !== 'redo') {
+                  return (
+                    <View
+                      key={key}
+                      style={[styles.row, styles.removal, { borderColor: theme.border }]}>
+                      <ThemedText type="headline">{label}</ThemedText>
+                      {direction === 'shared' && (
+                        <ThemedText type="subheadline" themeColor="textSecondary">
+                          {location}
+                          {!personalDocument && ' · Restores for everyone'}
+                        </ThemedText>
+                      )}
+                      {hasRedo && (
+                        <ThemedText type="subheadline" themeColor="textSecondary">
+                          Restoring clears Redo.
+                        </ThemedText>
+                      )}
+                      <PrimaryButton
+                        label={`Restore ${restore.name}`}
+                        icon="arrow.counterclockwise"
+                        accessibilityHint="Brings back this clip and keeps later edits."
+                        disabled={restoreDisabled}
+                        onPress={() => onRestore(restore.receiptId)}
+                        testID={`editor.history.restore.${step}`}
+                      />
+                    </View>
+                  );
+                }
                 const detail = atMs === null ? location : `Jump to ${location}`;
                 return (
                   <Pressable
@@ -232,6 +298,7 @@ const styles = StyleSheet.create({
   },
   tabText: { textAlign: 'center' },
   list: { flexGrow: 0, flexShrink: 1 },
+  removal: { gap: Spacing.one },
   row: {
     minHeight: 48,
     justifyContent: 'center',

@@ -8,6 +8,7 @@ import { parseCaptionEdit, serializeCaptionEdit } from '@/db/captions';
 import { db, expoDb } from '@/db/client';
 import { queueMissingCovers } from '@/db/drafts';
 import { isEditorMediaPath } from '@/db/editor-link';
+import { historyCheckpoint, historyOwners } from '@/db/undo-history';
 import { assertEditable } from '@/db/host-context';
 import {
   APP_SCHEMA_VERSION,
@@ -49,6 +50,7 @@ import {
   type BeatMetadata,
   type ProjectMetadata,
 } from './editor-metadata';
+import { encodePortableHistory, portableHistorySource } from './portable-history';
 import { originalUri, projectFolder, stageOriginal, verifyOriginal } from './originals';
 import { digest, type EditorRevision as Revision, type Manifest, type Owner } from './replica';
 
@@ -144,10 +146,11 @@ export function readEditorRows(draftId: string) {
 const timeline = (beats: Revision['beats']) =>
   digest(JSON.stringify(beats.map((b) => [b.id, b.assetId, b.startMs, b.endMs, b.editor])));
 
-function sharedBeat(
-  s: typeof segments.$inferSelect,
+export function sharedBeat(
+  s: Segment,
   transcripts: ClipTranscript[],
   asset: (path: string) => string,
+  id = s.id,
 ) {
   const render = clipRender(s);
   // A baked movie already includes its visual edits. Only its live mute belongs
@@ -165,9 +168,9 @@ function sharedBeat(
   const data: BeatMetadata = {
     addedAt: s.addedAt,
     label: s.label,
-    voiceoverLineage: s.voiceoverLineage,
+    voiceoverLineage: s.voiceoverLineage ?? null,
     edit: parsed ? settings : null,
-    hold: s.holdEndMs === null ? null : { atMs: render.outMs, ms: s.holdEndMs },
+    hold: s.holdEndMs == null ? null : { atMs: render.outMs, ms: s.holdEndMs },
     bakedFrom: s.editedFilename
       ? {
           assetId: asset(s.originalFilename),
@@ -177,8 +180,8 @@ function sharedBeat(
       : null,
     stillImage: s.stillImage ? asset(s.stillImage) : null,
     stabilizationSource: s.stabilizationSource ? asset(s.stabilizationSource) : null,
-    stabilization: decoded(s.stabilization),
-    spotlights: decoded(s.callouts),
+    stabilization: decoded(s.stabilization ?? null),
+    spotlights: decoded(s.callouts ?? null),
     captionEdit: captionSeed(s, render.file),
     transcripts: transcripts
       .filter((t) => t.segmentId === s.id && t.file === render.file)
@@ -190,7 +193,7 @@ function sharedBeat(
       })),
   };
   return {
-    id: s.id,
+    id,
     title: s.title ?? '',
     assetId: asset(render.file),
     caption: captionText(data.captionEdit),
@@ -209,10 +212,7 @@ export function sharedRevision(
 ): Revision {
   const { draft, clips, takes, transcripts, merged } = source;
   const asset = (path: string) => assets.get(path)!;
-  const beats = clips.map((s) => ({
-    ...sharedBeat(s, transcripts, asset),
-    id: ids?.clips.get(s.id) ?? s.id,
-  }));
+  const beats = clips.map((s) => sharedBeat(s, transcripts, asset, ids?.clips.get(s.id)));
   const current =
     merged &&
     (merged.signature === segmentSignature(clips) ||
@@ -221,8 +221,8 @@ export function sharedRevision(
     throw new Error(
       'Open this draft in the editor to review its outdated merged captions before sharing.',
     );
-  // Deliberately enumerate the shared fields. Neither upload and host data nor local
-  // Undo, dormant clips, derived covers and export paths belong on another device.
+  // The current cut and the history archive have separate allowlists. Neither
+  // includes upload credentials, host callbacks, local paths or derived covers.
   const data: ProjectMetadata = {
     description: draft.description,
     descriptionGenerated: draft.descriptionGenerated,
@@ -281,7 +281,7 @@ function reserve(id: string) {
   return folder;
 }
 
-export function draftMedia(source: ReturnType<typeof readEditorRows>) {
+export function draftMedia(source: { clips: Segment[]; takes: { filename: string }[] }) {
   const paths = new Set<string>();
   for (const clip of source.clips)
     for (const path of [
@@ -290,7 +290,11 @@ export function draftMedia(source: ReturnType<typeof readEditorRows>) {
       clip.stillImage,
       clip.stabilizationSource,
     ])
-      if (path !== null) paths.add(path);
+      if (path != null) {
+        if (!path.startsWith('drafts/' + clip.draftId + '/segments/'))
+          throw new Error('This draft contains an invalid recording path.');
+        paths.add(path);
+      }
   for (const take of source.takes) paths.add(take.filename);
   for (const path of paths) {
     if (!isEditorMediaPath(path)) throw new Error('This draft contains an invalid recording path.');
@@ -298,13 +302,27 @@ export function draftMedia(source: ReturnType<typeof readEditorRows>) {
   return paths;
 }
 
+export function historyForSharing({ id, undoHistory }: typeof drafts.$inferSelect) {
+  if (undoHistory === null) return;
+  return portableHistorySource(
+    undoHistory,
+    id,
+    historyCheckpoint(expoDb, id),
+    historyOwners(expoDb),
+  );
+}
+
 /** Capture the exact baseline that was staged, even if recording continues during the copy. */
 export async function prepareSharedDraft(draftId: string, projectId: string, owner: Owner) {
   assertEditable();
   assertSchemaCoverage(expoDb, 'selection');
-  const source = db.transaction(() => readEditorRows(draftId));
-  if (!source.clips.length) throw new Error('Add a beat before sharing this draft.');
+  const { source, prior } = db.transaction(() => {
+    const source = readEditorRows(draftId);
+    return { source, prior: historyForSharing(source.draft) };
+  });
+  if (!source.clips.length && !prior) throw new Error('Add a beat before sharing this draft.');
   const paths = draftMedia(source);
+  for (const path of prior?.paths ?? []) paths.add(path);
   const folder = reserve(projectId);
   const release = holdMediaPaths(paths);
   try {
@@ -313,12 +331,14 @@ export async function prepareSharedDraft(draftId: string, projectId: string, own
     const initial = sharedRevision(source, projectId, assets);
     // Enforce the same editor compatibility gate in both directions before publishing.
     forEditor(initial);
+    const priorHistory = prior && encodePortableHistory(prior.history, assets);
+    const staged = new Set(assets.values());
     const doc = PulseDocument.create(
       folder,
-      { ...initial, owner },
-      [...new Set(assets.values())].map((id) => 'media/' + id),
+      { ...initial, owner, shareHistory: true, priorHistory, writerId: projectId },
+      [...staged].map((id) => 'media/' + id),
     );
-    return { doc, initial, assets, source };
+    return { doc, initial, assets, source, prior: prior?.history };
   } catch (error) {
     deleteDraftDir(projectId); // Retains any history or manifest left by interrupted publication.
     throw error;

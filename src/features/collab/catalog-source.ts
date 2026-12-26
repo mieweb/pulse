@@ -6,10 +6,29 @@ import { withDocuments, type DocumentReader } from '@/features/library-catalog/d
 import { beatDisplayName } from '@/utils/beat-name';
 import { documentDir } from '@/utils/storage-root';
 import { PulseDocument } from './document';
-import { beatMetadata, referencedAssets } from './editor-metadata';
+import { beatMetadata, liveAssets, referencedAssets } from './editor-metadata';
 import { digest } from './replica';
 
 const documentMarker = /^format: pulse-document\r?$/m;
+
+// Only a live local checkpoint for this exact personal revision can open the ordinary
+// editor. Ignore stale or damaged links, and never derive row IDs from folder names.
+function personalEditor(id: string, revision: string) {
+  return () => {
+    try {
+      const link = readEditorLink(id);
+      if (
+        link?.personal &&
+        !link.left &&
+        link.writerId === id &&
+        digest([...link.history].sort().join('')) === revision
+      )
+        return { draftId: link.draftId, clips: new Map(link.clips) };
+    } catch {
+      // Keep the verified document browsable without allowing edits.
+    }
+  };
+}
 
 // This reader is scoped to working documents identified by the scanner. Transfer archives
 // have their own supplemental pulse.yaml. Neither loose files nor backups grant edit access.
@@ -38,6 +57,8 @@ export const readDocument: DocumentReader = (location, id, previous) => {
     title: manifest.title || 'Untitled',
     revision: doc.recovered || revision === null ? manifest.revision : revision,
     recovered: doc.recovered,
+    localEditor:
+      !manifest.owner && !doc.recovered ? personalEditor(id, manifest.revision) : undefined,
     assetIds: referencedAssets({ ...manifest, beats: [] }),
     beats: manifest.beats.map((beat, index) => ({
       id: beat.id,
@@ -48,7 +69,7 @@ export const readDocument: DocumentReader = (location, id, previous) => {
       assetIds:
         !manifest.owner && beat.editor === undefined
           ? [beat.assetId]
-          : referencedAssets({ ...manifest, editor: undefined, beats: [beat] }),
+          : liveAssets({ ...manifest, editor: undefined, beats: [beat] }),
     })),
   };
 };

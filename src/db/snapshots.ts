@@ -7,6 +7,7 @@ import { applyDurability, quickCheckOk } from './durability';
 import { APP_SCHEMA_VERSION, carryLocalTables, schemaVersion } from './project';
 import { documentDir } from '@/utils/storage-root';
 import { databaseDir } from './database-dir';
+import { PENDING_RESTORE, pendingDocumentRetirement, pendingMediaDir } from './restore-staging';
 
 // Recovery snapshots: copies of the database (SQLite's online backup API, through expo-sqlite's
 // backupDatabaseSync) in `SQLite/backups/pulse-<ms>.db`, the newest three kept. Each is written
@@ -19,15 +20,6 @@ import { databaseDir } from './database-dir';
 export const DB_NAME = 'pulse.db';
 const KEEP = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A library backup's database, staged by `restoreLibraryBackup` for the next launch. */
-export const PENDING_RESTORE = 'restore-pending.db';
-/**
- * A library backup's files that differ from ones already on the phone, staged by
- * `restoreLibraryBackup` and moved into place here, after the database, so the library never
- * pairs old rows with a restored file (or the reverse). Laid out like the documents folder.
- */
-export const pendingMediaDir = () => new Directory(documentDir(), '.pulse-pending-media');
-
 const dbDir = (): string => databaseDir();
 export const backupsPath = () => `${dbDir()}/backups`;
 const backupsDir = () => new Directory(toFileUri(backupsPath()));
@@ -164,15 +156,15 @@ function setAsideDamaged(conn: SQLiteDatabase, now: number, ios: boolean): SQLit
 const APPLY_MARK = '.apply';
 
 /**
- * Move every deferred restore file into the documents folder, replacing what's there. `applied`:
- * its database went in on this launch. Otherwise only a folder with the marker is applied; one
- * without it was never committed and is discarded. A failed move throws and leaves the rest (and
+ * Move every deferred restore file into the documents folder, replacing what's there. A folder
+ * without the marker was never committed and is discarded. A failed move leaves the rest (and
  * the marker) in place, so the next launch finishes the job.
  */
-function applyPendingMedia(applied: boolean): void {
+function applyPendingMedia(): void {
   const root = pendingMediaDir();
   if (!root.exists) return;
-  if (!applied && !new File(root, APPLY_MARK).exists) {
+  const applied = new File(root, APPLY_MARK);
+  if (!applied.exists) {
     root.delete();
     return;
   }
@@ -190,6 +182,9 @@ function applyPendingMedia(applied: boolean): void {
     }
   };
   move(root, []);
+  // Hand the same marker to the document migration gate before removing the staging
+  // directory. A restart on either side of this rename must still finish the restore.
+  applied.moveSync(pendingDocumentRetirement());
   root.delete();
 }
 
@@ -212,7 +207,7 @@ export type OpenedLibrary = {
   conn: SQLiteDatabase;
   /** The snapshot time the library was recovered from, when it failed its check. */
   recoveredFrom: number | null;
-  /** A staged library backup became the library on this launch. */
+  /** This launch is applying or finishing a staged library backup. */
   restored: boolean;
   /** A staged library backup couldn't be applied; the library is as it was. */
   restoreFailed: boolean;
@@ -267,24 +262,6 @@ export function openLibrary(now: number, ios = Platform.OS === 'ios'): OpenedLib
       } catch {}
     }
   }
-  if (committed) {
-    // The restored rows are live: from here on, finish the restore; never undo half of it.
-    result.restored = true;
-    try {
-      const media = pendingMediaDir();
-      if (media.exists) new File(media, APPLY_MARK).write(String(now)); // lets a later launch finish
-    } catch (e) {
-      console.warn('[db] marking the restore applied failed', e);
-    }
-    try {
-      pendingDb().delete();
-    } catch {
-      try {
-        // Left in place it would be applied again, over whatever changes come after.
-        pendingDb().moveSync(new File(backupsDir(), `restore-applied-${now}.db`));
-      } catch {}
-    }
-  }
   if (result.restoreFailed) {
     // Those files belong to the backup that wasn't applied; nothing references them.
     try {
@@ -292,9 +269,23 @@ export function openLibrary(now: number, ios = Platform.OS === 'ios'): OpenedLib
       if (media.exists) media.delete();
     } catch {}
   } else {
-    // After the database (also finishes a move an earlier launch couldn't).
     try {
-      applyPendingMedia(committed);
+      const media = pendingMediaDir();
+      const applied = new File(media, APPLY_MARK);
+      result.restored = committed || applied.exists || pendingDocumentRetirement().exists;
+      if (committed) {
+        // Even a backup without deferred media replaces the set of private documents.
+        // Keep the staged database for retry until the marker exists.
+        media.create({ intermediates: true, idempotent: true });
+        applied.write(String(now));
+        try {
+          pendingDb().delete();
+        } catch {
+          // Left in place it would be applied again, over whatever changes come after.
+          pendingDb().moveSync(new File(backupsDir(), `restore-applied-${now}.db`));
+        }
+      }
+      applyPendingMedia();
     } catch (e) {
       console.warn('[db] moving restored files into place failed', e);
       result.restoreIncomplete = true;

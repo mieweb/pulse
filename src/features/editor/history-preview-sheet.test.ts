@@ -28,7 +28,9 @@ jest.mock('@/features/recorder/sheet-stop-bar', () => ({
 }));
 
 type Control = {
+  accessibilityLabel?: string;
   testID?: string;
+  label?: string;
   onPress?: () => void;
   onLongPress?: () => void;
   disabled?: boolean;
@@ -85,6 +87,9 @@ it('only sends the selected timeline offset, including zero, and leaves global r
         { key: 'b', title: 'Edit captions', location: 'Beat 1 · 0:00.0', atMs: 0 },
       ],
       onJump,
+      onRestore: jest.fn(),
+      restoreDisabled: false,
+      hasRedo: false,
       onClose,
       onDirection,
     }),
@@ -99,4 +104,103 @@ it('only sends the selected timeline offset, including zero, and leaves global r
   expect(onJump.mock.calls).toEqual([[0]]);
   control('history.close').onPress!();
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('offers a named Restore button for the selected deletion without jumping or replaying other steps', () => {
+  const onRestore = jest.fn();
+  const onJump = jest.fn();
+  const sheet = (restoreDisabled: boolean) =>
+    controls(
+      HistoryPreviewSheet({
+        direction: 'undo',
+        rows: [
+          { key: 'a', title: 'Edit speed', location: 'Beat 1', atMs: 0 },
+          {
+            key: 'b',
+            title: 'Delete clip',
+            location: 'Interview absent from this timeline',
+            atMs: null,
+            restore: { name: 'Interview', receiptId: 'deleted-b' },
+          },
+        ],
+        onRestore,
+        restoreDisabled,
+        hasRedo: true,
+        onJump,
+        onClose: jest.fn(),
+        onDirection: jest.fn(),
+      }),
+    );
+  const control = sheet(false);
+  expect(control('history.restore.2').label).toBe('Restore Interview');
+  control('history.restore.2').onPress!();
+  expect(onRestore.mock.calls).toEqual([['deleted-b']]);
+  expect(onJump).not.toHaveBeenCalled();
+  expect(sheet(true)('history.restore.2').disabled).toBe(true);
+});
+
+it('opens shared history with empty personal stacks and lets a collaborator restore a beat', () => {
+  const onOpen = jest.fn();
+  const control = controls(
+    HistoryButtons({
+      hasSharedHistory: true,
+      canUndo: false,
+      canRedo: false,
+      onUndo: jest.fn(),
+      onRedo: jest.fn(),
+      onOpen,
+    }),
+  );
+  expect(control('history').disabled).toBe(false);
+  expect(control('undo').disabled).toBe(true);
+  expect(control('redo').disabled).toBe(true);
+  control('history').onPress!();
+  expect(onOpen).toHaveBeenCalledWith('shared');
+  const onRestore = jest.fn();
+  const sheet = controls(
+    HistoryPreviewSheet({
+      direction: 'shared',
+      hasSharedHistory: true,
+      onDirection: onOpen,
+      onClose: jest.fn(),
+      onRestore,
+      onJump: jest.fn(),
+      restoreDisabled: false,
+      hasRedo: false,
+      rows: [
+        {
+          key: 'prior:1',
+          title: 'Delete beat',
+          location: 'Before sharing',
+          atMs: null,
+          restore: { name: 'Intro', receiptId: 'prior:1' },
+        },
+      ],
+    }),
+  );
+  expect(sheet('history.shared').accessibilityState?.selected).toBe(true);
+  sheet('history.restore.1').onPress!();
+  expect(onRestore).toHaveBeenCalledWith('prior:1');
+  sheet('history.undo').onPress!();
+  expect(onOpen).toHaveBeenLastCalledWith('undo');
+});
+
+it('identifies an offline document as Timeline history with separate replay tabs', () => {
+  const sheet = controls(
+    HistoryPreviewSheet({
+      direction: 'shared',
+      hasSharedHistory: true,
+      personalDocument: true,
+      onDirection: jest.fn(),
+      onClose: jest.fn(),
+      onRestore: jest.fn(),
+      onJump: jest.fn(),
+      restoreDisabled: false,
+      hasRedo: false,
+      rows: [],
+    }),
+  );
+  expect(sheet('history.shared').accessibilityLabel).toBe('Timeline history');
+  expect(sheet('history.undo').accessibilityLabel).toBe('Undo history');
+  expect(sheet('history.redo').accessibilityLabel).toBe('Redo history');
 });

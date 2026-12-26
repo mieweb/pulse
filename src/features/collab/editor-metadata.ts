@@ -6,6 +6,7 @@ import { validCallout } from '../../core/media/callout';
 import { readStabilizationGeometry } from '../../core/media/stabilization-follow';
 import { MAX_VOICEOVER_RATE } from '../../core/media/voiceover-timing';
 import type { Manifest } from './replica';
+import type { TimelineChange } from './timeline-change';
 
 export const validAssetId = (id: string) =>
   typeof id === 'string' && /^[0-9a-f]{64}\.[a-z0-9]{1,10}$/.test(id);
@@ -33,7 +34,7 @@ const edit = z.strictObject({
   ),
 });
 const cue = { text, t0: time, t1: time };
-const words = z.array(
+export const words = z.array(
   z.strictObject({ ...cue, start: z.optional(flag) }).check(z.refine((w) => w.t1 >= w.t0)),
 );
 const lines = z.array(z.strictObject({ ...cue, words: z.optional(words) }));
@@ -43,7 +44,7 @@ const transcript = {
   status: z.enum(['done', 'error']),
   words: z.nullable(words),
 };
-const spot = z
+export const spot = z
   .strictObject({
     id: text,
     type: z.enum(['arrow', 'circle', 'rectangle', 'text']),
@@ -85,7 +86,7 @@ const algorithm = z.strictObject({
   transitionMs: z.optional(number),
 });
 const frame = z.tuple([time, number, number, number, flag]);
-const stabilization = z
+export const stabilization = z
   .strictObject({
     schemaVersion: z.int(),
     algorithm,
@@ -175,7 +176,7 @@ const stabilization = z
   );
 
 const picture = { lineage: text, inMs: time, outMs: positive, speed: positive };
-const anchor = z.strictObject({
+export const anchor = z.strictObject({
   version: z.literal([1, 2]),
   beats: z.array(z.strictObject({ ...picture, startMs: time, holdAtMs: z.optional(positive) })),
   measured: z.optional(z.array(z.strictObject({ ...picture, lengthMs: positive }))),
@@ -273,6 +274,7 @@ function decode<T>(schema: z.ZodMiniType<T>, raw: string | undefined): T | undef
 
 export const projectMetadata = (raw?: string) => decode(project, raw);
 export const beatMetadata = (raw?: string) => decode(beat, raw);
+export { project as projectSchema, beat as beatSchema };
 export type BeatMetadata = z.infer<typeof beat>;
 export type ProjectMetadata = z.infer<typeof project>;
 
@@ -325,18 +327,56 @@ export function playbackDuration(editor: string | undefined, startMs: number, en
   return (endMs - startMs) / (data?.edit?.speed ?? 1) + holdDuration(data, endMs);
 }
 
+export function includeBeatAssets(ids: Set<string>, b: SourceCut & { assetId: string }) {
+  if (!validAssetId(b.assetId)) throw new Error('Invalid Pulse media reference.');
+  ids.add(b.assetId);
+  const d = checkedBeat(b);
+  if (d?.bakedFrom) ids.add(d.bakedFrom.assetId);
+  if (d?.stillImage) ids.add(d.stillImage);
+  if (d?.stabilizationSource) ids.add(d.stabilizationSource);
+}
+
+/** Replaced originals and removed narration may be reachable only through an old edit. */
+export function includeChangeAssets(ids: Set<string>, change: TimelineChange): void {
+  function add(asset?: string | null) {
+    if (asset == null) return;
+    if (!validAssetId(asset)) throw new Error('Invalid history media reference.');
+    ids.add(asset);
+  }
+  for (const take of change.editor?.voiceovers ?? []) add(take.assetId);
+  for (const patch of change.beats ?? []) {
+    add(patch.assetId);
+    add(patch.editor?.bakedFrom?.assetId);
+    add(patch.editor?.stillImage);
+    add(patch.editor?.stabilizationSource);
+  }
+}
+
 /** Every live media reference, including recovery sources for editable baked and stabilized beats. */
-export function referencedAssets(revision: Manifest): string[] {
+export function liveAssets(revision: Manifest): string[] {
   const ids = new Set<string>();
   const metadata = projectMetadata(revision.editor);
   for (const take of metadata?.voiceovers ?? []) ids.add(take.assetId);
-  for (const b of revision.beats) {
-    if (!validAssetId(b.assetId)) throw new Error('Invalid Pulse media reference.');
-    ids.add(b.assetId);
-    const d = checkedBeat(b);
-    if (d?.bakedFrom) ids.add(d.bakedFrom.assetId);
-    if (d?.stillImage) ids.add(d.stillImage);
-    if (d?.stabilizationSource) ids.add(d.stabilizationSource);
+  for (const b of revision.beats) includeBeatAssets(ids, b);
+  return [...ids];
+}
+
+/** The transfer inventory also protects original recordings absent from the current timeline. */
+export function referencedAssets(revision: Manifest): string[] {
+  const ids = new Set(liveAssets(revision));
+  for (const history of [revision.priorHistory, ...Object.values(revision.undoByWriter ?? {})])
+    for (const id of history?.assets ?? []) {
+      if (!validAssetId(id)) throw new Error('Invalid history media reference.');
+      ids.add(id);
+    }
+  if (revision.archive)
+    for (const id of [revision.archive.document, ...revision.archive.assets]) {
+      if (!validAssetId(id)) throw new Error('Invalid history media reference.');
+      ids.add(id);
+    }
+  for (const item of revision.activity ?? []) {
+    if (item.deleted) includeBeatAssets(ids, item.deleted);
+    if (item.change) includeChangeAssets(ids, item.change);
   }
   return [...ids];
 }

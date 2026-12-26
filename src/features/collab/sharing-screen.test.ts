@@ -303,8 +303,13 @@ it('keeps Join reachable in an empty library and shows explicit consent before s
   );
   expect(setup).toContain('same timeline');
   expect(setup).not.toContain('independent shared Pulse');
-  expect(setup).toContain('footage I trimmed out');
-  expect(setup).toContain('id="sharing.consent"');
+  expect(setup).toContain('keep copies even after sharing ends');
+  expect(setup).toContain('Upload details stay private');
+  expect(setup).toContain('Publishing a video shares the finished cut without its edit history');
+  expect(setup).not.toContain('previous undo history and upload details stay private');
+  expect(setup).toContain(
+    'id="sharing.consent">I agree to share all saved edit history, text and original recordings, including footage I deleted or trimmed out.',
+  );
   expect(setup).toContain('id="sharing.primary" disabled="">Invite editor');
 });
 
@@ -645,6 +650,7 @@ it('prepares the right build’s private link, asks to join and never displays t
     );
   const ready = join(invitation.code);
   expect(ready).toContain('Private invitation ready');
+  expect(ready).toContain('can include earlier edits and deleted or trimmed footage');
   expect(ready).toContain('id="sharing.primary" disabled="">Join');
   expect(ready).not.toContain(invitation.code);
   expect(ready).not.toContain('sharing.paste');
@@ -699,6 +705,8 @@ it('offers immediately from the editor invitation footer without exposing the pr
   expect(markup).toContain('value="Olivia"');
   expect(markup).toContain('anyone nearby or on this network');
   expect(markup).toContain('project title stays private');
+  expect(markup).toContain('Editors can keep copies of original recordings and text');
+  expect(markup).toContain('can include earlier edits and deleted or trimmed footage');
   expect(markup).toContain(
     'id="sharing.back">Done</button><button id="sharing.primary">Share privately</button><button id="sharing.offerNearby">Offer nearby</button>',
   );
@@ -755,6 +763,8 @@ it('lets the owner stop an offer and requires explicit code matching before send
   const request = mockNearby({ kind: 'request', code: '015689', name: 'Sam' });
   const review = access();
   expect(review).toContain('Sam wants to edit');
+  expect(review).toContain('Editors can keep copies of original recordings and text');
+  expect(review).toContain('can include earlier edits and deleted or trimmed footage');
   expect(review).toContain('015689');
   expect(review).toContain('Decline');
   expect(review).toContain('Codes match');
@@ -941,4 +951,13 @@ it('accepts exact decimal seconds in either notation without rounding or accepti
   expect(parseTime(' 11.2 ')).toBe(11200);
   for (const value of ['', '-1', '3.0001', '1e3', '3s', '1.2.3', '9007199254740992'])
     expect(parseTime(value)).toBeNull();
+});
+
+it('offers an explicit history upgrade only to the owner of an older share', () => {
+  expect(access()).toContain('sharing.history');
+  expect(access({ role: 'editor' })).not.toContain('sharing.history');
+  expect(access({ role: 'host' })).not.toContain('sharing.history');
+  expect(access({ revision: { ...session.revision, activity: [] } })).not.toContain(
+    'sharing.history',
+  );
 });

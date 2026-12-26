@@ -4,9 +4,11 @@ import { env } from '@/test-support/expo-fs-node';
 import { eq } from 'drizzle-orm';
 import { Directory, File } from 'expo-file-system';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
+import { deletedBeat } from '@/core/deleted-beat';
 import { isMediaHeld } from '@/core/media-holds';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db, expoDb } from '@/db/client';
+import { addSegment } from '@/db/drafts';
 import { readEditorLink, saveEditorLink } from '@/db/editor-link';
 import {
   drafts,
@@ -17,7 +19,11 @@ import {
   voiceoverTakes,
 } from '@/db/schema';
 import { trackDraftWrite } from '@/features/editor/draft-writes';
-import { deleteTimelineClip, editorUndoSession } from '@/features/editor/persistent-editor-history';
+import {
+  deleteTimelineClip,
+  editorUndoSession,
+  restoreDeletedBeat,
+} from '@/features/editor/persistent-editor-history';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
@@ -27,13 +33,22 @@ import { bakedAudioEdit, clipRender, parseEdit, segmentSignature } from '@/utils
 import { documentDir } from '@/utils/storage-root';
 import { librarySource } from './catalog-source';
 import { PulseDocument } from './document';
-import { copyToDraft, shareDraft, prepareSharedDraft, recoverPrivateDraft } from './draft-bridge';
+import { digest } from './replica';
+import { decodePortableHistory } from './portable-history';
+import {
+  copyToDraft,
+  shareDraft,
+  prepareSharedDraft,
+  readEditorRows,
+  recoverPrivateDraft,
+} from './draft-bridge';
 import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
-import { initialLink, syncEditor } from './editor-sync';
-import { Room } from './room';
+import { commitEditor, enableSharedHistory, initialLink, syncEditor } from './editor-sync';
+import { Room, type RoomStore } from './room';
 import { sharing } from './sharing';
+import { restoreSharedBeat, sharedHistoryRows } from './shared-history';
 import { localStore } from './local-access';
-import { owned, key } from './access';
+import { accessSchema, owned, key, randomId } from './access';
 import { originals, originalUri, projectFolder } from './originals';
 
 jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: () => {} }));
@@ -75,7 +90,7 @@ beforeEach(() => {
   });
 });
 
-it('forks only live edits and media, reopens from disk and materializes a separate editable copy', async () => {
+it('forks live edits and media without private host data, reopens from disk and materializes a separate editable copy', async () => {
   const spot = [{ id: 's1', type: 'arrow', x: 0.25, y: 0.5, startMs: 1600, endMs: 1840 }];
   const anchor = {
     version: 1,
@@ -92,7 +107,6 @@ it('forks only live edits and media, reopens from disk and materializes a separa
       nativeReturnUrl: 'privateCallback',
       contextJson: 'privateHost',
       uploadArtifactId: 'privateGrant',
-      undoHistory: 'privateDormantBeat',
       sentAt: 42,
     })
     .run();
@@ -449,13 +463,14 @@ it('indexes every shared media owner without duplicating repeated narration sour
 });
 
 const projectId = '1'.repeat(32);
-function openRoom(asEditor = false) {
+function openRoom(asEditor = false, membership?: Pick<RoomStore, 'access' | 'save'>) {
   const room = new Room(
     { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
     {
       list: () => [projectId],
       save: jest.fn(),
       access: () => null,
+      ...membership,
       open: () => PulseDocument.open(projectFolder(projectId)),
       join: () => {
         throw new Error('unexpected join');
@@ -465,9 +480,10 @@ function openRoom(asEditor = false) {
   );
   const access = owned(projectId, owner);
   room.restore(
-    asEditor
-      ? { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } }
-      : access,
+    membership?.access(projectId) ??
+      (asEditor
+        ? { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } }
+        : access),
   );
   return room;
 }
@@ -682,6 +698,115 @@ it('retains an editable agreed cut when a guest leaves during a trim conflict', 
   expect(guest.getSnapshot().current!.revision.beats[0].title).not.toBe('New private title');
 });
 
+async function recordBeat(draftId: string, id: string) {
+  const originalFilename = `drafts/${draftId}/segments/${id}.mp4`;
+  new File(absolutize(originalFilename)).write(id);
+  await addSegment(draftId, { id, originalFilename, durationMs: 1000 });
+}
+
+it.each(['owner', 'guest'])(
+  'keeps local additions and whole-beat Delete across unrelated edits and reopening (%s)',
+  async (role) => {
+    db.delete(segments).run();
+    db.delete(voiceoverTakes).run();
+    for (const id of ['a', 'b', 'c']) await recordBeat('test', id);
+    const guest = role === 'guest';
+    if (guest) await shareDraft('test', projectId, owner);
+    const room = guest ? openRoom(true) : await linkedOwner();
+    const { link } = await syncEditor(room);
+    const id = link!.draftId;
+    if (guest) {
+      expect(draft(id).undoHistory).toBeNull();
+      await recordBeat(id, 'd');
+      await syncEditor(room);
+    }
+    const target = guest ? 'd' : 'c';
+    await deleteTimelineClip(id, target);
+    await waitForUndoHistory();
+    await syncEditor(room);
+    const count = guest ? 2 : 4;
+    expect(JSON.parse(draft(id).undoHistory!).past).toHaveLength(count);
+    room.edit(['rename', 'a', 'Peer title']);
+    await syncEditor(room);
+    expect(JSON.parse(draft(id).undoHistory!).past).toHaveLength(count);
+
+    const session = editorUndoSession(id);
+    const failed = jest.fn();
+    const close = session.open(failed);
+    const replay = async (action: 'undo' | 'redo') => {
+      expect(await runRecorderHistory(id, session.store, action, failed)).toBe(true);
+      await waitForUndoHistory();
+      await syncEditor(room);
+      expect(failed).not.toHaveBeenCalled();
+    };
+    try {
+      await waitForUndoHistory();
+      expect(session.store.getState().past).toHaveLength(count);
+      await replay('undo');
+      expect(clips(id).at(-1)?.id).toBe(target);
+      room.edit(['rename', 'b', 'Another title']);
+      const first = room.getSnapshot().current!.revision.beats[0];
+      room.edit(['insertAfter', { ...first, id: 'intro', title: 'Inserted' }, null]);
+      await syncEditor(room);
+      expect(session.store.getState().future).toHaveLength(1);
+      await replay('redo');
+      expect(clips(id).some((clip) => clip.id === target)).toBe(false);
+      await replay('undo');
+      await replay('undo'); // The addition immediately before Delete is still reachable.
+      expect(clips(id).some((clip) => clip.id === target)).toBe(false);
+      expect(
+        clips(id)
+          .slice(0, 3)
+          .map((clip) => clip.title),
+      ).toEqual(['Inserted', 'Peer title', 'Another title']);
+      expect(session.store.getState().past).toHaveLength(count - 2);
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);
+
+it('keeps a selective Restore paired with its Delete until a peer edits that beat', async () => {
+  const room = await linkedOwner();
+  const session = editorUndoSession('test');
+  const failed = jest.fn();
+  const close = session.open(failed);
+  const sync = async () => {
+    await waitForUndoHistory();
+    await syncEditor(room);
+    expect(failed).not.toHaveBeenCalled();
+  };
+  try {
+    await sync();
+    await deleteTimelineClip('test', 'a');
+    await sync();
+    const deletion = deletedBeat(session.store.getState().past.at(-1)!)!;
+    await restoreDeletedBeat('test', deletion.rightId);
+    await sync();
+    room.edit(['rename', 'b', 'Peer title']);
+    await sync();
+    expect(session.store.getState().past).toHaveLength(2);
+    for (const direction of ['undo', 'redo'] as const) {
+      for (const ids of [['b'], ['a', 'b']]) {
+        expect(await runRecorderHistory('test', session.store, direction, failed)).toBe(true);
+        await sync();
+        expect(clips('test').map((row) => row.id)).toEqual(ids);
+      }
+      room.edit(['rename', 'b', direction]);
+      await sync();
+    }
+    room.edit(['setCaption', 'a', 'Peer caption']);
+    await sync();
+    expect(session.store.getState().past).toEqual([]);
+    expect(draft('test').undoHistory).toBeNull();
+    expect(JSON.parse(clips('test')[0].captionEdit!).words[0].text).toBe('Peer caption');
+  } finally {
+    close();
+    await waitForUndoHistory();
+  }
+});
+
 it.each([true, false])(
   'undoes an offline Delete before reconnecting, with the deletion already saved to the document: %s',
   async (saveDeletion) => {
@@ -796,6 +921,8 @@ it.each(['delete', 'rename', 'speed', 'redo', 'edit another beat'] as const)(
       }
       if (change === 'rename') expect(clips('test')[0].title).toBe('Peer title');
       if (change === 'speed') expect(parseEdit(clips('test')[0].editState)?.speed).toBe(3);
+      if (change === 'speed' || change === 'delete' || change === 'rename')
+        expect(session.store.getState().future).toHaveLength(0);
       const writes = publish.mock.calls.length;
       await syncEditor(openRoom());
       expect(localIds()).toEqual(expected);
@@ -807,3 +934,322 @@ it.each(['delete', 'rename', 'speed', 'redo', 'edit another beat'] as const)(
     }
   },
 );
+
+it.each(['owner', 'guest'])(
+  'shares the retained history and restores a pre-sharing deletion as a single local edit (%s)',
+  async (role) => {
+    db.update(segments).set({ title: 'Interview' }).where(eq(segments.id, 'a')).run();
+    db.update(drafts).set({ uploadServer: 'privateHost', uploadRef: 'privateToken' }).run();
+    await recordBeat('test', 'closing');
+    await deleteTimelineClip('test', 'a');
+    await waitForUndoHistory();
+    const guest = role === 'guest';
+    if (guest) await shareDraft('test', projectId, owner);
+    const room = guest ? openRoom(true) : await linkedOwner();
+    const { link } = await syncEditor(room);
+    const id = link!.draftId;
+    if (guest) expect(draft(id).undoHistory).toBeNull();
+    const { priorHistory, activity } = room.getSnapshot().current!.revision;
+    expect(activity).toEqual([]);
+    const raw = JSON.stringify(priorHistory);
+    expect(raw).not.toMatch(/privateHost|privateToken|drafts\/test|thumbnail\.jpg|checkpoint/);
+    expect(JSON.parse(raw).past).toHaveLength(2);
+    const initial = sharedHistoryRows(room);
+    expect(initial.map((r) => r.title)).toEqual(['Delete beat', 'Add beat']);
+    expect(initial[0].restore?.name).toBe('Interview');
+    const key = initial[0].restore!.receiptId;
+    room.edit(['rename', 'b', 'Edited later']);
+    await syncEditor(room);
+    await restoreSharedBeat(room, key);
+    await syncEditor(room);
+    const [restored, next] = clips(id);
+    expect(restored.title).toBe('Interview');
+    expect(next.title).toBe('Edited later');
+    expect(new File(absolutize(restored.originalFilename)).textSync()).toBe(fileA);
+    expect(JSON.parse(restored.captionEdit!)).toEqual({ file: restored.originalFilename, words });
+    expect(
+      db.select().from(clipTranscripts).where(eq(clipTranscripts.segmentId, restored.id)).get(),
+    ).toMatchObject({
+      file: restored.originalFilename,
+      model: 'existing',
+      words: JSON.stringify(words),
+    });
+    if (guest) expect(restored.id).not.toBe('a');
+    else expect(restored.id).toBe('a');
+    const past = JSON.parse(draft(id).undoHistory!).past;
+    expect(past).toHaveLength(guest ? 1 : 3);
+    expect(past.at(-1)).toMatchObject({ kind: 'added', ids: [restored.id] });
+    const reopened = openRoom(guest);
+    await syncEditor(reopened);
+    expect(sharedHistoryRows(reopened).map((r) => r.title)).toEqual([
+      'Restore beat',
+      'Rename beat',
+      'Delete beat',
+      'Add beat',
+    ]);
+    expect(sharedHistoryRows(reopened).some((row) => row.restore)).toBe(false);
+    await expect(restoreSharedBeat(reopened, key)).rejects.toThrow('no longer available');
+    const session = editorUndoSession(id);
+    const failed = jest.fn();
+    const close = session.open(failed);
+    try {
+      await waitForUndoHistory();
+      expect(await runRecorderHistory(id, session.store, 'undo', failed)).toBe(true);
+      await waitForUndoHistory();
+      await syncEditor(reopened);
+      expect(clips(id).map((clip) => clip.title)).toEqual(['Edited later', null]);
+      expect(sharedHistoryRows(reopened).filter((row) => row.restore)).toHaveLength(1);
+      expect(
+        sharedHistoryRows(reopened)
+          .slice(0, 2)
+          .map((row) => row.title),
+      ).toEqual(['Delete beat', 'Restore beat']);
+      expect(sharedHistoryRows(reopened)[0].restore!.receiptId).not.toBe(key);
+      await expect(restoreSharedBeat(reopened, key)).rejects.toThrow('no longer available');
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);
+
+it('retains a new recording deleted before the next sync and verifies its bytes on restore', async () => {
+  const room = await linkedOwner();
+  await recordBeat('test', 'gone');
+  await deleteTimelineClip('test', 'gone');
+  await waitForUndoHistory();
+  await syncEditor(room);
+  await syncEditor(room);
+  const rows = sharedHistoryRows(room);
+  expect(rows.map((r) => r.title)).toEqual(['Delete beat', 'Add beat']);
+  const key = rows[0].restore!.receiptId;
+  const { revision } = room.getSnapshot().current!;
+  const recording = new File(room.mediaUri(revision.activity!.at(-1)!.deleted!.assetId)!);
+  expect(recording.textSync()).toBe('gone');
+  recording.write('damaged');
+  await expect(restoreSharedBeat(room, key)).rejects.toThrow('damaged');
+  expect(room.getSnapshot().current!.revision.revision).toBe(revision.revision);
+  recording.write('gone');
+  const restoring = restoreSharedBeat(room, key);
+  room.edit(['rename', 'b', 'During verification']);
+  await expect(restoring).rejects.toThrow('timeline changed');
+  await syncEditor(room);
+  await restoreSharedBeat(room, key);
+  await syncEditor(room);
+  expect(clips('test').map((c) => c.id)).toEqual(['a', 'b', 'gone']);
+  expect(clips('test')[1].title).toBe('During verification');
+});
+
+it('keeps the current cut playable if earlier history is missing or damaged and rejects stale buttons', async () => {
+  await deleteTimelineClip('test', 'a');
+  await waitForUndoHistory();
+  // Legacy hash-addressed archives remain readable. New writers store these records in Yjs.
+  const create = PulseDocument.create.bind(PulseDocument);
+  jest.spyOn(PulseDocument, 'create').mockImplementationOnce((directory, initial, media) => {
+    const raw = initial.priorHistory!;
+    const document = digest(raw) + '.json';
+    new File(originalUri(projectId, document)).write(raw);
+    const archive = { document, assets: decodePortableHistory(raw).assets };
+    return create(directory, { ...initial, priorHistory: undefined, archive }, media);
+  });
+  await shareDraft('test', projectId, owner);
+  const room = openRoom(true);
+  const archive = room.getSnapshot().current!.revision.archive!;
+  const file = new File(originalUri(projectId, archive.document));
+  const raw = file.textSync();
+  file.delete();
+  const { link } = await syncEditor(room);
+  expect(clips(link!.draftId)).toHaveLength(1);
+  expect(sharedHistoryRows(room)[0].title).toContain('Waiting');
+  file.write(raw);
+  const key = sharedHistoryRows(room)[0].restore!.receiptId;
+  file.write('{}');
+  await expect(restoreSharedBeat(room, key)).rejects.toThrow('no longer available');
+  expect(sharedHistoryRows(openRoom(true))[0].title).toContain('unavailable');
+  expect(clips(link!.draftId)).toHaveLength(1);
+});
+
+it('refuses to publish a damaged local history while keeping the recovery input intact', async () => {
+  db.update(drafts).set({ undoHistory: 'unreadable' }).run();
+  await expect(share()).rejects.toThrow('history');
+  expect(draft('test').undoHistory).toBe('unreadable');
+  expect(publish).not.toHaveBeenCalled();
+});
+
+async function legacyOwner() {
+  const create = PulseDocument.create.bind(PulseDocument);
+  jest
+    .spyOn(PulseDocument, 'create')
+    .mockImplementationOnce((directory, initial, media) =>
+      create(
+        directory,
+        { ...initial, shareHistory: false, priorHistory: undefined, archive: undefined },
+        media,
+      ),
+    );
+  const room = await linkedOwner();
+  const legacyLink = readEditorLink(projectId)!;
+  legacyLink.writerId = randomId();
+  delete legacyLink.undoStamp;
+  delete legacyLink.archivedDeletions;
+  saveEditorLink(projectId, legacyLink);
+  return { room, legacyLink };
+}
+
+it('keeps a legacy Pulse private until the owner enables history on that same membership', async () => {
+  const { room, legacyLink } = await legacyOwner();
+  await recordBeat('test', 'neverSent');
+  await deleteTimelineClip('test', 'neverSent');
+  await waitForUndoHistory();
+  await syncEditor(room);
+  expect(room.getSnapshot().current!.revision.activity).toBeUndefined();
+  expect(sharedHistoryRows(room)).toEqual([]);
+  expect(readEditorLink(projectId)!.files.some(([path]) => path.includes('neverSent'))).toBe(false);
+  await expect(enableSharedHistory(openRoom(true))).rejects.toThrow('Only the owner');
+  await enableSharedHistory(room);
+  const reopened = openRoom();
+  await syncEditor(reopened);
+  expect(readEditorLink(projectId)!.writerId).toBe(legacyLink.writerId);
+  expect(reopened.getSnapshot().current!.revision.activity).toEqual([]);
+  const rows = sharedHistoryRows(reopened);
+  expect(rows.map((r) => r.title)).toEqual(['Delete beat', 'Add beat']);
+  await restoreSharedBeat(reopened, rows[0].restore!.receiptId);
+  await syncEditor(reopened);
+  expect(clips('test').map((clip) => clip.id)).toEqual(['a', 'b', 'neverSent']);
+  await expect(enableSharedHistory(reopened)).rejects.toThrow();
+});
+
+it('imports an offline guest deletion once when an older room enables history', async () => {
+  const { legacyLink } = await legacyOwner();
+  db.delete(localSettings).run();
+  const guest = openRoom(true);
+  const { link } = await syncEditor(guest);
+  const draftId = link!.draftId;
+  // Both devices know the first deletion, but only the guest has seen the second recording.
+  await deleteTimelineClip(draftId, clips(draftId)[0].id);
+  await waitForUndoHistory();
+  await syncEditor(guest);
+  await recordBeat(draftId, 'offline');
+  await deleteTimelineClip(draftId, 'offline');
+  await waitForUndoHistory();
+  const first = deletedBeat(JSON.parse(draft(draftId).undoHistory!).past.at(-1))!;
+  await restoreDeletedBeat(draftId, first.rightId);
+  db.update(segments).set({ title: 'Latest version' }).where(eq(segments.id, 'offline')).run();
+  await deleteTimelineClip(draftId, 'offline');
+  await waitForUndoHistory();
+  const guestLink = readEditorLink(projectId)!;
+  expect(guestLink.archivedDeletions).toBeUndefined();
+  saveEditorLink(projectId, legacyLink);
+  const host = openRoom();
+  await syncEditor(host);
+  await enableSharedHistory(host);
+  const ownerLink = readEditorLink(projectId)!;
+  expect(sharedHistoryRows(host).filter((r) => r.restore)).toHaveLength(1);
+  saveEditorLink(projectId, guestLink);
+  const upgraded = openRoom(true);
+  await syncEditor(upgraded);
+  await syncEditor(upgraded);
+  // The owner can still restore the beat after the guest evicts the local step.
+  db.update(drafts).set({ undoHistory: null }).where(eq(drafts.id, draftId)).run();
+  commitEditor(upgraded, readEditorLink(projectId)!, readEditorRows(draftId));
+  saveEditorLink(projectId, ownerLink);
+  const reopened = openRoom();
+  await syncEditor(reopened);
+  const revision = reopened.getSnapshot().current!.revision;
+  expect(revision.activity?.filter((entry) => entry.deleted).map((entry) => entry.beatId)).toEqual([
+    'offline',
+  ]);
+  const rows = sharedHistoryRows(reopened).filter((row) => row.restore);
+  expect(rows).toHaveLength(2);
+  const latest = rows.find((row) => row.key.startsWith('shared:'))!.restore!;
+  expect(latest.name).toBe('Latest version');
+  await restoreSharedBeat(reopened, latest.receiptId);
+  await syncEditor(reopened);
+  expect(new File(absolutize(clips('test').at(-1)!.originalFilename)).textSync()).toBe('offline');
+  expect(sharedHistoryRows(reopened).filter((r) => r.restore)).toHaveLength(1);
+});
+
+it.each(['owner', 'guest'])(
+  'recovers a legacy %s writer and its own replay steps after SQLite loss',
+  async (role) => {
+    const { room, legacyLink } = await legacyOwner();
+    let access = owned(projectId, owner);
+    const membership: Pick<RoomStore, 'access' | 'save'> = {
+      access: () => access,
+      save: (next) => {
+        access = accessSchema.parse(next);
+      },
+    };
+    const writerId = role === 'owner' ? legacyLink.writerId : randomId();
+    if (role === 'owner') {
+      await recordBeat('test', 'new');
+      await syncEditor(room);
+      await enableSharedHistory(openRoom(false, membership));
+    } else {
+      await enableSharedHistory(room);
+      db.delete(localSettings).run();
+      access = { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } };
+      const guest = openRoom(true, membership);
+      const { link } = await syncEditor(guest);
+      // An existing guest can save before the first sync pass after the owner upgrades.
+      const legacy = { ...link!, writerId };
+      saveEditorLink(projectId, legacy);
+      await deleteTimelineClip(legacy.draftId, clips(legacy.draftId)[0].id);
+      await waitForUndoHistory();
+      commitEditor(guest, legacy, readEditorRows(legacy.draftId));
+    }
+    db.delete(localSettings).run();
+    db.delete(drafts).run();
+    const restarted = openRoom(role === 'guest', membership);
+    expect(restarted.getSnapshot().current!.revision.undoByWriter?.[writerId].past).toHaveLength(1);
+    const { link } = await syncEditor(restarted);
+    expect(link!.writerId).toBe(writerId);
+    expect(JSON.parse(draft(link!.draftId).undoHistory!).past).toHaveLength(1);
+  },
+);
+
+it('does not publish a legacy checkpoint until its writer can survive a restart', async () => {
+  await recordBeat('test', 'before');
+  const { legacyLink } = await legacyOwner();
+  const save = jest.fn<RoomStore['save']>().mockImplementationOnce(() => {
+    throw new Error('Keychain unavailable');
+  });
+  const room = openRoom(false, { access: () => owned(projectId, owner), save });
+  await expect(enableSharedHistory(room)).rejects.toThrow('Keychain unavailable');
+  expect(room.getSnapshot().current!.revision.activity).toBeUndefined();
+  expect(room.localWriterId).toBe(projectId);
+  await enableSharedHistory(room);
+  expect(room.localWriterId).toBe(legacyLink.writerId);
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+it('recovers a deletion retained by the old working document even without a local Undo entry', async () => {
+  const { room } = await legacyOwner();
+  room.edit(['rename', 'a', 'Missing interview']);
+  room.edit(['remove', 'a']);
+  await syncEditor(room);
+  expect(draft('test').undoHistory).toBeNull();
+  expect(clips('test').map((clip) => clip.id)).toEqual(['b']);
+  expect(sharedHistoryRows(room)).toEqual([]);
+  await enableSharedHistory(room);
+  const reopened = openRoom();
+  const rows = sharedHistoryRows(reopened);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].restore?.name).toBe('Missing interview');
+  await restoreSharedBeat(reopened, rows[0].restore!.receiptId);
+  await syncEditor(reopened);
+  expect(clips('test').map((clip) => clip.id)).toEqual(['a', 'b']);
+  expect(clips('test')[0].title).toBe('Missing interview');
+  expect(JSON.parse(draft('test').undoHistory!).past).toHaveLength(1);
+});
+
+it('publishes only one restore action for an older beat retained in both histories', async () => {
+  const { room } = await legacyOwner();
+  await deleteTimelineClip('test', 'a');
+  await waitForUndoHistory();
+  await syncEditor(room);
+  await enableSharedHistory(room);
+  expect(sharedHistoryRows(room).map((row) => row.title)).toEqual(['Delete beat']);
+  expect(sharedHistoryRows(room)[0].restore?.receiptId).toMatch(/^prior:/);
+});

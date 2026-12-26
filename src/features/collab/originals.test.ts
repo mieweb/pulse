@@ -1,16 +1,27 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import { Directory, File } from 'expo-file-system';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { hashPulseFileSync } from '@/core/commit-pulse-revision';
 import { env } from '@/test-support/expo-fs-node';
-import { hashFile } from './nearby';
-import { chunkSize, originals, originalUri, projectFolder, stageOriginal } from './originals';
+import { hashFile, nearby } from './nearby';
+import {
+  chunkSize,
+  originals,
+  originalUri,
+  projectFolder,
+  stageOriginal,
+  stageOriginalSync,
+  verifyOriginal,
+  verifyOriginalSync,
+} from './originals';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('./nearby', () => ({ hashFile: jest.fn() }));
+jest.mock('@/core/commit-pulse-revision', () => ({ hashPulseFileSync: jest.fn() }));
+jest.mock('./nearby', () => ({ hashFile: jest.fn(), nearby: { available: true } }));
 
 const bytes = randomBytes(2 * chunkSize + 41);
 const hash = (input: Uint8Array) => createHash('sha256').update(input).digest('hex');
@@ -30,6 +41,11 @@ async function receive(from: number) {
 beforeEach(async () => {
   env.docDir = mkdtempSync(join(tmpdir(), 'pulse-originals-'));
   env.availableDiskSpace = Infinity;
+  nearby.available = true;
+  jest
+    .mocked(hashPulseFileSync)
+    .mockReset()
+    .mockImplementation((uri) => hash(readFileSync(new URL(uri))));
   jest
     .mocked(hashFile)
     .mockReset()
@@ -43,6 +59,49 @@ afterEach(() => {
   rmSync(env.docDir, { recursive: true, force: true });
   env.docDir = '';
   env.availableDiskSpace = Infinity;
+});
+
+it('stages and verifies the same recording without Nearby or reading it into JavaScript', async () => {
+  nearby.available = false;
+  jest.mocked(hashFile).mockClear();
+  const read = jest.spyOn(File.prototype, 'bytesSync');
+  const camera = new File(env.docDir, 'camera.MOV');
+  expect(stageOriginalSync('receiver', camera.uri)).toBe(id);
+  verifyOriginalSync('receiver', id);
+  verifyOriginalSync('receiver', id, camera.uri);
+  expect(await stageOriginal('receiver', camera.uri)).toBe(id);
+  await verifyOriginal('receiver', id);
+  expect(new Directory(projectFolder('receiver'), 'media').list().map((f) => f.name)).toEqual([id]);
+  expect(camera.exists).toBe(true);
+  expect(read).not.toHaveBeenCalled();
+  expect(hashFile).not.toHaveBeenCalled();
+});
+
+it('keeps the source and cleans up only its temporary copy on a synchronous staging failure', () => {
+  const source = new File(env.docDir, 'audio.part');
+  source.write(bytes);
+  const media = new Directory(projectFolder('receiver'), 'media');
+  jest.mocked(hashPulseFileSync).mockImplementationOnce(() => {
+    throw new Error('Interrupted verification');
+  });
+  expect(() => stageOriginalSync('receiver', source.uri)).toThrow('Interrupted verification');
+  expect(media.list()).toHaveLength(0);
+  jest.spyOn(File.prototype, 'copySync').mockImplementationOnce((dest) => {
+    (dest as File).write('truncated');
+  });
+  expect(() => stageOriginalSync('receiver', source.uri)).toThrow('copied in full');
+  expect(media.list()).toHaveLength(0);
+  const staged = stageOriginalSync('receiver', source.uri);
+  expect(staged).toBe(hash(bytes) + '.part');
+  const saved = new File(originalUri('receiver', staged));
+  saved.write('retain for recovery');
+  expect(() => stageOriginalSync('receiver', source.uri)).toThrow('damaged');
+  expect(() => verifyOriginalSync('receiver', staged)).toThrow('damaged');
+  expect(() => verifyOriginalSync('receiver', id, saved.uri)).toThrow('damaged');
+  expect(() => verifyOriginalSync('receiver', id + '/../', source.uri)).toThrow('Invalid media ID');
+  expect(media.list().map((file) => file.name)).toEqual([staged]);
+  expect(saved.textSync()).toBe('retain for recovery');
+  expect(source.size).toBe(bytes.length);
 });
 
 it('preserves .part as a legitimate original extension and removes only its own staging files', async () => {

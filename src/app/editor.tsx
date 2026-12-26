@@ -13,6 +13,7 @@ import { anchorFromRouteParam, anchorToRouteParam, type ClipAnchor } from '@/cor
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import type { EditorView } from '@/db/settings';
 import { sharing } from '@/features/collab/sharing';
+import { personalHistory } from '@/features/collab/working-documents';
 import { SharingScreen, type SharingEntry } from '@/features/collab/sharing-screen';
 import {
   isLinked,
@@ -92,6 +93,10 @@ export default function EditorRoute() {
     sharing.getSnapshot,
   );
   const project = projectForDraft(projects, draftId);
+  const privateHistory = useMemo(
+    () => (draftId && (!project || !isLinked(project)) ? personalHistory(draftId) : undefined),
+    [draftId, project],
+  );
   const [access, setAccess] = useState<SharingEntry | null>(null);
   const roomId = project && !project.left && !project.recovered ? project.id : undefined;
   const presence = useSharedEditorPresence(roomId, draftId, focused && !!access);
@@ -148,6 +153,14 @@ export default function EditorRoute() {
         }
         onClose={close}
         onExport={openExport}
+        documentHistory={
+          project?.hasSharedHistory
+            ? {
+                rows: () => sharing.historyRows(project.id),
+                restore: (key) => sharing.restoreBeat(project.id, key),
+              }
+            : privateHistory
+        }
         collaboration={
           sharing.available
             ? {

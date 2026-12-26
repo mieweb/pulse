@@ -1,3 +1,4 @@
+import type { HistoryPreviewRow } from './history-preview';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import type { PlaceLabels, ScreenCapturePort } from '@/features/recorder/contract';
@@ -43,6 +44,11 @@ export type EditorScreenProps = {
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */
   onExport: (draftId: string) => void;
+  documentHistory?: {
+    personal?: boolean;
+    rows: () => HistoryPreviewRow[];
+    restore: (key: string) => Promise<void>;
+  };
   /** The standalone shell owns membership and invitations. Shared projects use this same editor. */
   collaboration?: {
     presence?: EditorPresence;

@@ -22,6 +22,8 @@ export const grantSchema = z.strictObject({ ...pair.shape, name: label, expires:
 export type Grant = z.infer<typeof grantSchema>;
 export const accessSchema = z.strictObject({
   id: identifier,
+  // Earlier editors generated a random writer ID and kept it only in SQLite.
+  legacyWriterId: z.optional(identifier),
   owner: z.strictObject({ id: identifier, name: label }),
   hosting: z.boolean(),
   left: z.boolean(),

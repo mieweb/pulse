@@ -1,19 +1,22 @@
 import { addDatabaseChangeListener } from 'expo-sqlite';
 import { AppState } from 'react-native';
 
+import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
-import { findLinkedProject, readEditorLink, saveEditorLink } from '@/db/editor-link';
+import { findLinkedProject, readEditorLink } from '@/db/editor-link';
 import { collaboratorName, setCollaboratorName } from '@/db/local-settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
-import { displayName, randomId } from './access';
-import { prepareSharedDraft, readEditorRows, recoverPrivateDraft } from './draft-bridge';
+import { displayName } from './access';
+import { recoverPrivateDraft } from './draft-bridge';
 import { editorPresence } from './editor-presence';
-import { initialLink, syncEditor, type EditorSync } from './editor-sync';
+import { enableSharedHistory, syncEditor, type EditorSync } from './editor-sync';
 import { localStore, ownerId } from './local-access';
 import { nearby } from './nearby';
 import { OversizedUpdateError } from './protocol';
 import type { Room, SharingState as Rooms } from './room';
 import { RoomFamily } from './room-family';
+import { restoreSharedBeat, sharedHistoryRows } from './shared-history';
+import { enrollDocument, startWorkingDocuments } from './working-documents';
 import { sharingIssue } from './sharing-view';
 
 type Project = Rooms['projects'][number] &
@@ -24,6 +27,7 @@ type Project = Rooms['projects'][number] &
     draftId?: string;
     waiting: boolean;
     conflicts: boolean;
+    hasSharedHistory?: boolean;
     error?: string | null;
   };
 export type SharingState = Omit<Rooms, 'projects'> & { projects: readonly Project[] };
@@ -55,6 +59,7 @@ function publish() {
       // A damaged archive from a former membership cannot lock a now-private draft.
       draftId: recovered && projection?.link?.left ? undefined : projection?.link?.draftId,
       waiting: !!projection?.waiting,
+      hasSharedHistory: !left && revision.activity !== undefined,
       conflicts: revision.beats.some((beat) => beat.conflicts.length > 0),
       error: projection?.error ?? error,
     };
@@ -207,20 +212,19 @@ async function create(draftId: string, ownerName: string) {
   const linked = findLinkedProject(draftId);
   if (linked) return open(linked);
   const owner = { id: ownerId(), name: displayName(ownerName) };
-  const id = randomId();
-  const prepared = await prepareSharedDraft(draftId, id, owner);
-  const link = initialLink(prepared);
-  db.transaction(() => {
-    // Staging may outlive the sheet. A deleted draft must never be enrolled.
-    readEditorRows(draftId);
-    saveEditorLink(id, link);
-    family.useNew(prepared.doc);
+  await flushDraftWrites();
+  await waitForUndoHistory();
+  const id = db.transaction(() => {
+    const doc = enrollDocument(draftId, owner);
+    family.useNew(doc);
+    return doc.revision.id;
   });
   rememberName(owner.name);
   await synchronize(family.get(id)!);
 }
 
 export const sharing = {
+  startDocuments: () => startWorkingDocuments(family.get),
   available: family.available,
   getSnapshot: () => snapshot,
   subscribe(listener: () => void) {
@@ -247,6 +251,29 @@ export const sharing = {
     const current = family.getSnapshot().current;
     if (current) await synchronize(family.get(current.id)!);
     return current?.id;
+  },
+  async enableHistory(id: string) {
+    const room = family.get(id);
+    if (!room) throw new Error('Open the shared Pulse first.');
+    await waitForUndoHistory();
+    await synchronize(room);
+    await enableSharedHistory(room);
+    await synchronize(room);
+  },
+  historyRows(id: string) {
+    const room = family.get(id);
+    return room ? sharedHistoryRows(room) : [];
+  },
+  async restoreBeat(id: string, key: string) {
+    const room = family.get(id);
+    if (!room) throw new Error('This Pulse is no longer shared.');
+    await waitForUndoHistory();
+    await synchronize(room);
+    await restoreSharedBeat(room, key);
+    await synchronize(room);
+    const projection = projections.get(id);
+    if (!projection?.link || projection.error || projection.link.restoring)
+      throw new Error('The shared edit was saved. Waiting for this device to sync.');
   },
   localBeatId(id: string, beat: string) {
     const revision = family.get(id)?.getSnapshot().current?.revision;

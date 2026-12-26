@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { requireOptionalNativeModule } from 'expo';
-import { commitPulseRevision, PulseCommitError } from './commit-pulse-revision';
+import { commitPulseRevision, hashPulseFileSync, PulseCommitError } from './commit-pulse-revision';
 
 jest.mock('expo', () => ({ requireOptionalNativeModule: jest.fn() }));
 
@@ -11,6 +11,17 @@ const staged = ['revisions/1/delta.bin'];
 beforeEach(() => {
   commit.mockReset().mockReturnValue(0);
   jest.mocked(requireOptionalNativeModule).mockReturnValue({ commit });
+});
+
+it('only accepts a complete native SHA-256 digest, including on older builds', () => {
+  const file = folder + 'media/recording.part';
+  expect(() => hashPulseFileSync(file)).toThrow('Rebuild Pulse');
+  const hashFileSync = jest.fn().mockReturnValue('4'.repeat(64));
+  jest.mocked(requireOptionalNativeModule).mockReturnValue({ commit, hashFileSync });
+  expect(hashPulseFileSync(file)).toBe('4'.repeat(64));
+  expect(hashFileSync).toHaveBeenCalledWith(file);
+  hashFileSync.mockReturnValue('not a digest');
+  expect(() => hashPulseFileSync(file)).toThrow('verified');
 });
 
 it('compares the exact UTF-8 manifest or null and forwards only the staged paths', () => {

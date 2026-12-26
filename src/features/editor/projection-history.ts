@@ -1,3 +1,5 @@
+import { deletedBeat } from '@/core/deleted-beat';
+import { takenFrom } from '@/db/persisted-history';
 import type { Segment, VoiceoverTake } from '@/db/schema';
 import { canonicalEdit, parseEdit, segmentDefaults, type ParsedEdit } from '@/utils/segment-window';
 
@@ -107,12 +109,13 @@ export function projectHistorySteps(before: Rows, after: Rows) {
   const live = new Map(after.clips.map((row) => [row.id, row]));
   const priorTakes = new Map(before.takes.map((row) => [row.id, row]));
   const takes = new Map(after.takes.map((row) => [row.id, row]));
-  const rebaseOrder = projectOrder(
-    [...old.keys()].filter((id) => live.has(id)),
-    [...live.keys()].filter((id) => old.has(id)),
-  );
+  const priorOrder = [...old.keys()].filter((id) => live.has(id));
+  const nextOrder = [...live.keys()].filter((id) => old.has(id));
+  const rebaseOrder = projectOrder(priorOrder, nextOrder);
+  // Inserts and removals can renumber every later row without moving any of them.
+  const moved = new Set(nextOrder.filter((id, i) => priorOrder[i] !== id));
   const changedContent = new Set<string>();
-  let renamedOrMoved = false;
+  let structureChanged = moved.size > 0;
   const edits = new Map<string, ReturnType<typeof projectEdit>>();
   const captions = new Map<string, string | null>();
   for (const id of new Set([...old.keys(), ...live.keys()])) {
@@ -120,6 +123,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
     const b = live.get(id);
     if (!a || !b) {
       changedContent.add(id);
+      structureChanged = true;
       continue;
     }
     const source =
@@ -131,9 +135,11 @@ export function projectHistorySteps(before: Rows, after: Rows) {
     if (source || editKey(a) !== editKey(b) || a.holdEndMs !== b.holdEndMs)
       edits.set(id, projectEdit(a, b, source));
     if (source || a.captionEdit !== b.captionEdit) captions.set(id, b.captionEdit);
-    if (a.title !== b.title || a.order !== b.order) renamedOrMoved = true;
     if (additionContent(a) !== additionContent(b)) changedContent.add(id);
   }
+  const rowChanged = (id: string) =>
+    changedContent.has(id) || old.get(id)?.title !== live.get(id)?.title;
+  const takesChanged = JSON.stringify(before.takes) !== JSON.stringify(after.takes);
   const present: Present = {
     clips: after.clips.map((row) => ({ id: row.id, editKey: editKey(row) })),
     captions: new Map(after.clips.map((row) => [row.id, row.captionEdit])),
@@ -141,6 +147,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
   };
   return (stack: Step[]) => {
     const kept: Step[] = [];
+    const available = new Set(live.keys());
     for (let i = stack.length - 1; i >= 0; i--) {
       const step = stack[i];
       if (step.kind === 'state') {
@@ -182,16 +189,44 @@ export function projectHistorySteps(before: Rows, after: Rows) {
         const a = old.get(step.clipId);
         const b = live.get(step.clipId);
         if (a && b && a.callouts === b.callouts && !edits.has(step.clipId)) kept.push(step);
-      } else if (step.splits?.length) {
-        // A split receipt can replay an entire picture, its transcripts and narration anchors.
-        if (
-          renamedOrMoved ||
-          changedContent.size ||
-          JSON.stringify(before.takes) !== JSON.stringify(after.takes)
-        )
-          break;
-        kept.push(step);
-      } else if (!step.ids.some((id) => changedContent.has(id))) {
+      } else {
+        const removed = deletedBeat(step)?.before.rows[0];
+        if (removed) {
+          // A whole-beat delete touches only its own row. Never put a stale row
+          // over a live beat or redo a deletion over a peer's edit.
+          const { id } = removed;
+          if (rowChanged(id) || moved.has(id) || available.has(id) !== !!step.taken) continue;
+        } else if (step.splits?.length) {
+          // The receipt's order lists the whole timeline for placement. Only the generated
+          // pieces, insertions, originals and Redo replacements can overwrite a beat. Legacy
+          // narration anchors may additionally change holds on other beats.
+          if (
+            structureChanged ||
+            takesChanged ||
+            (step.legacyAnchors && changedContent.size) ||
+            step.ids.some(rowChanged) ||
+            step.splits.some((s) => rowChanged(s.rightId) || s.appliedIds?.some(rowChanged)) ||
+            takenFrom(step).some(
+              (taken) =>
+                taken.rows.some((row) => rowChanged(row.id)) ||
+                taken.replaced?.some((row) => rowChanged(row.id)),
+            )
+          )
+            break;
+        } else if (step.ids.some((id) => changedContent.has(id))) continue;
+
+        // Follow the retained steps in replay order. Undo of a later Restore takes
+        // its beat out before reaching the original deletion, and Redo reverses it.
+        if (step.taken) {
+          for (const row of step.taken.replaced ?? []) available.delete(row.id);
+          for (const row of step.taken.rows) available.add(row.id);
+        } else {
+          for (const split of step.splits ?? []) {
+            for (const row of split.before.rows) available.add(row.id);
+            available.delete(split.rightId);
+          }
+          for (const id of step.ids) available.delete(id);
+        }
         kept.push(step);
       }
     }

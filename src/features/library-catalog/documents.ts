@@ -2,7 +2,7 @@ import type { CatalogBeat, CatalogFile, CatalogProject, CatalogSource } from './
 import { currentProjects } from './source';
 
 type References = { assetIds: readonly string[] };
-type Summary = Pick<CatalogProject, 'id' | 'title' | 'revision'> &
+type Summary = Pick<CatalogProject, 'id' | 'title' | 'revision' | 'localEditor'> &
   References & {
     recovered?: boolean;
     beats: readonly (Pick<CatalogBeat, 'id' | 'title' | 'durationMs'> & References)[];
@@ -103,6 +103,7 @@ export function withDocuments(
           title: doc.title,
           revision: doc.revision,
           location: path,
+          localEditor: doc.localEditor,
           assets: assets(doc.assetIds),
           beats: doc.beats.map(({ id: beatId, title, durationMs, assetIds }) => ({
             id: beatId,
