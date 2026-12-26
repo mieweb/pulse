@@ -1,0 +1,21 @@
+// Opt in with --init-script and -PpulseMedia3Repo=<absolute Maven repository path>.
+// Leave all other Media3 modules on the matching Google release.
+if (gradle.parent != null) return
+
+def repo = gradle.startParameter.projectProperties['pulseMedia3Repo']
+if (!repo || !new File(repo, 'androidx/media3/media3-exoplayer/1.11.1/media3-exoplayer-1.11.1.aar').isFile()) {
+    throw new GradleException('Set -PpulseMedia3Repo to the local Media3 fork repository (1.11.1)')
+}
+gradle.projectsLoaded {
+    gradle.rootProject.allprojects { project ->
+        project.repositories.exclusiveContent {
+            forRepository {
+                project.repositories.maven {
+                    name = 'pulsePatchedExoPlayer'
+                    url = new File(repo).toURI()
+                }
+            }
+            filter { includeModule('androidx.media3', 'media3-exoplayer') }
+        }
+    }
+}
