@@ -2,7 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import type { ReleaseNote, ReleaseNotes } from '../src/features/about/release-notes';
+import type {
+  ReleaseNote,
+  ReleaseNoteItem,
+  ReleaseNotes,
+} from '../src/features/about/release-notes';
 
 type Options = {
   version: string;
@@ -21,22 +25,39 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 const MERGE = /^Merge (?:pull request|branch|remote-tracking branch|tag)\b/i;
 const MAINTENANCE = /^(?:build|chore|ci|docs|test|style|refactor)(?:\([^)]*\))?!?:/i;
 
-// These merges omitted their PR titles. The first commits describe intermediate behavior
-// (including a Player dismissal gesture removed before merge) or internal storage details.
-const missingMergeTitles = new Map([
-  [
-    'Merge pull request #463 from mieweb/fix/watch-player-dismissal',
-    'Watch is now Player. Close videos with the lower-left × and see elapsed and total time together.',
-  ],
-  [
-    'Merge pull request #467 from mieweb/codex/retain-pulse-history',
-    'Restore deleted beats without losing later edits, even after you start collaborating.',
-  ],
-  [
-    'Merge pull request #468 from mieweb/codex/linked-pulse-browse',
-    'Use + → Browse devices to open a draft on another trusted phone or tablet. Only drafts you open start syncing.',
-  ],
-]);
+type Highlight = Exclude<ReleaseNoteItem, string>;
+
+function pullRequest(subject: string): number | undefined {
+  const match = /^Merge pull request #(\d+)\b/.exec(subject) ?? /\(#(\d+)\)$/.exec(subject);
+  return match ? Number(match[1]) : undefined;
+}
+
+/** Only recognize the release section's plain-text bullets and exact Pulse PR links. */
+function readHighlights(readme: string): Map<string, Highlight[]> {
+  const section = /<!-- release-notes:start -->([\s\S]*?)<!-- release-notes:end -->/.exec(readme);
+  const versions = new Map<string, Highlight[]>();
+  let notes: Highlight[] | undefined;
+  for (const line of (section?.[1] ?? '').split(/\r?\n/)) {
+    const heading = /^### (\d+\.\d+\.\d+)$/.exec(line);
+    if (heading) {
+      notes = [];
+      versions.set(heading[1], notes);
+    } else if (notes && line.startsWith('- ')) {
+      const link = / \[#([1-9]\d*)\]\(https:\/\/github\.com\/mieweb\/pulse\/pull\/\1\)/g;
+      const pullRequests = Array.from(line.matchAll(link), (match) => Number(match[1]));
+      const text = line.slice(2).replace(link, '').trim();
+      if (
+        text &&
+        !text.includes('](') &&
+        pullRequests.length &&
+        pullRequests.every(Number.isSafeInteger)
+      ) {
+        notes.push({ text, pullRequests });
+      }
+    }
+  }
+  return versions;
+}
 
 function compareVersions(a: number[], b: number[]): number {
   for (let i = 0; i < 3; i++) {
@@ -83,7 +104,7 @@ export function collectReleaseNotes(options: Options): ReleaseNotes {
   } catch (cause) {
     throw new Error(`Could not read test release notes from ${file}.`, { cause });
   }
-  const value = note as Partial<ReleaseNote> | null;
+  const value = note as { version?: string; date?: string; notes?: string[] } | null;
   const date = typeof value?.date === 'string' ? value.date : '';
   const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
   if (
@@ -140,6 +161,13 @@ function collectGitReleaseNotes({ version, commit = 'HEAD', cwd }: Options): Rel
       .sort((a, b) => compareVersions(b.parts, a.parts));
     if (tags.length === 0) return unavailable;
 
+    let highlights = new Map<string, Highlight[]>();
+    try {
+      highlights = readHighlights(git('show', `${head}:README.md`));
+    } catch {
+      // Older checkouts and isolated repositories may not have a README.
+    }
+
     const readChanges = (range: string): Change[] => {
       const fields = git(
         'log',
@@ -165,8 +193,6 @@ function collectGitReleaseNotes({ version, commit = 'HEAD', cwd }: Options): Rel
       const summary = change.body.split('\n').find((line) => line.trim());
       if (summary) return noteTitle(summary);
       if (change.parents.length !== 2) return null;
-      const title = missingMergeTitles.get(change.subject);
-      if (title) return title;
       // Some GitHub merges have no PR title/body. Use a meaningful title from that branch,
       // favoring its feature over follow-up fixes. Never show "Merge pull request…" as a note.
       const subjects = git(
@@ -188,12 +214,31 @@ function collectGitReleaseNotes({ version, commit = 'HEAD', cwd }: Options): Rel
         // Semver sorting does not prove ancestry (for example, a backported patch). Don't
         // subtract a different branch's history and assign the result to this release.
         git('merge-base', '--is-ancestor', base, end);
-        const notes = readChanges(`${base}..${end}`)
-          .map(changeTitle)
-          .filter((note): note is string => note !== null);
-        const unique = new Map(notes.map((note) => [note.toLocaleLowerCase('en'), note]));
+        const changes = readChanges(`${base}..${end}`);
+        const prs = changes.map((change) => pullRequest(change.subject));
+        const curated = (highlights.get(releaseVersion) ?? []).filter((note) =>
+          note.pullRequests.every((id) => prs.includes(id)),
+        );
+        // The README intentionally omits internal work. Keep automatically showing changes
+        // newer than the last covered PR, including builds after the current version's tag.
+        const covered = new Set(curated.flatMap((note) => note.pullRequests));
+        const boundary = prs.findIndex((pr) => pr !== undefined && covered.has(pr));
+        const newer = boundary === -1 ? changes : changes.slice(0, boundary);
+        const summaries = new Map<string, Highlight>();
+        for (const change of newer) {
+          const text = changeTitle(change);
+          if (!text) continue;
+          const key = text.toLocaleLowerCase('en');
+          const summary = summaries.get(key) ?? { text, pullRequests: [] };
+          const id = pullRequest(change.subject);
+          if (id && !summary.pullRequests.includes(id)) summary.pullRequests.push(id);
+          summaries.set(key, summary);
+        }
+        const notes: ReleaseNoteItem[] = [...summaries.values()].map((note) =>
+          note.pullRequests.length ? note : note.text,
+        );
         const date = git('show', '-s', '--format=%cs', `${end}^{commit}`);
-        return { version: releaseVersion, date: date || null, notes: [...unique.values()] };
+        return { version: releaseVersion, date: date || null, notes: [...notes, ...curated] };
       } catch {
         return null;
       }

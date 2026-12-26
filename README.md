@@ -20,7 +20,83 @@ _Capture knowledge before it walks out the door — training walkthroughs, proce
 
 Pulse is a React Native (Expo) app for capturing institutional knowledge as short-form video. Everything happens on the device: segmented recording, trimming, merging, and even speech-to-text captioning run locally. When you're ready to publish, Pulse uploads to a [**PulseVault**](#pulsevault--self-hosted-uploads) server _you_ run — your organization keeps the content on its own infrastructure and owns auth, retention, and quota decisions. No central Pulse service exists.
 
-**Published MP4 format.** Pulse can send one downloadable MP4 with named beat chapters, Pulse and beat UUIDs, and selectable WebVTT captions. PulseVault hosts opt in with `singleFileMp4: true`. Existing hosts continue to receive the video and its companion files. The public proposal also describes how replies and borrowed beats can credit their source. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
+## What’s new in Pulse
+
+You’ll find these notes in **About → Release notes**. Follow a change’s numbered link to its GitHub pull request for more details and any screenshots.
+
+<!-- release-notes:start -->
+
+### 3.2.0
+
+- Pick up a draft on another phone or tablet. From Home, tap + → Browse devices and choose a draft. Only drafts you open start syncing. [#468](https://github.com/mieweb/pulse/pull/468)
+- Link only devices you trust. Each can browse and open your eligible drafts, including new ones. For older links, choose Connect my devices when prompted to let all your devices connect directly. [#465](https://github.com/mieweb/pulse/pull/465) [#468](https://github.com/mieweb/pulse/pull/468)
+- Bring back a deleted beat without losing later edits. Tap the clock between Undo and Redo, then Restore beside the beat. When you share a draft’s history, other editors can restore beats too. [#467](https://github.com/mieweb/pulse/pull/467)
+- See where someone else is editing in Tracks or Cards. Tap their initials, then choose “Go to” to pause at the same frame. [#464](https://github.com/mieweb/pulse/pull/464)
+- Watch is now Player. See elapsed and total time together, then tap × at the lower left to close. Closing a reply takes you back to the spot you left in the original video. [#463](https://github.com/mieweb/pulse/pull/463)
+
+<details>
+<summary>Earlier releases</summary>
+
+### 3.1.0
+
+- On supported Vaults, choose Export → Publish → Post reply to share a video with everyone who has the original link. Tap a reply’s timestamp to revisit that moment, or choose Publish separately to keep your video out of the thread. [#458](https://github.com/mieweb/pulse/pull/458)
+- On Android, use AI edit offline, invite someone to edit a draft together or pair with Pulse Desktop to record your Mac screen. [#459](https://github.com/mieweb/pulse/pull/459)
+- Nearby now transfers original recordings directly between devices. It tries local Wi-Fi first, then a direct connection where supported. Keep Android and Apple devices on the same network. [#461](https://github.com/mieweb/pulse/pull/461)
+- Browse library moved from Home to About. Open it there to inspect your projects, beats and files. [#460](https://github.com/mieweb/pulse/pull/460)
+
+### 3.0.0
+
+- On iPhone or iPad, choose … → Collaborate to invite another editor nearby or by private link. Keep working in the usual editor, even offline. Changes sync when you reconnect to a host. A linked Mac can host while your phone is away. [#445](https://github.com/mieweb/pulse/pull/445)
+- Pair your iPhone with Pulse Desktop in New project → Desktop remote. Choose + → Mac display to preview and record your Mac screen right where you want it in the timeline. [#446](https://github.com/mieweb/pulse/pull/446)
+- Tap the shutter for a photo, hold for video or choose More → Record video for hands-free recording. Review a photo and add narration with Record voice. Mic and Flip now sit beside the lens selector. [#449](https://github.com/mieweb/pulse/pull/449) [#451](https://github.com/mieweb/pulse/pull/451)
+- In Tracks, tap a speaker to mute one video beat or narration recording. Muting a recording affects all its pieces, even across cuts. [#448](https://github.com/mieweb/pulse/pull/448)
+- Undo puts a deleted clip back between its neighbors. Redo removes it again. Both work after you reopen the draft. [#454](https://github.com/mieweb/pulse/pull/454)
+- On iPhone and iPad, Videos and photos can download selected originals from iCloud. If an import fails, Pulse explains what to try next. [#455](https://github.com/mieweb/pulse/pull/455)
+- Choose Export → Publish to send a finished video to a Vault and share a read-only playback link. Pause the video and tap Reply to start a new draft from that frame. [#435](https://github.com/mieweb/pulse/pull/435)
+- Try the MP4 guide’s sample video in Pulse Camera or a browser. Tap a beat to jump to it without adding a draft to your library. [#452](https://github.com/mieweb/pulse/pull/452)
+
+### 2.10.3
+
+- Review a draft full screen, zoom in up to 4× and jump between beats. Change playback speed from 0.5× to 3× without changing the edit. [#440](https://github.com/mieweb/pulse/pull/440)
+- On supported iPhones and iPads, keep watching in Picture in Picture when you leave Pulse. [#440](https://github.com/mieweb/pulse/pull/440)
+- Open Camera, Screen or Photos directly from Tracks or Cards. Use the microphone to narrate one beat or record across several. [#442](https://github.com/mieweb/pulse/pull/442)
+- Copy an edited beat, move the playhead and choose + → Paste. You can edit the two copies independently or paste a photo or video from the clipboard. [#439](https://github.com/mieweb/pulse/pull/439)
+- To steady a recorded beat, choose Stabilize and tap a detail to track. Compare the result with the original, adjust it or undo the change. [#441](https://github.com/mieweb/pulse/pull/441)
+- Rear-camera stabilization now defaults to High on iOS and On on Android. If you previously chose Off, select it again to keep it off. [#438](https://github.com/mieweb/pulse/pull/438)
+- On compatible PulseVault servers, publish one MP4 with named beat chapters, your title and description, and selectable captions when available. [#433](https://github.com/mieweb/pulse/pull/433)
+- Fixed a problem that could block draft exports on devices that had run an earlier preview build. [#443](https://github.com/mieweb/pulse/pull/443)
+
+### 2.10.2
+
+- Use Add Spotlight to follow a moving detail or keep a mark in one place. [#421](https://github.com/mieweb/pulse/pull/421)
+- Take a series of stills and narrate them now or later. Extend beat holds a photo or the last frame of a video until you finish speaking. [#425](https://github.com/mieweb/pulse/pull/425)
+- Narration stays aligned with the picture when you change the speed of a beat, even when a sentence spans several beats. [#425](https://github.com/mieweb/pulse/pull/425)
+- Correct or hide caption words and remove mistaken transcripts without cutting the recording. Switch to Cut video to review how much footage you’ll remove before confirming. [#423](https://github.com/mieweb/pulse/pull/423)
+- Tap the clock between Undo and Redo to preview your edits. Tap an entry to jump to its location without changing the timeline. [#429](https://github.com/mieweb/pulse/pull/429)
+- Edit the project title, description and beat titles together by tapping the heading above the preview. [#431](https://github.com/mieweb/pulse/pull/431)
+- Use the shortcuts in Tracks to add a spotlight, insert photos and videos or start a voiceover at the playhead. The + menu groups these tools by track. [#430](https://github.com/mieweb/pulse/pull/430)
+- On iOS, find the Quick capture guide under About → Tips. You can now scroll all the way to Share logs and Report an issue. [#427](https://github.com/mieweb/pulse/pull/427)
+
+### 2.10.1
+
+- Select up to 20 videos and photos together. They appear in the order you chose, and one Undo removes the whole group. [#417](https://github.com/mieweb/pulse/pull/417)
+- On iPhone, use AI edit to keep the parts you narrated or cut around a spoken cue. Undo the cut in one step or save an edited copy. [#393](https://github.com/mieweb/pulse/pull/393) [#408](https://github.com/mieweb/pulse/pull/408)
+- Pulse can draft a project description using your own words from narration or video. Edit it or leave it blank, and Pulse remembers your choice. [#391](https://github.com/mieweb/pulse/pull/391)
+- Add timed arrows, circles, rectangles and text bubbles to highlight details in your video. Callouts keep their placement and timing when you reopen, copy or export a project. [#418](https://github.com/mieweb/pulse/pull/418) [#419](https://github.com/mieweb/pulse/pull/419)
+- Choose Burn captions into video to make captions visible in the finished MP4. Imported narration keeps its captions even if you use a different speech model. [#418](https://github.com/mieweb/pulse/pull/418) [#398](https://github.com/mieweb/pulse/pull/398)
+- In apps that use PulseKit, copied and imported drafts remember when you turned captions off. Changing caption text or placement returns a queued Send to drafts so it won’t upload outdated captions. [#400](https://github.com/mieweb/pulse/pull/400) [#399](https://github.com/mieweb/pulse/pull/399)
+- Export now tells you when there’s nothing to export. Recorder messages stay clear of the timer. [#394](https://github.com/mieweb/pulse/pull/394) [#395](https://github.com/mieweb/pulse/pull/395)
+- Pair with a local HTTP server on iOS or Android and see a warning when the connection is unencrypted. Pulse reports an error if it detects an upload redirect. [#404](https://github.com/mieweb/pulse/pull/404) [#405](https://github.com/mieweb/pulse/pull/405)
+- On Android, tap the screen-recording notification to return to Pulse. Changing the display size or language keeps you on the same screen, and text fields stay above the keyboard. [#397](https://github.com/mieweb/pulse/pull/397) [#403](https://github.com/mieweb/pulse/pull/403) [#413](https://github.com/mieweb/pulse/pull/413)
+- Fixed Android crashes when quickly undoing the first take or recording again after an audio error. Voiceovers are less likely to end early, and the preview no longer flashes white when you return from Export. [#401](https://github.com/mieweb/pulse/pull/401) [#402](https://github.com/mieweb/pulse/pull/402) [#416](https://github.com/mieweb/pulse/pull/416)
+
+</details>
+
+<!-- release-notes:end -->
+
+## Published MP4 format
+
+Pulse can send one downloadable MP4 with named beat chapters, Pulse and beat UUIDs, and selectable WebVTT captions. PulseVault hosts opt in with `singleFileMp4: true`. Existing hosts continue to receive the video and its companion files. The public proposal also describes how replies and borrowed beats can credit their source. [Read the format proposal](https://mieweb.github.io/pulse/mp4-format.html) · [Get the example MP4](pages/examples/pulse-beats/example.mp4).
 
 ## Anatomy of a Pulse
 
@@ -317,17 +393,19 @@ The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this ap
 
 **No camera? No problem.** In a dev build, the Home screen has `+ seed` / `clear` buttons that create a "Dev sample" draft from the bundled `assets/dev/` clips — including deliberately mismatched resolution/fps/codec/orientation clips that exercise the export-normalization path — so the full editor is drivable on a simulator. See [assets/dev/README.md](assets/dev/README.md).
 
-The version/About screen shows release notes for the installed build. Tap **Release history**
-for the previous five releases. Notes are generated from Git when `app.config.ts` is evaluated
-and bundled for offline use; they do not query GitHub from the app. `app-v<version>` tags mark
-release boundaries. The current notes include changes since the previous version's tag through
-the build commit, including changes made after tagging the current version. History uses the
-ranges between earlier tags. A full Git checkout with release tags is required; source archives
-or shallow clones show notes as unavailable rather than unrelated or incomplete history.
-The iOS and Android build workflows fetch this history before prebuild. Change summaries come
-from commit/PR titles, so write those titles for someone reading the release notes.
-For merges that omit the PR title and have a misleading first commit, the
-[notes generator](scripts/release-notes.ts) records the final behavior by merge subject.
+### Updating release notes
+
+Edit [What’s new in Pulse](#whats-new-in-pulse) between the release notes markers above.
+Use a `### X.Y.Z` heading, then one plain-text bullet per change. End each bullet with one or
+more numbered links like `[#468](https://github.com/mieweb/pulse/pull/468)`. Explain what people
+can do and where to find it. Keep the previous five releases under **Earlier releases**.
+
+At build time, [the generator](scripts/release-notes.ts) reads this README at the build commit
+and checks the linked PRs against the Git history between `app-v<version>` tags. It uses Git
+titles for versions without highlights and for newer changes after the last covered PR.
+About and Release history work offline. Opening a PR uses your device’s browser or GitHub app.
+A shallow checkout or source archive can’t verify release boundaries, so notes are unavailable there.
+
 For local phone handoffs with uncommitted changes, use the explicit [test-build notes](docs/testing/README.md)
 so **About → Release notes** includes what to try in that build and the expected results.
 

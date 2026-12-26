@@ -1,9 +1,12 @@
-/** Git summaries bundled by app.config.ts, scoped to the installed build. */
+/** Older builds, local test instructions and commits without a PR use plain text. */
+export type ReleaseNoteItem = string | { text: string; pullRequests: number[] };
+
+/** Highlights bundled by app.config.ts, scoped to the installed build. */
 export type ReleaseNote = {
   version: string;
   /** ISO calendar date of the release commit; no time-zone conversion. */
   date: string | null;
-  notes: string[];
+  notes: ReleaseNoteItem[];
 };
 
 export type ReleaseNotes = {

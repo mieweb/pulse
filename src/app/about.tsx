@@ -230,23 +230,22 @@ export default function AboutScreen() {
 
         {hasCaptureGuide && <AboutTips focused={focused} openCaptureGuide={openCaptureGuide} />}
 
-        <Section
-          title="Release notes"
-          surface={surface}
-          action={
-            <Pressable
-              onPress={() => router.push('/release-history')}
-              hitSlop={COPY_SLOP}
-              accessibilityRole="button"
-              accessibilityLabel="Release history"
-              accessibilityHint="Shows notes for the previous five releases"
-              style={({ pressed }) => pressed && styles.pressedIcon}>
-              <ThemedText type="subheadlineEmphasized" themeColor="accent">
-                Release history
-              </ThemedText>
-            </Pressable>
-          }>
+        <Section title="Release notes" surface={surface}>
           <ReleaseNoteList release={releaseNotes.current} />
+          <Pressable
+            onPress={() => router.push('/release-history')}
+            accessibilityRole="button"
+            accessibilityLabel="Release history"
+            accessibilityHint="Shows notes for the previous five releases"
+            style={({ pressed }) => [
+              styles.centeredAction,
+              { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
+              pressed && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <ThemedText type="subheadlineEmphasized" themeColor="accent">
+              Release history
+            </ThemedText>
+          </Pressable>
         </Section>
 
         <Section
@@ -502,7 +501,7 @@ export default function AboutScreen() {
             accessibilityRole="button"
             accessibilityLabel="Close About"
             onPress={closeToHome}
-            style={styles.footerClose}>
+            style={styles.centeredAction}>
             <ThemedText type="subheadlineEmphasized" themeColor="accent">
               Close
             </ThemedText>
@@ -674,7 +673,7 @@ const styles = StyleSheet.create({
     right: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  footerClose: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  centeredAction: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   close: { position: 'absolute', top: Spacing.five, right: Spacing.four },
   content: { paddingTop: Spacing.five, paddingHorizontal: Spacing.four, gap: Spacing.four },
   // Leading-aligned like the app's other sheets: the icon, then the name and version beside it.
