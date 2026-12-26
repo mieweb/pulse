@@ -279,15 +279,33 @@ account verification. The owner identity in the document is fixed. Permissions a
   the staged key from memory and retries its removal before reconnecting. Until a write
   succeeds, a process restart can still recover the stage within the original offer deadline.
   [Channel ownership](nearby-scope.ts) keeps device channels separate from project channels.
-- **[Browse devices](linked-library.ts)** adds versioned library messages after both receipts.
-  The source checks a device-private, directional grant on that authenticated connection. Older
-  links have no grant. Update both apps before browsing. Older clients close a connection on an
-  unknown message. Only explicit pairing advertises the chosen device label. No library data or
-  credentials enter public discovery, navigation parameters or the clipboard.
-  [The catalog](owned-pulses.ts) returns only the document ID, title and modification time of
-  app drafts with clips, using an active personal link or a locally owned, hosted room. Results
-  are scoped to one request and peer. The receiving screen discards them when access changes
-  or the device disconnects.
+- **Device introductions.** New personal links enable browsing in both directions. A preexisting
+  link retains its prior permission. **Connect my devices** opts older links into introductions
+  and preserves explicit stops. Once both endpoints participate, the introducing device sends
+  each one the other’s installation ID, name and public key over the authenticated link.
+  Every trusted device can introduce another device. This trust extends to new personal devices,
+  never to an editor invited to just one project.
+  [iOS](../../../modules/pulse-nearby/ios/NearbyOffers.swift) and
+  [Android](../../../modules/pulse-nearby/android/src/main/java/expo/modules/pulsenearby/OfferWire.kt)
+  use X25519 and HKDF-SHA256 bound to both installation IDs and public keys. Each endpoint derives
+  a separate channel ID and TLS secret for that pair. The introducer receives neither secret.
+  The private key and verified contacts stay in device-private storage. The lower installation ID
+  listens. Both endpoints must complete the normal authenticated identity and receipt exchange
+  before the new link can browse. Missing introductions retry on reconnect. Uncommitted referrals
+  expire after a day or when their sponsor loses access. After a durable receipt, the link recovers
+  independently. Unlinking blocks introductions for that peer ID until a new in-person pairing.
+  Removing one pair leaves other pairs and existing project memberships intact.
+- **[Browse devices](linked-library.ts)** checks the directional grant for each list, cover
+  and pull request. Update all participants before browsing. Older callers can still request a
+  title-only list, but old servers do not understand card requests. Only explicit pairing
+  advertises the chosen name. Library data stays out of public discovery, logs, navigation
+  parameters and the clipboard.
+  [The catalog](owned-pulses.ts) returns the document ID, title, date, clip count, effective
+  duration and cover availability of eligible local drafts. The [shared Home list](../drafts/draft-list.tsx)
+  asks for visible covers individually. Only bounded, current JPEGs from that draft’s own
+  segments directory can be sent. The screen uses the video icon if a cover is missing and
+  does not cache remote images on disk. Disconnects and permission changes clear the list
+  and cancel pending cover requests.
 - **[Pulling a draft](sharing.ts)** rechecks ownership and access before enrolling a private
   document and issuing an editor-only invitation over the device channel. The owner keeps their
   current room selected. A pending handoff lasts at most one minute. Cancellation, unlink,

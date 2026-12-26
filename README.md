@@ -211,7 +211,7 @@ On **Export**, the summary above the preview shows the clip count, duration and 
 
 ## Platform support
 
-The standalone **iOS and Android** apps share recording, editing, export, on-device captions, `.pulse` sharing, pairing and resumable uploads. To continue your own draft, use [**+ → Browse devices**](docs/persistence.md#browse-a-linked-device) after granting access once. To invite a guest to [edit one Pulse](src/features/collab/README.md), open **… → Collaborate** on a project, then choose **+ → Collaborate** on the receiving phone. Keep Wi-Fi on. Use a shared local network with Android. On iPhone and iPad, Pulse also tries a direct connection if no shared network is available. Android uses network service discovery and the same encrypted protocol as the Apple apps. Rebuild the native app to pick up the transport.
+The standalone **iOS and Android** apps share recording, editing, export, on-device captions, `.pulse` sharing, pairing and resumable uploads. To continue your own draft, use [**+ → Browse devices**](docs/persistence.md#browse-a-linked-device) after linking. New personal devices connect directly to your other trusted devices. To invite a guest to [edit one Pulse](src/features/collab/README.md), open **… → Collaborate** on a project, then choose **+ → Collaborate** on the receiving phone. Keep Wi-Fi on. Use a shared local network with Android. On iPhone and iPad, Pulse also tries a direct connection if no shared network is available. Android uses network service discovery and the same encrypted protocol as the Apple apps. Rebuild the native app to pick up the transport.
 
 Platform notes:
 

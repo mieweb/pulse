@@ -6,9 +6,8 @@ network. Phones and tablets work together without a desktop. Pulse Desktop will 
 group on Mac first, then on Windows.
 
 **Available now.** [Link two phones or tablets](persistence.md#link-your-own-devices) by
-comparing six digits. Each pair reconnects when both apps are open. Links start private.
-[Allow browsing](persistence.md#browse-a-linked-device) to open your drafts on demand from a
-specific device. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single
+comparing six digits. New links automatically enable [browsing](persistence.md#browse-a-linked-device)
+and introduce other trusted devices. Each pair reconnects directly when both apps are open. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single
 draft. Neither choice grants capture or model access.
 
 **Planned.** Add automatic sync settings for selected projects or all owned projects, including
@@ -20,11 +19,15 @@ Record on an iPhone, open **Home → + → Browse devices** on an iPad, choose t
 a Pulse. The iPad joins that same draft. The phone can stay in Pulse without someone handling
 a second invitation or comparing codes again. Both apps must be open.
 
-- [x] **Grant access once per direction.** Keep new and existing links private by default.
-      Let the owner allow a specific linked device to browse and join owned drafts. Explain
-      that editors can receive originals and saved history, including deleted footage.
-- [x] **Browse from Home.** Show connected devices and their available Pulses, with clear
-      offline, empty, denied, incompatible and retry states. Keep access controls reachable.
+- [x] **Browse after pairing.** Start browsing in both directions on new links. Explain
+      the scope at code comparison. Offer one visible setup action for older links and keep
+      explicit stops intact.
+- [x] **Pair each device once.** Exchange public contacts over confirmed, trusted links.
+      Each new pair establishes its own connection. Verify offline recovery, independent
+      transfers, and that an unlinked pair stays removed through reconnects.
+- [x] **Use the Home directory.** Reuse the scrolling list and draft cards, including
+      cover images, titles, clip counts, durations and relative dates. Support search,
+      refresh and opening a draft without an invitation.
 - [x] **Protect the catalog.** Require a completed, authenticated pair and a current grant
       for both listing and joining. Exclude guest projects. Keep draft details and credentials
       out of discovery, logs, the clipboard and other peers. Clear stale lists on disconnect
@@ -43,8 +46,8 @@ The [device-link tests](../src/features/collab/device-links.test.ts) cover per-p
 cancellation and stale replies. [Room tests](../src/features/collab/room.test.ts) check the
 selected project, owner and grant at admission. [Working document tests](../src/features/collab/working-documents.test.ts)
 check the catalog. [Simulator results and UI evidence](one-handed-navigation.md#browse-a-linked-device)
-cover the existing and newly linked pairs, pull, playback, revocation, unlinking, repeat opening
-and offline editing. The Android emulator check reached discovery but could not complete pairing.
+cover upgrading, new pairings, direct transfer while the introducing app is closed,
+playback, revocation, unlinking, repeat opening and offline editing. The Android emulator check reached discovery but could not complete pairing.
 [RouteCheck](../modules/pulse-nearby/tests/RouteCheck.swift) exercises Apple fallback with the
 LAN result hidden on loopback. Physical radio checks remain open.
 
@@ -69,8 +72,8 @@ Desktop remote pairing keeps its original permissions.
 **My Devices** links devices you own. They reconnect automatically on the local network until
 you unlink them. Each device has separate access settings.
 
-- **No projects** is the default. Linking alone shares no projects.
-- **On demand.** Allow browsing. Only drafts you open on that device begin syncing.
+- **On demand** is the default for new links. Only drafts you open start syncing.
+- **Stop browsing** blocks new pulls on that link. Revoke existing editors in Sharing.
 - **Selected projects (planned).** Choose which projects this device syncs.
 - **All my projects (planned).** Sync every project you own, including ones you create later. Exclude
   projects someone else shared with you.
@@ -103,7 +106,7 @@ recordings they already received.
       edits through MCP only for an authorized project. Preview each proposal and require approval
       before changing the timeline.
 
-## Acceptance tests
+## Acceptance tests for planned automatic sync and desktop support
 
 - [ ] **Mobile only.** Link an iPhone, iPad and Galaxy. Verify that no projects sync by default.
       Sync all owned projects to the iPad and only one to the Galaxy. Record in that project on

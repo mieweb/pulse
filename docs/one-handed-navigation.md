@@ -188,25 +188,30 @@ on cross-platform linking.
 
 ### Browse a linked device
 
-Start at **Home → + → Browse devices**. Choosing a device opens its list. **Manage access**
-controls the opposite direction. **Back** or **Cancel** remains available while the list or
-a project loads. An offline or denied connection still offers access settings. The list offers
-search, paging and **Refresh**. The keyboard and Local Network permission prompt are OS-owned.
+Start at **Home → + → Browse devices**. Choosing a device opens the same scrolling draft
+cards used on Home. Search at the bottom to bring a match within reach. **Refresh**, **Back**
+and **Manage access** stay below the list. **Back** or **Cancel** remains available through
+loading, failure and opening. The keyboard and Local Network permission prompt are OS-owned.
 
 | Platform | Evidence |
 | --- | --- |
-| iPhone 17e simulator, iOS 27.3 | Home + [before](images/nearby/browse/before.png) · [after](images/nearby/browse/after.png) · [AX5 text](images/nearby/browse/large.png) · [access grant](images/nearby/browse/access.png) |
-| iPad Pro 11-inch (M5) simulator, iPadOS 27.3 | [Available draft](images/nearby/browse/catalog.png) · [same draft in the editor](images/nearby/browse/editor.png) |
-| Android 16 ARM64 emulator | [Home +](images/nearby/browse/android-menu.png) · [My Devices](images/nearby/browse/android-devices.png) · [200% text](images/nearby/browse/android-large.png) |
+| iPhone 17e simulator, iOS 27.3 | Home + [before](images/nearby/browse/before.png) · [after](images/nearby/browse/after.png) · [AX5 text](images/nearby/browse/large.png) |
+| Same iPhone, seven remote drafts | [Paged list before](images/nearby/browse/directory-before.png) · [Shared Home list](images/nearby/browse/directory-after.png) · [AX5 text](images/nearby/browse/directory-large.png) |
+| My Devices | [Older links](images/nearby/browse/connect-existing.png) · [Browse after pairing](images/nearby/browse/link-success.png) |
+| iPad Pro 11-inch (M5) simulator, iPadOS 27.3 | [Remote directory](images/nearby/browse/directory-ipad.png) · [Pulled draft in the editor](images/nearby/browse/editor.png) |
+| Android 16 ARM64 emulator, earlier layout | [Home +](images/nearby/browse/android-menu.png) · [My Devices](images/nearby/browse/android-devices.png) · [200% text](images/nearby/browse/android-large.png) |
 
-**Apple simulators.** Linked on the previous build and upgraded both apps in place. At default
-text size, browsing started off in both directions. Granting access refreshed the open iPad list.
-Revoking removed the title from the accessibility tree. After re-enabling access, one tap opened
-a three-clip draft. Playback advanced, all three original file hashes matched and opening it
-again left one draft. An offline speed change on the iPad and an owner rename on the iPhone
-each reached the other device after reconnection. A third simulator saw no title before its own
-grant, then opened the already shared draft. The iPad could not offer this guest draft back.
-Unlinking cleared the iPad list and left its existing membership and the third device intact.
+**Apple simulators.** Upgraded a pair with browsing enabled in one direction. **Connect my
+devices** enabled browsing both ways. Pairing a second iPhone with the iPad made the two
+iPhones connect automatically. With Pulse closed on the iPad, both phones browsed each other’s
+drafts. Search and Refresh worked. Opening a three-clip draft once brought it into the editor
+with the same document ID, durations and three matching recording hashes. Stopping browsing
+removed all titles from the other phone’s accessibility tree. Re-enabling it restored the
+cards. After unlinking the phones and restarting all three apps, the phones stayed unlinked.
+Both iPad links and the already joined draft survived.
+
+Earlier checks on the same pull flow covered playback, reopening without duplication, an
+offline speed change, an owner rename after reconnect and excluding guest projects.
 
 **Android emulator.** With the updated JavaScript in a compatible Pulse Test shell, the menu,
 device list, link controls, Back and Close worked at default and 200% text. On the 1080 × 2340

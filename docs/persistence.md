@@ -66,8 +66,7 @@ The earlier [Home comparison](images/library-catalog/before.png) and
 <!-- The in-app “Learn more about syncing” link points to this heading. -->
 
 - **My Devices.** [Link your own phones and tablets](#link-your-own-devices) so they reconnect
-  when you open Pulse. [Allow browsing](#browse-a-linked-device) once to open your drafts
-  on a trusted device without another invitation.
+  when you open Pulse. [Browse and open a draft](#browse-a-linked-device) without another invitation.
 - **Collaboration.** Invite someone else to edit the same draft. When either of you adds a recording
   or changes a trim, the other sees that change on the shared timeline after syncing.
 - **Replying.** In **Watch**, tap **Reply** to start a new draft from the current frame of a
@@ -76,49 +75,48 @@ The earlier [Home comparison](images/library-catalog/before.png) and
 
 ### Link your own devices
 
-1. Update Pulse on both devices. Open **Home → + → Browse devices → Link device** or
-   **About → My Devices → Link device** on both. Turn on Wi-Fi and allow local network
-   access. With Android, use the same local network. If there’s no shared network, Pulse
-   tries a direct connection between nearby iPhones and iPads. This needs Wi-Fi enabled
-   on both devices, even without a router or internet.
-2. Check each device’s name. Choose **Show this device** on one. Anyone nearby can see that
-   name for up to two minutes. On the other, choose **Find device** and tap the name.
-3. Compare all six digits in person. If they match, tap **Codes match** on both devices.
-   Otherwise, decline or cancel.
-4. Keep both apps open until each shows **Device linked**, then tap **Done** to see the status.
+**Use this only for devices you own and trust.** Linking lets your devices introduce one
+another, browse your current and future drafts and open them as editors. Editors can keep
+original recordings, text and saved history, including deleted or trimmed footage. To share
+just one Pulse, use [Collaborate](#set-up-a-shared-draft).
 
-If linking is interrupted, reopen both apps and check **My Devices**. If the device still
-doesn’t appear, update both apps and start a new link.
+1. Update Pulse and turn on Wi-Fi and local network access. Keep Pulse open. With Android,
+   use the same network. Nearby iPhones and iPads can try a direct connection with Wi-Fi on
+   even without a router or internet.
+2. Open **Home → + → Browse devices → Link device** on both. Choose **Show this device** on
+   one and **Find device** on the other. The name you show is visible nearby for two minutes.
+3. Tap the name and compare all six digits in person. Only tap **Codes match** on both
+   devices if they match. Once linked, tap **Browse Pulses** to start.
 
-Pulse remembers each pair and reconnects when both apps are open. Linking alone keeps both
-libraries private. Each device decides independently whether to allow browsing.
+**Adding a third device?** Link it to any one of yours. Keep Pulse open on the others while
+they connect. Each pair has a separate key. After your two phones connect, for example,
+they can exchange Pulses even when the iPad that introduced them is off.
+
+**Already linked on a previous build?** On each device, open **+ → Browse devices** and tap
+**Connect my devices** if shown. This enables browsing and introductions for earlier links.
+It preserves any explicit **Stop browsing** choice. If you only want to allow one older
+device to browse, choose it and use **Manage access → Allow browsing** instead.
 
 ### Browse a linked device
 
-For example, to work on your iPhone recordings from your iPad, keep Pulse open on both.
+On your iPad, choose **+ → Browse devices →** your iPhone. Scroll or search the same draft
+cards you see on Home, with covers, titles, clip counts, duration and dates. Tap **Refresh**
+for new or renamed drafts. The list includes personal drafts with clips and hosted projects
+owned on the phone. Guest projects, paused rooms and recovery copies stay private.
 
-1. **Once on the iPhone**, open **+ → Browse devices**, choose the iPad and tap
-   **Manage access → Allow browsing**. Only grant this to a device you trust with **all**
-   your eligible drafts, including future ones. It can see titles and modification times and
-   join any listed Pulse as an editor. Editors can keep text, saved history and original
-   recordings, including footage you deleted or trimmed out. For just one project, use
-   [Collaborate](#set-up-a-shared-draft) instead.
-2. **On the iPad**, choose **+ → Browse devices →** your iPhone. Tap a Pulse to open the same
-   draft. No new code or approval is needed on the phone. **Sharing** shows downloads.
-   Stay there to open the editor automatically or tap **Done** and return to the draft from Home.
-   Edits and new recordings sync in both directions. Reopening a joined project reuses it.
-3. Tap **Refresh** for new recordings or renamed projects. The list includes personal drafts
-   with clips and projects this device owns and is hosting. Projects you joined as a guest,
-   paused rooms and recovery copies stay out of the list. If a device stays offline, update
-   both apps and reopen them with Wi-Fi enabled.
+Tap a Pulse to open it. Only the drafts you open begin syncing. **Sharing** shows download
+progress, then opens the editor. Or tap **Done** and come back from Home. Edits and new
+recordings sync both ways. Opening the same Pulse again reuses the draft.
 
-**Stop access.** On the source device, choose the linked device and open **Manage access**.
-**Stop browsing** blocks new pulls in that direction. **Unlink device** stops both devices
-from reconnecting through My Devices. If the other device is offline, remove the entry there
-too. Neither action removes an editor already admitted to a Pulse, even if the download is
-unfinished. To stop that sync, also open **Sharing** on the draft, choose **Manage access**
-if needed, select the editor and tap **Revoke access**. You can’t recall recordings it already
-received.
+**Stop access.** On the source device, choose a linked device and open **Manage access**.
+**Stop browsing** blocks new pulls in that direction and stops introductions over that link.
+**Unlink device** removes this pair. If the other device is offline, remove the link there too.
+A third device can’t recreate a removed link. You can pair again by comparing codes.
+
+Other pairs remain linked. To remove a lost device, unlink it on each remaining device.
+Also open **Sharing** on each draft it joined, select the editor under **Manage access** and
+tap **Revoke access**, even if a download is unfinished. An existing editor can keep what
+it already received.
 
 Device links grant no capture or model access and leave Desktop remote pairings alone.
 **Sharing → Link my Mac** lets a Mac host one shared draft. The [My Devices plan](my-devices-plan.md)
