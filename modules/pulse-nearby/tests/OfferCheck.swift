@@ -46,12 +46,19 @@ private final class Device {
     }
   }
 
-  func find(_ name: String) -> String {
-    nearby.browseNearby(session: id)
+  func advertise(_ name: String, devices: Bool) {
+    if devices { nearby.offerDevice(session: id, name: name) }
+    else { nearby.offerNearby(session: id, name: name) }
+  }
+
+  func find(_ name: String, devices: Bool = false, excluding other: String? = nil) -> String {
+    if devices { nearby.browseDevices(session: id) }
+    else { nearby.browseNearby(session: id) }
     let deadline = Date(timeIntervalSinceNow: 20)
     while let event = next(until: deadline) {
       precondition(event["type"] as? String == "offers", "Discovery failed")
       let offers = event["offers"] as! [[String: String]]
+      if let other { precondition(!offers.contains { $0["name"] == other }, "Wrong offer type") }
       guard let offer = offers.first(where: { $0["name"] == name }) else { continue }
       precondition(Set(offer.keys) == ["id", "name"])
       return offer["id"]!
@@ -108,5 +115,34 @@ private enum OfferCheck {
       }
       print("Nearby offer \(action) passed")
     }
+
+    let device = invitation.replacingOccurrences(of: "://nearby", with: "://device")
+    for devices in [false, true] {
+      // Keep a live, discoverable offer of the other kind on the same service.
+      let decoy = Device(), probe = Device(), other = randomID()
+      decoy.advertise(other, devices: !devices)
+      _ = probe.find(other, devices: !devices)
+      probe.nearby.end()
+      for token in [invitation, device] {
+        let from = Device(), to = Device(), name = randomID()
+        from.advertise(name, devices: devices)
+        let id = to.find(name, devices: devices, excluding: other)
+        to.nearby.requestNearby(session: to.id, offer: id, name: guestName)
+        let request = from.expect("request")
+        let code = to.expect("verify")["code"] as! String
+        precondition(code.count == 6 && code.allSatisfy(\.isNumber) && request["code"] as? String == code)
+        from.nearby.approveNearby(session: from.id, request: request["request"] as! String,
+                                  invitation: token)
+        if devices == (token == device) {
+          precondition(to.expect("invitation")["invitation"] as? String == token)
+          from.expect("sent")
+        } else {
+          from.expect("error")
+          to.expect("ended")
+        }
+      }
+      decoy.nearby.end()
+    }
+    print("Project and My Devices discovery, confirmation and invitation isolation passed")
   }
 }

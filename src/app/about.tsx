@@ -33,6 +33,7 @@ import { ReleaseNoteList } from '@/features/about/release-note-list';
 import { readReleaseNotes } from '@/features/about/release-notes';
 import { useServerCompatibility } from '@/features/about/use-server-compatibility';
 import { expoDb } from '@/db/client';
+import { deviceOffersAvailable } from '@/features/collab/use-nearby-offer';
 import { createLibraryBackup } from '@/features/draft-transfer/library-backup';
 import {
   canSaveToDevice,
@@ -367,7 +368,9 @@ export default function AboutScreen() {
           )}
         </Section>
 
-        <Section title="Backups & logs" surface={surface}>
+        <Section
+          title={deviceOffersAvailable ? 'Library, devices & logs' : 'Backups & logs'}
+          surface={surface}>
           <Pressable
             onPress={() => void shareLibrary()}
             disabled={sharing !== null}
@@ -428,6 +431,25 @@ export default function AboutScreen() {
               Browse library
             </ThemedText>
           </Pressable>
+          {deviceOffersAvailable && (
+            <Pressable
+              onPress={() => router.push('/my-devices')}
+              disabled={sharing !== null}
+              accessibilityRole="button"
+              accessibilityLabel="My Devices"
+              accessibilityHint="Link or unlink your own devices on the local network"
+              accessibilityState={{ disabled: sharing !== null }}
+              testID="about.myDevices"
+              style={({ pressed }) => [
+                styles.inlineButton,
+                pressed && { backgroundColor: theme.backgroundSelected },
+              ]}>
+              <Icon name="link" size={18} tintColor={theme.accent} scalesWithText />
+              <ThemedText themeColor="accent" style={styles.linkLabel}>
+                My Devices
+              </ThemedText>
+            </Pressable>
+          )}
           <ThemedText type="footnote" themeColor="textSecondary" style={styles.note}>
             Recent app activity, kept on this device ({formatCount(logCount, 'entry', 'entries')}).
             Upload tokens are removed before anything is saved.

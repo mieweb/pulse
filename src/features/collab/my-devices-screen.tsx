@@ -1,0 +1,300 @@
+import { modelName } from 'expo-device';
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { AppState, BackHandler, useWindowDimensions, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { MaxTextScale } from '@/constants/theme';
+import { useScreenFocusEffect } from '@/core/navigation/focus';
+import { validOfferName } from './access';
+import { deviceLinks } from './device-links';
+import { Field, Page, Row } from './sharing-controls';
+import { VerificationCode } from './sharing-nearby';
+import { useDeviceOffer } from './use-nearby-offer';
+
+type Panel = 'list' | 'link' | { id: string; error?: string };
+
+export function MyDevicesScreen({ onClose }: { onClose: () => void }) {
+  const { devices, error } = useSyncExternalStore(
+    deviceLinks.subscribe,
+    deviceLinks.getSnapshot,
+    deviceLinks.getSnapshot,
+  );
+  const [panel, setPanel] = useState<Panel>('list');
+  const [name, setName] = useState(modelName?.trim() || 'My device');
+  const nearby = useDeviceOffer();
+  const { state, stop, decline } = nearby;
+  const selected = typeof panel === 'object' && devices.find((device) => device.id === panel.id);
+
+  useScreenFocusEffect(
+    useCallback(() => {
+      deviceLinks.start();
+      const subscription = AppState.addEventListener('change', (status) => {
+        // The native offer may already be over while a code still awaits confirmation.
+        if (status === 'background') stop();
+      });
+      return () => {
+        subscription.remove();
+        stop();
+      };
+    }, [stop]),
+  );
+
+  const back = useCallback(() => {
+    if (panel !== 'link') {
+      if (selected) setPanel('list');
+      else onClose();
+      return;
+    }
+    if (state.kind === 'request') return decline();
+    if (state.kind === 'idle' || state.kind === 'sent') setPanel('list');
+    stop();
+  }, [panel, selected, state.kind, decline, stop, onClose]);
+
+  useScreenFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        back();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [back]),
+  );
+
+  if (typeof panel === 'object' && selected) {
+    const unlink = () => {
+      try {
+        deviceLinks.unlink(selected.id);
+        setPanel('list');
+      } catch {
+        setPanel({ id: selected.id, error: 'Couldn’t unlink this device. Try again.' });
+      }
+    };
+    return (
+      <Page
+        title="Unlink device?"
+        backLabel="Cancel"
+        back={back}
+        error={panel.error}
+        action={{ label: 'Unlink', testID: 'devices.unlink', onPress: unlink }}>
+        <ThemedText type="headline">{selected.name}</ThemedText>
+        <ThemedText>
+          These devices will stop reconnecting. If the other device is offline, remove this link
+          there too.
+        </ThemedText>
+        <ThemedText themeColor="textSecondary">
+          This won’t change access to shared projects or Pulse Desktop remote pairings.
+        </ThemedText>
+      </Page>
+    );
+  }
+
+  if (panel !== 'link') {
+    return (
+      <Page
+        title="My Devices"
+        backLabel="Close"
+        back={back}
+        error={error}
+        showSyncingGuide
+        action={
+          error
+            ? { label: 'Try again', testID: 'devices.retry', onPress: deviceLinks.start }
+            : nearby.available
+              ? { label: 'Link device', testID: 'devices.link', onPress: () => setPanel('link') }
+              : undefined
+        }>
+        <ThemedText>
+          Link devices you own. They reconnect when Pulse is open on the same Wi-Fi network.
+        </ThemedText>
+        <ThemedText themeColor="textSecondary">
+          Linking shares no projects and grants no capture or model access. To sync one project,
+          choose … → Collaborate on its draft.
+        </ThemedText>
+        <View style={{ flexGrow: 1 }} />
+        {!nearby.available && (
+          <ThemedText>Nearby linking is unavailable in this version of Pulse.</ThemedText>
+        )}
+        {!devices.length && !error && (
+          <ThemedText type="headline">No linked devices yet</ThemedText>
+        )}
+        <DeviceRows devices={devices} select={(id) => setPanel({ id })} />
+      </Page>
+    );
+  }
+
+  const alias = name.trim();
+  if (state.kind === 'idle') {
+    const valid = validOfferName(alias);
+    return (
+      <Page title="Link device" backLabel="Cancel" back={back}>
+        <ThemedText>
+          On the same Wi-Fi, open My Devices → Link device on both devices. Show one and find it on
+          the other.
+        </ThemedText>
+        <View style={{ flexGrow: 1 }} />
+        <Field
+          testID="devices.name"
+          label="This device’s name"
+          value={name}
+          onChangeText={setName}
+          maxLength={60}
+          maxFontSizeMultiplier={MaxTextScale}
+          autoCorrect={false}
+          returnKeyType="done"
+        />
+        {!valid && (
+          <ThemedText type="footnote" accessibilityRole="alert">
+            Use a name with 1–60 characters and no formatting controls.
+          </ThemedText>
+        )}
+        <ThemedText type="footnote" themeColor="textSecondary">
+          If you show this device, anyone nearby or on this network can see its name for two
+          minutes. If you search, only the device you choose sees the name.
+        </ThemedText>
+        <Row
+          title="Show this device"
+          testID="devices.offer"
+          icon="link"
+          disabled={!valid}
+          onPress={() => nearby.offer(alias)}
+        />
+        <Row
+          title="Find device"
+          testID="devices.browse"
+          icon="magnifyingglass"
+          disabled={!valid}
+          onPress={nearby.browse}
+        />
+      </Page>
+    );
+  }
+
+  if (state.kind === 'browsing') {
+    return (
+      <Page title="Find device" backLabel="Cancel" back={back}>
+        <ThemedText>
+          On your other device, choose My Devices → Link device → Show this device.
+        </ThemedText>
+        <View style={{ flexGrow: 1 }} />
+        <ThemedText accessibilityLiveRegion="polite">
+          {state.offers.length
+            ? `Choose a device to send your name, ${alias}.`
+            : 'Looking for devices…'}
+        </ThemedText>
+        <DeviceRows devices={state.offers} select={(id) => nearby.request(id, alias)} />
+      </Page>
+    );
+  }
+
+  if (state.kind === 'request' || state.kind === 'verify') {
+    const confirmed = state.kind === 'verify' && state.confirmed;
+    return (
+      <Page
+        title="Compare codes"
+        backLabel={state.kind === 'request' ? 'Decline' : 'Cancel'}
+        back={back}
+        action={
+          confirmed
+            ? undefined
+            : {
+                label: 'Codes match',
+                testID: 'devices.match',
+                onPress: nearby.approve,
+                truncate: 'never',
+              }
+        }>
+        {state.kind === 'request' && (
+          <ThemedText accessibilityLiveRegion="polite">{state.name} wants to link.</ThemedText>
+        )}
+        <ThemedText>
+          Anyone can choose a device name. Only link devices you own. Check that all six digits
+          match on both screens.
+        </ThemedText>
+        <View style={{ flexGrow: 1 }} />
+        <VerificationCode code={state.code} />
+        <ThemedText accessibilityLiveRegion="polite">
+          {confirmed
+            ? 'Waiting for the other device to confirm…'
+            : 'Confirm the match on both devices.'}
+        </ThemedText>
+      </Page>
+    );
+  }
+
+  if (state.kind === 'sent') {
+    return (
+      <Page title="Device linked" backLabel="Done" back={back}>
+        <ThemedText accessibilityLiveRegion="polite">
+          Linking shares no projects and grants no capture or model access.
+        </ThemedText>
+      </Page>
+    );
+  }
+
+  if (state.kind === 'error' || state.kind === 'ended' || state.kind === 'declined') {
+    return (
+      <Page title="Link device" backLabel="Back" back={back}>
+        <ThemedText accessibilityRole="alert">
+          {state.kind === 'error'
+            ? state.message
+            : state.kind === 'declined'
+              ? 'The other device declined the link.'
+              : 'The nearby session ended. Try again on both devices.'}
+        </ThemedText>
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="Link device" backLabel="Cancel" back={back}>
+      <ThemedText accessibilityLiveRegion="polite">
+        {state.kind === 'offering'
+          ? `On your other device, choose My Devices → Link device → Find device, then tap ${alias}. This name is visible for two minutes.`
+          : state.kind === 'requesting'
+            ? 'Requesting a link…'
+            : state.kind === 'joining'
+              ? 'Waiting for the other device…'
+              : 'Linking…'}
+      </ThemedText>
+    </Page>
+  );
+}
+
+// Keep the choices beside the footer, even when many devices are visible nearby.
+function DeviceRows({
+  devices,
+  select,
+}: {
+  devices: readonly { id: string; name: string; connected?: boolean }[];
+  select: (id: string) => void;
+}) {
+  const { height, fontScale } = useWindowDimensions();
+  const [page, setPage] = useState(0);
+  // Use the last row for another device when that would avoid paging altogether.
+  const rows = height >= 1000 && fontScale <= 1.1 ? 3 : 2;
+  const size = devices.length <= rows ? rows : rows - 1;
+  const count = Math.ceil(devices.length / size);
+  const current = page < count ? page : 0;
+  return (
+    <>
+      {devices.slice(current * size, (current + 1) * size).map(({ id, name, connected }) => (
+        <Row
+          key={id}
+          testID={connected === undefined ? 'devices.request' : 'devices.linked'}
+          title={name}
+          detail={connected === undefined ? 'Request link' : connected ? 'Connected' : 'Offline'}
+          icon={connected ? 'checkmark.circle.fill' : 'link'}
+          onPress={() => select(id)}
+        />
+      ))}
+      {count > 1 && (
+        <Row
+          testID="devices.more"
+          title="More devices"
+          detail={`Page ${(current + 1).toLocaleString()} of ${count.toLocaleString()}`}
+          onPress={() => setPage((current + 1) % count)}
+        />
+      )}
+    </>
+  );
+}

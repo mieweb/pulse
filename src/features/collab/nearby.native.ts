@@ -1,4 +1,5 @@
 import { type NativeModule, requireOptionalNativeModule } from 'expo';
+import { separateChannels } from './nearby-scope';
 import type { MediaArgs, NearbyEvent, NearbyTransport } from './nearby';
 
 export type { NearbyEvent, NearbyTransport } from './nearby';
@@ -21,7 +22,7 @@ function transport() {
   return native;
 }
 
-export const nearby: NearbyTransport = {
+const raw: NearbyTransport = {
   available: !!native,
   start(channel, secret, listen, media) {
     const module = transport();
@@ -39,6 +40,8 @@ export const nearby: NearbyTransport = {
     return () => subscription?.remove();
   },
 };
+
+export const { nearby, deviceNearby } = separateChannels(raw);
 
 export async function hashFile(uri: string): Promise<string> {
   return transport().hashFile(uri);

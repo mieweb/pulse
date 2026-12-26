@@ -43,9 +43,9 @@ internal class NearbyOffers(
     false // Native module was destroyed while a socket was closing.
   }
 
-  private fun begin(id: String, start: Session.() -> Unit) {
+  private fun begin(id: String, purpose: OfferPurpose, start: Session.() -> Unit) {
     active?.finish("ended")
-    val session = Session(id)
+    val session = Session(id, purpose)
     active = session
     try {
       require(OfferWire.validId(id))
@@ -57,12 +57,12 @@ internal class NearbyOffers(
 
   private fun current(id: String) = active?.takeIf { it.id == id }
 
-  fun offerNearby(session: String, name: String) {
-    post { begin(session) { advertise(name) } }
+  fun offerNearby(session: String, name: String, purpose: OfferPurpose = OfferPurpose.PROJECT) {
+    post { begin(session, purpose) { advertise(name) } }
   }
 
-  fun browseNearby(session: String) {
-    post { begin(session) { browse() } }
+  fun browseNearby(session: String, purpose: OfferPurpose = OfferPurpose.PROJECT) {
+    post { begin(session, purpose) { browse() } }
   }
 
   fun requestNearby(session: String, offer: String, name: String) {
@@ -96,7 +96,9 @@ internal class NearbyOffers(
   private data class Selection(val id: String, val owner: String, val guest: String)
   private data class Request(val id: String, val keys: OfferKeys)
 
-  private inner class Session(val id: String) {
+  private inner class Session(val id: String, private val purpose: OfferPurpose) {
+    // Aware listings have no TXT version and always represent project invitations.
+    private val offerWifi = wifi.takeIf { purpose == OfferPurpose.PROJECT }
     private val expiry = queue.schedule({ finish("ended") }, 120, SECONDS)
     private var deadline: ScheduledFuture<*>? = null
     private var server: ServerSocket? = null
@@ -137,7 +139,7 @@ internal class NearbyOffers(
       stopAdvertising()
       stopBrowsing()
       peer.release()
-      peer?.let { wifi?.release(it) }
+      peer?.let { offerWifi?.release(it) }
       peer = null
       pending = null
       event(type, fields)
@@ -148,9 +150,9 @@ internal class NearbyOffers(
       owner = name
       val listener = lan.listen()
       server = listener
-      val search = NearbyDiscovery(queue, lan, wifi, { if (server === listener) finish("error") })
+      val search = NearbyDiscovery(queue, lan, offerWifi, { if (server === listener) finish("error") })
       advertisement = search
-      search.advertise(OFFER_SERVICE, localOffer, listener.localPort, mapOf("v" to "1", "name" to name))
+      search.advertise(OFFER_SERVICE, localOffer, listener.localPort, mapOf("v" to purpose.version, "name" to name))
       waitForGuest()
     }
 
@@ -173,7 +175,7 @@ internal class NearbyOffers(
     private fun disconnected() {
       deadline?.cancel(false)
       peer.release()
-      peer?.let { wifi?.release(it) }
+      peer?.let { offerWifi?.release(it) }
       peer = null
       val selected = selection
       if (localAttempt && selected != null && browser?.tryDirect(selected.id) == true) return
@@ -197,8 +199,8 @@ internal class NearbyOffers(
     private fun accept(socket: Socket) {
       attach(socket)
       exchange(socket, {
-        require(wifi?.accept(socket) == true || lan.isLocal(socket.inetAddress))
-        OfferWire.accept(socket, localOffer, owner)
+        require(offerWifi?.accept(socket) == true || lan.isLocal(socket.inetAddress))
+        OfferWire.accept(socket, localOffer, owner, purpose)
       }) { (name, keys) ->
         deadline?.cancel(false)
         stopAdvertising()
@@ -216,7 +218,7 @@ internal class NearbyOffers(
       val keys = pending?.takeIf { it.id == request }?.keys ?: return
       val socket = peer ?: return
       pending = null
-      if (invitation != null && !OfferWire.validInvitation(invitation)) return finish("error")
+      if (invitation != null && !purpose.validInvitation(invitation)) return finish("error")
       outcome = if (invitation == null) "ended" else "sent"
       deadline = queue.schedule({ finish("error") }, 8, SECONDS)
       exchange(socket, { OfferWire.answer(socket, keys, invitation) }) {}
@@ -228,11 +230,11 @@ internal class NearbyOffers(
     }
 
     fun browse() {
-      val search = NearbyDiscovery(queue, lan, wifi, { if (browser != null) finish("error") })
+      val search = NearbyDiscovery(queue, lan, offerWifi, { if (browser != null) finish("error") })
       browser = search
       search.browse(OFFER_SERVICE, null, { service ->
         val name = service.attributes["name"]
-        if (browser != null && service.attributes["v"] == "1" && OfferWire.validId(service.name) &&
+        if (browser != null && service.attributes["v"] == purpose.version && OfferWire.validId(service.name) &&
           name != null && OfferWire.validName(name) && (service.name in visible || visible.size < 64)) {
           val selected = selection
           if (selected == null) {
@@ -262,7 +264,7 @@ internal class NearbyOffers(
       attach(socket, target.direct)
       exchange(socket, {
         target.connect(socket)
-        OfferWire.request(socket, selected.id, selected.owner, selected.guest)
+        OfferWire.request(socket, selected.id, selected.owner, selected.guest, purpose)
       }) { keys ->
         deadline?.cancel(false)
         stopBrowsing()

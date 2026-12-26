@@ -4,6 +4,8 @@
 
 **What works today.** Share a draft once by [nearby offer or private link](persistence.md#edit-a-pulse-together) and keep using the same camera, timeline and export controls. The owner's iPhone or iPad coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Each installation remembers its memberships and reconnects while the app is open. No Vault server is required.
 
+[My Devices](persistence.md#link-your-own-devices) now remembers personal device links separately from project invitations. The [plan](my-devices-plan.md) covers per-device project sync, desktop roles and guest expiration.
+
 **What remains.** The design below also covers personal projects. Personal drafts still depend on `pulse.db`. The regular editor uses local rows for shared timelines and pending edits. Shared history, originals and delivery receipts live in the working document folder. Keep both. Existing library backups capture editable snapshots without the collaboration history or permissions. The release checklist tracks the broader rollout.
 
 One person records on an iPhone while another rearranges beats on a Mac. A third edits on a second phone without a connection. When that phone reconnects, everyone sees the same cut, captions and narration. Nobody has to keep a particular Mac running or check out the project.

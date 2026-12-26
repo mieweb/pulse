@@ -138,6 +138,50 @@ On macOS 27.2.1, offscreen SwiftUI renders with synthetic peers show the project
 Physical reach with either hand, spoken VoiceOver, RTL, small screens, device-to-device Wi-Fi
 and live Mac window interaction remain unverified.
 
+### My Devices
+
+On the iPhone 17e and 11-inch iPad Pro (M5) simulators running iOS 27.3, open **About** and scroll to
+**My Devices** ([before](images/nearby/devices/before.png) · [after](images/nearby/devices/after.png)).
+The [device list](images/nearby/devices/list.png) keeps **Link device** and **Close** at the bottom.
+[Show this device and Find device](images/nearby/devices/choose.png) sit above **Cancel**.
+Check the public name before announcing. Scroll the form if the keyboard covers a choice.
+
+Both the [iPhone](images/nearby/devices/phone.png) and [iPad](images/nearby/devices/tablet.png)
+showed the same six digits. After the first confirmation, the iPhone waited for the iPad to confirm.
+Closing the iPad app changed the iPhone status to [Offline](images/nearby/devices/offline.png).
+Both showed [Connected](images/nearby/devices/reconnected.png) after relaunch without another code.
+Cancelling **Unlink** kept the connection. Confirming removed it from both lists.
+
+At maximum iPhone text size, the [setup form](images/nearby/devices/large-choose.png) showed the
+full privacy notice and both choices. The [comparison](images/nearby/devices/large-code.png) and
+[unlink confirmation](images/nearby/devices/large-unlink.png) kept both actions visible at the
+bottom. The list and setup form scroll. Declining a second request on iPad returned a decline
+message to the iPhone. Physical reach with either hand, spoken VoiceOver or TalkBack, RTL and
+linking between physical iOS and Android devices remain unverified.
+
+On the Android 16 ARM64 emulator at default text size, **About** opened
+[My Devices](images/nearby/devices/android-list.png). The
+[setup form](images/nearby/devices/android-choose.png) allowed changing the public name,
+showing the device, cancelling and searching for another device. The Android build used for
+these screen checks predates the interrupted-link recovery change. Both Apple simulators found
+the Android offer, but neither request reached code comparison. The Android emulator, on its
+own private subnet, did not find the iPhone offer. Repeat on a shared LAN before signing off
+on cross-platform linking.
+
+### Syncing help and leaving a Pulse
+
+On an iPhone 17e simulator running iOS 27.3, **Learn more about syncing** appeared near the bottom
+of Sharing ([before](images/nearby/syncing/sharing-before.png) · [after](images/nearby/syncing/sharing-after.png)).
+On the longer owner screen, scroll to the end of the list to reach it. The [previous warning](images/nearby/syncing/before.png)
+described what stays on the device. The [updated confirmation](images/nearby/syncing/after.png)
+explains how to sync later and warns separately when [the first download is incomplete](images/nearby/syncing/during-download.png).
+
+With a simulated editor membership, the accessibility tree exposed the link, **Cancel** and
+**Leave Pulse** at default and [maximum text size](images/nearby/syncing/large.png). Opening the
+link in Safari and returning kept the confirmation open. **Cancel** returned to Sharing.
+The test used the real screens with a simulated leave action. Live transfers, physical reach
+with either hand, spoken VoiceOver, RTL and Android remain unverified for this change.
+
 ### Joining while recordings download
 
 On an iPhone 17 simulator running iOS 27.3, a temporary Mac owner sent three test recordings

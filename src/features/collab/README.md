@@ -124,7 +124,29 @@ Bouncy Castle lightweight TLS API and Android network service discovery. The cod
 to whoever redeems it first. Share it privately. Display names are chosen by participants, without
 account verification. The owner identity in the document is fixed. Permissions are per device.
 
-- **Nearby offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
+- **[My Devices](../../../docs/persistence.md#link-your-own-devices)** uses a distinct
+  local-network offer (TXT version 2, separate key derivation context and invitation format).
+  Project offers keep version 1. Only project offers use the unversioned Wi-Fi Aware directory.
+  After both users confirm the six digits, [device links](device-links.ts) exchange installation
+  IDs over a dedicated authenticated Nearby channel. Both apps must support the `device/2`
+  handshake. Each side stages the peer ID, display name, listener role and pair credentials in
+  a separate [device-private record](private-record.ts). After exchanging `ready`, each side
+  saves the key durably before sending `committed`. Only the peer’s `committed` receipt lets
+  Pulse show the link and report success.
+  On restart, an unfinished link repeats the handshake with the same peer. The original offer
+  deadline applies until the local commit. A committed key survives a lost receipt because the
+  peer may have completed the link. A fresh pairing can replace an unfinished attempt after
+  both devices accept the retry. Completed links check the peer ID again on every reconnect.
+  Once that ID matches, unlinking notifies the peer even while the apps are exchanging
+  receipts. Before verification or while offline, unlinking removes only the local link.
+  A brief interruption such as Control Center keeps the handshake running. Backgrounding
+  cancels a pending attempt. If private storage is locked during cancellation, Pulse drops
+  the staged key from memory and retries its removal before reconnecting. Until a write
+  succeeds, a process restart can still recover the stage within the original offer deadline.
+  The channel accepts only identification, acknowledgement and unlink messages. It grants no
+  project membership, file transfer, capture or model capability. [Channel ownership](nearby-scope.ts) prevents
+  either use of Nearby from replacing the other’s connections.
+- **Nearby project offers** are optional on iOS and Android. The [offer screen](sharing-nearby.tsx) and
   [session](use-nearby-offer.ts) use a separate [Bonjour service](../../../modules/pulse-nearby/ios/NearbyOffers.swift)
   (`_pulse-offer._tcp`). It announces a random ID, version and the owner's chosen public label.
   [Sharing](sharing-access.tsx) starts the two-minute announcement only when the hosting owner
@@ -329,7 +351,11 @@ a shared LAN, then without one. Check permission denial and revoked pairing, int
 large transfer and confirm the verified original resumes. Verify Apple peer-to-peer and
 Wi-Fi Aware separately by observing the selected path on the devices.
 
-The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery, matching codes, decline, cancellation and delivery on macOS.
+The [offer test](../../../modules/pulse-nearby/tests/OfferCheck.swift) checks real discovery,
+matching codes, decline, cancellation and delivery on macOS. It runs project and personal offers
+together and rejects credentials for the wrong purpose. The [device tests](device-links.test.ts)
+cover persistence, reconnects, duplicate identities, failed writes, cancellation and channel
+isolation. See the [simulator checks](../../../docs/one-handed-navigation.md#my-devices).
 The [transport test](../../../modules/pulse-nearby/tests/smoke.py) covers incorrect keys, framing,
 mixed versions, interrupted and bidirectional streams, restart and sending a final notice
 immediately before closing 12 connections. A stopped link

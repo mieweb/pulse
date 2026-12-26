@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,12 +18,38 @@ import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Radius, Spacing } from '@/constants/theme';
+import { useToast } from '@/features/toast/toast-provider';
 import { useTheme } from '@/hooks/use-theme';
 import { DownloadProgress } from './project-download';
 import type { SharingState } from './sharing';
 
 export type Session = NonNullable<SharingState['current']>;
 export type Beat = Session['revision']['beats'][number];
+
+const SYNCING_GUIDE_URL =
+  'https://github.com/mieweb/pulse/blob/main/docs/persistence.md#edit-a-pulse-together';
+
+function SyncingGuideLink({ disabled }: { disabled?: boolean }) {
+  const { showToast } = useToast();
+  return (
+    <PrimaryButton
+      testID="sharing.syncingGuide"
+      label="Learn more about syncing"
+      accessibilityRole="link"
+      accessibilityHint="Opens the syncing guide on GitHub"
+      icon="arrow.up.right"
+      variant="card"
+      truncate="never"
+      disabled={disabled}
+      style={styles.guide}
+      onPress={() =>
+        Linking.openURL(SYNCING_GUIDE_URL).catch(() =>
+          showToast({ kind: 'error', title: 'Couldn’t open the syncing guide' }),
+        )
+      }
+    />
+  );
+}
 
 export function useOperation() {
   const pending = useRef(false);
@@ -56,6 +83,7 @@ export function Page({
   action,
   additionalAction,
   sheet = false,
+  showSyncingGuide,
   error,
   children,
 }: {
@@ -65,6 +93,7 @@ export function Page({
   action?: Action;
   additionalAction?: Action;
   sheet?: boolean;
+  showSyncingGuide?: boolean;
   error?: string | null;
   children: ReactNode;
 }) {
@@ -97,6 +126,7 @@ export function Page({
             {title}
           </ThemedText>
           {children}
+          {showSyncingGuide && <SyncingGuideLink disabled={action?.busy} />}
         </ScrollView>
         {!!error && (
           <ThemedText
@@ -251,6 +281,7 @@ const styles = StyleSheet.create({
   },
   shrink: { flexShrink: 1, flexGrow: 0 },
   fill: { flex: 1 },
+  guide: { marginTop: 'auto' },
   actions: { gap: Spacing.two, marginTop: Spacing.two },
   inline: { flexDirection: 'row' },
   compact: { minWidth: 60, paddingHorizontal: Spacing.one },

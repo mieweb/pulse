@@ -40,6 +40,8 @@ export const nearby: NearbyTransport = {
   subscribe: () => () => {},
 };
 
+export const deviceNearby = nearby;
+
 export async function hashFile(_uri: string): Promise<string> {
   return unavailable();
 }

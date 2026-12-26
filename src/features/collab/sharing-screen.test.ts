@@ -34,6 +34,10 @@ const { renderToStaticMarkup: render } = jest.requireActual<{
   renderToStaticMarkup(el: ReactElement): string;
 }>('react-dom/server.node');
 const mockButtons = new Map<string, () => void>();
+const mockShowToast = jest.fn();
+jest.mock('@/features/toast/toast-provider', () => ({
+  useToast: () => ({ showToast: mockShowToast }),
+}));
 jest.mock('react-native', () => {
   const { createElement: el } = jest.requireActual<typeof import('react')>('react');
   const body = ({ children }: { children: ReactNode }) => children;
@@ -41,6 +45,7 @@ jest.mock('react-native', () => {
     View: body,
     BackHandler: { addEventListener: jest.fn() },
     KeyboardAvoidingView: body,
+    Linking: { openURL: jest.fn() },
     ScrollView: body,
     FlatList: () => null,
     ActivityIndicator: () => null,
@@ -109,11 +114,13 @@ jest.mock('@/components/themed-text', () => ({
 jest.mock('@/components/primary-button', () => ({
   PrimaryButton: ({
     label,
+    accessibilityRole,
     disabled,
     testID,
     onPress,
   }: {
     label: string;
+    accessibilityRole?: string;
     disabled: boolean;
     testID: string;
     onPress: () => void;
@@ -121,7 +128,7 @@ jest.mock('@/components/primary-button', () => ({
     if (!disabled) mockButtons.set(testID, onPress);
     return jest
       .requireActual<typeof import('react')>('react')
-      .createElement('button', { id: testID, disabled }, label);
+      .createElement('button', { id: testID, role: accessibilityRole, disabled }, label);
   },
 }));
 jest.mock('@/components/progress-ring', () => ({ ProgressRing: () => null }));
@@ -378,6 +385,52 @@ it('shows the live editor separately from device permissions and jumps only to a
     beats: [{ ...beat, conflicts: [{ id: 'a', startMs: 100, endMs: 900, observed: [] }] }],
   };
   expect(screen({ revision })).toContain('Choose trim');
+});
+
+it('opens the syncing guide from Sharing and reports a failed browser handoff', async () => {
+  const { Linking } = jest.requireMock<typeof import('react-native')>('react-native');
+  const open = jest.mocked(Linking.openURL);
+  open.mockRejectedValueOnce(new Error('No browser'));
+  expect(access()).toContain('id="sharing.syncingGuide" role="link">Learn more about syncing');
+  mockButtons.get('sharing.syncingGuide')!();
+  await new Promise(setImmediate);
+  expect(open).toHaveBeenCalledWith(
+    'https://github.com/mieweb/pulse/blob/main/docs/persistence.md#edit-a-pulse-together',
+  );
+  expect(mockShowToast).toHaveBeenCalledWith({
+    kind: 'error',
+    title: 'Couldn’t open the syncing guide',
+  });
+});
+
+it('explains how to sync later before leaving, including during the first download', () => {
+  // The static renderer cannot follow a tap, so start Access on its leave confirmation.
+  const panel = jest.spyOn(React, 'useState');
+  const confirm = (hasDraft: boolean) => {
+    panel.mockReturnValueOnce([{ kind: 'leave' }, noop]);
+    return render(
+      createElement(Access, {
+        session: { ...session, role: 'editor', hosting: false },
+        hasDraft,
+        onBack: noop,
+        onLeave: noop,
+      }),
+    );
+  };
+  try {
+    const ready = confirm(true);
+    expect(ready).toContain('unsent edits stay on this device and won’t sync again');
+    expect(ready).toContain('To sync later, tap Cancel and reconnect to a host');
+    expect(ready).toContain('sharing.syncingGuide');
+    expect(ready).toContain('id="sharing.back">Cancel');
+    expect(ready).toContain('id="sharing.primary">Leave Pulse');
+    const incomplete = confirm(false);
+    expect(incomplete).toContain('the download will stop');
+    expect(incomplete).toContain('To sync later, tap Cancel');
+    expect(incomplete).not.toContain('unsent edits');
+  } finally {
+    panel.mockRestore();
+  }
 });
 
 it('removes membership controls after revocation and on recovery', () => {

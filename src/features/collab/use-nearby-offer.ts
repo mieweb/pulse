@@ -2,6 +2,7 @@ import { type NativeModule, requireOptionalNativeModule } from 'expo';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { identifier, parseInvitation, randomId, validOfferName } from './access';
+import { deviceLinks, makeDeviceInvitation, parseDeviceInvitation } from './device-links';
 import { sharing } from './sharing';
 
 type Offer = { id: string; name: string };
@@ -16,6 +17,8 @@ type Event = { session: string } & (
 declare class NativeOffers extends NativeModule<{ onNearbyOffer(event: Event): void }> {
   offerNearby(session: string, name: string): void;
   browseNearby(session: string): void;
+  offerDevice(session: string, name: string): void;
+  browseDevices(session: string): void;
   requestNearby(session: string, offer: string, name: string): void;
   approveNearby(session: string, request: string, invitation: string): void;
   declineNearby(session: string, request: string): void;
@@ -25,16 +28,19 @@ declare class NativeOffers extends NativeModule<{ onNearbyOffer(event: Event): v
 const native = requireOptionalNativeModule<NativeOffers>('PulseNearby');
 export const nearbyOffersAvailable = typeof native?.browseNearby === 'function';
 
+export const deviceOffersAvailable =
+  typeof native?.browseDevices === 'function' && typeof native.offerDevice === 'function';
+
 type State =
   | { kind: 'idle' | 'offering' | 'sending' | 'sent' | 'declined' | 'ended' }
   | { kind: 'requesting' | 'joining' }
   | { kind: 'browsing'; offers: readonly Offer[] }
   | { kind: 'request'; name: string; code: string }
-  | { kind: 'verify'; code: string }
+  | { kind: 'verify'; code: string; confirmed?: boolean }
   | { kind: 'error'; message: string };
 
-type Owner = { project: string; request?: string; invitation?: string };
-type Guest = { pending?: string; name: string; onJoined: (projectId: string) => void };
+type Owner = { project?: string; request?: string; invitation?: string };
+type Guest = { pending?: string; name: string; onJoined?: (projectId: string) => void };
 const invalidName: State = {
   kind: 'error',
   message: 'Use a name with 1–60 characters and no formatting controls.',
@@ -57,7 +63,10 @@ function canOffer(project: string) {
 
 // One screen owns one short-lived offer or search. The private invitation never
 // enters React state, navigation params, the clipboard or a Bonjour record.
-export function createNearbyOffer() {
+function createSession(device: boolean) {
+  let peerName = '';
+  let deviceCode: string | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   let state: State = { kind: 'idle' };
   let session: string | undefined;
@@ -74,7 +83,10 @@ export function createNearbyOffer() {
     subscription?.remove();
     subscription = undefined;
     if (id) native?.stopNearby(id);
-    if (owner?.invitation && next.kind !== 'sent')
+    clearTimeout(expiry);
+    if (deviceCode && next.kind !== 'sent') deviceLinks.cancelLink(deviceCode);
+    deviceCode = undefined;
+    if (owner?.project && owner.invitation && next.kind !== 'sent')
       sharing.cancelInvitation(owner.project, owner.invitation);
     if (state.kind === 'joining' && guest?.pending) sharing.cancelJoin(guest.pending);
     owner = guest = undefined;
@@ -82,6 +94,20 @@ export function createNearbyOffer() {
   }
   function stop() {
     finish({ kind: 'idle' });
+  }
+  async function link(id: string, code: string) {
+    clearTimeout(expiry);
+    subscription?.remove();
+    subscription = undefined;
+    deviceCode = code;
+    publish({ kind: 'joining' });
+    try {
+      await deviceLinks.link(code, peerName, !!owner);
+      if (session === id) finish({ kind: 'sent' });
+    } catch (error) {
+      if (session === id)
+        finish(error instanceof Error ? { kind: 'error', message: error.message } : failure);
+    }
   }
   async function join(id: string, invitation: string, editor: Guest) {
     subscription?.remove();
@@ -94,7 +120,7 @@ export function createNearbyOffer() {
       if (!project) return finish(failure);
       editor.pending = undefined;
       stop();
-      editor.onJoined(project);
+      editor.onJoined?.(project);
     } catch (error) {
       if (session === id)
         finish(error instanceof Error ? { kind: 'error', message: error.message } : failure);
@@ -117,13 +143,14 @@ export function createNearbyOffer() {
       case 'request':
         if (!owner || state.kind !== 'offering') return;
         if (
-          !canOffer(owner.project) ||
+          (owner.project !== undefined && !canOffer(owner.project)) ||
           !identifier.safeParse(event.request).success ||
           !validOfferName(event.name) ||
           !/^\d{6}$/.test(event.code)
         )
           return finish(failure);
         owner.request = event.request;
+        peerName = event.name;
         publish({ kind: 'request', code: event.code, name: event.name });
         break;
       case 'verify':
@@ -132,10 +159,23 @@ export function createNearbyOffer() {
         publish({ kind: 'verify', code: event.code });
         break;
       case 'invitation':
-        if (guest && state.kind === 'verify') void join(session, event.invitation, guest);
+        if (!guest || state.kind !== 'verify' || deviceCode) return;
+        if (!device) return void join(session, event.invitation, guest);
+        try {
+          // Native delivery can finish before the finder confirms the digits.
+          const { expires } = parseDeviceInvitation(event.invitation);
+          deviceCode = event.invitation;
+          if (state.confirmed) void link(session, deviceCode);
+          else expiry = setTimeout(() => finish({ kind: 'ended' }), expires - Date.now());
+        } catch {
+          finish(failure);
+        }
         break;
       case 'sent':
-        if (owner?.invitation && state.kind === 'sending') finish({ kind: 'sent' });
+        if (owner?.invitation && state.kind === 'sending') {
+          if (device) void link(session, owner.invitation);
+          else finish({ kind: 'sent' });
+        }
         break;
       case 'declined':
         if (guest) finish({ kind: 'declined' });
@@ -149,28 +189,33 @@ export function createNearbyOffer() {
   }
   function begin(project?: string, name?: string) {
     stop();
-    if (!native || !nearbyOffersAvailable) return finish(failure);
+    if (!native || !(device ? deviceOffersAvailable : nearbyOffersAvailable))
+      return finish(failure);
     session = randomId();
     subscription = native.addListener('onNearbyOffer', receive);
     try {
-      if (project !== undefined) {
-        if (!canOffer(project)) return finish(failure);
-        const alias = name?.trim() ?? '';
+      if (name !== undefined) {
+        if (!device && (!project || !canOffer(project))) return finish(failure);
+        const alias = name.trim();
         if (!validOfferName(alias)) return finish(invalidName);
         owner = { project };
         publish({ kind: 'offering' });
-        native.offerNearby(session, alias);
+        if (device) native.offerDevice(session, alias);
+        else native.offerNearby(session, alias);
       } else {
         publish({ kind: 'browsing', offers: [] });
-        native.browseNearby(session);
+        if (device) native.browseDevices(session);
+        else native.browseNearby(session);
       }
     } catch {
       finish(failure);
     }
   }
   function request(offer: string, name: string, onJoined: Guest['onJoined']) {
-    if (!session || state.kind !== 'browsing' || !state.offers.some(({ id }) => id === offer))
-      return;
+    if (!session || state.kind !== 'browsing') return;
+    const selected = state.offers.find(({ id }) => id === offer);
+    if (!selected) return;
+    peerName = selected.name;
     try {
       if (!validOfferName(name.trim())) return finish(invalidName);
       guest = { name: name.trim(), onJoined };
@@ -181,13 +226,23 @@ export function createNearbyOffer() {
     }
   }
   async function respond(approve: boolean) {
+    if (device && session && guest && state.kind === 'verify') {
+      if (!approve) return stop();
+      if (deviceCode) return link(session, deviceCode);
+      publish({ ...state, confirmed: true });
+      return;
+    }
     if (!session || !owner?.request || state.kind !== 'request') return;
     const id = session;
     const { project, request } = owner;
     publish({ kind: 'sending' });
     try {
       if (!approve) return native?.declineNearby(id, request);
-      if (!canOffer(project)) return finish(failure);
+      if (device) {
+        owner.invitation = makeDeviceInvitation();
+        return native?.approveNearby(id, request, owner.invitation);
+      }
+      if (!project || !canOffer(project)) return finish(failure);
       const invitation = await sharing.invite('editor');
       if (session !== id || !owner) return sharing.cancelInvitation(project, invitation);
       owner.invitation = invitation;
@@ -205,13 +260,39 @@ export function createNearbyOffer() {
       };
     },
     getSnapshot: () => state,
-    offer: (project: string, name: string) => begin(project, name),
+    begin,
     browse: () => begin(),
     request,
     approve: (): void => void respond(true),
     decline: (): void => void respond(false),
     stop,
   };
+}
+
+export function createNearbyOffer() {
+  const { begin, request, ...session } = createSession(false);
+  return {
+    ...session,
+    offer: (project: string, name: string) => begin(project, name),
+    request: (offer: string, name: string, onJoined: (project: string) => void) =>
+      request(offer, name, onJoined),
+  };
+}
+
+export function createDeviceOffer() {
+  const { begin, request, ...session } = createSession(true);
+  return {
+    ...session,
+    offer: (name: string) => begin(undefined, name),
+    request: (offer: string, name: string) => request(offer, name, undefined),
+  };
+}
+
+export function useDeviceOffer() {
+  const [session] = useState(createDeviceOffer);
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+  useEffect(() => session.stop, [session]);
+  return { ...session, available: deviceOffersAvailable, state };
 }
 
 export function useNearbyOffer() {

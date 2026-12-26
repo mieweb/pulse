@@ -32,7 +32,7 @@ export function OfferName({ name, setName }: { name: string; setName: (value: st
   );
 }
 
-function VerificationCode({ code }: { code: string }) {
+export function VerificationCode({ code }: { code: string }) {
   return (
     <ThemedText
       testID="sharing.verificationCode"
