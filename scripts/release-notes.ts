@@ -21,6 +21,23 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 const MERGE = /^Merge (?:pull request|branch|remote-tracking branch|tag)\b/i;
 const MAINTENANCE = /^(?:build|chore|ci|docs|test|style|refactor)(?:\([^)]*\))?!?:/i;
 
+// These merges omitted their PR titles. The first commits describe intermediate behavior
+// (including a Player dismissal gesture removed before merge) or internal storage details.
+const missingMergeTitles = new Map([
+  [
+    'Merge pull request #463 from mieweb/fix/watch-player-dismissal',
+    'Watch is now Player. Close videos with the lower-left × and see elapsed and total time together.',
+  ],
+  [
+    'Merge pull request #467 from mieweb/codex/retain-pulse-history',
+    'Restore deleted beats without losing later edits, even after you start collaborating.',
+  ],
+  [
+    'Merge pull request #468 from mieweb/codex/linked-pulse-browse',
+    'Use + → Browse devices to open a draft on another trusted phone or tablet. Only drafts you open start syncing.',
+  ],
+]);
+
 function compareVersions(a: number[], b: number[]): number {
   for (let i = 0; i < 3; i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -148,6 +165,8 @@ function collectGitReleaseNotes({ version, commit = 'HEAD', cwd }: Options): Rel
       const summary = change.body.split('\n').find((line) => line.trim());
       if (summary) return noteTitle(summary);
       if (change.parents.length !== 2) return null;
+      const title = missingMergeTitles.get(change.subject);
+      if (title) return title;
       // Some GitHub merges have no PR title/body. Use a meaningful title from that branch,
       // favoring its feature over follow-up fixes. Never show "Merge pull request…" as a note.
       const subjects = git(

@@ -1,0 +1,12 @@
+{
+  "version": "3.2.0",
+  "date": "2026-12-26",
+  "notes": [
+    "Build 46803 · Continue a draft on another device from Home → + → Browse devices. Update all three devices and keep Pulse open on the same Wi-Fi. On Galaxy, use Pulse Test.",
+    "Link only devices you trust. They can introduce each other and browse eligible current and future drafts. Editors can keep original recordings and history, including deleted or trimmed footage. Use Collaborate to share just one draft.",
+    "On older links, tap Connect my devices wherever offered. For a new link, choose Link device on both, then Show this device on one and Find device on the other. Compare all six digits before confirming.",
+    "Record a short test clip on iPhone. On iPad, choose the iPhone, find the draft and tap it. Only drafts you open start syncing. Rename it and check both devices. Open it again and look for a single copy on Home.",
+    "Link the Galaxy to just one device. Check that the other appears too. With the first device offline, try opening a draft owned by the other device. After testing, revoke each joined draft separately in Sharing. Unlinking alone leaves project access in place.",
+    "Also try the clock → Timeline → Restore after deleting a beat and changing another beat’s speed. Check Go to on an editor’s initials and the lower-left × in Player. Avoid downgrading after private drafts upgrade."
+  ]
+}

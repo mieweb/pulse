@@ -111,6 +111,35 @@ describe('build-time release notes', () => {
     ]);
   });
 
+  it('describes the shipped features when merge titles are missing', () => {
+    commit('Initial app');
+    tag('3.1.0');
+    for (const [branch, subject] of [
+      ['#463 from mieweb/fix/watch-player-dismissal', 'Close Watch with a left-edge swipe'],
+      [
+        '#467 from mieweb/codex/retain-pulse-history',
+        'Keep complete Pulse history in private YAML',
+      ],
+      [
+        '#468 from mieweb/codex/linked-pulse-browse',
+        'Plan private browsing and one-tap collaboration between linked devices',
+      ],
+    ]) {
+      git('checkout', '-b', 'feature');
+      commit(subject);
+      git('checkout', 'main');
+      git('merge', '--no-ff', 'feature', '-m', `Merge pull request ${branch}`);
+      git('branch', '-d', 'feature');
+    }
+    const { current } = collectReleaseNotes({ version: '3.2.0', cwd: repo });
+    expect(current?.notes).toEqual([
+      expect.stringContaining('Browse devices'),
+      expect.stringContaining('Restore deleted beats'),
+      expect.stringContaining('Watch is now Player. Close videos with the lower-left ×'),
+    ]);
+    expect(current?.notes.join(' ')).not.toMatch(/swipe|YAML|Plan private browsing/);
+  });
+
   it('never labels the full repository log as a release when a boundary is missing', () => {
     commit('feat: Ancient repository work');
     expect(collectReleaseNotes({ version: '1.0.0', cwd: repo })).toEqual({

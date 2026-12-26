@@ -326,6 +326,8 @@ ranges between earlier tags. A full Git checkout with release tags is required; 
 or shallow clones show notes as unavailable rather than unrelated or incomplete history.
 The iOS and Android build workflows fetch this history before prebuild. Change summaries come
 from commit/PR titles, so write those titles for someone reading the release notes.
+For merges that omit the PR title and have a misleading first commit, the
+[notes generator](scripts/release-notes.ts) records the final behavior by merge subject.
 For local phone handoffs with uncommitted changes, use the explicit [test-build notes](docs/testing/README.md)
 so **About → Release notes** includes what to try in that build and the expected results.
 
