@@ -27,6 +27,7 @@ import type { PreviewTransport } from './use-preview-transport';
 import { usePreviewZoom } from './use-preview-zoom';
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const alwaysActive = () => true;
 type Zoom = ComponentProps<typeof PreviewZoomControls>;
 type Scrubber = ComponentProps<typeof FullScreenScrubber>;
 
@@ -36,6 +37,7 @@ export function usePreviewGestures({
   enabled,
   fullScreen,
   focused = true,
+  canAct = alwaysActive,
   holding,
   onPlay,
   ctl,
@@ -49,6 +51,7 @@ export function usePreviewGestures({
   enabled: boolean;
   fullScreen: boolean;
   focused?: boolean;
+  canAct?: () => boolean;
   holding: boolean;
   onPlay?: () => void;
   ctl: Pick<PreviewTransport['ctl'], 'startHold' | 'endHold' | 'jumpPreviewTo' | 'getPlayheadMs'>;
@@ -65,6 +68,8 @@ export function usePreviewGestures({
     bottom: viewport.height - Math.max(insets.bottom, 12) - controlsHeight - 8,
   });
   const tap = (x: number, y: number) => {
+    // A picture tap can reach JS after a reply has claimed the player's return time.
+    if (!canAct()) return;
     if (fullScreen && jumps.tap(x, y)) return;
     onPlay?.();
   };
@@ -75,9 +80,11 @@ export function usePreviewGestures({
         .minDuration(400)
         .maxDistance(12)
         .runOnJS(true)
-        .onStart(ctl.startHold)
+        .onStart(() => {
+          if (canAct()) ctl.startHold();
+        })
         .onEnd(ctl.endHold),
-    [ctl],
+    [canAct, ctl],
   );
   const pictureGesture = fullScreen && onPlay ? Gesture.Race(hold, zoom.tap) : zoom.tap;
   const zoomControls = onPlay && {
@@ -341,8 +348,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     marginStart: -8,
   },
-  playerCommands: { flexGrow: 1 },
-  playerButtons: { marginHorizontal: 'auto' },
+  playerCommands: { flexGrow: 1, maxWidth: '100%', alignItems: 'flex-end' },
+  playerButtons: { marginHorizontal: 'auto', flexShrink: 1, flexWrap: 'wrap' },
   measure: { opacity: 0 },
   playerElapsed: { ...StyleSheet.absoluteFill, textAlign: 'right' },
   wrapped: { flexDirection: 'column', alignItems: 'stretch' },

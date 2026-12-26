@@ -243,6 +243,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
     enabled: ready,
     fullScreen: true,
     focused,
+    canAct,
     holding,
     onPlay: ready ? togglePlay : undefined,
     ctl,
