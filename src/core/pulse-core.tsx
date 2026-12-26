@@ -36,6 +36,7 @@ type Standalone = Common & {
   recovery: ReactElement;
   /** Housekeeping after the migrations (see `MigrationGate`). */
   afterMigrations?: () => void;
+  openDocuments?: () => Promise<{ failures: ReadonlySet<string> }>;
 };
 
 type Embedded = Common & {
@@ -87,6 +88,7 @@ export function PulseCore(props: PulseCoreProps) {
               <EmbeddedRecovery problem={problem} onFatalStorage={props.onFatalStorage} />
             )
       }
+      openDocuments={props.mode === 'standalone' ? props.openDocuments : undefined}
       afterMigrations={props.mode === 'standalone' ? props.afterMigrations : undefined}>
       {explicitTheme ? screens : <ThemeProvider {...themeProps}>{screens}</ThemeProvider>}
     </MigrationGate>

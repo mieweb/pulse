@@ -14,7 +14,7 @@ import '@/test-support/project-cut-fixture';
 import { Directory, env } from '@/test-support/expo-fs-node';
 import { db } from '@/db/client';
 import { saveEditorLink } from '@/db/editor-link';
-import { drafts, EDITOR_LINK_PREFIX, localSettings } from '@/db/schema';
+import { drafts, EDITOR_LINK_PREFIX, localSettings, segments } from '@/db/schema';
 import { readCache, writeCache } from '@/features/library-catalog/cache';
 import { browse } from '@/features/library-catalog/catalog';
 import { discover } from '@/features/library-catalog/discovery';
@@ -123,6 +123,68 @@ describe('Pulse documents in the production library catalog', () => {
       { document: true, availability: 'missing' },
       { document: true, projectTitle: 'Highlights', availability: 'local' },
     ]);
+  });
+
+  it('opens verified personal beats through the local draft and clip IDs, never through the cache', async () => {
+    db.insert(drafts).values({ id: 'view', name: 'Local editor copy' }).run();
+    db.insert(segments)
+      .values({
+        id: 'local-A',
+        draftId: 'view',
+        order: 0,
+        originalFilename: 'drafts/view/segments/a.mov',
+        durationMs: 10000,
+      })
+      .run();
+    const revision = PulseDocument.open(
+      new Directory(env.docDir, 'drafts', 'p2') as never,
+    ).revision;
+    const personal = {
+      ...link,
+      personal: true,
+      writerId: 'p2',
+      history: revision.history,
+      clips: [['A', 'local-A'] as [string, string]],
+    };
+    saveEditorLink('p2', personal);
+    const listed = await discover(librarySource, null, new AbortController().signal);
+    expect(listed!.projects.map((p) => p.id)).toEqual(['p1', 'p2']);
+    const row = browse(listed!).beats.find((item) => item.projectId === 'p2')!;
+    expect(row.document).toBe(true);
+    expect(row.localBeat?.()).toEqual({ draftId: 'view', clipId: 'local-A' });
+    expect(
+      browse(listed!).beats.find((item) => item.projectId === 'p1')?.localBeat,
+    ).toBeUndefined();
+
+    writeCache(listed!);
+    const cache = readCache()!;
+    expect(browse(cache).beats.some((item) => item.localBeat)).toBe(false);
+    const current = await discover(librarySource, cache, new AbortController().signal);
+    expect(
+      browse(current!)
+        .beats.find((item) => item.projectId === 'p2')
+        ?.localBeat?.(),
+    ).toEqual({
+      draftId: 'view',
+      clipId: 'local-A',
+    });
+    expect(browse({ ...listed!, unknown: [second] }).beats.some((item) => item.localBeat)).toBe(
+      false,
+    );
+
+    for (const changed of [
+      { left: true },
+      { personal: false },
+      { history: [] },
+      { writerId: 'other' },
+      { clips: [] },
+    ]) {
+      saveEditorLink('p2', { ...personal, ...changed });
+      expect(row.localBeat?.()).toBeUndefined();
+      expect(browse(listed!).beats.some((item) => item.localBeat)).toBe(false);
+    }
+    db.delete(localSettings).run();
+    expect(row.localBeat?.()).toBeUndefined();
   });
 
   it('shows a shared Pulse once and falls back to the editor draft if the document is missing', async () => {

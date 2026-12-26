@@ -87,6 +87,7 @@ import {
   deleteTimelineClip,
   editorUndoSession,
   hasRetainedUndo,
+  restoreDeletedBeat,
 } from './persistent-editor-history';
 import { addVoiceoverTake } from '@/db/voiceovers';
 /* eslint-enable import/first */
@@ -201,6 +202,106 @@ describe('remote editor projection', () => {
     conn.runSync('UPDATE segments SET sort_order = -sort_order - 1 WHERE draft_id = ?', draftId);
     ids.forEach((id, i) => conn.runSync('UPDATE segments SET sort_order = ? WHERE id = ?', i, id));
   }
+
+  async function makeCut(kind: 'split' | 'compound cut') {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const c = await add(id, 'c');
+    const originals = await segmentsForDraft(id);
+    if (kind === 'split')
+      await draftFunctions.splitSegment(id, {
+        before: a.id,
+        split: {
+          sourceMs: 500,
+          offsetMs: 500,
+          rightId: id + '-right',
+          sourceKey: renderKey(originals[0]),
+        },
+      });
+    else
+      await cutTranscriptRanges(
+        id,
+        originals.slice(0, 2).map((row) => ({
+          clipId: row.id,
+          sourceKey: renderKey(row),
+          captionKey: row.captionEdit,
+          fps: 30,
+          ranges: row.id === b.id ? [{ startMs: 0, endMs: 1000 }] : [{ startMs: 400, endMs: 600 }],
+        })),
+      );
+    await waitForUndoHistory();
+    const applied = clipRows(id).map((row) => row.id);
+    return { id, a, b, c, applied };
+  }
+
+  it.each(['split', 'compound cut'] as const)(
+    'retains a %s and older steps across a peer rename and a peer edit on an unrelated beat',
+    async (kind) => {
+      const { id, a, b, c, applied } = await makeCut(kind);
+      const active = open(id);
+      await waitForUndoHistory();
+      project(id, () =>
+        conn.runSync('UPDATE segments SET title = ? WHERE id = ?', 'Closing', c.id),
+      );
+      expect(saved(id)?.past).toHaveLength(4);
+      active.store.undo(present(id), (diff) => apply(id, diff));
+      await active.close();
+      expect(await segmentsForDraft(id)).toMatchObject([
+        { id: a.id },
+        { id: b.id },
+        { id: c.id, title: 'Closing' },
+      ]);
+      // A second projection arrives while the cut is dormant on disk.
+      project(id, () =>
+        conn.runSync(
+          'UPDATE segments SET edit_state = ?, edited_duration_ms = 500 WHERE id = ?',
+          speedEdit,
+          c.id,
+        ),
+      );
+      expect(saved(id)?.future).toHaveLength(1);
+      const reopened = open(id);
+      reopened.store.redo(present(id), (diff) => apply(id, diff));
+      await reopened.close();
+      expect(clipRows(id).map((row) => row.id)).toEqual(applied);
+      expect((await segmentsForDraft(id)).at(-1)).toMatchObject({
+        id: c.id,
+        title: 'Closing',
+        editState: speedEdit,
+      });
+      expect(saved(id)?.past[0]).toMatchObject({ kind: 'added', ids: [a.id] });
+    },
+  );
+
+  it.each(['split', 'compound cut'] as const)(
+    'stops before a %s if a peer renames a generated piece',
+    async (kind) => {
+      const { id, applied } = await makeCut(kind);
+      project(id, () =>
+        conn.runSync('UPDATE segments SET title = ? WHERE id = ?', 'Peer title', applied[1]),
+      );
+      expect(saved(id)).toBeNull();
+      expect((await segmentsForDraft(id))[1].title).toBe('Peer title');
+    },
+  );
+
+  it('prevents a compound Redo replacing a peer-edited original that the cut fully removes', async () => {
+    const { id, b } = await makeCut('compound cut');
+    const active = open(id);
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(saved(id)?.future).toHaveLength(1);
+    project(id, () =>
+      conn.runSync(
+        'UPDATE segments SET edit_state = ?, edited_duration_ms = 500 WHERE id = ?',
+        speedEdit,
+        b.id,
+      ),
+    );
+    expect(saved(id)?.future).toEqual([]);
+    expect(clipRows(id)[1]).toMatchObject({ id: b.id, editState: speedEdit });
+  });
 
   it.each([
     ['one place', 'bacd', 'badc', 'abdc'],
@@ -492,6 +593,140 @@ describe('remote editor projection', () => {
 });
 
 describe('persistent editor Undo on a migrated library', () => {
+  async function deleteForRestore(id: string, clipId: string) {
+    await deleteTimelineClip(id, clipId);
+    await waitForUndoHistory();
+    const step = saved(id)?.past.at(-1);
+    if (step?.kind !== 'added' || !step.splits?.[0]?.fullyRemoved)
+      throw new Error('Missing saved deletion');
+    return step.splits[0].rightId;
+  }
+
+  function addInterviewTranscript(clip: { id: string; relative: string }) {
+    conn.runSync(
+      'INSERT INTO clip_transcripts (segment_id, model, file, status, words, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      clip.id,
+      'tiny',
+      clip.relative,
+      'done',
+      '[{"text":"hello"}]',
+      1,
+    );
+  }
+
+  it('restores a deleted beat after a speed change and another addition, with independent Undo and Redo after reopening', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'opening');
+    const b = await add(id, 'interview');
+    const c = await add(id, 'closing');
+    await draftFunctions.setBeatTitle(id, b.id, 'Interview');
+    addInterviewTranscript(b);
+    const transcript = () =>
+      conn.getAllSync('SELECT * FROM clip_transcripts WHERE segment_id = ?', b.id);
+    const words = transcript();
+    const original = (await segmentsForDraft(id))[1];
+    const first = open(id);
+    const receipt = await deleteForRestore(id, b.id);
+    first.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    const d = await add(id, 'credits');
+    await first.close();
+    const before = saved(id)!;
+    expect(before.past).toMatchObject([
+      { ids: [a.id] },
+      { ids: [b.id] },
+      { ids: [c.id] },
+      { splits: [{ rightId: receipt }] },
+      { kind: 'state' },
+      { ids: [d.id] },
+    ]);
+    const without = clipRows(id);
+    expect(without).toMatchObject([{ id: a.id, editState: speedEdit }, { id: c.id }, { id: d.id }]);
+    expect(transcript()).toEqual([]);
+
+    const reopened = open(id);
+    await restoreDeletedBeat(id, receipt);
+    await reopened.close();
+    const restored = await segmentsForDraft(id);
+    expect(restored.map((row) => row.id)).toEqual([a.id, b.id, c.id, d.id]);
+    expect(restored[1]).toEqual(original);
+    expect(clipRows(id).filter((row) => row.id !== b.id)).toEqual(without);
+    expect(transcript()).toEqual(words);
+    expect(saved(id)?.past).toEqual([...before.past, { kind: 'added', ids: [b.id], taken: null }]);
+
+    const undo = open(id);
+    undo.store.undo(present(id), (diff) => apply(id, diff));
+    await undo.close();
+    expect(clipRows(id)).toEqual(without);
+    expect(transcript()).toEqual([]);
+    expect(saved(id)?.past).toEqual(before.past);
+    dropHeldFiles(referencedMediaPaths(expoDb));
+    expect(existsSync(b.absolute)).toBe(true);
+
+    const redo = open(id);
+    redo.store.redo(present(id), (diff) => apply(id, diff));
+    await redo.close();
+    expect(await segmentsForDraft(id)).toEqual(restored);
+    expect(transcript()).toEqual(words);
+    expect(saved(id)?.checkpoint).toBe(historyCheckpoint(expoDb, id));
+    expect(redo.failed).not.toHaveBeenCalled();
+  });
+
+  it('rejects repeated and superseded restores of the same beat without changing its newer deletion', async () => {
+    const id = await createDraft();
+    const beat = await add(id, 'interview');
+    const first = await deleteForRestore(id, beat.id);
+    await restoreDeletedBeat(id, first);
+    await waitForUndoHistory();
+    const restored = saved(id);
+    await expect(restoreDeletedBeat(id, first)).rejects.toThrow(/no longer available/);
+    await waitForUndoHistory();
+    expect(saved(id)).toEqual(restored);
+    expect(clipRows(id)).toMatchObject([{ id: beat.id }]);
+
+    await draftFunctions.setBeatTitle(id, beat.id, 'Revised interview');
+    const second = await deleteForRestore(id, beat.id);
+    const deleted = saved(id);
+    await expect(restoreDeletedBeat(id, first)).rejects.toThrow(/no longer available/);
+    await waitForUndoHistory();
+    expect(saved(id)).toEqual(deleted);
+    expect(clipRows(id)).toEqual([]);
+    await restoreDeletedBeat(id, second);
+    await waitForUndoHistory();
+    expect(await segmentsForDraft(id)).toMatchObject([{ id: beat.id, title: 'Revised interview' }]);
+  });
+
+  it('rolls back a failed Restore checkpoint and clears Redo only when the retry commits', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'opening');
+    const b = await add(id, 'interview');
+    const editor = open(id);
+    const receipt = await deleteForRestore(id, b.id);
+    await add(id, 'credits');
+    editor.store.undo(present(id), (diff) => apply(id, diff));
+    await waitForUndoHistory();
+    const before = saved(id)!;
+    expect(before.future).toHaveLength(1);
+    conn.execSync(`CREATE TRIGGER reject_undo_checkpoint BEFORE UPDATE OF undo_history ON drafts
+      WHEN OLD.id = '${id}' AND EXISTS (SELECT 1 FROM segments WHERE id = '${b.id}')
+      BEGIN SELECT RAISE(ABORT, 'checkpoint failed'); END`);
+    await expect(restoreDeletedBeat(id, receipt)).rejects.toThrow();
+    await waitForUndoHistory();
+    expect(clipRows(id)).toMatchObject([{ id: a.id }]);
+    expect(saved(id)).toEqual(before);
+    expect(editor.store.getState()).toMatchObject({
+      past: before.past,
+      future: before.future,
+      batchOpen: false,
+    });
+    conn.execSync('DROP TRIGGER reject_undo_checkpoint');
+    await restoreDeletedBeat(id, receipt);
+    await editor.close();
+    expect(clipRows(id)).toMatchObject([{ id: a.id }, { id: b.id }]);
+    expect(saved(id)?.future).toEqual([]);
+    expect(editor.failed).not.toHaveBeenCalled();
+  });
+
   it('undoes Delete before a pending speed edit and keeps the same clip on Redo and reopen', async () => {
     const id = await createDraft();
     const a = await add(id, 'opening');
@@ -505,15 +740,7 @@ describe('persistent editor Undo on a migrated library', () => {
       123456789,
       b.id,
     );
-    conn.runSync(
-      'INSERT INTO clip_transcripts (segment_id, model, file, status, words, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      b.id,
-      'tiny',
-      b.relative,
-      'done',
-      '[{"text":"hello"}]',
-      1,
-    );
+    addInterviewTranscript(b);
     const original = (await segmentsForDraft(id))[1];
     const first = open(id);
     first.store.record(present(id), null);

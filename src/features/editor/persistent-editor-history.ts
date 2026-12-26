@@ -33,6 +33,7 @@ import {
   dropHistoryFiles,
   dropTakenOut,
   releaseHistoryHold,
+  restoreDeletedBeatWithUndo,
   restoreSegments,
   takeOutSegments,
   type TakenOutClips,
@@ -353,9 +354,9 @@ function createSession(draftId: string) {
   };
 }
 
-/** Both trash controls share one history owner. Block replay until storage has adopted the cut,
+/** Keep replay and incoming shared edits out until the rows and history commit together,
  * even if the editor closes or this was the recorder's last clip. */
-export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {
+async function changeTimelineBeat(draftId: string, commit: () => Promise<void>): Promise<void> {
   const session = editorUndoSession(draftId);
   const { busy, batchOpen } = session.store.getState();
   if (busy || batchOpen) throw new Error('Wait for the current edit to finish and try again.');
@@ -368,13 +369,21 @@ export async function deleteTimelineClip(draftId: string, clipId: string): Promi
       // history. Reject before the cut commits so that reset cannot discard the only copy.
       if (otherWritesPending() || session.needsReset())
         throw new Error('Wait for the current edit to finish and try again.');
-      return deleteSegmentWithUndo(draftId, clipId);
+      return commit();
     });
-    dropClipJobs({ segmentIds: [clipId] });
   } finally {
     session.store.endBatch(key);
     close();
   }
+}
+
+export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {
+  await changeTimelineBeat(draftId, () => deleteSegmentWithUndo(draftId, clipId));
+  dropClipJobs({ segmentIds: [clipId] });
+}
+
+export function restoreDeletedBeat(draftId: string, receiptId: string): Promise<void> {
+  return changeTimelineBeat(draftId, () => restoreDeletedBeatWithUndo(draftId, receiptId));
 }
 
 /** Reopening during an asynchronous Undo reuses the same store until it commits. */
@@ -428,22 +437,31 @@ export function checkpointEditorProjection(
   tx: Tx,
   draftId: string,
   before: ReturnType<typeof editorProjectionBaseline>,
+  restoredClipId?: string,
 ) {
   if (before.draftId !== draftId || !canProjectEditor(draftId))
     throw new Error('Invalid editor projection.');
   const session = sessions.get(draftId);
   let next: PersistedHistory | null = null;
-  if (before.saved && before.rows && before.saved.checkpoint === before.rows.checkpoint) {
+  const valid = before.rows && before.saved?.checkpoint === before.rows.checkpoint;
+  if (valid || restoredClipId) {
     const after = projectionRows(draftId);
-    const project = projectHistorySteps(before.rows, after);
-    // Keep the actual in-memory addition receipts: their identities own transient file holds.
+    // Our own Restore is a new addition. Rebase only the concurrent peer changes
+    // so Undo of the restoration can still reach the earlier local deletion.
+    const prior = restoredClipId
+      ? { ...after, clips: after.clips.filter((row) => row.id !== restoredClipId) }
+      : after;
+    const project = before.rows && valid ? projectHistorySteps(before.rows, prior) : () => [];
+    // Keep the original in-memory receipts. Their identities own transient file holds.
     const current = session?.store.getState() ?? before.saved;
+    const past = project(current?.past ?? []);
+    if (restoredClipId) past.push({ kind: 'added', ids: [restoredClipId], taken: null });
     next = trimPersistedHistory(
       {
         version: 1,
         checkpoint: after.checkpoint,
-        past: project(current.past),
-        future: project(current.future),
+        past,
+        future: restoredClipId ? [] : project(current?.future ?? []),
       },
       sizeOf,
       livePaths(draftId),

@@ -11,10 +11,13 @@ import type { SharedEditorPresence } from './editor-presence';
 import { sharing } from './sharing';
 import { Access, createInvitation, type InvitationDetails } from './sharing-access';
 import { Field, Page, Row, useOperation } from './sharing-controls';
-import { NearbyOffers, NearbyRequest } from './sharing-nearby';
+import { editorAccessNotice, NearbyOffers, NearbyRequest } from './sharing-nearby';
 import { isLinked, sharingLabel } from './sharing-view';
 import { useNearbyOffer } from './use-nearby-offer';
 import { WifiAwareSetup } from './wifi-aware';
+
+const historyConsent =
+  'I agree to share all saved edit history, text and original recordings, including footage I deleted or trimmed out.';
 
 type Selection =
   | { kind: 'open'; projectId: string; beatId?: string }
@@ -351,19 +354,22 @@ function Connect({
         <>
           <ThemedText type="headline">{draft.title}</ThemedText>
           <ThemedText>
-            Keep editing this project as usual. Everyone’s changes appear on the same timeline.
-            Editors stay connected until you revoke access or they leave.
+            Everyone edits the same timeline. Editors keep access until you revoke it or they leave.
+            They can keep copies even after sharing ends.
           </ThemedText>
           <ThemedText>
-            Editors can keep copies of recordings. Your previous undo history and upload details
-            stay private.
+            Upload details stay private. Publishing a video shares the finished cut without its edit
+            history.
           </ThemedText>
         </>
       ) : (
-        <ThemedText>
-          Keep Wi-Fi on and Pulse open on both devices. Use the same local network or connect
-          directly on compatible devices. After joining, open the project from Home.
-        </ThemedText>
+        <>
+          <ThemedText>
+            Keep Wi-Fi on and Pulse open on both devices. Use the same local network or connect
+            directly on compatible devices. After joining, open the project from Home.
+          </ThemedText>
+          <ThemedText>{editorAccessNotice}</ThemedText>
+        </>
       )}
       <ThemedText type="footnote" themeColor="textSecondary">
         While you edit, other editors can see your name, activity and playhead position.
@@ -396,6 +402,7 @@ function Connect({
         <Pressable
           testID="sharing.consent"
           accessibilityRole="checkbox"
+          accessibilityLabel={historyConsent}
           accessibilityState={{ checked: consent, disabled: busy }}
           disabled={busy}
           style={[styles.consent, { backgroundColor: theme.card }]}
@@ -405,10 +412,7 @@ function Connect({
             tintColor={consent ? theme.accent : theme.text}
             size={24}
           />
-          <ThemedText style={styles.label}>
-            I agree to share original recordings, including footage I trimmed out, along with
-            current edits and text.
-          </ThemedText>
+          <ThemedText style={styles.label}>{historyConsent}</ThemedText>
         </Pressable>
       ) : (
         <>

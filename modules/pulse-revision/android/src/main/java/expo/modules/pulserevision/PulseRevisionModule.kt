@@ -14,6 +14,10 @@ class PulseRevisionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PulseRevision")
+    Function("hashFileSync") { uri: String ->
+      val context = requireNotNull(appContext.reactContext)
+      recordingHash(uri, listOf(context.filesDir, context.cacheDir))
+    }
     Function("commit") { uri: String, expected: String?, next: String, files: List<String> ->
       val directory = runCatching { File(URI(uri)).path }.getOrNull()
       // JNI's modified UTF-8 would alter supplementary characters in titles and paths.

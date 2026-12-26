@@ -2,11 +2,24 @@
 
 **Implementation in review for [#177](https://github.com/mieweb/pulse/issues/177).** [Try nearby editing](persistence.md#edit-a-pulse-together) or review the [implementation and evidence](../src/features/collab/README.md#evidence-and-remaining-work).
 
-**What works today.** Share a draft once by [nearby offer or private link](persistence.md#edit-a-pulse-together) and keep using the same camera, timeline and export controls. The owner's iPhone or iPad coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Each installation remembers its memberships and reconnects while the app is open. No Vault server is required.
+**What works today.** Share a draft once by [nearby offer or private link](persistence.md#edit-a-pulse-together) and keep using the same camera, timeline and export controls. The owner's phone or tablet coordinates nearby edits. A linked Mac can keep hosting for authorized editors. Each installation remembers its memberships and reconnects while the app is open. No Vault server is required.
 
 [My Devices](persistence.md#link-your-own-devices) now remembers personal device links separately from project invitations. The [plan](my-devices-plan.md) covers per-device project sync, desktop roles and guest expiration.
 
-**What remains.** The design below also covers personal projects. Personal drafts still depend on `pulse.db`. The regular editor uses local rows for shared timelines and pending edits. Shared history, originals and delivery receipts live in the working document folder. Keep both. Existing library backups capture editable snapshots without the collaboration history or permissions. The release checklist tracks the broader rollout.
+**History and recovery.** New collaborations include the owner's saved edits and deleted
+footage. For an older collaboration, the owner can opt in from **Sharing → Share history**.
+The [shared history](../src/features/collab/README.md#shared-history) records subsequent
+document changes. Restoring one deleted beat makes a new edit while each device’s Undo and
+Redo arrows remain local. A published video contains the finished cut.
+
+**Storage rollout.** [Working documents](../src/features/collab/working-documents.ts) now
+start at creation in the standalone app. SQLite transactions prepare edits, publish the
+private YAML or shared revision, then commit the editor’s local view. The original rollout kept SQLite in charge of
+personal drafts and created a separate collaboration snapshot. That left earlier Undo outside
+the room. The [migration tests](../src/features/collab/working-documents.test.ts) cover
+interruption, folder-only recovery and same-document enrollment. The release checklist below
+still includes large-library performance, end-to-end export, physical peers and full-document
+backups. Keep `pulse.db` for local data and any draft awaiting conversion.
 
 One person records on an iPhone while another rearranges beats on a Mac. A third edits on a second phone without a connection. When that phone reconnects, everyone sees the same cut, captions and narration. Nobody has to keep a particular Mac running or check out the project.
 
@@ -25,7 +38,7 @@ The target is the full editable project. All collaborators can edit directly. Tr
 
 ## One document per Pulse
 
-Today the [live library](persistence.md) stores drafts in SQLite and creates `.pulse` archives on demand. This plan changes that ownership. From the first recording, each project lives in its own document. Choosing **Collaborate** lets other devices edit replicas of that same document. It never switches storage formats.
+The [live library](persistence.md) uses a document per Pulse and creates separate `.pulse` transfer snapshots on demand. From the first recording, each project lives in its own document. Private drafts store the cut and all subsequent changes in `pulse.yaml`. Choosing **Collaborate** initializes Yjs from that file and adds its update records to the same folder. Devices keep the same Pulse ID and the history from before sharing.
 
 For example, renaming a Pulse changes its document first. The library can refresh the displayed name later. If the catalog says “Untitled” and the document says “Arrival”, the app shows “Arrival” and repairs the catalog. A stale entry can never change or delete a document.
 
@@ -37,14 +50,14 @@ flowchart LR
     Catalog --> Browse["Browse all beats and files"]
     Doc --> View["Editor, playback and export"]
     Doc --> Copy["Independent copy with media"]
-    Doc <-->|"Edits and missing media"| Host["Owner’s iPhone or linked Mac"]
+    Doc <-->|"Edits and missing media"| Host["Owner’s phone, tablet or linked Mac"]
     Host <--> Peers["Other document replicas"]
 ```
 
 ### What lives where
 
 - **Pulse document.** Use a working folder or package with a readable, versioned `pulse.yaml`. It defines the committed revision, stable IDs, title, ordered beats, edits, captions, narration and media references. Its contents must suffice to reconstruct the editable cut with the referenced media. Today's [beat summary](../src/features/draft-transfer/beat-yaml.ts) covers only part of that state.
-- **Collaboration data inside that document.** The YAML points to the matching Yjs history, unresolved edits and updates awaiting delivery. Yjs uses these records to merge edits. Playback and export always read the committed document revision. If the history disagrees with the manifest, preserve both for recovery and offer the last verified revision read-only. Never pick a winner by file date.
+- **Collaboration data inside that document.** After first sharing, the YAML points to the matching Yjs history, unresolved edits and updates awaiting delivery. Yjs uses these records to merge edits. Playback and export always read the committed document revision. If the history disagrees with the manifest, preserve both for recovery and offer the last verified revision read-only. Never pick a winner by file date.
 - **SQLite catalog.** Cache the project list, beats across projects and local files for fast browsing. Opening a Pulse directly bypasses the cache. Edits always go to the document first.
 
 ### Browse all beats and files
@@ -64,11 +77,11 @@ Refresh affected entries after saves and file changes. Check for outside changes
 
 Share one TypeScript model for edits, validation and reading a revision between Pulse and [Pulse Desktop](https://github.com/mieweb/pulse-desktop). UI actions, automated edits and remote changes all use the same document writer. Build the timeline in memory from the document. Use the same field definitions for YAML and export coverage.
 
-1. Stage new local media and immutable change records inside the document. Reuse unchanged media.
+1. Stage new local media and, for a shared Pulse, immutable Yjs updates inside the document. Reuse unchanged media.
 2. Durably write the new files, then atomically replace `pulse.yaml` to commit the revision. Retain the previous verified revision through recovery. Only committed changes can be marked saved or sent to peers.
 3. Refresh the optional catalog independently. If the refresh fails, the save still stands and export still works.
 
-**Copy or rejoin.** A portable copy freezes one revision and includes the YAML and referenced media. Omit private history, credentials, device paths and room access. Validate references, paths and integrity, then reuse the [ID remapping rules](../src/db/project.ts) for independent imports, including hand-edited YAML. To resume collaboration, authorize access to the original document and exchange missing updates with its identity intact.
+**Copy or rejoin.** A [`.pulse` transfer](persistence.md#pulse-files) freezes a cut with the retained Undo and Redo steps and their media. It omits the full activity log, credentials, device paths and room access. Independent imports validate references, paths and integrity and apply the [ID remapping rules](../src/db/project.ts). To resume collaboration, authorize access to the original document and exchange missing updates with its identity intact.
 
 ## What merges
 

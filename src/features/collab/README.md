@@ -1,13 +1,54 @@
 # Pulse working documents
 
 Follow [Edit a Pulse together](../../../docs/persistence.md#edit-a-pulse-together) for the Android,
-iPhone, iPad and Mac workflow. **A shared Pulse has one source of truth**, its working document. Each participant
-keeps a replica. SQLite holds the rebuildable catalog and the ordinary editor's local working rows.
-Keep the working rows until their pending changes have been committed to the document. The
-[collaboration plan](../../../docs/collaborative-editing-plan.md)
-also covers migration of personal drafts, which still depend on `pulse.db`.
+iPhone, iPad and Mac workflow. The standalone app creates one YAML document per Pulse.
+Yjs starts at first sharing. Each invited device keeps a replica. The [rollout checklist](../../../docs/collaborative-editing-plan.md)
+covers the remaining performance, backup and physical-device checks.
 
-## Reading and committing a revision
+## Saving and migrating a draft
+
+[Working documents](working-documents.ts) run after the standalone schema migrations, independently
+of Nearby. Existing editor IDs and playback paths remain valid. A UUID without hyphens names
+the working folder under `drafts/`. Older opaque IDs get a deterministic folder name. The
+[editor link](../../db/editor-link.ts) maps local recording paths and row IDs to their document
+identities. A personal link allows offline editing and conveys no room permissions.
+
+1. Stage each legacy draft’s live and dormant media, verify it, recheck the original rows and
+   publish the document. Reopen it from disk before committing the link. Keep the original
+   rows and files. If conversion fails, report the problem and retry on a later launch.
+2. The [transaction adapter](../../db/document-transactions.ts) collects touched drafts using
+   temporary SQLite triggers. At the outer commit it reads the provisional cut, stages new media
+   and writes the private YAML or shared revision before the SQL projection commits. A failed
+   publication rolls back those rows. Upload settings and generated covers bypass publication.
+   Incoming projections use the same transaction boundary with outgoing writes suppressed.
+3. On restart, verify the saved document. Rebuild a missing or stale private projection and its
+   playback files from the committed folder. A replay checkpoint must match the writer and the
+   cut. Joining a room never grants the use of another writer’s Undo stack.
+4. Collaborate verifies the original recordings, initializes Yjs and atomically publishes a
+   shared revision in the same folder. The owner keeps the original document ID. The device’s
+   [secure storage](private-record.ts) holds the grant. After an interruption, the original owner
+   can retry enrollment without importing the journal twice. Leaving retains the old membership
+   for recovery and subsequent private work gets an independent document.
+
+See [migration and recovery regressions](working-documents.test.ts). PulseKit and the legacy
+`.pulse` transfer and backup formats have separate [storage rules](../../../docs/persistence.md).
+
+## Private YAML
+
+[Private documents](personal-document.ts) use version 2 of the working YAML format. A private
+save creates no Y.Doc or binary updates. The file holds the current cut, a checksum, a
+`history` array and one current Undo/Redo cursor tied to its cut. Imported history can predate
+the journal. An unchanged imported cursor refers to `priorHistory` instead of copying it.
+A transaction with several activity rows stores one [inverse change](timeline-change.ts)
+on its first row. Walking those changes newest first reconstructs prior private cuts beyond
+the local Undo limit. The media inventory includes replaced originals and removed narration.
+
+On launch a verified, ownerless version 1 working draft with editor history is converted once.
+Pulse replays the original updates in order to recover changes, keeps the previous manifest
+and binary records for recovery, then reopens the new YAML. Existing rooms stay version 1.
+Older apps cannot open version 2. Update all devices before collaborating.
+
+## Reading and committing a shared revision
 
 [PulseDocument](document.ts) opens an app-owned working directory directly. The versioned
 `pulse.yaml` includes the title, stable beat and asset IDs, order, trims, conflicting proposals,
@@ -33,12 +74,55 @@ uses a different format.
 [Replica](replica.ts) records competing placements and titles in Yjs order. An earlier version
 overwrote the losing value in a map. Moving B to opposite ends of A B C D E, syncing and undoing
 the winning move then hid B entirely. [The regression tests](concurrent-undo.test.ts) require the
-other move to survive Undo and the winning position to return on Redo. Each writer can reverse
-only its own deletion, so a concurrent deletion still hides the beat. The Mac uses the replica's
-in-memory Undo manager. The [mobile editor](../editor/use-editor-history.ts) has separate, persistent
-history. [Delete clip](../../../docs/persistence.md#editor-operations-and-undo) records a local
+other move to survive Undo and the winning position to return on Redo. Ordinary Undo reverses only the writer’s
+own deletion. Explicit Restore reverses the observed deletions of a selected beat. Either
+way, a concurrent deletion still hides it. The Mac uses the replica's
+in-memory Undo manager. The [mobile editor](../editor/use-editor-history.ts) stores a persistent
+replay checkpoint for each writer. [Delete clip](../../../docs/persistence.md#editor-operations-and-undo) records a local
 cut even offline. Undo and Redo publish the resulting timeline through the same editor bridge.
 A conflicting trim shows the last agreed range and stores both choices.
+
+## Shared history
+
+New shares require the owner's agreement to include saved history and deleted footage.
+A document without `activity` predates this choice. The owner can opt in once from
+**Share history** under **Sharing**. Choose **Manage access** first if the activity sheet
+appears. A linked Mac can relay the owner's update. Update all devices
+before sharing history. An older reader cannot reproduce the extended manifest from Yjs.
+Existing membership keys and the owner's live draft stay in place. As editors reconnect,
+their retained replay steps and deleted recordings can also become available to the room.
+
+- [Portable history](portable-history.ts) checks the owner's SQLite checkpoint, row ownership,
+  recording paths and nested settings. It exports retained Undo and Redo entries and a comparison
+  snapshot with document IDs and hashed media references. Credentials, callbacks, private paths
+  and generated thumbnails are excluded. A stale or unreadable checkpoint blocks enrollment.
+- The working `pulse.yaml` contains the readable `priorHistory`, `activity`, `undoByWriter`
+  and `undoAt` fields alongside the cut. At first sharing the private journal becomes an
+  immutable prefix of activity, ordered before edits made during the initial download.
+  [Yjs](replica.ts) reuses unchanged Undo steps across checkpoints. Blocks are at most 64 KiB
+  and new data travels in batches of up to 512 KiB after the welcome seed. Readers also accept
+  earlier fixed-size blocks and show a waiting state while earlier history downloads.
+  [Shared history](shared-history.ts) also accepts the older hashed JSON archive format.
+  Only the original media travels as separate files for new documents.
+- [Activity](shared-activity.ts) records changes in Yjs alongside their document updates.
+  Each writer has its own replay stacks. The shared list survives Undo, Redo and compaction.
+  A transaction can contain several changes. Standalone deletion receipts retain the removed
+  beat and its neighbors even if the recording was added and removed between saves. The editor
+  link tracks receipts that predate enrollment so they are not sent a second time.
+- Restore resolves the selected deletion again against the current room, checks the recordings
+  and commits one change. An existing hidden beat retains concurrent edits. An archived beat
+  that never appeared in the shared timeline is inserted with its recorded settings. Only the
+  requesting device records a new local addition on projection. Replaying another participant’s
+  entire stack would overwrite later edits, so shared steps are for inspection and selective
+  recovery. The Mac host relays history but its own editor has no Shared tab.
+
+The [local retention policy](../../../docs/persistence.md#undo-retention) bounds the original
+stacks. On an older document, the owner also checks for explicit Yjs deletions absent from
+those stacks. If the hidden beat is readable and its recordings are available, the document
+includes a recovery entry with the nearest surviving neighbors. Placement order does not
+establish when the deletion happened. Existing updates cannot identify every earlier editor
+action. Archived media consumes additional storage. The existing
+transfer size checks still apply to individual updates, including a deletion's beat metadata.
 
 ## The ordinary editor
 
@@ -56,9 +140,9 @@ saved offset and size of the current file. A reconnect asks the peer for that si
 Progress notifications keep the same revision so the editor does not reapply the timeline.
 
 - [The bridge](draft-bridge.ts) maps the editor's allowlisted fields to stable document IDs.
-  Upload, host and callback details, derived files, jobs and private Undo stay local. Originals
-  include hidden footage. Incompatible legacy caption edits can block sharing.
-- [Editor sync](editor-sync.ts) coalesces committed editor writes. It stages new media only,
+  Upload and callback details, derived files and jobs stay local. Originals include hidden
+  footage. Incompatible legacy caption edits can block sharing.
+- [Editor sync](editor-sync.ts) publishes each editor transaction independently of the network timer. It stages new media only,
   then submits a single [field delta](editor-delta.ts) against the updates the person saw.
   A submission ID makes retries safe after an interrupted local checkpoint. Newer peer edits
   merge with those changes. The bridge compares the submitted cut with the merged result.
@@ -68,7 +152,7 @@ Progress notifications keep the same revision so the editor does not reapply the
   unrelated edits from resubmitting stale rows. Applying the merged rows clears the marker
   in the same transaction. A missing recording delays publication into the open timeline.
   Let the editor finish syncing before downgrading the app. Older builds reject a local
-  checkpoint with a pending projection. The shared document format is unchanged.
+  checkpoint with a pending projection or shared history receipt tracking.
 - Before replacing rows, recheck the membership, observed revision, local rows and active writes.
   Apply the validated revision and its [local checkpoint](../../db/editor-link.ts) in one SQLite
   transaction. Save the active draft ID separately in that same write so a damaged checkpoint
@@ -78,13 +162,36 @@ Progress notifications keep the same revision so the editor does not reapply the
   changed fields. Undoing a speed change keeps a peer’s mute. Trims move as a pair. Crop,
   rotation and flip travel together because a crop uses the oriented frame. Older edits
   replay as recorded. Update all writers to keep new geometry changes together.
-  Replacing the source retires its old transforms.
+  Replacing the source retires its old transforms. A standalone deletion is checked against
+  its own beat instead of cutting off older steps when another beat changes. Compound cuts
+  still stop replay when their affected rows, project structure or narration would conflict.
   Undoing a move keeps a collaborator’s independent reorder. When undoing an added recording,
   keep its current title and position for Redo, even when another editor changed them.
   Live queries refresh the mounted editor. A later notification with the same fingerprint is a no-op.
 - The working document uses immutable media. The editor retains its conventional playback paths.
   These copies cost disk space. Startup currently opens every enrolled history. Large-library
   startup, media storage and long-session performance still need measurement.
+
+## Checking storage growth
+
+Run `PULSE_INTEGRATION=1 npx jest --runInBand history-size` with Node 24. The
+[storage regression](history-size.test.ts) records ten beats and saves 140 separate speed edits.
+It checks the private folder, first sharing, guest reconstruction in reverse delivery order
+and a second Pulse shared from its first beat. It measures file contents separately from
+recordings, filesystem allocation and the previous recovery YAML. The current Undo window
+holds 100 steps. The journal retains all 150 changes. Existing shared updates are kept intact,
+so the smaller checkpoint format reduces future growth without rewriting peer history.
+
+On the Node 24 fixture the private YAML measured 332 KB and required no Yjs files.
+Sharing that cut produced 322 KB of Yjs data. When the owner shared after the first beat
+and kept editing, the same workload generated 1.56 MB of Yjs data, down from 15.96 MB.
+These are synthetic workloads. Recording size, transcript length and the mix of edits vary.
+
+An iPhone 17 simulator running iOS 27.3 upgraded a legacy draft with a deletion and a later
+speed edit. Restore, Undo, Redo and relaunch used only the private YAML and recordings.
+The first share retained the Pulse ID and the previous private YAML. Reopening the shared
+Pulse preserved the five history entries. A separate reader verified the actual Yjs records.
+Physical device performance and a live two-phone upgrade remain unverified.
 
 ## Live editor presence
 
@@ -434,8 +541,8 @@ fields below. The legacy folder deletion guard retains recognizable document and
 
 ## Proposed field ownership
 
-Today [SQLite holds personal drafts](../../../docs/persistence.md). This map groups the
-[current fields](../../db/schema.ts) by their intended destination for future migration.
+The [storage guide](../../../docs/persistence.md) describes migration. This map groups the
+[current fields](../../db/schema.ts) by their intended destination.
 [Existing transfers and backups](../../db/project.ts) cover personal drafts.
 
 - **Project.** Keep `drafts.id`, name, description and its generated flag, dates, summary marker
@@ -451,8 +558,7 @@ Today [SQLite holds personal drafts](../../../docs/persistence.md). This map gro
   anchors, offsets, trims, speed, recording groups, mutes, captions and replacement links,
   including hidden source audio.
 - **Recovery.** Keep matching Yjs history, unresolved edits and pending deliveries with the document.
-  Migration must preserve local `undoHistory`, dormant rows and held media. Local Undo in the proof
-  does not convert legacy checkpoints.
+  Migration must preserve local `undoHistory`, dormant rows and held media. The migration converts retained legacy steps into portable history.
 - **Derived values.** Recompute thumbnails, merged exports, signatures, measured layout, transcript
   processing status and preview durations. Preserve measured timing for legacy baked edits.
 - **Outside the shared document.** Keep library `settings`, upload destinations and credentials,

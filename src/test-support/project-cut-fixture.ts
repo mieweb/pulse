@@ -29,7 +29,10 @@ jest.mock('@/db/client', () => {
     .filter((n) => n.endsWith('.sql'))
     .sort())
     connection.execSync(readFileSync(join(dir, file), 'utf8'));
-  return { expoDb: connection, db: drizzle(connection as never) };
+  const { documentConnection } = jest.requireActual<typeof import('@/db/document-transactions')>(
+    '@/db/document-transactions',
+  );
+  return { expoDb: connection, db: drizzle(documentConnection(connection as never)) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));

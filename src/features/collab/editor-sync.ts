@@ -3,8 +3,19 @@ import { File } from 'expo-file-system';
 import { equalityDeep } from 'lib0/function';
 import { uuidv4 } from 'lib0/random';
 
+import { beatRestorations, deletedBeat } from '@/core/deleted-beat';
 import { holdMediaPaths } from '@/core/media-holds';
-import { db } from '@/db/client';
+import { additionHistoryBefore } from '@/db/addition-history';
+import { db, expoDb } from '@/db/client';
+import { hasDocumentWriter, withDocumentProjection } from '@/db/document-transactions';
+import {
+  assertHistoryOwnership,
+  historyClipIds,
+  parsePersistedHistory,
+  serializePersistedHistory,
+  type PersistedHistory,
+} from '@/db/persisted-history';
+import { checkpointForRows, historyOwners } from '@/db/undo-history';
 import { queueMissingCovers } from '@/db/drafts';
 import { readEditorLink, saveEditorLink, type EditorLink } from '@/db/editor-link';
 import { assertEditable } from '@/db/host-context';
@@ -18,18 +29,28 @@ import {
 import { captureEditorPlayhead } from '@/features/editor/projection-playhead';
 import { absolutize } from '@/utils/file-store';
 import { renderKey } from '@/utils/segment-window';
-import { randomId } from './access';
 import {
   draftMedia,
   forEditor,
+  historyForSharing,
   type prepareSharedDraft,
   readEditorRows,
+  sharedBeat,
   sharedRevision,
 } from './draft-bridge';
-import { referencedAssets } from './editor-metadata';
-import { originalUri, stageOriginal, verifyOriginal } from './originals';
-import { digest, type EditorRevision, type Manifest } from './replica';
+import { includeBeatAssets, liveAssets, projectMetadata } from './editor-metadata';
+import { encodePortableHistory, restorePortableHistory } from './portable-history';
+import type { PulseDocument } from './document';
+import {
+  originals,
+  originalUri,
+  stageOriginal,
+  stageOriginalSync,
+  verifyOriginal,
+} from './originals';
+import { digest, undoBaseline, type EditorRevision, type Manifest } from './replica';
 import type { Room } from './room';
+import { deletionEntry, type SharedActivity } from './shared-activity';
 
 type Rows = ReturnType<typeof readEditorRows>;
 type LinkedIds = [string, string][];
@@ -109,26 +130,39 @@ function submissionRows(
   };
 }
 
+function priorDeletions(history?: PersistedHistory | null) {
+  if (!history) return [];
+  return [...history.past, ...history.future].flatMap((step) => {
+    const receipt = deletedBeat(step);
+    return receipt ? [receipt.rightId] : [];
+  });
+}
+
 export function initialLink({
   doc,
   source,
   assets,
   initial,
+  prior,
 }: Awaited<ReturnType<typeof prepareSharedDraft>>): EditorLink {
+  const ids = new Set(source.clips.map((c) => c.id));
+  if (prior) for (const id of historyClipIds(prior)) ids.add(id);
   return {
     draftId: source.draft.id,
-    writerId: randomId(),
+    writerId: doc.revision.id,
     history: doc.revision.history,
     files: [...assets],
-    clips: source.clips.map((c) => [c.id, c.id]),
+    clips: [...ids].map((id) => [id, id]),
+    archivedDeletions: priorDeletions(prior),
     takes: source.takes.map((t) => [t.id, t.id]),
     stamp: fingerprint(initial),
+    undoStamp: fingerprint(source.draft.undoHistory),
   };
 }
 
 // Never use another installation's row ID as a local primary key. Retain the pair
 // across moves, removals and Undo so a beat keeps its identity on the timeline.
-function localId(pairs: LinkedIds) {
+export function localId(pairs: LinkedIds) {
   const ids = new Map(pairs);
   return (wire: string) => {
     const saved = ids.get(wire);
@@ -151,14 +185,57 @@ function wireIds(pairs: LinkedIds, rows: { id: string }[]) {
   }
   return ids;
 }
-function toDocument(id: string, link: EditorLink, rows: Rows) {
+export function toDocument(id: string, link: EditorLink, rows: Rows) {
   return sharedRevision(rows, id, new Map(link.files), {
     clips: wireIds(link.clips, rows.clips),
     takes: wireIds(link.takes, rows.takes),
   });
 }
 
-async function stageEdits(id: string, link: EditorLink, rows: Rows) {
+// The editor can save a recording, delete it and even restore it within one sync interval.
+// Collect every new receipt, including beats that never appeared on the shared timeline.
+function newDeletions(link: EditorLink, rows: Rows, revision: Manifest) {
+  if (!revision.activity || !rows.draft.undoHistory) return [];
+  const known = new Set(link.archivedDeletions);
+  for (const entry of revision.activity) if (entry.deleted) known.add(entry.id);
+  // Inspect this draft first. A library-wide ownership check is needed only
+  // when a previously unseen removal would publish a dormant recording.
+  let history;
+  try {
+    history = parsePersistedHistory(rows.draft.undoHistory, link.draftId);
+  } catch {
+    return [];
+  }
+  if (!history || history.checkpoint !== checkpointForRows(rows.draft.captionY, rows.clips))
+    return [];
+  const receipts = [...history.past, ...history.future.slice().reverse()].flatMap((step) => {
+    const receipt = deletedBeat(step);
+    return receipt && !known.has(receipt.rightId) ? [receipt] : [];
+  });
+  if (receipts.length) assertHistoryOwnership(history, link.draftId, historyOwners(expoDb));
+  return receipts;
+}
+
+function sharedRemovals(link: EditorLink, receipts: ReturnType<typeof newDeletions>) {
+  if (!receipts.length) return [];
+  const assets = new Map(link.files);
+  const ids = wireIds(
+    link.clips,
+    receipts.map((r) => r.before.rows[0]),
+  );
+  return receipts.map(({ rightId, before }) => {
+    const [row] = before.rows;
+    const index = before.order.indexOf(row.id);
+    return {
+      receiptId: rightId,
+      deleted: sharedBeat(row, before.transcripts, (path) => assets.get(path)!, ids.get(row.id)),
+      previous: ids.get(before.order[index - 1]),
+      next: ids.get(before.order[index + 1]),
+    };
+  });
+}
+
+async function stageEdits(id: string, link: EditorLink, rows: Parameters<typeof draftMedia>[0]) {
   const files = new Map(link.files);
   const paths = [...draftMedia(rows)].filter((path) => !files.has(path));
   const release = holdMediaPaths(paths);
@@ -175,7 +252,7 @@ async function stageEdits(id: string, link: EditorLink, rows: Rows) {
   }
 }
 
-function editorMedia(link: EditorLink) {
+export function editorMedia(link: EditorLink) {
   const files = new Map<string, string>();
   for (const [path, asset] of link.files) {
     const dir = path.split('/')[2];
@@ -214,51 +291,222 @@ async function stagePlayback(id: string, sources: Map<string, string>, known: Ma
   }
 }
 
-function projectRows(
+/** Restore only this installation's checkpoint, and only on the same cut. The activity
+ * log remains available even when a received edit superseded the local replay baseline. */
+export function recoverUndo(
+  revision: Manifest,
+  link: EditorLink,
+  { tables, sources }: ReturnType<typeof forEditor>,
+): string | null {
+  const saved = revision.undoByWriter?.[link.writerId];
+  if (!saved || revision.undoAt?.[link.writerId] !== undoBaseline(revision)) return null;
+  if (!saved.past.length && !saved.future.length) return null;
+  const path = editorMedia(link);
+  const audio = new Set(tables.voiceover_takes.map((t) => t.filename));
+  const takes = new Map(link.takes);
+  const restored = restorePortableHistory(saved, {
+    draftId: link.draftId,
+    checkpoint: checkpointForRows(tables.drafts[0].captionY, tables.segments),
+    mapId: localId(link.clips),
+    mapTakeId: (id) => takes.get(id),
+    mapPath(asset) {
+      const source = [...sources].find(([name, id]) => asset === id && audio.has(name));
+      if (source) return source[0];
+      const name = path(asset, 'segments');
+      sources.set(name, asset);
+      return name;
+    },
+  });
+  const raw = serializePersistedHistory(restored);
+  const checked = parsePersistedHistory(raw, link.draftId);
+  if (!checked) throw new Error('Could not restore the saved history.');
+  assertHistoryOwnership(checked, link.draftId, historyOwners(expoDb));
+  link.archivedDeletions = priorDeletions(checked);
+  return raw;
+}
+
+export function projectRows(
   revision: Manifest,
   link: EditorLink,
   existing: Rows | undefined,
   tables: ReturnType<typeof forEditor>['tables'],
+  recoveredUndo?: string | null,
+  room?: Room | PulseDocument,
 ) {
   const { draftId } = link;
   const prior = new Map(existing?.clips.map((c) => [c.id, c]));
   const restorePlayhead = existing && captureEditorPlayhead(draftId, tables.segments);
-  const notify = db.transaction((tx) => {
-    const before = existing ? editorProjectionBaseline(draftId) : undefined;
-    const [draft] = tables.drafts;
-    if (existing) {
-      // Update only editor settings. Upload credentials, host callbacks, export
-      // cache, summary collection and local Undo never travel with a revision.
-      tx.update(drafts)
-        .set({ ...draft, summaryCutoffAt: existing.draft.summaryCutoffAt })
-        .where(eq(drafts.id, draftId))
-        .run();
-      tx.delete(segments).where(eq(segments.draftId, draftId)).run();
-      tx.delete(voiceoverTakes).where(eq(voiceoverTakes.draftId, draftId)).run();
-      tx.delete(draftTranscripts).where(eq(draftTranscripts.draftId, draftId)).run();
-    } else tx.insert(drafts).values(draft).run();
-    for (const row of tables.segments) {
-      const old = prior.get(row.id);
-      if (old && renderKey(old) === renderKey(row)) row.thumbnail = old.thumbnail;
-      tx.insert(segments).values(row).run();
-    }
-    for (const row of tables.voiceover_takes) tx.insert(voiceoverTakes).values(row).run();
-    for (const row of tables.clip_transcripts) tx.insert(clipTranscripts).values(row).run();
-    for (const row of tables.draft_transcripts) tx.insert(draftTranscripts).values(row).run();
-    migrateIndividualMutes(tx, new Set([draftId]));
-    const afterCommit = before && checkpointEditorProjection(tx, draftId, before);
-    link.stamp = fingerprint(toDocument(revision.id, link, readEditorRows(draftId)));
-    link.history = revision.history;
-    delete link.pendingProjection;
-    saveEditorLink(revision.id, link);
-    return afterCommit;
-  });
+  const notify = withDocumentProjection(expoDb, () =>
+    db.transaction((tx) => {
+      const before =
+        existing && recoveredUndo === undefined ? editorProjectionBaseline(draftId) : undefined;
+      const draft = {
+        ...tables.drafts[0],
+        // A private rebuild restores the original cutoff. Each collaborator keeps their own.
+        summaryCutoffAt: link.personal
+          ? (projectMetadata(revision.editor)?.summaryCutoffAt ?? null)
+          : (existing?.draft.summaryCutoffAt ?? null),
+      };
+      if (existing) {
+        tx.update(drafts).set(draft).where(eq(drafts.id, draftId)).run();
+        tx.delete(segments).where(eq(segments.draftId, draftId)).run();
+        tx.delete(voiceoverTakes).where(eq(voiceoverTakes.draftId, draftId)).run();
+        tx.delete(draftTranscripts).where(eq(draftTranscripts.draftId, draftId)).run();
+      } else tx.insert(drafts).values(draft).run();
+      for (const row of tables.segments) {
+        const old = prior.get(row.id);
+        if (old && renderKey(old) === renderKey(row)) row.thumbnail = old.thumbnail;
+        tx.insert(segments).values(row).run();
+      }
+      for (const row of tables.voiceover_takes) tx.insert(voiceoverTakes).values(row).run();
+      for (const row of tables.clip_transcripts) tx.insert(clipTranscripts).values(row).run();
+      for (const row of tables.draft_transcripts) tx.insert(draftTranscripts).values(row).run();
+      migrateIndividualMutes(tx, new Set([draftId]));
+      if (recoveredUndo !== undefined) {
+        tx.update(drafts).set({ undoHistory: recoveredUndo }).where(eq(drafts.id, draftId)).run();
+        link.undoStamp = fingerprint(recoveredUndo);
+      }
+      const restored = link.restoring && new Map(link.clips).get(link.restoring);
+      const added =
+        restored && !prior.has(restored) && tables.segments.some((s) => s.id === restored);
+      const afterCommit =
+        before && checkpointEditorProjection(tx, draftId, before, added ? restored : undefined);
+      delete link.restoring;
+      const projected = readEditorRows(draftId);
+      link.stamp = fingerprint(toDocument(revision.id, link, projected));
+      link.history = revision.history;
+      delete link.pendingProjection;
+      // A peer edit can rebase Undo, and a selective restoration adds an Undo step
+      // on its initiating device. Persist that cursor with the projection, even
+      // if the editor is closed before the next local edit.
+      if (before && room && revision.activity && hasDocumentWriter(expoDb))
+        commitEditor(room, link, projected);
+      saveEditorLink(revision.id, link);
+      return afterCommit;
+    }),
+  );
   restorePlayhead?.();
   notify?.();
   queueMissingCovers(
     tables.segments.filter((row) => !row.thumbnail).map((row) => row.id),
     'projection',
   );
+}
+
+type Target = Pick<Room, 'edit' | 'atHistory'> & { revision: () => Manifest };
+function targetFor(source: Room | PulseDocument): Target {
+  if ('edit' in source)
+    return {
+      edit: source.edit,
+      atHistory: (keys) => source.atHistory(keys),
+      revision: () => source.getSnapshot().current!.revision,
+    };
+  return {
+    edit: (command, media) => source.commit(command, media),
+    atHistory: (keys) => source.atHistory(keys),
+    revision: () => source.revision,
+  };
+}
+
+/** A recording or editor transaction stages immutable media and publishes the document
+ * while the SQL projection is still provisional. Incoming projection writes are excluded. */
+export function commitEditor(source: Room | PulseDocument, link: EditorLink, rows: Rows) {
+  const target = targetFor(source);
+  const revision = target.revision();
+  if (link.personal && !sameRevision(link, revision))
+    throw new Error('Reopen the Pulse to load the saved timeline before editing.');
+  const receipts = newDeletions(link, rows, revision);
+  const paths = draftMedia({
+    ...rows,
+    clips: [...rows.clips, ...receipts.map((r) => r.before.rows[0])],
+  });
+  let checkpoint: ReturnType<typeof historyForSharing>;
+  const changed =
+    revision.activity &&
+    (link.undoStamp !== fingerprint(rows.draft.undoHistory) ||
+      (rows.draft.undoHistory &&
+        (revision.undoAt?.[link.writerId] !== undoBaseline(revision) ||
+          fingerprint(toDocument(revision.id, link, rows)) !== link.stamp)));
+  if (changed && rows.draft.undoHistory) {
+    const parsed = parsePersistedHistory(rows.draft.undoHistory, rows.draft.id);
+    // An optimistic edit can land before the matching undo checkpoint. Its timeline
+    // change is already a durable activity record. Never reattach the preceding stack.
+    if (parsed?.checkpoint === checkpointForRows(rows.draft.captionY, rows.clips))
+      checkpoint = historyForSharing(rows.draft);
+  }
+  for (const path of checkpoint?.paths ?? []) paths.add(path);
+  const files = new Map(link.files);
+  const staged = new Set<string>();
+  for (const path of paths) {
+    const known = files.get(path);
+    if (known && originals.has(revision.id, known)) continue;
+    const asset = stageOriginalSync(revision.id, absolutize(path));
+    if (known && known !== asset) throw new Error('The original recording has changed.');
+    files.set(path, asset);
+    staged.add('media/' + asset);
+  }
+  link.files = [...files];
+  let undoHistory: string | undefined;
+  // A provisional edit and its completed Undo stack may arrive in two transactions.
+  // Keep the old cursor bound to its old cut until the matching stack arrives.
+  // Only a deliberate clear should publish an empty checkpoint.
+  if (changed && (checkpoint || rows.draft.undoHistory === null)) {
+    const clips = wireIds(
+      link.clips,
+      checkpoint ? [...historyClipIds(checkpoint.history)].map((id) => ({ id })) : [],
+    );
+    const takes = wireIds(link.takes, rows.takes);
+    undoHistory = encodePortableHistory(
+      checkpoint?.history ?? { version: 1, past: [], future: [], checkpoint: '' },
+      files,
+      { clip: (id) => clips.get(id) ?? id, take: (id) => takes.get(id) ?? id },
+    );
+    link.undoStamp = fingerprint(rows.draft.undoHistory);
+  }
+  submitEditor(source, revision, link, rows, [...staged], receipts, undoHistory);
+}
+
+function submitEditor(
+  source: Room | PulseDocument,
+  latest: Manifest,
+  link: EditorLink,
+  rows: Rows,
+  staged: string[],
+  receipts: ReturnType<typeof newDeletions>,
+  undoHistory?: string,
+): { done: boolean; baseline?: string } {
+  const target = targetFor(source);
+  const { id } = latest;
+  const after = toDocument(id, link, rows);
+  const stamp = fingerprint(after);
+  const currentHistory = sameRevision(link, latest);
+  const timelineChanged = link.stamp !== stamp || receipts.length > 0;
+  if (!timelineChanged && undoHistory === undefined)
+    return { done: currentHistory && !link.pendingProjection && sameTimeline(after, latest) };
+  const { history, writerId } = link;
+  if (timelineChanged) {
+    const before = currentHistory ? latest : target.atHistory(history);
+    const removals = sharedRemovals(link, receipts);
+    const submission = fingerprint([writerId, history, stamp, ...removals.map((r) => r.receiptId)]);
+    const edits = submissionRows(after, before, link.pendingProjection);
+    if (removals.length) edits.removals = removals;
+    if (undoHistory !== undefined) edits.undoHistory = undoHistory;
+    target.edit(['applyEditor', { ...before, history, writerId, submission }, edits], staged);
+  } else if (undoHistory !== undefined) {
+    target.edit(['saveHistory', writerId, undoHistory], staged);
+  }
+  const committed = target.revision();
+  // Preserve the viewed baseline if another editor's work is awaiting projection.
+  if (currentHistory) link.history = committed.history;
+  else {
+    const unapplied = new Set(latest.history);
+    link.history = history.concat(committed.history.filter((key) => !unapplied.has(key)));
+  }
+  link.stamp = stamp;
+  const pending = pendingProjection(after, committed);
+  if (pending) link.pendingProjection = pending;
+  else delete link.pendingProjection;
+  return { done: currentHistory && !pending, baseline: saveEditorLink(id, link) };
 }
 
 function stillCurrent(room: Room, id: string, baseline: string | undefined) {
@@ -290,7 +538,7 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
   }
   const link: EditorLink = saved ?? {
     draftId: uuidv4(),
-    writerId: randomId(),
+    writerId: room.localWriterId,
     files: [],
     clips: [],
     takes: [],
@@ -301,49 +549,45 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
   if (!canProjectEditor(draftId)) return { link: saved, retry: true };
   let baseline = JSON.stringify(saved);
   const rows = saved && readEditorRows(draftId);
+  if (link.personal && current.role === 'owner') {
+    // The Keychain grant was committed before the local enrollment transaction finished.
+    delete link.personal;
+    baseline = saveEditorLink(id, link);
+  }
+  if (current.revision.activity && !link.archivedDeletions) {
+    // Avoid duplicating deletions that predate shared activity on an upgraded membership.
+    link.archivedDeletions = priorDeletions(
+      rows && additionHistoryBefore(expoDb, draftId, 'persisted'),
+    );
+  }
   if (rows) {
-    const staged = await stageEdits(id, link, rows);
+    const receipts = newDeletions(link, rows, current.revision);
+    const staged = await stageEdits(id, link, {
+      ...rows,
+      clips: [...rows.clips, ...receipts.map((r) => r.before.rows[0])],
+    });
     if (!stillCurrent(room, id, baseline) || !canProjectEditor(draftId)) return { retry: true };
-    const after = toDocument(id, link, rows);
-    const stamp = fingerprint(after);
     const latest = room.getSnapshot().current!.revision;
-    const currentHistory = sameRevision(link, latest);
-    if (link.stamp === stamp) {
-      if (currentHistory && !link.pendingProjection && sameTimeline(after, latest)) return { link };
-    } else {
-      const before = currentHistory ? latest : room.atHistory(link.history);
-      const { history, writerId } = link;
-      const submission = fingerprint([writerId, history, stamp]);
-      const edits = submissionRows(after, before, link.pendingProjection);
-      room.edit(['applyEditor', { ...before, history, writerId, submission }, edits], staged);
-      const committed = room.getSnapshot().current!.revision;
-      // Redo must see our Undo even if a peer's deletion or hidden edits
-      // require a correction that has to wait for media or an upload lock.
-      if (currentHistory) link.history = committed.history;
-      else {
-        // A concurrent peer change hasn't been seen by this editor yet.
-        const unapplied = new Set(latest.history);
-        link.history = history.concat(committed.history.filter((key) => !unapplied.has(key)));
-      }
-      link.stamp = stamp;
-      const pending = pendingProjection(after, committed);
-      if (pending) link.pendingProjection = pending;
-      else delete link.pendingProjection;
-      baseline = saveEditorLink(id, link);
-      if (currentHistory && !pending) return { link };
-    }
+    if (!!latest.activity !== !!current.revision.activity) return { retry: true };
+    const result = submitEditor(room, latest, link, rows, staged, receipts);
+    if (result.done) return { link };
+    if (result.baseline !== undefined) baseline = result.baseline;
   }
   const revision = room.getSnapshot().current!.revision;
   if (rows?.draft.uploadStatus === 'uploading') return { link: saved, retry: true };
-  if (referencedAssets(revision).some((asset) => !room.mediaUri(asset)))
+  if (liveAssets(revision).some((asset) => !room.mediaUri(asset)))
     return { link: saved, waiting: true };
   const known = new Map(link.files);
-  const { tables, sources } = forEditor(revision, {
+  const projected = forEditor(revision, {
     draftId,
     clip: localId(link.clips),
     take: localId(link.takes),
     path: editorMedia(link),
   });
+  const { tables, sources } = projected;
+  const recoveredUndo = !rows ? recoverUndo(revision, link, projected) : undefined;
+  if ([...sources.values()].some((asset) => !room.mediaUri(asset)))
+    return { link: saved, waiting: true };
   const release = holdMediaPaths(sources.keys());
   try {
     await stagePlayback(id, sources, known);
@@ -354,9 +598,115 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
       (rows && fingerprint(readEditorRows(draftId)) !== fingerprint(rows))
     )
       return { retry: true };
-    projectRows(revision, link, rows, tables);
+    projectRows(revision, link, rows, tables, recoveredUndo, room);
     return { link };
   } finally {
     release();
   }
+}
+
+function currentEditor(room: Room, revision: Manifest) {
+  const current = room.getSnapshot().current;
+  const link = readEditorLink(revision.id);
+  if (
+    !link ||
+    link.left ||
+    link.restoring ||
+    link.pendingProjection ||
+    !current ||
+    current.left ||
+    current.recovered ||
+    current.revision.revision !== revision.revision ||
+    !sameRevision(link, revision) ||
+    !canProjectEditor(link.draftId)
+  )
+    throw new Error('The timeline changed. Reopen history and try again.');
+  assertEditable();
+  const rows = readEditorRows(link.draftId);
+  if (
+    rows.draft.uploadStatus === 'uploading' ||
+    fingerprint(toDocument(revision.id, link, rows)) !== link.stamp
+  )
+    throw new Error('Wait for pending editor changes.');
+  return { link, rows };
+}
+
+/** Only commit against the editor cut that was current when verification began.
+ * Synchronization will project the restored beat and append its local Undo step. */
+export function commitSharedRestore(
+  room: Room,
+  revision: Manifest,
+  { beat, previous, next }: { beat: EditorBeat; previous?: string; next?: string },
+) {
+  const { link } = currentEditor(room, revision);
+  room.edit(['restoreBeat', beat, previous, next]);
+  saveEditorLink(revision.id, { ...link, restoring: beat.id });
+}
+
+/** Upgrade an existing Pulse only after the owner reviews the expanded sharing scope. */
+export async function enableSharedHistory(room: Room) {
+  const session = room.getSnapshot().current;
+  if (!session || session.role !== 'owner' || session.revision.activity)
+    throw new Error('Only the owner can start sharing history.');
+  const { revision, id } = session;
+  const { link, rows } = currentEditor(room, revision);
+  const baseline = JSON.stringify(link);
+  const prior = historyForSharing(rows.draft);
+  const assets = new Map(link.files);
+  const clips = wireIds(
+    link.clips,
+    prior ? [...historyClipIds(prior.history)].map((id) => ({ id })) : [],
+  );
+  const takes = wireIds(link.takes, rows.takes);
+  // The old bridge could discard a local Delete during projection. A hidden
+  // Yjs beat may still have its original even after that checkpoint is gone.
+  const retained = new Set(
+    [...beatRestorations(prior?.history.past ?? []).deleted.keys()].map((key) => clips.get(key)),
+  );
+  const earlier: SharedActivity[] = [];
+  for (const removal of room.earlierDeletions()) {
+    if (retained.has(removal.deleted.id)) continue;
+    const entry = deletionEntry(removal);
+    const inventory = new Set<string>();
+    includeBeatAssets(inventory, entry.deleted!);
+    if ([...inventory].some((asset) => !originals.has(id, asset))) continue;
+    for (const asset of inventory) await verifyOriginal(id, asset);
+    earlier.push(entry);
+  }
+  const release = holdMediaPaths(prior?.paths ?? []);
+  const staged: string[] = [];
+  try {
+    for (const path of prior?.paths ?? []) {
+      const existing = assets.get(path);
+      if (existing && originals.has(id, existing)) continue;
+      const asset = await stageOriginal(id, absolutize(path));
+      assets.set(path, asset);
+      staged.push('media/' + asset);
+    }
+  } finally {
+    release();
+  }
+  const priorHistory =
+    prior || earlier.length
+      ? encodePortableHistory(
+          prior?.history ?? { version: 1, checkpoint: '', past: [], future: [] },
+          assets,
+          {
+            clip: (id) => clips.get(id) ?? id,
+            take: (id) => takes.get(id) ?? id,
+          },
+          earlier.length ? earlier : undefined,
+        )
+      : undefined;
+  const latest = currentEditor(room, revision);
+  if (
+    JSON.stringify(latest.link) !== baseline ||
+    latest.rows.draft.undoHistory !== rows.draft.undoHistory
+  )
+    throw new Error('The timeline changed. Review sharing and try again.');
+  room.edit(['enableHistory', priorHistory, link.writerId], staged);
+  link.files = [...assets];
+  link.archivedDeletions = priorDeletions(prior?.history);
+  link.history = room.getSnapshot().current!.revision.history;
+  saveEditorLink(id, link);
 }

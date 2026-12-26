@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 type Writer = {
+  hashFileSync?(uri: string): string;
   commit(
     directoryUri: string,
     expected: string | null,
@@ -8,6 +9,17 @@ type Writer = {
     stagedFiles: readonly string[],
   ): number;
 };
+
+/** The document writer also serves personal drafts on builds without Nearby. */
+export function hashPulseFileSync(uri: string): string {
+  const writer = requireOptionalNativeModule<Writer>('PulseRevision');
+  if (!writer?.hashFileSync)
+    throw new Error('Rebuild Pulse to enable document recording verification.');
+  const hash = writer.hashFileSync(uri);
+  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash))
+    throw new Error('The recording could not be verified.');
+  return hash;
+}
 
 export class PulseCommitError extends Error {
   constructor(

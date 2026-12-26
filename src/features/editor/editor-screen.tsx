@@ -63,8 +63,9 @@ import {
 import { StabilizationEditor } from './stabilization-editor';
 import { CropEditor } from '@/features/editor/crop-editor';
 import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
-import { historyPreviewRows, type HistoryDirection } from './history-preview';
-import { HistoryButtons, HistoryPreviewSheet } from './history-preview-sheet';
+import { historyPreviewRows } from './history-preview';
+import { HistoryButtons, HistoryPreviewSheet, type HistoryTab } from './history-preview-sheet';
+import { restoreDeletedBeat } from './persistent-editor-history';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
@@ -283,6 +284,7 @@ export function EditorScreen({
   onClose,
   onExport,
   collaboration,
+  documentHistory,
   onAiEdit,
   onAddClips,
   onRecordMac,
@@ -578,29 +580,33 @@ export function EditorScreen({
         : previewClips.slice(0, voiceover.previewBeatCount),
     [previewClips, voiceover.previewBeatCount],
   );
-  const [historyDirection, setHistoryDirection] = useState<HistoryDirection | null>(null);
+  const [historyDirection, setHistoryDirection] = useState<HistoryTab | null>(null);
+  const [restoringBeat, setRestoringBeat] = useState(false);
   const historyRows = useMemo(
     () =>
-      historyDirection
-        ? historyPreviewRows(historyDirection, history.stacks, {
-            clips,
-            layout,
-            captions: draft.captionEdits,
-            captionY: captionYValue ?? null,
-            segments: draft.segments,
-            frameMs,
-            clipWords: captions.clipRows,
-            modelId,
-            takes: voiceover.takes,
-            narration: {
-              takes: voiceover.recordings,
-              sourceMuted: voiceover.sourceMuted,
-              voiceoverMuted: voiceover.voiceoverMuted,
-            },
-          })
-        : [],
+      historyDirection === 'shared'
+        ? (documentHistory?.rows() ?? [])
+        : historyDirection
+          ? historyPreviewRows(historyDirection, history.stacks, {
+              clips,
+              layout,
+              captions: draft.captionEdits,
+              captionY: captionYValue ?? null,
+              segments: draft.segments,
+              frameMs,
+              clipWords: captions.clipRows,
+              modelId,
+              takes: voiceover.takes,
+              narration: {
+                takes: voiceover.recordings,
+                sourceMuted: voiceover.sourceMuted,
+                voiceoverMuted: voiceover.voiceoverMuted,
+              },
+            })
+          : [],
     [
       historyDirection,
+      documentHistory,
       history.stacks,
       clips,
       layout,
@@ -1434,7 +1440,7 @@ export function EditorScreen({
     setPickedModel(modelId);
     letGo();
   }
-  const openHistory = (direction: HistoryDirection) => {
+  const openHistory = (direction: HistoryTab) => {
     ctl.pause();
     setHistoryDirection(direction);
   };
@@ -1444,6 +1450,36 @@ export function EditorScreen({
     letGo();
     setView('timeline');
     ctl.seekTo(ms);
+  };
+  const restoreFromHistory = async (receiptId: string) => {
+    const shared = historyDirection === 'shared';
+    if (
+      restoringBeat ||
+      history.stacks.batchOpen ||
+      history.busy ||
+      (shared ? !documentHistory : !history.canUndo) ||
+      add.busy ||
+      splitting.current
+    )
+      return;
+    setRestoringBeat(true);
+    setHistoryDirection(null);
+    letGo();
+    keepPlayhead();
+    callouts.cancelTracking();
+    try {
+      if (shared) await documentHistory!.restore(receiptId);
+      else await restoreDeletedBeat(draftId, receiptId);
+      showToast({ kind: 'success', title: 'Clip restored' });
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t restore clip',
+        message: userMessage(error, 'Check the edit history and try again.', 'restore clip'),
+      });
+    } finally {
+      setRestoringBeat(false);
+    }
   };
   const undo = () => {
     if (!history.canUndo) return;
@@ -3000,6 +3036,7 @@ export function EditorScreen({
                 />
                 {/* Keep command slots fixed when disabled, including an empty draft awaiting Redo. */}
                 <HistoryButtons
+                  hasSharedHistory={!!documentHistory}
                   canUndo={history.canUndo}
                   canRedo={history.canRedo}
                   onUndo={undo}
@@ -3040,10 +3077,22 @@ export function EditorScreen({
         )}
         {historyDirection && (
           <HistoryPreviewSheet
+            hasSharedHistory={!!documentHistory}
+            personalDocument={documentHistory?.personal}
             direction={historyDirection}
             onDirection={setHistoryDirection}
             rows={historyRows}
             onJump={jumpToHistoryEntry}
+            onRestore={restoreFromHistory}
+            restoreDisabled={
+              restoringBeat ||
+              history.stacks.batchOpen ||
+              history.busy ||
+              (historyDirection === 'shared' ? !documentHistory : !history.canUndo) ||
+              add.busy ||
+              splitBusy
+            }
+            hasRedo={history.stacks.future.length > 0}
             onClose={() => setHistoryDirection(null)}
             screenCapture={screenCapture}
           />

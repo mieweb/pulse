@@ -15,6 +15,7 @@ import {
   voiceoverRelPath,
 } from '@/utils/file-store';
 import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip-anchor';
+import { findRestorableDeletion } from '@/core/deleted-beat';
 import { calloutsFromSegment, copyCallouts } from '@/core/media/callout';
 import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { waitForClipWrites } from '@/core/draft-write-barrier';
@@ -93,6 +94,7 @@ import { legacyCaptionsOffRow } from './legacy-captions-off';
 import {
   HISTORY_MAX_JSON_BYTES,
   parsePersistedHistory,
+  requiredHistoryMediaPaths,
   serializePersistedHistory,
 } from './persisted-history';
 import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
@@ -1035,6 +1037,65 @@ export async function deleteSegmentWithUndo(draftId: string, clipId: string): Pr
       preservePriorSteps: false,
     },
   );
+}
+
+/** Selective restore is a new addition. Keep the original deletion and the edits that followed
+ * it so ordinary Undo can still walk back through them in order. The caller owns the write barrier. */
+export async function restoreDeletedBeatWithUndo(
+  draftId: string,
+  receiptId: string,
+): Promise<void> {
+  assertEditable();
+  const { notify, history, row } = db.transaction((tx) => {
+    const job = readUploadLock(draftId, tx);
+    const before = additionHistoryBefore(expoDb, draftId);
+    const receipt = before && findRestorableDeletion(before.past, receiptId);
+    if (!before || !receipt) throw new Error('This deletion is no longer available to restore.');
+    const [row] = receipt.before.rows;
+    if (
+      receipt.before.draftId !== draftId ||
+      row.draftId !== draftId ||
+      tx.select({ id: segments.id }).from(segments).where(eq(segments.id, row.id)).get()
+    )
+      throw new Error('This beat has changed since it was deleted.');
+    const index = before.past.findIndex(
+      (step) => step.kind === 'added' && step.splits?.includes(receipt),
+    );
+    const deletion = before.past[index];
+    const sources = requiredHistoryMediaPaths({ ...before, past: [deletion], future: [] });
+    if ([...sources].some((path) => !relFileExists(path)))
+      throw new Error('The deleted beat’s recording is missing.');
+    const replayHold = holdsForReplay(tx, draftId, []);
+    putSegmentsBack(tx, {
+      ...receipt.before,
+      rows: [{ ...row, holdEndMs: replayHold(row) }],
+    });
+    tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
+    const step: AddedStep = { kind: 'added', ids: [row.id], taken: null };
+    // Retention evicts oldest first. Keeping the deletion also keeps the restore above it.
+    const history = checkpointHistoryStacks(
+      expoDb,
+      tx,
+      draftId,
+      before,
+      { past: [...before.past, step], future: [] },
+      deletion,
+    );
+    assertUndoRetained(
+      tx,
+      draftId,
+      history.stacks,
+      step,
+      'Pulse couldn’t keep Undo and Redo for this restore. The timeline is unchanged.',
+      before.past.length - index,
+    );
+    const notify = job ? cancelJobForChangeInTransaction(tx, draftId, 'edited') : undefined;
+    return { notify, history, row };
+  });
+  notify?.();
+  acceptUndoAddition(draftId, history.stacks);
+  if (!row.thumbnail && parseEdit(row.editState)?.baseWindow) queueSplitCovers([row.id]);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(history.removed));
 }
 
 /** Replace reviewed beats and checkpoint their inverse in the same synchronous transaction. */

@@ -7,7 +7,7 @@ import {
   type BeatMetadata,
   type ProjectMetadata,
 } from './editor-metadata';
-import { parseManifest, Replica, type EditorRevision } from './replica';
+import { parseManifest, Replica, undoBaseline, type EditorRevision } from './replica';
 import { beat, seedReplica } from './replica.fixture';
 
 const snapshot = (r: Replica) => parseManifest(r.save().yaml);
@@ -79,6 +79,27 @@ function send(one: Replica, two: Replica) {
   expect(Replica.open(two.save()).beats).toEqual(Replica.open(one.save()).beats);
   expect(snapshot(one).editor).toEqual(snapshot(two).editor);
 }
+
+it('binds Undo to the normalized editor result without absorbing unseen peer changes', () => {
+  const local = initial();
+  local.enableHistory();
+  const stale = Replica.open(local.save());
+  const before = { ...snapshot(local), writerId: 'phone' };
+  const after = {
+    ...before,
+    editor: JSON.stringify({ ...project, burnCaptions: true }),
+    undoHistory: JSON.stringify({ version: 1, past: [], future: [] }),
+  };
+  local.applyEditor(before, after);
+  const saved = snapshot(local);
+  expect(saved.editor === after.editor).toBe(false);
+  expect(saved.undoAt?.phone).toBe(undoBaseline(saved));
+  stale.rename('A', 'Arrived remotely');
+  stale.applyEditor(before, after);
+  const merged = snapshot(stale);
+  expect(merged.undoAt?.phone).toBe(saved.undoAt?.phone);
+  expect(merged.undoAt?.phone === undoBaseline(merged)).toBe(false);
+});
 
 it('publishes one editor transaction and leaves independent remote placements and names intact', () => {
   const a = seedReplica(),

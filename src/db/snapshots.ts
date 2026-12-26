@@ -294,6 +294,9 @@ export function openLibrary(now: number, ios = Platform.OS === 'ios'): OpenedLib
   } else {
     // After the database (also finishes a move an earlier launch couldn't).
     try {
+      // A previous launch may have swapped the database and run out of space moving media.
+      // Finish document conversion against that same restored library on the successful retry.
+      if (!committed && new File(pendingMediaDir(), APPLY_MARK).exists) result.restored = true;
       applyPendingMedia(committed);
     } catch (e) {
       console.warn('[db] moving restored files into place failed', e);

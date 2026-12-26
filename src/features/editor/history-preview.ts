@@ -1,3 +1,4 @@
+import { beatRestorations, deletedBeat } from '@/core/deleted-beat';
 import { calloutLineage, matchesCalloutSource, retainedCalloutEnd } from '@/core/media/callout';
 import type { PlacedVoiceoverTake } from '@/core/media/voiceover-placement';
 import type { AddedStep, Present, SnapshotDiff, Step } from '@/core/types/editor-history';
@@ -41,6 +42,7 @@ export type HistoryPreviewRow = {
   title: string;
   location: string;
   atMs: number | null;
+  restore?: { receiptId: string; name: string };
 };
 type Entry = Omit<HistoryPreviewRow, 'key'>;
 type PreviewClip = Pick<EditorClip, 'id' | 'editKey' | 'edit' | 'label'> & {
@@ -424,6 +426,10 @@ export function historyPreviewRows(
   ctx: Context,
 ): HistoryPreviewRow[] {
   const stack = direction === 'undo' ? history.past : history.future;
+  // Redo plays the future stack from its end. Include earlier deletions when naming restores.
+  const { deleted, restores } = beatRestorations(
+    direction === 'undo' ? history.past : history.past.concat(history.future.slice().reverse()),
+  );
   const rows: HistoryPreviewRow[] = [];
   // A deeper state edit may concern a beat which an earlier row would put back.
   // Keep its source defaults/label available even when there is no live jump target.
@@ -522,6 +528,17 @@ export function historyPreviewRows(
       const next = afterAddition(step, direction, now);
       if (!next) continue;
       entry = additionEntry(step, direction, now, ctx);
+      if (restores.has(step)) entry.title = 'Restore clip';
+      const removal = deletedBeat(step);
+      if (direction === 'undo' && removal) {
+        const [row] = removal.before.rows;
+        if (deleted.get(row.id) === removal && !measured.has(row.id)) {
+          entry.restore = {
+            receiptId: removal.rightId,
+            name: beatDisplayName(row.label || String(row.order + 1), row.title),
+          };
+        }
+      }
       now = next;
       if (direction === 'undo') {
         for (const split of step.splits ?? [])

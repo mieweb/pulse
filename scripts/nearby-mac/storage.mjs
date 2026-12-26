@@ -58,6 +58,9 @@ export class File extends Entry {
   async copy(target) {
     await fs.promises.copyFile(this.path, target.path, fs.constants.COPYFILE_EXCL);
   }
+  copySync(target) {
+    fs.copyFileSync(this.path, target.path, fs.constants.COPYFILE_EXCL);
+  }
   moveSync(target) {
     fs.renameSync(this.path, target.path);
     this.path = target.path;
@@ -89,10 +92,26 @@ export const Paths = {
     return stat.bavail * stat.bsize;
   },
 };
+// The companion has a transport and uses the streaming async path for transfers.
+export const nearby = { available: true };
 export async function hashFile(uri) {
   const sha = createHash('sha256');
   for await (const chunk of fs.createReadStream(fileURLToPath(uri))) sha.update(chunk);
   return sha.digest('hex');
+}
+export function hashPulseFileSync(uri) {
+  const sha = createHash('sha256');
+  const chunk = Buffer.alloc(128 * 1024);
+  const fd = fs.openSync(fileURLToPath(uri), 'r');
+  try {
+    for (;;) {
+      const count = fs.readSync(fd, chunk);
+      if (!count) return sha.digest('hex');
+      sha.update(chunk.subarray(0, count));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 export function commitPulseRevision(uri, before, next, files) {
   const fields = [fileURLToPath(uri), before ?? '', next, files.join('\n')];

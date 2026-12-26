@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 
 import type { PulseMode } from '@/core/recovery/types';
+import { documentConnection } from './document-transactions';
 import { readDurability } from './durability';
 import { markNewerSchema } from './host-context';
 import { isNewerSchema } from './project';
@@ -35,7 +36,7 @@ export const expoDb = library.conn; // opened with enableChangeListener: useLive
 
 if (!library.failed) console.log('[db] durability', JSON.stringify(readDurability(expoDb)));
 
-export const db = drizzle(expoDb, { schema });
+export const db = drizzle(documentConnection(expoDb), { schema });
 
 /**
  * The downgrade guard (C1, AD34). An embedded library a newer PulseKit already migrated keeps

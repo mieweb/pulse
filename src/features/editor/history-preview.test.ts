@@ -334,6 +334,7 @@ it('shows one cut at the matching seam and preserves a whole-beat cut in an empt
     title: 'Delete clip',
     location: 'Beat 5 absent from this timeline',
     atMs: null,
+    restore: { receiptId: 'r', name: 'Beat 5' },
   });
 });
 
@@ -355,6 +356,7 @@ it('names the deleted clip and locates it for Redo only after it returns to the 
     title: 'Delete clip',
     location: 'Interview absent from this timeline',
     atMs: null,
+    restore: { receiptId: 'r', name: 'Interview' },
   });
   const redo = { ...deletion, taken: { ...receipt(['a', 'c'], []), replaced: [b] } };
   const restored = context([a, { ...b, title: 'Renamed interview' }, c]);
@@ -363,6 +365,30 @@ it('names the deleted clip and locates it for Redo only after it returns to the 
     location: 'Renamed interview · 0:03.0',
     atMs: 3000,
   });
+  expect(
+    historyPreviewRows('redo', { past: [], future: [redo] }, restored)[0].restore,
+  ).toBeUndefined();
+});
+
+it('offers only the latest outstanding deletion and names the restore on both stacks', () => {
+  const b = { ...beat('b', '2'), title: 'Interview' };
+  const deletion = (rightId: string): Step => ({
+    kind: 'added',
+    ids: [],
+    taken: null,
+    splits: [{ before: receipt(['b'], [b]), rightId, fullyRemoved: true, appliedIds: [] }],
+  });
+  const restore: Step = { kind: 'added', ids: ['b'], taken: null };
+  const past = [deletion('first'), restore];
+  const restored = historyPreviewRows('undo', { past, future: [] }, context([b]));
+  expect(restored.map((row) => row.title)).toEqual(['Restore clip', 'Delete clip']);
+  expect(restored.every((row) => !row.restore)).toBe(true);
+  const redo = { past: [past[0]], future: [{ ...restore, taken: receipt(['b'], [b]) }] };
+  expect(historyPreviewRows('redo', redo, context([]))[0].title).toBe('Restore clip');
+  const deleted = { past: [...past, deletion('second')], future: [] };
+  const rows = historyPreviewRows('undo', deleted, context([]));
+  expect(rows.map((row) => row.restore?.receiptId)).toEqual(['second', undefined, undefined]);
+  expect(historyPreviewRows('undo', deleted, context([b])).some((row) => row.restore)).toBe(false);
 });
 
 it('keeps a multi-beat removal labeled as a range cut', () => {

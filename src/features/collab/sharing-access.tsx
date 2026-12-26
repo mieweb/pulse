@@ -9,7 +9,7 @@ import { parseInvitation, validOfferName } from './access';
 import type { SharedEditorPresence } from './editor-presence';
 import { sharing } from './sharing';
 import { SharingActivity } from './sharing-activity';
-import { OfferName, OfferNearby } from './sharing-nearby';
+import { editorAccessNotice, OfferName, OfferNearby } from './sharing-nearby';
 import { useNearbyOffer } from './use-nearby-offer';
 import { ResolveTrim } from './sharing-trim';
 import { Page, Row, Status, useOperation, type Session } from './sharing-controls';
@@ -37,6 +37,7 @@ type Panel =
   | InvitationDetails
   | { kind: 'trim'; id: string }
   | { kind: 'revoke'; name: string; channel: string }
+  | { kind: 'history' }
   | { kind: 'stop' }
   | { kind: 'end' }
   | { kind: 'leave' };
@@ -203,6 +204,9 @@ export function Access({
             void run(async () => {
               if (panel.kind === 'invite') {
                 setPanel(await createInvitation(panel.role));
+              } else if (panel.kind === 'history') {
+                await sharing.enableHistory(session.id);
+                cancel();
               } else if (panel.kind === 'leave' || panel.kind === 'end') {
                 if (panel.kind === 'end') await sharing.endSharing();
                 else await sharing.leave();
@@ -325,6 +329,16 @@ export function Access({
       })}
       {owner ? (
         <>
+          {!session.revision.activity && hasDraft && (
+            <Row
+              testID="sharing.history"
+              title="Share history"
+              detail="Include earlier edits and deleted footage."
+              icon="clock.arrow.circlepath"
+              disabled={busy || waiting || !!syncError}
+              onPress={() => setPanel({ kind: 'history' })}
+            />
+          )}
           {!session.hosting && (
             <ThemedText>Start hosting on this device to create invitations.</ThemedText>
           )}
@@ -383,14 +397,20 @@ function confirmation(
       return panel.role === 'host'
         ? [
             'Link my Mac',
-            'Link only a Mac you own and trust. It can host this Pulse and receive the private connection keys for editors.',
+            'Link only a Mac you own and trust. It can host this Pulse and receive private connection keys for editors. The project can include earlier edits and deleted or trimmed footage.',
             'Create Mac code',
           ]
         : [
             'Invite editor',
-            'An editor can change this Pulse and keep a copy of the original recordings, including trimmed-out footage. Send the invitation privately.',
+            `An editor can change this Pulse. ${editorAccessNotice} Send the invitation privately.`,
             'Create invitation',
           ];
+    case 'history':
+      return [
+        'Share all saved history?',
+        'Current and future collaborators can see history saved on editors’ devices and keep original recordings, including deleted and trimmed footage. Future edits will appear in Shared history. This can’t be undone. Update all devices first.',
+        'Share history',
+      ];
     case 'revoke':
       return [
         `Revoke access for ${panel.name}?`,
@@ -474,6 +494,7 @@ function Invitation({
           ? 'Paste this single-use code on your own Mac only.'
           : 'Keep Pulse open while the editor joins. They keep access until you revoke it or they leave.'}
       </ThemedText>
+      {!mac && <ThemedText>{editorAccessNotice}</ThemedText>}
       <View style={{ flexGrow: 1 }} />
       {!expired && (
         <ThemedText>

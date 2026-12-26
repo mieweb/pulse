@@ -149,6 +149,10 @@ export class Directory {
   delete() {
     rmSync(this.path, { recursive: true });
   }
+  moveSync(destination: Directory) {
+    renameSync(this.path, destination.path);
+    this.path = destination.path;
+  }
   /** As on a phone's picked folder: a new, empty file of that name (the type isn't kept here). */
   createFile(name: string, _mimeType: string | null): File {
     const file = new File(this.path, name);

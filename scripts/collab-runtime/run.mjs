@@ -53,6 +53,9 @@ try {
   const bundle = buildSync({
     entryPoints: [join(import.meta.dirname, 'suite.mjs')],
     alias: { '@jest/globals': join(import.meta.dirname, 'assertions.mjs') },
+    // Bare shells have no process.env. Match Metro's iOS constant for the
+    // editor timing helpers used to validate portable history.
+    define: { 'process.env.EXPO_OS': '"ios"' },
     platform: 'browser',
     target: 'es2018',
     bundle: true,

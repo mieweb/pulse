@@ -29,6 +29,32 @@ function reopen(replicas: Replica[]) {
 
 const order = (r: Replica) => r.beats.map((b) => b.id).join('');
 
+it('reopens Unicode Undo and Redo records in a shared document without a sidecar', () => {
+  const caption = JSON.stringify({
+    file: digest('audio') + '.caf',
+    words: [{ text: 'Día de rodaje 🎬 أهلاً', t0: 0, t1: 1 }],
+  });
+  const prior = {
+    version: 1,
+    past: [{ kind: 'added', ids: ['A'], taken: null }],
+    future: [{ kind: 'narrationCaption', takeId: 'audio', before: null, after: caption }],
+  };
+  const original = Replica.create({
+    id: 'shoot',
+    title: 'Interview',
+    beats: [beat('A')],
+    priorHistory: JSON.stringify(prior),
+    writerId: 'phone',
+  });
+  const [seed, ...updates] = original.save().files.values();
+  const peer = Replica.fromUpdate(seed);
+  peer.receive(...updates);
+  const saved = Replica.open(peer.save()).save();
+  const expected = { ...prior, assets: [digest('audio') + '.caf'] };
+  expect(parseManifest(saved.yaml).priorHistory).toEqual(expected);
+  expect(parseManifest(saved.yaml).undoByWriter?.phone).toEqual(expected);
+});
+
 it('recovers an out-of-order trim on the Mac and undoes just that local command on Phone 1', () => {
   const [one, two, mac] = devices();
   one.placeAfter('E', null);

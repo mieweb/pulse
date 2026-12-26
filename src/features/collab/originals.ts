@@ -1,9 +1,10 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { uuidv4 } from 'lib0/random';
 
+import { hashPulseFileSync } from '@/core/commit-pulse-revision';
 import { documentDir } from '@/utils/storage-root';
 import { validAssetId } from './editor-metadata';
-import { hashFile } from './nearby';
+import { hashFile as hashNearbyFile, nearby } from './nearby';
 
 export { validAssetId };
 export const chunkSize = 128 * 1024;
@@ -19,32 +20,88 @@ function original(projectId: string, assetId: string) {
 
 export const originalUri = (projectId: string, assetId: string) => original(projectId, assetId).uri;
 
-export async function verifyOriginal(projectId: string, assetId: string, uri?: string) {
+// Keep the off-thread hasher for Nearby transfers. Local document saves also
+// run on builds without that transport.
+const hashFile = (uri: string) =>
+  nearby?.available === false ? hashPulseFileSync(uri) : hashNearbyFile(uri);
+
+function recording(projectId: string, assetId: string, uri?: string) {
+  if (!validAssetId(assetId)) throw new Error('Invalid media ID');
   const file = uri ? new File(uri) : original(projectId, assetId);
-  if (!file.exists || file.size <= 0 || (await hashFile(file.uri)) !== assetId.slice(0, 64))
+  if (!file.exists || file.size <= 0)
+    throw new Error('The original recording is missing or damaged.');
+  return file;
+}
+
+function checkHash(assetId: string, hash: string) {
+  if (hash !== assetId.slice(0, 64))
     throw new Error('The original recording is missing or damaged.');
 }
 
+export async function verifyOriginal(projectId: string, assetId: string, uri?: string) {
+  checkHash(assetId, await hashFile(recording(projectId, assetId, uri).uri));
+}
+
+export function verifyOriginalSync(projectId: string, assetId: string, uri?: string): void {
+  checkHash(assetId, hashPulseFileSync(recording(projectId, assetId, uri).uri));
+}
+
 // Hash the staged copy, never the whole library. One immutable original can serve several beats.
-export async function stageOriginal(projectId: string, uri: string) {
+function prepareOriginal(projectId: string, uri: string) {
   const source = new File(uri);
-  if (!source.exists || !source.size) throw new Error('The original recording is missing.');
+  const size = source.size;
+  if (!source.exists || !size) throw new Error('The original recording is missing.');
   const suffix = source.name.match(/\.([a-z0-9]{1,10})$/i)?.[1].toLowerCase() ?? 'bin';
   const media = new Directory(projectFolder(projectId), 'media');
   media.create({ intermediates: true, idempotent: true });
   const part = new File(media, uuidv4() + '.part');
   const temporaryUri = part.uri;
+  return {
+    source,
+    part,
+    verifyCopy() {
+      if (part.size !== size || source.size !== size)
+        throw new Error('The recording could not be copied in full.');
+    },
+    publish(hash: string) {
+      const id = hash + '.' + suffix;
+      const target = original(projectId, id);
+      if (target.exists) return { id, reused: true };
+      part.moveSync(target);
+      return { id, reused: false };
+    },
+    cleanup() {
+      // moveSync retargets this File. A recording can itself have a .part suffix.
+      if (part.uri === temporaryUri && part.exists) part.delete();
+    },
+  };
+}
+
+export async function stageOriginal(projectId: string, uri: string) {
+  const copy = prepareOriginal(projectId, uri);
   try {
-    await source.copy(part);
-    if (part.size !== source.size) throw new Error('The recording could not be copied in full.');
-    const id = (await hashFile(part.uri)) + '.' + suffix;
-    const target = original(projectId, id);
-    if (target.exists) await verifyOriginal(projectId, id);
-    else part.moveSync(target);
+    await copy.source.copy(copy.part);
+    copy.verifyCopy();
+    const { id, reused } = copy.publish(await hashFile(copy.part.uri));
+    if (reused) await verifyOriginal(projectId, id);
     return id;
   } finally {
-    // moveSync retargets this File. The actual recording may also have a .part suffix.
-    if (part.uri === temporaryUri && part.exists) part.delete();
+    copy.cleanup();
+  }
+}
+
+/** Stage a new immutable source without yielding a synchronous document transaction.
+ * The caller includes media/<returned ID> in the revision's staged file list. */
+export function stageOriginalSync(projectId: string, uri: string): string {
+  const copy = prepareOriginal(projectId, uri);
+  try {
+    copy.source.copySync(copy.part);
+    copy.verifyCopy();
+    const { id, reused } = copy.publish(hashPulseFileSync(copy.part.uri));
+    if (reused) verifyOriginalSync(projectId, id);
+    return id;
+  } finally {
+    copy.cleanup();
   }
 }
 
