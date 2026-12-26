@@ -5,12 +5,14 @@ import { uuidv4 } from 'lib0/random';
 
 import { beatRestorations, deletedBeat } from '@/core/deleted-beat';
 import { holdMediaPaths } from '@/core/media-holds';
+import type { AddedStep } from '@/core/types/editor-history';
 import { db, expoDb } from '@/db/client';
 import {
   detachDocument,
   hasDocumentWriter,
   withDocumentProjection,
 } from '@/db/document-transactions';
+import { liveSegmentMediaPaths } from '@/db/media-refs';
 import {
   assertHistoryOwnership,
   historyClipIds,
@@ -713,11 +715,63 @@ function currentEditor(room: Room, revision: Manifest) {
 /** The first durable publication must already be undoable, even if the editor
  * never gets to copy the playback files or write its projection. A Restore adds
  * one beat to the verified cut and starts a new branch, discarding only Redo. */
-export function restoreCheckpoint(link: EditorLink, rows: Rows, beatId: string) {
+export function restoreCheckpoint(
+  link: EditorLink,
+  rows: Rows,
+  after: EditorRevision,
+  beatId: string,
+) {
   const saved = historyForSharing(rows.draft)?.history;
-  const past = saved?.past ?? [];
-  past.push({ kind: 'added', ids: [localId(link.clips)(beatId)], taken: null });
-  const history = fitReplay({ version: 1, checkpoint: '', past, future: [] });
+  const { draftId } = link;
+  const id = localId(link.clips)(beatId);
+  // Use the same local IDs, playback paths and captions as projection. Previewing
+  // a path must not mark a playback file as already verified on this device.
+  const { tables, sources } = forEditor(after, {
+    draftId,
+    clip: localId(link.clips),
+    take: localId(link.takes),
+    path: editorMedia({ ...link, files: [...link.files] }),
+  });
+  const { segments, clip_transcripts: transcripts } = tables;
+  const { captionY } = tables.drafts[0];
+  const restored = segments.find((row) => row.id === id);
+  if (!restored) throw new Error('This deletion is no longer available.');
+  const addition: AddedStep = { kind: 'added', ids: [id], taken: null };
+  const history = fitReplay({
+    version: 1,
+    checkpoint: checkpointForRows(captionY, segments),
+    past: [...(saved?.past ?? []), addition],
+    future: [],
+  });
+  const tooLarge = 'This beat is too large to keep Undo and Redo. The timeline is unchanged.';
+  if (!history.past.includes(addition)) throw new Error(tooLarge);
+
+  // Undo removes this row without renumbering its neighbors. Redo must fit the
+  // entire removed beat, including transcripts absent from the live checkpoint.
+  // Older Undo steps may be evicted before this sole Redo step.
+  const remaining = segments.filter((row) => row.id !== id);
+  const redo: AddedStep = {
+    ...addition,
+    taken: {
+      draftId,
+      order: segments.map((row) => row.id),
+      rows: [restored],
+      transcripts: transcripts.filter((t) => t.segmentId === id),
+    },
+  };
+  const undone = trimPersistedHistory(
+    { version: 1, checkpoint: checkpointForRows(captionY, remaining), past: [], future: [redo] },
+    (path) => {
+      const asset = sources.get(path);
+      const file = new File(asset ? originalUri(after.id, asset) : absolutize(path));
+      return file.exists ? file.size : null;
+    },
+    liveSegmentMediaPaths(
+      remaining,
+      transcripts.filter((t) => t.segmentId !== id).map((t) => t.file),
+    ),
+  );
+  if (!undone.future.includes(redo)) throw new Error(tooLarge);
   const clips = wireIds(
     link.clips,
     [...historyClipIds(history)].map((id) => ({ id })),
@@ -734,11 +788,17 @@ export function restoreCheckpoint(link: EditorLink, rows: Rows, beatId: string) 
 export function commitSharedRestore(
   room: Room,
   revision: Manifest,
-  { beat, previous, next }: { beat: EditorBeat; previous?: string; next?: string },
+  {
+    beat,
+    beats,
+    previous,
+    next,
+  }: { beat: EditorBeat; beats: EditorBeat[]; previous?: string; next?: string },
 ) {
   const { link, rows } = currentEditor(room, revision);
+  const replay = restoreCheckpoint(link, rows, { ...revision, beats }, beat.id);
   room.rememberWriter(link.writerId);
-  room.edit(['restoreBeat', beat, previous, next, restoreCheckpoint(link, rows, beat.id)]);
+  room.edit(['restoreBeat', beat, previous, next, replay]);
   saveEditorLink(revision.id, { ...link, restoring: beat.id });
 }
 

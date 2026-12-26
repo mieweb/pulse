@@ -234,6 +234,10 @@ it('preserves hidden edits, and a concurrent deletion wins over an explicit Rest
   two.rename('b', 'Peer title');
   one.receive(...two.pending);
   const deleted = events(one).find((e) => e.kind === 'delete')!;
+  const preview = one.planRestore(deleted.deleted!, deleted.previous, deleted.next);
+  expect(preview.beat.title).toBe('Peer title');
+  expect(preview.beats.map((b) => b.id)).toEqual(['a', 'b', 'c']);
+  expect(order(one)).toEqual(['a', 'c']);
   one.restoreBeat(deleted.deleted!, deleted.previous, deleted.next);
   expect(one.beat('b').title).toBe('Peer title');
   peer.remove('b');

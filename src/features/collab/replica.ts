@@ -17,6 +17,7 @@ import {
   checkAnchors,
   deletionEntry,
   editorActivity,
+  planRestore,
   removalAt,
   validateSharedHistory,
   type SharedActivity,
@@ -904,6 +905,11 @@ export class Replica {
     );
   }
 
+  planRestore(input: BeatInput, previous?: string, next?: string) {
+    const source = this.sources.has(input.id) ? this.beat(input.id) : input;
+    return planRestore(this.beats, source, previous, next);
+  }
+
   /** Explicit Restore reverses the observed deletions of this beat only. A concurrent
    * deletion still wins. Keep any edits made to its hidden source by another writer. */
   restoreBeat(
@@ -916,18 +922,8 @@ export class Replica {
     if (replay) checkWriter(replay.writerId);
     const checkpoint = replay && prepareHistory(replay.undoHistory);
     const { id } = input;
-    checkAnchors(id, previous, next);
-    const live = this.beats;
-    if (live.some((b) => b.id === id)) throw new Error('This beat is already on the timeline.');
-    const following = live.findIndex((b) => b.id === next);
-    const anchor =
-      previous && live.some((b) => b.id === previous)
-        ? previous
-        : following >= 0
-          ? (live[following - 1]?.id ?? null)
-          : (live.at(-1)?.id ?? null);
+    const { beat, anchor } = this.planRestore(input, previous, next);
     const existing = this.sources.has(id);
-    const beat = archivedBeat(existing ? this.beat(id) : input);
     this.edit(
       () => {
         if (!existing) return this.insert(beat, anchor);

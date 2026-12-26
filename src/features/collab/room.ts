@@ -31,7 +31,7 @@ import {
   type Message,
   type Pairing,
 } from './protocol';
-import { digest, maxSeedBytes, type Manifest } from './replica';
+import { digest, maxSeedBytes, type BeatInput, type Manifest } from './replica';
 import { cutBounds } from './editor-metadata';
 
 export type RoomStore = {
@@ -400,6 +400,9 @@ export class Room {
   }
   atHistory(history: readonly string[]): Manifest {
     return this.require().doc.atHistory(history);
+  }
+  planRestore(input: BeatInput, previous?: string, next?: string) {
+    return this.require().doc.planRestore(input, previous, next);
   }
   earlierDeletions() {
     const { access, doc } = this.require();

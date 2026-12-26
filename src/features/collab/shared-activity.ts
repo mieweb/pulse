@@ -115,6 +115,27 @@ export function archivedBeat(input: BeatInput) {
   return copy;
 }
 
+// Preview and publication must place the same beat at the same position.
+// An earlier neighbor takes precedence when both anchors survived a reorder.
+export function planRestore(
+  live: EditorRevision['beats'],
+  input: BeatInput,
+  previous?: string,
+  next?: string,
+) {
+  const beat = archivedBeat(input);
+  checkAnchors(beat.id, previous, next);
+  if (live.some((b) => b.id === beat.id)) throw new Error('This beat is already on the timeline.');
+  const left = live.findIndex((b) => b.id === previous);
+  const right = live.findIndex((b) => b.id === next);
+  const at = left >= 0 ? left + 1 : right >= 0 ? right : live.length;
+  return {
+    beat,
+    anchor: live[at - 1]?.id ?? null,
+    beats: [...live.slice(0, at), beat, ...live.slice(at)],
+  };
+}
+
 export function activityEntry(
   kind: SharedActivity['kind'],
   target?: Pick<BeatInput, 'id' | 'title'>,

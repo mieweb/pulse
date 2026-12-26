@@ -133,7 +133,10 @@ deleted it offline. The receipt remains available after the guest’s Undo stack
 - Restore resolves the selected deletion again against the current room, checks the recordings
   and commits one change. An existing hidden beat retains concurrent edits. An archived beat
   that never appeared in the shared timeline is inserted with its recorded settings. Only the
-  requesting device gets the new Undo step. Both private and shared saves publish that
+  requesting device gets the new Undo step. Before publishing, the editor checks the
+  projected caption checkpoint and the reciprocal Redo against local retention limits.
+  The preview uses the same placement and hidden edits as the final cut.
+  Both private and shared saves publish that
   checkpoint with the restored beat. A shared Restore receipt identifies the initiating
   writer and the revision they saw, so interrupted projection can still rebase the step
   over newer edits. Restoring a beat can renumber the pieces of a separate split. The

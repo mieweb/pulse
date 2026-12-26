@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import { eq } from 'drizzle-orm';
 
-import { fileA, words, mic } from '@/test-support/project-cut-fixture';
+import { fileA, fileB, words, mic } from '@/test-support/project-cut-fixture';
 import { Directory, File } from 'expo-file-system';
 import { parse, stringify } from 'yaml';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
@@ -9,7 +9,8 @@ import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
 import { addSegment, createDraft, deleteDraft, setDraftCaptionY } from '@/db/drafts';
 import { findEditorProject, findLinkedProject, readEditorLink } from '@/db/editor-link';
-import { drafts, localSettings, clipTranscripts, voiceoverTakes } from '@/db/schema';
+import { HISTORY_MAX_MEDIA_BYTES } from '@/db/persisted-history';
+import { drafts, localSettings, clipTranscripts, segments, voiceoverTakes } from '@/db/schema';
 import { pendingDocumentRetirement } from '@/db/restore-staging';
 import { editVoiceoverCaptionWithUndo } from '@/db/voiceovers';
 import type { HistoryPreviewRow } from '@/features/editor/history-preview';
@@ -737,6 +738,108 @@ it('retains Restore when a long caption no longer fits both the live checkpoint 
   expect(JSON.parse(draft.undoHistory!).past).toEqual([{ kind: 'added', ids: ['a'], taken: null }]);
 }, 15000);
 
+it('counts a missing playback copy against the Redo media limit using its saved original', async () => {
+  await start();
+  const id = await createDraft();
+  await record(id, 'large');
+  const path = readEditorRows(id).clips[0].originalFilename;
+  await deleteTimelineClip(id, 'large');
+  await waitForUndoHistory();
+  db.update(drafts).set({ undoHistory: null }).where(eq(drafts.id, id)).run();
+  new File(absolutize(path)).delete();
+  const timeline = personalHistory(id);
+  const key = deletionKey(timeline.rows());
+  const before = doc(id).revision;
+  const asset = before.activity!.at(-1)!.deleted!.assetId;
+  const size = Object.getOwnPropertyDescriptor(File.prototype, 'size')!.get!;
+  const mock = jest.spyOn(File.prototype, 'size', 'get').mockImplementation(function (this: File) {
+    return this.name === asset ? HISTORY_MAX_MEDIA_BYTES + 1 : size.call(this);
+  });
+  try {
+    await expect(timeline.restore(key)).rejects.toThrow(/too large.*Undo/i);
+    expect(doc(id).revision).toEqual(before);
+    expect(readEditorRows(id).clips).toEqual([]);
+  } finally {
+    mock.mockRestore();
+  }
+  await timeline.restore(key);
+  expect(readEditorRows(id).clips[0].id).toBe('large');
+});
+
+function shareDraft(draftId: string) {
+  const id = findEditorProject(draftId)!;
+  const published = db.transaction(() => enrollDocument(draftId, owner));
+  const active = new Room(
+    { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
+    {
+      list: () => [id],
+      access: () => owned(id, owner),
+      save: jest.fn(),
+      media: originals,
+      open: () => PulseDocument.open(projectFolder(id)),
+      join: () => {
+        throw new Error('unexpected join');
+      },
+    },
+  );
+  active.useNew(published);
+  return active;
+}
+
+it.each([
+  ['private', 'caption'],
+  ['shared', 'caption'],
+  ['private', 'transcript'],
+  ['shared', 'transcript'],
+])(
+  'rejects %s Restore before publication when the restored %s prevents replay',
+  async (mode, payload) => {
+    await deleteTimelineClip('test', 'a');
+    await waitForUndoHistory();
+    const legacy = JSON.parse(readEditorRows('test').draft.undoHistory!);
+    const removed = legacy.past[0].splits[0].before;
+    const longWords = [{ t0: 0, t1: 1, text: 'a'.repeat(1_100_000) }];
+    if (payload === 'caption')
+      removed.rows[0].captionEdit = JSON.stringify({ file: fileA, words: longWords });
+    else removed.transcripts[0].words = JSON.stringify(longWords);
+    db.update(drafts)
+      .set({ undoHistory: JSON.stringify(legacy) })
+      .where(eq(drafts.id, 'test'))
+      .run();
+    expect((await start()).size).toBe(0);
+    // The deletion outlives its old replay step. A transcript only counts
+    // when Undo must save the restored beat for Redo.
+    db.transaction((tx) => {
+      tx.update(drafts).set({ undoHistory: null }).where(eq(drafts.id, 'test')).run();
+      const captionEdit = JSON.stringify({
+        file: fileB,
+        words: [{ t0: 550, t1: 551, text: 'b'.repeat(1_200_000) }],
+      });
+      tx.update(segments).set({ captionEdit }).where(eq(segments.id, 'b')).run();
+    });
+    await record('test', 'later');
+    if (mode === 'shared') room = shareDraft('test');
+    const timeline = personalHistory('test');
+    const key = deletionKey(room ? sharedHistoryRows(room) : timeline.rows());
+    const before = readEditorRows('test');
+    const { id, revision } = doc('test').revision;
+    const link = readEditorLink(id);
+    expect(JSON.parse(before.draft.undoHistory!).past).toMatchObject([
+      { kind: 'added', ids: ['later'] },
+    ]);
+    publish.mockClear();
+    await expect(room ? restoreSharedBeat(room, key) : timeline.restore(key)).rejects.toThrow(
+      /too large.*Undo/i,
+    );
+    expect(publish).not.toHaveBeenCalled();
+    expect(readEditorRows('test')).toEqual(before);
+    expect(readEditorLink(id)).toEqual(link);
+    expect(doc('test').revision.revision).toBe(revision);
+    if (room) expect(room.getSnapshot().current!.revision.revision).toBe(revision);
+  },
+  30000,
+);
+
 it.each(['private', 'shared', 'shared with a later edit'])(
   'recovers Restore and earlier Undo after an interruption between publication and projection (%s)',
   async (mode) => {
@@ -747,23 +850,7 @@ it.each(['private', 'shared', 'shared with a later edit'])(
     await deleteTimelineClip(draftId, 'interview');
     await waitForUndoHistory();
     const id = findEditorProject(draftId)!;
-    if (mode !== 'private') {
-      const published = db.transaction(() => enrollDocument(draftId, owner));
-      room = new Room(
-        { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
-        {
-          list: () => [id],
-          access: () => owned(id, owner),
-          save: jest.fn(),
-          media: originals,
-          open: () => PulseDocument.open(projectFolder(id)),
-          join: () => {
-            throw new Error('unexpected join');
-          },
-        },
-      );
-      room.useNew(published);
-    }
+    if (mode !== 'private') room = shareDraft(draftId);
     const timeline = personalHistory(draftId);
     const key = deletionKey(room ? sharedHistoryRows(room) : timeline.rows());
     interruptAfterPublication();

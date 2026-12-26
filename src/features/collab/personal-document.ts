@@ -14,7 +14,7 @@ import {
 import {
   activityEntry,
   archivedBeat,
-  checkAnchors,
+  planRestore,
   editorActivity,
   validateSharedHistory,
   type SharedActivity,
@@ -169,22 +169,6 @@ export function convertPersonal(revision: Manifest, activity: SharedActivity[]) 
   );
 }
 
-function restore(
-  before: Manifest,
-  input: Parameters<typeof archivedBeat>[0],
-  previous?: string,
-  next?: string,
-) {
-  const beat = archivedBeat(input);
-  checkAnchors(beat.id, previous, next);
-  const beats = before.beats.slice();
-  if (beats.some((b) => b.id === beat.id)) throw new Error('This beat is already on the timeline.');
-  const left = beats.findIndex((b) => b.id === previous);
-  const right = beats.findIndex((b) => b.id === next);
-  const at = left >= 0 ? left + 1 : right >= 0 ? right : beats.length;
-  return { ...before, beats: [...beats.slice(0, at), beat, ...beats.slice(at)] };
-}
-
 export function editPersonal(before: Manifest, command: Command) {
   const { id, priorHistory, undoByWriter, undoAt } = before;
   const history = before.activity!;
@@ -222,7 +206,10 @@ export function editPersonal(before: Manifest, command: Command) {
       break;
     case 'restoreBeat':
       if (command[4] && command[4].writerId !== id) throw new Error('Invalid private writer.');
-      after = restore(before, command[1], command[2], command[3]);
+      after = {
+        ...before,
+        beats: planRestore(before.beats, command[1], command[2], command[3]).beats,
+      };
       entries = [activityEntry('restore', command[1], command[4]?.receiptId)];
       raw = command[4]?.undoHistory;
       break;

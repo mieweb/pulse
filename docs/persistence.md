@@ -756,6 +756,9 @@ leaving a contiguous usable chain closest to the current draft.
 These limits govern the two replay stacks. The working document records activity separately.
 Removing an entry from Undo or clearing Redo leaves that activity and its original media in
 the Pulse folder. An earlier whole-beat deletion can still offer **Restore**.
+Before changing the timeline, Restore checks the full cut with the beat back in place and
+the Redo step that would retain its recordings and transcripts after Undo. If either step
+cannot fit, the timeline and existing history stay unchanged.
 
 Each device retains at most **100 local steps across both stacks** for a draft, **256 MiB of
 unique media referenced only by history**, and **2 MiB of UTF-8 JSON including its checkpoint**.

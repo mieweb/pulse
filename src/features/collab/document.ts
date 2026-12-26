@@ -11,6 +11,7 @@ import {
   parseManifest,
   Replica,
   undoBaseline,
+  type BeatInput,
   type EditorRevision,
   type Manifest,
   type Owner,
@@ -240,6 +241,12 @@ export class PulseDocument {
   atHistory(history: readonly string[]): Manifest {
     if (this.closed || !this.replica) throw new Error('Reopen this Pulse before continuing');
     return this.replica.atHistory(history);
+  }
+
+  planRestore(input: BeatInput, previous?: string, next?: string) {
+    if (this.closed || this.recovered || !this.replica)
+      throw new Error('Reopen this Pulse before continuing');
+    return this.replica.planRestore(input, previous, next);
   }
 
   earlierDeletions() {

@@ -181,12 +181,14 @@ export async function restoreSharedBeat(room: Room, key: string) {
   const { revision } = current;
   const { removal } = documentPreview(room, revision, key);
   if (!removal) throw new Error('This deletion is no longer available.');
-  const { beat } = removal;
+  // A peer may have edited the hidden beat since the original deletion.
+  const plan = room.planRestore(removal.beat, removal.previous, removal.next);
+  const { beat } = plan;
   const { sources } = forEditor({ id: revision.id, title: '', beats: [beat] });
   for (const asset of new Set(sources.values())) {
     const uri = room.mediaUri(asset);
     if (!uri) throw new Error('Reconnect to a host to download this recording.');
     await verifyOriginal(revision.id, asset, uri);
   }
-  commitSharedRestore(room, revision, removal);
+  commitSharedRestore(room, revision, { ...removal, ...plan });
 }

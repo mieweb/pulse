@@ -50,6 +50,7 @@ import {
 import { encodePortableHistory } from './portable-history';
 import { digest, undoBaseline, type Owner } from './replica';
 import type { Room } from './room';
+import { planRestore } from './shared-activity';
 import { documentPreview } from './shared-history';
 
 type Rows = ReturnType<typeof readEditorRows>;
@@ -567,7 +568,9 @@ export function personalHistory(draftId: string) {
       const { beat, previous, next } = removal;
       const { sources } = forEditor({ id, title: '', beats: [beat] });
       for (const asset of sources.values()) verifyOriginalSync(id, asset);
-      doc.commit(['restoreBeat', beat, previous, next, restoreCheckpoint(link, source, beat.id)]);
+      const { beats } = planRestore(revision.beats, beat, previous, next);
+      const replay = restoreCheckpoint(link, source, { ...revision, beats }, beat.id);
+      doc.commit(['restoreBeat', beat, previous, next, replay]);
       link.restoring = beat.id;
       privateProjection(id, draftId, doc, link);
     },
