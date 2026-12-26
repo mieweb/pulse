@@ -623,6 +623,60 @@ it('can restore a private Timeline deletion after eviction from the local replay
   expect(doc(id).revision.activity?.filter((e) => e.kind === 'delete')).toHaveLength(1);
 });
 
+it.each(['readable', 'damaged'])(
+  'sets aside a damaged private folder with a %s previous revision before restoring the same ID',
+  async (fallback) => {
+    await start();
+    rename('test', 'Before restore');
+    const { id, beats } = doc('test').revision;
+    const folder = projectFolder(id);
+    const current = new File(folder, 'pulse.yaml');
+    const previous = new File(folder, 'pulse.yaml.previous');
+    current.write('damaged current revision');
+    if (fallback === 'damaged') previous.write('damaged previous revision');
+    const backup = previous.textSync();
+    const history = new Directory(folder, 'history');
+    history.create();
+    new File(history, 'retained-update').write('keep this update');
+    stop?.();
+    db.delete(localSettings).run();
+    rename('test', 'Restored snapshot');
+    pendingDocumentRetirement().write('123');
+    expect((await start()).size).toBe(0);
+    expect(pendingDocumentRetirement().exists).toBe(false);
+    expect(doc('test').revision.title).toBe('Restored snapshot');
+    const [archive] = new Directory(documentDir(), 'previous-libraries').list();
+    if (!(archive instanceof Directory)) throw new Error('Missing old library');
+    const saved = new Directory(archive, id);
+    expect(new File(saved, 'pulse.yaml').textSync()).toBe('damaged current revision');
+    expect(new File(saved, 'pulse.yaml.previous').textSync()).toBe(backup);
+    expect(new File(saved, 'history', 'retained-update').textSync()).toBe('keep this update');
+    expect(new File(saved, 'media', beats[0].assetId).textSync()).toBe(fileA);
+    await record('test', 'after-restore');
+    expect((await start()).size).toBe(0);
+    expect(doc('test').revision.beats.at(-1)?.id).toBe('after-restore');
+  },
+);
+
+it('keeps a verified room recovery revision available beside a restored private draft', async () => {
+  await start();
+  const shared = db.transaction(() => enrollDocument('test', owner));
+  const { id } = shared.revision;
+  shared.commit(['renameProject', 'Later room cut']);
+  new File(projectFolder(id), 'pulse.yaml').write('damaged room');
+  stop?.();
+  db.delete(localSettings).run();
+  rename('test', 'Restored snapshot');
+  pendingDocumentRetirement().write('123');
+  expect((await start()).size).toBe(0);
+  expect(doc('test').revision.id).not.toBe(id);
+  expect(doc('test').revision.title).toBe('Restored snapshot');
+  const retained = PulseDocument.open(projectFolder(id));
+  expect(retained.recovered).toBe(true);
+  expect(retained.revision.owner).toEqual(owner);
+  expect(() => retained.commit(['renameProject', 'Stale'])).toThrow('read-only');
+});
+
 it('resumes setting aside previous documents before discovering a restored library', async () => {
   await start();
   const id = await createDraft({ name: 'Removed by backup restore' });

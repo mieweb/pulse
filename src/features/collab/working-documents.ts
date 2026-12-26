@@ -66,7 +66,7 @@ function documentId(draftId: string) {
   // creates an independent private document and never resumes publishing to that room.
   while (
     readEditorLink(id)?.left ||
-    (hasManifest(id) && !readEditorLink(id) && open(id).revision.owner)
+    (hasManifest(id) && !readEditorLink(id) && inspectDocument(id).revision.owner)
   )
     id = digest('private-copy/' + id).slice(0, 32);
   return id;
@@ -81,10 +81,18 @@ function hasDraft(id: string) {
   return !!db.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, id)).get();
 }
 
-function open(id: string, folder = projectFolder(id)) {
+// A verified previous revision can identify a room even though it cannot be
+// edited. Keep its ID reserved and its local membership usable for recovery.
+function inspectDocument(id: string, folder = projectFolder(id)) {
   const doc = PulseDocument.open(folder);
-  if (doc.recovered || doc.revision.id !== id)
+  if (doc.revision.id !== id)
     throw new Error('This Pulse needs recovery before it can be changed.');
+  return doc;
+}
+
+function open(id: string, folder = projectFolder(id)) {
+  const doc = inspectDocument(id, folder);
+  if (doc.recovered) throw new Error('This Pulse needs recovery before it can be changed.');
   return doc;
 }
 
@@ -316,15 +324,15 @@ function preservePreviousLibrary(root: Directory) {
       !hasManifest(folder.name)
     )
       continue;
-    let doc: PulseDocument;
     try {
-      doc = open(folder.name);
+      const doc = inspectDocument(folder.name, folder);
+      const { owner, activity, editor } = doc.revision;
+      if (owner || (!doc.recovered && (!activity || !editor))) continue;
     } catch {
-      // Discovery will report this document as unavailable. Preserve both revisions.
-      continue;
+      // Neither manifest identifies a usable room. Preserve the entire folder
+      // outside discovery, including any media and immutable room updates.
     }
-    const { owner, activity, editor } = doc.revision;
-    if (owner || !activity || !editor) continue;
+    // A move failure must propagate so the retirement marker survives.
     previous.create({ intermediates: true, idempotent: true });
     folder.moveSync(new Directory(previous, folder.name));
   }
@@ -412,7 +420,9 @@ export async function startWorkingDocuments(room: OpenRoom) {
         const saved = readEditorLink(id);
         if (saved && !saved.personal) continue;
         if (saved && !personal.has(id) && hasDraft(saved.draftId)) continue;
-        const doc = open(id);
+        const doc = inspectDocument(id);
+        if (doc.revision.owner && !saved) continue;
+        if (doc.recovered) throw new Error('This Pulse needs recovery before it can be changed.');
         if (doc.revision.owner) {
           // A crash may have committed enrollment before its SQL checkpoint or Keychain
           // grant. Keep this device's existing private link usable for an explicit retry.

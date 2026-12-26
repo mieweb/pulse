@@ -1001,9 +1001,11 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
    a later launch finishes the move. The restore is never half undone.
 6. After the media moves, Pulse renames the restore marker to `.pulse-pending-documents`,
    even when the backup needs no replacement files. Before scanning drafts, the standalone
-   app moves the previous private documents to `previous-libraries/`. It clears the marker
-   after the moves finish. An interrupted launch resumes this step before it can rediscover
-   drafts excluded from the backup.
+   app moves the previous private documents to `previous-libraries/`. If neither revision
+   can be verified, the entire folder moves there with its media and any room updates.
+   A verified shared revision, including a read-only recovery copy, keeps its folder and ID.
+   Pulse clears the marker after the moves finish. An interrupted launch resumes this step
+   before it can rediscover drafts excluded from the backup.
 
 **Free space and versions:**
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.
