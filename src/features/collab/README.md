@@ -15,7 +15,9 @@ identities. A personal link allows offline editing and conveys no room permissio
 
 1. Stage each legacy draft’s live and dormant media, verify it, recheck the original rows and
    publish the document. Reopen it from disk before committing the link. Keep the original
-   rows and files. If conversion fails, report the problem and retry on a later launch.
+   rows and files. If publication reports an error after the rename, use the original draft
+   ID to verify the cut and Undo checkpoint before adopting the folder. This also works for
+   older IDs that cannot be recovered from the folder name. Retry failed conversions on launch.
 2. The [transaction adapter](../../db/document-transactions.ts) collects touched drafts using
    temporary SQLite triggers. At the outer commit it reads the provisional cut, stages new media
    and writes the private YAML or shared revision before the SQL projection commits. A failed
@@ -33,7 +35,9 @@ identities. A personal link allows offline editing and conveys no room permissio
    shared revision in the same folder. The owner keeps the original document ID. The device’s
    [secure storage](private-record.ts) holds the grant. After an interruption, the original owner
    can retry enrollment without importing the journal twice. Leaving retains the old membership
-   for recovery and subsequent private work gets an independent document.
+   for recovery and starts an independent private document from the current cut and Undo
+   checkpoint. If a private edit lands while media copies or the copy fails before publication,
+   keep the SQLite draft editable and retry conversion on launch. Never rejoin the old room.
 
 Deleting a private draft stages its folder under `pending-retirements/<id>-<revision>`
 until SQLite commits. On restart, a matching draft and personal link put that exact revision

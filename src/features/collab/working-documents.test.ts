@@ -7,7 +7,7 @@ import { parse, stringify } from 'yaml';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
-import { addSegment, createDraft, deleteDraft } from '@/db/drafts';
+import { addSegment, createDraft, deleteDraft, setDraftCaptionY } from '@/db/drafts';
 import { findEditorProject, findLinkedProject, readEditorLink } from '@/db/editor-link';
 import { drafts, localSettings, clipTranscripts, voiceoverTakes } from '@/db/schema';
 import { pendingDocumentRetirement } from '@/db/restore-staging';
@@ -488,11 +488,15 @@ it('retains the original checkpoint when migration is interrupted just after pub
   const source = readEditorRows('test');
   interruptAfterPublication();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
-  await start();
-  expect(readEditorRows('test')).toEqual(source);
   expect((await start()).size).toBe(0);
+  expect(readEditorRows('test')).toEqual(source);
   expect(doc('test').revision.priorHistory?.past).toHaveLength(2);
   expect(publish).toHaveBeenCalledTimes(1);
+  // A new take must commit on this launch, even with a non-UUID legacy ID.
+  await record('test', 'after-interruption');
+  expect((await start()).size).toBe(0);
+  expect(doc('test').revision.beats.at(-1)?.id).toBe('after-interruption');
+  expect(JSON.parse(readEditorRows('test').draft.undoHistory!).past).toHaveLength(3);
 });
 
 it.each(['before', 'after'])(
@@ -516,7 +520,7 @@ it.each(['before', 'after'])(
   },
 );
 
-it('keeps editing privately after an owner ends sharing, without reactivating the old membership', async () => {
+async function endSharing() {
   await start();
   const id = await createDraft();
   await record(id, 'mine');
@@ -536,18 +540,61 @@ it('keeps editing privately after an owner ends sharing, without reactivating th
   );
   room.useNew(published);
   await room.endSharing();
-  await syncEditor(room);
-  expect(findLinkedProject(id)).toBeUndefined();
-  const timeline = personalHistory(id);
-  expect(timeline.rows()).toEqual([]);
-  rename(id, 'Independent');
-  expect(doc(id).revision.owner).toBeUndefined();
-  expect(doc(id).revision.title).toBe('Independent');
-  expect(doc(id).revision.id).not.toBe(published.revision.id);
-  await deleteTimelineClip(id, 'mine');
-  await waitForUndoHistory();
-  expect(timeline.rows()).toContainEqual(expect.objectContaining({ restore: expect.anything() }));
+  return { id, published, ended: room };
+}
+
+it.each(['normal', 'interrupted'])(
+  'keeps the first caption edit private after ending sharing (%s publication)',
+  async (mode) => {
+    const { id, published, ended } = await endSharing();
+    if (mode === 'interrupted') interruptAfterPublication();
+    await syncEditor(ended);
+    expect(findLinkedProject(id)).toBeUndefined();
+    const timeline = personalHistory(id);
+    // Moving the captions changes the cut before the editor saves its next
+    // checkpoint. Detaching must have captured the earlier stack already.
+    expect(doc(id).revision.priorHistory?.past).toHaveLength(1);
+    await setDraftCaptionY(id, 0.66);
+    expect(readEditorRows(id).draft.captionY).toBe(0.66);
+    expect(doc(id).revision.activity).toHaveLength(1);
+    expect(projectMetadata(doc(id).revision.editor)?.captionY).toBe(0.66);
+    expect(projectMetadata(published.revision.editor)?.captionY).not.toBe(0.66);
+    rename(id, 'Independent');
+    expect(doc(id).revision.owner).toBeUndefined();
+    expect(doc(id).revision.title).toBe('Independent');
+    expect(doc(id).revision.id).not.toBe(published.revision.id);
+    await deleteTimelineClip(id, 'mine');
+    await waitForUndoHistory();
+    expect(timeline.rows()).toContainEqual(expect.objectContaining({ restore: expect.anything() }));
+    expect((await start()).size).toBe(0);
+    expect(readEditorRows(id).draft.captionY).toBe(0.66);
+  },
+);
+
+it('keeps a concurrent private edit instead of publishing the stale cut when leaving', async () => {
+  const { id, published, ended } = await endSharing();
+  const copying = syncEditor(ended);
+  rename(id, 'Private rename');
+  await expect(copying).rejects.toThrow('Draft changed during migration.');
+  expect(readEditorRows(id).draft.name).toBe('Private rename');
   expect((await start()).size).toBe(0);
+  expect(doc(id).revision.title).toBe('Private rename');
+  expect(published.revision.title).not.toBe('Private rename');
+});
+
+it('keeps the detached draft editable when publication fails and retries migration on launch', async () => {
+  const { id, published, ended } = await endSharing();
+  publish.mockImplementationOnce(() => {
+    throw new Error('disk full');
+  });
+  await expect(syncEditor(ended)).rejects.toThrow(/disk full/);
+  expect(readEditorLink(published.revision.id)?.left).toBe(true);
+  expect(findEditorProject(id)).toBeUndefined();
+  await record(id, 'private');
+  expect(readEditorRows(id).clips.map((c) => c.id)).toEqual(['mine', 'private']);
+  expect((await start()).size).toBe(0);
+  expect(doc(id).revision.beats.map((b) => b.id)).toEqual(['mine', 'private']);
+  expect(published.revision.beats.map((b) => b.id)).toEqual(['mine']);
 });
 
 it('can restore a private Timeline deletion after eviction from the local replay stack', async () => {

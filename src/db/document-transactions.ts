@@ -8,6 +8,7 @@ export type OnDocumentFinish = (cleanup: Finish) => void;
 
 type Writer = {
   write: (draftId: string, onFinish: OnDocumentFinish) => void;
+  detach?: (draftId: string) => Promise<void>;
   transaction: boolean;
   projecting: boolean;
 };
@@ -16,6 +17,11 @@ const writers = new WeakMap<SQLiteDatabase, Writer>();
 
 export function hasDocumentWriter(conn: SQLiteDatabase) {
   return writers.has(conn);
+}
+
+/** A room link can be released without any of the editor rows changing. */
+export function detachDocument(conn: SQLiteDatabase, draftId: string) {
+  return writers.get(conn)?.detach?.(draftId);
 }
 
 // A TEMP trigger sees cascades, upserts and rows changed by bulk statements. Its changes
@@ -75,13 +81,17 @@ const triggers = Object.entries(owners).flatMap(([table, owner]) =>
 
 /** Install after migration. The synchronous writer reads the final rows, including deletions,
  * before SQLite commits. Throwing from it aborts the transaction. */
-export function installDocumentWriter(conn: SQLiteDatabase, write: Writer['write']): () => void {
+export function installDocumentWriter(
+  conn: SQLiteDatabase,
+  write: Writer['write'],
+  detach?: Writer['detach'],
+): () => void {
   conn.execSync(`
     CREATE TEMP TABLE IF NOT EXISTS pulse_document_dirty(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE IF NOT EXISTS pulse_document_gate(active INTEGER PRIMARY KEY) WITHOUT ROWID;
     ${triggers.join('\n')}
   `);
-  const writer = { write, transaction: false, projecting: false };
+  const writer = { write, detach, transaction: false, projecting: false };
   writers.set(conn, writer);
   return () => {
     if (writers.get(conn) === writer) writers.delete(conn);

@@ -6,7 +6,11 @@ import { uuidv4 } from 'lib0/random';
 import { beatRestorations, deletedBeat } from '@/core/deleted-beat';
 import { holdMediaPaths } from '@/core/media-holds';
 import { db, expoDb } from '@/db/client';
-import { hasDocumentWriter, withDocumentProjection } from '@/db/document-transactions';
+import {
+  detachDocument,
+  hasDocumentWriter,
+  withDocumentProjection,
+} from '@/db/document-transactions';
 import {
   assertHistoryOwnership,
   historyClipIds,
@@ -600,6 +604,10 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
     if (saved && !saved.left) {
       saved.left = true;
       saveEditorLink(id, saved);
+      // Capture the unmodified cut before the next private edit and its Undo
+      // checkpoint can arrive in separate transactions. Leave stays committed
+      // even when the local copy needs a later migration retry.
+      await detachDocument(expoDb, saved.draftId);
     }
     return { link: saved };
   }

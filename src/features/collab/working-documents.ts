@@ -2,6 +2,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { Directory, File } from 'expo-file-system';
 import { uuidv4 } from 'lib0/random';
 
+import { holdMediaPaths } from '@/core/media-holds';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { canProjectEditor } from '@/features/editor/persistent-editor-history';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
@@ -346,29 +347,50 @@ export async function startWorkingDocuments(room: OpenRoom) {
   const created = new Set<string>();
   const rows = db.select({ id: drafts.id }).from(drafts).all();
   const personal = new Map<string, string>();
+  async function migrate(id: string, key: string) {
+    // Keep the original rows editable if staging fails or the editor changes
+    // them while a newly detached draft is copying its recordings.
+    legacy.add(id);
+    const snapshot = readEditorRows(id);
+    const paths = draftMedia(snapshot);
+    for (const path of historyForSharing(snapshot.draft)?.paths ?? []) paths.add(path);
+    ensureFreeSpace([...paths].reduce((n, path) => n + new File(absolutize(path)).size, 0));
+    const assets = new Map<string, string>();
+    const release = holdMediaPaths(paths);
+    try {
+      for (const path of paths) assets.set(path, await stageOriginal(key, absolutize(path)));
+    } finally {
+      release();
+    }
+    try {
+      db.transaction(() => {
+        const live = readEditorRows(id);
+        if (findEditorProject(id) || JSON.stringify(live) !== JSON.stringify(snapshot))
+          throw new Error('Draft changed during migration.');
+        createDocument(live, assets);
+      });
+    } catch (error) {
+      // A native failure can follow the rename. Adopt only a verified match
+      // for the existing cut and checkpoint, even when leaving a room mid-session.
+      if (!hasManifest(key) || readEditorLink(key) || findEditorProject(id) || !hasDraft(id))
+        throw error;
+      privateProjection(key, id, open(key).asPersonal());
+    }
+    legacy.delete(id);
+  }
   for (const { id } of rows) {
     try {
       const project = findEditorProject(id);
       if (project && !readEditorLink(project)?.personal) continue;
       const key = project ?? documentId(id);
-      if (hasManifest(key) || project) personal.set(key, id);
-      else {
-        legacy.add(id);
-        // Stage large originals off the SQL transaction. No editor route is mounted yet.
-        const snapshot = readEditorRows(id);
-        const paths = draftMedia(snapshot);
-        for (const path of historyForSharing(snapshot.draft)?.paths ?? []) paths.add(path);
-        ensureFreeSpace([...paths].reduce((n, path) => n + new File(absolutize(path)).size, 0));
-        const assets = new Map<string, string>();
-        for (const path of paths) assets.set(path, await stageOriginal(key, absolutize(path)));
-        db.transaction(() => {
-          const live = readEditorRows(id);
-          if (JSON.stringify(live) !== JSON.stringify(snapshot))
-            throw new Error('Draft changed during migration.');
-          createDocument(live, assets);
-        });
+      // The native rename can succeed even if publication reports an error.
+      // Remember the original ID for discovery, including opaque legacy IDs
+      // that cannot be reconstructed from a hashed folder name.
+      personal.set(key, id);
+      if (!project && !hasManifest(key)) {
+        await migrate(id, key);
+        personal.delete(key);
         created.add(key);
-        legacy.delete(id);
       }
     } catch (error) {
       failures.add(id);
@@ -420,7 +442,7 @@ export async function startWorkingDocuments(room: OpenRoom) {
     if (!active?.isCurrent(projectFolder(id))) active = open(id);
     return active;
   }
-  const stop = installDocumentWriter(expoDb, (draftId, onFinish) => {
+  function write(draftId: string, onFinish: OnDocumentFinish) {
     const id = findEditorProject(draftId);
     if (!hasDraft(draftId)) {
       if (id) retire(id, readEditorLink(id)!, onFinish);
@@ -439,6 +461,10 @@ export async function startWorkingDocuments(room: OpenRoom) {
     const sourceDoc = link.personal ? privateDocument(id) : room(id);
     if (!sourceDoc) throw new Error('Reopen this shared Pulse before editing.');
     commitEditor(sourceDoc, link, source);
+  }
+  const stop = installDocumentWriter(expoDb, write, async (draftId) => {
+    if (!hasDraft(draftId) || findEditorProject(draftId)) return;
+    await migrate(draftId, documentId(draftId));
   });
   return { stop, failures };
 }
@@ -496,8 +522,8 @@ export function enrollDocument(draftId: string, owner: Owner) {
 /** The same append-only activity is available offline before the first invitation.
  * Resolve both the current revision and deletion again when the person taps Restore. */
 export function personalHistory(draftId: string) {
-  // After leaving a room the first private edit creates a new document. The
-  // editor can stay mounted throughout, so resolve its link when opening the sheet.
+  // The editor can stay mounted while leaving a room creates an independent
+  // private document. Resolve its current link when opening the sheet.
   return {
     personal: true,
     rows() {
