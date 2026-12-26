@@ -7,6 +7,30 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Reading release notes
+
+Open **About → Release notes**. Tap a numbered GitHub link for details about that change.
+**Release history** is a full-width button below the current notes. Both sheets keep a centered
+**Close** button at the bottom while scrolling. About’s upper Close scrolls with the header to
+keep it clear of the text. The system handles opening links and returning from the browser.
+
+On an iPhone 17 simulator running iOS 27.3, the links for #468 and #458 opened the corresponding
+GitHub pages in Safari. Returning to Pulse kept the current sheet open. At the default text size
+and Accessibility Extra Large, the Release history button scrolled into the lower half and Close
+returned to About, then Home. The accessibility tree identified each link by its PR number and
+GitHub destination.
+
+[About before](../screenshots/validation/release-notes-3.2.0/about-before.png) ·
+[About after](../screenshots/validation/release-notes-3.2.0/about-after.png) ·
+[History before](../screenshots/validation/release-notes-3.2.0/history-before.png) ·
+[History after](../screenshots/validation/release-notes-3.2.0/history-after.png) ·
+[Large text navigation](../screenshots/validation/release-notes-3.2.0/about-large.png) ·
+[Large text links](../screenshots/validation/release-notes-3.2.0/history-large.png)
+
+The upper About entry on Home remains in the [library audit](#audit-baseline-and-inventory).
+Physical reach with each hand, smaller phones, RTL, spoken VoiceOver and TalkBack, Android
+layout and the browser-unavailable error message remain unverified for this change.
+
 ## Browse library
 
 From Home, open **About**, scroll to **Backups & logs** and tap **Browse library**.
@@ -1168,21 +1192,12 @@ survive repositioning; controls that already have sufficient target size can sti
   cover Split in the main and clip modes, Clips and Timeline views, boundary/disabled states,
   fractional-speed cases, Undo/Redo and horizontal access on narrow phones. Earlier captures with
   fewer main tools do not establish that this row still fits.
-- [PR #330](https://github.com/mieweb/pulse/pull/330) adds build release notes to
-  [About](../src/app/about.tsx) and a [Release history](../src/app/release-history.tsx) screen.
-  [Both routes](../src/app/_layout.tsx) now always use full-height scrolling form sheets. About's
-  Release history action is near its upper sections; both screens retain top-right Close.
-  **P1 under #310:** provide lower dismissal and reachable action alternatives, and verify
-  scroll-versus-swipe dismissal at supported text sizes. These inherited screens remain deferred
-  rather than silently treated as covered by the core-navigation change. The original audit's
-  content-sized About description applies only to its historical baseline.
+- [PR #330](https://github.com/mieweb/pulse/pull/330) introduced the full-height About and
+  Release history sheets. See [Reading release notes](#reading-release-notes) for current
+  navigation and the remaining reach checks.
 - [PR #329](https://github.com/mieweb/pulse/pull/329) adds the Expo scene-lifecycle prebuild plugin
   and requires Xcode/iPhoneOS SDK 27 or later for TestFlight archives. Regenerate the native project
   before rebuilding this base; see [the build instructions](../README.md#getting-started).
-- Release notes are generated from Git by [app.config.ts](../app.config.ts) and
-  [the generator](../scripts/release-notes.ts). A rebuilt application needs complete history and
-  `app-v*` tags; the notes describe that build's checkout. The pre-rebase phone builds do not
-  contain these inherited release-note screens.
 
 ## Swipe return and gesture conflicts
 

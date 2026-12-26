@@ -209,7 +209,7 @@ export default function AboutScreen() {
         scrollIndicatorInsets={{ bottom: closeBarHeight }}
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Platform.OS === 'ios' ? Spacing.three : insets.bottom + Spacing.four },
+          { paddingBottom: Platform.OS === 'ios' ? Spacing.three : closeBarHeight + Spacing.three },
         ]}>
         <View style={styles.hero}>
           {/* expo-image, not RN's Image: RN re-fetched and re-decoded the 1024px icon on every
@@ -226,27 +226,34 @@ export default function AboutScreen() {
             <ThemedText type="title2">Pulse</ThemedText>
             <ThemedText themeColor="textSecondary">Version {versionLabel(build)}</ThemedText>
           </View>
+          <Pressable
+            onPress={closeToHome}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            style={({ pressed }) => [styles.close, pressed && styles.pressedIcon]}>
+            <Icon name="xmark.circle.fill" size={CLOSE_ICON_SIZE} tintColor={theme.textSecondary} />
+          </Pressable>
         </View>
 
         {hasCaptureGuide && <AboutTips focused={focused} openCaptureGuide={openCaptureGuide} />}
 
-        <Section
-          title="Release notes"
-          surface={surface}
-          action={
-            <Pressable
-              onPress={() => router.push('/release-history')}
-              hitSlop={COPY_SLOP}
-              accessibilityRole="button"
-              accessibilityLabel="Release history"
-              accessibilityHint="Shows notes for the previous five releases"
-              style={({ pressed }) => pressed && styles.pressedIcon}>
-              <ThemedText type="subheadlineEmphasized" themeColor="accent">
-                Release history
-              </ThemedText>
-            </Pressable>
-          }>
+        <Section title="Release notes" surface={surface}>
           <ReleaseNoteList release={releaseNotes.current} />
+          <Pressable
+            onPress={() => router.push('/release-history')}
+            accessibilityRole="button"
+            accessibilityLabel="Release history"
+            accessibilityHint="Shows notes for the previous five releases"
+            style={({ pressed }) => [
+              styles.centeredAction,
+              { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
+              pressed && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <ThemedText type="subheadlineEmphasized" themeColor="accent">
+              Release history
+            </ThemedText>
+          </Pressable>
         </Section>
 
         <Section
@@ -487,38 +494,26 @@ export default function AboutScreen() {
         </Section>
       </ScrollView>
 
-      {Platform.OS === 'ios' && (
-        <View
-          onLayout={(event) => setCloseBarHeight(event.nativeEvent.layout.height)}
-          style={[
-            styles.closeBar,
-            {
-              backgroundColor: theme.groupedBackground,
-              borderColor: theme.border,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close About"
-            onPress={closeToHome}
-            style={styles.footerClose}>
-            <ThemedText type="subheadlineEmphasized" themeColor="accent">
-              Close
-            </ThemedText>
-          </Pressable>
-        </View>
-      )}
-
-      {/* The app's sheet close control, top right, level with the app icon. */}
-      <Pressable
-        onPress={closeToHome}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-        style={({ pressed }) => [styles.close, pressed && styles.pressedIcon]}>
-        <Icon name="xmark.circle.fill" size={CLOSE_ICON_SIZE} tintColor={theme.textSecondary} />
-      </Pressable>
+      <View
+        onLayout={(event) => setCloseBarHeight(event.nativeEvent.layout.height)}
+        style={[
+          styles.closeBar,
+          {
+            backgroundColor: theme.groupedBackground,
+            borderColor: theme.border,
+            paddingBottom: Math.max(insets.bottom, Spacing.two),
+          },
+        ]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close About"
+          onPress={closeToHome}
+          style={styles.centeredAction}>
+          <ThemedText type="subheadlineEmphasized" themeColor="accent">
+            Close
+          </ThemedText>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -674,16 +669,16 @@ const styles = StyleSheet.create({
     right: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  footerClose: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  close: { position: 'absolute', top: Spacing.five, right: Spacing.four },
+  centeredAction: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  close: { position: 'absolute', top: 0, end: 0 },
   content: { paddingTop: Spacing.five, paddingHorizontal: Spacing.four, gap: Spacing.four },
   // Leading-aligned like the app's other sheets: the icon, then the name and version beside it.
-  // Right padding keeps the text clear of the close button floating at the top right.
+  // Keep the header’s Close button clear of both the version and the notes as they scroll.
   hero: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
-    paddingRight: Spacing.five,
+    paddingEnd: Spacing.five,
   },
   heroText: { flex: 1, gap: Spacing.half },
   guideLink: { textDecorationLine: 'underline' },

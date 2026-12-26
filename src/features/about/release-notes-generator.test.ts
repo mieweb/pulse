@@ -105,10 +105,56 @@ describe('build-time release notes', () => {
     commit('docs: Update the guide');
 
     expect(collectReleaseNotes({ version: '1.1.0', cwd: repo }).current?.notes).toEqual([
-      'Preserve audio when sharing',
-      'Record your screen as a clip',
-      'Insert clips at the playhead',
+      { text: 'Preserve audio when sharing', pullRequests: [15, 14] },
+      { text: 'Record your screen as a clip', pullRequests: [13] },
+      { text: 'Insert clips at the playhead', pullRequests: [12] },
     ]);
+  });
+
+  it('bundles the build README, matching highlights to each release and retaining later changes', () => {
+    commit('Initial app');
+    tag('3.0.0');
+    commit('fix: Update playback (#10)');
+    tag('3.1.0');
+    commit('feat: Internal setup (#11)');
+    commit('feat: Original implementation (#12)');
+    git('checkout', '-b', 'feature');
+    commit('Plan a gesture that did not ship');
+    git('checkout', 'main');
+    git('merge', '--no-ff', 'feature', '-m', 'Merge pull request #13 from team/player');
+
+    const link = (id: number) => `[#${id}](https://github.com/mieweb/pulse/pull/${id})`;
+    writeFileSync(
+      join(repo, 'README.md'),
+      `<!-- release-notes:start -->
+### 3.2.0
+- Close Player with ×. ${link(12)} ${link(13)}
+- Watch a reply. ${link(13)}
+- Wrong release. ${link(10)}
+- Partly unmerged. ${link(12)} ${link(99)}
+- Wrong label. [#25](https://github.com/mieweb/pulse/pull/13)
+- Other site. [#13](https://example.com/pull/13)
+<details>
+### 3.1.0
+- Resume playback. ${link(10)}
+</details>
+<!-- release-notes:end -->
+- Ignore unrelated text. ${link(10)}`,
+    );
+    git('add', 'README.md');
+    commit('chore(release): 3.2.0');
+    tag('3.2.0');
+    const built = commit('fix: Keep captions visible (#14)');
+    writeFileSync(join(repo, 'README.md'), 'Later edits');
+    git('add', 'README.md');
+    commit('docs: Change the README');
+    const result = collectReleaseNotes({ version: '3.2.0', cwd: repo, commit: built });
+    expect(result.current?.notes).toEqual([
+      { text: 'Keep captions visible', pullRequests: [14] },
+      { text: 'Close Player with ×.', pullRequests: [12, 13] },
+      { text: 'Watch a reply.', pullRequests: [13] },
+    ]);
+    expect(result.history[0].notes).toEqual([{ text: 'Resume playback.', pullRequests: [10] }]);
   });
 
   it('never labels the full repository log as a release when a boundary is missing', () => {
