@@ -2,7 +2,8 @@ import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 
-import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
+import { usePlayerBack, usePlayerNavigation } from '@/shell/standalone/player-dismiss';
+import { Player, PlayerMessage } from '@/shell/standalone/player';
 import { exampleBeats, type ExampleBeat } from '@/shell/standalone/example-beats';
 
 type Example = { uri: string; beats: ExampleBeat[] };
@@ -16,6 +17,8 @@ async function loadExample(): Promise<Example> {
 }
 
 export default function ExampleRoute() {
+  const back = usePlayerBack();
+  const controls = usePlayerNavigation();
   const [example, setExample] = useState<Example | 'error'>();
   useEffect(() => {
     if (!example) void loadExample().then(setExample, () => setExample('error'));
@@ -23,8 +26,15 @@ export default function ExampleRoute() {
 
   if (example === 'error')
     return (
-      <PlayerMessage message="Couldn’t open the example." retry={() => setExample(undefined)} />
+      <PlayerMessage
+        back={back}
+        onClose={controls.close}
+        message="Couldn’t open the example."
+        retry={() => setExample(undefined)}
+      />
     );
-  if (!example) return <PlayerMessage />;
-  return <WatchPlayer {...example} onError={() => setExample('error')} />;
+  if (!example) return <PlayerMessage back={back} onClose={controls.close} />;
+  return (
+    <Player {...example} back={back} controls={controls} onError={() => setExample('error')} />
+  );
 }

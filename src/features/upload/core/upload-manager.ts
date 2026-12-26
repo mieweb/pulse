@@ -122,11 +122,11 @@ const IDLE: LiveUploadState = { status: 'idle' };
 export type CopyLink = (url: string, isCurrent: () => boolean) => Promise<boolean>;
 
 /**
- * A finished upload's watch link. A shareable one is kept across restarts: a read-only view link
+ * A finished upload's playback link. A shareable one is kept across restarts: a read-only view link
  * (protocol 2.2) until it expires, or the plain link from a server without tokens, which carries
  * no secret. A Vault with no public link can still complete a paired upload.
  */
-export type WatchLink = {
+export type PlaybackLink = {
   url: string;
   /** When it stops working, in ms since the epoch; `null` if unknown (tokenless or opaque). */
   expiresAt: number | null;
@@ -154,7 +154,7 @@ function saveDeliveryReceipt(
   slot: string,
   destination: Destination,
   { at, returnTo }: FinishedDelivery,
-  link: Pick<WatchLink, 'url' | 'expiresAt'> | null,
+  link: Pick<PlaybackLink, 'url' | 'expiresAt'> | null,
 ): Promise<void> {
   return setSavedLink(slot, {
     url: link?.url ?? null,
@@ -171,7 +171,7 @@ function saveDeliveryReceipt(
 }
 
 /** Whether `link` still opens at `now` (ms since the epoch). */
-export function isLinkLive(link: WatchLink | null, now: number): link is WatchLink {
+export function isLinkLive(link: PlaybackLink | null, now: number): link is PlaybackLink {
   return link !== null && (link.expiresAt === null || link.expiresAt > now);
 }
 
@@ -268,8 +268,8 @@ class BackgroundUploadManager {
   private readonly paused = new Map<string, PublishTransfer>();
   private readonly controllers = new Map<string, AbortController>();
   private readonly created = new Map<string, string[]>();
-  private readonly watchLinks = new Map<string, WatchLink>();
-  private readonly announcing = new Map<string, WatchLink | null>();
+  private readonly playbackLinks = new Map<string, PlaybackLink>();
+  private readonly announcing = new Map<string, PlaybackLink | null>();
   private readonly announcements = new Map<string, UploadAnnouncement>();
   private announcementSeq = 0;
   /** Drafts with a claim in flight, so a double tap uploads once — and a cancel mid-claim sticks. */
@@ -314,14 +314,14 @@ class BackgroundUploadManager {
   readonly getDraftState = (draftId: string): LiveUploadState => this.live.get(draftId) ?? IDLE;
 
   /** The draft's last finished upload's link this session, whether or not it still works. */
-  readonly getWatchLink = (draftId: string): WatchLink | null => {
-    const link = this.watchLinks.get(draftId);
+  readonly getPlaybackLink = (draftId: string): PlaybackLink | null => {
+    const link = this.playbackLinks.get(draftId);
     return link?.shareable ? link : null;
   };
 
-  private setWatchLink(draftId: string, link: WatchLink | null): void {
-    if (link) this.watchLinks.set(draftId, link);
-    else this.watchLinks.delete(draftId);
+  private setPlaybackLink(draftId: string, link: PlaybackLink | null): void {
+    if (link) this.playbackLinks.set(draftId, link);
+    else this.playbackLinks.delete(draftId);
   }
 
   /** The draft's last finished upload the user was told about this session, if any. */
@@ -436,7 +436,7 @@ class BackgroundUploadManager {
           continue;
         }
         if (link.url) {
-          this.watchLinks.set(draftId, {
+          this.playbackLinks.set(draftId, {
             url: link.url,
             expiresAt: link.expiresAt,
             shareable: true,
@@ -767,7 +767,7 @@ class BackgroundUploadManager {
         throw new UploadStoppedError(STOPPED_MESSAGE[compat.reason]);
       }
       await this.uploadPulse(run, acceptsSingleFileMp4(compat));
-      const direct: WatchLink = {
+      const direct: PlaybackLink = {
         url: artifactUrl(destination.server, destination.artifactId),
         expiresAt: null,
         shareable: destination.token === null,
@@ -796,7 +796,7 @@ class BackgroundUploadManager {
         void discard(run.created, destination.token);
         return;
       }
-      this.setWatchLink(draftId, link);
+      this.setPlaybackLink(draftId, link);
       this.setLive(draftId, IDLE);
       uploadLog.info(`${draftLabel(draftId)}: uploaded in ${formatSeconds(Date.now() - started)}`);
       // Off the drain, so a slow server holds up nothing.
@@ -855,7 +855,7 @@ class BackgroundUploadManager {
       checkPublishCancelled(signal);
       if (!(await markUploaded(draftId, destination.artifactId, slot))) return;
       const link = view ? { ...view, shareable: true } : null;
-      this.setWatchLink(draftId, link);
+      this.setPlaybackLink(draftId, link);
       retire();
       this.setLive(draftId, IDLE);
       void this.announceFinish(draftId, destination, link, false, finished);
@@ -914,7 +914,7 @@ class BackgroundUploadManager {
   private async announceFinish(
     draftId: string,
     destination: Destination,
-    direct: WatchLink | null,
+    direct: PlaybackLink | null,
     viewLinks: boolean,
     finished: FinishedDelivery,
   ): Promise<void> {
@@ -948,9 +948,9 @@ class BackgroundUploadManager {
   private async shareableLink(
     draftId: string,
     destination: Destination,
-    direct: WatchLink,
+    direct: PlaybackLink,
     finished: FinishedDelivery,
-  ): Promise<WatchLink | null> {
+  ): Promise<PlaybackLink | null> {
     const viewLink = await requestViewLink({
       server: destination.server,
       artifactId: destination.artifactId,
@@ -959,8 +959,8 @@ class BackgroundUploadManager {
     });
     if (!viewLink || viewLink === 'forbidden' || this.announcing.get(draftId) !== direct)
       return null;
-    const link: WatchLink = { ...viewLink, shareable: true };
-    this.watchLinks.set(draftId, link);
+    const link: PlaybackLink = { ...viewLink, shareable: true };
+    this.playbackLinks.set(draftId, link);
     this.emit();
     const slot = publishedLinkSlot(draftId);
     if (slot) await saveDeliveryReceipt(slot, destination, finished, viewLink).catch(() => {});

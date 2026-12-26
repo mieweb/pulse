@@ -7,8 +7,8 @@ export function isReplyTime(value: unknown): value is number {
   );
 }
 
-/** The public Watch page, native link and thread transport accept the same two fields. */
-export function watchCredentials(parameters: string) {
+/** The public player page, native link and thread transport accept the same two fields. */
+export function playbackCredentials(parameters: string) {
   const match =
     /^id=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})&token=([A-Za-z0-9._-]{1,4096})$/.exec(
       parameters,

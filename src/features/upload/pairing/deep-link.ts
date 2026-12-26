@@ -7,7 +7,7 @@ import { DRAFT_NAME_MAX_LENGTH } from '@/utils/draft-name';
 
 import { parseAllowedUrl } from './allowed-url';
 import { readNativeReturnUrl } from './native-return';
-import { isWatchLink } from './watch-link';
+import { isPlayerLink } from './player-link';
 
 // Bump when the pairing link shape changes incompatibly — a client that
 // doesn't recognize `v` refuses the link outright instead of misparsing it.
@@ -121,7 +121,7 @@ export function pairingLinkParams(url: string, linkHost?: string | null): string
     isDesktopLink(url) ||
     isNearbyLink(url) ||
     url === MP4_EXAMPLE_URL ||
-    isWatchLink(url, linkHost)
+    isPlayerLink(url, linkHost)
   )
     return null;
   // The guide's public links share the original pairing scheme. Reserve only its

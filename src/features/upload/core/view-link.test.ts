@@ -19,7 +19,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('requestViewLink', () => {
-  it('asks with the pairing token and builds a watch link from the view token', async () => {
+  it('asks with the pairing token and builds a playback link from the view token', async () => {
     const { fetchImpl, calls } = fetchAnswering(() =>
       json({ token: 'read/only+token', expiresAt: 2_000_000_000 }),
     );

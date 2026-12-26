@@ -33,7 +33,7 @@ import { destinationsSheetOptions } from '@/features/upload/pairing/destinations
 import { pairingSheetOptions } from '@/features/upload/pairing/pairing-sheet';
 import { LINK_HOST } from '@/features/upload/pairing/link-host';
 import { poolProvider } from '@/features/upload/pairing/pool-provider';
-import { isWatchLink, sharedPlaybackUrl } from '@/features/upload/pairing/watch-link';
+import { isPlayerLink, sharedPlaybackUrl } from '@/features/upload/pairing/player-link';
 import { UploadDeepLinkProvider } from '@/features/upload/pairing/upload-deep-link-provider';
 import { useThemeMode } from '@/hooks/use-theme';
 import { LockedCaptureLifecycle } from '@/shell/standalone/locked-camera/lifecycle';
@@ -45,7 +45,7 @@ import { tallSheetOptions } from '@/utils/sheet-fit';
 // Replacing a root player with Home can otherwise strand the first-run welcome over later links.
 function launchesPlayer() {
   const url = getLinkingURL();
-  return url === MP4_EXAMPLE_URL || (url && isWatchLink(url, LINK_HOST));
+  return url === MP4_EXAMPLE_URL || (url && isPlayerLink(url, LINK_HOST));
 }
 export const unstable_settings = launchesPlayer() ? { anchor: 'index' } : {};
 
@@ -138,7 +138,7 @@ function ThemedNavigation() {
             />
             <Stack.Screen name="export" options={fullScreen} />
             <Stack.Screen name="mp4-example" options={fullScreen} />
-            <Stack.Screen name="watch" options={fullScreen} />
+            <Stack.Screen name="player" options={fullScreen} />
             <Stack.Screen name="editor" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen name="ai-edit" options={{ ...fullScreen, gestureEnabled: false }} />
             <Stack.Screen

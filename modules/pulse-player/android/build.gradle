@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.pulseplayer'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.pulseplayer'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

@@ -11,7 +11,7 @@ import { videoReplyTarget } from '@/features/upload/core/video-replies';
 
 import { isSpentLink } from './destination-options';
 import { DestinationSelector } from './destination-selector';
-import { shareUploadLink, watchUpload } from './link-actions';
+import { shareUploadLink, playUpload } from './link-actions';
 import { webReturn } from './link-messages';
 import {
   nativeReturnFor,
@@ -104,7 +104,7 @@ export function usePoolTargets(draftId: string): UploadTargets {
     },
     nativeReturn: nativeReturnFor(draft, () => draftPlaceQuery(draftId).get(), Linking.openURL),
     webReturn,
-    watch: watchUpload,
+    openPlayer: playUpload,
     share: shareUploadLink,
   };
 }

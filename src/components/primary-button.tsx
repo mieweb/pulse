@@ -36,7 +36,7 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
 /**
  * The app's one primary button: 52 pt tall (it grows with large text instead of clipping it),
  * radius 14, a semibold label. Paired actions sit side by side in one row, each with `flex: 1`
- * (export's Watch | Share link, On-device AI's Cancel | Use).
+ * (export's Player | Share link, On-device AI's Cancel | Use).
  */
 export function PrimaryButton({
   label,

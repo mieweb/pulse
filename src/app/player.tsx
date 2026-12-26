@@ -3,17 +3,34 @@ import { useEffect, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
-import { clearPlayback, playbackUrl } from '@/features/upload/pairing/watch-link';
-import { WatchPlayer, PlayerMessage } from '@/shell/standalone/watch-player';
+import { clearPlayback, playbackUrl } from '@/features/upload/pairing/player-link';
+import {
+  usePlayerBack,
+  usePlayerNavigation,
+  type PlayerBack,
+} from '@/shell/standalone/player-dismiss';
+import { Player, PlayerMessage } from '@/shell/standalone/player';
 import type { ExampleBeat } from '@/shell/standalone/example-beats';
 import { publishedBeats } from '@/shell/standalone/published-beats';
 
-export default function WatchRoute() {
+export default function PlayerRoute() {
   const { request, playOnOpen } = useLocalSearchParams<{ request?: string; playOnOpen?: string }>();
-  return <Watch key={request} request={request} playOnOpen={playOnOpen === '1'} />;
+  const back = usePlayerBack();
+  return (
+    <PlaybackRequest key={request} back={back} request={request} playOnOpen={playOnOpen === '1'} />
+  );
 }
 
-function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean }) {
+function PlaybackRequest({
+  back,
+  request,
+  playOnOpen,
+}: {
+  back: PlayerBack;
+  request?: string;
+  playOnOpen: boolean;
+}) {
+  const controls = usePlayerNavigation();
   const [uri] = useState(() => playbackUrl(request));
   const [beats, setBeats] = useState<ExampleBeat[]>([]);
   const [failed, setFailed] = useState(false);
@@ -29,10 +46,19 @@ function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean 
     return () => controller.abort();
   }, [uri, failed]);
 
-  if (!uri) return <PlayerMessage message="This playback link is incomplete or invalid." />;
+  if (!uri)
+    return (
+      <PlayerMessage
+        back={back}
+        onClose={controls.close}
+        message="This playback link is incomplete or invalid."
+      />
+    );
   if (failed)
     return (
       <PlayerMessage
+        back={back}
+        onClose={controls.close}
         message={
           browserFailed
             ? 'Couldn’t open the video in your browser.'
@@ -50,6 +76,13 @@ function Watch({ request, playOnOpen }: { request?: string; playOnOpen: boolean 
       </PlayerMessage>
     );
   return (
-    <WatchPlayer uri={uri} beats={beats} playOnOpen={playOnOpen} onError={() => setFailed(true)} />
+    <Player
+      uri={uri}
+      beats={beats}
+      playOnOpen={playOnOpen}
+      back={back}
+      controls={controls}
+      onError={() => setFailed(true)}
+    />
   );
 }

@@ -469,10 +469,10 @@ export function DraftsScreen({
                     ? undefined
                     : () => setEditingDraftId(item.id)
                 }
-                menu={(watchLink) => (
+                menu={(playbackLink) => (
                   <DraftMenu
                     draftId={item.id}
-                    watchLink={watchLink}
+                    playbackLink={playbackLink}
                     uploading={item.uploadStatus === 'uploading'}
                     besidePill={item.uploadStatus === 'uploaded'}
                     onRename={() => setEditingDraftId(item.id)}

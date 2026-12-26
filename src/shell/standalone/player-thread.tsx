@@ -1,26 +1,27 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
-import { watchReplies } from '@/db/drafts';
+import { playerReplies } from '@/db/drafts';
 import { CommandButton } from '@/features/editor/editor-controls';
 import {
   isPublicVideo,
   loadVideoReplies,
   registerReplySource,
 } from '@/features/upload/core/video-replies';
-import { preparePlayback } from '@/features/upload/pairing/watch-link';
+import { preparePlayback } from '@/features/upload/pairing/player-link';
 import { formatCount, formatDuration } from '@/utils/format';
 import type { ExampleBeat } from './example-beats';
-import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
 import { applyReplyPage, type SharedThread, threadEntries } from './thread-entries';
 
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
-export function WatchThread({
+export function PlayerThread({
+  maxWidth,
+  gestureExclusion,
   uri,
   preparing,
   ready,
@@ -29,10 +30,12 @@ export function WatchThread({
   current,
   expanded,
   onExpand,
-  onSeek,
+  onSelect,
   bottom,
   height,
 }: {
+  maxWidth: number;
+  gestureExclusion: ReactNode;
   uri: string;
   preparing: boolean;
   ready: boolean;
@@ -41,17 +44,17 @@ export function WatchThread({
   current: number;
   expanded: boolean;
   onExpand: (expanded: boolean) => void;
-  onSeek: (ms: number) => void;
+  onSelect: (ms: number, openReply?: () => void) => void;
   bottom: number;
   height: number;
 }) {
-  const [drafts, setDrafts] = useState<ReturnType<typeof watchReplies>>([]);
+  const [drafts, setDrafts] = useState<ReturnType<typeof playerReplies>>([]);
   const [shared, setShared] = useState<SharedThread | null>(null);
   const [request, setRequest] = useState<{ before?: number } | null>(null);
   const publicVideo = isPublicVideo(uri);
   useScreenFocusEffect(
     useCallback(() => {
-      setDrafts(watchReplies(replySource(uri)));
+      setDrafts(playerReplies(replySource(uri)));
       if (publicVideo) setRequest({});
     }, [uri, publicVideo]),
   );
@@ -76,7 +79,7 @@ export function WatchThread({
     [beats, drafts, shared, durationMs],
   );
   const { fontScale } = useWindowDimensions();
-  if (preparing) return null;
+  if (preparing || (!entries.length && !publicVideo)) return null;
   const replyCount = entries.length - beats.length;
   const more = shared?.nextBefore !== undefined;
   const compact = fontScale > 1.3;
@@ -96,7 +99,15 @@ export function WatchThread({
         : 'Beats'
     : (beats[current]?.title ?? (replyCount ? null : 'Replies'));
   return (
-    <View key={fontScale} style={[styles.panel, { bottom }, expanded && styles.open]}>
+    <View
+      key={fontScale}
+      style={[
+        styles.panel,
+        { bottom, maxWidth: expanded ? Math.min(480, maxWidth) : maxWidth },
+        expanded && styles.open,
+      ]}>
+      {/* Higher Android Back sensitivity can extend past the reported gesture insets. */}
+      {gestureExclusion}
       {expanded && (
         <FlatList
           style={{ maxHeight: height }}
@@ -158,17 +169,22 @@ export function WatchThread({
                   accessibilityState={{ selected, disabled: !ready }}
                   disabled={!ready}
                   onPress={() => {
-                    onSeek(item.startMs);
-                    if ('sharedIndex' in item && shared) {
+                    if ('beat' in item) onSelect(item.startMs);
+                    else if ('sharedIndex' in item && shared) {
                       // A push keeps the paused parent underneath its reply, even for
-                      // two consecutive Watch screens. Only the opaque request enters history.
-                      const request = preparePlayback(shared.replies[item.sharedIndex].url);
-                      router.push({ pathname: '/watch', params: { request, playOnOpen: '1' } });
-                    } else if ('draftId' in item)
-                      router.push({
-                        pathname: '/editor',
-                        params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
+                      // two consecutive player screens. Only the opaque request enters history.
+                      onSelect(item.startMs, () => {
+                        const request = preparePlayback(shared.replies[item.sharedIndex].url);
+                        router.push({ pathname: '/player', params: { request, playOnOpen: '1' } });
                       });
+                    } else if ('draftId' in item) {
+                      onSelect(item.startMs, () => {
+                        router.push({
+                          pathname: '/editor',
+                          params: { draftId: item.draftId, playOnOpen: 'fullScreen' },
+                        });
+                      });
+                    }
                   }}>
                   <View style={styles.name}>
                     <Text numberOfLines={2} style={[styles.text, selected && styles.selected]}>
@@ -191,8 +207,8 @@ export function WatchThread({
                     style={styles.seek}
                     disabled={!ready}
                     accessibilityRole="button"
-                    accessibilityLabel={'Watch original at ' + time}
-                    onPress={() => onSeek(item.startMs)}>
+                    accessibilityLabel={'Go to original at ' + time}
+                    onPress={() => onSelect(item.startMs)}>
                     <Text maxFontSizeMultiplier={MaxTextScale} style={[styles.time, styles.link]}>
                       {time}
                     </Text>
@@ -204,50 +220,41 @@ export function WatchThread({
         />
       )}
       <View style={styles.row}>
-        <CommandButton
-          icon="chevron.left"
-          label="Close video"
-          onPress={closeToHome}
-          tintColor="#fff"
-          testID="watch.close"
-        />
-        {(entries.length > 0 || publicVideo) && (
-          <Pressable
-            testID="watch.thread"
-            style={styles.toggle}
-            accessibilityRole="button"
-            disabled={!expanded && !ready}
-            accessibilityState={{ expanded, disabled: !expanded && !ready }}
-            accessibilityLabel={[
-              expanded ? 'Collapse' : 'Show',
-              'beats and replies',
-              title,
-              replyCount ? count : null,
-            ]
-              .filter(Boolean)
-              .join(', ')}
-            onPress={() => onExpand(!expanded)}>
-            {!!title && (
-              <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.text}>
-                {title}
+        <Pressable
+          testID="player.thread"
+          style={styles.toggle}
+          accessibilityRole="button"
+          disabled={!expanded && !ready}
+          accessibilityState={{ expanded, disabled: !expanded && !ready }}
+          accessibilityLabel={[
+            expanded ? 'Collapse' : 'Show',
+            'beats and replies',
+            title,
+            replyCount ? count : null,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          onPress={() => onExpand(!expanded)}>
+          {!!title && (
+            <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.text}>
+              {title}
+            </Text>
+          )}
+          {replyCount > 0 && (
+            <>
+              <Icon name="text.bubble" size={15} tintColor="#fff" />
+              <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
+                {compact ? number : count}
               </Text>
-            )}
-            {replyCount > 0 && (
-              <>
-                <Icon name="text.bubble" size={15} tintColor="#fff" />
-                <Text numberOfLines={1} maxFontSizeMultiplier={MaxTextScale} style={styles.count}>
-                  {compact ? number : count}
-                </Text>
-              </>
-            )}
-            <Icon name={expanded ? 'chevron.down' : 'chevron.up'} size={15} tintColor="#fff" />
-          </Pressable>
-        )}
+            </>
+          )}
+          <Icon name={expanded ? 'chevron.down' : 'chevron.up'} size={15} tintColor="#fff" />
+        </Pressable>
         {expanded && publicVideo && (
           <CommandButton
             icon="arrow.clockwise"
             label="Refresh replies"
-            testID="watch.refreshReplies"
+            testID="player.refreshReplies"
             disabled={!!request}
             onPress={() => setRequest({})}
             tintColor="#fff"
@@ -262,12 +269,11 @@ const styles = StyleSheet.create({
   panel: {
     position: 'absolute',
     alignSelf: 'center',
-    maxWidth: '92%',
     backgroundColor: 'rgba(17,17,19,0.82)',
     borderRadius: 22,
     overflow: 'hidden',
   },
-  open: { width: '92%', maxWidth: 480, backgroundColor: 'rgba(17,17,19,0.94)' },
+  open: { width: '100%', backgroundColor: 'rgba(17,17,19,0.94)' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   toggle: {
     flexDirection: 'row',

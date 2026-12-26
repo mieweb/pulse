@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { useNow } from '@/hooks/use-now';
 
 import { EXPIRY_CHECK_INTERVAL_MS } from './capability-token';
-import { isLinkLive, type UploadAnnouncement, type WatchLink, uploads } from './upload-manager';
+import { isLinkLive, type UploadAnnouncement, type PlaybackLink, uploads } from './upload-manager';
 import type { LiveUploadState } from './types';
 
 /**
@@ -22,18 +22,18 @@ export function useDraftUploadState(draftId: string): LiveUploadState {
 }
 
 /**
- * The draft's watch link while it still opens (see `WatchLink`), re-checked on a timer so an
+ * The draft's playback link while it still opens (see `PlaybackLink`), re-checked on a timer so an
  * expiring link drops out on its own. `null` otherwise.
  */
-export function useWatchLink(draftId: string | null): WatchLink | null {
+export function usePlaybackLink(draftId: string | null): PlaybackLink | null {
   const now = useNow(EXPIRY_CHECK_INTERVAL_MS);
-  return useWatchLinkAt(draftId, now);
+  return usePlaybackLinkAt(draftId, now);
 }
 
 /** Draft rows share the library's clock instead of starting one timer per card. */
-export function useWatchLinkAt(draftId: string | null, now: number): WatchLink | null {
+export function usePlaybackLinkAt(draftId: string | null, now: number): PlaybackLink | null {
   const getSnapshot = useCallback(
-    () => (draftId ? uploads.getWatchLink(draftId) : null),
+    () => (draftId ? uploads.getPlaybackLink(draftId) : null),
     [draftId],
   );
   const link = useSyncExternalStore(uploads.subscribe, getSnapshot);

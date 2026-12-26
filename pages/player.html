@@ -9,7 +9,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src https://pulse.os.mieweb.org/pulsevault/artifacts/" />
     <meta name="color-scheme" content="dark" />
-    <title>Watch a shared video · Pulse Camera</title>
+    <title>Video player · Pulse Camera</title>
     <link rel="icon" href="assets/icon.png" />
     <link rel="stylesheet" href="styles.css" />
     <style>
@@ -102,11 +102,11 @@
     <main>
       <header><img src="assets/icon.png" alt="" width="32" height="32" />Pulse Camera</header>
       <h1 id="title">Shared video</h1>
-      <noscript><p class="error">Enable JavaScript to open this watch link.</p></noscript>
+      <noscript><p class="error">Enable JavaScript to play this video.</p></noscript>
       <p id="invalid" class="error" hidden>
-        Ask the person who shared this video to send the full watch link.
+        Ask the person who shared this video to send the complete link.
       </p>
-      <div id="watch" hidden>
+      <div id="player" hidden>
         <video
           id="video"
           class="player"
@@ -123,6 +123,6 @@
         </div>
       </div>
     </main>
-    <script src="watch.js"></script>
+    <script src="player.js"></script>
   </body>
 </html>

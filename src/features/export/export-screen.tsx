@@ -82,7 +82,7 @@ import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useUploadTargets } from '@/features/upload/core/target-provider';
 import { uploads } from '@/features/upload/core/upload-manager';
 import { useUpload } from '@/features/upload/core/use-upload';
-import { useUploadAnnouncement, useWatchLink } from '@/features/upload/core/use-uploads';
+import { useUploadAnnouncement, usePlaybackLink } from '@/features/upload/core/use-uploads';
 import { exportPreviewSize } from '@/features/export/preview-layout';
 import { useExportPlayback } from '@/features/export/use-export-playback';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
@@ -318,8 +318,8 @@ export function ExportScreen({
   const [seqAtOpen] = useState(() => (draftId ? (uploads.getAnnouncement(draftId)?.seq ?? 0) : 0));
   const justFinished = announcement && announcement.seq > seqAtOpen ? announcement : null;
   // Keep the read-only link available when Export is reopened, including after a restart.
-  const watchLink = useWatchLink(pool && !uploading ? draftId || null : null);
-  const finished = watchLink?.shareable ? watchLink : null;
+  const playbackLink = usePlaybackLink(pool && !uploading ? draftId || null : null);
+  const finished = playbackLink?.shareable ? playbackLink : null;
   // The host page a place's link came from, to go back to once the upload is in. It rides the
   // upload's announcement, so it is still here after this screen was left and opened again while
   // the upload ran. The playback link can remain available after the browser return offer expires.
@@ -915,11 +915,11 @@ export function ExportScreen({
           <>
             <PrimaryButton
               variant="card"
-              label="Watch"
+              label="Player"
               icon="play.fill"
-              onPress={() => void targets.watch(finished.url)}
+              onPress={() => void targets.openPlayer(finished.url)}
               style={styles.footerButton}
-              testID="export.watch"
+              testID="export.player"
             />
             <PrimaryButton
               label="Share link"

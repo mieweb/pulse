@@ -8,8 +8,8 @@ import { ThemedText } from '@/components/themed-text';
 import { CardShadow, MaxTextScale, Radius, Spacing } from '@/constants/theme';
 import { draftDisplayName } from '@/db/drafts';
 import { shareUploadLink } from '@/features/upload/pairing/link-actions';
-import type { WatchLink } from '@/features/upload/core/upload-manager';
-import { useDraftUploadState, useWatchLinkAt } from '@/features/upload/core/use-uploads';
+import type { PlaybackLink } from '@/features/upload/core/upload-manager';
+import { useDraftUploadState, usePlaybackLinkAt } from '@/features/upload/core/use-uploads';
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useTheme } from '@/hooks/use-theme';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
@@ -45,10 +45,10 @@ type Props = {
   onPausedPress: () => void;
   onLongPress?: () => void;
   /**
-   * The ⋯ menu (draft-menu.tsx), shown after the link button, given the draft's watch link: the
+   * The ⋯ menu (draft-menu.tsx), shown after the link button, given the draft's playback link: the
    * card looks up the most recent shareable publication for both the button and the menu.
    */
-  menu?: (watchLink: WatchLink | null) => ReactNode;
+  menu?: (playbackLink: PlaybackLink | null) => ReactNode;
   /** Fires once when editing ends (keyboard done or blur) with the trimmed name. */
   onSubmitName?: (name: string) => void;
 };
@@ -87,7 +87,7 @@ export function DraftCard({
   const uploading = live.status !== 'idle' || uploadStatus === 'uploading';
   const blocked = uploading && !paused;
   const uploadProgress = live.status === 'uploading' ? live.progress : 0;
-  const link = useWatchLinkAt(uploading ? null : id, now);
+  const link = usePlaybackLinkAt(uploading ? null : id, now);
 
   return (
     <View
@@ -210,7 +210,7 @@ export function DraftCard({
  * Open the system share sheet for the last usable playback URL. The icon is the same size
  * as the adjacent menu so both fit a small phone without squeezing the project name.
  */
-function LinkButton({ link, name }: { link: WatchLink; name: string | null }) {
+function LinkButton({ link, name }: { link: PlaybackLink; name: string | null }) {
   const theme = useTheme();
   const { url } = link;
   return (

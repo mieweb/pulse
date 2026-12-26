@@ -1,13 +1,13 @@
 import type { MenuAction } from '@/components/action-menu';
-import { watchUpload } from '@/features/upload/pairing/link-actions';
-import { uploads, type WatchLink } from '@/features/upload/core/upload-manager';
+import { playUpload } from '@/features/upload/pairing/link-actions';
+import { uploads, type PlaybackLink } from '@/features/upload/core/upload-manager';
 
 export type DraftMenuProps = {
   draftId: string;
   /** An uploading draft is LOCKED (see `assertNotUploading`): Cancel is its only action. */
   uploading: boolean;
-  /** The draft's live watch link, from the card (`null` if it has none). */
-  watchLink: WatchLink | null;
+  /** The draft's live playback link, from the card (`null` if it has none). */
+  playbackLink: PlaybackLink | null;
   onRename: () => void;
   shared?: boolean;
   onCollaborate?: () => void;
@@ -22,7 +22,7 @@ export type DraftMenuProps = {
 export function draftMenuActions({
   draftId,
   uploading,
-  watchLink,
+  playbackLink,
   onRename,
   shared,
   onCollaborate,
@@ -30,8 +30,7 @@ export function draftMenuActions({
   onDuplicate,
   onDelete,
 }: DraftMenuProps): MenuAction[] {
-  // An uploaded draft whose card offers Share (a link safe to share) also gets Watch here; one
-  // carrying the upload token is Watch on the card already. Only while the link still opens.
+  // Only offer the player for a live, shareable link.
   if (uploading) {
     return [
       {
@@ -45,13 +44,13 @@ export function draftMenuActions({
   if (onRecover)
     return [{ key: 'recover', label: 'Recover draft', icon: 'doc.on.doc', onPress: onRecover }];
   return [
-    ...(watchLink?.shareable
+    ...(playbackLink?.shareable
       ? [
           {
-            key: 'watch',
-            label: 'Watch',
+            key: 'player',
+            label: 'Player',
             icon: 'play.fill',
-            onPress: () => void watchUpload(watchLink.url),
+            onPress: () => void playUpload(playbackLink.url),
           } satisfies MenuAction,
         ]
       : []),

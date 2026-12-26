@@ -1,4 +1,4 @@
-import { useEvent, useEventListener } from 'expo';
+import { requireNativeView, requireOptionalNativeModule, useEvent, useEventListener } from 'expo';
 import { router, useIsFocused } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -36,15 +36,26 @@ import { useTheme } from '@/hooks/use-theme';
 import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
-import { closeToHome } from './navigation';
 import { replySource } from './reply-source';
-import { WatchThread } from './watch-thread';
+import { PlayerScreen, type PlayerBack, type usePlayerNavigation } from './player-dismiss';
+import { PlayerThread } from './player-thread';
+
+const GestureExclusion =
+  Platform.OS === 'android' && requireOptionalNativeModule('PulsePlayerGestureExclusion')
+    ? requireNativeView<
+        ViewProps & { onGestureInset: (event: { nativeEvent: { inset: number } }) => void }
+      >('PulsePlayerGestureExclusion')
+    : null;
 
 export function PlayerMessage({
+  back,
+  onClose,
   message,
   retry,
   children,
 }: {
+  back: PlayerBack;
+  onClose: () => void;
   message?: string;
   retry?: () => void;
   children?: ReactNode;
@@ -52,8 +63,9 @@ export function PlayerMessage({
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   return (
-    <View
-      onAccessibilityEscape={closeToHome}
+    <PlayerScreen
+      back={back}
+      onClose={onClose}
       style={[
         styles.message,
         { backgroundColor: theme.groupedBackground, paddingBottom: insets.bottom + Spacing.two },
@@ -65,14 +77,23 @@ export function PlayerMessage({
       )}
       {retry && <PrimaryButton label="Try again" onPress={retry} />}
       {children}
-      <CloseButton onClose={closeToHome} label="Close video" />
-    </View>
+      <View style={styles.closeRow}>
+        <CloseButton onClose={onClose} label="Close video" testID="player.close" />
+      </View>
+    </PlayerScreen>
   );
 }
 
-type Movie = { uri: string; beats: ExampleBeat[]; playOnOpen?: boolean; onError: () => void };
+type Movie = {
+  uri: string;
+  beats: ExampleBeat[];
+  playOnOpen?: boolean;
+  onError: () => void;
+  back: PlayerBack;
+  controls: ReturnType<typeof usePlayerNavigation>;
+};
 
-export function WatchPlayer(props: Movie) {
+export function Player(props: Movie) {
   return (
     <ScreenFocusProvider focused={useIsFocused()}>
       <MoviePreview {...props} />
@@ -80,13 +101,15 @@ export function WatchPlayer(props: Movie) {
   );
 }
 
-function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
+function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie) {
+  const { close: onClose, navigate, canAct } = controls;
   const focused = useScreenFocused();
   useStatusBarStyle(focused ? 'hidden' : null);
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const source = replySource(uri);
   const [expanded, setExpanded] = useState(false);
+  const [gestureInset, setGestureInset] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -106,11 +129,15 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     const width = Math.min(viewport.width, viewport.height * aspect);
     return { width, height: width / aspect };
   }, [viewport, aspect]);
+  // Native events can reach JS after a reply has claimed the paused frame.
+  const canControl = useCallback(() => canAct() && !pending.current, [canAct]);
   const { isPlaying, togglePlay } = useExportPlayback(
     player,
     preparing,
     holding ? 2 : rate,
     chooseRate,
+    false,
+    canControl,
   );
   const duration = loaded?.duration || player.duration;
   const totalMs = Number.isFinite(duration) ? Math.round(duration * 1000) : 0;
@@ -121,9 +148,9 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   useEffect(() => {
     if (ready && autoplay.current) {
       autoplay.current = false;
-      player.play();
+      if (canControl()) player.play();
     }
-  }, [player, ready]);
+  }, [canControl, player, ready]);
   const layout = useMemo(
     () => ({ starts: beats.length ? beats.map((b) => b.startMs) : [0], totalMs }),
     [beats, totalMs],
@@ -136,7 +163,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
   const ctl = useMemo(() => movieTransport(player, timeMs, setHolding), [player, timeMs]);
   const current = usePlayheadClip(layout.starts, timeMs, beats.length > 0);
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
-    if (isPlaying) ctl.playbackStarted();
+    if (isPlaying && canControl()) ctl.playbackStarted();
   });
   useEventListener(player, 'timeUpdate', ({ currentTime }) => ctl.update(currentTime));
   useEffect(() => {
@@ -149,24 +176,17 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
       ctl.pause();
     };
   }, [focused, ctl]);
-  const dismiss = useCallback(() => {
-    if (preparing) {
-      pending.current?.abort();
-      pending.current = null;
-      setPreparing(false);
-    } else if (expanded) setExpanded(false);
-    else closeToHome();
-  }, [expanded, preparing]);
-  useEffect(() => {
-    if (!focused || (!expanded && !preparing)) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      dismiss();
-      return true;
-    });
-    return () => sub.remove();
-  }, [focused, expanded, preparing, dismiss]);
+  const close = useCallback(() => {
+    pending.current?.abort();
+    onClose();
+  }, [onClose]);
+  const cancelReply = () => {
+    pending.current?.abort();
+    pending.current = null;
+    setPreparing(false);
+  };
   const reply = async () => {
-    if (!ready || pending.current) return;
+    if (!ready || !canControl()) return;
     ctl.pause();
     const atMs = ctl.replyTimeMs();
     setExpanded(false);
@@ -176,7 +196,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     try {
       const draftId = await createFrameReply(uri, atMs, controller.signal);
       if (draftId && !controller.signal.aborted)
-        router.push({ pathname: '/editor', params: { draftId, view: 'timeline' } });
+        navigate(() => router.push({ pathname: '/editor', params: { draftId, view: 'timeline' } }));
     } catch {
       if (!controller.signal.aborted)
         showToast({
@@ -191,13 +211,17 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
       }
     }
   };
+  const onPlay = () => {
+    if (canControl()) togglePlay();
+  };
   const gestures = usePreviewGestures({
     id: source,
     enabled: ready,
     fullScreen: true,
     focused,
+    canAct: canControl,
     holding,
-    onPlay: ready ? togglePlay : undefined,
+    onPlay: ready ? onPlay : undefined,
     ctl,
     layout,
     viewport,
@@ -205,10 +229,19 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
     controlsHeight,
   });
   const bottom = Math.max(insets.bottom, 12) + controlsHeight + 8;
+  const exclusion = GestureExclusion && focused && (
+    <GestureExclusion
+      onGestureInset={({ nativeEvent }) => setGestureInset(Math.ceil(nativeEvent.inset))}
+      pointerEvents="none"
+      importantForAccessibility="no"
+      style={StyleSheet.absoluteFill}
+    />
+  );
   return (
-    <View
+    <PlayerScreen
+      back={back}
       style={styles.screen}
-      onAccessibilityEscape={dismiss}
+      onClose={close}
       onLayout={({
         nativeEvent: {
           layout: { width, height },
@@ -236,10 +269,12 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
       )}
       {preparing && (
         <View style={[styles.cancel, { bottom }]}>
-          <PrimaryButton label="Cancel reply" onPress={dismiss} />
+          <PrimaryButton label="Cancel reply" onPress={cancelReply} />
         </View>
       )}
-      <WatchThread
+      <PlayerThread
+        maxWidth={Math.min(viewport.width * 0.92, viewport.width - 2 * gestureInset)}
+        gestureExclusion={ready || expanded ? exclusion : null}
         uri={uri}
         preparing={preparing}
         ready={ready}
@@ -256,13 +291,24 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
           if (open) ctl.pause();
           setExpanded(open);
         }}
-        onSeek={(ms) => {
-          ctl.pause();
-          ctl.jumpPreviewTo(ms);
-          setExpanded(false);
+        onSelect={(ms, openReply) => {
+          if (!canControl()) return;
+          const seek = () => {
+            ctl.pause();
+            ctl.jumpPreviewTo(ms);
+            setExpanded(false);
+          };
+          if (openReply) {
+            navigate(() => {
+              seek();
+              openReply();
+            });
+          } else seek();
         }}
       />
       <FullScreenControls
+        scrubberGestureExclusion={exclusion}
+        canAct={canControl}
         ctl={ctl}
         values={{ timeMs }}
         layout={layout}
@@ -273,13 +319,23 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
         onHeight={setControlsHeight}
         zoom={gestures.zoomControls}
         playing={isPlaying}
-        onPlay={togglePlay}
+        onPlay={onPlay}
         rate={rate}
         onRate={chooseRate}
         holding={holding}
+        leadingAction={
+          <CommandButton
+            testID="player.close"
+            icon="xmark"
+            size={22}
+            tintColor="#fff"
+            label="Close video"
+            onPress={close}
+          />
+        }
         action={
           <CommandButton
-            testID="watch.reply"
+            testID="player.reply"
             icon="arrowshape.turn.up.left.fill"
             size={22}
             tintColor="#fff"
@@ -290,7 +346,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError }: Movie) {
           />
         }
       />
-    </View>
+    </PlayerScreen>
   );
 }
 
@@ -302,6 +358,7 @@ const styles = StyleSheet.create({
     gap: Spacing.three,
     paddingHorizontal: Spacing.three,
   },
+  closeRow: { alignSelf: 'stretch', flexDirection: 'row', direction: 'ltr' },
   screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
   cancel: { position: 'absolute', alignSelf: 'center' },
 });

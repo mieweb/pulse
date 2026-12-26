@@ -1,8 +1,8 @@
-import { watchReplyParent } from '@/db/drafts';
+import { playerReplyParent } from '@/db/drafts';
 import { clientHeaders } from './client-identity';
 import { publishFetch } from './publish-chunk';
 import { PUBLIC_VAULT_SERVER } from './publish-reservation';
-import { artifactUrl, isReplyTime, watchCredentials } from './view-link';
+import { artifactUrl, isReplyTime, playbackCredentials } from './view-link';
 
 export type VideoReplyTarget = { artifactId: string; atMs: number; token: string };
 export type VideoReplyPage = {
@@ -14,7 +14,9 @@ export type VideoReplyResult = VideoReplyPage | 'retry' | null;
 const prefix = PUBLIC_VAULT_SERVER + '/artifacts/';
 function credentials(uri: string) {
   if (!uri.startsWith(prefix)) return null;
-  const fields = watchCredentials('id=' + uri.slice(prefix.length).replace('?token=', '&token='));
+  const fields = playbackCredentials(
+    'id=' + uri.slice(prefix.length).replace('?token=', '&token='),
+  );
   if (
     !fields ||
     uri !== artifactUrl(PUBLIC_VAULT_SERVER, fields.artifactId) + '?token=' + fields.token
@@ -42,7 +44,7 @@ export function registerReplySource(uri: string): () => void {
 
 export function videoReplyTarget(draftId: string): VideoReplyTarget | null {
   if (!sources.size) return null;
-  const parent = watchReplyParent(draftId);
+  const parent = playerReplyParent(draftId);
   if (!parent || !isReplyTime(parent.atMs)) return null;
   const active = Array.from(sources)
     .reverse()
@@ -103,7 +105,7 @@ export async function loadVideoReplies(
       if (
         typeof artifactId !== 'string' ||
         typeof token !== 'string' ||
-        !watchCredentials('id=' + artifactId + '&token=' + token) ||
+        !playbackCredentials('id=' + artifactId + '&token=' + token) ||
         artifactId === parent.artifactId ||
         token === parent.token ||
         !isReplyTime(atMs)

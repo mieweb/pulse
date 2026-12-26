@@ -11,7 +11,7 @@ import { publishFetch } from './publish-chunk';
 import { readRetryAfterMs } from './tus-client';
 import type { Destination } from './types';
 import type { VideoReplyTarget } from './video-replies';
-import { artifactUrl, isReplyTime, watchCredentials } from './view-link';
+import { artifactUrl, isReplyTime, playbackCredentials } from './view-link';
 
 export const PUBLIC_VAULT_SERVER = 'https://pulse.os.mieweb.org/pulsevault';
 export const PUBLIC_PULSE_MAX_BYTES = 10 * 1024 * 1024;
@@ -123,7 +123,7 @@ export async function requestPublishReservation(
     reply &&
     (base !== PUBLIC_VAULT_SERVER ||
       capabilities.videoReplies !== true ||
-      !watchCredentials('id=' + reply.artifactId + '&token=' + reply.token) ||
+      !playbackCredentials('id=' + reply.artifactId + '&token=' + reply.token) ||
       !isReplyTime(reply.atMs))
   ) {
     throw new PublishReservationError(REPLY_UNAVAILABLE);
