@@ -8,6 +8,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
 const args = process.argv.slice(2);
 const test = args.includes('--test');
+const desktop = args.includes('--desktop');
+if (desktop && (test || !args.some((arg) => !arg.startsWith('--')))) {
+  throw new Error('Specify the staged Pulse Desktop bundle without --test.');
+}
 const app = resolve(args.find((a) => !a.startsWith('--')) ?? 'tmp/Pulse Nearby.app');
 const contents = join(app, 'Contents');
 const output = join(contents, 'Resources');
@@ -69,21 +73,36 @@ run(
   join(output, 'commit'),
 );
 if (!test) {
-  const bin = join(contents, 'MacOS');
+  const bin = join(contents, desktop ? 'Frameworks' : 'MacOS');
   mkdirSync(bin, { recursive: true });
   run(
     'swiftc',
     '-swift-version',
     '5',
     '-parse-as-library',
+    ...(desktop
+      ? [
+          '-emit-library',
+          '-D',
+          'PULSE_DESKTOP',
+          '-module-name',
+          'PulseShared',
+          '-Xlinker',
+          '-install_name',
+          '-Xlinker',
+          '@rpath/PulseShared.dylib',
+          join(here, 'DesktopWindow.swift'),
+        ]
+      : []),
     // SwiftUI's VideoPlayer depends on AVPlayerView at run time.
     '-framework',
     'AVKit',
     '-target',
     target,
+    join(here, 'LibraryLock.swift'),
     join(here, 'Window.swift'),
     '-o',
-    join(bin, 'PulseNearby'),
+    join(bin, desktop ? 'PulseShared.dylib' : 'PulseNearby'),
   );
   copyFileSync(process.execPath, join(output, 'node'));
   const notices = [['Node.js', resolve(dirname(process.execPath), '..', 'LICENSE')]];
@@ -98,6 +117,9 @@ if (!test) {
     join(output, 'Third Party Notices.txt'),
     notices.map(([name, path]) => name + '\n' + readFileSync(path, 'utf8')).join('\n\n'),
   );
+}
+// The desktop packager owns its Info.plist, executable and signing identity.
+if (!test && !desktop) {
   writeFileSync(
     join(contents, 'Info.plist'),
     `<?xml version="1.0" encoding="UTF-8"?>

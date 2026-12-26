@@ -14,7 +14,7 @@ import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
 import { cleanDisplayText } from '../../src/utils/display-text';
-import { resources, root } from './storage.mjs';
+import { recordingChanged, resources, root } from './storage.mjs';
 
 const transport = spawn(join(resources, 'nearby'), [root], { stdio: ['pipe', 'pipe', 'inherit'] });
 const send = (frame) => transport.stdin.write(JSON.stringify(frame) + '\n');
@@ -236,10 +236,14 @@ async function command(message) {
       return room.cancelJoin();
     case 'addVideo': {
       const { project } = message;
-      editTarget(project);
+      if (editTarget(project).recovered) throw projectChanged;
       if (!Number.isFinite(message.durationMs) || message.durationMs <= 0) throw new Error();
-      const assetId = await stageOriginal(project, message.path);
-      const { beats } = editTarget(project).revision;
+      const { path, recordingIdentity } = message;
+      const source = recordingIdentity === undefined ? path : { path, recordingIdentity };
+      const assetId = await stageOriginal(project, source);
+      const target = editTarget(project);
+      if (target.recovered) throw projectChanged;
+      const { beats } = target.revision;
       room.edit(
         [
           'insertAfter',
@@ -253,6 +257,7 @@ async function command(message) {
         ],
         ['media/' + assetId],
       );
+      if (message.requestId) output({ requestId: message.requestId, saved: true });
       return;
     }
     default:
@@ -306,13 +311,13 @@ async function main() {
     }
     command(message).catch((cause) => {
       let error = 'Unable to complete the change. Check the project and storage space.';
-      if (cause === projectChanged) error = projectChanged.message;
+      if (cause === projectChanged || cause === recordingChanged) error = cause.message;
       else if (message.op === 'join')
         error = 'Couldn’t join. Check that the invitation is current and the owner is nearby.';
       else if (message.op === 'edit' && message.requestId)
         error =
           'Could not save your edit. Check the project and available storage, then try again.';
-      if ((message.op === 'edit' || message.op === 'join') && message.requestId)
+      if (['edit', 'join', 'addVideo'].includes(message.op) && message.requestId)
         return output({ requestId: message.requestId, saved: false, error });
       publish(error);
     });
@@ -325,7 +330,7 @@ async function main() {
 }
 transport.stdin.on('error', () => {});
 transport.on('exit', () => {
-  if (!process.stdin.readableEnded) publish('The nearby service stopped. Reopen Pulse Nearby.');
+  if (!process.stdin.readableEnded) publish('The nearby service stopped. Quit and reopen the app.');
 });
 main().catch(() => {
   publish('The shared library could not be opened.');

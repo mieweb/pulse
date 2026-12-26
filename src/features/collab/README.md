@@ -536,6 +536,28 @@ and the edited composition's track durations. Fixture commands are excluded from
 The [runtime instructions](../../../scripts/collab-runtime/README.md) also include an isolated
 reproduction of the yorm 0.1.0 persistence failure. This transport uses the local writer for receipts.
 
+### Shared Pulses in Pulse Desktop
+
+For the unified macOS 14+ test app, use a matching
+[Pulse Desktop](https://github.com/mieweb/pulse-desktop) checkout alongside this one. Install
+dependencies in both with Node 24 and `npm ci`. From the desktop checkout, run
+`npm run build:mac -- ../pulse` and `node scripts/check-mac.mjs ../pulse`, substituting the
+path to this checkout. The desktop packager calls the [Mac builder](../../../scripts/nearby-mac/build.mjs)
+with `--desktop` and a staged app bundle. It signs the SwiftUI editor (`PulseShared.dylib`),
+the service helpers and the app under the existing Pulse Desktop identity.
+
+Quit Pulse Nearby first. **Shared Pulses** opens one editor window in Pulse Desktop, using the
+existing projects and access records in `~/Library/Application Support/Pulse Nearby`. Both new
+builds lock the library while the service runs. Pulse Desktop also checks for older running
+copies of Pulse Nearby. Closing the editor leaves hosting active until Pulse Desktop quits.
+
+Choose **Join a Pulse** for an editor or host invitation. Recorder projects remain separate.
+The people button beside a recording lets you select a shared project and confirm **Add Recording**.
+The app checks the original file and selected project again before copying the video. Other
+editors can receive the full recording. The recorder original stays in place. A recording
+remote pairing grants no project access. See the [My Devices plan](../../../docs/my-devices-plan.md)
+for personal device browsing on Mac.
+
 ## Evidence and remaining work
 
 The [Mac benchmark](../../../scripts/nearby-mac/benchmark.mjs) transfers a random fixture

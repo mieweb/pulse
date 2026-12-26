@@ -194,10 +194,14 @@ try {
       '-parse-as-library',
       '-D',
       'PULSE_NEARBY_CHECK',
+      '-D',
+      'PULSE_DESKTOP',
       '-framework',
       'AVKit',
       '-target',
       `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.0`,
+      fileURLToPath(new URL('./DesktopWindow.swift', import.meta.url)),
+      fileURLToPath(new URL('./LibraryLock.swift', import.meta.url)),
       fileURLToPath(new URL('./Window.swift', import.meta.url)),
       fileURLToPath(new URL('./WindowCheck.swift', import.meta.url)),
       '-o',
@@ -408,7 +412,23 @@ try {
   );
   assert.equal(interrupted.id, first);
   assert.equal(interrupted.revision.beats.length, 1);
-  phone.send('addVideo', fields);
+  const staleRequest = await phone.request('addVideo', { ...fields, project: second });
+  assert.equal(staleRequest.saved, false);
+  assert.match(staleRequest.error, /project changed/);
+  const invalidMovie = await phone.request('addVideo', { ...fields, durationMs: 0 });
+  assert.equal(invalidMovie.saved, false);
+  // Simulate a path being replaced after confirmation, while the Mac reads
+  // duration. Use the real Swift identity, including full-width inode numbers.
+  const identify = () => execFileSync(windowCheck, [path], { encoding: 'utf8' }).trim();
+  const recordingIdentity = identify();
+  renameSync(path, path + '.original');
+  writeFileSync(path, randomBytes(8192));
+  const replaced = await phone.request('addVideo', { ...fields, recordingIdentity });
+  assert.equal(replaced.saved, false);
+  assert.match(replaced.error, /recording changed/);
+  assert.equal(phone.state.revision.beats.length, 1);
+  const imported = await phone.request('addVideo', { ...fields, recordingIdentity: identify() });
+  assert.equal(imported.saved, true);
   await phone.until(
     'import into original project',
     (s) => s?.id === first && s.revision.beats.length === 2,

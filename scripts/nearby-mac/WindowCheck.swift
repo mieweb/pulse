@@ -3,7 +3,50 @@ import AVFoundation
 @main
 struct WindowCheck {
   @MainActor
+  static func desktopHandoff() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: root) }
+    let lock = try LibraryLock(root: root)
+    withExtendedLifetime(lock) {
+      precondition((try? LibraryLock(root: root)) == nil)
+    }
+    let clip = root.appendingPathComponent("Field notes.mp4")
+    try Data([1, 2, 3]).write(to: clip)
+    let original = DesktopRecording(clip)!
+    let offer = RecordingHandoff()
+    let target = RecordingHandoff.Destination(id: "one", title: "Field notes", owner: "Alice")
+    precondition(offer.offer(original) && !offer.offer(original))
+    precondition(!offer.confirm(original, target: target, selected: "two"))
+    precondition(!offer.saving && offer.error != nil)
+    try Data([4, 5, 6]).write(to: clip, options: .atomic)
+    precondition(!offer.confirm(original, target: target, selected: "one"))
+    offer.cancel()
+    let latest = DesktopRecording(clip)!
+    precondition(offer.offer(latest))
+    precondition(offer.confirm(latest, target: target, selected: "one"))
+    precondition(!offer.confirm(latest, target: target, selected: "one"))
+    offer.cancel()
+    precondition(offer.saving && offer.clip != nil)
+    offer.finished("Save failed")
+    precondition(!offer.saving && offer.clip == latest && offer.error == "Save failed")
+    precondition(offer.confirm(latest, target: target, selected: "one"))
+    offer.finished(nil)
+    precondition(offer.clip == nil && offer.error == nil)
+    let alias = root.appendingPathComponent("Alias.mp4")
+    try files.createSymbolicLink(at: alias, withDestinationURL: clip)
+    precondition(DesktopRecording(alias) == nil)
+    print("Exclusive library access, recording identity, destination checks and save receipts passed.")
+  }
+
+  @MainActor
   static func main() async throws {
+    if CommandLine.arguments.count == 2 {
+      let url = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+      print(DesktopRecording(url)!.identity)
+      return
+    }
+    try desktopHandoff()
     // Only the timing metadata matters. No movie samples or audio need to be rendered.
     let asset = AVMutableComposition()
     func addTrack(_ type: AVMediaType, seconds: Int64) {
