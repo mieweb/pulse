@@ -670,10 +670,10 @@ export function TimelineStrip(props: Props) {
           scheduleOnRN(redraw, z);
         }
       })
+      // Only an active pinch needs settling. On Android a one-finger fling also
+      // finalizes the failed pinch recognizer as the finger lifts.
       .onEnd(() => {
         scheduleOnRN(zoomed, zoomNow.get());
-      })
-      .onFinalize(() => {
         pinchEndedAt.set(Date.now());
         pinching.set(false);
       });
