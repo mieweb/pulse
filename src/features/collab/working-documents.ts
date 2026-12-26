@@ -16,6 +16,7 @@ import {
 import { parsePersistedHistory, requiredHistoryMediaPaths } from '@/db/persisted-history';
 import { assertSchemaCoverage } from '@/db/project';
 import { drafts, EDITOR_LINK_PREFIX, localSettings } from '@/db/schema';
+import { pendingDocumentRetirement } from '@/db/restore-staging';
 import { ensureFreeSpace } from '@/utils/disk-space';
 import { absolutize } from '@/utils/file-store';
 import { documentDir } from '@/utils/storage-root';
@@ -35,6 +36,7 @@ import {
   localId,
   projectRows,
   recoverUndo,
+  restoreCheckpoint,
   toDocument,
 } from './editor-sync';
 import {
@@ -86,7 +88,11 @@ function open(id: string) {
 
 // The original rows and files are recovery inputs. Publication does not move, delete or
 // rename any of them. A failed first publication can leave reusable immutable staging.
-function createDocument(source: Rows, assets = new Map<string, string>()) {
+function createDocument(
+  source: Rows,
+  assets = new Map<string, string>(),
+  onFinish?: OnDocumentFinish,
+) {
   const draftId = source.draft.id;
   const id = documentId(draftId);
   if (hasManifest(id) || hasDraft(id)) throw new Error('This Pulse already exists.');
@@ -109,6 +115,15 @@ function createDocument(source: Rows, assets = new Map<string, string>()) {
     initial,
     priorHistory,
     [...new Set(assets.values())].map((asset) => 'media/' + asset),
+    (yaml) => {
+      // Even a failed native call may have published the file. Register before
+      // the rename and move aside only this insertion's unchanged publication.
+      onFinish?.((committed) => {
+        if (committed) return;
+        const file = new File(projectFolder(id), 'pulse.yaml');
+        if (file.exists && file.textSync() === yaml) moveAside(id);
+      });
+    },
   );
   const link = initialLink({ doc, source, initial, assets, prior: prior?.history });
   link.personal = true;
@@ -276,10 +291,16 @@ function preservePreviousLibrary(root: Directory) {
 
 /** Migrate each legacy draft independently. Missing media or an unreadable checkpoint
  * must never make the whole library unavailable or silently discard the old checkpoint. */
-export async function startWorkingDocuments(room: OpenRoom, restored = false) {
+export async function startWorkingDocuments(room: OpenRoom) {
   assertSchemaCoverage(expoDb, 'selection');
   const root = new Directory(documentDir(), 'drafts');
-  if (restored) preservePreviousLibrary(root);
+  const retirement = pendingDocumentRetirement();
+  if (retirement.exists) {
+    preservePreviousLibrary(root);
+    // A failed move or interrupted launch must resume before discovery. Once this
+    // marker is gone a retry must leave newly converted backup drafts in place.
+    retirement.delete();
+  }
   const legacy = new Set<string>();
   const failures = new Set<string>();
   const created = new Set<string>();
@@ -370,12 +391,7 @@ export async function startWorkingDocuments(room: OpenRoom, restored = false) {
       // Retry a failed legacy conversion next launch. Never synchronously recopy
       // a large library on each edit while storage is low.
       if (legacy.has(draftId) && !hasManifest(documentId(draftId))) return;
-      const createdId = createDocument(source).doc.revision.id;
-      // A multi-draft import can fail while staging a later member of the batch.
-      // Keep earlier publications outside discovery if their insertion rolled back.
-      onFinish((committed) => {
-        if (!committed) moveAside(createdId);
-      });
+      createDocument(source, undefined, onFinish);
       return;
     }
     const link = readEditorLink(id);
@@ -485,7 +501,7 @@ export function personalHistory(draftId: string) {
       const { beat, previous, next } = removal;
       const { sources } = forEditor({ id, title: '', beats: [beat] });
       for (const asset of sources.values()) verifyOriginalSync(id, asset);
-      doc.commit(['restoreBeat', beat, previous, next]);
+      doc.commit(['restoreBeat', beat, previous, next, restoreCheckpoint(link, source, beat.id)]);
       link.restoring = beat.id;
       privateProjection(id, draftId, doc, link);
     },

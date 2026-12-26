@@ -118,8 +118,9 @@ export function archivedBeat(input: BeatInput) {
 export function activityEntry(
   kind: SharedActivity['kind'],
   target?: Pick<BeatInput, 'id' | 'title'>,
+  id = uuidv4(),
 ): SharedActivity {
-  return { id: uuidv4(), kind, ...(target && { beatId: target.id, title: target.title }) };
+  return { id, kind, ...(target && { beatId: target.id, title: target.title }) };
 }
 
 export function deletionEntry({

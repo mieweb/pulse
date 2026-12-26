@@ -2,7 +2,7 @@ import { addDatabaseChangeListener } from 'expo-sqlite';
 import { AppState } from 'react-native';
 
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
-import { db, library } from '@/db/client';
+import { db } from '@/db/client';
 import { findLinkedProject, readEditorLink } from '@/db/editor-link';
 import { collaboratorName, setCollaboratorName } from '@/db/local-settings';
 import { flushDraftWrites } from '@/features/editor/draft-writes';
@@ -224,7 +224,7 @@ async function create(draftId: string, ownerName: string) {
 }
 
 export const sharing = {
-  startDocuments: () => startWorkingDocuments(family.get, library.restored),
+  startDocuments: () => startWorkingDocuments(family.get),
   available: family.available,
   getSnapshot: () => snapshot,
   subscribe(listener: () => void) {

@@ -99,13 +99,17 @@ export function documentPreview(room: Room | undefined, revision: Manifest, requ
     rows.push(row);
   }
   for (const entry of [...(revision.activity ?? [])].reverse()) addActivity(entry);
-  if (revision.privateHistoryPending)
+  if (revision.privateHistoryPending) {
+    // The missing journal may supersede an imported deletion. Keep newer room
+    // edits available, but don't offer or resolve older receipts until it arrives.
     rows.push({
       key: 'waiting-private',
       title: 'Waiting for earlier history',
       location: 'Reconnect to a host to finish downloading.',
       atMs: null,
     });
+    return { rows, removal };
+  }
   if (revision.priorHistory || revision.priorHistoryPending || revision.archive) {
     try {
       const prior =

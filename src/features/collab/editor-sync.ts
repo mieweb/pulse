@@ -13,6 +13,7 @@ import {
   historyClipIds,
   parsePersistedHistory,
   serializePersistedHistory,
+  trimPersistedHistory,
   type PersistedHistory,
 } from '@/db/persisted-history';
 import { checkpointForRows, historyOwners } from '@/db/undo-history';
@@ -291,6 +292,11 @@ async function stagePlayback(id: string, sources: Map<string, string>, known: Ma
   }
 }
 
+// Local IDs, paths and the live cut can increase a portable stack's encoded size.
+// Enforce the step and JSON limits before parsing. Playback copies may not exist
+// yet, so leave on-disk media accounting to the editor after staging.
+const fitReplay = (history: PersistedHistory) => trimPersistedHistory(history, () => 0);
+
 /** Restore only this installation's checkpoint, and only on the same cut. The activity
  * log remains available even when a received edit superseded the local replay baseline. */
 export function recoverUndo(
@@ -303,7 +309,9 @@ export function recoverUndo(
   if (!saved.past.length && !saved.future.length) return null;
   const path = editorMedia(link);
   const audio = new Set(tables.voiceover_takes.map((t) => t.filename));
-  const takes = new Map(link.takes);
+  // The link retains IDs across deletions. Only live takes have audio for caption replay.
+  const liveTakes = new Set(tables.voiceover_takes.map((t) => t.id));
+  const takes = new Map(link.takes.filter(([, id]) => liveTakes.has(id)));
   const restored = restorePortableHistory(saved, {
     draftId: link.draftId,
     checkpoint: checkpointForRows(tables.drafts[0].captionY, tables.segments),
@@ -317,12 +325,31 @@ export function recoverUndo(
       return name;
     },
   });
-  const raw = serializePersistedHistory(restored);
+  const retained = fitReplay(restored);
+  if (!retained.past.length && !retained.future.length) return null;
+  const raw = serializePersistedHistory(retained);
   const checked = parsePersistedHistory(raw, link.draftId);
   if (!checked) throw new Error('Could not restore the saved history.');
   assertHistoryOwnership(checked, link.draftId, historyOwners(expoDb));
   link.archivedDeletions = priorDeletions(checked);
   return raw;
+}
+
+// Like an editor submission, a Restore has a receipt tied to the initiating
+// writer and the revision they saw. An interrupted projection still has that
+// exact link, even if a different edit has since arrived in the room.
+function restoreReceiptId(link: EditorLink, beatId: string) {
+  return fingerprint(['restore', link.writerId, link.history, beatId]);
+}
+
+function projectedRestore(revision: Manifest, link: EditorLink) {
+  if (link.restoring) return link.restoring;
+  const step = revision.undoByWriter?.[link.writerId]?.past.at(-1);
+  if (step?.kind !== 'added' || step.taken || step.splits || step.ids.length !== 1) return;
+  const [id] = step.ids;
+  const receipt = restoreReceiptId(link, id);
+  if (revision.activity?.some((e) => e.id === receipt && e.kind === 'restore' && e.beatId === id))
+    return id;
 }
 
 export function projectRows(
@@ -366,7 +393,8 @@ export function projectRows(
         tx.update(drafts).set({ undoHistory: recoveredUndo }).where(eq(drafts.id, draftId)).run();
         link.undoStamp = fingerprint(recoveredUndo);
       }
-      const restored = link.restoring && new Map(link.clips).get(link.restoring);
+      const target = before && projectedRestore(revision, link);
+      const restored = target && new Map(link.clips).get(target);
       const added =
         restored && !prior.has(restored) && tables.segments.some((s) => s.id === restored);
       const afterCommit =
@@ -413,6 +441,7 @@ function targetFor(source: Room | PulseDocument): Target {
 export function commitEditor(source: Room | PulseDocument, link: EditorLink, rows: Rows) {
   const target = targetFor(source);
   const revision = target.revision();
+  if (revision.activity && 'edit' in source) source.rememberWriter(link.writerId);
   if (link.personal && !sameRevision(link, revision))
     throw new Error('Reopen the Pulse to load the saved timeline before editing.');
   const receipts = newDeletions(link, rows, revision);
@@ -546,6 +575,7 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
     stamp: '',
   };
   const { draftId } = link;
+  if (current.revision.activity && saved) room.rememberWriter(link.writerId);
   if (!canProjectEditor(draftId)) return { link: saved, retry: true };
   let baseline = JSON.stringify(saved);
   const rows = saved && readEditorRows(draftId);
@@ -631,15 +661,35 @@ function currentEditor(room: Room, revision: Manifest) {
   return { link, rows };
 }
 
-/** Only commit against the editor cut that was current when verification began.
- * Synchronization will project the restored beat and append its local Undo step. */
+/** The first durable publication must already be undoable, even if the editor
+ * never gets to copy the playback files or write its projection. A Restore adds
+ * one beat to the verified cut and starts a new branch, discarding only Redo. */
+export function restoreCheckpoint(link: EditorLink, rows: Rows, beatId: string) {
+  const saved = historyForSharing(rows.draft)?.history;
+  const past = saved?.past ?? [];
+  past.push({ kind: 'added', ids: [localId(link.clips)(beatId)], taken: null });
+  const history = fitReplay({ version: 1, checkpoint: '', past, future: [] });
+  const clips = wireIds(
+    link.clips,
+    [...historyClipIds(history)].map((id) => ({ id })),
+  );
+  const takes = wireIds(link.takes, rows.takes);
+  const undoHistory = encodePortableHistory(history, new Map(link.files), {
+    clip: (id) => clips.get(id) ?? id,
+    take: (id) => takes.get(id) ?? id,
+  });
+  return { writerId: link.writerId, undoHistory, receiptId: restoreReceiptId(link, beatId) };
+}
+
+/** Only commit against the editor cut that was current when verification began. */
 export function commitSharedRestore(
   room: Room,
   revision: Manifest,
   { beat, previous, next }: { beat: EditorBeat; previous?: string; next?: string },
 ) {
-  const { link } = currentEditor(room, revision);
-  room.edit(['restoreBeat', beat, previous, next]);
+  const { link, rows } = currentEditor(room, revision);
+  room.rememberWriter(link.writerId);
+  room.edit(['restoreBeat', beat, previous, next, restoreCheckpoint(link, rows, beat.id)]);
   saveEditorLink(revision.id, { ...link, restoring: beat.id });
 }
 
@@ -704,6 +754,7 @@ export async function enableSharedHistory(room: Room) {
     latest.rows.draft.undoHistory !== rows.draft.undoHistory
   )
     throw new Error('The timeline changed. Review sharing and try again.');
+  room.rememberWriter(link.writerId);
   room.edit(['enableHistory', priorHistory, link.writerId], staged);
   link.files = [...assets];
   link.archivedDeletions = priorDeletions(prior?.history);

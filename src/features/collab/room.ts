@@ -2,6 +2,7 @@ import {
   addMember,
   displayName,
   grantsFor,
+  identifier,
   key,
   lease,
   makeInvitation,
@@ -162,9 +163,21 @@ export class Room {
   /** A rebuild can identify this member's own replay cursor without publishing a credential. */
   get localWriterId() {
     const { access } = this.require();
+    if (access.legacyWriterId) return access.legacyWriterId;
     return access.self
       ? digest('writer/' + access.id + '/' + access.self.channel).slice(0, 32)
       : access.id;
+  }
+  /** Persist an existing editor's random ID before publishing its first checkpoint.
+   * Changing the writer would also break Undo for deletions already in the room. */
+  rememberWriter(writerId: string) {
+    if (writerId === this.localWriterId) return;
+    const session = this.require();
+    if (session.access.legacyWriterId || session.access.left)
+      throw new Error('The editor does not match the saved membership.');
+    const access = { ...session.access, legacyWriterId: identifier.parse(writerId) };
+    this.store.save(access);
+    session.access = access;
   }
   get localDisplayName() {
     const access = this.session?.access;

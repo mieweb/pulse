@@ -987,7 +987,7 @@ remove those files. Cover generation, including Reset, writes a fresh revision r
 overwriting a thumbnail already captured by an archive. Deferred explicit deletion candidates
 are retried by the launch cleanup journal; unrelated recovery files are never swept.
 
-**Restore order:**
+**Restore order**
 1. The current library is snapshotted. From the recovery screen, where there's no sound library,
    it isn't; the damaged database is set aside at the next launch instead.
 2. Files new to the phone move into place.
@@ -996,6 +996,11 @@ are retried by the launch cleanup journal; unrelated recovery files are never sw
    database went in), so old rows never point at a restored file.
 5. If a file can't be moved after the database went in, the library is held behind a message until
    a later launch finishes the move. The restore is never half undone.
+6. After the media moves, Pulse renames the restore marker to `.pulse-pending-documents`,
+   even when the backup needs no replacement files. Before scanning drafts, the standalone
+   app moves the previous private documents to `previous-libraries/`. It clears the marker
+   after the moves finish. An interrupted launch resumes this step before it can rediscover
+   drafts excluded from the backup.
 
 **Free space and versions:**
 - Export, import and restore check `Paths.availableDiskSpace` and refuse before writing anything.

@@ -9,7 +9,10 @@ import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
 import { addSegment, createDraft, deleteDraft } from '@/db/drafts';
 import { findEditorProject, findLinkedProject, readEditorLink } from '@/db/editor-link';
-import { drafts, localSettings, clipTranscripts } from '@/db/schema';
+import { drafts, localSettings, clipTranscripts, voiceoverTakes } from '@/db/schema';
+import { pendingDocumentRetirement } from '@/db/restore-staging';
+import { editVoiceoverCaptionWithUndo } from '@/db/voiceovers';
+import type { HistoryPreviewRow } from '@/features/editor/history-preview';
 import { deleteTimelineClip, editorUndoSession } from '@/features/editor/persistent-editor-history';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { absolutize } from '@/utils/file-store';
@@ -65,6 +68,20 @@ function clearProjection() {
   stop?.();
   db.delete(localSettings).run();
   db.delete(drafts).run();
+}
+
+function interruptAfterPublication() {
+  const commit = publish.getMockImplementation()!;
+  publish.mockImplementationOnce((...args) => {
+    commit(...args);
+    throw new Error('Interrupted after publication');
+  });
+}
+
+function deletionKey(rows: HistoryPreviewRow[]) {
+  const deleted = rows.find((row) => row.restore);
+  if (!deleted?.restore) throw new Error('Missing Restore');
+  return deleted.restore.receiptId;
 }
 
 beforeEach(() => {
@@ -377,16 +394,31 @@ it('repairs a missing Undo-only recording from the document while the catalog is
   expect(doc(id).revision).toEqual(journal);
 });
 
+it('repairs playback while skipping the text-only caption step of a deleted narration take', async () => {
+  await start();
+  await editVoiceoverCaptionWithUndo('test', 'vo', null, JSON.stringify({ file: mic, words }));
+  db.delete(voiceoverTakes).run();
+  new File(absolutize(mic)).delete();
+  await record('test', 'later');
+  const { id, undoByWriter } = doc('test').revision;
+  expect(readEditorLink(id)!.takes).toContainEqual(['vo', 'vo']);
+  expect(undoByWriter?.[id].past[0]).toMatchObject({ kind: 'narrationCaption', takeId: 'vo' });
+  const missing = new File(absolutize(fileA));
+  missing.delete();
+  expect([...(await start())]).toEqual([]);
+  expect(missing.textSync()).toBe(fileA);
+  expect(readEditorRows('test').takes).toEqual([]);
+  expect(JSON.parse(readEditorRows('test').draft.undoHistory!).past).toEqual([
+    expect.objectContaining({ kind: 'added', ids: ['later'] }),
+  ]);
+});
+
 it('retains the original checkpoint when migration is interrupted just after publishing', async () => {
   await record('test', 'extra');
   await deleteTimelineClip('test', 'a');
   await waitForUndoHistory();
   const source = readEditorRows('test');
-  const commit = publish.getMockImplementation()!;
-  publish.mockImplementationOnce((...args) => {
-    commit(...args);
-    throw new Error('Interrupted');
-  });
+  interruptAfterPublication();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   await start();
   expect(readEditorRows('test')).toEqual(source);
@@ -395,22 +427,26 @@ it('retains the original checkpoint when migration is interrupted just after pub
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
-it('does not discover half an imported batch when a later document fails to publish', async () => {
-  await start();
-  const commit = publish.getMockImplementation()!;
-  publish.mockImplementationOnce(commit).mockImplementationOnce(() => {
-    throw new Error('Out of space');
-  });
-  expect(() =>
-    db.transaction((tx) => {
-      tx.insert(drafts)
-        .values([{ id: 'new-1' }, { id: 'new-2' }])
-        .run();
-    }),
-  ).toThrow(/commit/);
-  expect((await start()).size).toBe(0);
-  expect(db.select({ id: drafts.id }).from(drafts).all()).toEqual([{ id: 'test' }]);
-});
+it.each(['before', 'after'])(
+  'does not discover rolled-back imports when publication fails %s the rename',
+  async (when) => {
+    await start();
+    const commit = publish.getMockImplementation()!;
+    publish.mockImplementationOnce(commit).mockImplementationOnce((...args) => {
+      if (when === 'after') commit(...args);
+      throw new Error(when === 'after' ? 'Uncertain publication' : 'Out of space');
+    });
+    expect(() =>
+      db.transaction((tx) => {
+        tx.insert(drafts)
+          .values([{ id: 'new-1' }, { id: 'new-2' }])
+          .run();
+      }),
+    ).toThrow(/commit/);
+    expect((await start()).size).toBe(0);
+    expect(db.select({ id: drafts.id }).from(drafts).all()).toEqual([{ id: 'test' }]);
+  },
+);
 
 it('keeps editing privately after an owner ends sharing, without reactivating the old membership', async () => {
   await start();
@@ -459,9 +495,7 @@ it('can restore a private Timeline deletion after eviction from the local replay
   new File(absolutize(path)).delete();
   rename(id, 'Keep the newer name');
   const timeline = personalHistory(id);
-  const removal = timeline.rows().find((row) => 'restore' in row && row.restore);
-  if (!removal || !('restore' in removal) || !removal.restore) throw new Error('Missing Restore');
-  const key = removal.restore.receiptId;
+  const key = deletionKey(timeline.rows());
   await timeline.restore(key);
   expect(readEditorRows(id).clips.map((c) => c.id)).toEqual(['left', 'deleted', 'right']);
   expect(new File(absolutize(path)).textSync()).toBe('footage:deleted');
@@ -473,7 +507,7 @@ it('can restore a private Timeline deletion after eviction from the local replay
   expect(doc(id).revision.activity?.filter((e) => e.kind === 'delete')).toHaveLength(1);
 });
 
-it('keeps the older documents separate during a deliberate library backup restore', async () => {
+it('resumes setting aside previous documents before discovering a restored library', async () => {
   await start();
   const id = await createDraft({ name: 'Removed by backup restore' });
   const earlier = doc('test').revision;
@@ -481,9 +515,27 @@ it('keeps the older documents separate during a deliberate library backup restor
   db.delete(localSettings).run();
   db.delete(drafts).where(eq(drafts.id, id)).run();
   rename('test', 'Restored snapshot');
-  const result = await startWorkingDocuments(() => undefined, true);
-  stop = result.stop;
-  expect(result.failures.size).toBe(0);
+  pendingDocumentRetirement().write('123');
+  const move = Directory.prototype.moveSync;
+  let moved = 0;
+  const interrupted = jest.spyOn(Directory.prototype, 'moveSync').mockImplementation(function (
+    this: Directory,
+    dest,
+  ) {
+    if (moved === 1) throw new Error('Interrupted retirement');
+    move.call(this, dest);
+    moved++;
+  });
+  try {
+    await expect(start()).rejects.toThrow('Interrupted retirement');
+    expect(moved).toBe(1);
+    expect(pendingDocumentRetirement().exists).toBe(true);
+    expect(publish).toHaveBeenCalledTimes(2);
+  } finally {
+    interrupted.mockRestore();
+  }
+  expect((await start()).size).toBe(0);
+  expect(pendingDocumentRetirement().exists).toBe(false);
   expect(doc('test').revision.title).toBe('Restored snapshot');
   expect(doc('test').revision.revision).not.toBe(earlier.revision);
   expect((await start()).size).toBe(0);
@@ -530,7 +582,7 @@ it('recovers an enrolled guest’s own Undo from the shared document without tak
   const before = sharedHistoryRows(guest);
   const receipt = before.find((row) => row.restore)!.restore!;
   await restoreSharedBeat(guest, receipt.receiptId);
-  await syncEditor(guest);
+  // Lose the whole editor projection before the first post-Restore sync.
   const after = doc(link.draftId).revision;
   expect(after.undoByWriter?.[link.writerId].past).toHaveLength(1);
   expect(after.undoByWriter?.[id].past).toHaveLength(3);
@@ -543,3 +595,99 @@ it('recovers an enrolled guest’s own Undo from the shared document without tak
   ]);
   expect(doc(reopened.link.draftId).revision.activity).toEqual(after.activity);
 });
+
+it('retains Restore when a long caption no longer fits both the live checkpoint and the old deletion', async () => {
+  const captionEdit = JSON.stringify({
+    file: fileA,
+    words: [{ ...words[0], text: 'a'.repeat(1_100_000) }],
+  });
+  await deleteTimelineClip('test', 'a');
+  await waitForUndoHistory();
+  // A valid legacy stack can fit its deleted clip, but not a second copy in the live cut.
+  const legacy = JSON.parse(readEditorRows('test').draft.undoHistory!);
+  legacy.past[0].splits[0].before.rows[0].captionEdit = captionEdit;
+  db.update(drafts)
+    .set({ undoHistory: JSON.stringify(legacy) })
+    .where(eq(drafts.id, 'test'))
+    .run();
+  expect((await start()).size).toBe(0);
+  const timeline = personalHistory('test');
+  interruptAfterPublication();
+  await expect(timeline.restore(deletionKey(timeline.rows()))).rejects.toThrow(
+    'Interrupted after publication',
+  );
+  expect((await start()).size).toBe(0);
+  const { clips, draft } = readEditorRows('test');
+  expect(clips[0].captionEdit).toBe(captionEdit);
+  expect(JSON.parse(draft.undoHistory!).past).toEqual([{ kind: 'added', ids: ['a'], taken: null }]);
+}, 15000);
+
+it.each(['private', 'shared', 'shared with a later edit'])(
+  'recovers Restore and earlier Undo after an interruption between publication and projection (%s)',
+  async (mode) => {
+    await start();
+    const draftId = await createDraft();
+    await record(draftId, 'opening');
+    await record(draftId, 'interview');
+    await deleteTimelineClip(draftId, 'interview');
+    await waitForUndoHistory();
+    const id = findEditorProject(draftId)!;
+    if (mode !== 'private') {
+      const published = db.transaction(() => enrollDocument(draftId, owner));
+      room = new Room(
+        { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
+        {
+          list: () => [id],
+          access: () => owned(id, owner),
+          save: jest.fn(),
+          media: originals,
+          open: () => PulseDocument.open(projectFolder(id)),
+          join: () => {
+            throw new Error('unexpected join');
+          },
+        },
+      );
+      room.useNew(published);
+    }
+    const timeline = personalHistory(draftId);
+    const key = deletionKey(room ? sharedHistoryRows(room) : timeline.rows());
+    interruptAfterPublication();
+    await expect(room ? restoreSharedBeat(room, key) : timeline.restore(key)).rejects.toThrow(
+      'Interrupted after publication',
+    );
+    expect(readEditorRows(draftId).clips).toHaveLength(1);
+    expect(readEditorLink(id)!.restoring).toBeUndefined();
+    const saved = doc(draftId).revision;
+    expect(saved.beats).toHaveLength(2);
+    expect(saved.undoByWriter?.[id].past).toHaveLength(4);
+    expect(saved.undoByWriter?.[id].past.at(-1)).toMatchObject({
+      kind: 'added',
+      ids: ['interview'],
+    });
+    expect((await start()).size).toBe(0);
+    if (room) {
+      room.restore(owned(id, owner));
+      if (mode === 'shared with a later edit') room.edit(['rename', 'opening', 'New title']);
+      await syncEditor(room);
+      await syncEditor(room);
+    }
+    expect(readEditorRows(draftId).clips).toHaveLength(2);
+    expect(JSON.parse(readEditorRows(draftId).draft.undoHistory!).past).toHaveLength(4);
+    const session = editorUndoSession(draftId);
+    const failed = jest.fn();
+    const close = session.open(failed);
+    try {
+      for (const count of [1, 2]) {
+        expect(await runRecorderHistory(draftId, session.store, 'undo', failed)).toBe(true);
+        await waitForUndoHistory();
+        expect(readEditorRows(draftId).clips).toHaveLength(count);
+        if (mode === 'shared with a later edit')
+          expect(readEditorRows(draftId).clips[0].title).toBe('New title');
+      }
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);

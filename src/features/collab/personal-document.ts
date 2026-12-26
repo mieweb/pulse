@@ -221,8 +221,10 @@ export function editPersonal(before: Manifest, command: Command) {
       raw = command[2];
       break;
     case 'restoreBeat':
+      if (command[4] && command[4].writerId !== id) throw new Error('Invalid private writer.');
       after = restore(before, command[1], command[2], command[3]);
-      entries = [activityEntry('restore', command[1])];
+      entries = [activityEntry('restore', command[1], command[4]?.receiptId)];
+      raw = command[4]?.undoHistory;
       break;
     case 'renameProject':
       after = { ...before, title: command[1] };

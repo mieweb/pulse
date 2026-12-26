@@ -35,14 +35,20 @@ import { librarySource } from './catalog-source';
 import { PulseDocument } from './document';
 import { digest } from './replica';
 import { decodePortableHistory } from './portable-history';
-import { copyToDraft, shareDraft, prepareSharedDraft, recoverPrivateDraft } from './draft-bridge';
+import {
+  copyToDraft,
+  shareDraft,
+  prepareSharedDraft,
+  readEditorRows,
+  recoverPrivateDraft,
+} from './draft-bridge';
 import { beatMetadata, cutBounds, projectMetadata, referencedAssets } from './editor-metadata';
-import { enableSharedHistory, initialLink, syncEditor } from './editor-sync';
-import { Room } from './room';
+import { commitEditor, enableSharedHistory, initialLink, syncEditor } from './editor-sync';
+import { Room, type RoomStore } from './room';
 import { sharing } from './sharing';
 import { restoreSharedBeat, sharedHistoryRows } from './shared-history';
 import { localStore } from './local-access';
-import { owned, key } from './access';
+import { accessSchema, owned, key, randomId } from './access';
 import { originals, originalUri, projectFolder } from './originals';
 
 jest.mock('@/features/transcription/clip-queue', () => ({ dropClipJobs: () => {} }));
@@ -457,13 +463,14 @@ it('indexes every shared media owner without duplicating repeated narration sour
 });
 
 const projectId = '1'.repeat(32);
-function openRoom(asEditor = false) {
+function openRoom(asEditor = false, membership?: Pick<RoomStore, 'access' | 'save'>) {
   const room = new Room(
     { start: jest.fn(), stop: jest.fn(), send: jest.fn() },
     {
       list: () => [projectId],
       save: jest.fn(),
       access: () => null,
+      ...membership,
       open: () => PulseDocument.open(projectFolder(projectId)),
       join: () => {
         throw new Error('unexpected join');
@@ -473,9 +480,10 @@ function openRoom(asEditor = false) {
   );
   const access = owned(projectId, owner);
   room.restore(
-    asEditor
-      ? { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } }
-      : access,
+    membership?.access(projectId) ??
+      (asEditor
+        ? { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } }
+        : access),
   );
   return room;
 }
@@ -1082,6 +1090,8 @@ async function legacyOwner() {
     );
   const room = await linkedOwner();
   const legacyLink = readEditorLink(projectId)!;
+  legacyLink.writerId = randomId();
+  delete legacyLink.undoStamp;
   delete legacyLink.archivedDeletions;
   saveEditorLink(projectId, legacyLink);
   return { room, legacyLink };
@@ -1108,6 +1118,60 @@ it('keeps a legacy Pulse private until the owner enables history on that same me
   await syncEditor(reopened);
   expect(clips('test').map((clip) => clip.id)).toEqual(['a', 'b', 'neverSent']);
   await expect(enableSharedHistory(reopened)).rejects.toThrow();
+});
+
+it.each(['owner', 'guest'])(
+  'recovers a legacy %s writer and its own replay steps after SQLite loss',
+  async (role) => {
+    const { room, legacyLink } = await legacyOwner();
+    let access = owned(projectId, owner);
+    const membership: Pick<RoomStore, 'access' | 'save'> = {
+      access: () => access,
+      save: (next) => {
+        access = accessSchema.parse(next);
+      },
+    };
+    const writerId = role === 'owner' ? legacyLink.writerId : randomId();
+    if (role === 'owner') {
+      await recordBeat('test', 'new');
+      await syncEditor(room);
+      await enableSharedHistory(openRoom(false, membership));
+    } else {
+      await enableSharedHistory(room);
+      db.delete(localSettings).run();
+      access = { ...access, hosting: false, self: { ...key(), name: 'Sam', role: 'editor' } };
+      const guest = openRoom(true, membership);
+      const { link } = await syncEditor(guest);
+      // An existing guest can save before the first sync pass after the owner upgrades.
+      const legacy = { ...link!, writerId };
+      saveEditorLink(projectId, legacy);
+      await deleteTimelineClip(legacy.draftId, clips(legacy.draftId)[0].id);
+      await waitForUndoHistory();
+      commitEditor(guest, legacy, readEditorRows(legacy.draftId));
+    }
+    db.delete(localSettings).run();
+    db.delete(drafts).run();
+    const restarted = openRoom(role === 'guest', membership);
+    expect(restarted.getSnapshot().current!.revision.undoByWriter?.[writerId].past).toHaveLength(1);
+    const { link } = await syncEditor(restarted);
+    expect(link!.writerId).toBe(writerId);
+    expect(JSON.parse(draft(link!.draftId).undoHistory!).past).toHaveLength(1);
+  },
+);
+
+it('does not publish a legacy checkpoint until its writer can survive a restart', async () => {
+  await recordBeat('test', 'before');
+  const { legacyLink } = await legacyOwner();
+  const save = jest.fn<RoomStore['save']>().mockImplementationOnce(() => {
+    throw new Error('Keychain unavailable');
+  });
+  const room = openRoom(false, { access: () => owned(projectId, owner), save });
+  await expect(enableSharedHistory(room)).rejects.toThrow('Keychain unavailable');
+  expect(room.getSnapshot().current!.revision.activity).toBeUndefined();
+  expect(room.localWriterId).toBe(projectId);
+  await enableSharedHistory(room);
+  expect(room.localWriterId).toBe(legacyLink.writerId);
+  expect(save).toHaveBeenCalledTimes(2);
 });
 
 it('recovers a deletion retained by the old working document even without a local Undo entry', async () => {

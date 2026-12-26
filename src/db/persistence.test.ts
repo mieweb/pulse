@@ -59,6 +59,7 @@ import {
   type ProjectDocument,
 } from './project';
 import * as schema from './schema';
+import { pendingDocumentRetirement } from './restore-staging';
 import { openLibrary, takeSnapshot } from './snapshots';
 import {
   bakedAudioEdit,
@@ -3044,6 +3045,18 @@ describe('library backup', () => {
     for (const rel of BACKED_UP_MEDIA) expect(readMedia(rel)).toBe(`bytes of ${rel}`);
     expect(existsSync(join(env.docDir, `drafts/${D}/export.mp4`))).toBe(false);
     expect(existsSync(join(env.docDir, 'drafts/gone-draft'))).toBe(false); // never carried
+    // No deferred media was needed. The next launch must still retire the old
+    // documents if the process stopped before the document migration gate.
+    relaunched.conn.closeSync();
+    expect(pendingDocumentRetirement().exists).toBe(true);
+    const resumed = openLibrary(300);
+    expect(resumed).toMatchObject({ restored: true, restoreIncomplete: false });
+    await expect(restoreLibraryBackup(resumed.conn, uri, 400)).rejects.toThrow(
+      'A restore is already waiting.',
+    );
+    pendingDocumentRetirement().delete();
+    resumed.conn.closeSync();
+    expect(openLibrary(500)).toMatchObject({ restored: false, restoreIncomplete: false });
   });
 
   it('restores an archive predating local tables and keeps this phone’s capture receipts', async () => {
@@ -3463,9 +3476,12 @@ describe('library backup', () => {
     rmSync(join(env.docDir, live), { recursive: true });
 
     const finished = openLibrary(300);
-    expect(finished).toMatchObject({ restoreIncomplete: false, failed: false });
+    expect(finished).toMatchObject({ restored: true, restoreIncomplete: false, failed: false });
     expect(readMedia(live)).toBe(`bytes of ${live}`);
     expect(existsSync(join(env.docDir, '.pulse-pending-media'))).toBe(false);
+    expect(pendingDocumentRetirement().exists).toBe(true);
+    finished.conn.closeSync();
+    expect(openLibrary(400)).toMatchObject({ restored: true, restoreIncomplete: false });
   });
 
   it('a library backup and a draft export running together don’t clear each other’s files', async () => {

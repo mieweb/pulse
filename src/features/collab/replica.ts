@@ -895,8 +895,15 @@ export class Replica {
 
   /** Explicit Restore reverses the observed deletions of this beat only. A concurrent
    * deletion still wins. Keep any edits made to its hidden source by another writer. */
-  restoreBeat(input: BeatInput, previous?: string, next?: string) {
+  restoreBeat(
+    input: BeatInput,
+    previous?: string,
+    next?: string,
+    replay?: { writerId: string; undoHistory: string; receiptId: string },
+  ) {
     if (this.historyPolicy === undefined) throw new Error('This Pulse does not share its history.');
+    if (replay) checkWriter(replay.writerId);
+    const checkpoint = replay && prepareHistory(replay.undoHistory);
     const { id } = input;
     checkAnchors(id, previous, next);
     const live = this.beats;
@@ -918,8 +925,10 @@ export class Replica {
         if (!this.inserted.has(id)) this.inserted.set(id, true);
         this.place(id, anchor);
       },
-      () => [activityEntry('restore', beat)],
+      () => [activityEntry('restore', beat, replay?.receiptId)],
     );
+    // The document writer publishes the restoration and this cursor in one manifest.
+    if (checkpoint && replay) this.writeHistory(checkpoint, replay.writerId);
   }
 
   trim(id: string, startMs: number, endMs: number) {

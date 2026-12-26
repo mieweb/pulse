@@ -79,9 +79,11 @@ export class PulseDocument {
     initial: EditorRevision,
     prior?: string,
     media: string[] = [],
+    beforePublish?: (yaml: string) => void,
   ) {
     const { yaml, revision } = createPersonal(initial, prior);
     directory.create({ intermediates: true, idempotent: true });
+    beforePublish?.(yaml);
     commitPulseRevision(directory.uri, null, yaml, media);
     return new PulseDocument(directory, undefined, yaml, JSON.stringify(revision), false);
   }

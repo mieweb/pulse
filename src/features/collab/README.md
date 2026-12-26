@@ -19,11 +19,16 @@ identities. A personal link allows offline editing and conveys no room permissio
 2. The [transaction adapter](../../db/document-transactions.ts) collects touched drafts using
    temporary SQLite triggers. At the outer commit it reads the provisional cut, stages new media
    and writes the private YAML or shared revision before the SQL projection commits. A failed
-   publication rolls back those rows. Upload settings and generated covers bypass publication.
+   publication rolls back those rows. An interrupted native save may have already renamed
+   the new YAML. A rolled-back import sets aside only its own unchanged publications before
+   the next scan. Upload settings and generated covers bypass publication.
    Incoming projections use the same transaction boundary with outgoing writes suppressed.
 3. On restart, verify the saved document. Rebuild a missing or stale private projection and its
    playback files from the committed folder. A replay checkpoint must match the writer and the
-   cut. Joining a room never grants the use of another writer’s Undo stack.
+   cut. Joining a room never grants the use of another writer’s Undo stack. When an older
+   room enables history, each installation keeps its original random writer ID with its
+   device-private membership before publishing a checkpoint. A rebuild can recover that
+   writer’s stack after SQLite loss. Caption steps for deleted narration are skipped.
 4. Collaborate verifies the original recordings, initializes Yjs and atomically publishes a
    shared revision in the same folder. The owner keeps the original document ID. The device’s
    [secure storage](private-record.ts) holds the grant. After an interruption, the original owner
@@ -102,6 +107,8 @@ their retained replay steps and deleted recordings can also become available to 
   [Yjs](replica.ts) reuses unchanged Undo steps across checkpoints. Blocks are at most 64 KiB
   and new data travels in batches of up to 512 KiB after the welcome seed. Readers also accept
   earlier fixed-size blocks and show a waiting state while earlier history downloads.
+  A joining editor can still use the current cut and shared edits. Imported deletions
+  wait until the private journal arrives so a superseded recording cannot be restored.
   [Shared history](shared-history.ts) also accepts the older hashed JSON archive format.
   Only the original media travels as separate files for new documents.
 - [Activity](shared-activity.ts) records changes in Yjs alongside their document updates.
@@ -112,7 +119,10 @@ their retained replay steps and deleted recordings can also become available to 
 - Restore resolves the selected deletion again against the current room, checks the recordings
   and commits one change. An existing hidden beat retains concurrent edits. An archived beat
   that never appeared in the shared timeline is inserted with its recorded settings. Only the
-  requesting device records a new local addition on projection. Replaying another participant’s
+  requesting device gets the new Undo step. Both private and shared saves publish that
+  checkpoint with the restored beat. A shared Restore receipt identifies the initiating
+  writer and the revision they saw, so interrupted projection can still rebase the step
+  over newer edits. Replaying another participant’s
   entire stack would overwrite later edits, so shared steps are for inspection and selective
   recovery. The Mac host relays history but its own editor has no Shared tab.
 

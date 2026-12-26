@@ -20,13 +20,8 @@ import {
   KNOWN_SCHEMA_VERSIONS,
   schemaVersion,
 } from '@/db/project';
-import {
-  backupsPath,
-  DB_NAME,
-  PENDING_RESTORE,
-  pendingMediaDir,
-  takeSnapshot,
-} from '@/db/snapshots';
+import { PENDING_RESTORE, pendingDocumentRetirement, pendingMediaDir } from '@/db/restore-staging';
+import { backupsPath, DB_NAME, takeSnapshot } from '@/db/snapshots';
 import { ensureFreeSpace, nativeMd5 } from '@/utils/disk-space';
 import { absolutize, toFileUri } from '@/utils/file-store';
 import { migrateSchema } from '@/db/migrate-schema';
@@ -336,7 +331,8 @@ export async function restoreLibraryBackup(
   // A second restore would replace the first one's deferred files before its database went in.
   if (
     new File(toFileUri(`${backupsPath()}/${PENDING_RESTORE}`)).exists ||
-    pendingMediaDir().exists
+    pendingMediaDir().exists ||
+    pendingDocumentRetirement().exists
   ) {
     throw new Error('A restore is already waiting. Close Pulse and open it again to finish it.');
   }
