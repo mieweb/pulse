@@ -50,6 +50,9 @@ class PulseNearbyModule : Module() {
     Function("startMedia") { channel: String, secret: String, listen: Boolean ->
       transport.startMedia(channel, secret, listen)
     }
+    Function("startWithPresence") { channel: String, secret: String, listen: Boolean ->
+      transport.startWithPresence(channel, secret, listen)
+    }
     Function("receiveMedia") { channel: String, transfer: String, uri: String, offset: String, total: String ->
       transport.receiveMedia(channel, transfer, uri, offset, total)
     }

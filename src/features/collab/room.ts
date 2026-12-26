@@ -15,6 +15,7 @@ import {
 } from './access';
 import type { Command, PulseDocument } from './document';
 import { Inventory } from './inventory';
+import { RoomPresence } from './room-presence';
 import type { NearbyTransport, NearbyEvent } from './nearby';
 import type { originals } from './originals';
 import {
@@ -125,6 +126,10 @@ export type SharingState = {
 // Transport connections are replaceable. Disk is the only source for the inventory and receipts.
 // Every direct editor/host pair has a distinct credential, provisioned by the project owner.
 export class Room {
+  readonly presence = new RoomPresence(
+    (channel, frame) => this.send(channel, frame),
+    () => this.now(),
+  );
   private session?: Session;
   private invitations = new Map<string, Invitation>();
   private joining?: Joining;
@@ -263,6 +268,7 @@ export class Room {
     this.notify(current, error);
   }
   private resetLinks() {
+    this.presence.reset(!this.active);
     for (const id of [...this.links.keys(), ...this.invitations.keys()]) this.net.stop(id);
     this.links.clear();
     this.connected.clear();
@@ -331,6 +337,7 @@ export class Room {
   }
   private disconnected(channel: string) {
     this.connected.delete(channel);
+    this.presence.close(channel);
     this.unavailable.delete(channel);
     if (this.download?.channel === channel) this.download = undefined;
   }
@@ -603,6 +610,7 @@ export class Room {
       this.publish();
     }
     if (this.renewal <= time) this.refreshRoutes();
+    this.presence.tick();
   }
   // The cleanup timer may run late, especially after the app has been suspended.
   private authorized(channel: string) {
@@ -737,6 +745,7 @@ export class Room {
       this.connected.set(channel, { inventory: new Inventory(), binary: event.binary === '1' });
       this.routes(channel);
       this.offer(channel);
+      if (event.presence === '1') this.presence.open(link, access);
       this.publish(null);
       return;
     }
@@ -776,7 +785,7 @@ export class Room {
     }
     if (type === 'message' && data) {
       const message = parseMessage(access.id, data);
-      await this.handle(link, message);
+      if (message) await this.handle(link, message);
     }
   }
   private async handle(link: Link, frame: Message) {
@@ -785,6 +794,9 @@ export class Room {
     const s = this.require();
     const { access } = s;
     switch (frame.type) {
+      case 'presence':
+        this.presence.receive(channel, frame);
+        return;
       case 'routes': {
         const self = access.self;
         if (

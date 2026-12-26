@@ -24,6 +24,7 @@ internal object NearbyWire {
   const val MEDIA_HEADER = 24
   const val MEDIA_CHUNK = 128 * 1024
   private val mediaProtocol = ProtocolName.asUtf8Encoding("pulse-media/1")
+  private val presenceProtocol = ProtocolName.asUtf8Encoding("pulse-media-presence/1")
   val channelPattern = Regex("[0-9a-f]{32}")
   private val secretPattern = Regex("[0-9a-f]{64}")
 
@@ -32,25 +33,33 @@ internal object NearbyWire {
     return ByteArray(32) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
   }
 
-  data class Session(val tls: TlsProtocol, val binary: Boolean)
+  class Session(val tls: TlsProtocol, negotiated: ProtocolName?) {
+    val presence = negotiated == presenceProtocol
+    val binary = presence || negotiated == mediaProtocol
+  }
 
   fun authenticate(socket: Socket, channel: String, key: ByteArray, listen: Boolean,
-                   media: Boolean = false): Session {
+                   media: Boolean = false, presence: Boolean = false): Session {
     val crypto = BcTlsCrypto(SecureRandom())
     val identity = channel.toByteArray()
     val input = socket.getInputStream()
     val output = socket.getOutputStream()
-    // A peer without ALPN keeps the original UTF-8-only protocol on this connection.
-    val protocols = if (media) Vector(listOf(mediaProtocol)) else null
+    // Older bundles reject presence messages. Both clients must opt in, with
+    // media-only and original UTF-8 framing as the two compatible fallbacks.
+    val protocols = when {
+      !media -> null
+      presence -> Vector(listOf(presenceProtocol, mediaProtocol))
+      else -> Vector(listOf(mediaProtocol))
+    }
     if (!listen) {
       val client = object : PSKTlsClient(crypto, identity, key) {
         override fun getProtocolNames() = protocols
-        fun binary() = context.securityParametersConnection.applicationProtocol == mediaProtocol
+        fun negotiated() = context.securityParametersConnection.applicationProtocol
         override fun getSupportedVersions() = arrayOf(ProtocolVersion.TLSv12)
         override fun getSupportedCipherSuites() = intArrayOf(CipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)
       }
       val tls = TlsClientProtocol(input, output).apply { connect(client) }
-      return Session(tls, client.binary())
+      return Session(tls, client.negotiated())
     }
     val credentials = object : TlsPSKIdentityManager {
       override fun getHint(): ByteArray? = null
@@ -60,7 +69,7 @@ internal object NearbyWire {
     }
     val server = object : PSKTlsServer(crypto, credentials) {
       override fun getProtocolNames() = protocols
-      fun binary() = context.securityParametersConnection.applicationProtocol == mediaProtocol
+      fun negotiated() = context.securityParametersConnection.applicationProtocol
       // A PSK handshake has no certificate. Apple's TLS client rejects the
       // server's OCSP-status extension when there is no certificate to staple.
       override fun allowCertificateStatus() = false
@@ -69,7 +78,7 @@ internal object NearbyWire {
       override fun getSupportedCipherSuites() = intArrayOf(CipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)
     }
     val tls = TlsServerProtocol(input, output).apply { accept(server) }
-    return Session(tls, server.binary())
+    return Session(tls, server.negotiated())
   }
 
   fun frame(text: String): ByteArray? {

@@ -32,12 +32,15 @@ private struct Session: Decodable, Identifiable {
 }
 
 private struct Beat: Decodable, Identifiable {
-  let id, title, caption: String
+  let id, title, caption, assetId: String
   let sourceDurationMs, startMs, endMs, durationMs: Double
   let conflicts: [Cut]
   let uri: String?
   let bounds: Bounds?
   let preview: PreviewSettings
+  var window: PreviewWindow {
+    PreviewWindow(beatId: id, assetId: assetId, start: startMs, end: endMs, speed: preview.speed)
+  }
 
   struct Bounds: Decodable, Equatable {
     let startMs, endMs: Double
@@ -47,6 +50,81 @@ private struct Beat: Decodable, Identifiable {
   struct Cut: Decodable, Equatable {
     let startMs, endMs: Double
   }
+}
+
+struct EditorFocus: Decodable, Equatable {
+  var activity: String
+  var beatId, assetId: String?
+  var sourceMs: Double?
+
+  var fields: [String: Any] {
+    var fields: [String: Any] = ["activity": activity]
+    if let beatId, let assetId {
+      fields["beatId"] = beatId
+      fields["assetId"] = assetId
+      fields["sourceMs"] = sourceMs
+    }
+    return fields
+  }
+
+  var label: String {
+    switch activity {
+    case "playing": return "Playing"
+    case "trimming": return "Trimming"
+    case "captions": return "Editing captions"
+    case "editing": return "Editing"
+    case "scrubbing": return "Scrubbing"
+    default: return "Viewing"
+    }
+  }
+}
+
+// AVKit plays a single trimmed, speed-adjusted composition. Exchange original
+// source time, and never seek to a replacement asset or outside the local cut.
+struct PreviewWindow: Equatable {
+  let beatId, assetId: String
+  let start, end, speed: Double
+
+  func position(_ focus: EditorFocus) -> Double? {
+    guard focus.beatId == beatId, focus.assetId == assetId,
+          let ms = focus.sourceMs, ms >= start, ms < end else { return nil }
+    return (ms - start) / speed
+  }
+
+  func focus(_ activity: String, position: Double?) -> EditorFocus {
+    var result = EditorFocus(activity: activity, beatId: beatId, assetId: assetId)
+    if let position, position.isFinite, position >= 0 {
+      let source = start + position * speed
+      if source >= start, source < end { result.sourceMs = source }
+    }
+    return result
+  }
+}
+
+private struct RoomActivity: Decodable {
+  let project: String
+  let here: [Editor]
+  let events: [Event]
+
+  struct Editor: Decodable, Identifiable {
+    let id, name, initial, color: String
+    let focus: EditorFocus
+    var tint: Color {
+      let rgb = Int(color.dropFirst(), radix: 16) ?? 0xbdbdbd
+      return Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
+                   blue: Double(rgb & 255) / 255)
+    }
+  }
+  struct Event: Decodable, Identifiable {
+    let id, name, action: String
+    let at: Double
+  }
+}
+
+// Only the avatars, their popover and each beat's dots observe playhead updates.
+@MainActor
+private final class RoomPeople: ObservableObject {
+  @Published var activity: RoomActivity?
 }
 
 private func timecode(_ milliseconds: Double) -> String {
@@ -170,6 +248,7 @@ final class PendingSave {
 private final class DesktopService: ObservableObject {
   @Published private(set) var state = Snapshot()
   @Published private(set) var failure: String?
+  let people = RoomPeople()
   private var process: Process?
   private let input = Pipe()
   private let writes = DispatchQueue(label: "com.mieweb.pulse.desktop.commands")
@@ -215,15 +294,25 @@ private final class DesktopService: ObservableObject {
             self?.save.receive(reply)
             continue
           }
+          if let activity = try? JSONDecoder().decode(RoomActivity.self, from: data) {
+            if self?.state.current?.id == activity.project { self?.people.activity = activity }
+            continue
+          }
           guard let state = try? JSONDecoder().decode(Snapshot.self, from: data) else {
             self?.fail("Could not read an update from the nearby service.")
             continue
+          }
+          if state.current?.id != self?.state.current?.id || state.current?.left == true {
+            self?.people.activity = nil
           }
           self?.state = state
           self?.failure = nil
         }
       } catch {}
-      if !Task.isCancelled { self?.fail("The nearby service stopped. Reopen Pulse Nearby.") }
+      if !Task.isCancelled {
+        self?.people.activity = nil
+        self?.fail("The nearby service stopped. Reopen Pulse Nearby.")
+      }
     }
   }
 
@@ -340,7 +429,7 @@ private struct LibraryView: View {
           Divider()
         }
         if let session = service.state.current {
-          ProjectView(session: session) { panel in
+          ProjectView(session: session, joining: joining, editing: editing) { panel in
             editing = EditTarget(project: session.id, panel: panel)
           }.id(session.id)
         } else {
@@ -372,7 +461,7 @@ private struct JoinView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text("Join a Pulse").font(.title2.bold())
-      Text("Paste the owner's invitation and choose the name other editors will see.")
+      Text("Paste the owner’s invitation and choose your display name. While you edit, other editors can see your name, activity and playhead position.")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Form {
         TextField("Display name", text: $name, prompt: Text("My Mac"))
@@ -411,10 +500,75 @@ private struct JoinView: View {
   }
 }
 
+// A focus change can precede video preparation or outlive the old player.
+// Let only the selected composition supply a time, including for a one-shot jump.
+@MainActor
+final class PreviewCursor {
+  struct Selection: Equatable {
+    let window: PreviewWindow?
+    let activity: String
+  }
+  private var selection: Selection?
+  private var loaded: (window: PreviewWindow, player: AVPlayer, token: Any)?
+  private var pending: (window: PreviewWindow, position: Double)?
+  private var report: ((EditorFocus?) -> Void)?
+  private var last: EditorFocus?
+
+  func select(_ next: Selection?, report: @escaping (EditorFocus?) -> Void) {
+    if pending?.window != next?.window { pending = nil }
+    self.report = report
+    selection = next
+    update()
+  }
+
+  func attach(_ player: AVPlayer, window: PreviewWindow) {
+    if let old = loaded { detach(old.player) }
+    let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.update() }
+    }
+    loaded = (window, player, token)
+    if let pending, pending.window == window { jump(window, to: pending.position) }
+    update()
+  }
+
+  func detach(_ player: AVPlayer) {
+    guard let old = loaded, old.player === player else { return }
+    player.removeTimeObserver(old.token)
+    loaded = nil
+    update()
+  }
+
+  func jump(_ window: PreviewWindow, to position: Double) {
+    guard let loaded, loaded.window == window else { pending = (window, position); return }
+    pending = nil
+    loaded.player.pause()
+    loaded.player.seek(to: CMTime(seconds: position / 1000, preferredTimescale: 60_000),
+                       toleranceBefore: .zero, toleranceAfter: .zero)
+  }
+
+  private func update() {
+    let next = selection.map { selection in
+      guard let window = selection.window else { return EditorFocus(activity: selection.activity) }
+      let player = loaded?.window == window ? loaded?.player : nil
+      let playing = selection.activity == "viewing" && player?.timeControlStatus == .playing
+      return window.focus(playing ? "playing" : selection.activity,
+                          position: player.map { $0.currentTime().seconds * 1000 })
+    }
+    guard next != last else { return }
+    last = next
+    report?(next)
+  }
+}
+
 private struct ProjectView: View {
   @EnvironmentObject var service: DesktopService
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.controlActiveState) private var windowState
   let session: Session
+  let joining: Bool
+  let editing: EditTarget?
   let edit: (EditPanel) -> Void
+  @State private var cursor = PreviewCursor()
   @State private var selected: String?
   @State private var importing = false
   @State private var leaving = false
@@ -422,6 +576,30 @@ private struct ProjectView: View {
   private var beats: [Beat] { session.revision.beats }
   private var index: Int? { beats.firstIndex { $0.id == selected } ?? beats.indices.first }
   private var beat: Beat? { index.map { beats[$0] } }
+
+  private var focus: PreviewCursor.Selection? {
+    guard phase == .active, !session.left, !joining, !importing,
+          !leaving, removing == nil else { return nil }
+    if let editing {
+      guard editing.project == session.id else { return nil }
+      switch editing.panel {
+      case .project: return .init(window: nil, activity: "editing")
+      case .beat(let item): return .init(window: item.window, activity: "editing")
+      case .caption(let item): return .init(window: item.window, activity: "captions")
+      case .trim(let item): return .init(window: item.window, activity: "trimming")
+      }
+    }
+    guard windowState != .inactive else { return nil }
+    return .init(window: beat?.window, activity: "viewing")
+  }
+
+  private func updateFocus(_ selection: PreviewCursor.Selection?) {
+    cursor.select(selection) { [weak service, project = session.id] next in
+      var fields: [String: Any] = ["project": project]
+      fields["focus"] = next?.fields
+      service?.send("focus", fields)
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -439,6 +617,8 @@ private struct ProjectView: View {
       }
     }
     .navigationTitle(session.revision.title.isEmpty ? "Untitled" : session.revision.title)
+    .onChange(of: focus, initial: true) { _, next in updateFocus(next) }
+    .onDisappear { updateFocus(nil) }
     .toolbar {
       ToolbarItemGroup {
         Button("Undo", systemImage: "arrow.uturn.backward") { service.edit(["undo"], in: session) }
@@ -490,6 +670,16 @@ private struct ProjectView: View {
           }
         }
       } else {
+        HereNow(people: service.people, session: session) { id in
+          // Recheck both sides on click. A peer can leave or the source can
+          // change since this row's last draw.
+          guard let current = service.state.current, current.id == session.id, !current.left,
+                let peer = service.people.activity?.here.first(where: { $0.id == id }),
+                let item = current.revision.beats.first(where: { $0.id == peer.focus.beatId }),
+                item.uri != nil, let position = item.window.position(peer.focus) else { return }
+          selected = item.id
+          cursor.jump(item.window, to: position)
+        }
         if session.role == "host" || session.role == "owner" {
           Button(session.hosting ? "Stop Hosting" : "Host on This Mac") {
             service.send("setHosting", ["project": session.id, "enabled": !session.hosting])
@@ -529,6 +719,7 @@ private struct ProjectView: View {
               Text(timecode(item.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Spacer()
+            BeatPresence(people: service.people, item: item)
             if !item.conflicts.isEmpty {
               Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                 .accessibilityLabel("Competing trims")
@@ -571,8 +762,8 @@ private struct ProjectView: View {
           description: Text("\(reason) Preview it in Pulse on iPhone or iPad."))
           .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
       } else if let uri = item.uri, let url = URL(string: uri), url.isFileURL {
-        ClipPlayer(url: url, start: item.startMs, end: item.endMs, settings: item.preview)
-          .id([uri, String(item.startMs), String(item.endMs), String(item.preview.muted), String(item.preview.speed)])
+        ClipPlayer(url: url, window: item.window, settings: item.preview, cursor: cursor)
+          .id([item.id, uri, String(item.startMs), String(item.endMs), String(item.preview.muted), String(item.preview.speed)])
           .clipShape(RoundedRectangle(cornerRadius: 10))
       } else {
         ContentUnavailableView(session.left ? "Video unavailable" : "Waiting for video",
@@ -605,10 +796,108 @@ private struct ProjectView: View {
   }
 }
 
+private struct BeatPresence: View {
+  @ObservedObject var people: RoomPeople
+  let item: Beat
+
+  var body: some View {
+    let peers = (people.activity?.here ?? []).filter {
+      $0.focus.beatId == item.id && $0.focus.assetId == item.assetId
+    }
+    if !peers.isEmpty {
+      let names = peers.map(\.name).joined(separator: ", ")
+      HStack(spacing: 2) {
+        ForEach(peers.prefix(3)) { peer in
+          Circle().fill(peer.tint).stroke(.primary.opacity(0.3)).frame(width: 8, height: 8)
+        }
+      }.help(names).accessibilityElement(children: .ignore).accessibilityLabel("Here now: \(names)")
+    }
+  }
+}
+
+private struct HereNow: View {
+  @ObservedObject var people: RoomPeople
+  let session: Session
+  let jump: (String) -> Void
+  @State private var showing = false
+
+  var body: some View {
+    if let room = people.activity, room.project == session.id,
+       !room.here.isEmpty || !room.events.isEmpty || showing {
+      Button { showing.toggle() } label: {
+        HStack(spacing: -4) {
+          ForEach(room.here.prefix(2)) { avatar($0) }
+          if room.here.count > 2 { Text("+\(room.here.count - 2)").padding(.leading, 9) }
+          if room.here.isEmpty {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+          }
+        }
+      }
+      .buttonStyle(.plain)
+      .help(room.here.isEmpty ? "Recent activity" : "Here now and recent activity")
+      .accessibilityLabel(room.here.isEmpty ? "Recent activity" :
+        "Here now: \(room.here.map(\.name).joined(separator: ", "))")
+      .popover(isPresented: $showing) {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("Here now").font(.headline)
+          if room.here.isEmpty { Text("No other editors are showing activity.").foregroundStyle(.secondary) }
+          if room.here.count > 5 {
+            ScrollView {
+              VStack(spacing: 12) { ForEach(room.here) { peerRow($0) } }
+            }.frame(height: 225)
+          } else {
+            ForEach(room.here) { peerRow($0) }
+          }
+          if !room.events.isEmpty {
+            Divider()
+            Text("Recent activity").font(.headline)
+            ForEach(room.events) { event in
+              HStack {
+                Text("\(event.name) \(event.action)").lineLimit(2)
+                Spacer()
+                Text(Date(timeIntervalSince1970: event.at / 1000), style: .relative).foregroundStyle(.secondary)
+              }.font(.callout)
+            }
+          }
+        }.padding(16).frame(width: 340)
+      }
+    }
+  }
+
+  private func peerRow(_ peer: RoomActivity.Editor) -> some View {
+    let beat = session.revision.beats.first {
+      $0.id == peer.focus.beatId && $0.assetId == peer.focus.assetId
+    }
+    return HStack {
+      avatar(peer)
+      VStack(alignment: .leading) {
+        Text(peer.name).lineLimit(1)
+        Text([peer.focus.label, beat?.title].compactMap { $0 }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Spacer()
+      if let beat, beat.uri != nil, let position = beat.window.position(peer.focus) {
+        Button("Go to \(timecode(position))") {
+          showing = false
+          jump(peer.id)
+        }.monospacedDigit().accessibilityLabel("Go to \(peer.name)’s position in this beat")
+      }
+    }
+  }
+
+  private func avatar(_ peer: RoomActivity.Editor) -> some View {
+    Text(peer.initial).font(.caption.bold()).foregroundStyle(.black)
+      .frame(width: 25, height: 25).background(peer.tint, in: Circle())
+      .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor)))
+      .accessibilityHidden(true)
+  }
+}
+
 private struct ClipPlayer: View {
   let url: URL
-  let start, end: Double
+  let window: PreviewWindow
   let settings: PreviewSettings
+  let cursor: PreviewCursor
   @State private var player: AVPlayer?
   @State private var failed = false
 
@@ -627,16 +916,22 @@ private struct ClipPlayer: View {
     .task {
       failed = false
       do {
-        let cut = try await previewComposition(AVURLAsset(url: url), start: start, end: end, settings: settings)
+        let cut = try await previewComposition(AVURLAsset(url: url), start: window.start,
+                                               end: window.end, settings: settings)
         guard !Task.isCancelled else { return }
         let clip = AVPlayerItem(asset: cut)
         clip.audioTimePitchAlgorithm = .spectral
-        player = AVPlayer(playerItem: clip)
+        let preview = AVPlayer(playerItem: clip)
+        player = preview
+        cursor.attach(preview, window: window)
       } catch {
         if !Task.isCancelled { failed = true }
       }
     }
-    .onDisappear { player?.pause(); player = nil }
+    .onDisappear {
+      if let player { cursor.detach(player); player.pause() }
+      player = nil
+    }
   }
 }
 

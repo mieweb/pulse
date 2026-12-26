@@ -15,7 +15,9 @@ events = queue.Queue()
 def collect(name, stream):
     for line in stream:
         event = json.loads(line)
-        data = event.get("data", event.get("binary"))
+        data = event.get("data")
+        if event["type"] == "open" and ("binary" in event or "presence" in event):
+            data = (event.get("binary"), event.get("presence"))
         if event["type"] in ("progress", "received", "sent"):
             data = (event["transfer"], event["offset"])
         events.put((name, event["channel"], event["type"], data))
@@ -46,11 +48,11 @@ def expect_open(channel):
     wait_for(("a", channel, "open", None), ("b", channel, "open", None))
 
 
-def media_link(server="startMedia", client="startMedia"):
+def media_link(server="startMedia", client="startMedia", presence=(False, False)):
     channel, key = secrets.token_hex(16), secrets.token_hex(32)
-    command("a", channel, server, listen=True, secret=key)
-    command("b", channel, client, listen=False, secret=key)
-    mode = "1" if client == server == "startMedia" else None
+    command("a", channel, server, listen=True, secret=key, presence=presence[0])
+    command("b", channel, client, listen=False, secret=key, presence=presence[1])
+    mode = ("1", "1" if all(presence) else None) if client == server == "startMedia" else None
     wait_for(*[(name, channel, "open", mode) for name in ("a", "b")])
     return channel
 
@@ -68,9 +70,22 @@ def check_media(root, limit):
         wait_for(("a", channel, "message", "legacy"))
         close_link(channel)
 
+    # Legacy text-only and media-only clients must still exchange edits with a
+    # newer listener and vice versa. Only a mutual opt-in allows presence.
+    for server, client, flags in [
+        ("start", "startMedia", (False, True)),
+        ("startMedia", "start", (True, False)),
+        ("startMedia", "startMedia", (True, False)),
+        ("startMedia", "startMedia", (False, True)),
+    ]:
+        channel = media_link(server, client, flags)
+        command("a", channel, "send", data="edit")
+        wait_for(("b", channel, "message", "edit"))
+        close_link(channel)
+
     folder = root / "drafts" / secrets.token_hex(16) / "media"
     folder.mkdir(parents=True)
-    channel = media_link()
+    channel = media_link(presence=(True, True))
     # Keep the full legacy frame limit, including its empty-message case.
     for text in ("", "🎥" * (limit // 4)):
         command("a", channel, "send", data=text)
@@ -153,7 +168,7 @@ def check_media(root, limit):
         command("b", channel, "stop")
         command("a", channel, "stop")
         assert dst.stat().st_size == 0, reason
-    print("Media negotiation, legacy fallback, full duplex, resume, bounds and rejection passed.")
+    print("Media and presence negotiation, legacy fallback, full duplex, resume, bounds and rejection passed.")
 
 
 with tempfile.TemporaryDirectory() as tmp:

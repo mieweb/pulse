@@ -9,9 +9,11 @@ import {
   projectMetadata,
 } from '../../src/features/collab/editor-metadata';
 import { RoomFamily } from '../../src/features/collab/room-family';
+import { presenceIdentity } from '../../src/features/collab/presence-identity';
 import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
+import { cleanDisplayText } from '../../src/utils/display-text';
 import { resources, root } from './storage.mjs';
 
 const transport = spawn(join(resources, 'nearby'), [root], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -32,7 +34,7 @@ const nearby = {
   },
   start(channel, secret, listen, media) {
     const binary = media && process.env.PULSE_NEARBY_LEGACY !== '1';
-    send({ op: binary ? 'startMedia' : 'start', channel, secret, listen });
+    send({ op: binary ? 'startMedia' : 'start', channel, secret, listen, presence: binary });
   },
   send(channel, data) {
     if (process.env.PULSE_NEARBY_STATS === '1' && !measured) {
@@ -87,6 +89,43 @@ const store = {
 const room = new RoomFamily(nearby, store);
 const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
+// The service can host every enrolled project while the window edits just one.
+// Playhead samples never republish the cut or touch media on disk.
+let watching;
+function stopWatching() {
+  if (!watching) return;
+  watching.unsubscribe();
+  watching.presence.setLocal(null);
+  watching = undefined;
+}
+function focusWindow(project, focus) {
+  const current = room.getSnapshot().current;
+  if (!current || project !== current.id || current.left || current.recovered) return;
+  if (!focus) return watching?.presence.setLocal(null);
+  const { presence } = room.get(project);
+  if (!watching) {
+    const report = () => {
+      const { peers, events } = presence.getSnapshot();
+      output({
+        project,
+        here: peers.map(({ id, name, focus }) => ({
+          id,
+          name: cleanDisplayText(name, 60) ?? 'Editor',
+          focus,
+          ...presenceIdentity(id, name),
+        })),
+        events: events.slice(0, 4).map((event) => ({
+          ...event,
+          name: cleanDisplayText(event.name, 60) ?? 'Editor',
+        })),
+      });
+    };
+    watching = { project, presence, unsubscribe: presence.subscribe(report) };
+    report();
+  }
+  presence.setLocal(focus);
+}
+
 function previewSettings(project, beat, metadata) {
   const edit = metadata?.edit;
   const muted = !!(project?.sourceAudioMuted || edit?.muted || metadata?.bakedFrom?.muted);
@@ -111,6 +150,8 @@ function previewSettings(project, beat, metadata) {
 function publish(error) {
   const snapshot = room.getSnapshot();
   const current = snapshot.current;
+  if (watching && (current?.id !== watching.project || current.left || current.recovered))
+    stopWatching();
   const state = { ...snapshot, error: error ?? snapshot.error };
   if (current) {
     const { title, beats } = current.revision;
@@ -154,6 +195,8 @@ async function command(message) {
       return;
     case 'open':
       return room.open(message.id);
+    case 'focus':
+      return focusWindow(message.project, message.focus);
     case 'edit': {
       const { requestId, project, version } = message;
       const current = editTarget(project);
@@ -275,6 +318,7 @@ async function main() {
     });
   });
   requests.on('close', () => {
+    stopWatching();
     room.dispose();
     transport.stdin.end();
   });

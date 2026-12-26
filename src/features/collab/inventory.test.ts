@@ -14,7 +14,7 @@ it('exchanges more than 48,000 records one bounded frame at a time, including ed
     const data = wire({ project, message: sender.offer(history)! });
     expect(Buffer.byteLength(data)).toBeLessThan(maxFrame);
     const page = parseMessage(project, data);
-    if (page.type !== 'have') throw new Error('Expected inventory');
+    if (page?.type !== 'have') throw new Error('Expected inventory');
     expect(page.page).toEqual({ offset, more: offset < 48_000 });
     receiver.accept(page);
     expect(receiver.complete).toBe(false);

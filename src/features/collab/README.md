@@ -86,6 +86,34 @@ Progress notifications keep the same revision so the editor does not reapply the
   These copies cost disk space. Startup currently opens every enrolled history. Large-library
   startup, media storage and long-session performance still need measurement.
 
+## Live editor presence
+
+[RoomPresence](room-presence.ts) tracks foreground editors separately from connected devices.
+The owner and linked hosts can relay direct samples one hop while their own editor is closed.
+The authenticated link supplies the direct sender's membership. Only a host or owner can
+forward identities. A project-specific alias and a sequence number merge duplicate routes.
+Both ends opt in through TLS application protocol negotiation (`pulse-media-presence/1`).
+Rebuild the native iOS, Android and Mac apps to enable it. A legacy route still carries
+edits and media. Invitations never carry presence.
+
+Movement samples coalesce over 200 ms. Holding a scrubber or trim handle still sends the
+latest frame when the interval ends. Activity changes and departures are sent immediately.
+The five-second room tick refreshes stationary editors and removes routes silent for at least
+15 seconds. An editor's departure clears older samples on all routes and suppresses delayed
+copies. A relay that loses a connection withdraws only its own route. A room keeps up to 20 recent
+arrival, departure and editing-start events in memory for five minutes. The list describes
+observed activity and can include reconnects. There are no edit receipts, playback trails,
+Yjs updates, SQLite writes or changes to Undo for presence.
+
+The [editor adapter](editor-presence.ts) maps local clip IDs and file paths to the shared
+beat and recording IDs. Only those shared IDs, source time and the activity travel as focus.
+An uncommitted beat or a project-level edit can report just the activity. Both the
+[mobile timeline](../editor/presence.ts) and the [Mac preview](../../../scripts/nearby-mac/Window.swift)
+resolve the source frame against their own order, trims and speed. A tap rechecks the peer
+and recording before seeking. Missing, replaced or trimmed-away frames have no jump target.
+Opening Sharing in the editor keeps the person visible without broadcasting a frame.
+See the [simulator and Mac checks](../../../docs/one-handed-navigation.md#live-editor-presence).
+
 ## Nearby connections
 
 The owner's phone or tablet admits each new device. The [room](room.ts) advertises opaque channel IDs
@@ -192,7 +220,8 @@ Keep Wi-Fi enabled. There is no cellular relay or Bluetooth file transfer.
 
 ### Recording transfers
 
-On a membership connection, updated peers negotiate `pulse-media/1` through TLS ALPN.
+On a membership connection, updated peers offer `pulse-media-presence/1` first and
+`pulse-media/1` second through TLS ALPN. Both support binary recording transfers.
 Invitations and edits keep their existing JSON format and authentication. Rebuild both native apps to enable streaming. If either
 peer lacks support, the link uses the original Base64 request and reply for each chunk.
 An existing membership needs no new invitation.

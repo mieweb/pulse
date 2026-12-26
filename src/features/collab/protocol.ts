@@ -53,9 +53,25 @@ const pairing = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('accepted') }),
 ]);
+export const roomFocus = z.strictObject({
+  activity: z.enum(['viewing', 'playing', 'scrubbing', 'trimming', 'captions', 'editing']),
+  beatId: z.optional(z.string().check(z.minLength(1), z.maxLength(256))),
+  assetId: z.optional(media),
+  sourceMs: z.optional(z.number().check(z.nonnegative(), z.lte(Number.MAX_SAFE_INTEGER))),
+});
+export type RoomFocus = z.infer<typeof roomFocus>;
 const envelope = z.strictObject({
   project: identifier,
   message: z.discriminatedUnion('type', [
+    z.strictObject({
+      type: z.literal('presence'),
+      seq: offset,
+      focus: z.nullable(roomFocus),
+      // Only the owner or linked Mac may supply the identity of another editor.
+      origin: z.optional(
+        z.strictObject({ id: identifier, name: label, routeClosed: z.optional(z.literal(true)) }),
+      ),
+    }),
     z.strictObject({
       type: z.literal('have'),
       ids: z.array(hash).check(z.minLength(1), z.maxLength(inventoryPageSize)),
@@ -66,7 +82,7 @@ const envelope = z.strictObject({
     z.strictObject({ type: z.literal('record'), id: hash, bytes: data }),
     z.strictObject({ type: z.literal('saved'), id: hash }),
     z.strictObject({ type: z.literal('routes'), grants: z.array(grantSchema) }),
-    // Only sent after the native TLS handshake negotiated pulse-media/1.
+    // Only sent after the native TLS handshake negotiated binary media.
     z.strictObject({ type: z.literal('streamInfo'), id: media }),
     z.strictObject({
       type: z.literal('streamSize'),
@@ -94,9 +110,11 @@ export function parsePairing(text: string) {
   return pairing.parse(JSON.parse(text));
 }
 export function parseMessage(project: string, text: string) {
-  const frame = envelope.parse(JSON.parse(text));
-  if (frame.project !== project) throw new Error('Wrong Pulse.');
-  return frame.message;
+  const value = JSON.parse(text);
+  if (value?.project !== project) throw new Error('Wrong Pulse.');
+  // A bad optional sample should never tear down an ongoing edit or media transfer.
+  if (value.message?.type === 'presence') return envelope.safeParse(value).data?.message;
+  return envelope.parse(value).message;
 }
 export function checkRevision(revision: Manifest, project: string, owner: Owner) {
   if (

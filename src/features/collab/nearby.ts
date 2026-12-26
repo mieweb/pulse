@@ -4,6 +4,7 @@ export type NearbyEvent = {
   type: 'open' | 'close' | 'message' | 'error' | 'progress' | 'received' | 'sent';
   data?: string;
   binary?: '1';
+  presence?: '1';
   transfer?: string;
   offset?: string;
 };

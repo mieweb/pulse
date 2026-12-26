@@ -22,12 +22,13 @@ function device(name) {
     env: { ...process.env, PULSE_NEARBY_TEST: '1', PULSE_FIXTURE_ROOT: join(root, name) },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
-  let state, invitation;
+  let state, invitation, activity;
   let projectErrors;
   const replies = new Map();
   createInterface({ input: child.stdout }).on('line', (line) => {
     const frame = JSON.parse(line);
     if (frame.invitation) invitation = frame.invitation;
+    else if (frame.here) activity = frame;
     else if (frame.requestId) replies.set(frame.requestId, frame);
     else if (frame.error && projectErrors) projectErrors.push(frame);
     else state = frame;
@@ -41,6 +42,12 @@ function device(name) {
     },
     edit(command) {
       d.send('edit', { command, project: d.state.id });
+    },
+    focus(focus) {
+      d.send('focus', { project: d.state.id, focus });
+    },
+    get activity() {
+      return activity?.project === d.state?.id ? activity : undefined;
     },
     async rejectStale(...commands) {
       // Deliver the switch and action in one turn, before the UI could see the new selection.
@@ -244,8 +251,47 @@ try {
   await phone.pair(editor, 'editor', 'Editor');
   await mac.until('alternate link', (s) => s.peers.some((p) => p.connected));
   console.log('Paired and verified identical multi-chunk media on three devices.');
+  const assetId = mac.state.revision.beats[0].assetId;
+  const focus = { beatId: 'A', assetId, activity: 'playing', sourceMs: 2300 };
+  const version = mac.state.revision.version;
+  mac.focus(focus);
+  editor.focus({ activity: 'viewing' });
+  await editor.until('Mac playhead', () => editor.activity?.here[0]?.focus.sourceMs === 2300);
+  assert.equal(editor.activity.here.length, 1);
+  const [playing] = editor.activity.here;
+  assert.deepEqual(playing.focus, focus);
+  assert.equal(playing.name, 'Studio Mac');
+  assert.equal(playing.initial, 'S');
+  assert.match(playing.color, /^#[A-Fa-f0-9]{6}$/);
+  phone.focus({ activity: 'viewing' });
+  await editor.until('owner and Mac', () => editor.activity?.here.length === 2);
+  mac.focus({ ...focus, activity: 'trimming' });
+  await editor.until('Mac trimming', () =>
+    editor.activity.events.some(
+      (event) => event.name === 'Studio Mac' && event.action === 'started trimming',
+    ),
+  );
+  assert.equal(mac.state.revision.version, version);
+  // An inactive window can still host. It must not advertise an editor.
+  mac.focus(null);
+  await editor.until(
+    'Mac left foreground',
+    () => editor.activity.here.length === 1 && editor.activity.here[0].name === 'Test owner',
+  );
+  console.log('Live Mac playhead, activity and blur stayed separate from hosting and revisions.');
   phone.send('foreground', { active: false });
   await editor.until('host switch', (s) => s.host === 'Studio Mac' && !s.ownerConnected);
+  await editor.until('unattended host', () => editor.activity.here.length === 0);
+  assert.ok(editor.activity.events.some((event) => event.action === 'left'));
+  mac.focus({ ...focus, activity: 'captions' });
+  await editor.until(
+    'Mac and editor without owner',
+    () =>
+      editor.activity.here.length === 1 && editor.activity.here[0].focus.activity === 'captions',
+  );
+  assert.equal(editor.activity.here[0].id, playing.id);
+  mac.focus(null);
+  editor.focus(null);
   editor.edit(['rename', 'A', 'Arrival']);
   mac.edit(['trim', 'A', 1000, 9000]);
   const merged = (s) =>
@@ -268,8 +314,14 @@ try {
   // Restart both applications with two saved memberships. Without opening the
   // same project (or issuing another invitation), each edits the other's hidden one.
   const first = phone.state.id;
+  phone.focus(focus);
+  editor.focus({ activity: 'viewing' });
+  await editor.until('presence before switching', () =>
+    editor.activity?.here.some((peer) => peer.name === 'Test owner'),
+  );
   phone.send('fixture', { path: movie });
   await phone.until('second project', (s) => s && s.id !== first);
+  await editor.until('focus cleared on switching', () => editor.activity.here.length === 0);
   const second = phone.state.id;
   await phone.pair(editor, 'editor', 'Editor');
   await Promise.all([phone.stop(), editor.stop()]);

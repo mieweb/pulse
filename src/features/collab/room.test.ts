@@ -81,6 +81,14 @@ class Radio implements NearbyTransport {
   stop(channel: string) {
     this.links.delete(channel);
   }
+  openWithPresence(channel: string) {
+    return this.event({ channel, type: 'open', binary: '1', presence: '1' });
+  }
+  presence(channel: string) {
+    return this.sent(channel)
+      .map((data) => parseMessage(project, data))
+      .filter((frame) => frame?.type === 'presence');
+  }
   deliver(channel: string, frame: 'open' | 'close' | 'error' | Pairing | Message, id = project) {
     if (typeof frame === 'string') this.receive!({ channel, type: frame });
     else {
@@ -147,6 +155,89 @@ afterEach(() => {
   room.dispose();
   jest.useRealTimers();
   rmSync(root, { recursive: true, force: true });
+});
+
+it('keeps presence off legacy links and outside the document, receipts and library snapshots', async () => {
+  await room.open(project);
+  const presence = room.get(project)!.presence;
+  presence.setLocal({ activity: 'viewing' });
+  await radio.deliver(editor.channel, 'open');
+  await radio.openWithPresence(mac.channel);
+  const state = room.getSnapshot();
+  const listener = jest.fn();
+  presence.subscribe(listener);
+  const commits = publish.mock.calls.length;
+  const frame = { type: 'presence', seq: 1, focus: { activity: 'viewing' } } as const;
+  await radio.deliver(mac.channel, { ...frame, seq: -1 });
+  await radio.deliver(editor.channel, frame);
+  expect(presence.getSnapshot().peers).toHaveLength(0);
+  await radio.deliver(mac.channel, frame);
+  await radio.deliver(mac.channel, { ...frame, seq: 2 });
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(presence.getSnapshot().peers).toMatchObject([{ name: mac.name, focus: frame.focus }]);
+  jest.advanceTimersByTime(5000);
+  expect(radio.presence(editor.channel)).toEqual([]);
+  expect(radio.presence(mac.channel).map((f) => f.focus)).toEqual([frame.focus, frame.focus]);
+  expect(publish).toHaveBeenCalledTimes(commits);
+  expect(saveAccess).not.toHaveBeenCalled();
+  expect(room.getSnapshot()).toBe(state);
+  presence.setLocal(null);
+  expect(radio.presence(mac.channel).at(-1)?.focus).toBeNull();
+  jest.advanceTimersByTime(10_000);
+  expect(presence.getSnapshot().peers).toHaveLength(0);
+  expect(presence.getSnapshot().events.map((e) => e.action)).toEqual(['left', 'joined']);
+  expect(radio.presence(mac.channel)).toHaveLength(3);
+});
+
+it('relays the admitted name once, rejects editor impersonation and withdraws a revoked membership', async () => {
+  await room.open(project);
+  await radio.openWithPresence(editor.channel);
+  await radio.openWithPresence(mac.channel);
+  const presence = room.get(project)!.presence;
+  const focus = { activity: 'trimming', beatId: 'one', sourceMs: 1234 } as const;
+  const frame = { type: 'presence', seq: 1, focus } as const;
+  await radio.deliver(editor.channel, { ...frame, origin: { id: randomId(), name: 'Owner' } });
+  expect(presence.getSnapshot().peers).toHaveLength(0);
+  expect(radio.presence(mac.channel)).toHaveLength(0);
+  await radio.deliver(editor.channel, frame);
+  const [peer] = presence.getSnapshot().peers;
+  expect(peer.name).toBe(editor.name);
+  expect(peer.id).not.toBe(editor.channel);
+  expect(radio.presence(mac.channel)).toEqual([
+    { ...frame, origin: { id: peer.id, name: editor.name } },
+  ]);
+  expect(radio.presence(editor.channel)).toEqual([]);
+  await room.revoke(editor.channel);
+  expect(presence.getSnapshot().peers).toHaveLength(0);
+  expect(radio.presence(mac.channel).at(-1)).toMatchObject({
+    focus: null,
+    origin: { id: peer.id, routeClosed: true },
+  });
+  await radio.deliver(editor.channel, { ...frame, seq: 2 });
+  expect(presence.getSnapshot().peers).toHaveLength(0);
+  expect(radio.presence(mac.channel)).toHaveLength(2);
+});
+
+it('drops foreground presence on suspension, ignores late frames and renegotiates on every connection', async () => {
+  await room.open(project);
+  const presence = room.get(project)!.presence;
+  await radio.openWithPresence(editor.channel);
+  const focus = { activity: 'viewing' } as const;
+  presence.setLocal(focus);
+  await radio.deliver(editor.channel, { type: 'presence', seq: 1, focus });
+  room.setActive(false);
+  await radio.deliver(editor.channel, { type: 'presence', seq: 2, focus });
+  expect(presence.getSnapshot()).toEqual({ peers: [], events: [] });
+  radio.send.mockClear();
+  room.setActive(true);
+  await radio.deliver(editor.channel, 'open');
+  jest.advanceTimersByTime(5000);
+  expect(radio.presence(editor.channel)).toHaveLength(0);
+  await radio.openWithPresence(editor.channel);
+  expect(radio.presence(editor.channel).map((f) => f.focus)).toEqual([focus]);
+  await room.endSharing();
+  jest.advanceTimersByTime(5000);
+  expect(radio.presence(editor.channel)).toHaveLength(1);
 });
 
 it('issues one member credential per invitation and rejects duplicate claims before and after acceptance', async () => {
@@ -336,7 +427,7 @@ it.each(['revoke', 'endSharing', 'leave'] as const)(
     expect(room.getSnapshot().current?.left).toBe(false);
     // The existing session can still edit and retry without another invitation.
     room.edit(['renameProject', 'Still here']);
-    expect(parseMessage(project, radio.sent(editor.channel)[0]).type).toBe('have');
+    expect(parseMessage(project, radio.sent(editor.channel)[0])?.type).toBe('have');
     await remove();
     expect(parseMessage(project, radio.sent(editor.channel).at(-1)!)).toEqual({
       type: action === 'leave' ? 'leave' : 'removed',
@@ -805,7 +896,7 @@ it('verifies history once per bounded publication, then acknowledges the exact r
   const receipts = radio
     .sent(channel)
     .map((data) => parseMessage(project, data))
-    .filter((frame) => frame.type === 'saved');
+    .filter((frame) => frame?.type === 'saved');
   expect(receipts.map(({ id }) => id)).toEqual(edits.map((edit) => edit.id));
   expect(reopened().revision.title).toBe('Title 1025');
 });
@@ -1047,7 +1138,7 @@ it('keeps the owner available across the library while another document is being
     owner: owner.name,
   });
   expect(room.getSnapshot().current?.revision.title).toBe('Other');
-  expect(parseMessage(project, radio.sent(editor.channel)[0]).type).toBe('have');
+  expect(parseMessage(project, radio.sent(editor.channel)[0])?.type).toBe('have');
   expect(radio.sent(self.channel)).toEqual([]);
 
   room.setActive(false);

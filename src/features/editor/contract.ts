@@ -1,6 +1,7 @@
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import type { PlaceLabels, ScreenCapturePort } from '@/features/recorder/contract';
+import type { EditorPresence } from './presence';
 
 export type EditorMediaClipboard = {
   refresh: () => void;
@@ -44,6 +45,7 @@ export type EditorScreenProps = {
   onExport: (draftId: string) => void;
   /** The standalone shell owns membership and invitations. Shared projects use this same editor. */
   collaboration?: {
+    presence?: EditorPresence;
     label?: string;
     blockedExport: boolean;
     onPress: (title: string) => void;

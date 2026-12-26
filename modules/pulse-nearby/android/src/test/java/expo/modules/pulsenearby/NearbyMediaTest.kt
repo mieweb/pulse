@@ -48,7 +48,11 @@ class NearbyMediaTest {
       assertEquals(type, it["type"])
     }
 
-    fun expectOpen(binary: Boolean) = assertEquals(if (binary) "1" else null, expect("open")["binary"])
+    fun expectOpen(binary: Boolean, presence: Boolean = false) {
+      val event = expect("open")
+      assertEquals(if (binary) "1" else null, event["binary"])
+      assertEquals(if (presence) "1" else null, event["presence"])
+    }
 
     fun prepare(total: Int, offset: Int = 0) {
       transport.receiveMedia(channel, token, part.toURI().toString(), offset.toString(), total.toString())
@@ -98,6 +102,41 @@ class NearbyMediaTest {
     guest.transport.startMedia(channel, secret, false)
     host.expectOpen(true)
     guest.expectOpen(true)
+  }
+
+  @Test fun presenceRequiresBothClientsAndIsRenegotiatedAfterReconnect() {
+    host.transport.startWithPresence(channel, secret, true)
+    guest.transport.startWithPresence(channel, secret, false)
+    host.expectOpen(binary = true, presence = true)
+    guest.expectOpen(binary = true, presence = true)
+    host.transport.send(channel, "position")
+    assertEquals("position", guest.expect("message")["data"])
+    guest.transport.stop(channel)
+    host.expect("close")
+    guest.transport.startMedia(channel, secret, false)
+    host.expectOpen(binary = true)
+    guest.expectOpen(binary = true)
+    guest.transport.stop(channel)
+    host.expect("close")
+    guest.transport.start(channel, secret, false)
+    host.expectOpen(binary = false)
+    guest.expectOpen(binary = false)
+  }
+
+  @Test fun presenceClientFallsBackToMediaOnlyServer() {
+    host.transport.startMedia(channel, secret, true)
+    guest.transport.startWithPresence(channel, secret, false)
+    host.expectOpen(binary = true)
+    guest.expectOpen(binary = true)
+  }
+
+  @Test fun presenceClientFallsBackToTextOnlyServer() {
+    host.transport.start(channel, secret, true)
+    guest.transport.startWithPresence(channel, secret, false)
+    host.expectOpen(binary = false)
+    guest.expectOpen(binary = false)
+    guest.transport.send(channel, "old server")
+    assertEquals("old server", host.expect("message")["data"])
   }
 
   @Test fun sendsBothDirectionsWithUnalignedResumeAndInterleavedControl() {

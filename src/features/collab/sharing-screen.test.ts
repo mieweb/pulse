@@ -9,6 +9,7 @@ import { DraftCard } from '@/features/drafts/draft-card';
 import { draftMenuActions } from '@/features/drafts/draft-menu-actions';
 import { LibraryCatalogScreen } from '@/features/library-catalog/library-catalog-screen';
 import { IncomingProjectCard } from './project-download';
+import type { SharedEditorPresence } from './editor-presence';
 import { parseManifest } from './replica';
 import { seedReplica } from './replica.fixture';
 import { sharing } from './sharing';
@@ -139,6 +140,7 @@ jest.mock('./sharing', () => ({
     subscribe: jest.fn(),
     available: true,
     savedName: jest.fn<() => string | undefined>(),
+    editorPresence: jest.fn(),
     membershipName: jest.fn(() => ''),
     localBeatId: (id: string, beat: string) => id + '-' + beat,
     getSnapshot: () => ({ projects: [], current: null, joining: false, error: null }),
@@ -316,6 +318,66 @@ it('allows only the hosting owner to issue credentials and only owners to revoke
   expect(linked).toContain('Reconnect to the owner');
   expect(access({ role: 'host', ownerConnected: true })).not.toContain('Reconnect to the owner');
   expect(linked).not.toMatch(/Invite editor|Link my Mac|Revoke access|Offer nearby/);
+});
+
+it('shows the live editor separately from device permissions and jumps only to a mapped frame', () => {
+  const peer = {
+    id: 'm',
+    name: 'Maya',
+    color: '#79DFCF',
+    initial: 'M',
+    beatId: session.revision.beats[0].id,
+    assetId: session.revision.beats[0].assetId,
+    focus: { activity: 'trimming' as const, clipId: 'local-beat', sourceMs: 200 },
+  };
+  const done = jest.fn();
+  const jump = jest.fn(() => true);
+  const presence: SharedEditorPresence = {
+    port: {
+      getSnapshot: () => [peer],
+      subscribe: () => noop,
+      registerTimeline: () => noop,
+      setLocal: noop,
+    },
+    getSnapshot: () => [peer],
+    getEvents: () => [{ name: 'Maya', id: 'e1', action: 'joined', at: 100 }],
+    resolve: () => 12400,
+    jump,
+  };
+  const screen = (changes: Partial<Session> = {}) =>
+    render(
+      createElement(Access, {
+        session: { ...session, ...changes },
+        fromEditor: true,
+        presence,
+        onBack: done,
+        onLeave: noop,
+      }),
+    );
+  const page = screen();
+  expect(page).toContain('Here now');
+  expect(page).toContain('Maya joined');
+  expect(page).toContain('Trimming · A');
+  expect(page).toContain('Go to 0:12.4');
+  expect(page).toContain('Manage access');
+  expect(page).not.toMatch(/Revoke access|Linked host|Sam/);
+  mockButtons.get('sharing.jump')!();
+  expect(jump).toHaveBeenCalledWith('m');
+  expect(done).toHaveBeenCalledTimes(1);
+  presence.resolve = () => null;
+  expect(screen()).not.toContain('sharing.jump');
+  presence.resolve = () => 12400;
+  peer.assetId = 'replaced';
+  expect(screen()).not.toContain('Trimming · A');
+  expect(screen()).not.toContain('sharing.jump');
+  expect(screen({ left: true })).not.toContain('Here now');
+  expect(screen({ recovered: true })).not.toContain('Here now');
+  const beat = session.revision.beats[0];
+  const revision = {
+    ...session.revision,
+    beats: [{ ...beat, conflicts: [{ id: 'a', startMs: 100, endMs: 900, observed: [] }] }],
+  };
+  expect(screen({ revision })).toContain('Choose trim');
 });
 
 it('removes membership controls after revocation and on recovery', () => {
