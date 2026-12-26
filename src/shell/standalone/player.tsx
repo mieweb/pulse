@@ -4,6 +4,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,8 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View, type ViewProps } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedRef, useSharedValue } from 'react-native-reanimated';
+import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/primary-button';
@@ -38,12 +38,7 @@ import { createFrameReply } from './create-frame-reply';
 import type { ExampleBeat } from './example-beats';
 import { movieTransport } from './movie-transport';
 import { replySource } from './reply-source';
-import {
-  usePlayerDismiss,
-  type PlayerBack,
-  type PlayerPreview,
-  type usePlayerNavigation,
-} from './player-dismiss';
+import type { PlayerBack, usePlayerNavigation } from './player-dismiss';
 import { PlayerThread } from './player-thread';
 
 const GestureExclusion =
@@ -56,19 +51,10 @@ const GestureExclusion =
 function PlayerScreen({
   back,
   onClose,
-  preview,
   ...props
-}: ViewProps & {
-  back: PlayerBack;
-  onClose: () => void;
-  preview?: PlayerPreview;
-}) {
-  const swipe = usePlayerDismiss(back, onClose, preview);
-  return (
-    <GestureDetector gesture={swipe}>
-      <View {...props} onAccessibilityEscape={onClose} />
-    </GestureDetector>
-  );
+}: ViewProps & { back: PlayerBack; onClose: () => void }) {
+  useImperativeHandle(back, () => onClose, [onClose]);
+  return <View {...props} onAccessibilityEscape={onClose} />;
 }
 
 export function PlayerMessage({
@@ -132,15 +118,6 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
   const source = replySource(uri);
   const [expanded, setExpanded] = useState(false);
   const [gestureInset, setGestureInset] = useState(0);
-  const thread = useAnimatedRef<View>();
-  const [hasThread, setHasThread] = useState(false);
-  const attachThread = useCallback(
-    (view: View | null) => {
-      if (view) thread(view);
-      setHasThread(!!view);
-    },
-    [thread],
-  );
   const [preparing, setPreparing] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -169,15 +146,17 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
   const duration = loaded?.duration || player.duration;
   const totalMs = Number.isFinite(duration) ? Math.round(duration * 1000) : 0;
   const ready = focused && status === 'readyToPlay' && totalMs > 0 && !preparing;
+  // Native input can reach JS after a reply has claimed the paused frame.
+  const canControl = useCallback(() => canAct() && !pending.current, [canAct]);
   // The thread's play button requests playback once. Returning from the editor or
   // a nested reply should leave this video paused at the selected timestamp.
   const autoplay = useRef(playOnOpen);
   useEffect(() => {
     if (ready && autoplay.current) {
       autoplay.current = false;
-      player.play();
+      if (canControl()) player.play();
     }
-  }, [player, ready]);
+  }, [canControl, player, ready]);
   const layout = useMemo(
     () => ({ starts: beats.length ? beats.map((b) => b.startMs) : [0], totalMs }),
     [beats, totalMs],
@@ -213,7 +192,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
     setPreparing(false);
   };
   const reply = async () => {
-    if (!ready || pending.current || !canAct()) return;
+    if (!ready || !canControl()) return;
     ctl.pause();
     const atMs = ctl.replyTimeMs();
     setExpanded(false);
@@ -238,14 +217,17 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
       }
     }
   };
+  const onPlay = () => {
+    if (canControl()) togglePlay();
+  };
   const gestures = usePreviewGestures({
     id: source,
     enabled: ready,
     fullScreen: true,
     focused,
-    canAct,
+    canAct: canControl,
     holding,
-    onPlay: ready ? togglePlay : undefined,
+    onPlay: ready ? onPlay : undefined,
     ctl,
     layout,
     viewport,
@@ -265,11 +247,6 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
     <PlayerScreen
       back={back}
       style={styles.screen}
-      preview={{
-        ...gestures.zoom.overlay,
-        bottom: controlsHeight ? viewport.height - bottom : 0,
-        thread: hasThread ? thread : undefined,
-      }}
       onClose={close}
       onLayout={({
         nativeEvent: {
@@ -302,9 +279,8 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
         </View>
       )}
       <PlayerThread
-        ref={attachThread}
         maxWidth={Math.min(viewport.width * 0.92, viewport.width - 2 * gestureInset)}
-        gestureExclusion={exclusion}
+        gestureExclusion={ready || expanded ? exclusion : null}
         uri={uri}
         preparing={preparing}
         ready={ready}
@@ -322,6 +298,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
           setExpanded(open);
         }}
         onSelect={(ms, openReply) => {
+          if (!canControl()) return;
           const seek = () => {
             ctl.pause();
             ctl.jumpPreviewTo(ms);
@@ -332,11 +309,12 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
               seek();
               openReply();
             });
-          } else if (canAct()) seek();
+          } else seek();
         }}
       />
       <FullScreenControls
         scrubberGestureExclusion={exclusion}
+        canAct={canControl}
         ctl={ctl}
         values={{ timeMs }}
         layout={layout}
@@ -347,7 +325,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
         onHeight={setControlsHeight}
         zoom={gestures.zoomControls}
         playing={isPlaying}
-        onPlay={togglePlay}
+        onPlay={onPlay}
         rate={rate}
         onRate={chooseRate}
         holding={holding}

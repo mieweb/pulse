@@ -37,11 +37,17 @@ afterEach(() => {
 
 // Exercise the browser player and the native parser with the same inputs.
 const script = new Script(readFileSync(resolve(__dirname, '../../../../pages/player.js'), 'utf8'));
-function openPage(address: string) {
+const browserPages = [
+  [sharedPage, 'player'],
+  [`https://${host}/pulse/player`, 'player'],
+  // Cached HTML at the original URL loads the new script with the old container ID.
+  [sharedPage, 'watch'],
+] as const;
+function openPage(address: string, container: 'player' | 'watch') {
   class Element {
     href?: string;
     src?: string;
-    hidden = false;
+    constructor(public hidden = false) {}
     addEventListener() {}
     removeAttribute(key: 'href' | 'src') {
       delete this[key];
@@ -50,20 +56,26 @@ function openPage(address: string) {
       return this[key] !== undefined;
     }
   }
-  const elements = new Map<string, Element>();
-  function getElementById(id: string) {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id)!;
-  }
+  const elements = new Map([
+    ['title', new Element()],
+    [container, new Element(true)],
+    ['invalid', new Element(true)],
+    ['video', new Element()],
+    ['app', new Element()],
+    ['direct', new Element()],
+    ['fallback', new Element(true)],
+  ]);
   script.runInNewContext({
     location: new URL(address),
-    document: { getElementById },
+    document: { getElementById: (id: string) => elements.get(id) ?? null },
     window: { addEventListener() {} },
   });
+  const video = elements.get('video')!;
   return {
-    source: getElementById('video').src,
-    appLink: getElementById('app').href,
-    invalid: !getElementById('invalid').hidden,
+    visible: !elements.get(container)!.hidden && !video.hidden,
+    source: video.src,
+    appLink: elements.get('app')!.href,
+    invalid: !elements.get('invalid')!.hidden,
   };
 }
 
@@ -73,11 +85,16 @@ describe('public player links', () => {
     (viewToken) => {
       const hash = `#id=${id}&token=${viewToken}`;
       const expected = `${artifacts}${id}?token=${viewToken}`;
-      for (const page of [sharedPage, `https://${host}/pulse/player`]) {
+      for (const [page, container] of browserPages) {
         expect(player.isPlayerLink(page + hash, host)).toBe(true);
         expect(player.parsePlayerLink(page + hash, host)).toBe(expected);
-        const browser = openPage(page + hash);
-        expect(browser).toEqual({ source: expected, appLink: sharedApp + hash, invalid: false });
+        const browser = openPage(page + hash, container);
+        expect(browser).toEqual({
+          visible: true,
+          source: expected,
+          appLink: sharedApp + hash,
+          invalid: false,
+        });
         expect(player.parsePlayerLink(browser.appLink!)).toBe(expected);
       }
       expect(player.parsePlayerLink('pulsecam:///player' + hash)).toBe(expected);
@@ -105,11 +122,13 @@ describe('public player links', () => {
       'pulsecam:///player',
     ])
       expect(player.parsePlayerLink(base + suffix, host)).toBeNull();
-    expect(openPage(sharedPage + suffix)).toEqual({
-      source: undefined,
-      appLink: undefined,
-      invalid: true,
-    });
+    for (const [page, container] of browserPages)
+      expect(openPage(page + suffix, container)).toEqual({
+        visible: false,
+        source: undefined,
+        appLink: undefined,
+        invalid: true,
+      });
   });
 
   it('leaves other origins, schemes and routes to their own handlers', () => {

@@ -341,7 +341,7 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  // Keep Close at the physical swipe edge, even when the timer wraps above the buttons.
+  // Keep Close on the left in both layout directions, even when the timer wraps.
   playerRow: {
     direction: 'ltr',
     flexWrap: 'wrap-reverse',

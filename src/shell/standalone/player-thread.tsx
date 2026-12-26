@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -20,7 +20,6 @@ import { applyReplyPage, type SharedThread, threadEntries } from './thread-entri
 
 /** A collapsed thread costs one row above the controls, without shortening the picture. */
 export function PlayerThread({
-  ref,
   maxWidth,
   gestureExclusion,
   uri,
@@ -35,7 +34,6 @@ export function PlayerThread({
   bottom,
   height,
 }: {
-  ref: Ref<View>;
   maxWidth: number;
   gestureExclusion: ReactNode;
   uri: string;
@@ -102,8 +100,6 @@ export function PlayerThread({
     : (beats[current]?.title ?? (replyCount ? null : 'Replies'));
   return (
     <View
-      ref={ref}
-      collapsable={false}
       key={fontScale}
       style={[
         styles.panel,
