@@ -98,6 +98,9 @@ const ZOOM_LEVELS_PER_DOUBLING = 2;
 /** How long after a pinch the scroll view's moves still count as the pinch's (its fingers lifting
  * one after the other, their momentum). */
 const PINCH_SETTLE_MS = 400;
+/** Android can report momentum end while a second fling is still moving. A corrective
+ * scrollTo aborts that fling, so wait for three UI ticks at the same native offset. */
+const COAST_SETTLE_FRAMES = 3;
 
 /** Which step of ZOOM_LEVELS_PER_DOUBLING a scale is on. */
 function zoomLevel(dpPerMs: number): number {
@@ -248,6 +251,8 @@ export function TimelineStrip(props: Props) {
   // (its scroll and momentum events, sent at once, aren't a finger's).
   const offsetNow = useSharedValue(0);
   const moving = useSharedValue(false);
+  const android = Platform.OS === 'android';
+  const settleFrames = useSharedValue(0);
   // The selected word's grips: what they may do, which one is held (1 start, 2 end) and where it
   // is (ms), all on the UI thread.
   const capInfo = useSharedValue<CaptionDrag | null>(null);
@@ -525,6 +530,19 @@ export function TimelineStrip(props: Props) {
     ],
   );
 
+  const finish = () => {
+    'worklet';
+    if (!user.get()) return;
+    settleFrames.set(0);
+    user.set(false);
+    mode.set(Mode.idle);
+    scheduleOnRN(scrubEnd, timeMs.get());
+  };
+  const waitForRest = () => {
+    'worklet';
+    if (user.get()) settleFrames.set(COAST_SETTLE_FRAMES);
+  };
+
   // The scroll view sits under the playhead whenever nothing else moves it (a finger or its fling
   // drives the time then; a pinch or an auto-zoom drives the scale). One loop on the UI thread keeps
   // it there, scrolling only when the place it reports differs: after a seek, a tap, playback, a
@@ -532,20 +550,19 @@ export function TimelineStrip(props: Props) {
   // view is on screen is: switching views fast left it at 0, and its offset IS the time, so the
   // next swipe would have scrubbed from the start). `moving` marks its own moves for the handlers.
   useFrameCallback(() => {
-    if (user.get() || pinching.get() || zooming.get()) return;
+    if (user.get()) {
+      const remaining = settleFrames.get();
+      if (remaining === 1) finish();
+      else if (remaining > 1) settleFrames.set(remaining - 1);
+      return;
+    }
+    if (pinching.get() || zooming.get()) return;
     const x = timeMs.get() * zoomNow.get();
     if (Math.abs(x - offsetNow.get()) < 0.5) return;
     moving.set(true);
     scrollTo(scrollRef, x, 0, false);
     moving.set(false);
   });
-  const finish = () => {
-    'worklet';
-    if (!user.get()) return;
-    user.set(false);
-    mode.set(Mode.idle);
-    scheduleOnRN(scrubEnd, timeMs.get());
-  };
   /** A pinch (or an auto-zoom) is on, or just ended: the scroll view's moves are the pinch's
    * fingers (or what's left of their momentum), not a scroll. */
   const pinchy = () => {
@@ -554,6 +571,7 @@ export function TimelineStrip(props: Props) {
   };
   const begin = () => {
     'worklet';
+    settleFrames.set(0); // A re-grab continues the same scrub and cancels any pending end.
     if (user.get() || mode.get() === Mode.trim || pinchy()) return;
     user.set(true);
     mode.set(Mode.scrub);
@@ -561,6 +579,7 @@ export function TimelineStrip(props: Props) {
   };
   const move = (x: number) => {
     'worklet';
+    if (settleFrames.get() > 0 && offsetNow.get() !== x) waitForRest();
     offsetNow.set(x);
     if (!user.get() || moving.get() || pinchy()) return;
     const scale = zoomNow.get();
@@ -568,7 +587,7 @@ export function TimelineStrip(props: Props) {
     const raw = clamp(x / scale, 0, total);
     timeMs.set(Math.min(total, snapPlayhead(raw, scale, snapTargets)));
   };
-  const onScroll = usePlayheadScroll(begin, move, finish);
+  const onScroll = usePlayheadScroll(begin, move, finish, android ? waitForRest : finish);
 
   const [gestures] = useState(() => {
     // The scroll view, as a gesture the others can run alongside.
@@ -579,9 +598,16 @@ export function TimelineStrip(props: Props) {
       .onBegin(() => {
         // A touch on a moving strip stops it (the scroll view does), and does only that.
         stopped.set(user.get());
+        if (settleFrames.get() > 0) waitForRest();
       })
       .onEnd((e, success) => {
-        if (!success || stopped.get() || mode.get() !== Mode.idle) return;
+        if (!success) return;
+        if (stopped.get()) {
+          // Android can cancel its pending momentum-end event when a tap stops the fling.
+          if (android) waitForRest();
+          return;
+        }
+        if (mode.get() !== Mode.idle) return;
         const ms = timeMs.get() + (e.x - half.get()) / zoomNow.get();
         const y = e.y - RULER_HEIGHT - calloutLane.get();
         if (y < 0 && y >= -calloutLane.get()) {

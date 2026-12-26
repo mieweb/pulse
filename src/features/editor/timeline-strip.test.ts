@@ -8,9 +8,18 @@ import { DP_PER_MS } from './timeline-geometry';
 // Exercise the strip's actual gesture callbacks with native offsets and a controlled clock.
 type ScrollHandlers = Record<
   'onBeginDrag' | 'onScroll' | 'onEndDrag' | 'onMomentumEnd',
-  (event: { contentOffset: { x: number }; velocity?: { x: number } }, context: object) => void
+  (
+    event: {
+      contentOffset: { x: number };
+      velocity?: { x: number };
+      targetContentOffset?: { x: number };
+    },
+    context: object,
+  ) => void
 >;
 let mockScroll: ScrollHandlers;
+let mockFrame: () => void;
+const mockScrollTo = jest.fn();
 function mockShared<T>(value: T) {
   return { get: () => value, set: (next: T) => (value = next) } as unknown as SharedValue<T>;
 }
@@ -40,7 +49,8 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedStyle: () => ({}),
   useAnimatedReaction: () => {},
   useDerivedValue: () => {},
-  useFrameCallback: () => {},
+  scrollTo: (...args: unknown[]) => mockScrollTo(...args),
+  useFrameCallback: (callback: () => void) => (mockFrame = callback),
   useSharedValue: mockShared,
   useAnimatedScrollHandler: (handlers: ScrollHandlers) => (mockScroll = handlers),
 }));
@@ -57,8 +67,10 @@ jest.mock('./timeline-canvas', () => ({ useCovers: () => [] }));
 jest.mock('./timeline-speaker', () => ({}));
 jest.mock('./use-preview-transport', () => ({ Mode: { idle: 0, scrub: 1, trim: 2 } }));
 
-function mount() {
+function mount(platform = 'android', snapTargets: number[] = []) {
   jest.useFakeTimers();
+  jest.requireMock<{ Platform: { OS: string } }>('react-native').Platform.OS = platform;
+  mockScrollTo.mockClear();
   const timeMs = mockShared(0);
   const onDragStart = jest.fn();
   const onScrubEnd = jest.fn();
@@ -77,13 +89,21 @@ function mount() {
       recordingEnd: mockShared<number | null>(null),
     },
     callouts: [],
-    snapTargets: [],
+    snapTargets,
     onDragStart,
     onScrubEnd,
   };
   const strip = TimelineStrip(props as Props);
   const pinch: ReturnType<typeof Gesture.Pinch> = strip.props.gesture.gestures[0];
-  return { timeMs, onDragStart, onScrubEnd, pinch: pinch.handlers, scroll: mockScroll };
+  const tap: ReturnType<typeof Gesture.Tap> = strip.props.gesture.gestures[1];
+  return {
+    timeMs,
+    onDragStart,
+    onScrubEnd,
+    pinch: pinch.handlers,
+    tap: tap.handlers,
+    scroll: mockScroll,
+  };
 }
 
 afterEach(() => {
@@ -91,6 +111,18 @@ afterEach(() => {
 });
 
 const at = (ms: number) => ({ contentOffset: { x: ms * DP_PER_MS } });
+function frames(count: number) {
+  for (let i = 0; i < count; i++) {
+    jest.advanceTimersByTime(16);
+    mockFrame();
+  }
+}
+function fling(scroll: ScrollHandlers) {
+  const context = {};
+  scroll.onBeginDrag(at(0), context);
+  scroll.onEndDrag({ ...at(1000), velocity: { x: 1 } }, context);
+  return context;
+}
 const touch = {
   handlerTag: 1,
   pointerType: 0,
@@ -102,20 +134,95 @@ const touch = {
   scale: 1,
   velocity: 0,
 } as const;
+const tapEvent = { ...touch, x: 50, y: 50, absoluteX: 50, absoluteY: 50 };
 
 it('keeps momentum and the next swipe when one finger lifts without pinching', () => {
   const { timeMs, onDragStart, onScrubEnd, pinch, scroll } = mount();
-  const context = {};
-  scroll.onBeginDrag(at(0), context);
-  scroll.onEndDrag({ ...at(1000), velocity: { x: 1 } }, context);
+  const context = fling(scroll);
   pinch.onFinalize?.(touch, false);
   jest.advanceTimersByTime(16);
   scroll.onScroll(at(2000), context);
   expect(timeMs.get()).toBe(2000);
   scroll.onMomentumEnd(at(2500), context);
+  frames(3);
   expect(onScrubEnd).toHaveBeenCalledWith(2500);
   scroll.onBeginDrag(at(2500), context);
   expect(onDragStart).toHaveBeenCalledTimes(2);
+});
+
+it('keeps following an Android fling after an early end, even within a snap target', () => {
+  const { timeMs, onScrubEnd, scroll } = mount('android', [3000]);
+  const context = fling(scroll);
+  scroll.onMomentumEnd(at(2000), context);
+  frames(2);
+  scroll.onScroll(at(2900), context);
+  frames(2);
+  expect(timeMs.get()).toBe(3000);
+  scroll.onScroll(at(2950), context);
+  frames(2);
+  expect(onScrubEnd).not.toHaveBeenCalled();
+  expect(mockScrollTo).not.toHaveBeenCalled();
+  scroll.onScroll(at(2950), context); // A repeated offset is still at rest.
+  frames(1);
+  expect(onScrubEnd.mock.calls).toEqual([[3000]]);
+  scroll.onMomentumEnd(at(2950), context);
+  frames(1);
+  expect(mockScrollTo).toHaveBeenCalledTimes(1);
+  expect(onScrubEnd).toHaveBeenCalledTimes(1);
+});
+
+it('cancels a pending end on re-grab and finishes once at the new direct release', () => {
+  const { onDragStart, onScrubEnd, tap, scroll } = mount();
+  const context = fling(scroll);
+  scroll.onMomentumEnd(at(2500), context);
+  frames(2);
+  tap.onBegin!(tapEvent);
+  frames(1);
+  scroll.onBeginDrag(at(2500), context);
+  frames(4);
+  expect(onScrubEnd).not.toHaveBeenCalled();
+  expect(onDragStart).toHaveBeenCalledTimes(1);
+  scroll.onEndDrag(at(0), context);
+  expect(onScrubEnd.mock.calls).toEqual([[0]]);
+  scroll.onMomentumEnd(at(0), context);
+  frames(4);
+  expect(onScrubEnd).toHaveBeenCalledTimes(1);
+});
+
+it('settles a tap that stops a fling even if Android cancels the momentum end', () => {
+  const { onScrubEnd, tap, scroll } = mount();
+  const context = fling(scroll);
+  scroll.onScroll(at(2200), context);
+  tap.onBegin!(tapEvent);
+  tap.onEnd!(tapEvent, true);
+  frames(3);
+  expect(onScrubEnd.mock.calls).toEqual([[2200]]);
+  scroll.onMomentumEnd(at(2200), context);
+  frames(3);
+  expect(onScrubEnd).toHaveBeenCalledTimes(1);
+});
+
+it('ends a pending fling once when a pinch takes over', () => {
+  const { onScrubEnd, pinch, scroll } = mount();
+  const context = fling(scroll);
+  scroll.onMomentumEnd(at(2500), context);
+  frames(1);
+  pinch.onStart!({ ...touch, state: 4, numberOfPointers: 2 });
+  expect(onScrubEnd.mock.calls).toEqual([[2500]]);
+  scroll.onScroll(at(3000), context);
+  frames(4);
+  expect(onScrubEnd).toHaveBeenCalledTimes(1);
+  expect(mockScrollTo).not.toHaveBeenCalled();
+});
+
+it('finishes immediately at the iOS momentum end', () => {
+  const { onScrubEnd, scroll } = mount('ios');
+  const context = {};
+  scroll.onBeginDrag(at(0), context);
+  scroll.onEndDrag({ ...at(1000), targetContentOffset: at(2500).contentOffset }, context);
+  expect(onScrubEnd).not.toHaveBeenCalled();
+  scroll.onMomentumEnd(at(2500), context);
+  expect(onScrubEnd.mock.calls).toEqual([[2500]]);
 });
 
 it.each([true, false])('keeps the settle window after an active pinch (success %s)', (success) => {
