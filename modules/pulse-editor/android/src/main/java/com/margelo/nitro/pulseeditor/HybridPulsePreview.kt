@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -35,6 +36,8 @@ import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
 import com.margelo.nitro.pulseeditor.preview.PreviewRate
 import com.margelo.nitro.pulseeditor.preview.PreviewFrames
+import com.margelo.nitro.pulseeditor.preview.PreviewProgress
+import com.margelo.nitro.pulseeditor.preview.previewClockMs
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverHost
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverRecorder
 import kotlin.math.abs
@@ -167,12 +170,19 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   // A seek that never showed: resolved with where the picture is (the layer's target while it's up).
   private val seekTimeout = Runnable { finishSeeks(if (dragging) dragTimelineMs else playbackRate.toTimeline(player?.currentPosition ?: 0L).toDouble()) }
 
+  // A held picture can outlast many progress updates. Sample the player independently.
+  private val progress = PreviewProgress()
   private val ticker = object : Runnable {
+    fun schedule() {
+      main.postAtTime(this, progress.nextAt(SystemClock.uptimeMillis(), voiceover.active))
+    }
+
     override fun run() {
       val p = player ?: return
       if (p.isPlaying) {
-        onTime(shownTimeMs(p), true)
-        main.postDelayed(this, TICK_MS)
+        val ms = clockMs(p)
+        if (progress.shouldReport(ms, voiceover.active)) onTime(ms, true)
+        schedule()
       }
     }
   }
@@ -182,10 +192,16 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       val p = player ?: return
       voiceover.onPlayingChanged(isPlaying)
       main.removeCallbacks(ticker)
-      if (isPlaying) main.postDelayed(ticker, TICK_MS)
       texture.playing = isPlaying
       // Replacing the composition can buffer briefly. It still intends to play at the new rate.
-      if (isPlaying || !waitingForRate(p)) onTime(shownTimeMs(p), isPlaying)
+      if (isPlaying || !waitingForRate(p)) {
+        val ms = clockMs(p)
+        if (isPlaying) {
+          progress.start(SystemClock.uptimeMillis(), ms)
+          ticker.schedule()
+        }
+        onTime(ms, isPlaying)
+      }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -196,7 +212,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       else if (!p.isPlaying && !waitingForRate(p)) {
         // A real pause/end during buffering may not raise another isPlaying change.
         changingRate = false
-        onTime(shownTimeMs(p), false)
+        onTime(clockMs(p), false)
       }
     }
 
@@ -529,7 +545,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       main.postDelayed({
         val p = player
         if (generation == compositionGeneration && p != null && !p.isPlaying && !waitingForRate(p) &&
-          seekTargetUs == C.TIME_UNSET && !dragging) onTime(presentationTimeUs / 1000.0, false)
+          seekTargetUs == C.TIME_UNSET && !dragging) onTime(clockMs(p), false)
       }, afterShown)
     }
   }
@@ -559,12 +575,13 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     pendingSeeks.clear()
     waiting.forEach { it.resolve(timeMs) }
     val p = player
-    onTime(timeMs, p != null && (p.isPlaying || waitingForRate(p)))
+    onTime(if (p?.isPlaying == true) clockMs(p) else timeMs, p != null && (p.isPlaying || waitingForRate(p)))
   }
 
-  /** The time of the frame on screen, else the player's position (before the first frame). */
-  private fun shownTimeMs(p: CompositionPlayer): Double =
-    if (lastFrameUs != C.TIME_UNSET) lastFrameUs / 1000.0 else playbackRate.toTimeline(p.currentPosition).toDouble()
+  private fun timelinePosition(p: CompositionPlayer) = playbackRate.toTimeline(p.currentPosition)
+
+  private fun clockMs(p: CompositionPlayer): Double =
+    previewClockMs(timelinePosition(p), lastFrameUs, durationMs, p.isPlaying, p.playbackState == Player.STATE_ENDED)
 
   /**
    * The composition shows the frame a seek to `target` ms lands on (the first frame starting at or
@@ -773,7 +790,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           this.scrubbing = false
           return@post
         }
-        val from = if (dragging) dragTimelineMs else shownTimeMs(p)
+        val from = if (dragging) dragTimelineMs else clockMs(p)
         if (layerCan(from)) {
           // A composition seek on its way (the last drag's hand-off) would land mid-drag: the drag replaces it.
           seekTargetUs = C.TIME_UNSET
@@ -974,7 +991,6 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   }
 
   private companion object {
-    const val TICK_MS = 80L
     const val SEEK_TIMEOUT_MS = 3_000L
     /** A screen refresh and a bit: from a frame reaching the view to it being on screen. */
     const val REFRESH_MARGIN_MS = 20L

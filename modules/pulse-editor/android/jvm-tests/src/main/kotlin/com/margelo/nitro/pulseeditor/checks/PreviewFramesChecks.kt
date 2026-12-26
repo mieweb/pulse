@@ -2,6 +2,8 @@ package com.margelo.nitro.pulseeditor.checks
 
 import com.margelo.nitro.pulseeditor.preview.PreviewFrames
 import com.margelo.nitro.pulseeditor.preview.PreviewRate
+import com.margelo.nitro.pulseeditor.preview.PreviewProgress
+import com.margelo.nitro.pulseeditor.preview.previewClockMs
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.system.exitProcess
@@ -18,6 +20,31 @@ private fun check(name: String, ok: Boolean, detail: String = "") {
 private fun near(a: Double, b: Double) = abs(a - b) < 1e-6
 
 fun main() {
+  run {
+    val progress = PreviewProgress()
+    progress.start(1000, 22_000.0)
+    var now = 1000L
+    repeat(38) { now = progress.nextAt(now, recording = false) }
+    check("38 reads occupy one second without rounding drift", now == 2000L)
+    check("a missed deadline skips ahead without a burst", progress.nextAt(2120, false) == 2132L)
+    check("play starts with an immediate report, no duplicate tick", !progress.shouldReport(22_000.0, false))
+    check("a changed clock reports once", progress.shouldReport(22_001.0, false) && !progress.shouldReport(22_001.0, false))
+    check("a new play resets the last position", run {
+      progress.start(5000, 30.0)
+      !progress.shouldReport(30.0, false) && progress.nextAt(5000, false) == 5026L
+    })
+    check("recording keeps periodic anchors", progress.nextAt(5100, true) == 5180L && progress.shouldReport(30.0, true))
+  }
+  run {
+    fun at(position: Long, shown: Long, playing: Boolean = true, ended: Boolean = false) =
+      previewClockMs(position, shown, 26_450.0, playing, ended)
+    check("playing clock moves across held frames", at(22_099, 21_935_110) == 22_099.0 && at(22_179, 21_935_110) == 22_179.0)
+    check("playing clock ignores a future seek sample", at(22_099, 22_960_277) == 22_099.0)
+    check("a nearby paused picture stays exact", at(22_919, 22_960_277, false) == 22_960.277)
+    check("paused seek in a hold keeps the selected time", at(22_099, 22_960_277, false) == 22_099.0)
+    check("end and a late picture stay at the draft end", at(26_520, 25_600_000, false, true) == 26_450.0)
+    check("clock before first picture is clamped", at(-1, Long.MIN_VALUE, false) == 0.0)
+  }
   val f = 1000 / 30.0
   // The frame a seek to `at` shows in a clip at 0 (first source frame starting at or after it).
   fun shown(at: Double, speed: Double) = kotlin.math.ceil(floor(at) * speed / f - 1e-6).toInt()
