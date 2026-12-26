@@ -1120,6 +1120,56 @@ it('keeps a legacy Pulse private until the owner enables history on that same me
   await expect(enableSharedHistory(reopened)).rejects.toThrow();
 });
 
+it('imports an offline guest deletion once when an older room enables history', async () => {
+  const { legacyLink } = await legacyOwner();
+  db.delete(localSettings).run();
+  const guest = openRoom(true);
+  const { link } = await syncEditor(guest);
+  const draftId = link!.draftId;
+  // Both devices know the first deletion, but only the guest has seen the second recording.
+  await deleteTimelineClip(draftId, clips(draftId)[0].id);
+  await waitForUndoHistory();
+  await syncEditor(guest);
+  await recordBeat(draftId, 'offline');
+  await deleteTimelineClip(draftId, 'offline');
+  await waitForUndoHistory();
+  const first = deletedBeat(JSON.parse(draft(draftId).undoHistory!).past.at(-1))!;
+  await restoreDeletedBeat(draftId, first.rightId);
+  db.update(segments).set({ title: 'Latest version' }).where(eq(segments.id, 'offline')).run();
+  await deleteTimelineClip(draftId, 'offline');
+  await waitForUndoHistory();
+  const guestLink = readEditorLink(projectId)!;
+  expect(guestLink.archivedDeletions).toBeUndefined();
+  saveEditorLink(projectId, legacyLink);
+  const host = openRoom();
+  await syncEditor(host);
+  await enableSharedHistory(host);
+  const ownerLink = readEditorLink(projectId)!;
+  expect(sharedHistoryRows(host).filter((r) => r.restore)).toHaveLength(1);
+  saveEditorLink(projectId, guestLink);
+  const upgraded = openRoom(true);
+  await syncEditor(upgraded);
+  await syncEditor(upgraded);
+  // The owner can still restore the beat after the guest evicts the local step.
+  db.update(drafts).set({ undoHistory: null }).where(eq(drafts.id, draftId)).run();
+  commitEditor(upgraded, readEditorLink(projectId)!, readEditorRows(draftId));
+  saveEditorLink(projectId, ownerLink);
+  const reopened = openRoom();
+  await syncEditor(reopened);
+  const revision = reopened.getSnapshot().current!.revision;
+  expect(revision.activity?.filter((entry) => entry.deleted).map((entry) => entry.beatId)).toEqual([
+    'offline',
+  ]);
+  const rows = sharedHistoryRows(reopened).filter((row) => row.restore);
+  expect(rows).toHaveLength(2);
+  const latest = rows.find((row) => row.key.startsWith('shared:'))!.restore!;
+  expect(latest.name).toBe('Latest version');
+  await restoreSharedBeat(reopened, latest.receiptId);
+  await syncEditor(reopened);
+  expect(new File(absolutize(clips('test').at(-1)!.originalFilename)).textSync()).toBe('offline');
+  expect(sharedHistoryRows(reopened).filter((r) => r.restore)).toHaveLength(1);
+});
+
 it.each(['owner', 'guest'])(
   'recovers a legacy %s writer and its own replay steps after SQLite loss',
   async (role) => {

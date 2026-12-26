@@ -5,7 +5,6 @@ import { uuidv4 } from 'lib0/random';
 
 import { beatRestorations, deletedBeat } from '@/core/deleted-beat';
 import { holdMediaPaths } from '@/core/media-holds';
-import { additionHistoryBefore } from '@/db/addition-history';
 import { db, expoDb } from '@/db/client';
 import { hasDocumentWriter, withDocumentProjection } from '@/db/document-transactions';
 import {
@@ -139,6 +138,26 @@ function priorDeletions(history?: PersistedHistory | null) {
   });
 }
 
+// An older guest can have recordings the owner never saw. Import the newest
+// still-applied deletion for each such beat. The owner's recovered deletions
+// may use different receipt IDs, so compare the shared beat IDs too.
+function legacyDeletions(link: EditorLink, history: PersistedHistory, revision: Manifest) {
+  const prior = revision.priorHistory;
+  const covered = new Set(beatRestorations(prior?.past ?? []).deleted.keys());
+  for (const entry of prior?.earlier ?? []) if (entry.deleted) covered.add(entry.deleted.id);
+  for (const entry of revision.activity ?? [])
+    if (entry.beatId && (entry.kind === 'delete' || entry.kind === 'restore'))
+      covered.add(entry.beatId);
+  const applied = beatRestorations(history.past).deleted;
+  const ids = wireIds(
+    link.clips,
+    [...applied.keys()].map((id) => ({ id })),
+  );
+  const include = new Set<string>();
+  for (const [id, receipt] of applied) if (!covered.has(ids.get(id)!)) include.add(receipt.rightId);
+  return priorDeletions(history).filter((id) => !include.has(id));
+}
+
 export function initialLink({
   doc,
   source,
@@ -197,8 +216,6 @@ export function toDocument(id: string, link: EditorLink, rows: Rows) {
 // Collect every new receipt, including beats that never appeared on the shared timeline.
 function newDeletions(link: EditorLink, rows: Rows, revision: Manifest) {
   if (!revision.activity || !rows.draft.undoHistory) return [];
-  const known = new Set(link.archivedDeletions);
-  for (const entry of revision.activity) if (entry.deleted) known.add(entry.id);
   // Inspect this draft first. A library-wide ownership check is needed only
   // when a previously unseen removal would publish a dormant recording.
   let history;
@@ -209,6 +226,12 @@ function newDeletions(link: EditorLink, rows: Rows, revision: Manifest) {
   }
   if (!history || history.checkpoint !== checkpointForRows(rows.draft.captionY, rows.clips))
     return [];
+  if (!link.archivedDeletions) {
+    if (revision.priorHistoryPending || revision.privateHistoryPending) return [];
+    link.archivedDeletions = legacyDeletions(link, history, revision);
+  }
+  const known = new Set(link.archivedDeletions);
+  for (const entry of revision.activity) if (entry.deleted) known.add(entry.id);
   const receipts = [...history.past, ...history.future.slice().reverse()].flatMap((step) => {
     const receipt = deletedBeat(step);
     return receipt && !known.has(receipt.rightId) ? [receipt] : [];
@@ -236,15 +259,30 @@ function sharedRemovals(link: EditorLink, receipts: ReturnType<typeof newDeletio
   });
 }
 
-async function stageEdits(id: string, link: EditorLink, rows: Parameters<typeof draftMedia>[0]) {
+async function stageEdits(
+  id: string,
+  link: EditorLink,
+  rows: Rows,
+  receipts: ReturnType<typeof newDeletions>,
+) {
   const files = new Map(link.files);
-  const paths = [...draftMedia(rows)].filter((path) => !files.has(path));
+  const paths = draftMedia(rows);
+  for (const path of paths) if (files.has(path)) paths.delete(path);
+  // A legacy mapping can survive eviction of the original from the room.
+  // Ensure the guest actually has a copy to send with each imported deletion.
+  const removed = draftMedia({ clips: receipts.map((r) => r.before.rows[0]), takes: [] });
+  for (const path of removed) {
+    const known = files.get(path);
+    if (!known || !originals.has(id, known)) paths.add(path);
+  }
   const release = holdMediaPaths(paths);
   try {
     const staged = new Set<string>();
     for (const path of paths) {
       const asset = await stageOriginal(id, absolutize(path));
-      link.files.push([path, asset]);
+      const known = files.get(path);
+      if (known && known !== asset) throw new Error('The original recording has changed.');
+      if (!known) link.files.push([path, asset]);
       staged.add('media/' + asset);
     }
     return [...staged];
@@ -584,21 +622,24 @@ export async function syncEditor(room: Room): Promise<EditorSync> {
     delete link.personal;
     baseline = saveEditorLink(id, link);
   }
-  if (current.revision.activity && !link.archivedDeletions) {
-    // Avoid duplicating deletions that predate shared activity on an upgraded membership.
-    link.archivedDeletions = priorDeletions(
-      rows && additionHistoryBefore(expoDb, draftId, 'persisted'),
-    );
-  }
+  const upgrading = current.revision.activity && !link.archivedDeletions;
+  if (upgrading && !rows?.draft.undoHistory) link.archivedDeletions = [];
+  if (
+    upgrading &&
+    rows?.draft.undoHistory &&
+    (current.revision.priorHistoryPending || current.revision.privateHistoryPending)
+  )
+    return { link: saved, waiting: true };
   if (rows) {
     const receipts = newDeletions(link, rows, current.revision);
-    const staged = await stageEdits(id, link, {
-      ...rows,
-      clips: [...rows.clips, ...receipts.map((r) => r.before.rows[0])],
-    });
+    const staged = await stageEdits(id, link, rows, receipts);
     if (!stillCurrent(room, id, baseline) || !canProjectEditor(draftId)) return { retry: true };
     const latest = room.getSnapshot().current!.revision;
-    if (!!latest.activity !== !!current.revision.activity) return { retry: true };
+    if (
+      !!latest.activity !== !!current.revision.activity ||
+      (upgrading && latest.revision !== current.revision.revision)
+    )
+      return { retry: true };
     const result = submitEditor(room, latest, link, rows, staged, receipts);
     if (result.done) return { link };
     if (result.baseline !== undefined) baseline = result.baseline;

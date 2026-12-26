@@ -115,7 +115,7 @@ export function projectHistorySteps(before: Rows, after: Rows) {
   // Inserts and removals can renumber every later row without moving any of them.
   const moved = new Set(nextOrder.filter((id, i) => priorOrder[i] !== id));
   const changedContent = new Set<string>();
-  let structureChanged = false;
+  let structureChanged = moved.size > 0;
   const edits = new Map<string, ReturnType<typeof projectEdit>>();
   const captions = new Map<string, string | null>();
   for (const id of new Set([...old.keys(), ...live.keys()])) {
@@ -135,7 +135,6 @@ export function projectHistorySteps(before: Rows, after: Rows) {
     if (source || editKey(a) !== editKey(b) || a.holdEndMs !== b.holdEndMs)
       edits.set(id, projectEdit(a, b, source));
     if (source || a.captionEdit !== b.captionEdit) captions.set(id, b.captionEdit);
-    if (a.order !== b.order) structureChanged = true;
     if (additionContent(a) !== additionContent(b)) changedContent.add(id);
   }
   const rowChanged = (id: string) =>

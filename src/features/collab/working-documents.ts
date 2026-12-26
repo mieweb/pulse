@@ -79,8 +79,8 @@ function hasDraft(id: string) {
   return !!db.select({ id: drafts.id }).from(drafts).where(eq(drafts.id, id)).get();
 }
 
-function open(id: string) {
-  const doc = PulseDocument.open(projectFolder(id));
+function open(id: string, folder = projectFolder(id)) {
+  const doc = PulseDocument.open(folder);
   if (doc.recovered || doc.revision.id !== id)
     throw new Error('This Pulse needs recovery before it can be changed.');
   return doc;
@@ -235,22 +235,26 @@ function privateProjection(id: string, draftId: string, doc: PulseDocument, save
   projectRows(revision, link, existing, projected.tables, undo, doc);
 }
 
-function moveAside(id: string) {
+function moveAside(id: string, source = projectFolder(id)) {
   const retired = new Directory(documentDir(), 'retired');
   retired.create({ intermediates: true, idempotent: true });
-  const destination = new Directory(retired, id + '-' + uuidv4());
-  projectFolder(id).moveSync(destination);
-  return destination;
+  source.moveSync(new Directory(retired, id + '-' + uuidv4()));
 }
+
+const pendingRetirements = () => new Directory(documentDir(), 'pending-retirements');
 
 function retire(id: string, link: EditorLink, onFinish: OnDocumentFinish) {
   if (!link.personal) throw new Error('Leave this shared Pulse before deleting it.');
-  const doc = open(id);
-  if (doc.revision.owner || digest([...link.history].sort().join('')) !== doc.revision.revision)
+  const { owner, revision } = open(id).revision;
+  if (owner || digest([...link.history].sort().join('')) !== revision)
     throw new Error('The Pulse changed. Reopen it before deleting.');
-  // Move just the verified document outside discovery before dropping its projection.
-  // Keep it recoverable if SQL fails. Never recursively delete an unverified folder.
-  const retired = moveAside(id);
+  // The rename itself journals this document and revision outside discovery. A
+  // killed process cannot run the rollback callback, but startup can retry it.
+  const pending = pendingRetirements();
+  pending.create({ intermediates: true, idempotent: true });
+  const retired = new Directory(pending, id + '-' + revision);
+  if (retired.exists) throw new Error('Reopen the Pulse before deleting it.');
+  projectFolder(id).moveSync(retired);
   onFinish((committed) => {
     if (!committed) retired.moveSync(projectFolder(id));
     else retired.delete();
@@ -260,6 +264,41 @@ function retire(id: string, link: EditorLink, onFinish: OnDocumentFinish) {
       inArray(localSettings.key, [EDITOR_LINK_PREFIX + id, EDITOR_LINK_PREFIX + 'active:' + id]),
     )
     .run();
+}
+
+function recoverRetirements(failures: Set<string>) {
+  const pending = pendingRetirements();
+  if (!pending.exists) return;
+  for (const entry of pending.list()) {
+    const match = /^([a-f\d]{32})-([a-f\d]{64})$/.exec(entry.name);
+    if (!(entry instanceof Directory) || !match) continue;
+    const [, id, revision] = match;
+    try {
+      const link = readEditorLink(id);
+      if (!link) {
+        // Committed deletion or a replaced database. A missing row alone cannot
+        // authorize permanent removal. Keep this copy separate from discovery.
+        moveAside(id, entry);
+        continue;
+      }
+      const target = projectFolder(id);
+      const saved = open(id, entry).revision;
+      if (
+        target.exists ||
+        !link.personal ||
+        link.left ||
+        !hasDraft(link.draftId) ||
+        digest([...link.history].sort().join('')) !== revision ||
+        saved.owner ||
+        saved.revision !== revision
+      )
+        throw new Error('The pending deletion and saved Pulse disagree.');
+      entry.moveSync(target);
+    } catch (error) {
+      failures.add(id);
+      console.warn('[documents] retained pending deletion for recovery', id, error);
+    }
+  }
 }
 
 /** A deliberate whole-library restore replaces the set of personal drafts. Preserve the
@@ -303,6 +342,7 @@ export async function startWorkingDocuments(room: OpenRoom) {
   }
   const legacy = new Set<string>();
   const failures = new Set<string>();
+  recoverRetirements(failures);
   const created = new Set<string>();
   const rows = db.select({ id: drafts.id }).from(drafts).all();
   const personal = new Map<string, string>();
@@ -344,7 +384,7 @@ export async function startWorkingDocuments(room: OpenRoom) {
       )
         continue;
       const id = folder.name;
-      if (created.has(id)) continue;
+      if (created.has(id) || failures.has(id)) continue;
       try {
         const saved = readEditorLink(id);
         if (saved && !saved.personal) continue;

@@ -35,6 +35,12 @@ identities. A personal link allows offline editing and conveys no room permissio
    can retry enrollment without importing the journal twice. Leaving retains the old membership
    for recovery and subsequent private work gets an independent document.
 
+Deleting a private draft stages its folder under `pending-retirements/<id>-<revision>`
+until SQLite commits. On restart, a matching draft and personal link put that exact revision
+back. A conflicting destination stays untouched. If the link is gone, Pulse keeps the
+interrupted deletion under `retired/` outside discovery. Normal committed deletes remove
+the staged folder immediately.
+
 See [migration and recovery regressions](working-documents.test.ts). PulseKit and the legacy
 `.pulse` transfer and backup formats have separate [storage rules](../../../docs/persistence.md).
 
@@ -96,6 +102,10 @@ appears. A linked Mac can relay the owner's update. Update all devices
 before sharing history. An older reader cannot reproduce the extended manifest from Yjs.
 Existing membership keys and the owner's live draft stay in place. As editors reconnect,
 their retained replay steps and deleted recordings can also become available to the room.
+For a guest coming from an older room, Pulse checks each retained deletion against the
+owner’s archive and later activity by beat ID. It imports the latest outstanding deletion
+and recording for a beat missing from those sources, even when that guest recorded and
+deleted it offline. The receipt remains available after the guest’s Undo stack rolls over.
 
 - [Portable history](portable-history.ts) checks the owner's SQLite checkpoint, row ownership,
   recording paths and nested settings. It exports retained Undo and Redo entries and a comparison
@@ -122,8 +132,9 @@ their retained replay steps and deleted recordings can also become available to 
   requesting device gets the new Undo step. Both private and shared saves publish that
   checkpoint with the restored beat. A shared Restore receipt identifies the initiating
   writer and the revision they saw, so interrupted projection can still rebase the step
-  over newer edits. Replaying another participant’s
-  entire stack would overwrite later edits, so shared steps are for inspection and selective
+  over newer edits. Restoring a beat can renumber the pieces of a separate split. The
+  editor checks their relative order to preserve that split in Undo. Replaying another
+  participant’s entire stack would overwrite later edits, so shared steps are for inspection and selective
   recovery. The Mac host relays history but its own editor has no Shared tab.
 
 The [local retention policy](../../../docs/persistence.md#undo-retention) bounds the original

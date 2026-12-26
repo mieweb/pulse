@@ -16,6 +16,7 @@ import type { HistoryPreviewRow } from '@/features/editor/history-preview';
 import { deleteTimelineClip, editorUndoSession } from '@/features/editor/persistent-editor-history';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { absolutize } from '@/utils/file-store';
+import { documentDir } from '@/utils/storage-root';
 import { key, owned } from './access';
 import { PulseDocument } from './document';
 import { readEditorRows } from './draft-bridge';
@@ -345,6 +346,73 @@ it('does not resurrect an explicitly deleted personal Pulse on restart', async (
   expect(projectFolder(id).exists).toBe(false);
   expect((await start()).size).toBe(0);
   expect(db.select().from(drafts).all()).toEqual([]);
+});
+
+it('recovers the exact personal document when deletion stops after the rename and SQL rolls back', async () => {
+  await start();
+  await record('test', 'interview');
+  await deleteTimelineClip('test', 'interview');
+  await waitForUndoHistory();
+  const saved = doc('test').revision;
+  const move = Directory.prototype.moveSync;
+  const interruption = jest.spyOn(Directory.prototype, 'moveSync').mockImplementationOnce(function (
+    this: Directory,
+    dest,
+  ) {
+    move.call(this, dest);
+    throw new Error('Interrupted after moving the document');
+  });
+  try {
+    await expect(deleteDraft('test')).rejects.toThrow(/commit/);
+  } finally {
+    interruption.mockRestore();
+  }
+  expect(projectFolder(saved.id).exists).toBe(false);
+  expect(findEditorProject('test')).toBe(saved.id);
+  // A conflicting destination must not be overwritten or hide the staged copy.
+  const target = projectFolder(saved.id);
+  target.create();
+  const unrelated = new File(target, 'unrelated.mov');
+  unrelated.write('keep');
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect((await start()).has(saved.id)).toBe(true);
+    expect(unrelated.textSync()).toBe('keep');
+  } finally {
+    warn.mockRestore();
+  }
+  target.delete();
+  expect((await start()).size).toBe(0);
+  expect(doc('test').revision).toEqual(saved);
+  expect(deletionKey(personalHistory('test').rows())).toBeTruthy();
+  rename('test', 'Still editable');
+  expect(doc('test').revision.title).toBe('Still editable');
+  await deleteDraft('test');
+  expect((await start()).size).toBe(0);
+  expect(db.select().from(drafts).all()).toEqual([]);
+});
+
+it('keeps a deletion committed before interrupted cleanup out of discovery', async () => {
+  await start();
+  const saved = doc('test').revision;
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const interruption = jest.spyOn(Directory.prototype, 'delete').mockImplementationOnce(() => {
+    throw new Error('Interrupted after SQL commit');
+  });
+  try {
+    await deleteDraft('test');
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    interruption.mockRestore();
+    warn.mockRestore();
+  }
+  expect(findEditorProject('test')).toBeUndefined();
+  expect((await start()).size).toBe(0);
+  expect(db.select().from(drafts).all()).toEqual([]);
+  expect(projectFolder(saved.id).exists).toBe(false);
+  const [quarantined] = new Directory(documentDir(), 'retired').list();
+  if (!(quarantined instanceof Directory)) throw new Error('Missing recovery copy');
+  expect(PulseDocument.open(quarantined).revision).toEqual(saved);
 });
 
 it('resumes an interrupted enrollment only for the original owner without a second document', async () => {

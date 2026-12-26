@@ -718,6 +718,17 @@ export class Replica {
     // Materializing settings can reorder JSON fields. Fingerprint the actual
     // result on the writer's observed cut, excluding unobserved peer edits.
     const applied = this.applyChanges(before, edits);
+    // A returning guest still edits against the cut it saw before the owner
+    // enabled history. That older replica can't record activity. Publish its
+    // verified deletion receipts on the upgraded document without changing the cut.
+    if (
+      this.historyPolicy !== undefined &&
+      applied.historyPolicy === undefined &&
+      edits.removals?.length
+    ) {
+      const recovered = edits.removals.map(deletionEntry);
+      this.doc.transact(() => this.activity.push(recovered), this.activity);
+    }
     if (checkpoint) this.writeHistory(checkpoint, writerId, applied.currentBaseline());
   }
 

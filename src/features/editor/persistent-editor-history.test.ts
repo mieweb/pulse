@@ -64,6 +64,7 @@ import { dropBakedEdits } from '@/db/baked-edits-migration';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { db, expoDb } from '@/db/client';
+import { segments } from '@/db/schema';
 import {
   addSegment,
   createDraft,
@@ -189,11 +190,11 @@ afterEach(async () => {
 });
 
 describe('remote editor projection', () => {
-  function project(draftId: string, replace: () => void) {
+  function project(draftId: string, replace: () => void, restoredClipId?: string) {
     const publish = db.transaction((tx) => {
       const before = editorProjectionBaseline(draftId);
       replace();
-      return checkpointEditorProjection(tx, draftId, before);
+      return checkpointEditorProjection(tx, draftId, before, restoredClipId);
     });
     publish();
   }
@@ -234,6 +235,48 @@ describe('remote editor projection', () => {
     const applied = clipRows(id).map((row) => row.id);
     return { id, a, b, c, applied };
   }
+
+  it('keeps a split and older Undo steps when Restore renumbers its pieces', async () => {
+    const id = await createDraft();
+    await add(id, 'interview');
+    await add(id, 'opening');
+    const [interview, opening] = await segmentsForDraft(id);
+    await deleteTimelineClip(id, interview.id);
+    const rightId = id + '-right';
+    await draftFunctions.splitSegment(id, {
+      before: opening.id,
+      split: { sourceMs: 500, offsetMs: 500, rightId, sourceKey: renderKey(opening) },
+    });
+    await waitForUndoHistory();
+    const before = saved(id)!.past;
+    project(
+      id,
+      () => {
+        reorder(id, [interview.id, opening.id, rightId]);
+        db.insert(segments).values(interview).run();
+      },
+      interview.id,
+    );
+    expect(saved(id)?.past).toEqual([
+      ...before,
+      { kind: 'added', ids: [interview.id], taken: null },
+    ]);
+    const active = open(id);
+    for (const expected of [[opening.id, rightId], [opening.id], [interview.id, opening.id]]) {
+      active.store.undo(present(id), (diff) => apply(id, diff));
+      await waitForUndoHistory();
+      expect(clipRows(id).map((row) => row.id)).toEqual(expected);
+    }
+    expect(active.failed).not.toHaveBeenCalled();
+  });
+
+  it('stops at a split when a peer actually reorders the remaining beats', async () => {
+    const { id, applied } = await makeCut('split');
+    const moved = [applied[0], applied[1], applied[3], applied[2]];
+    project(id, () => reorder(id, moved));
+    expect(saved(id)).toBeNull();
+    expect(clipRows(id).map((row) => row.id)).toEqual(moved);
+  });
 
   it.each(['split', 'compound cut'] as const)(
     'retains a %s and older steps across a peer rename and a peer edit on an unrelated beat',
