@@ -17,10 +17,12 @@ import type { VideoPlayer } from 'expo-video';
  * That seek happens while the player is paused (silent) and is long settled before the next
  * play tap, so `togglePlay` never needs `replay()` or duration-epsilon checks.
  */
-export function useParkedPlayback(player: VideoPlayer) {
+export function useParkedPlayback(player: VideoPlayer, canControl?: () => boolean) {
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
 
   useEventListener(player, 'playToEnd', () => {
+    // A queued completion can arrive after navigation has selected a new paused frame.
+    if (canControl && !canControl()) return;
     // Android's player keeps playing after a seek from the end, so the preview looped forever;
     // pause first so it parks at the start on both platforms (iOS already stops at the end).
     player.pause();

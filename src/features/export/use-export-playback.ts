@@ -26,9 +26,10 @@ export function useExportPlayback(
   rate: number,
   chooseRate: (rate: number) => void,
   automaticPictureInPicture = false,
+  canControl?: () => boolean,
 ) {
   const focused = useScreenFocused();
-  const { isPlaying, togglePlay, seekTo } = useParkedPlayback(player);
+  const { isPlaying, togglePlay, seekTo } = useParkedPlayback(player, canControl);
   const lastWrite = useRef<number | null>(null);
   const pipAllowed = automaticPictureInPicture && focused && !blocked;
   const pipPlayer = useRef<VideoPlayer | null>(null);

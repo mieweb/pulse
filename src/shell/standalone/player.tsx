@@ -129,17 +129,19 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
     const width = Math.min(viewport.width, viewport.height * aspect);
     return { width, height: width / aspect };
   }, [viewport, aspect]);
+  // Native events can reach JS after a reply has claimed the paused frame.
+  const canControl = useCallback(() => canAct() && !pending.current, [canAct]);
   const { isPlaying, togglePlay } = useExportPlayback(
     player,
     preparing,
     holding ? 2 : rate,
     chooseRate,
+    false,
+    canControl,
   );
   const duration = loaded?.duration || player.duration;
   const totalMs = Number.isFinite(duration) ? Math.round(duration * 1000) : 0;
   const ready = focused && status === 'readyToPlay' && totalMs > 0 && !preparing;
-  // Native input can reach JS after a reply has claimed the paused frame.
-  const canControl = useCallback(() => canAct() && !pending.current, [canAct]);
   // The thread's play button requests playback once. Returning from the editor or
   // a nested reply should leave this video paused at the selected timestamp.
   const autoplay = useRef(playOnOpen);
@@ -161,7 +163,7 @@ function MoviePreview({ uri, beats, playOnOpen, onError, back, controls }: Movie
   const ctl = useMemo(() => movieTransport(player, timeMs, setHolding), [player, timeMs]);
   const current = usePlayheadClip(layout.starts, timeMs, beats.length > 0);
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
-    if (isPlaying) ctl.playbackStarted();
+    if (isPlaying && canControl()) ctl.playbackStarted();
   });
   useEventListener(player, 'timeUpdate', ({ currentTime }) => ctl.update(currentTime));
   useEffect(() => {

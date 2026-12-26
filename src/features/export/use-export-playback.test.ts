@@ -120,6 +120,7 @@ function render(
   rate = 1,
   chooseRate = jest.fn<(rate: number) => void>(),
   automaticPictureInPicture = false,
+  canControl?: () => boolean,
 ) {
   mockIndex = 0;
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness.
@@ -129,6 +130,7 @@ function render(
     rate,
     chooseRate,
     automaticPictureInPicture,
+    canControl,
   );
   for (const effect of mockEffects.splice(0)) effect();
   return result;
@@ -395,6 +397,29 @@ describe('export preview playback', () => {
     appState('background');
     expect(regenerated.playing).toBe(false);
     expect(previous.pause).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected timestamp when playback ends just as a reply opens', () => {
+    const player = makePlayer();
+    let openingReply = false;
+    const playback = render(player, false, 1, undefined, false, () => !openingReply);
+    playback.togglePlay();
+
+    // Navigation claims the frame before the screen rerenders or loses focus.
+    openingReply = true;
+    player.pause();
+    playback.seekTo(12);
+    player.pause.mockClear();
+    player.emit('playToEnd');
+    expect(player.currentTime).toBe(12);
+    expect(player.pause).not.toHaveBeenCalled();
+
+    openingReply = false;
+    playback.togglePlay();
+    expect(player.currentTime).toBe(12);
+    player.emit('playToEnd');
+    expect(player.playing).toBe(false);
+    expect(player.currentTime).toBe(0);
   });
 
   it('parks silently at the start after completion and replays by manual Play', () => {
