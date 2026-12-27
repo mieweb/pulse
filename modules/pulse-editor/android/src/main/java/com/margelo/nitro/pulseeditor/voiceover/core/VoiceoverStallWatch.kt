@@ -30,6 +30,26 @@ class VoiceoverStallWatch(private val fps: Double) {
     dueMs != null && dueMs > 0 && advancedMs in 1..dueMs &&
       kotlin.math.abs(advancedMs - elapsedMs) <= 250 && elapsedMs <= minOf(1_600, dueMs + 250)
 
+  data class HoldProgress(val endUs: Long? = null, val stalled: Boolean = false)
+
+  /** READY and isPlaying can outlive clock progress. Compare advancement since the last
+   * real picture with its age. Two ticks behind is a stall even before the anchor settles. */
+  fun holdProgress(
+    isPlaying: Boolean, positionMs: Long, nowNs: Long, shownNs: Long, ptsUs: Long, endUs: Long,
+  ): HoldProgress {
+    if (!isPlaying || nowNs < shownNs) return HoldProgress()
+    val ageUs = (nowNs - shownNs) / 1000
+    val advancedUs = positionMs * 1000 - ptsUs
+    val lagUs = ageUs - advancedUs
+    val tickUs = WATCH_MS * 1000
+    if (ageUs >= 2 * tickUs && lagUs >= 2 * tickUs) return HoldProgress(stalled = true)
+    if (advancedUs <= 0) return HoldProgress()
+    if (kotlin.math.abs(lagUs) <= tickUs) return HoldProgress(endUs)
+    // A single skewed reading cannot justify more wall-clock time. Keep progress already
+    // observed on both clocks so releasing now doesn't trim the take back to one frame.
+    return HoldProgress(minOf(endUs, positionMs * 1000, ptsUs + ageUs))
+  }
+
   /**
    * The anchor settles once [SETTLE_NS] of moving picture has been shown, or when the picture
    * ended first (a fit take started in the final beat holds the last frame while the microphone

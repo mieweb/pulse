@@ -114,9 +114,17 @@ internal class VoiceoverRecorder(
   private val Player.bufferingToPlay: Boolean
     get() = playWhenReady && playbackState == Player.STATE_BUFFERING
 
-  // A known hold can explain the interval after a real frame, never startup or buffering.
-  private fun activeHoldEndUs(p: Player?): Long? =
-    if (firstFrameNs != UNSET && p?.isPlaying == true) host.sourceHoldEndUs(framePtsUs) else null
+  // The file explains why the picture can stay still. The player must still advance.
+  private fun checkHoldClock(p: Player?, nowNs: Long): Long? {
+    if (firstFrameNs == UNSET || p == null) return null
+    val endUs = host.sourceHoldEndUs(framePtsUs) ?: return null
+    val progress = stalls.holdProgress(p.isPlaying, p.currentPosition, nowNs, frameShownNs, framePtsUs, endUs)
+    if (progress.stalled) {
+      logFailure("voiceoverHoldClockStalled", nowNs, endUs)
+      interrupt(STALLED)
+    }
+    return progress.endUs
+  }
 
   private fun logFailure(event: String, nowNs: Long, holdEndUs: Long? = null) {
     val p = host.player
@@ -134,7 +142,8 @@ internal class VoiceoverRecorder(
       if (!recording) return
       val p = host.player ?: return
       val now = System.nanoTime()
-      val holdEndUs = activeHoldEndUs(p)
+      val holdEndUs = checkHoldClock(p, now)
+      if (!recording) return
       if (anchorNs == UNSET) {
         // A fit take that ended early or a measured hold can leave no frame at the deadline.
         if (p.playbackState == Player.STATE_ENDED) settleAnchor(ended = true)
@@ -335,12 +344,13 @@ internal class VoiceoverRecorder(
   private fun finish() {
     if (!recording) return
     val p = host.player
-    // Capture whether the frame was playing before our own pause changes isPlaying.
-    val holdEndUs = activeHoldEndUs(p)
+    // Check the clock at release before our own pause changes isPlaying.
+    val now = System.nanoTime()
+    val holdEndUs = checkHoldClock(p, now)
+    if (!recording) return
     recording = false
     main.removeCallbacks(watchdog)
     p?.pause()
-    val now = System.nanoTime()
     // Released before the picture settled: the frames so far place the take.
     settleAnchor(ended = true)
     val anchor = anchorNs
@@ -416,7 +426,7 @@ internal class VoiceoverRecorder(
     host.player?.volume = volume
   }
 
-  private fun release(discardCompleted: Boolean = false) {
+  private fun release(discardCompleted: Boolean = false, reason: String = "Voiceover recording was cancelled.") {
     generation++
     val active = recording || stopping
     // Cleared first: the player reports its pause to onPlayingChanged at once.
@@ -430,12 +440,12 @@ internal class VoiceoverRecorder(
     capture.cancel()
     val waiting = waiters.toList()
     waiters.clear()
-    waiting.forEach { it(Result.failure(VoiceoverError(0, "Voiceover recording was cancelled."))) }
+    waiting.forEach { it(Result.failure(VoiceoverError(0, reason))) }
   }
 
   private fun interrupt(reason: String = INTERRUPTED) {
     if (!capture.prepared && !recording && !stopping) return
-    release(discardCompleted = false)
+    release(reason = reason)
     host.status(reason)
   }
 

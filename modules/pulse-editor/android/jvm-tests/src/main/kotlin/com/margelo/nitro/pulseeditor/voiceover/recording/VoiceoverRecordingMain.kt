@@ -22,6 +22,7 @@ import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInput
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInputClock
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverSamples
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch.HoldProgress
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverTiming
 import com.margelo.nitro.pulseeditor.voiceover.core.WavWriter
 import java.io.File
@@ -654,12 +655,25 @@ object VoiceoverRecordingMain {
       val shown = first + 600_000_000L
       val pts = 24_000_000L
       val next = pts + 770_000
+      fun clock(ageMs: Long, positionMs: Long, playing: Boolean = true) =
+        w.holdProgress(playing, positionMs, shown + ageMs * 1_000_000, shown, pts, next)
+      // Media3 can report READY/isPlaying throughout an audio stall.
+      same(s, "hold: fixed clock cannot settle", clock(400, 24_000), HoldProgress(stalled = true))
+      same(s, "hold: fixed clock cannot extend the take at release", clock(500, 24_000), HoldProgress(stalled = true))
+      same(s, "hold: progress followed by a freeze", clock(583, 24_100), HoldProgress(stalled = true))
+      same(s, "hold: no extension without positive progress", clock(50, 24_000), HoldProgress())
+      same(s, "hold: one skewed reading retains the observed 300 ms", clock(400, 24_300), HoldProgress(24_300_000))
+      same(s, "hold: buffering cannot confirm a sample", clock(400, 24_400, playing = false), HoldProgress())
+      same(s, "hold: normal sequence skew at settling", clock(400, 24_353), HoldProgress(next))
+      same(s, "hold: progress through release", clock(583, 24_538), HoldProgress(next))
       fun dueAt(ageMs: Long, end: Long? = next, firstFrame: Long = first) =
         w.settleDuringHold(shown + ageMs * 1_000_000, firstFrame, shown, pts, end)
+      check(!dueAt(400, clock(400, 24_300).endUs), s, "settle: skewed progress cannot extend the sample")
       check(!dueAt(399) && dueAt(400) && dueAt(769) && !dueAt(770), s, "settle: only during the measured hold, after one second")
       check(!dueAt(500, firstFrame = VoiceoverStallWatch.UNSET), s, "settle: a held sample cannot provide the first moving frame")
       check(!dueAt(500, null), s, "settle: a missing sample interval or buffering cannot extend a frame")
       fun picture(ageMs: Long, end: Long? = next) = VoiceoverTiming.pictureMs(pts, shown, shown + ageMs * 1_000_000, 33.3, end)
+      same(s, "a release with one lagging reading preserves observed time", picture(400, clock(400, 24_300).endUs), 24_300.0)
       same(s, "a release within a measured hold keeps the full elapsed interval", picture(500), 24_500.0)
       same(s, "a held frame never advances past the next sample", picture(900), 24_770.0)
       same(s, "no measured hold uses ordinary drift detection", picture(500, null), 24_033.3)

@@ -118,8 +118,13 @@ above apply, with these differences:
   dropped frames can put one tick 50–70 ms off. The release is checked the same way (drifted
   now and on the last tick) rather than against iOS's one frame.
   The usual frame-gap estimate is capped at 100 ms. On Android, after the first moving frame,
-  a local source timestamp check can establish a longer hold for that exact frame. While the
-  player is advancing, the recorder can follow that hold up to the next sample or the clip end.
+  a local source timestamp check can establish a longer hold for that exact frame. Each
+  watchdog tick and the release check compare how far the player has advanced since the
+  picture appeared with how long it has been visible. If the player has advanced and the
+  difference is at most 83 ms, the recorder can follow the hold up to the next sample or
+  clip end. A brief mismatch limits the take to progress confirmed by both clocks. Once the
+  picture is 166 ms old, a player clock lag of 166 ms or more cancels the take even if
+  Media3 still reports playing. The released frames remain the sync reference.
   If the hold covers the settling deadline, the anchor uses the real releases already collected.
   A paused seek can already have shown the next sample before Record. When a local probe
   identifies that exact picture and its successor, the first new release can take longer than
