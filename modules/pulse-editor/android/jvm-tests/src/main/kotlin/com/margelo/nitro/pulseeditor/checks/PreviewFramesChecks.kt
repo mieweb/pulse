@@ -224,6 +224,29 @@ fun main() {
     check("unavailable neighbours cannot confirm a seek", !SourceFrameWindow(null, shown, null).confirmsSeek(target, 22_099, shown, true))
   }
   run {
+    // Trimming 1 s off [0, 1.8 s] leaves the first retained picture at 0.8 s.
+    val source = PreviewSource(0.0, 5000.0, 1000.0, 1.0)
+    val gap = source.timeline(SourceFrameWindow(0, 1_800_000, null))
+    check("trimmed gap: confirm at the cut and inside the gap",
+      gap.confirmsSeek(0, 0, 800_000, true) && gap.confirmsSeek(501_000, 501, 800_000, true))
+    check("trimmed gap: require fresh matching picture and clock",
+      !gap.confirmsSeek(501_000, 501, 800_000, false) && !gap.confirmsSeek(501_000, 501, 0, true) &&
+        !gap.confirmsSeek(501_000, 800, 800_000, true))
+    check("trimmed gap: neither the removed picture nor the cut is a hold",
+      gap.beforeUs == null && gap.holdEndUs(0) == null && gap.nextMotionUs(0) == null && gap.gapUs == null)
+    check("trimmed gap: require both measured neighbours",
+      !source.timeline(SourceFrameWindow(null, 1_800_000, null)).confirmsSeek(501_000, 501, 800_000, true) &&
+        !source.timeline(SourceFrameWindow(0, null, 6_000_000)).confirmsSeek(501_000, 501, 800_000, true))
+    val retimed = PreviewSource(2000.0, 500.0, 1000.0, 2.0)
+    val first = retimed.timeline(SourceFrameWindow(999_999, 1_800_000, null))
+    check("trimmed gap: retiming cannot round a removed sample into the clip",
+      first.beforeUs == null && first.confirmsSeek(2_000_000, 2000, 2_400_000, true) &&
+        !first.confirmsSeek(1_999_000, 1999, 2_400_000, true))
+    val pastCut = retimed.timeline(SourceFrameWindow(0, 2_000_000, null))
+    check("trimmed gap: a successor at the next cut cannot confirm the seek",
+      !pastCut.confirmsSeek(2_100_000, 2100, 2_500_000, true))
+  }
+  run {
     val segment = PreviewPlayback(22_000, 1_000_000_000)
     segment.release(22_010_000, 1_010_000_000)
     segment.draw(1_028_000_000, 0, 22_010_000)

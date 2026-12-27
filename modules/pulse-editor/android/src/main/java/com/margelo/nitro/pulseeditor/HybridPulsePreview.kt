@@ -702,16 +702,15 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     val window = seekWindow ?: return
     val p = player ?: return
     val target = seekTargetUs
-    if (scrubbing || p.playWhenReady || p.playbackState != Player.STATE_READY || target == C.TIME_UNSET ||
-      !window.confirmsSeek(target, timelinePosition(p), lastFrameUs, lastFrameReleaseNs > seekStartNs) ||
-      slotAt(lastFrameUs / 1000.0) !== slotAt(target / 1000.0)) return
     val started = seekStartNs
     val generation = compositionGeneration
+    fun confirmed() = !scrubbing && !p.playWhenReady && p.playbackState == Player.STATE_READY &&
+      window.confirmsSeek(target, timelinePosition(p), lastFrameUs, lastFrameReleaseNs > started) &&
+      slotAt(lastFrameUs / 1000.0) === slotAt(target / 1000.0)
+    if (target == C.TIME_UNSET || !confirmed()) return
     seekWindow = null
     main.postDelayed({
-      if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started &&
-        !p.playWhenReady && !scrubbing && p.playbackState == Player.STATE_READY &&
-        window.confirmsSeek(target, timelinePosition(p), lastFrameUs, lastFrameReleaseNs > started)) {
+      if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started && confirmed()) {
         lastSeekMs = (System.nanoTime() - started) / 1e6
         context.logPreviewDiagnostic("sampleSeek targetUs=$target shownUs=$lastFrameUs elapsedMs=${lastSeekMs.roundToInt()}")
         finishSeeks(target / 1000.0)

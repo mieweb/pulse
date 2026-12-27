@@ -1,10 +1,13 @@
 package com.margelo.nitro.pulseeditor.preview
 
 /**
- * Source presentation times either side of a position, before trimming or retiming. The frame
- * at [beforeUs] can stay up until [afterUs]. [endUs] is a reported duration, never a sample.
+ * Presentation times either side of a position. The frame at [beforeUs] can stay up until
+ * [afterUs]. A mapped [leadingGapStartUs] marks a trim between measured samples.
+ * Neither that boundary nor [endUs] is a picture.
  */
-internal data class SourceFrameWindow(val beforeUs: Long?, val afterUs: Long?, val endUs: Long?) {
+internal data class SourceFrameWindow(
+  val beforeUs: Long?, val afterUs: Long?, val endUs: Long?, val leadingGapStartUs: Long? = null,
+) {
   val gapUs: Long? get() {
     val start = beforeUs ?: return null
     return (afterUs ?: endUs)?.minus(start)

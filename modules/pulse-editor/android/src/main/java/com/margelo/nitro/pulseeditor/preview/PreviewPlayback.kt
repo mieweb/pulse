@@ -88,18 +88,26 @@ internal class PreviewSource(
   private fun timelineUs(sourceUs: Long) = startUs + ((sourceUs - trimStartMs * 1000) / speed).roundToLong()
 
   fun timeline(window: SourceFrameWindow): SourceFrameWindow {
-    val before = window.beforeUs?.let(::timelineUs)?.takeIf { it in startUs until endUs }
+    // A measured predecessor before the trim proves a gap up to the first retained sample.
+    // It cannot itself be shown or held. Compare before retiming can round it into the clip.
+    val trimmed = window.beforeUs != null && window.beforeUs < (trimStartMs * 1000).roundToLong()
+    val before = if (trimmed) null else window.beforeUs?.let(::timelineUs)?.takeIf { it in startUs until endUs }
     val next = window.afterUs?.let(::timelineUs)
     val after = next?.takeIf { it in startUs until endUs }
     val end = if (after == null) (next ?: window.endUs?.let(::timelineUs))?.coerceAtMost(endUs) else null
-    return SourceFrameWindow(before, after, end)
+    return SourceFrameWindow(before, after, end, leadingGapStartUs = startUs.takeIf { trimmed && after != null })
   }
 }
 
 /** The paused player seeks to the first sample at/after its target. The target, not the
  * potentially much later sample, remains the narration start. Never reuse a stale picture. */
 internal fun SourceFrameWindow.confirmsSeek(targetUs: Long, positionMs: Long, shownUs: Long, fresh: Boolean): Boolean {
-  if (!fresh || beforeUs == null || beforeUs > targetUs || abs(positionMs * 1000 - targetUs) > 1_000) return false
+  if (!fresh || abs(positionMs * 1000 - targetUs) > 1_000) return false
+  if (beforeUs == null) {
+    return leadingGapStartUs != null && afterUs != null && targetUs in leadingGapStartUs until afterUs &&
+      abs(shownUs - afterUs) <= 1_000
+  }
+  if (beforeUs > targetUs) return false
   val expected = when {
     beforeUs == targetUs -> beforeUs
     afterUs != null -> afterUs
