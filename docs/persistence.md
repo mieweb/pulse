@@ -110,6 +110,8 @@ device to browse, choose it and use **Manage access → Allow browsing** instead
    use **New project → Desktop remote**. If several options are available, choose a Mac.
 3. Check the preview. Hold and release the shutter, or tap **Start recording** and then
    **Stop recording**. The clip goes into the selected project. The Mac keeps the original.
+   Once **Saving clip…** clears, hold again for another clip. If you opened **Mac display**
+   from the editor or recorder, tap **Back to project** when you're done.
 
 Linking enables access automatically. Opening the remote starts the preview. Only pressing
 the shutter starts a recording. All linked phones and tablets can use the selected frame and

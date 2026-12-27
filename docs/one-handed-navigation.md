@@ -262,7 +262,7 @@ The [device list](images/nearby/mac-display/devices.png) also opens it after rel
 
 With a private test library and generated color bars, the simulator linked once, previewed
 without scanning, imported a two-second take, then reopened the remote from a project.
-Using **Start recording** and **Stop recording** in the [project preview](images/nearby/mac-display/project-preview.png)
+In the earlier build, using **Start recording** and **Stop recording** in the [project preview](images/nearby/mac-display/project-preview.png)
 returned to the [two-clip editor](images/nearby/mac-display/inserted.png). [Pausing on the Mac](images/nearby/mac-display/paused.png)
 removed the preview and shutter. Unlinking restored the QR option.
 
@@ -272,6 +272,19 @@ device and QR option above Back. The [remote](images/nearby/mac-display/remote-l
 the tap alternative and Close below the preview. Scroll for settings and **Choose a Mac**.
 Checks used accessibility labels and identifiers. Real capture and audio, iPad and Android
 layouts for this flow, RTL, VoiceOver, TalkBack and physical reach with either hand remain unverified.
+
+### Record consecutive Mac clips
+
+The [repeat recording check](../screenshots/validation/desktop-remote/README.md#record-consecutive-mac-clips)
+used an iPhone 17 simulator on iOS 27.3. At default and maximum text size, **Hold to record**,
+the **Start recording** / **Stop recording** tap alternative and **Back to project** stayed in
+the lower half between clips. At maximum text size, scroll the upper panel to inspect the preview.
+
+**Back to project** stays disabled during capture and transfer to protect the pending clip.
+Release or tap **Stop recording** to end a take. While **Saving clip…** is visible, wait for
+the shutter or the transfer recovery controls to return before leaving. The simulator checks used
+accessibility labels. Physical reach with either hand, spoken VoiceOver and TalkBack, RTL, small
+phones, iPad and Android remain unverified for this change.
 
 ### Syncing help and leaving a Pulse
 

@@ -25,6 +25,7 @@ import { MacPreview } from '@/features/desktop-remote/mac-preview';
 import { enablePhoneNarration } from '@/features/desktop-remote/narration';
 import { remote, scanInvitation, supportsDesktop } from '@/features/desktop-remote/session';
 import { useToast } from '@/features/toast/toast-provider';
+import { formatClipCount } from '@/utils/format';
 
 const cameraUnavailable =
   'Camera unavailable. Check camera access for Pulse in Settings and close any other camera activity.';
@@ -115,6 +116,7 @@ export default function DesktopRemoteRoute() {
   const fromDevices = params.from === 'devices';
   const macs = useSyncExternalStore(linkedCapture.subscribe, linkedCapture.getSnapshot);
   const initialized = useRef(false);
+  // Reuse the boundary for the whole run. After a split, it resolves to the right half.
   const [anchor] = useState(() => anchorFromRouteParam(params.anchor));
   const inserting = useRef(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -143,11 +145,12 @@ export default function DesktopRemoteRoute() {
   const target = project ?? (selected === undefined ? (session?.draft ?? null) : selected);
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(target ?? ''), [target]);
   const muted = !!settings[0]?.sourceAudioMuted;
-  const targetLabel = target
-    ? drafts.find((d) => d.id === target)?.name || 'Untitled project'
-    : 'New desktop project';
+  const destination = drafts.find((draft) => draft.id === target);
+  const targetLabel = target ? destination?.name || 'Untitled project' : 'New desktop project';
   const holding = phase === 'recording' || phase === 'starting';
+  const saving = phase === 'saving';
   const showShutter = phase === 'ready' || holding;
+  const audioLocked = holding || saving || micPending;
   const input = holding ? (session?.take?.macAudio ?? macAudio) : macAudio;
   const macLabel =
     input === 'off'
@@ -164,8 +167,7 @@ export default function DesktopRemoteRoute() {
     const warning =
       audioWarning(added) ?? (muted && added.draft === target ? mutedProject : undefined);
     if (warning) showToast({ kind: 'warning', title: 'Clip added', message: warning });
-    if (project && added.draft === project) close();
-  }, [added, focused, muted, project, showToast, target]);
+  }, [added, focused, muted, showToast, target]);
 
   useEffect(() => {
     if (!focused || !supportsDesktop) return;
@@ -315,6 +317,7 @@ export default function DesktopRemoteRoute() {
         {project ? (
           <ThemedText type="subheadline" themeColor="textSecondary" numberOfLines={2}>
             {session?.linked ? `${session.linked.name} · ${targetLabel}` : targetLabel}
+            {destination && ` · ${formatClipCount(destination.segmentCount)}`}
           </ThemedText>
         ) : (
           !!session && (
@@ -328,15 +331,21 @@ export default function DesktopRemoteRoute() {
         {showShutter && !!micMessage && (
           <ThemedText accessibilityRole="alert">{micMessage}</ThemedText>
         )}
-        {!!message && <ThemedText accessibilityLiveRegion="polite">{message}</ThemedText>}
+        {!!message && (
+          <ThemedText accessibilityLiveRegion="polite">
+            {project && added?.draft === project && phase === 'ready'
+              ? 'Clip added. Hold to record another.'
+              : message}
+          </ThemedText>
+        )}
         {!!scanError && phase === 'unpaired' && !invite && (
           <ThemedText accessibilityRole="alert">{scanError}</ThemedText>
         )}
         {phase === 'pending' && session?.take && session.take.draft !== target && (
           <ThemedText>Retry will save the earlier clip to its original project.</ThemedText>
         )}
-        {focused && foreground && showShutter && !choosing && !confirmForget ? (
-          <MacPreview />
+        {focused && foreground && (showShutter || saving) && !choosing && !confirmForget ? (
+          <MacPreview saving={saving} />
         ) : (
           <View style={styles.spacer} />
         )}
@@ -492,15 +501,15 @@ export default function DesktopRemoteRoute() {
                 }}
               />
             )}
-            {showShutter && (
+            {(showShutter || saving) && (
               <>
                 <ButtonPair
                   secondary={{
                     variant: 'card',
                     label: macLabel,
                     icon: phoneMic ? 'desktopcomputer' : 'checkmark.circle.fill',
-                    accessibilityState: { selected: !phoneMic, disabled: holding || micPending },
-                    disabled: holding || micPending,
+                    accessibilityState: { selected: !phoneMic, disabled: audioLocked },
+                    disabled: audioLocked,
                     onPress: () => void chooseMic(false),
                   }}
                   primary={{
@@ -509,25 +518,26 @@ export default function DesktopRemoteRoute() {
                     icon: phoneMic ? 'checkmark.circle.fill' : 'mic.fill',
                     accessibilityState: {
                       selected: phoneMic,
-                      disabled: holding || micPending,
+                      disabled: audioLocked,
                       busy: micPending,
                     },
                     busy: micPending,
-                    disabled: holding || micPending,
+                    disabled: audioLocked,
                     onPress: () => void chooseMic(true),
                   }}
                 />
                 <PrimaryButton
-                  label="Hold to record"
-                  disabled={micPending}
+                  label={saving ? 'Saving clip…' : 'Hold to record'}
+                  busy={saving}
+                  disabled={micPending || saving}
                   onPressIn={start}
                   onPressOut={() => remote.release()}
-                  accessibilityHint="Hold to record the Mac screen. Release to finish the clip."
+                  accessibilityHint="Release to save the clip. Hold again to record another."
                 />
                 <PrimaryButton
                   label={holding ? 'Stop recording' : 'Start recording'}
                   variant="card"
-                  disabled={micPending}
+                  disabled={micPending || saving}
                   onPress={holding ? () => remote.release() : start}
                 />
               </>
