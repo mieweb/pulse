@@ -72,6 +72,7 @@
       "expo-sharing",
       "./plugins/with-strip-legacy-storage",
       "./plugins/with-android-config-changes",
+      "./plugins/with-media3-backport",
       [
         "expo-media-library",
         {
