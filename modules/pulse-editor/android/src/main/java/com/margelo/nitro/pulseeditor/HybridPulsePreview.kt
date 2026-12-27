@@ -579,7 +579,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       Log.i("PulseEditor", "preview seek target=${target / 1000} released=+$releasedMs shown=+${lastSeekMs.roundToInt()}")
       // Told once it's up, unless a newer seek replaced the target meanwhile.
       main.postDelayed({
-        if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started)
+        // Recheck the paused window if the drag ended while this frame was reaching the screen.
+        if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started &&
+          matchesSeek(target, presentationTimeUs))
           finishSeeks(presentationTimeUs / 1000.0)
       }, afterShown)
     }
@@ -600,7 +602,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private fun matchesSeek(targetUs: Long, shownUs: Long, reuse: Boolean = false): Boolean {
     val slot = slotAt(targetUs / 1000.0) ?: return false
     val endUs = ((slot.startMs + slot.durationMs) * 1000).roundToLong()
-    return PreviewFrames.matchesSeek(targetUs, shownUs, endUs, slot.fps, slot.speed, options.fps, reuse)
+    return PreviewFrames.matchesSeek(targetUs, shownUs, endUs, slot.fps, slot.speed, options.fps, reuse,
+      paused = !scrubbing && player?.playWhenReady != true)
   }
 
   /**

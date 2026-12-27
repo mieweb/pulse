@@ -61,9 +61,24 @@ fun main() {
     check("slow source: resolve and reuse the frame 39 ms after the target", matches(39_000) && matches(39_000, reuse = true))
     check("slow source: reject the next frame and the previous seek", !matches(42_000) && !matches(-2_000))
     check("slow source: never resolve on the next clip", !matches(39_000, end = target + 39_000))
-    check("retimed source: use the edited frame duration", matches(60_000, 30.0, 0.5) && !matches(69_000, 30.0, 0.5))
+    check("retimed source: allow 50 ms but require sample evidence beyond it",
+      matches(50_000, 30.0, 0.5) && !matches(50_001, 30.0, 0.5))
     check("30 fps: keep the whole-ms tolerance and canvas window", matches(-1_000, 30.0) && !matches(34_000, 30.0))
     check("fast source: keep the narrower reuse guard", matches(25_000, 60.0) && !matches(25_000, 60.0, reuse = true))
+  }
+  // At an average 1 fps, the next actual picture can be much later than the requested time.
+  run {
+    val target = 1_000_000L
+    val shown = 1_800_000L
+    fun matches(pts: Long, reuse: Boolean = false, paused: Boolean = true) =
+      PreviewFrames.matchesSeek(target, pts, 6_000_000, 1.0, 1.0, 30.0, reuse, paused)
+    check("1 fps: ordinary frame still lands immediately", matches(target) && matches(target, reuse = true))
+    check("1 fps: neither a fresh nor cached later picture can move the paused playhead", !matches(shown) && !matches(shown, reuse = true))
+    check("1 fps: active scrub can advance within its source interval", matches(shown, paused = false) && !matches(2_000_000, paused = false))
+    val samples = SourceFrameWindow(0, shown, null)
+    check("1 fps: confirm the fresh successor at the requested clock position",
+      samples.confirmsSeek(target, 1000, shown, true) && !samples.confirmsSeek(target, 1800, shown, true) &&
+        !samples.confirmsSeek(target, 1000, shown, false))
   }
   // The frame a seek to `at` shows in a clip at 0 (first source frame starting at or after it).
   fun shown(at: Double, speed: Double) = kotlin.math.ceil(floor(at) * speed / f - 1e-6).toInt()

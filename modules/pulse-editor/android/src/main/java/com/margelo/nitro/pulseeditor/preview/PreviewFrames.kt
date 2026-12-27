@@ -10,6 +10,9 @@ import kotlin.math.floor
  * clip's average rate). `canvasFps` is the composition's frame rate.
  */
 internal object PreviewFrames {
+  // use-preview-transport.ts retries paused landings beyond FRAME_SLACK_MS.
+  private const val PAUSED_SLACK_US = 50_000L
+
   /** The clip's frames come faster than the canvas's (sped up, or a higher frame rate): it plays on the canvas's grid. */
   fun spedPastCanvas(fps: Double, speed: Double, canvasFps: Double): Boolean =
     1000 / fps / speed < 1000 / canvasFps.coerceAtLeast(1.0) - 0.01
@@ -22,7 +25,11 @@ internal object PreviewFrames {
    */
   fun matchesSeek(
     targetUs: Long, shownUs: Long, clipEndUs: Long, fps: Double, speed: Double, canvasFps: Double, reuse: Boolean,
+    paused: Boolean = true,
   ): Boolean {
+    // A wider gap needs a sample check, which preserves the requested time. During a drag
+    // or playback there is no paused sample check and the picture can keep moving.
+    if (paused && shownUs - targetUs > PAUSED_SLACK_US) return false
     val sourceUs = (1_000_000 / fps / speed).toLong()
     val canvasUs = (1_000_000 / canvasFps.coerceAtLeast(1.0)).toLong()
     val windowUs = if (reuse) sourceUs else maxOf(sourceUs, canvasUs)
