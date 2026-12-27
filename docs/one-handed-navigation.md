@@ -253,6 +253,26 @@ checks used accessibility identifiers, labels and scrolling, including menu and 
 at AX5. Both-hand reach, spoken VoiceOver and TalkBack, RTL layout and direct Wi-Fi on physical
 hardware remain unverified. These screenshots establish layout only.
 
+### Record a linked Mac display
+
+On an iPhone 17 simulator with iOS 27.3, the [earlier linking screen](images/nearby/browse/link-success.png)
+offered browsing and [Desktop remote](../screenshots/validation/desktop-remote/scan-mac.png) required
+a QR code. Linking a Mac now offers [Mac display](images/nearby/mac-display/device-linked.png).
+The [device list](images/nearby/mac-display/devices.png) also opens it after relaunch.
+
+With a private test library and generated color bars, the simulator linked once, previewed
+without scanning, imported a two-second take, then reopened the remote from a project.
+Using **Start recording** and **Stop recording** in the [project preview](images/nearby/mac-display/project-preview.png)
+returned to the [two-clip editor](images/nearby/mac-display/inserted.png). [Pausing on the Mac](images/nearby/mac-display/paused.png)
+removed the preview and shutter. Unlinking restored the QR option.
+
+At default size, the device, shutter and Back or Close controls sit in the lower half.
+With maximum text, the [Mac chooser](images/nearby/mac-display/chooser-large.png) keeps the current
+device and QR option above Back. The [remote](images/nearby/mac-display/remote-large.png) keeps
+the tap alternative and Close below the preview. Scroll for settings and **Choose a Mac**.
+Checks used accessibility labels and identifiers. Real capture and audio, iPad and Android
+layouts for this flow, RTL, VoiceOver, TalkBack and physical reach with either hand remain unverified.
+
 ### Syncing help and leaving a Pulse
 
 On an iPhone 17e simulator running iOS 27.3, **Learn more about syncing** appeared near the bottom

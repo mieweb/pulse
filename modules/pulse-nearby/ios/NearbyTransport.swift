@@ -144,6 +144,15 @@ private final class NearbyLink {
   private func event(_ type: String, _ data: String? = nil, presence: Bool = false) {
     guard !stopped else { return }
     var message = ["channel": channel, "type": type]
+    #if PULSE_DESKTOP
+    // Local metadata only. Prefer the interface that actually reached the personal
+    // device when a Mac has both Ethernet and Wi-Fi connected.
+    if type == "open", let path = connection?.currentPath,
+       case let .hostPort(host, _) = path.localEndpoint {
+      message["interface"] = host.interface?.name ??
+        path.availableInterfaces.first(where: { path.usesInterfaceType($0.type) })?.name
+    }
+    #endif
     if type == "open" && binary { message["binary"] = "1" }
     if presence { message["presence"] = "1" }
     message["data"] = data

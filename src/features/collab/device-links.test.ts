@@ -3,6 +3,8 @@ import { afterEach, expect, it, jest } from '@jest/globals';
 import { makeInvitation, randomId } from './access';
 import type { DeviceAgreement } from './device-agreement';
 import { DeviceLinks, makeDeviceInvitation, parseDeviceInvitation } from './device-links';
+import { LinkedCapture } from './linked-capture';
+import { type DisplayCommand, MacDisplayHost } from './mac-display';
 import { LinkedLibrary } from './linked-library';
 import type { NearbyEvent, NearbyTransport } from './nearby';
 import { separateChannels } from './nearby-scope';
@@ -1019,4 +1021,80 @@ it('retains an introduced link across a lost final receipt and removal of the or
   expect(b.links.getSnapshot().devices).toContainEqual(
     expect.objectContaining({ id: c.id, connected: true }),
   );
+});
+
+function capturePair() {
+  const p = pair();
+  const commands: DisplayCommand[] = [];
+  const mac = new MacDisplayHost(p.tablet.links, (command) => commands.push(command));
+  const phone = new LinkedCapture(p.phone.links);
+  const stop = phone.start();
+  p.connect();
+  p.deliver(p.tablet, p.phone);
+  const open = () => {
+    const promise = phone.request(p.tablet.id);
+    p.deliver(p.phone, p.tablet);
+    const command = commands.at(-1);
+    if (command?.op !== 'open') throw new Error('Missing request');
+    expect(command.link).toBe(p.channel);
+    return { promise, command };
+  };
+  return { ...p, client: phone, mac, commands, open, stop };
+}
+
+const grant = { host: '192.168.40.77', port: 8831, pin: 'a'.repeat(64), token: 'b'.repeat(64) };
+
+it('advertises only a confirmed Mac and requests recording only when the user opens it', async () => {
+  const p = capturePair();
+  await p.linked;
+  expect(p.client.getSnapshot()).toEqual([
+    { id: p.tablet.id, link: p.channel, name: 'Tablet', connected: true, enabled: true },
+  ]);
+  expect(p.commands).toEqual([]);
+  const { promise, command } = p.open();
+  p.mac.reply({ ...command, link: randomId(), grant });
+  p.mac.reply({ ...command, request: randomId(), grant });
+  expect(p.tablet.net.send).not.toHaveBeenCalled();
+  p.mac.reply({ ...command, grant });
+  p.deliver(p.tablet, p.phone);
+  await expect(promise).resolves.toEqual(grant);
+  expect(JSON.stringify(p.client.getSnapshot())).not.toContain(grant.token);
+  p.tablet.links.setBrowseAccess(p.phone.id, false);
+  expect(p.commands).toHaveLength(1);
+  p.tablet.links.unlink(p.phone.id);
+  p.deliver(p.tablet, p.phone);
+  expect(p.commands.at(-1)).toEqual({ op: 'forget', link: p.channel });
+  expect(p.client.getSnapshot()).toEqual([]);
+  await expect(p.client.request(p.tablet.id)).rejects.toThrow();
+  p.stop();
+  p.mac.stop();
+});
+
+it('withdraws in-flight grants on pause and disconnect and filters invalid endpoints', async () => {
+  const p = capturePair();
+  await p.linked;
+  const first = p.open();
+  p.tablet.links.setRemoteAccess(p.phone.id, false);
+  expect(p.commands.at(-1)).toEqual({ op: 'close', link: p.channel });
+  p.deliver(p.tablet, p.phone);
+  await expect(first.promise).rejects.toThrow(/Remote recording/);
+  p.mac.reply({ ...first.command, grant });
+  expect(p.tablet.net.send).not.toHaveBeenCalled();
+  await expect(p.client.request(p.tablet.id)).rejects.toThrow(/Remote recording/);
+  p.tablet.links.setRemoteAccess(p.phone.id, true);
+  p.deliver(p.tablet, p.phone);
+  const next = p.open();
+  p.mac.reply({ ...next.command, grant: { ...grant, host: '203.0.113.4' } });
+  p.deliver(p.tablet, p.phone);
+  await expect(next.promise).rejects.toThrow();
+  const last = p.open();
+  p.phone.emit(p.channel, 'close');
+  p.tablet.emit(p.channel, 'close');
+  await expect(last.promise).rejects.toThrow();
+  expect(p.commands.at(-1)).toEqual({ op: 'close', link: p.channel });
+  expect(p.client.getSnapshot()[0].connected).toBe(false);
+  p.mac.reply({ ...last.command, grant });
+  expect(p.tablet.net.send).not.toHaveBeenCalled();
+  p.stop();
+  p.mac.stop();
 });

@@ -170,7 +170,7 @@ flowchart TB
 
 ### Editing & export
 
-- On iOS or Android, open **New project → Desktop remote** to [pair with a Mac](modules/pulse-desktop-remote/README.md). After pairing, **+ → Mac display** in an existing project adds a screen recording at the insertion point.
+- [Link a Mac in My Devices](docs/persistence.md#record-a-linked-mac-display) to use **+ → Mac display** in a project. The clip goes at the insertion point. **New project → Desktop remote** also supports [QR pairing](modules/pulse-desktop-remote/README.md).
 - Open a project and tap **AI edit → AI edit guide** for a walkthrough. Choose **Narration only** or **Spoken cue**, apply the cut, and use **Undo** to restore the timeline. [Illustrated guide](docs/ai-editing.md)
 - Existing library cards and **View last summary** open the editor. Home’s **+** opens **New
   project**. Choose **Blank project** to open the camera. After your first video or saved photo,

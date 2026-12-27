@@ -492,3 +492,266 @@ describe('Mac display in a project', () => {
     expect(controller.snapshot().added?.draft).toBe('editing');
   });
 });
+
+describe('Mac display through My Devices', () => {
+  const mac = { id: 'studio', name: 'Studio', link: 'original', connected: true, enabled: true };
+  const otherMac = { ...mac, id: 'office', name: 'Office', link: 'other' };
+  const grant = { ...address, token: 'c'.repeat(64) };
+  type Links = NonNullable<RemotePorts['linked']>;
+  function links() {
+    let devices = [mac];
+    const listeners = new Set<() => void>();
+    const request = jest.fn<Links['request']>().mockResolvedValue(grant);
+    const savePending = jest.fn<Links['savePending']>().mockResolvedValue();
+    const loadPending = jest.fn<Links['loadPending']>().mockResolvedValue(null);
+    return {
+      getSnapshot: () => devices,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      update(...next: typeof devices) {
+        devices = next;
+        listeners.forEach((listener) => listener());
+      },
+      request,
+      savePending,
+      loadPending,
+    };
+  }
+
+  it('requests a single connected Mac on demand, without pairing, persisting a grant or starting a take', async () => {
+    const linked = links();
+    const save = jest.fn<RemotePorts['save']>();
+    const { controller, events } = await setup({ load: async () => null, linked, save });
+    expect(linked.request).not.toHaveBeenCalled();
+    controller.select('auto');
+    await tick();
+    expect(linked.request).toHaveBeenCalledWith(mac.id);
+    expect(controller.snapshot().phase).toBe('ready');
+    expect(events).toEqual(['heartbeat']);
+    expect(save).not.toHaveBeenCalled();
+    expect(linked.savePending).not.toHaveBeenCalled();
+    await controller.start('destination');
+    await controller.finish();
+    expect(events).toEqual(['heartbeat', 'start', 'stop', 'clip', 'import', 'unlink', 'ack']);
+    expect(controller.snapshot().added?.draft).toBe('destination');
+    expect(linked.savePending).toHaveBeenLastCalledWith(null);
+    for (const [record] of linked.savePending.mock.calls) {
+      if (!record) continue;
+      expect(record).toMatchObject({
+        linked: { id: mac.id, link: mac.link },
+        take: { draft: 'destination' },
+      });
+      expect(record).not.toHaveProperty('token');
+      expect(record).not.toHaveProperty('pin');
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('keeps the saved QR pairing and asks which Mac to control when both are available', async () => {
+    const linked = links();
+    const save = jest.fn<RemotePorts['save']>();
+    const { controller, events } = await setup({ linked, save });
+    controller.select('auto');
+    expect(controller.snapshot().phase).toBe('choosing');
+    expect(events).toEqual([]);
+    linked.update(mac, otherMac);
+    controller.select(otherMac);
+    await tick();
+    expect(linked.request).toHaveBeenCalledWith(otherMac.id);
+    expect(controller.snapshot().phase).toBe('ready');
+    controller.select('qr');
+    await tick();
+    expect(controller.snapshot().session).toEqual(session);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('never switches away from a pending QR take', async () => {
+    const linked = links();
+    const take = { id: takeId, draft: 'original', imported: false, phoneMic: true };
+    const { controller } = await setup({ linked, load: async () => ({ ...session, take }) });
+    controller.select(mac);
+    await controller.heartbeat();
+    expect(controller.snapshot().phase).toBe('pending');
+    expect(controller.snapshot().session).toEqual({ ...session, take });
+    expect(linked.request).not.toHaveBeenCalled();
+  });
+
+  it('discards a late capability response after close or unlink and never reuses it for a new link', async () => {
+    for (const closed of [true, false]) {
+      const linked = links();
+      let finish!: (value: typeof grant) => void;
+      linked.request.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const { controller, events } = await setup({ linked, load: async () => null });
+      controller.select(mac);
+      if (closed) controller.setActive(false);
+      else linked.update({ ...mac, link: 'replacement' });
+      finish(grant);
+      await tick();
+      await controller.start(null);
+      expect(events).toEqual([]);
+      expect(controller.snapshot().phase).toBe('reconnecting');
+    }
+  });
+
+  it('drops stale previews on pause and obtains a new credential on resume', async () => {
+    const linked = links();
+    const { controller, ports } = await setup({ linked, load: async () => null });
+    controller.select('auto');
+    await tick();
+    let finish!: (value: string) => void;
+    const request = jest
+      .fn<RemotePorts['request']>()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValue('{"ok":true}');
+    ports.request = request;
+    const preview = controller.preview();
+    linked.update({ ...mac, enabled: false });
+    finish('late frame');
+    await expect(preview).resolves.toBeNull();
+    expect(controller.snapshot().message).toContain('Remote recording');
+    await controller.start(null);
+    const next = { ...grant, token: 'd'.repeat(64) };
+    linked.request.mockResolvedValue(next);
+    linked.update(mac);
+    await tick();
+    expect(request.mock.calls.map(([, action, token]) => [action, token])).toEqual([
+      ['preview', grant.token],
+      ['heartbeat', next.token],
+    ]);
+    expect(controller.snapshot().phase).toBe('ready');
+  });
+
+  it('keeps the original destination after a lost link and refreshes with a probe before retry', async () => {
+    const linked = links();
+    const { controller, events } = await setup({ linked, load: async () => null });
+    controller.select('auto');
+    await tick();
+    await controller.start('original', true);
+    linked.update();
+    await tick();
+    expect(controller.snapshot().phase).toBe('pending');
+    expect(events).not.toContain('clip');
+    const pending = linked.savePending.mock.calls[0][0];
+    linked.loadPending.mockResolvedValue(pending);
+    linked.update({ ...mac, link: 'replacement' });
+    const request = jest.fn<RemotePorts['request']>().mockResolvedValue('{"ok":true}');
+    const reopened = await setup({ linked, request });
+    reopened.controller.select('qr');
+    await reopened.controller.finish();
+    expect(request).not.toHaveBeenCalled();
+    linked.update(mac);
+    await tick();
+    await reopened.controller.finish();
+    expect(request.mock.calls.map(([, action]) => action)).toEqual([
+      'probe',
+      'stop',
+      'clip',
+      'ack',
+    ]);
+    expect(reopened.controller.snapshot().added?.draft).toBe('original');
+  });
+
+  it('recovers a stale bearer only through the private link, never via QR or discovery', async () => {
+    const linked = links();
+    const request = jest
+      .fn<RemotePorts['request']>()
+      .mockResolvedValueOnce('{"revoked":true}')
+      .mockResolvedValue('{"ok":true}');
+    const discover = jest.fn<RemotePorts['discover']>();
+    const { controller } = await setup({ linked, request, discover, load: async () => null });
+    controller.select(mac);
+    await tick();
+    expect(controller.snapshot().phase).toBe('reconnecting');
+    await controller.start('draft');
+    linked.request.mockResolvedValue({ ...grant, token: 'f'.repeat(64) });
+    await controller.heartbeat();
+    expect(controller.snapshot().phase).toBe('ready');
+    expect(discover).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([, op, token]) => [op, token])).toEqual([
+      ['heartbeat', grant.token],
+      ['heartbeat', 'f'.repeat(64)],
+    ]);
+  });
+
+  it('cancels both microphone and shutter when remote recording is paused during setup', async () => {
+    const linked = links();
+    let prepared!: (id: string) => void;
+    const { controller, events } = await setup({
+      linked,
+      load: async () => null,
+      ensureDraft: async () =>
+        new Promise<string>((resolve) => {
+          prepared = resolve;
+        }),
+    });
+    controller.select(mac);
+    await tick();
+    const starting = controller.start('target', true);
+    linked.update({ ...mac, enabled: false });
+    prepared('target');
+    await starting;
+    expect(events).toEqual(['heartbeat']);
+    expect(controller.snapshot().session?.take).toBeNull();
+    expect(controller.snapshot().phase).toBe('reconnecting');
+    expect(linked.savePending).toHaveBeenLastCalledWith(null);
+  });
+
+  it('permits explicit discard of an offline leftover without breaking the QR pairing', async () => {
+    const linked = links();
+    const save = jest.fn<RemotePorts['save']>();
+    const { controller, ports } = await setup({ linked, save });
+    const request = jest
+      .fn<RemotePorts['request']>()
+      .mockResolvedValueOnce(JSON.stringify({ ok: true, readyTakeId: takeId }))
+      .mockResolvedValue('{"ok":true}');
+    ports.request = request;
+    controller.select(mac);
+    await tick();
+    expect(controller.snapshot().phase).toBe('pending');
+    await controller.start('new');
+    expect(request.mock.calls.map(([, op]) => op)).toEqual(['heartbeat']);
+    await controller.forget();
+    expect(request.mock.calls.map(([, op]) => op)).toEqual(['heartbeat', 'disconnect']);
+    expect(linked.savePending).toHaveBeenLastCalledWith(null);
+    expect(save).not.toHaveBeenCalled();
+    controller.select('qr');
+    await tick();
+    expect(controller.snapshot().session).toEqual(session);
+  });
+
+  it('never restores a QR session over a different selection when rediscovery saves late', async () => {
+    const linked = links();
+    const { controller, ports } = await setup({ linked });
+    const request = jest
+      .fn<RemotePorts['request']>()
+      .mockRejectedValueOnce(new Error('moved'))
+      .mockResolvedValue('{"ok":true}');
+    let finish!: () => void;
+    ports.request = request;
+    ports.discover = async () => ({ host: '10.0.0.2', port: 4200 });
+    ports.save = () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    const pending = controller.heartbeat();
+    await tick();
+    controller.select(mac);
+    finish();
+    await pending;
+    await controller.heartbeat();
+    expect(controller.snapshot().session?.linked?.link).toBe(mac.link);
+    expect(controller.snapshot().phase).toBe('ready');
+  });
+});

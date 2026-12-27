@@ -2,13 +2,18 @@
 
 Link your own devices once and choose what each can sync. The goal is for an iPhone, iPad, Android
 phone or tablet, Mac or Windows PC to sync directly with another linked device over the local
-network. Phones and tablets work together without a desktop. Pulse Desktop will join the same
-group on Mac first, then on Windows.
+network. Phones and tablets work together without a desktop.
 
-**Available now.** [Link two phones or tablets](persistence.md#link-your-own-devices) by
-comparing six digits. New links automatically enable [browsing](persistence.md#browse-a-linked-device)
-and introduce other trusted devices. Each pair reconnects directly when both apps are open. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single
-draft. Neither choice grants capture or model access.
+**Available now.** [Link your own devices](persistence.md#link-your-own-devices) by comparing
+six digits. Each pair reconnects directly when both apps are open. Phones and tablets can
+[browse each other’s drafts](persistence.md#browse-a-linked-device) and introduce other trusted
+devices. Use [Collaborate](persistence.md#set-up-a-shared-draft) for a guest or a single draft.
+
+**Mac test build.** [Link Pulse Desktop](persistence.md#record-a-linked-mac-display) once to
+make **+ → Mac display** available automatically. Each linked phone or tablet can preview and
+record the selected frame. Pause this permission per device on the Mac. For a project invitation,
+use [Shared Pulses → Join a Pulse](../src/features/collab/README.md#shared-pulses-in-pulse-desktop).
+Guests get no remote access. Browsing a desktop library and Windows support are still planned.
 
 **Planned.** Add automatic sync settings for selected projects or all owned projects, including
 new ones. [Replying](../README.md#publish--pairing) starts a separate draft from a published video.
@@ -64,7 +69,7 @@ LAN result hidden on loopback. Physical radio checks remain open.
 
 ## Two ways to connect
 
-Choose by the access you want to grant. Pulse Desktop will support both choices. For example, link
+Choose by the access you want to grant. For example, link
 your personal Mac under **My Devices** or invite a studio computer to one draft through
 **Collaborate**. Neither choice gives the desktop control of another device. An existing
 Desktop remote pairing keeps its original permissions.
@@ -78,7 +83,9 @@ you unlink them. Each device has separate access settings.
 - **All my projects (planned).** Sync every project you own, including ones you create later. Exclude
   projects someone else shared with you.
 
-Grant capture and model access separately. Enabling project sync grants neither permission.
+The Mac enables **Remote recording** for personal links by default, including trusted
+introductions. Linking alone starts no preview or recording. Project sync does not change
+recording permissions. Model access would need its own approval.
 
 **Collaborate** invites a guest to [edit one Pulse](persistence.md#edit-a-pulse-together).
 The planned access choices are one session, until a date or until revoked. Guests can’t browse the
@@ -94,7 +101,8 @@ recordings they already received.
   - [ ] Add QR linking for personal devices and test it with nearby discovery unavailable.
 - [ ] **Integrate Pulse Desktop.** Support both personal and guest access on Mac, then Windows.
       Preserve existing [Desktop remote pairings](../remote%20plan.md#lan-pairing-and-recording)
-      and pending takes without granting new permissions.
+      and pending takes independently of new personal links.
+  - [x] [Verify personal Mac linking, automatic preview access, clip import, pause and unlink](one-handed-navigation.md#record-a-linked-mac-display) with a simulator and generated media.
 - [ ] **Manage access.** Add per-device sync settings under My Devices. Add guest
       expiration and revocation under Collaborate. Verify that automatic sync skips guest projects.
 - [ ] **Capture from the Mac.** In an iPhone project, choose **+ → Mac display**, preview the
@@ -118,8 +126,8 @@ recordings they already received.
 - [ ] **Desktop access.** Run each case separately with two projects on iPhone and an iPad
       linked to both. Start with a desktop that has no access to either project.
   - [ ] **Personal desktop.** Link it in **My Devices**. Verify that nothing syncs until you
-        select the first project. Check that capture and model access still require separate
-        grants. Unlink the desktop in **My Devices**.
+        select the first project. Check that **Mac display** is available before sync,
+        pausing it leaves sync active and model access stays off. Unlink the desktop in **My Devices**.
   - [ ] **Guest desktop.** Invite it to the first project through **Collaborate**. Check that
         it can edit that project but cannot browse the library, control a device or run
         models. End its guest access in **Collaborate**. Repeat with guest access that expires on a chosen date.

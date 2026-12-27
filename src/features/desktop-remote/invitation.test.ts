@@ -2,6 +2,7 @@ import { expect, it } from '@jest/globals';
 
 import { pairingLinkParams } from '@/features/upload/pairing/deep-link';
 import {
+  consumeInvite,
   getDesktopInvite,
   isDesktopLink,
   parseDesktopInvite,
@@ -39,5 +40,15 @@ it('preserves existing upload links and never keeps a previous valid invite afte
   receiveDesktopLink(qr('10.0.0.23'));
   expect(getDesktopInvite()?.port).toBe(55000);
   receiveDesktopLink(qr('10.0.0.23').replace('55000', '65536'));
+  expect(getDesktopInvite()).toBeNull();
+});
+
+it('drops an abandoned invitation without clearing a newer code', () => {
+  receiveDesktopLink(qr('10.0.0.23'));
+  const old = getDesktopInvite()!;
+  receiveDesktopLink(qr('10.0.0.24'));
+  consumeInvite(old);
+  expect(getDesktopInvite()?.host).toBe('10.0.0.24');
+  consumeInvite(getDesktopInvite()!);
   expect(getDesktopInvite()).toBeNull();
 });

@@ -1,4 +1,5 @@
 import type { ClipAnchor } from '@/core/clip-anchor';
+import type { LinkedCapture } from '@/features/collab/linked-capture';
 
 import { isLanEndpoint, type DesktopAddress, type DesktopInvite } from './invitation';
 
@@ -17,16 +18,29 @@ export type RemoteTake = {
   /** Frozen when + opens the Mac. Earlier and standalone takes append as before. */
   anchor?: ClipAnchor;
 };
-export type PairedDesktop = DesktopAddress & {
-  token: string;
+type Target = {
   draft: string | null;
   take: RemoteTake | null;
   preferPhoneMic?: boolean;
 };
+type Grant = DesktopAddress & { token: string };
+export type MacDevice = ReturnType<LinkedCapture['getSnapshot']>[number];
+type LinkedMac = Pick<MacDevice, 'id' | 'name' | 'link'>;
+export type LinkedSession = Target & { linked: LinkedMac };
+export type PairedDesktop = (Grant & Target & { linked?: never }) | LinkedSession;
+type LinkedPorts = Pick<LinkedCapture, 'getSnapshot' | 'subscribe' | 'request'> & {
+  loadPending(): Promise<LinkedSession | null>;
+  savePending(session: LinkedSession | null): Promise<void>;
+};
+
+function identity(session: PairedDesktop | null) {
+  return session?.linked ? session.linked.link : session?.token;
+}
 export type RemoteAction =
   'pair' | 'preview' | 'probe' | 'heartbeat' | 'start' | 'stop' | 'clip' | 'ack' | 'disconnect';
 
 export type RemotePorts = {
+  linked?: LinkedPorts;
   request(
     address: DesktopAddress,
     action: RemoteAction,
@@ -50,6 +64,7 @@ export type RemotePorts = {
 
 type Phase =
   | 'loading'
+  | 'choosing'
   | 'unavailable'
   | 'unpaired'
   | 'pairing'
@@ -75,6 +90,10 @@ export class RemoteController {
   private state: Snapshot = { phase: 'loading', message: '', session: null };
   private listeners = new Set<() => void>();
   private loaded?: Promise<void>;
+  private paired: PairedDesktop | null = null;
+  private grant?: Grant;
+  private generation = 0;
+  private unsubscribe?: () => void;
   private writes = Promise.resolve();
   private released = false;
   private audioStart?: Promise<void>;
@@ -91,35 +110,125 @@ export class RemoteController {
     };
   };
   private publish(phase: Phase, message = '', session = this.state.session, added?: RemoteTake) {
-    const macAudio = session?.token === this.state.session?.token ? this.state.macAudio : undefined;
+    if (session?.linked) {
+      if (!this.active && (phase === 'ready' || phase === 'pending')) this.dropGrant();
+      if (phase === 'ready' && !this.grant) phase = 'reconnecting';
+    }
+    const macAudio =
+      identity(session) === identity(this.state.session) ? this.state.macAudio : undefined;
     this.state = { phase, message, session, added, macAudio };
     this.listeners.forEach((fn) => fn());
   }
   load() {
-    return (this.loaded ??= this.ports.load().then(
-      (session) =>
+    return (this.loaded ??= Promise.all([this.ports.load(), this.ports.linked?.loadPending()]).then(
+      ([paired, pending]) => {
+        this.paired = paired;
+        const session = paired?.take ? paired : pending?.take ? pending : paired;
         this.publish(
           session?.take ? 'pending' : session ? 'reconnecting' : 'unpaired',
           '',
           session,
-        ),
+        );
+      },
       (error) => {
         this.loaded = undefined;
         this.publish('unavailable', messageOf(error));
       },
     ));
   }
-  private async persist(session: PairedDesktop | null) {
+
+  get hasPairing() {
+    return !!this.paired;
+  }
+
+  // QR trust and My Devices are independent. Never replace a pending take's
+  // destination or retry it against a different link, even to the same Mac.
+  select(source: 'auto' | 'qr' | 'choose' | LinkedMac) {
+    if (
+      this.state.session?.take ||
+      !['ready', 'reconnecting', 'unpaired', 'revoked', 'choosing'].includes(this.state.phase)
+    )
+      return;
+    this.dropGrant();
+    if (source === 'auto') {
+      const devices = this.ports.linked?.getSnapshot() ?? [];
+      const live = devices.filter((peer) => peer.connected && peer.enabled);
+      const choices = live.length ? live : devices;
+      source =
+        !choices.length || (this.paired && !live.length)
+          ? 'qr'
+          : choices.length === 1 && !this.paired
+            ? choices[0]
+            : 'choose';
+    }
+    if (source === 'choose') return this.publish('choosing', '', null);
+    if (source === 'qr') {
+      this.publish(this.paired ? 'reconnecting' : 'unpaired', '', this.paired);
+    } else {
+      const { id, name, link } = source;
+      const previous = this.state.session;
+      const session =
+        previous?.linked?.link === link
+          ? previous
+          : { linked: { id, name, link }, draft: null, take: null };
+      this.publish('reconnecting', '', session);
+    }
+    if (this.active) void this.heartbeat();
+  }
+
+  private dropGrant() {
+    this.grant = undefined;
+    this.generation++;
+  }
+
+  private linkError(mac: LinkedMac) {
+    const peer = this.ports.linked
+      ?.getSnapshot()
+      .find((p) => p.id === mac.id && p.link === mac.link);
+    if (!peer) return 'This link is unavailable. Check My Devices on both devices.';
+    if (!peer.connected) return 'Open Pulse Desktop on the same local network.';
+    if (!peer.enabled) return 'Turn on Remote recording for this device in My Devices on the Mac.';
+  }
+
+  private linksChanged = () => {
+    const mac = this.state.session?.linked;
+    if (!mac) return;
+    const error = this.linkError(mac);
+    if (!error) {
+      if (!this.grant) void this.heartbeat();
+      return;
+    }
+    this.dropGrant();
+    this.release();
+    if (this.state.phase === 'ready' || this.state.phase === 'reconnecting')
+      this.publish('reconnecting', error);
+    else if (this.state.phase === 'pending') this.publish('pending', error);
+  };
+
+  private async persist(session: PairedDesktop | null, previous?: PairedDesktop) {
     // A rediscovered address can be saved just as the user chooses Forget.
     // Keep secure storage changes ordered so the last action wins.
-    const write = this.writes.then(() => this.ports.save(session));
+    const personal = session ? !!session.linked : !!this.state.session?.linked;
+    const write = this.writes.then(() =>
+      personal
+        ? this.ports.linked!.savePending(session?.linked && session.take ? session : null)
+        : this.ports.save(session),
+    );
     this.writes = write.catch(() => {});
     await write;
+    if (!personal) this.paired = session;
+    // Saving a changed QR address may race a switch to a personal Mac.
+    if (previous && this.state.session !== previous) return;
     this.publish(this.state.phase, this.state.message, session);
   }
-  private send(action: RemoteAction, take?: string, phoneMic = false) {
+  private async send(action: RemoteAction, take?: string, phoneMic = false) {
     const s = this.state.session;
     if (!s) throw new Error('Open the pairing code on your Mac.');
+    if (s.linked) {
+      const error = this.linkError(s.linked);
+      if (error || !this.grant) throw new Error(error ?? 'Reconnecting to your Mac…');
+      return this.ports.request(this.grant, action, this.grant.token, take, phoneMic);
+    }
     return this.ports.request(s, action, s.token, take, phoneMic);
   }
   // A preview never arms the shutter, renews a recording lease or starts discovery.
@@ -127,10 +236,12 @@ export class RemoteController {
     const { session, phase } = this.state;
     if (!this.active || !session || !['ready', 'recording', 'starting'].includes(phase))
       return null;
+    const generation = this.generation;
     const frame = await this.send('preview');
     if (
       !this.active ||
-      session.token !== this.state.session?.token ||
+      generation !== this.generation ||
+      identity(session) !== identity(this.state.session) ||
       !['ready', 'recording', 'starting'].includes(this.state.phase)
     )
       return null;
@@ -168,26 +279,49 @@ export class RemoteController {
   setActive(active: boolean) {
     this.active = active;
     if (!active) {
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
       if (this.state.phase === 'pairing') this.cancelPair = true;
       this.release();
       if (this.state.phase === 'ready') this.publish('reconnecting');
+      // A Stop and an in-flight import may still need the active grant.
+      if (!['starting', 'saving'].includes(this.state.phase)) this.dropGrant();
       return;
     }
+    this.unsubscribe ??= this.ports.linked?.subscribe(this.linksChanged);
     return this.heartbeat();
   }
 
-  // A Bonjour response is only an address hint. Never change the pin, send a
-  // shutter command to a new address, or remember a move before a pinned reply.
   private async ping(session: PairedDesktop) {
-    const check = async (address: DesktopAddress) => {
-      // If Stop was lost, reconnecting for transfer must never renew the
-      // recording watchdog. Only an active remote may send a heartbeat.
-      const action = this.state.phase === 'pending' ? 'probe' : 'heartbeat';
-      const raw = await this.ports.request(address, action, session.token);
+    // A retry must never renew the recording watchdog, even if the user
+    // presses Retry while we're waiting for the private channel's reply.
+    const action = this.state.phase === 'pending' ? 'probe' : 'heartbeat';
+    const check = async (address: Grant) => {
+      const raw = await this.ports.request(address, action, address.token);
       const status = JSON.parse(raw);
       if (status?.revoked !== true && status?.ok !== true) throw new Error('Invalid Mac status.');
       return status;
     };
+    if (session.linked) {
+      const reason = this.linkError(session.linked);
+      if (reason) throw new Error(reason);
+      if (!this.grant) {
+        if (this.state.phase === 'starting' || this.state.phase === 'recording') return;
+        const generation = this.generation;
+        const grant = await this.ports.linked!.request(session.linked.id);
+        if (
+          !this.active ||
+          generation !== this.generation ||
+          this.state.session !== session ||
+          this.linkError(session.linked)
+        )
+          return;
+        this.grant = grant;
+      }
+      return check(this.grant);
+    }
+    // For a QR pairing, Bonjour is only an address hint. Keep the original
+    // pin and remember a move only after an authenticated reply.
     try {
       return await check(session);
     } catch (error) {
@@ -216,7 +350,7 @@ export class RemoteController {
         this.state.session === session &&
         ['reconnecting', 'pending'].includes(this.state.phase)
       ) {
-        await this.persist(moved);
+        await this.persist(moved, session);
       }
       return status;
     }
@@ -232,9 +366,18 @@ export class RemoteController {
     )
       return;
     this.pinging = true;
+    const generation = this.generation;
+    const opening = session.linked && !this.grant;
     try {
       const status = await this.ping(session);
-      if (!this.active || this.state.session?.token !== session.token) return;
+      if (
+        !status ||
+        !this.active ||
+        generation !== this.generation ||
+        identity(this.state.session) !== identity(session)
+      )
+        return;
+      if (session.linked && status.revoked === true) throw new Error('Reconnecting to your Mac…');
       if (status.revoked === true) {
         this.release();
         if (['ready', 'reconnecting', 'pending'].includes(this.state.phase))
@@ -246,20 +389,39 @@ export class RemoteController {
         this.state = { ...this.state, macAudio };
         this.listeners.forEach((fn) => fn());
       }
-      if (this.state.phase === 'reconnecting') this.publish('ready');
+      if (opening && this.state.phase === 'pending' && session.take)
+        this.publish('pending', 'Mac connected. Retry the transfer to finish.');
+      if (this.state.phase === 'reconnecting') {
+        // Discard may have happened while offline. The Mac can still be holding
+        // that transfer, but we have no local project or narration to restore.
+        if (session.linked && status.readyTakeId && !session.take) {
+          this.publish('pending');
+          return;
+        }
+        this.publish('ready');
+      }
       const currentTake = this.state.session?.take;
       if (currentTake && currentTake.id === status.readyTakeId) {
         // The desktop's Stop and recording watchdog both finalize the Mac take.
         this.release();
       }
-    } catch {
-      if (this.active && this.state.session?.token === session.token) {
+    } catch (error) {
+      if (
+        this.active &&
+        generation === this.generation &&
+        identity(this.state.session) === identity(session)
+      ) {
         this.release();
+        if (session.linked) this.dropGrant();
         if (this.state.phase === 'ready' || this.state.phase === 'reconnecting')
           this.publish(
             'reconnecting',
-            'Open Pulse Desktop on the same local network. Check that remote control is enabled on the Mac.',
+            session.linked
+              ? messageOf(error)
+              : 'Open Pulse Desktop on the same local network. Check that remote control is enabled on the Mac.',
           );
+        else if (session.linked && this.state.phase === 'pending')
+          this.publish('pending', messageOf(error));
       }
     } finally {
       this.pinging = false;
@@ -274,6 +436,10 @@ export class RemoteController {
   async start(draft: string | null, phoneMic = false, anchor?: ClipAnchor) {
     const s = this.state.session;
     if (!s || !this.active || this.state.phase !== 'ready') return;
+    if (s.linked && (!this.grant || this.linkError(s.linked))) {
+      this.publish('reconnecting');
+      return;
+    }
     this.released = false;
     this.audioStart = undefined;
     this.audioStop = undefined;
@@ -293,14 +459,14 @@ export class RemoteController {
       const target = anchor ? s : { ...s, draft: id };
       const started = { ...target, preferPhoneMic: phoneMic, take };
       await this.persist(started);
-      if (phoneMic) {
+      if (phoneMic && !this.released) {
         this.audioStart = this.ports.startNarration(take.id);
         await this.audioStart;
         if (this.released) void this.stopAudio(take.id).catch(() => {});
       }
       // If the press ended while preparing local storage/audio, no Start left the phone.
       if (this.released) {
-        if (phoneMic) {
+        if (this.audioStart) {
           await this.stopAudio(take.id);
           await this.ports.clearNarration(take.id);
         }
@@ -396,6 +562,8 @@ export class RemoteController {
     const previous = this.state.phase;
     this.publish('disconnecting');
     try {
+      // For a linked Mac, disconnect drops this link's transfer record only.
+      // The personal link and any independent QR pairing remain intact.
       const notified =
         previous === 'revoked' ||
         (await this.send('disconnect').then(
@@ -404,6 +572,11 @@ export class RemoteController {
         ));
       if (s.take?.phoneMic) await this.ports.clearNarration(s.take.id);
       await this.persist(null);
+      if (s.linked) {
+        this.dropGrant();
+        this.publish('choosing', '', null);
+        return;
+      }
       this.publish(
         'unpaired',
         notified
