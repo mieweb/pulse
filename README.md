@@ -20,6 +20,8 @@ _Capture knowledge before it walks out the door — training walkthroughs, proce
 
 Pulse is a React Native (Expo) app for capturing institutional knowledge as short-form video. Everything happens on the device: segmented recording, trimming, merging, and even speech-to-text captioning run locally. When you're ready to publish, Pulse uploads to a [**PulseVault**](#pulsevault--self-hosted-uploads) server _you_ run — your organization keeps the content on its own infrastructure and owns auth, retention, and quota decisions. No central Pulse service exists.
 
+The [Pulse Chat vision](docs/pulse-chat.md) follows a one-minute demo from a pull request to a company announcement, out to a marketing agency and back to the developer.
+
 ## What’s new in Pulse
 
 You’ll find these notes in **About → Release notes**. Follow a change’s numbered link to its GitHub pull request for more details and any screenshots.
