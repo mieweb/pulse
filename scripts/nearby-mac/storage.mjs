@@ -5,7 +5,7 @@ import { join, dirname, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 
 // Node resolves the service entry point to the absolute path inside the app bundle.
@@ -34,6 +34,19 @@ function lockLibrary() {
   return null;
 }
 export const libraryLock = lockLibrary();
+
+// Device and project credentials stay outside the copyable project folders.
+export function savePrivateFile(target, value) {
+  const temp = target + '.' + randomUUID();
+  fs.writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true });
+  fs.renameSync(temp, target);
+  const fd = fs.openSync(dirname(target), 'r');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 class Entry {
   constructor(...parts) {
@@ -142,8 +155,6 @@ export const Paths = {
     return stat.bavail * stat.bsize;
   },
 };
-// The companion has a transport and uses the streaming async path for transfers.
-export const nearby = { available: true };
 export async function hashFile(uri) {
   const sha = createHash('sha256');
   for await (const chunk of fs.createReadStream(fileURLToPath(uri))) sha.update(chunk);

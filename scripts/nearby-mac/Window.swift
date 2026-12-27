@@ -248,6 +248,9 @@ final class PendingSave {
 // The bundled service owns the document and all credentials. Never echo either pipe.
 @MainActor
 private final class DesktopService: ObservableObject {
+  #if PULSE_DESKTOP
+  @Published private(set) var devices = DeviceState()
+  #endif
   private let movieSave = PendingSave()
   @Published private(set) var state = Snapshot()
   @Published private(set) var failure: String?
@@ -259,6 +262,9 @@ private final class DesktopService: ObservableObject {
   private let save = PendingSave()
 
   private func fail(_ message: String) {
+    #if PULSE_DESKTOP
+    SharedWindow.remote?(nil)
+    #endif
     failure = message
     save.fail(message)
     movieSave.fail(message)
@@ -301,6 +307,20 @@ private final class DesktopService: ObservableObject {
         for try await line in output.fileHandleForReading.bytes.lines {
           guard !Task.isCancelled else { return }
           let data = Data(line.utf8)
+          #if PULSE_DESKTOP
+          if let event = try? JSONDecoder().decode(DeviceUpdate.self, from: data) {
+            if let devices = event.deviceState {
+              self?.devices = devices
+              continue
+            }
+            if let command = event.deviceRemote {
+              if let bytes = try? JSONEncoder().encode(command) {
+                String(decoding: bytes, as: UTF8.self).withCString { SharedWindow.remote?($0) }
+              }
+              continue
+            }
+          }
+          #endif
           if let reply = try? JSONDecoder().decode(SaveReply.self, from: data) {
             self?.save.receive(reply)
             self?.movieSave.receive(reply)
@@ -394,7 +414,8 @@ private final class DesktopService: ObservableObject {
       send("addVideo", fields)
     } catch {
       let message = "Could not read this video. Choose a playable local movie."
-      if let finish { finish(message) } else { failure = message }
+      // A bad movie must not disable the device controls on a healthy service.
+      if let finish { finish(message) } else { state.error = message }
     }
   }
 }
@@ -409,6 +430,9 @@ final class SharedLibrary {
 
   func start() { service.start() }
   func stop() { service.stop() }
+  func cancelLink() { service.send("cancelDevice") }
+  func reply(_ fields: [String: Any]) { service.send("deviceRemoteReply", fields) }
+  var devicesView: some View { DevicePanel(service: service) }
   var view: some View {
     VStack(spacing: 0) {
       HandoffBar(handoff: handoff)
@@ -416,6 +440,14 @@ final class SharedLibrary {
     }
     .environmentObject(service)
     .frame(minWidth: 940, minHeight: 610)
+  }
+}
+
+private struct DevicePanel: View {
+  @ObservedObject var service: DesktopService
+
+  var body: some View {
+    DevicesView(state: service.devices, failure: service.failure, send: service.send)
   }
 }
 

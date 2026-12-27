@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +12,9 @@ import { Spacing } from '@/constants/theme';
 import { anchorFromRouteParam } from '@/core/clip-anchor';
 import { draftListQuery } from '@/db/drafts';
 import { voiceoverSettingsQuery } from '@/db/voiceovers';
-import type { RemoteTake } from '@/features/desktop-remote/controller';
+import { linkedCapture } from '@/features/collab/linked-capture';
+import { Page, Row } from '@/features/collab/sharing-controls';
+import type { MacDevice, RemoteTake } from '@/features/desktop-remote/controller';
 import {
   consumeInvite,
   getDesktopInvite,
@@ -27,6 +29,59 @@ import { useToast } from '@/features/toast/toast-provider';
 const cameraUnavailable =
   'Camera unavailable. Check camera access for Pulse in Settings and close any other camera activity.';
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+function MacChoices({
+  devices,
+  select,
+}: {
+  devices: readonly MacDevice[];
+  select: (mac: MacDevice | 'qr') => void;
+}) {
+  // Keep the current option and paging control above the fixed Back row, even at large text.
+  const [page, setPage] = useState(0);
+  const index = page < devices.length ? page : 0;
+  const current = devices[index];
+  return (
+    <Page
+      title="Choose a Mac"
+      back={close}
+      action={{
+        label: remote.hasPairing ? 'Use paired Mac' : 'Pair by QR code',
+        onPress: () => select('qr'),
+        truncate: 'never',
+      }}>
+      <ThemedText>
+        {current
+          ? 'Macs in My Devices are ready to use without a QR code.'
+          : 'Link a Mac in My Devices or scan its QR code.'}
+      </ThemedText>
+      <View style={styles.spacer} />
+      {current && (
+        <Row
+          icon="desktopcomputer"
+          title={current.name}
+          testID="remote.linkedMac"
+          detail={
+            !current.connected
+              ? 'Offline'
+              : current.enabled
+                ? 'Mac display'
+                : 'Remote recording paused'
+          }
+          onPress={() => select(current)}
+        />
+      )}
+      {devices.length > 1 && (
+        <Row
+          title="Next Mac"
+          testID="remote.nextMac"
+          detail={`${(index + 1).toLocaleString()} of ${devices.length.toLocaleString()}`}
+          onPress={() => setPage((index + 1) % devices.length)}
+        />
+      )}
+    </Page>
+  );
+}
 
 const mutedProject =
   'Video audio is muted in this project. Turn it on in Narrate to hear the clip.';
@@ -43,7 +98,13 @@ function audioWarning(take: RemoteTake) {
 
 export default function DesktopRemoteRoute() {
   const focused = useIsFocused();
-  const params = useLocalSearchParams<{ draftId?: string; anchor?: string; returnTo?: string }>();
+  const navigation = useNavigation();
+  const params = useLocalSearchParams<{
+    draftId?: string;
+    anchor?: string;
+    returnTo?: string;
+    from?: string;
+  }>();
   // Only the project + supplies a destination. Standalone remote sessions keep their own picker.
   const project =
     (params.returnTo === 'editor' || params.returnTo === 'recorder') &&
@@ -51,6 +112,9 @@ export default function DesktopRemoteRoute() {
     params.draftId
       ? params.draftId
       : null;
+  const fromDevices = params.from === 'devices';
+  const macs = useSyncExternalStore(linkedCapture.subscribe, linkedCapture.getSnapshot);
+  const initialized = useRef(false);
   const [anchor] = useState(() => anchorFromRouteParam(params.anchor));
   const inserting = useRef(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -62,6 +126,11 @@ export default function DesktopRemoteRoute() {
     remote.snapshot,
   );
   const invite = useSyncExternalStore(subscribeDesktopInvite, getDesktopInvite);
+  // Abandon only the code this screen presented. A new deep link may already be waiting.
+  useEffect(() => {
+    if (focused && invite)
+      return navigation.addListener('beforeRemove', () => consumeInvite(invite));
+  }, [focused, invite, navigation]);
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string | null | undefined>();
   const [micChoice, setMicChoice] = useState<boolean>();
@@ -103,6 +172,12 @@ export default function DesktopRemoteRoute() {
     let mounted = true;
     void remote.load().then(() => {
       if (!mounted) return;
+      if (!initialized.current && remote.snapshot().phase !== 'unavailable') {
+        // My Devices already selected the exact link. A scanned invitation always
+        // goes through the existing explicit approval flow.
+        if (!fromDevices) remote.select(!project && getDesktopInvite() ? 'qr' : 'auto');
+        initialized.current = true;
+      }
       setForeground(AppState.currentState === 'active');
       void remote.setActive(AppState.currentState !== 'background');
     });
@@ -120,14 +195,15 @@ export default function DesktopRemoteRoute() {
       clearInterval(timer);
       remote.setActive(false);
     };
-  }, [focused]);
+  }, [focused, fromDevices, project]);
 
   const descriptions = {
     loading: 'Opening desktop remote…',
+    choosing: '',
     unavailable: 'Could not open the saved pairing. Unlock your phone and try again.',
     unpaired: invite
       ? `Pair with the Mac at ${invite.host}. Both devices must be on the same local network.`
-      : 'On your Mac, open Pair iPhone and choose Show QR code. Scan it here once to remember this Mac.',
+      : 'Link a Mac in My Devices, or choose Pair iPhone → Show QR code on the Mac and scan it here.',
     reconnecting: 'Reconnecting to your Mac…',
     revoked: 'This Mac no longer recognizes this phone. Forget this Mac to pair again.',
     ready: phoneMic
@@ -145,8 +221,10 @@ export default function DesktopRemoteRoute() {
       : input === 'off'
         ? 'Recording video only'
         : `Recording with ${macLabel}`,
-    pending: 'A desktop take is waiting to finish.',
-    disconnecting: 'Forgetting Mac…',
+    pending: session?.take
+      ? 'A desktop take is waiting to finish.'
+      : 'An earlier transfer is still waiting on the Mac. Discard the transfer to record again. The original stays on the Mac.',
+    disconnecting: session?.linked ? 'Discarding transfer…' : 'Forgetting Mac…',
     pairing: '',
     saving: '',
   };
@@ -201,6 +279,22 @@ export default function DesktopRemoteRoute() {
       setScanning(false);
     }
   }
+  if (phase === 'choosing') {
+    return (
+      <MacChoices
+        devices={macs}
+        select={(mac) => {
+          setMicChoice(undefined);
+          setSelected(undefined);
+          setMicMessage('');
+          setScanError('');
+          inserting.current = false;
+          if (mac !== 'qr' && invite) consumeInvite(invite);
+          remote.select(mac);
+        }}
+      />
+    );
+  }
   return (
     <ThemedView
       type="groupedBackground"
@@ -216,14 +310,18 @@ export default function DesktopRemoteRoute() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
         <ThemedText type={project ? 'subtitle' : 'largeTitle'} accessibilityRole="header">
-          {project ? 'Mac display' : 'Desktop remote'}
+          {project || session?.linked ? 'Mac display' : 'Desktop remote'}
         </ThemedText>
         {project ? (
           <ThemedText type="subheadline" themeColor="textSecondary" numberOfLines={2}>
-            {targetLabel}
+            {session?.linked ? `${session.linked.name} · ${targetLabel}` : targetLabel}
           </ThemedText>
         ) : (
-          !!session && <ThemedText themeColor="textSecondary">{session.host}</ThemedText>
+          !!session && (
+            <ThemedText themeColor="textSecondary">
+              {session.linked ? session.linked.name : session.host}
+            </ThemedText>
+          )
         )}
         {!!description && <ThemedText accessibilityLiveRegion="polite">{description}</ThemedText>}
         {showShutter && muted && <ThemedText accessibilityRole="alert">{mutedProject}</ThemedText>}
@@ -244,9 +342,11 @@ export default function DesktopRemoteRoute() {
         )}
         {confirmForget ? (
           <ThemedText>
-            {session?.take
-              ? 'Forget this Mac and discard the pending transfer and any phone narration? The original video stays on the Mac.'
-              : 'Forget this Mac? You’ll need to scan its code to pair again. Close keeps the pairing.'}
+            {session?.linked
+              ? 'Discard this transfer and any phone narration? The original video stays on the Mac. Your devices stay linked.'
+              : session?.take
+                ? 'Forget this Mac and discard the pending transfer and any phone narration? The original video stays on the Mac.'
+                : 'Forget this Mac? You’ll need to scan its code to pair again. Close keeps the pairing.'}
           </ThemedText>
         ) : choosing ? (
           <>
@@ -276,7 +376,7 @@ export default function DesktopRemoteRoute() {
           </>
         ) : (
           <>
-            {session && invite && (
+            {session && !session.linked && invite && (
               <ThemedText>
                 This phone is already paired. Forget this Mac to use a different code.
               </ThemedText>
@@ -298,12 +398,25 @@ export default function DesktopRemoteRoute() {
                 }
               />
             )}
+            {supportsDesktop &&
+              (macs.length > 0 || session?.linked) &&
+              !session?.take &&
+              !micPending &&
+              ['ready', 'unpaired', 'reconnecting', 'revoked'].includes(phase) && (
+                <PrimaryButton
+                  variant="card"
+                  label="Choose a Mac"
+                  testID="remote.choose"
+                  onPress={() => remote.select('choose')}
+                />
+              )}
             {session &&
+              (!session.linked || phase === 'pending') &&
               (!project || phase !== 'ready') &&
               ['ready', 'pending', 'reconnecting', 'revoked'].includes(phase) && (
                 <PrimaryButton
                   variant="card"
-                  label="Forget Mac"
+                  label={session.linked ? 'Discard transfer' : 'Forget Mac'}
                   onPress={() => setConfirmForget(true)}
                 />
               )}
@@ -313,9 +426,13 @@ export default function DesktopRemoteRoute() {
       <View style={styles.footer}>
         {confirmForget ? (
           <>
-            <PrimaryButton variant="card" label="Forget Mac" onPress={forget} />
             <PrimaryButton
-              label={session?.take ? 'Keep transfer' : 'Keep pairing'}
+              variant="card"
+              label={session?.linked ? 'Discard transfer' : 'Forget Mac'}
+              onPress={forget}
+            />
+            <PrimaryButton
+              label={session?.take || session?.linked ? 'Keep transfer' : 'Keep pairing'}
               onPress={() => setConfirmForget(false)}
             />
           </>
@@ -356,10 +473,17 @@ export default function DesktopRemoteRoute() {
             {phase === 'unavailable' && (
               <PrimaryButton
                 label="Retry"
-                onPress={() => void remote.load().then(() => remote.heartbeat())}
+                onPress={() =>
+                  void remote.load().then(() => {
+                    remote.select(
+                      fromDevices ? 'choose' : !project && getDesktopInvite() ? 'qr' : 'auto',
+                    );
+                    void remote.heartbeat();
+                  })
+                }
               />
             )}
-            {phase === 'pending' && (
+            {phase === 'pending' && session?.take && (
               <PrimaryButton
                 label="Retry transfer"
                 onPress={() => {

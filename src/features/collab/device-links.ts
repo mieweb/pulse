@@ -11,6 +11,8 @@ const invalid = 'Couldn’t link these devices. Try again on both devices.';
 const storageError = 'Couldn’t open your device links. Unlock this device and try again.';
 // An extension of the private library channel. Earlier library clients safely ignore it.
 const circlePrefix = 'library/1/circle/1/';
+// Keep extensions under library/1 so older peers can ignore unknown frames.
+const displayPrefix = 'display/1/';
 const publicKey = memberSchema.shape.secret;
 const contact = z.strictObject({
   id: identifier,
@@ -28,6 +30,8 @@ const device = z.strictObject({
   secret: memberSchema.shape.secret,
   listen: z.boolean(),
   allowBrowse: z.optional(z.boolean()),
+  // Only the Mac writes this switch. A fresh personal link enables its remote.
+  allowRemote: z.optional(z.boolean()),
   // Older links never consented to introductions. Only share confirmed contacts.
   circle: z.optional(z.boolean()),
   publicKey: z.optional(publicKey),
@@ -46,7 +50,13 @@ const record = z.strictObject({
 type Device = z.infer<typeof device>;
 type Store = { load(): unknown; save(value: z.infer<typeof record>): void; identity(): string };
 type Snapshot = {
-  devices: readonly { id: string; name: string; connected: boolean; allowBrowse: boolean }[];
+  devices: readonly {
+    id: string;
+    name: string;
+    connected: boolean;
+    allowBrowse: boolean;
+    allowRemote?: boolean;
+  }[];
   error: string | null;
   needsSetup?: boolean;
 };
@@ -79,6 +89,7 @@ export function parseDeviceInvitation(code: string) {
 export class DeviceLinks {
   private devices?: Device[];
   private library?: (id: string, data: string) => void;
+  private display?: (id: string, data: string) => void;
   private privateKey?: string;
   private blocked: string[] = [];
   private cleanupPending = false;
@@ -112,6 +123,30 @@ export class DeviceLinks {
     return () => {
       if (this.library === receive) this.library = undefined;
     };
+  }
+
+  onDisplayMessage(receive: (id: string, data: string) => void) {
+    this.display = receive;
+    return () => {
+      if (this.display === receive) this.display = undefined;
+    };
+  }
+
+  // Scope the recorder and pending take to this enrollment, never a display name
+  // or a device ID that could be linked again after removal.
+  linkId(id: string) {
+    return this.devices?.find((d) => d.id === id && !d.enrollment)?.channel;
+  }
+
+  sendDisplay(id: string, frame: unknown) {
+    this.sendLibrary(id, displayPrefix + JSON.stringify(frame));
+  }
+
+  setRemoteAccess(id: string, allowRemote: boolean) {
+    const peer = this.devices?.find((d) => d.id === id && !d.enrollment);
+    if (!peer) throw new Error(invalid);
+    this.updatePeer(peer, { ...peer, allowRemote });
+    this.publish();
   }
 
   sendLibrary(id: string, data: string) {
@@ -263,8 +298,9 @@ export class DeviceLinks {
     this.snapshot = {
       devices: (this.devices ?? [])
         .filter((d) => !d.enrollment)
-        .map(({ id, name, channel, allowBrowse }) => ({
+        .map(({ id, name, channel, allowBrowse, allowRemote }) => ({
           allowBrowse: allowBrowse === true,
+          ...(allowRemote !== undefined && { allowRemote }),
           id,
           name,
           connected: this.connections.get(channel) === 'connected',
@@ -474,6 +510,8 @@ export class DeviceLinks {
       const peer = saved ?? pending?.replacement;
       if (state === 'connected' && saved && !saved.enrollment && data?.startsWith('library/1/')) {
         if (data.startsWith(circlePrefix)) this.circle(saved, data.slice(circlePrefix.length));
+        else if (data.startsWith('library/1/' + displayPrefix))
+          this.display?.(saved.id, data.slice('library/1/'.length + displayPrefix.length));
         else this.library?.(saved.id, data.slice('library/1/'.length));
         return;
       }

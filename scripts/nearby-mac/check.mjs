@@ -268,6 +268,7 @@ try {
       '-target',
       `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.0`,
       fileURLToPath(new URL('./DesktopWindow.swift', import.meta.url)),
+      fileURLToPath(new URL('./Devices.swift', import.meta.url)),
       fileURLToPath(new URL('./Window.swift', import.meta.url)),
       fileURLToPath(new URL('./WindowCheck.swift', import.meta.url)),
       '-o',

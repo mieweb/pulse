@@ -65,8 +65,9 @@ The earlier [Home comparison](images/library-catalog/before.png) and
 ## Edit a Pulse together
 <!-- The in-app “Learn more about syncing” link points to this heading. -->
 
-- **My Devices.** [Link your own phones and tablets](#link-your-own-devices) so they reconnect
-  when you open Pulse. [Browse and open a draft](#browse-a-linked-device) without another invitation.
+- **My Devices.** [Link your own devices](#link-your-own-devices) so they reconnect
+  when you open Pulse. [Browse a draft](#browse-a-linked-device) or
+  [record your Mac display](#record-a-linked-mac-display) without another invitation.
 - **Collaboration.** Invite someone else to edit the same draft. When either of you adds a recording
   or changes a trim, the other sees that change on the shared timeline after syncing.
 - **Replying.** In **Watch**, tap **Reply** to start a new draft from the current frame of a
@@ -86,7 +87,7 @@ just one Pulse, use [Collaborate](#set-up-a-shared-draft).
 2. Open **Home → + → Browse devices → Link device** on both. Choose **Show this device** on
    one and **Find device** on the other. The name you show is visible nearby for two minutes.
 3. Tap the name and compare all six digits in person. Only tap **Codes match** on both
-   devices if they match. Once linked, tap **Browse Pulses** to start.
+   devices if they match. Between phones and tablets, tap **Browse Pulses** to start.
 
 **Adding a third device?** Link it to any one of yours. Keep Pulse open on the others while
 they connect. Each pair has a separate key. After your two phones connect, for example,
@@ -96,6 +97,25 @@ they can exchange Pulses even when the iPad that introduced them is off.
 **Connect my devices** if shown. This enables browsing and introductions for earlier links.
 It preserves any explicit **Stop browsing** choice. If you only want to allow one older
 device to browse, choose it and use **Manage access → Allow browsing** instead.
+
+### Record a linked Mac display
+
+1. Keep both apps open on the same private IPv4 subnet. In the unified Pulse Desktop build
+   on macOS 14 or later, choose **My Devices → Show this Mac**. On your phone or tablet,
+   open **+ → Browse devices → Link device → Find device**. Select the Mac. Compare all six
+   digits and choose **Codes match** on both devices. Skip this step if the Mac already
+   appears in My Devices, including through an introduction from another trusted device.
+2. Select a **9:16** frame in Pulse Desktop and allow Screen Recording in macOS. In a Pulse
+   project, choose **+ → Mac display**. You can also open the Mac in **Browse devices** or
+   use **New project → Desktop remote**. If several options are available, choose a Mac.
+3. Check the preview. Hold and release the shutter, or tap **Start recording** and then
+   **Stop recording**. The clip goes into the selected project. The Mac keeps the original.
+
+Linking enables access automatically. Opening the remote starts the preview. Only pressing
+the shutter starts a recording. All linked phones and tablets can use the selected frame and
+Mac audio, one controller at a time. In **My Devices** on the Mac, turn off **Remote recording**
+for a device to stop its session and keep the link. **Unlink** removes this pair. If you also
+paired by QR, use **Forget iPhone** on the Mac to revoke that independent pairing.
 
 ### Browse a linked device
 
@@ -118,9 +138,9 @@ Also open **Sharing** on each draft it joined, select the editor under **Manage 
 tap **Revoke access**, even if a download is unfinished. An existing editor can keep what
 it already received.
 
-Device links grant no capture or model access and leave Desktop remote pairings alone.
-**Sharing → Link my Mac** lets a Mac host one shared draft. The [My Devices plan](my-devices-plan.md)
-covers automatic sync choices and personal desktop access.
+**Sharing → Link my Mac** lets a Mac host one shared draft. A project invitation grants
+no remote recording or model access. Browsing a desktop library and automatic project sync
+are still [planned](my-devices-plan.md).
 
 ### Can I sync my edits later?
 
@@ -379,6 +399,13 @@ conversion keeps the source available for Retry or Discard. Older builds’ pend
 recoverable through the screen recorder's existing shared-file location.
 
 ### Paired Mac recordings on iOS and Android
+
+A linked Mac supplies fresh connection credentials over its authenticated device channel.
+On the phone, the private `mac-displays` record remembers which links advertise a display.
+Only an unfinished take and its destination and link go into `pulse.desktop.linked.pending.v1`
+in SecureStore. Reconnecting requires the original link. QR pairing keeps its separate
+`pulse.desktop.remote.v1` record. **Discard transfer** abandons a linked take and any phone
+narration while keeping the devices linked.
 
 The phone commits the take ID to `local_settings` under `desktopRemote.lastImportedTake`
 in the same SQLite transaction as the clip, any split and the Undo checkpoint. If that

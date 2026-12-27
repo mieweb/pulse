@@ -5,7 +5,15 @@ The [shared session](../../src/features/desktop-remote/session.ts) uses the same
 and recording require a native Pulse build and [Pulse Desktop on a Mac](../../remote%20plan.md).
 Both devices need access to one another over a private IPv4 LAN.
 
-## Pair an Android phone
+## Use a linked Mac
+
+[My Devices](../../docs/persistence.md#record-a-linked-mac-display) makes **+ → Mac display**
+available after six-digit linking or a trusted introduction. The mobile client requests a
+fresh endpoint for the selected Mac over that device link. It uses the same native preview,
+recording, narration and transfer commands as the QR flow. **Discard transfer** leaves the
+personal link in place. A separately approved QR pairing keeps its own credentials.
+
+## Pair an Android phone by QR
 
 1. In Pulse Desktop, select a portrait capture region. In **Pair iPhone**, choose the
    Wi-Fi or Ethernet interface and **Show QR code**. The Mac uses the same pairing

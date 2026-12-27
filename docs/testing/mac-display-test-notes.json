@@ -1,0 +1,11 @@
+{
+  "version": "3.2.0",
+  "date": "2026-12-27",
+  "notes": [
+    "Build 47001 · A Mac in My Devices now gives you Mac display without a second QR pairing. Use the updated Pulse Desktop on the same Wi-Fi. In its sidebar, choose My Devices → Show this Mac.",
+    "On iPhone, tap + → Browse devices → Link device → Find device. Choose your Mac and compare all six digits before confirming on both. Already linked? Skip straight to the next step.",
+    "On the Mac, select a 9:16 frame. In an iPhone project, tap + → Mac display. Check the preview, then tap Start recording and Stop recording. The clip should appear at the insertion point.",
+    "Try reopening Pulse and making another take. On the Mac, turn off Remote recording for this iPhone. The preview and shutter should disappear. A separate QR pairing keeps its own access.",
+    "The simulator imported a generated clip. Please check real screen capture, audio and reconnecting on your Wi-Fi. Linking alone never starts a recording."
+  ]
+}

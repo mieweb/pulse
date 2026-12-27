@@ -558,8 +558,21 @@ Choose **Join a Pulse** for an editor or host invitation. Recorder projects rema
 The people button beside a recording lets you select a shared project and confirm **Add Recording**.
 The app checks the original file and selected project again before copying the video. Other
 editors can receive the full recording. The recorder original stays in place. A recording
-remote pairing grants no project access. See the [My Devices plan](../../../docs/my-devices-plan.md)
-for personal device browsing on Mac.
+remote pairing grants no project access.
+
+**[My Devices](../../../docs/persistence.md#record-a-linked-mac-display)** shares that service and
+writer lock. The Mac keeps its installation ID, personal links and per-peer recording settings in
+the private `Devices.json` file alongside the library. Pulse Desktop starts the service at launch
+when that file exists. Closing a window cancels an outstanding offer and leaves confirmed links
+available. Project invitations never enter the personal device handshake.
+
+After a committed device reconnects, [MacDisplayHost](mac-display.ts) announces availability
+over `library/1/display/1/`. [LinkedCapture](linked-capture.ts) waits for the user to open
+the remote, then requests access for the selected link. The native pipe carries that request
+to the recorder and returns a fresh pinned endpoint only to the requesting device. Pause,
+disconnect and unlink withdraw access. A late reply cannot reopen a withdrawn session.
+Run `node scripts/nearby-mac/device-check.mjs` on a Mac with local network access to exercise
+the six-digit handshake, trusted introductions, pause, restart, transport failure and unlink.
 
 ## Evidence and remaining work
 

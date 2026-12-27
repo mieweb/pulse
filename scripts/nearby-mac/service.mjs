@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,55 +13,8 @@ import { randomId, accessSchema } from '../../src/features/collab/access';
 import { PulseDocument } from '../../src/features/collab/document';
 import { originals, projectFolder, stageOriginal } from '../../src/features/collab/originals';
 import { cleanDisplayText } from '../../src/utils/display-text';
-import { libraryLock, recordingChanged, resources, root } from './storage.mjs';
-
-if (libraryLock === null) {
-  const error =
-    'The shared library is busy or unavailable. Quit all copies of Pulse Desktop and Pulse Nearby, then reopen the app.';
-  fs.writeSync(1, JSON.stringify({ projects: [], fatal: true, error }) + '\n');
-  process.exit(1);
-}
-
-const transport = spawn(join(resources, 'nearby'), [root], {
-  stdio: ['pipe', 'pipe', 'inherit', libraryLock],
-});
-const send = (frame) => transport.stdin.write(JSON.stringify(frame) + '\n');
-const events = createInterface({ input: transport.stdout });
-let measured = false;
-const nearby = {
-  available: true,
-  subscribe(fn) {
-    const receive = (line) => {
-      const event = JSON.parse(line);
-      if (process.env.PULSE_NEARBY_STATS === '1' && event.type === 'received')
-        console.error('PULSE_STATS ' + JSON.stringify({ mode: 'received', offset: event.offset }));
-      fn(event);
-    };
-    events.on('line', receive);
-    return () => events.off('line', receive);
-  },
-  start(channel, secret, listen, media) {
-    const binary = media && process.env.PULSE_NEARBY_LEGACY !== '1';
-    send({ op: binary ? 'startMedia' : 'start', channel, secret, listen, presence: binary });
-  },
-  send(channel, data) {
-    if (process.env.PULSE_NEARBY_STATS === '1' && !measured) {
-      const type = JSON.parse(data).message?.type;
-      if (type === 'streamInfo' || type === 'read') {
-        measured = true;
-        console.error(
-          'PULSE_STATS ' + JSON.stringify({ mode: type === 'read' ? 'legacy' : 'binary' }),
-        );
-      }
-    }
-    send({ op: 'send', channel, data });
-  },
-  receiveMedia: (channel, transfer, uri, offset, total) =>
-    send({ op: 'receiveMedia', channel, transfer, uri, offset, total }),
-  sendMedia: (channel, transfer, uri, offset, total, expires) =>
-    send({ op: 'sendMedia', channel, transfer, uri, offset, total, expires }),
-  stop: (channel) => send({ op: 'stop', channel }),
-};
+import { recordingChanged, root, savePrivateFile } from './storage.mjs';
+import { nearby, transport } from './transport.mjs';
 
 // A private directory outside drafts keeps membership out of project copies.
 const permissions = join(root, 'Access');
@@ -73,16 +25,7 @@ const accessPath = (id) => {
 };
 const store = {
   save(value) {
-    const target = accessPath(value.id);
-    const temp = target + '.' + randomId();
-    fs.writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true });
-    fs.renameSync(temp, target);
-    const fd = fs.openSync(permissions, 'r');
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    savePrivateFile(accessPath(value.id), value);
   },
   access(id) {
     if (!fs.existsSync(accessPath(id))) return null;
@@ -97,6 +40,11 @@ const store = {
 };
 const room = new RoomFamily(nearby, store);
 const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+// Keep project-only builds and their wire protocol independent of personal links.
+const devices =
+  PULSE_DESKTOP || (process.env.PULSE_FIXTURE_ROOT && process.env.PULSE_NEARBY_DEVICES === '1')
+    ? require('./devices.mjs').startDevices(output)
+    : undefined;
 
 // The service can host every enrolled project while the window edits just one.
 // Playhead samples never republish the cut or touch media on disk.
@@ -196,6 +144,7 @@ function editTarget(project) {
 }
 
 async function command(message) {
+  if (devices?.command(message)) return;
   const { op } = message;
   switch (op) {
     case 'join':
@@ -305,6 +254,7 @@ async function fixture(message) {
   } else if (message.op === 'invite') output({ invitation: await room.invite(message.role) });
   else if (message.op === 'revoke') await room.revoke(message.channel);
   else if (message.op === 'foreground') room.setActive(message.active);
+  else if (message.op === 'fixtureTransportFailure') transport.kill();
 }
 async function main() {
   await room.start();
@@ -332,6 +282,7 @@ async function main() {
     });
   });
   requests.on('close', () => {
+    devices?.stop();
     stopWatching();
     room.dispose();
     transport.stdin.end();
@@ -339,9 +290,12 @@ async function main() {
 }
 transport.stdin.on('error', () => {});
 transport.on('exit', () => {
-  if (!process.stdin.readableEnded) publish('The nearby service stopped. Quit and reopen the app.');
+  const error = 'The nearby service stopped. Quit and reopen the app.';
+  devices?.stop(error);
+  if (!process.stdin.readableEnded) publish(error);
 });
 main().catch(() => {
+  devices?.stop();
   publish('The shared library could not be opened.');
   transport.stdin.end();
 });

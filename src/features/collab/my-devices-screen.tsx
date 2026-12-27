@@ -7,6 +7,7 @@ import { MaxTextScale } from '@/constants/theme';
 import { useScreenFocusEffect } from '@/core/navigation/focus';
 import { validOfferName } from './access';
 import { deviceLinks } from './device-links';
+import { linkedCapture } from './linked-capture';
 import { LinkedDeviceScreen } from './linked-device-screen';
 import { Field, Page, Row } from './sharing-controls';
 import { VerificationCode } from './sharing-nearby';
@@ -22,14 +23,21 @@ type Panel =
 export function MyDevicesScreen({
   onClose,
   onOpenDraft,
+  onMacDisplay,
 }: {
   onClose: () => void;
+  onMacDisplay?: (mac: ReturnType<typeof linkedCapture.getSnapshot>[number]) => void;
   onOpenDraft: (id: string) => void;
 }) {
   const { devices, error, needsSetup } = useSyncExternalStore(
     deviceLinks.subscribe,
     deviceLinks.getSnapshot,
     deviceLinks.getSnapshot,
+  );
+  const macs = useSyncExternalStore(
+    linkedCapture.subscribe,
+    linkedCapture.getSnapshot,
+    linkedCapture.getSnapshot,
   );
   const [panel, setPanel] = useState<Panel>('list');
   const [name, setName] = useState(modelName?.trim() || 'My device');
@@ -89,7 +97,43 @@ export function MyDevicesScreen({
   }
   if (typeof panel === 'object' && selected) {
     const { id, name, connected, allowBrowse } = selected;
+    const mac = macs.find((peer) => peer.id === id);
     if (panel.view === 'browse') {
+      // Pulse Desktop exposes a capture frame, not a mobile draft catalog.
+      if (mac) {
+        return (
+          <Page
+            title={name}
+            back={back}
+            action={
+              onMacDisplay
+                ? {
+                    label: 'Mac display',
+                    testID: 'devices.macDisplay',
+                    onPress: () => onMacDisplay(mac),
+                    accessibilityHint: 'Open the preview and recording controls for this Mac',
+                    truncate: 'never',
+                  }
+                : undefined
+            }>
+            <ThemedText accessibilityLiveRegion="polite">
+              {!onMacDisplay
+                ? 'Update Pulse to record a Mac display.'
+                : !mac.connected
+                  ? 'Offline. Open Pulse Desktop on the same local network.'
+                  : !mac.enabled
+                    ? 'Turn on Remote recording for this device in My Devices on the Mac.'
+                    : 'Preview and record the selected area. Choose a 9:16 frame in Pulse Desktop.'}
+            </ThemedText>
+            <View style={{ flexGrow: 1 }} />
+            <Row
+              title="Manage access"
+              testID="devices.manage"
+              onPress={() => setPanel({ view: 'access', id })}
+            />
+          </Page>
+        );
+      }
       return (
         <LinkedDeviceScreen
           key={id}
@@ -122,6 +166,12 @@ export function MyDevicesScreen({
             onPress: changeAccess,
             truncate: 'never',
           }}>
+          {mac && (
+            <ThemedText>
+              To pause Mac display access, turn off Remote recording for this device in My Devices
+              on the Mac. Browsing has its own setting.
+            </ThemedText>
+          )}
           <ThemedText type="headline" accessibilityLiveRegion="polite">
             {allowBrowse
               ? `${name} can browse your Pulses on this device.`
@@ -167,7 +217,8 @@ export function MyDevicesScreen({
           device is offline, unlink there too.
         </ThemedText>
         <ThemedText themeColor="textSecondary">
-          This won’t change access to shared projects or Pulse Desktop remote pairings.
+          {mac ? 'Mac display access through this link will end. ' : ''}
+          Shared projects and separate QR pairings stay connected.
         </ThemedText>
       </Page>
     );
@@ -190,8 +241,8 @@ export function MyDevicesScreen({
         }>
         <ThemedText>
           {devices.length
-            ? 'Choose a device to browse its Pulses.'
-            : 'Link your own devices to browse and edit Pulses.'}
+            ? 'Choose a device to browse Pulses or record a Mac display.'
+            : 'Link your own devices to browse Pulses or record a Mac display.'}
         </ThemedText>
         {!devices.length && (
           <ThemedText themeColor="textSecondary">For one Pulse, use Collaborate.</ThemedText>
@@ -212,7 +263,11 @@ export function MyDevicesScreen({
             onPress={() => deviceLinks.enableExisting()}
           />
         )}
-        <DeviceRows devices={devices} select={(id) => setPanel({ view: 'browse', id })} />
+        <DeviceRows
+          devices={devices}
+          macs={macs}
+          select={(id) => setPanel({ view: 'browse', id })}
+        />
       </Page>
     );
   }
@@ -267,7 +322,8 @@ export function MyDevicesScreen({
     return (
       <Page title="Find device" backLabel="Cancel" back={back}>
         <ThemedText>
-          On your other device, choose My Devices → Link device → Show this device.
+          On your other device, choose My Devices → Link device → Show this device. On a Mac, choose
+          My Devices → Show this Mac.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <ThemedText accessibilityLiveRegion="polite">
@@ -302,7 +358,8 @@ export function MyDevicesScreen({
         )}
         <ThemedText>
           Only link devices you own. Your linked devices will connect to each other and can edit all
-          your Pulses, including future drafts, original recordings and saved history.
+          your Pulses, including future drafts, original recordings and saved history. Linked phones
+          and tablets can preview and record the selected area on your Mac.
         </ThemedText>
         <View style={{ flexGrow: 1 }} />
         <VerificationCode code={state.code} />
@@ -316,6 +373,7 @@ export function MyDevicesScreen({
   }
 
   if (state.kind === 'sent') {
+    const mac = macs.find((peer) => peer.id === state.linkedId);
     return (
       <Page
         title="Device linked"
@@ -324,17 +382,20 @@ export function MyDevicesScreen({
         action={
           state.linkedId
             ? {
-                label: 'Browse Pulses',
+                label: mac && onMacDisplay ? 'Mac display' : 'Browse Pulses',
                 testID: 'devices.browseLinked',
                 onPress: () => {
                   stop();
                   setPanel({ view: 'browse', id: state.linkedId! });
+                  if (mac && onMacDisplay) onMacDisplay(mac);
                 },
               }
             : undefined
         }>
         <ThemedText accessibilityLiveRegion="polite">
-          You can now open each other’s Pulses.
+          {mac
+            ? 'Choose a 9:16 frame in Pulse Desktop to preview and record it here.'
+            : 'You can now open each other’s Pulses.'}
         </ThemedText>
       </Page>
     );
@@ -372,8 +433,10 @@ export function MyDevicesScreen({
 // Keep the choices beside the footer, even when many devices are visible nearby.
 function DeviceRows({
   devices,
+  macs,
   select,
 }: {
+  macs?: ReturnType<typeof linkedCapture.getSnapshot>;
   devices: readonly { id: string; name: string; connected?: boolean; allowBrowse?: boolean }[];
   select: (id: string) => void;
 }) {
@@ -397,7 +460,11 @@ function DeviceRows({
               connected === undefined
                 ? 'Request link'
                 : (connected ? 'Connected' : 'Offline') +
-                  (allowBrowse ? ' · Can browse your Pulses' : '')
+                  (macs?.some((mac) => mac.id === id)
+                    ? ' · Mac display'
+                    : allowBrowse
+                      ? ' · Can browse your Pulses'
+                      : '')
             }
             icon={connected ? 'checkmark.circle.fill' : 'link'}
             onPress={() => select(id)}

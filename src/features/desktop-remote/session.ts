@@ -4,10 +4,16 @@ import * as SecureStore from 'expo-secure-store';
 
 import { createDraft, draftTakesClips, segmentExists } from '@/db/drafts';
 import { hasLocalReceipt } from '@/db/local-settings';
+import { linkedCapture } from '@/features/collab/linked-capture';
 import { addExternalClip } from '@/features/recorder/add-external-clip';
 import { deleteQuietly } from '@/utils/file-store';
 
-import { type PairedDesktop, RemoteController, type RemotePorts } from './controller';
+import {
+  type PairedDesktop,
+  type LinkedSession,
+  RemoteController,
+  type RemotePorts,
+} from './controller';
 
 import {
   startPhoneNarration,
@@ -19,6 +25,16 @@ import {
 } from './narration';
 
 const key = 'pulse.desktop.remote.v1';
+// Only the unfinished take and its original link go to disk. The Mac issues
+// fresh credentials to the connected device each time the remote opens.
+const pendingKey = 'pulse.desktop.linked.pending.v1';
+async function saveRecord(storageKey: string, value: PairedDesktop | null) {
+  if (value)
+    await SecureStore.setItemAsync(storageKey, JSON.stringify(value), {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+  else await SecureStore.deleteItemAsync(storageKey);
+}
 // Only one take can be pending. The next successful import replaces this device-local id.
 const localReceiptKey = 'desktopRemote.lastImportedTake';
 const client = requireOptionalNativeModule<{
@@ -62,12 +78,16 @@ export const remote = new RemoteController({
     const raw = await SecureStore.getItemAsync(key);
     return raw ? (JSON.parse(raw) as PairedDesktop) : null;
   },
-  async save(session) {
-    if (session)
-      await SecureStore.setItemAsync(key, JSON.stringify(session), {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-    else await SecureStore.deleteItemAsync(key);
+  save: (session) => saveRecord(key, session),
+  linked: {
+    getSnapshot: linkedCapture.getSnapshot,
+    subscribe: linkedCapture.subscribe,
+    request: (id) => linkedCapture.request(id),
+    async loadPending() {
+      const raw = await SecureStore.getItemAsync(pendingKey);
+      return raw ? (JSON.parse(raw) as LinkedSession) : null;
+    },
+    savePending: (session) => saveRecord(pendingKey, session),
   },
   id: randomUUID,
   async ensureDraft(id) {

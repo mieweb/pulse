@@ -4,13 +4,13 @@ Put your phone beside the keyboard, frame a piece of the Mac desktop, then hold 
 
 ## Try the Mac remote with iOS or Android
 
-Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-desktop#build-and-run-on-mac) for signing and prerequisites. In the desktop checkout, run `npm ci` and `npm run tauri -- build --bundles app`. Use a native build of Pulse Cam on iOS or Android. See the [Android pairing and test instructions](modules/pulse-desktop-remote/README.md).
+Follow the [Pulse Desktop setup instructions](https://github.com/mieweb/pulse-desktop#build-and-run-on-mac) for signing and prerequisites. For the unified Mac build, install dependencies in both checkouts and run `npm run build:mac -- ../pulse` from the desktop checkout. Use a native build of Pulse Cam on iOS or Android. See the [Android pairing and test instructions](modules/pulse-desktop-remote/README.md).
 
 1. Open a project in Pulse Desktop. Move the main window to the desired display. Open **Full screen** and select **Portrait** to draw a 9:16 region. Use **Check screen recording access** in the same sheet if macOS needs permission. The red shutter and `Cmd+Shift+R` both record locally while the phone is disconnected.
-2. On the Mac, open **Pair iPhone**, select Wi-Fi or Ethernet and choose **Show QR code**. In the copy of Pulse Cam you want to pair, open **New project → Desktop remote → Scan Mac QR code**. Tap **Pair with Mac**, then **Approve iPhone** on the computer. This in-app scan works even when another installed app handles `pulsecam://`. Both devices must be on the same IPv4 subnet.
+2. [Link the Mac in My Devices](docs/persistence.md#record-a-linked-mac-display) and choose **Mac display**. Already linked? Open **New project → Desktop remote**. For an independent QR pairing, choose **Pair iPhone → Show QR code** on the Mac, **Scan Mac QR code → Pair with Mac** in Pulse and **Approve iPhone** on the Mac. Both devices must be on the same private IPv4 subnet.
 3. On the phone, open **Capture settings** to select an existing project or create one on the first take. Choose an audio source beside the shutter. Keep Pulse Cam in the foreground, hold **Hold to record**, then release. The separate start and stop buttons support hands-free narration.
 4. After **Clip added to project**, choose **Open project** to edit. The original video stays on the Mac. Close the remote and open **Desktop remote** again to reconnect automatically, including after restarting both apps. The Mac needs a selected 9:16 frame before the next take. Choose **Retry transfer** for a pending clip.
-5. **Pause remote** stops the Mac listener until you choose **Resume remote**. **Forget iPhone** on the Mac or **Forget Mac** on the phone removes trust. If you forget while offline, clear the pairing on the other device too. An older, temporary pairing needs one fresh scan with the updated apps.
+5. In **My Devices** on the Mac, turn off **Remote recording** to pause a linked device, or **Unlink** to remove its access. For an independent QR pairing, **Pause remote** stops the Mac listener until you choose **Resume remote**. **Forget iPhone** on the Mac or **Forget Mac** on the phone removes trust. If you forget while offline, clear the pairing on the other device too. An older, temporary pairing needs one fresh scan with the updated apps.
 
 The packaged Apple-silicon Mac app and iPhone simulator recorded two takes into one project. Development-signed iPhone and local Mac builds are available for hands-on testing. [Test results and screenshots](screenshots/validation/desktop-remote/README.md)
 
@@ -18,8 +18,8 @@ The packaged Apple-silicon Mac app and iPhone simulator recorded two takes into 
 [local receipt](docs/persistence.md#paired-mac-recordings-on-ios-and-android) lets the phone finish
 acknowledgement without adding a clip back after Undo. If Start never
 reached the Mac or a take ended before its first frame, there may be no file to retrieve.
-The current way to abandon that take is **Forget Mac**, which also discards any pending
-phone narration and requires pairing again. Check the original on the Mac before you do this.
+Choose **Discard transfer** for a linked Mac or **Forget Mac** for a QR pairing.
+Both discard pending narration. Only the QR option requires pairing again. Check the original on the Mac before you do this.
 
 ## Record into a project on iOS or Android
 
@@ -31,8 +31,8 @@ the insertion and rejoins any split. **Back to project** leaves without recordin
 
 The preview shows the selected 9:16 region on macOS 14 or later. Pulse Desktop needs Screen
 Recording access. The phone requests a new frame roughly twice a second while the connected
-shutter is visible. **Live on iPhone** indicates sharing on the Mac. Close the phone remote
-or choose **Pause remote** on the Mac to end sharing. Recording still works with an older
+shutter is visible. **Live on linked device** or **Live on iPhone** indicates sharing on the Mac.
+Close the phone remote or pause the corresponding access on the Mac to end sharing. Recording still works with an older
 paired Mac that lacks preview support.
 
 The preview uses authenticated `GET /preview` on the existing pinned connection. Each response
@@ -63,9 +63,9 @@ If playback is muted for the project, open **+ → Narrate → Video audio** to 
 
 ## What one take feels like
 
-1. **Pair.** Scan the short-lived QR inside Pulse Cam once. Approve one phone on the desktop. Reopen Desktop remote to connect with the saved Mac. Closing the remote leaves the pairing intact and returns the Mac shutter to local use after the phone’s presence timeout.
+1. **Link.** Link a personal Mac in My Devices or approve one phone by QR. Reopen Desktop remote to connect with the saved Mac. Closing the remote leaves the pairing intact and returns the Mac shutter to local use after the phone’s presence timeout.
 2. **Frame.** On the computer, choose a display and drag a rectangle over the material to show. Its proportions come from the phone's draft. Pulse currently uses a 9:16 portrait canvas displayed at 1080 × 1920, so a smaller 9:16 rectangle scales to fit. Move the frame as a unit or resize it from a corner. Keep the selection between takes. [Pulse’s media format](src/utils/import-normalization.ts)
-3. **Record.** Arm the frame and return focus to the application being demonstrated. The selector closes, so clicks reach the foreground app. Hold **Hold to record** on the phone, speak, and use the computer normally. The phone shows when capture actually starts. Release to stop. Each new press makes a separate take. Reframe between takes with **Move or resize frame**. During a take the frame stays fixed.
+3. **Record.** Arm the frame and return focus to the application being demonstrated. The selector closes, so clicks reach the foreground app. Hold **Hold to record** on the phone, speak, and use the computer normally. The phone shows when capture actually starts. Release to stop. Each new press makes a separate take. Reframe between takes with **Move or resize frame**. During a take, drag the frame border on the Mac to pan without resizing.
 4. **Review.** The phone shows transfer progress, then the clip at the insertion point chosen when the take began. Play, trim, undo, or export it alongside camera clips. **Stop take** on the desktop can end a remote take. Either device can forget a saved pairing. A centered tap-to-start / tap-to-stop option on the phone supports either thumb and screen readers. [One-handed navigation](docs/one-handed-navigation.md)
 
 ## Build on the two existing apps
@@ -80,7 +80,16 @@ If playback is muted for the project, open **+ → Narrate → Video audio** to 
 
 ## LAN pairing and recording
 
-The Mac listens on one port bound to the selected physical Wi-Fi or Ethernet address. Only directly connected private IPv4 peers on its subnet can reach the service. The app excludes VPN and virtual interfaces and never uses port forwarding or a cloud relay. The listener closes on pause, quit or network change. While enabled, it resumes on the saved interface when available. Use **Resume remote** to change interfaces. Guest networks that isolate clients can prevent pairing.
+The Mac listens on one port bound to the selected physical Wi-Fi or Ethernet address. Only directly connected private IPv4 peers on its subnet can reach the service. The app excludes VPN and virtual interfaces and never uses port forwarding or a cloud relay. The listener closes on pause, quit or network change. Guest networks that isolate clients can prevent pairing.
+
+**My Devices.** Opening the remote requests a fresh token, certificate pin and endpoint on
+the authenticated personal link. Pulse Desktop prefers the network interface used by that
+link. It keeps the pending clip in a separate Keychain record for each link. Losing access
+ends that controller’s session. The phone requests credentials again over the same personal
+link to retry a transfer. A guest project invitation cannot authorize a recording.
+
+**QR pairing.** While enabled, this listener resumes on the saved interface when available.
+Use **Resume remote** to change interfaces.
 
 The QR carries the LAN address, port, TLS certificate fingerprint and a single-use, two-minute invitation. The in-app scanner passes only desktop invitations to the same validator as the system link. Mac approval issues a random bearer credential. Protocol version 1 returns it to this phone, which stores it and the pin in SecureStore on the phone. The Mac saves the certificate, private key, token verifier, network settings and pending transfer identity in its Keychain. It discards the invitation. An ordinary close or network loss keeps the pairing. Forgetting the phone removes the stored Mac identity and closes the listener.
 
@@ -106,8 +115,8 @@ sequenceDiagram
 ## Bring the desktop and phone back into sync
 
 The [My Devices plan](docs/my-devices-plan.md) covers linking, project sync and permissions.
-A Mac or Windows PC will join as your own device in **My Devices** or as a guest on one project
-in **Collaborate**. The connection you choose determines access. A guest has no library browsing,
+A Mac can join as your own device in **My Devices** or as a guest on one project
+in **Collaborate**. Windows support is planned. The connection you choose determines access. A guest has no library browsing,
 device control or model access. Keep existing remote pairings and pending takes working.
 Today, the phone imports the finished take and the Mac keeps the source recording. With project
 sync enabled, both timelines should play the same narrated take exactly once, including after a
@@ -135,7 +144,7 @@ Use the shipping phone app as the reference for what a project means and how edi
 
 ## Final wave — edit one Pulse project together and run models on the Mac
 
-Link the Mac in **My Devices**, enable sync for a project and grant capture and model access separately. For example, record a new take from the phone, ask Astra to shorten the preceding clip and generate a spoken introduction, preview the proposed changes on either device, and accept them into the same timeline. This wave depends on reliable authenticated media transfer and recovery in the capture workflow.
+Link the Mac in **My Devices**, enable sync for a project and grant model access separately. For example, record a new take from the phone, ask Astra to shorten the preceding clip and generate a spoken introduction, preview the proposed changes on either device, and accept them into the same timeline. This wave depends on reliable authenticated media transfer and recovery in the capture workflow.
 
 1. **Sync the shared project.** Use the [existing collaboration engine](src/features/collab/README.md) to keep the same project ID, offline edits and recoverable history on each authorized device. Other linked devices can sync directly while the Mac is offline. On reconnect, exchange missing edits and verify recordings by digest. For a stale proposal, show what changed and let the editor reapply or discard it. Save each revision atomically and retain the previous revision for recovery. A [`.pulse` import](docs/persistence.md#pulse-files) still creates an independent copy with new IDs. Preserve [existing restore behavior](docs/persistence.md#launch-and-recovery).
 2. **Run model jobs beside the media.** The user selects and downloads a voice model on the Mac. Run Qwen3-TTS locally to generate a narration preview from selected text. Attach it to the timeline only after approval. Run the LLM locally on the Mac for transcript-based edit proposals. Record model, version, inputs, output format and source project revision. Give both clients progress, cancellation, and a way to retry. Benchmark memory, generation time, and playback on a named Mac before listing supported models. [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) · [MLX LM](https://github.com/ml-explore/mlx-lm)

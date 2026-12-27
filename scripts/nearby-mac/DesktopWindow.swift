@@ -68,10 +68,12 @@ final class RecordingHandoff: ObservableObject {
 // The Tauri main loop owns the application. One reusable native editor window
 // can go away without interrupting hosting, or splitting the service in two.
 @MainActor
-private final class SharedWindow: NSObject, NSWindowDelegate {
+final class SharedWindow: NSObject, NSWindowDelegate {
   static let instance = SharedWindow()
+  static var remote: (@convention(c) (UnsafePointer<CChar>?) -> Void)?
   private var library: SharedLibrary?
   private var window: NSWindow?
+  private var devices: NSWindow?
   private static let legacyID = "com.mieweb.pulse.nearby"
 
   override init() {
@@ -92,10 +94,42 @@ private final class SharedWindow: NSObject, NSWindowDelegate {
     alert.runModal()
   }
 
-  func show(_ path: UnsafePointer<CChar>?) -> Int32 {
+  private func start() -> SharedLibrary? {
     guard NSRunningApplication.runningApplications(withBundleIdentifier: Self.legacyID).isEmpty
-      else { return 1 }
-    let library = self.library ?? SharedLibrary()
+      else { return nil }
+    if let library { return library }
+    let library = SharedLibrary()
+    self.library = library
+    library.start()
+    return library
+  }
+
+  func reconnect() {
+    // First launch remains idle until the user opens My Devices or Shared Pulses.
+    let links = NSHomeDirectory() + "/Library/Application Support/Pulse Nearby/Devices.json"
+    if FileManager.default.fileExists(atPath: links) { _ = start() }
+  }
+
+  func reply(_ fields: [String: Any]) { library?.reply(fields) }
+
+  func showDevices() -> Int32 {
+    guard let library = start() else { return 1 }
+    if devices == nil {
+      let panel = NSWindow(contentViewController: NSHostingController(rootView: library.devicesView))
+      panel.title = "My Devices"
+      panel.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+      panel.setContentSize(NSSize(width: 555, height: 530))
+      panel.center()
+      panel.isReleasedWhenClosed = false
+      panel.delegate = self
+      devices = panel
+    }
+    devices?.makeKeyAndOrderFront(nil)
+    return 0
+  }
+
+  func show(_ path: UnsafePointer<CChar>?) -> Int32 {
+    guard let library = start() else { return 1 }
     if let path {
       guard let text = String(validatingUTF8: path), text.hasPrefix("/"),
             let clip = DesktopRecording(URL(fileURLWithPath: text)) else { return 3 }
@@ -103,10 +137,6 @@ private final class SharedWindow: NSObject, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
         return 2
       }
-    }
-    if self.library == nil {
-      self.library = library
-      library.start()
     }
     if window == nil {
       let panel = NSWindow(contentViewController: NSHostingController(rootView: library.view))
@@ -123,19 +153,46 @@ private final class SharedWindow: NSObject, NSWindowDelegate {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    library?.handoff.saving != true && sender.attachedSheet == nil
+    (sender === devices || library?.handoff.saving != true) && sender.attachedSheet == nil
   }
 
   func windowWillClose(_ notification: Notification) {
+    if notification.object as? NSWindow === devices {
+      library?.cancelLink()
+      devices = nil
+      return
+    }
     library?.handoff.cancel()
     window = nil
   }
 
   func stop() {
+    devices?.close()
     window?.close()
     library?.stop()
     library = nil
+    Self.remote?(nil)
   }
+}
+
+// Host commands run on AppKit's main thread. Only the recorder and this signed
+// editor library see the private reply. A nil callback payload revokes the listener.
+@_cdecl("pulse_shared_start_v1")
+@MainActor public func pulseSharedStart(_ remote: @escaping @convention(c) (UnsafePointer<CChar>?) -> Void) {
+  SharedWindow.remote = remote
+  SharedWindow.instance.reconnect()
+}
+
+@_cdecl("pulse_shared_devices_v1")
+@MainActor public func pulseSharedDevices() -> Int32 {
+  SharedWindow.instance.showDevices()
+}
+
+@_cdecl("pulse_shared_reply_v1")
+@MainActor public func pulseSharedReply(_ payload: UnsafePointer<CChar>) {
+  guard let fields = try? JSONSerialization.jsonObject(with: Data(String(cString: payload).utf8))
+          as? [String: Any] else { return }
+  SharedWindow.instance.reply(fields)
 }
 
 // Synchronous calls from the host's main thread. The optional path is borrowed
