@@ -960,6 +960,12 @@ actions sit outside the scrolling options. The model picker has a lower Back to 
 button. After a picture cut, the surviving audio remains available through the same take and word controls. Undo and Redo of a transcript cut restore and reapply both tracks. Physical reach with each hand remains unverified. See the [simulator evidence](../screenshots/validation/voiceover-corrections/README.md)
 and the [voiceover workflow](voiceover.md).
 
+If [narration fails](voiceover.md#when-retry-appears), **Retry** replaces Hold and Start in the
+lower row. **Done** stays beside it, above the scrollable explanation. The same explanation
+is available as the accessibility hint on Retry. Component tests cover both controls and the
+message at 1× and 2× font scale. On-device wrapping, screen-reader announcements and physical
+reach with each hand still need verification.
+
 In the editor, tapping a frame in the video strip opens the tools for that clip. The lower
 **Done** and **Edit** buttons also switch to the clip at the current playhead. The direct
 frame tap uses the filmstrip gesture surface. The timeline’s accessible precision controls

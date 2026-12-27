@@ -116,9 +116,18 @@ above apply, with these differences:
   that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
   row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two
   dropped frames can put one tick 50–70 ms off. The release is checked the same way (drifted
-  now and on the last tick) rather than against iOS's one frame. A frame is expected to stay up
-  100 ms at most: a clip slowed to 0.25× holds each frame 133 ms, which uses 33 ms of the
-  tolerance and can be cancelled as stalled (Pulse's speed menu stops at 0.5×).
+  now and on the last tick) rather than against iOS's one frame.
+  The usual frame-gap estimate is capped at 100 ms. On Android, after the first moving frame,
+  a local source timestamp check can establish a longer hold for that exact frame. While the
+  player is advancing, the recorder can follow that hold up to the next sample or the clip end.
+  If the hold covers the settling deadline, the anchor uses the real releases already collected.
+  A paused seek can already have shown the next sample before Record. When a local probe
+  identifies that exact picture and its successor, the first new release can take longer than
+  one second. Allow up to 250 ms beyond the measured interval while the player clock advances
+  within 250 ms of elapsed time, capped at 1.6 s after the press. That leaves time for settling
+  inside the three-second microphone buffer. Buffering, a stopped clock or a header duration
+  alone gets no extension. Every moving take still needs an actual release for sync.
+  See [Android preview diagnostics](../../../docs/testing/android-preview.md).
 - **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
   (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
   microphone with a status error, as an AVAudioSession interruption or route change does on iOS.

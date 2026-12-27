@@ -189,13 +189,14 @@ type ControlProps = {
   onPress?: () => void;
 };
 
-function panel(phase: VoiceoverPhase, extendBeat: boolean, muted?: boolean) {
+function panel(phase: VoiceoverPhase, extendBeat: boolean, muted?: boolean, error?: string) {
   const onMuteTake = jest.fn();
   const onToggleExtendBeat = jest.fn();
   const onDone = jest.fn();
   const { press, release } = controls('picture');
   const voiceover = {
     phase,
+    error,
     stillId: extendBeat ? 'picture' : undefined,
     takes:
       muted == null
@@ -313,11 +314,21 @@ it.each(['starting', 'recording', 'saving'] as const)(
   },
 );
 
-it('leaves Done accessible alongside Retry when the microphone fails', () => {
-  const { buttons, labels } = panel('failed', true);
-  expect(labels).toEqual(expect.arrayContaining(['Retry', 'Done']));
-  expect(buttons.get('voiceover.done')?.disabled).toBe(false);
-});
+it.each([1, 2])(
+  'shows and describes the failure beside Retry and Done at font scale %s',
+  (scale) => {
+    mockFontScale = scale;
+    const error = 'The preview is still finding your spot. Wait a moment, then tap Retry.';
+    const { buttons, labels, rows } = panel('failed', true, undefined, error);
+    expect(labels).toEqual(expect.arrayContaining(['Retry', 'Done', error]));
+    expect(rows).toContainEqual(['voiceover.retry', 'voiceover.done']);
+    expect(buttons.get('voiceover.retry')).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityHint: error,
+    });
+    expect(buttons.get('voiceover.done')?.disabled).toBe(false);
+  },
+);
 
 it('cancels a pending still start on tap and finishes a live hold on release', () => {
   const { render, press, release } = controls('picture');

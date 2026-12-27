@@ -21,7 +21,7 @@ kotlin {
   sourceSets["main"].kotlin.exclude("VoiceoverCapture.kt", "VoiceoverRecorder.kt")
   // The preview's seek frame math (PreviewFrames); the rest of preview/ uses Media3.
   sourceSets["main"].kotlin.srcDir("../src/main/java/com/margelo/nitro/pulseeditor/preview")
-  sourceSets["main"].kotlin.exclude("DragLayer.kt", "PreviewComposition.kt")
+  sourceSets["main"].kotlin.exclude("DragLayer.kt", "PreviewComposition.kt", "SourceFrameProbe.kt")
   compilerOptions {
     jvmTarget.set(JvmTarget.JVM_17)
     allWarningsAsErrors.set(true)
@@ -36,6 +36,7 @@ java {
 val runners = mapOf(
   "narrationChecks" to "com.margelo.nitro.pulseeditor.checks.VoiceoverChecksKt",
   "previewFrameChecks" to "com.margelo.nitro.pulseeditor.checks.PreviewFramesChecksKt",
+  "sourceFrameWindowChecks" to "com.margelo.nitro.pulseeditor.checks.SourceFrameWindowChecksKt",
   "recordingChecks" to "com.margelo.nitro.pulseeditor.voiceover.recording.VoiceoverRecordingMain",
 ).map { (name, main) ->
   tasks.register<JavaExec>(name) {

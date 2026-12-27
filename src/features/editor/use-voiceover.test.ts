@@ -89,7 +89,6 @@ jest.mock('@/features/transcription/clip-queue', () => ({ setVoiceoverQueuePause
 jest.mock('@/db/drafts', () => ({}));
 jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
 jest.mock('@/utils/file-store', () => ({ deleteQuietly: () => {}, absolutize: (s: string) => s }));
-jest.mock('@/utils/user-message', () => ({ userMessage: (error: Error) => error.message }));
 
 const take: VoiceoverTake = {
   uri: 'file:///capture.caf',
@@ -207,12 +206,115 @@ beforeEach(() => {
   mockSlots = [];
   jest.clearAllMocks();
   jest.spyOn(console, 'info').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockAddTake.mockImplementation(async (input) => ({ ...input, id: 'saved' }));
   mockUndoTake.mockResolvedValue(null);
 });
 afterEach(() => {
   unmount();
   jest.restoreAllMocks();
+});
+
+it('explains an Android preview refusal at 22 seconds and keeps the native trace in Debug logs', async () => {
+  const ctl = controller(22000);
+  const failure = new Error(
+    'Jb.c: Wait for the preview to finish loading before recording.\n\tat Jb.d.start(SourceFile:42)',
+  );
+  ctl.ref.startVoiceover.mockRejectedValueOnce(failure);
+  const controls = await mount(ctl);
+  controls.press();
+  // The touch can end before the native rejection reaches JS, leaving the UI in Saving.
+  controls.release();
+  await drain();
+  const failed = render(ctl);
+  expect(failed.phase).toBe('failed');
+  expect(failed.error).toBe(
+    'The preview isn’t ready. Play briefly, pause where you want to start, then tap Retry.',
+  );
+  expect(console.warn).toHaveBeenCalledWith('[record voiceover]', {
+    stage: 'start',
+    recordStartMs: 22000,
+    playheadMs: 22000,
+  });
+  expect(console.warn).toHaveBeenCalledWith('[record voiceover]', failure);
+  expect(ctl.ref.stopVoiceover).not.toHaveBeenCalled();
+  expect(mockAddTake).not.toHaveBeenCalled();
+  failed.retry();
+  await drain();
+  expect(render(ctl)).toMatchObject({ phase: 'ready', error: null });
+});
+
+it('explains a missing first video frame when recording is interrupted', async () => {
+  const ctl = controller(22304);
+  const vo = await mount(ctl);
+  vo.press();
+  await drain();
+  vo.onStatus({
+    ready: true,
+    durationMs: 26450,
+    clipStartsMs: [0, 20828],
+    error: 'No new video frame arrived to sync narration.',
+  });
+  await drain();
+  expect(render(ctl)).toMatchObject({
+    phase: 'failed',
+    error:
+      'The picture didn’t advance in time to sync narration. Move to where the video changes, then tap Retry.',
+  });
+  expect(mockAddTake).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Waiting for the selected frame.', 'The preview hasn’t reached the playhead.'],
+  ['Buffering video.', 'The video is buffering.'],
+  ['Player unavailable.', 'The video preview is unavailable.'],
+  ['Loading the edited picture.', 'Pulse is still updating the preview.'],
+  ['Restoring normal speed.', 'Pulse is restoring normal playback speed.'],
+  ['Finishing the previous take.', 'Pulse is finishing the previous take.'],
+])(
+  'explains a native preview delay without showing the stack (%s)',
+  async (reason, explanation) => {
+    const ctl = controller(22632);
+    ctl.ref.startVoiceover.mockRejectedValueOnce(
+      new Error(
+        `Jb.c: Wait for the preview to finish loading before recording. ${reason}\n\tat unknown(SourceFile:1)`,
+      ),
+    );
+    (await mount(ctl)).press();
+    await drain();
+    expect(render(ctl).error).toEqual(expect.stringContaining(explanation));
+    expect(render(ctl).error).not.toMatch(/Jb\.c|SourceFile/);
+  },
+);
+
+it.each([
+  ['prepare', 'Pulse couldn’t prepare the microphone. Check microphone access, then tap Retry.'],
+  ['start', 'Narration couldn’t start. Pause the preview, then tap Retry.'],
+  ['stop', 'Pulse couldn’t finish recording this take. Tap Retry and record it again.'],
+  ['save', 'Pulse couldn’t save this take. Tap Retry to save it without recording again.'],
+])('keeps a technical %s failure out of the narration panel', async (stage, message) => {
+  const ctl = controller(22000);
+  const failure = new Error('Jb.c: /private/audio.wav\n\tat unknown(SourceFile:42)');
+  if (stage === 'prepare') ctl.ref.prepareVoiceover.mockRejectedValueOnce(failure);
+  if (stage === 'start') ctl.ref.startVoiceover.mockRejectedValueOnce(failure);
+  if (stage === 'stop') ctl.ref.stopVoiceover.mockRejectedValueOnce(failure);
+  if (stage === 'save') mockAddTake.mockRejectedValueOnce(failure);
+  const controls = await mount(ctl);
+  controls.press();
+  controls.release();
+  await drain();
+  expect(render(ctl)).toMatchObject({ phase: 'failed', error: message });
+});
+
+it('tells the user to wait for an unfinished seek before tapping Retry', async () => {
+  const ctl = controller(22000);
+  ctl.seeking = () => true;
+  (await mount(ctl)).press();
+  await drain();
+  expect(render(ctl).error).toBe(
+    'The preview is still finding your spot. Wait a moment, then tap Retry.',
+  );
+  expect(ctl.ref.startVoiceover).not.toHaveBeenCalled();
 });
 
 it.each([0, 3512.375])(
@@ -282,6 +384,7 @@ it('retries a failed durable save using the original Record position after the p
   await drain();
   voiceover = render(ctl);
   expect(voiceover.phase).toBe('failed');
+  expect(voiceover.error).toBe('Storage is full. Free up space, then tap Retry to save this take.');
   expect(draftWriteFailureVersion('draft')).toBe(failures);
   ctl.lastMs = 12000;
   voiceover.retry();
@@ -904,6 +1007,7 @@ it('requires an active call to end before preparing and cancels an interrupted s
   mockCallActive.mockReturnValueOnce(true);
   const failed = await mount(ctl);
   expect(failed.phase).toBe('failed');
+  expect(failed.error).toBe('Finish the call before recording narration.');
   expect(ctl.ref.prepareVoiceover).not.toHaveBeenCalled();
   failed.retry();
   await drain();
@@ -1084,6 +1188,30 @@ it.each([2200, 3000, 4400, 9000])(
     expect(ctl.onStatus).toHaveBeenCalledTimes(1);
   },
 );
+
+it('keeps the last native reason when a temporary beat preview times out', async () => {
+  const ctl = mixedPicture();
+  const vo = await mount(ctl);
+  const refusal = new Error(
+    'Wait for the preview to finish loading before recording. Buffering video.',
+  );
+  ctl.ref.startVoiceover.mockRejectedValue(refusal);
+  jest.useFakeTimers();
+  try {
+    vo.press();
+    vo.onStatus(limitedStatus);
+    await jest.advanceTimersByTimeAsync(5100);
+    expect(render(ctl)).toMatchObject({
+      phase: 'failed',
+      error: expect.stringContaining('The video is buffering.'),
+      previewBeatCount: undefined,
+    });
+    expect(console.warn).toHaveBeenCalledWith('[record voiceover]', refusal);
+    expect(mockAddTake).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 it('releases the temporary picture and the microphone when a hold ends during the preview swap', async () => {
   const ctl = mixedPicture();

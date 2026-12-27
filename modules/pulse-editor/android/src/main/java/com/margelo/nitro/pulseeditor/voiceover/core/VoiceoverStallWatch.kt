@@ -21,12 +21,28 @@ class VoiceoverStallWatch(private val fps: Double) {
     else nowNs - firstShownNs > SETTLE_NS + SETTLE_GRACE_NS
 
   /**
+   * An exact paused seek may have already drawn the next sample. The first new release then
+   * cannot come until the sample after that. Only allow time for a measured successor while
+   * the player is advancing with the capture clock. Leave 1.25 s of settling plus headroom
+   * within VoiceoverInput's 3 s of pending microphone samples. Never synthesize an anchor.
+   */
+  fun waitingForSample(elapsedMs: Long, advancedMs: Long, dueMs: Long?): Boolean =
+    dueMs != null && dueMs > 0 && advancedMs in 1..dueMs &&
+      kotlin.math.abs(advancedMs - elapsedMs) <= 250 && elapsedMs <= minOf(1_600, dueMs + 250)
+
+  /**
    * The anchor settles once [SETTLE_NS] of moving picture has been shown, or when the picture
    * ended first (a fit take started in the final beat holds the last frame while the microphone
    * runs on).
    */
   fun settleDue(latestShownNs: Long, firstShownNs: Long, ended: Boolean): Boolean =
     firstShownNs != UNSET && (ended || latestShownNs - firstShownNs >= SETTLE_NS)
+
+  /** A confirmed sample can cover the end of settling without another frame callback.
+   * Only settle while that sample is still due, using the actual releases collected so far. */
+  fun settleDuringHold(nowNs: Long, firstShownNs: Long, shownNs: Long, ptsUs: Long, sourceHoldEndUs: Long?): Boolean =
+    sourceHoldEndUs != null && sourceHoldEndUs > ptsUs && settleDue(nowNs, firstShownNs, ended = false) &&
+      nowNs - shownNs in 0 until (sourceHoldEndUs - ptsUs) * 1000
 
   /**
    * At a decoder transition a few late frames can arrive together before the output catches

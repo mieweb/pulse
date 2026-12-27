@@ -73,6 +73,21 @@ Alternatively, tap **Start**, then **Stop** to save the take. This standard
 button activation is also available to screen readers and Switch Control, without a sustained
 touch. Both controls use the same recording and save workflow.
 
+### When Retry appears
+
+Read the message below **Retry** and **Done**. If the preview hasn’t reached the playhead,
+play from just before the point you want, pause there, then tap **Retry**. Wait for
+**Start** or **Hold to record** before starting a new take. If Pulse says it couldn’t
+save the take, stay in Narrate and tap **Retry** to save the same recording. Leaving
+the panel discards an unsaved take.
+
+For a recurring problem, note the playhead time and open **About → Share logs**.
+The `[record voiceover]` entries include the failed step, the playhead position in
+milliseconds and the original error. A failure during start, stop or save also logs
+the intended recording position, which can differ from the current playhead.
+
+### Undo, redo and corrections
+
 **Undo take** removes the take at the playhead. To undo an earlier recording, tap its
 timeline bar or scrub into it first. In a gap, Undo removes the most recently added take.
 The playhead returns to the left edge of the removed take’s timeline bar. If another
@@ -237,6 +252,17 @@ microphone permission dialog doesn't cancel preparation. Device results and the 
 are in [pulse-editor#31](https://github.com/morepriyam/pulse-editor/pull/31); a measured
 display-latency constant is still open
 ([pulse-editor#26](https://github.com/morepriyam/pulse-editor/issues/26)).
+
+During playback the Android playhead follows the player clock, so it keeps moving when a
+video frame stays on screen. After a scrub, if the normal frame check takes longer than
+180 ms, Pulse can read nearby timestamps from the local video. A fresh picture matching
+the next actual sample in the same clip can confirm the seek while the requested timeline
+position stays in place. At a confirmed end hold, only a fresh match to the last real sample
+can do this. A timed-out seek removes the temporary scrub picture on release.
+
+**About → Share logs** includes Android preview timing, seek, recording and player diagnostics.
+See [Diagnosing Android editor playback](testing/android-preview.md) for the reproduction
+steps, field meanings and limits of those measurements.
 
 ## Capture and synchronization
 

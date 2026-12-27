@@ -2,6 +2,13 @@ import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
 export type VoiceoverPhase = 'preparing' | 'ready' | 'starting' | 'recording' | 'saving' | 'failed';
 
+/** Release shows Saving while native start, stop or the durable write may still be pending. */
+export type VoiceoverFailure = {
+  stage: 'prepare' | 'start' | 'stop' | 'save' | 'interrupt';
+  cause: unknown;
+  recordStartMs?: number;
+};
+
 type Ports = {
   prepare: () => Promise<void>;
   start: () => Promise<void | number>;
@@ -9,7 +16,7 @@ type Ports = {
   cancel: () => void;
   save: (take: VoiceoverTake, recordStartMs: number) => Promise<void>;
   discard?: (take: VoiceoverTake) => void;
-  changed: (phase: VoiceoverPhase, error?: unknown) => void;
+  changed: (phase: VoiceoverPhase, failure?: VoiceoverFailure) => void;
 };
 
 /**
@@ -29,9 +36,15 @@ export class VoiceoverSession {
 
   constructor(private readonly ports: Ports) {}
 
-  private change(phase: VoiceoverPhase, error?: unknown) {
+  private change(phase: VoiceoverPhase, failure?: VoiceoverFailure) {
     this.phase = phase;
-    this.ports.changed(phase, error);
+    this.ports.changed(phase, failure);
+  }
+
+  private fail(stage: VoiceoverFailure['stage'], cause: unknown) {
+    const recordStartMs =
+      stage === 'prepare' || stage === 'interrupt' ? undefined : this.recordStartMs;
+    this.change('failed', { stage, cause, recordStartMs });
   }
 
   async prepare(previousStart?: Promise<void> | null) {
@@ -49,7 +62,7 @@ export class VoiceoverSession {
         this.change('ready');
       }
     } catch (error) {
-      if (generation === this.generation) this.change('failed', error);
+      if (generation === this.generation) this.fail('prepare', error);
     }
   }
 
@@ -67,7 +80,7 @@ export class VoiceoverSession {
       (error) => {
         if (generation === this.generation) {
           this.held = false;
-          this.change('failed', error);
+          this.fail('start', error);
         }
       },
     );
@@ -98,7 +111,7 @@ export class VoiceoverSession {
         this.unsaved = { take, recordStartMs };
         await this.save(generation);
       } catch (error) {
-        if (generation === this.generation) this.change('failed', error);
+        if (generation === this.generation) this.fail(this.unsaved ? 'save' : 'stop', error);
       }
     })();
     this.finishTask = task;
@@ -146,7 +159,8 @@ export class VoiceoverSession {
         if (this.unsaved) await this.save(generation);
         else await this.prepare();
       } catch (error) {
-        if (generation === this.generation) this.change('failed', error);
+        // A successful retry clears the file before rearming an interrupted microphone.
+        if (generation === this.generation) this.fail(this.unsaved ? 'save' : 'prepare', error);
       }
     })();
     this.finishTask = task;
@@ -165,7 +179,7 @@ export class VoiceoverSession {
 
   interrupt(error: unknown) {
     this.cancel();
-    this.change('failed', error);
+    this.fail('interrupt', error);
   }
 
   /** Final exit discards a failed, unsaved take; an interruption keeps it available to retry. */

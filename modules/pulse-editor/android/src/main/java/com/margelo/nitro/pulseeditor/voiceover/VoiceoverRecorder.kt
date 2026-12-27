@@ -27,8 +27,13 @@ internal interface VoiceoverHost {
   val player: Player?
   val durationMs: Double
   val fps: Double
-  /** Loaded and settled: no rebuild, seek, swap or drag on its way. */
-  fun settled(): Boolean
+  /** Why recording cannot start yet, or null when the picture is ready. */
+  fun recordingBlocker(): String?
+  /** A measured sparse sample's end on the same timeline as the released picture. */
+  fun sourceHoldEndUs(framePtsUs: Long): Long?
+  /** First new sample due after the picture already shown at the press. */
+  fun nextMotionUs(startMs: Double): Long?
+  fun logDiagnostic(line: String)
   /** onTime. */
   fun time(timeMs: Double, playing: Boolean)
   /** onStatus with this error (null clears one). */
@@ -68,6 +73,7 @@ internal class VoiceoverRecorder(
   private var holdPicture = false
   val active: Boolean get() = recording || stopping
   val holdingPicture: Boolean get() = recording && holdPicture
+  val waitingForMotion: Boolean get() = recording && !holdPicture && firstFrameNs == UNSET
   private var pressNs = 0L
   private var anchorNs = UNSET
   private var firstFrameNs = UNSET
@@ -108,20 +114,45 @@ internal class VoiceoverRecorder(
   private val Player.bufferingToPlay: Boolean
     get() = playWhenReady && playbackState == Player.STATE_BUFFERING
 
+  // A known hold can explain the interval after a real frame, never startup or buffering.
+  private fun activeHoldEndUs(p: Player?): Long? =
+    if (firstFrameNs != UNSET && p?.isPlaying == true) host.sourceHoldEndUs(framePtsUs) else null
+
+  private fun logFailure(event: String, nowNs: Long, holdEndUs: Long? = null) {
+    val p = host.player
+    val ageMs = if (frameShownNs == UNSET) -1 else (nowNs - frameShownNs) / 1_000_000
+    val frameUs = if (frameShownNs == UNSET) -1 else framePtsUs
+    val elapsedMs = if (anchorNs == UNSET) -1 else (nowNs - anchorNs) / 1_000_000
+    host.logDiagnostic("$event startMs=${startMs.toLong()} pressElapsedMs=${(nowNs - pressNs) / 1_000_000} " +
+      "elapsedMs=$elapsedMs frameUs=$frameUs frameAgeMs=$ageMs holdEndUs=${holdEndUs ?: -1} " +
+      "positionMs=${p?.currentPosition ?: -1} state=${p?.playbackState ?: -1}")
+  }
+
   /** While playing: the picture keeps to the capture clock, and its first moving frame comes. */
   private val watchdog = object : Runnable {
     override fun run() {
       if (!recording) return
       val p = host.player ?: return
       val now = System.nanoTime()
-      // A fit take whose picture ended before settling: settle on the frames shown.
-      if (anchorNs == UNSET && p.playbackState == Player.STATE_ENDED) settleAnchor(ended = true)
+      val holdEndUs = activeHoldEndUs(p)
+      if (anchorNs == UNSET) {
+        // A fit take that ended early or a measured hold can leave no frame at the deadline.
+        if (p.playbackState == Player.STATE_ENDED) settleAnchor(ended = true)
+        else if (stalls.settleDuringHold(now, firstFrameNs, frameShownNs, framePtsUs, holdEndUs)) settleAnchor(ended = false)
+        if (!recording) return
+      }
       if (anchorNs == UNSET) {
         if (stalls.anchorLate(now, pressNs, firstFrameNs)) {
-          interrupt(STALLED)
-          return
+          val dueUs = if (waitingForMotion && p.isPlaying) host.nextMotionUs(startMs) else null
+          if (!stalls.waitingForSample((now - pressNs) / 1_000_000, p.currentPosition - startMs.toLong(),
+              dueUs?.let { it / 1000 - startMs.toLong() })) {
+            logFailure(if (waitingForMotion) "voiceoverFirstFrameTimeout" else "voiceoverSettleTimeout", now, dueUs ?: holdEndUs)
+            interrupt(if (waitingForMotion) NO_MOVEMENT else STALLED)
+            return
+          }
         }
-      } else if ((p.isPlaying || p.bufferingToPlay) && stalls.tick(pictureMs(p, now), startMs, (now - anchorNs) / 1e6)) {
+      } else if ((p.isPlaying || p.bufferingToPlay) && stalls.tick(pictureMs(p, now, holdEndUs), startMs, (now - anchorNs) / 1e6)) {
+        logFailure("voiceoverDrift", now, holdEndUs)
         interrupt(STALLED)
         return
       }
@@ -163,8 +194,10 @@ internal class VoiceoverRecorder(
 
   fun start(allowEndOverrun: Boolean, holdPicture: Boolean, done: (Result<Double>) -> Unit) {
     val p = host.player
-    if (p == null || !host.settled() || recording || stopping) {
-      done(Result.failure(VoiceoverError(0, "Wait for the preview to finish loading before recording.")))
+    val blocker = if (recording || stopping) "Finishing the previous take." else host.recordingBlocker()
+    if (p == null || blocker != null) {
+      // The temporary beat preview retries this prefix while its first frame loads.
+      done(Result.failure(VoiceoverError(0, "Wait for the preview to finish loading before recording. ${blocker ?: "Player unavailable."}")))
       return
     }
     p.pause()
@@ -226,6 +259,8 @@ internal class VoiceoverRecorder(
     if (firstFrameNs == UNSET) {
       if (!VoiceoverTiming.isMovingFrame(presentationTimeUs, releaseTimeNs, startMs, pressNs)) return
       firstFrameNs = releaseTimeNs + DISPLAY_LATENCY_NS
+      host.logDiagnostic("voiceoverFirstFrame startMs=${startMs.toLong()} frameUs=$presentationTimeUs " +
+        "pressElapsedMs=${(firstFrameNs - pressNs) / 1_000_000}")
       frameGapMs = 0.0
     } else if (presentationTimeUs > framePtsUs) {
       frameGapMs = min(MAX_FRAME_GAP_MS, (presentationTimeUs - framePtsUs) / 1000.0)
@@ -246,6 +281,7 @@ internal class VoiceoverRecorder(
     if (anchorNs != UNSET || anchorEstimates.isEmpty()) return
     val anchor = VoiceoverTiming.settledAnchorNs(anchorEstimates, firstFrameNs, SETTLE_NS)
     if (!ended && stalls.shiftedWhileSettling(anchorEstimates, firstFrameNs, anchor)) {
+      logFailure("voiceoverSettleDrift", System.nanoTime())
       interrupt(STALLED)
       return
     }
@@ -291,13 +327,16 @@ internal class VoiceoverRecorder(
   // MARK: Takes
 
   /** The picture on screen at [nowNs], from the frames released since the anchor. */
-  private fun pictureMs(p: Player, nowNs: Long): Double =
+  private fun pictureMs(p: Player, nowNs: Long, holdEndUs: Long?): Double =
     if (p.playbackState == Player.STATE_ENDED) host.durationMs
-    else min(host.durationMs, VoiceoverTiming.pictureMs(framePtsUs, frameShownNs, nowNs, maxOf(1000 / maxOf(1.0, host.fps), frameGapMs)))
+    else min(host.durationMs, VoiceoverTiming.pictureMs(framePtsUs, frameShownNs, nowNs,
+      maxOf(1000 / maxOf(1.0, host.fps), frameGapMs), holdEndUs))
 
   private fun finish() {
     if (!recording) return
     val p = host.player
+    // Capture whether the frame was playing before our own pause changes isPlaying.
+    val holdEndUs = activeHoldEndUs(p)
     recording = false
     main.removeCallbacks(watchdog)
     p?.pause()
@@ -307,16 +346,18 @@ internal class VoiceoverRecorder(
     val anchor = anchorNs
     if (p == null || anchor == UNSET) {
       // Released before the picture moved: there is nothing to place. The microphone stays warm.
+      logFailure("voiceoverNoAnchor", now, holdEndUs)
       restoreVolume()
       capture.abandon()
-      settle(Result.failure(VoiceoverError.noCapture()))
+      settle(Result.failure(if (p != null && !holdPicture) VoiceoverError(0, NO_MOVEMENT) else VoiceoverError.noCapture()))
       return
     }
     val duration = host.durationMs
     val elapsedMs = (now - anchor) / 1e6
-    val picture = if (holdPicture) startMs else pictureMs(p, now)
+    val picture = if (holdPicture) startMs else pictureMs(p, now, holdEndUs)
     val end = VoiceoverCaptureWindow.endMs(picture, duration, startMs, elapsedMs, allowsOverrun, holdPicture)
     if (!holdPicture && end < duration - 1 && stalls.atRelease(picture, startMs, elapsedMs)) {
+      logFailure("voiceoverReleaseDrift", now, holdEndUs)
       stopping = true
       interrupt(STALLED)
       return
@@ -437,6 +478,7 @@ internal class VoiceoverRecorder(
     const val PERMISSION_REQUEST = 0x766f
     const val INTERRUPTED = "Voiceover stopped because the microphone was interrupted. Reopen Voiceover to continue."
     const val STOPPED = "Voiceover was cancelled because video playback stopped. Try recording again."
+    const val NO_MOVEMENT = "No new video frame arrived to sync narration."
     const val STALLED = "Voiceover was cancelled because video playback stalled. Try recording again."
     const val MOVED = "Voiceover was cancelled because the playhead moved. Try recording again."
 

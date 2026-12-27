@@ -1,5 +1,5 @@
 import { File } from 'expo-file-system';
-import { AppState } from 'react-native';
+import { AppState, DeviceEventEmitter, Platform } from 'react-native';
 
 import { formatEntry, LogBuffer, type LogLevel, MAX_ENTRIES, splitEntries } from './log-buffer';
 import { logFile, readLogFile, rewriteLogFile, writeLogBatch } from './log-file';
@@ -97,6 +97,14 @@ export function installLogCapture(): void {
   // When the app leaves and returns to the screen, so an upload stall can be told apart from
   // the app being in the background.
   AppState.addEventListener('change', (state) => log('info', `[app] ${state}`));
+
+  // Android's PreviewDiagnostic.kt sends bounded playback summaries and anomalies. Keep them
+  // in the same redacted rolling log as narration errors, without reading device-wide Logcat.
+  if (Platform.OS === 'android') {
+    DeviceEventEmitter.addListener('com.mieweb.pulse.previewDiagnostic', (line: unknown) => {
+      if (typeof line === 'string') log('info', '[preview]', line);
+    });
+  }
 
   log('info', '--- app started ---');
 }
