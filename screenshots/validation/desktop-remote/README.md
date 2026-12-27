@@ -1,5 +1,28 @@
 # Mac and iPhone remote validation
 
+## Record consecutive Mac clips
+
+The iPhone 17 simulator on iOS 27.3 used a linked Mac test library and generated video.
+Before this change, the first release returned to the editor. With the change, one visit
+to **+ → Mac display** added two clips by holding and releasing, then a third with **Start
+recording** and **Stop recording**. **Back to project** returned to the editor with five
+clips, including the two already there. In a separate run, pausing access during a take,
+resuming and retrying added the interrupted clip once and left the shutter ready.
+
+Starting in a blank recorder, three holds produced separate two-, three- and one-second
+clips in that order. The last hold used maximum text size. The dimmed frame during transfer
+stays in place until the next preview arrives. The simulator has no live camera in the
+recorder view. Live Mac capture, audio, spoken accessibility and physical reach remain
+unverified for this flow.
+
+| Before, first release                    | After, first clip                                  | After, third clip                                   |
+| ---------------------------------------- | -------------------------------------------------- | --------------------------------------------------- |
+| ![Returned to editor](repeat-before.png) | ![Ready to record a second clip](repeat-first.png) | ![Three clips on the same remote](repeat-ready.png) |
+
+| During transfer                                           | Maximum text size                                                | Back in the recorder                                     |
+| --------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| ![Disabled shutter and dimmed preview](repeat-saving.png) | ![Shutter and tap alternative at maximum text](repeat-large.png) | ![Three clips totaling six seconds](repeat-recorder.png) |
+
 ## Choose an audio input
 
 On iPhone 16e Simulator with iOS 26.0, build 4420 showed the Mac mic, muted and system

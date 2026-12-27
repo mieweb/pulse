@@ -23,11 +23,15 @@ Both discard pending narration. Only the QR option requires pairing again. Check
 
 ## Record into a project on iOS or Android
 
-After pairing, open a project and choose **+ → Mac display** in the editor or recorder.
-The editor uses its current playhead or beat boundary, and the recorder uses its insertion
-cursor. The destination stays fixed for the take. Hold and release, or tap Start and Stop.
-Pulse imports the finished video and returns to the same screen. Undo in the editor removes
-the insertion and rejoins any split. **Back to project** leaves without recording.
+In the editor or recorder, choose **+ → Mac display** once. Hold the red shutter and
+release to add a clip, or tap **Start recording** and **Stop recording**. While you see
+**Saving clip…**, the preview dims and the shutter ignores presses. When **Hold to record**
+returns, press again for another clip with the same Mac and audio choice.
+
+Pulse inserts the clips in recording order at the editor's original playhead or beat
+boundary, or at the recorder's insertion cursor. The project clip count updates after
+each import. Choose **Back to project** when finished. Undo in the editor can remove the
+insertion and rejoin a split.
 
 The preview shows the selected 9:16 region on macOS 14 or later. Pulse Desktop needs Screen
 Recording access. The phone requests a new frame roughly twice a second while the connected

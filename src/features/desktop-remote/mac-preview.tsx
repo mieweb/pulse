@@ -16,17 +16,20 @@ const messages = {
 };
 
 /** Mounted only while the shutter is visible. Never queue frames behind a slow connection. */
-export function MacPreview() {
-  const [frame, setFrame] = useState<string | null>(null);
+export function MacPreview({ saving }: { saving: boolean }) {
+  const [frame, setFrame] = useState<{ uri: string; paused: boolean } | null>(null);
   const [status, setStatus] = useState<keyof typeof messages>('loading');
+  // Keep the last frame dimmed until a fresh preview actually arrives.
+  if (saving && frame && !frame.paused) setFrame({ ...frame, paused: true });
   useEffect(() => {
+    if (saving) return;
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       const next = await remote.preview().catch(() => null);
       if (closed) return;
       const image = next?.startsWith('data:image/jpeg;base64,') ? next : null;
-      setFrame(image);
+      setFrame(image ? { uri: image, paused: false } : null);
       if (!image) {
         setStatus(next === 'unsupported' || next === 'unavailable' ? next : 'interrupted');
       }
@@ -37,15 +40,17 @@ export function MacPreview() {
       closed = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [saving]);
   return (
     <View style={styles.monitor}>
       {frame ? (
         <Image
-          style={StyleSheet.absoluteFill}
-          source={{ uri: frame }}
+          style={[StyleSheet.absoluteFill, frame.paused && styles.paused]}
+          source={{ uri: frame.uri }}
           accessible
-          accessibilityLabel="Live preview of the selected Mac region"
+          accessibilityLabel={
+            frame.paused ? 'Mac preview paused' : 'Live preview of the selected Mac region'
+          }
           cachePolicy="none"
           contentFit="contain"
           onError={() => {
@@ -53,6 +58,8 @@ export function MacPreview() {
             setStatus('interrupted');
           }}
         />
+      ) : saving ? (
+        <ActivityIndicator color="white" />
       ) : (
         <>
           {status === 'loading' ? (
@@ -81,5 +88,6 @@ const styles = StyleSheet.create({
     minHeight: 165,
     flexGrow: 1,
   },
+  paused: { opacity: 0.5 },
   notice: { color: '#fff', textAlign: 'center' },
 });

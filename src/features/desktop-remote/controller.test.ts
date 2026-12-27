@@ -551,6 +551,46 @@ describe('Mac display through My Devices', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('records consecutive holds on one link and ignores a new press during transfer', async () => {
+    const linked = links();
+    const anchor = { before: 'next' };
+    const imported = jest.fn<RemotePorts['importClip']>().mockResolvedValue();
+    let sequence = 0;
+    const { controller, events } = await setup({
+      linked,
+      load: async () => null,
+      id: () => `take-${++sequence}`,
+      importClip: imported,
+    });
+    controller.select('auto');
+    await tick();
+    for (const id of ['take-1', 'take-2']) {
+      await controller.start('project', true, anchor);
+      controller.release();
+      expect(controller.snapshot().phase).toBe('saving');
+      await controller.start('project', true, anchor);
+      await tick();
+      expect(controller.snapshot()).toMatchObject({
+        phase: 'ready',
+        added: { id, draft: 'project', phoneMic: true, anchor },
+      });
+    }
+    expect(imported.mock.calls.map(([, take]) => take.id)).toEqual(['take-1', 'take-2']);
+    expect(linked.request).toHaveBeenCalledTimes(1);
+    const cycle = [
+      'mic-on',
+      'start',
+      'first-frame',
+      'mic-off',
+      'stop',
+      'clip',
+      'unlink',
+      'clear-mic',
+      'ack',
+    ];
+    expect(events).toEqual(['heartbeat', ...cycle, ...cycle]);
+  });
+
   it('keeps the saved QR pairing and asks which Mac to control when both are available', async () => {
     const linked = links();
     const save = jest.fn<RemotePorts['save']>();
