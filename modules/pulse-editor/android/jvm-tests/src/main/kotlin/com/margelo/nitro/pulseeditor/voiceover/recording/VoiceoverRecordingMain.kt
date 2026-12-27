@@ -22,6 +22,7 @@ import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInput
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInputClock
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverSamples
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch.HoldProgress
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverTiming
 import com.margelo.nitro.pulseeditor.voiceover.core.WavWriter
 import java.io.File
@@ -540,6 +541,28 @@ object VoiceoverRecordingMain {
         check(abs(t.stopAlignmentMs) < 1000 / rate, s, "stopAlignmentMs under a sample") { "${t.stopAlignmentMs}" }
       }
     }
+    // Reproduce the Galaxy timeline using synthetic microphone chunks. The frame at 22.960 s
+    // was on screen before both presses. Even if the first moving frame takes over a second
+    // and settling takes another 1.25 s, the opening samples must survive in the warm buffer.
+    for (startMs in listOf(21_976.0, 22_304.0)) {
+      val nextUs = 23_307_455L
+      val pressNs = 5_000_000_000L
+      val latencyNs = 17_000_000L
+      val shownNs = pressNs + 140_000_000 + (nextUs - (startMs * 1000).roundToLong()) * 1000
+      val anchorNs = VoiceoverTiming.anchorNs(shownNs - latencyNs, nextUs, startMs, latencyNs)
+      same(s, "delayed motion at $startMs ms keeps the playback start", anchorNs, pressNs + 140_000_000)
+      val input = VoiceoverInput(48_000.0)
+      input.arm(MemorySink())
+      for (i in 0 until 600) {
+        val hostNs = pressNs + i * 5_000_000L
+        input.onChunk(chunk(i * 240L, 240), 240, hostNs / 1e9)
+        if (!input.begun && hostNs >= shownNs + 1_250_000_000) input.begin(anchorNs / 1e9)
+      }
+      input.requestStop(8.0)
+      val take = input.finishIfDelivered(false)?.getOrNull()
+      check(take != null && abs(take.firstHostSeconds - 5.14) <= 1.0 / 48_000 &&
+        abs(take.durationMs - 2860.0) <= 1000.0 / 48_000, s, "buffered audio at $startMs ms keeps its beginning and end")
+    }
     same(s, "stopHost: the release", VoiceoverTiming.stopHost(10.5, 10.0, 0.0, 600.0), 10.5)
     same(s, "stopHost: the picture's end of the take", VoiceoverTiming.stopHost(10.7, 10.0, 0.0, 600.0), 10.6)
     // Stall at release: max(20 ms, a frame).
@@ -575,6 +598,14 @@ object VoiceoverRecordingMain {
     same(s, "settle: due when the picture ended first (fit take in the final beat)", w.settleDue(1_300_000_000, 1_000_000_000, ended = true), true)
     same(s, "settle: due after a second of picture", w.settleDue(2_000_000_000, 1_000_000_000, ended = false), true)
     same(s, "settle: never before a moving frame", w.settleDue(2_000_000_000, VoiceoverStallWatch.UNSET, ended = true), false)
+    // Galaxy capture: the frame for 22.960 s was already displayed at both presses.
+    // The file's next video sample is at 23.307 s. The player was advancing behind it.
+    same(s, "22.304 s press waits for the next measured frame", w.waitingForSample(1045, 910, 1003), true)
+    same(s, "21.976 s press waits through a 1.331 s hold", w.waitingForSample(1450, 1315, 1331), true)
+    same(s, "no sample evidence gets no extra time", w.waitingForSample(1045, 910, null), false)
+    same(s, "a stuck player gets no extra time", w.waitingForSample(1045, 0, 1331), false)
+    same(s, "past the next known sample the guard applies", w.waitingForSample(1170, 1035, 1003), false)
+    same(s, "a long wait never exceeds the pending input budget", w.waitingForSample(1601, 1500, 3200), false)
     // (5) Deadlines before the anchor: no moving frame a second after the press; frames that
     // stop, 1.25 s after the first. A first frame 0.95 s after the press isn't raced at 2 s.
     same(s, "deadline: no moving frame 1.1 s after the press", w.anchorLate(1_100_000_000, 0, VoiceoverStallWatch.UNSET), true)
@@ -617,6 +648,39 @@ object VoiceoverRecordingMain {
     same(s, "a frame on screen moves on at the clock's rate", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_020_000_000, 33.3), 2020.0)
     same(s, "a frame not shown yet gives the time before it", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 960_000_000, 33.3), 1960.0)
     same(s, "past its successor's time the picture holds", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_500_000_000, 33.3), 2033.3)
+    // A moving frame shown 600 ms into settling lasts 770 ms in the file. The deadline
+    // falls inside it. Without sample evidence a missing frame must still count as a stall.
+    run {
+      val first = 1_000_000_000L
+      val shown = first + 600_000_000L
+      val pts = 24_000_000L
+      val next = pts + 770_000
+      fun clock(ageMs: Long, positionMs: Long, playing: Boolean = true) =
+        w.holdProgress(playing, positionMs, shown + ageMs * 1_000_000, shown, pts, next)
+      // Media3 can report READY/isPlaying throughout an audio stall.
+      same(s, "hold: fixed clock cannot settle", clock(400, 24_000), HoldProgress(stalled = true))
+      same(s, "hold: fixed clock cannot extend the take at release", clock(500, 24_000), HoldProgress(stalled = true))
+      same(s, "hold: progress followed by a freeze", clock(583, 24_100), HoldProgress(stalled = true))
+      same(s, "hold: no extension without positive progress", clock(50, 24_000), HoldProgress())
+      same(s, "hold: one skewed reading retains the observed 300 ms", clock(400, 24_300), HoldProgress(24_300_000))
+      same(s, "hold: buffering cannot confirm a sample", clock(400, 24_400, playing = false), HoldProgress())
+      same(s, "hold: normal sequence skew at settling", clock(400, 24_353), HoldProgress(next))
+      same(s, "hold: progress through release", clock(583, 24_538), HoldProgress(next))
+      fun dueAt(ageMs: Long, end: Long? = next, firstFrame: Long = first) =
+        w.settleDuringHold(shown + ageMs * 1_000_000, firstFrame, shown, pts, end)
+      check(!dueAt(400, clock(400, 24_300).endUs), s, "settle: skewed progress cannot extend the sample")
+      check(!dueAt(399) && dueAt(400) && dueAt(769) && !dueAt(770), s, "settle: only during the measured hold, after one second")
+      check(!dueAt(500, firstFrame = VoiceoverStallWatch.UNSET), s, "settle: a held sample cannot provide the first moving frame")
+      check(!dueAt(500, null), s, "settle: a missing sample interval or buffering cannot extend a frame")
+      fun picture(ageMs: Long, end: Long? = next) = VoiceoverTiming.pictureMs(pts, shown, shown + ageMs * 1_000_000, 33.3, end)
+      same(s, "a release with one lagging reading preserves observed time", picture(400, clock(400, 24_300).endUs), 24_300.0)
+      same(s, "a release within a measured hold keeps the full elapsed interval", picture(500), 24_500.0)
+      same(s, "a held frame never advances past the next sample", picture(900), 24_770.0)
+      same(s, "no measured hold uses ordinary drift detection", picture(500, null), 24_033.3)
+      val watch = VoiceoverStallWatch(30.0)
+      check(!watch.tick(picture(500), 24_000.0, 500.0) && !watch.tick(picture(583), 24_000.0, 583.0), s, "watch: a confirmed source hold stays on time")
+      check(!watch.tick(picture(830), 24_000.0, 830.0) && watch.tick(picture(913), 24_000.0, 913.0), s, "watch: a missed successor still stalls after two drifted ticks")
+    }
     // Pixel 6a, a 20 s take: frame-based anchors moved 71.6 → 87.8 ms (one vsync) and the
     // player's position ran 37–47 ms behind them; the picture model sees only the vsync.
     check(!VoiceoverTiming.drifted(VoiceoverTiming.pictureMs(500_000, 87_800_000 + 500_000_000, 600_000_000, 33.3), 0.0, (600_000_000 - 71_600_000) / 1e6, 30.0),

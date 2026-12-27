@@ -96,6 +96,11 @@ above apply, with these differences:
   move the line at once, which fails the take. So on Android a gap in the input fails a take from
   about 7 ms; a shorter one is absorbed, and the following audio moves back to the line over
   about a second. The preview logs each step (`Voiceover input clock stepped … ms`).
+- **Paused position.** Narration starts from the player clock. When the source frame grid
+  would move a paused video seek back more than 50 ms, the player seeks to the requested
+  whole millisecond. Media3 can show the next picture during a long gap. Seeking again to
+  that picture still has to move the clock. Active drags, generated stills and the canvas
+  grid used for fast video keep their existing alignment.
 - **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and each
   moving frame's release time (`VideoFrameMetadataListener`) plus `DISPLAY_LATENCY_NS` (release
   to screen) estimates the anchor in `voiceover/VoiceoverRecorder.kt`. As playback starts, Media3
@@ -116,9 +121,23 @@ above apply, with these differences:
   that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
   row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two
   dropped frames can put one tick 50–70 ms off. The release is checked the same way (drifted
-  now and on the last tick) rather than against iOS's one frame. A frame is expected to stay up
-  100 ms at most: a clip slowed to 0.25× holds each frame 133 ms, which uses 33 ms of the
-  tolerance and can be cancelled as stalled (Pulse's speed menu stops at 0.5×).
+  now and on the last tick) rather than against iOS's one frame.
+  The usual frame-gap estimate is capped at 100 ms. On Android, after the first moving frame,
+  a local source timestamp check can establish a longer hold for that exact frame. Each
+  watchdog tick and the release check compare how far the player has advanced since the
+  picture appeared with how long it has been visible. If the player has advanced and the
+  difference is at most 83 ms, the recorder can follow the hold up to the next sample or
+  clip end. A brief mismatch limits the take to progress confirmed by both clocks. Once the
+  picture is 166 ms old, a player clock lag of 166 ms or more cancels the take even if
+  Media3 still reports playing. The released frames remain the sync reference.
+  If the hold covers the settling deadline, the anchor uses the real releases already collected.
+  A paused seek can already have shown the next sample before Record. When a local probe
+  identifies that exact picture and its successor, the first new release can take longer than
+  one second. Allow up to 250 ms beyond the measured interval while the player clock advances
+  within 250 ms of elapsed time, capped at 1.6 s after the press. That leaves time for settling
+  inside the three-second microphone buffer. Buffering, a stopped clock or a header duration
+  alone gets no extension. Every moving take still needs an actual release for sync.
+  See [Android preview diagnostics](../../../docs/testing/android-preview.md).
 - **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
   (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
   microphone with a status error, as an AVAudioSession interruption or route change does on iOS.

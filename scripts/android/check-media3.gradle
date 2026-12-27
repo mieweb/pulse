@@ -1,0 +1,27 @@
+// Run with -I from the generated Android project. The two AARs report the same library version.
+if (gradle.parent != null) return
+
+gradle.projectsEvaluated {
+    def app = rootProject.project(':app')
+    def stock = app.findProperty('pulseUseStockMedia3') == 'true'
+    def expected = stock
+        ? '588592baec110837c33ce0c82bb76464203e6b0621177bbe5d88779001a6f1ed'
+        : '15af6e8b67fcbd94c4b74688381381f5bfb80dfc35cdc5426af3b946c4a857fe'
+
+    app.tasks.register('checkMedia3') {
+        doLast {
+            ['debugRuntimeClasspath', 'releaseRuntimeClasspath'].each { name ->
+                def files = app.configurations.getByName(name).incoming.artifactView {
+                    componentFilter { id ->
+                        id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                            id.group == 'androidx.media3' && id.module == 'media3-exoplayer'
+                    }
+                }.files
+                def aar = files.singleFile
+                def hash = java.security.MessageDigest.getInstance('SHA-256').digest(aar.bytes).encodeHex()
+                println "${name} ExoPlayer SHA-256 ${hash}"
+                if (hash.toString() != expected) throw new GradleException("Unexpected ExoPlayer in ${name}")
+            }
+        }
+    }
+}

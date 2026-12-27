@@ -39,6 +39,7 @@ import {
   type BeatLayout,
 } from './voiceover-timing';
 import type { PreviewTransport } from './use-preview-transport';
+import { voiceoverError } from './voiceover-error';
 import { voiceoverPreviewWindow } from './voiceover-preview-window';
 import { appStateInterrupts, VoiceoverSession, type VoiceoverPhase } from './voiceover-session';
 
@@ -190,8 +191,9 @@ export function useVoiceover(
       },
       start: async () => {
         // A fling or unfinished seek cannot race the native capture/playback anchor.
-        if (ctl.dragging || ctl.afterBuild != null || ctl.seeking())
-          throw new Error('Let the timeline settle, then hold to record.');
+        if (ctl.dragging) throw new Error('Finish moving the playhead, then tap Retry.');
+        if (ctl.afterBuild != null || ctl.seeking())
+          throw new Error('The preview is still finding your spot. Wait a moment, then tap Retry.');
         const { extend, allowOverrun } = recording.current;
         const begin = () =>
           extend?.holdPicture
@@ -292,7 +294,7 @@ export function useVoiceover(
         if (next === 'recording' && extend) ctl.beginBeatRecording(extend.startMs, extend.endMs);
         setVoiceoverQueuePaused(next === 'starting' || next === 'recording' || next === 'saving');
         setPhase(next);
-        setError(failure ? userMessage(failure, 'Try again.', 'record voiceover') : null);
+        setError(failure ? voiceoverError(failure, ctl.getPlayheadMs()) : null);
       },
     });
     session.current = current;
@@ -424,7 +426,13 @@ export function useVoiceover(
       }
     } catch (failure) {
       if (session.current === mic)
-        setError(userMessage(failure, 'Try again.', `${direction} voiceover`));
+        setError(
+          userMessage(
+            failure,
+            `Pulse couldn’t ${direction} this take. Try again.`,
+            `${direction} voiceover`,
+          ),
+        );
     } finally {
       if (future.current === receipts) {
         writingMix.current = false;

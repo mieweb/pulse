@@ -187,6 +187,22 @@ it('rearms the microphone when retrying an unsaved take after an interruption', 
   expect(session.phase).toBe('ready');
 });
 
+it('reports a microphone failure separately when the interrupted save has already succeeded', async () => {
+  const { ports, session } = setup();
+  await session.prepare();
+  ports.save.mockRejectedValueOnce(new Error('disk full'));
+  session.press(22000);
+  await session.release();
+  session.interrupt(new Error('background'));
+  const cause = new Error('input unavailable');
+  ports.prepare.mockRejectedValueOnce(cause);
+  await session.retry();
+  expect(ports.changed).toHaveBeenLastCalledWith('failed', { stage: 'prepare', cause });
+  expect(session.canRetrySave).toBe(false);
+  await session.retry();
+  expect(ports.save).toHaveBeenCalledTimes(2);
+});
+
 it('waits for an interrupted save to finish before retrying and does not save it twice', async () => {
   const { ports, session } = setup();
   const saving = deferred<void>();
@@ -356,7 +372,10 @@ it('does not replace a newer interruption with a stale retry rearm failure', asy
   prepared.reject(new Error('stale microphone error'));
   await retry;
   expect(session.phase).toBe('failed');
-  expect(ports.changed).toHaveBeenLastCalledWith('failed', interruption);
+  expect(ports.changed).toHaveBeenLastCalledWith('failed', {
+    stage: 'interrupt',
+    cause: interruption,
+  });
 });
 
 it('lets the microphone permission dialog finish on both platforms', () => {

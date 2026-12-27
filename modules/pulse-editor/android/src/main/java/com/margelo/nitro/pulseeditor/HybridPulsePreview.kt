@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -31,10 +32,20 @@ import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import com.margelo.nitro.pulseeditor.merge.Merge
+import com.margelo.nitro.pulseeditor.merge.MergePlan
 import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
 import com.margelo.nitro.pulseeditor.preview.PreviewRate
 import com.margelo.nitro.pulseeditor.preview.PreviewFrames
+import com.margelo.nitro.pulseeditor.preview.PreviewProgress
+import com.margelo.nitro.pulseeditor.preview.PreviewPlayback
+import com.margelo.nitro.pulseeditor.preview.PreviewSource
+import com.margelo.nitro.pulseeditor.preview.SourceFrameProbe
+import com.margelo.nitro.pulseeditor.preview.SourceFrameWindow
+import com.margelo.nitro.pulseeditor.preview.confirmsSeek
+import com.margelo.nitro.pulseeditor.preview.holdEndUs
+import com.margelo.nitro.pulseeditor.preview.nextMotionUs
+import com.margelo.nitro.pulseeditor.preview.previewClockMs
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverHost
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverRecorder
 import kotlin.math.abs
@@ -49,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,7 +124,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private class Slot(
     val startMs: Double, val durationMs: Double, val trimStartMs: Double, val speed: Double, val fps: Double,
     val clip: MergeClip, val size: VideoSize?, val layerOk: Boolean,
-  )
+  ) {
+    val motionMs = durationMs - MergePlan.holdMs(clip)
+  }
   private var slots: List<Slot> = emptyList()
   private fun clipStartsMs() = DoubleArray(slots.size) { slots[it].startMs }
   private var ready = false
@@ -135,6 +149,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private var awaitingFirstFrame = false
   private var awaitingSwap = false
   private var warnedUnmatched = false
+  private var playback: PreviewPlayback? = null
+  private var bufferingNs: Long? = null
+  private var probeJob: Job? = null
+  private var seekWindow: SourceFrameWindow? = null
+  private var holdWindow: SourceFrameWindow? = null
 
   /** Frames on their way to the view (timeline time and release time), oldest first. */
   private val inFlight = ArrayDeque<Pair<Long, Long>>()
@@ -156,7 +175,6 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private var compositionScrub = false
   /** The drag layer is up (from a drag's start until the composition shows where it ended). */
   private var dragging = false
-  private var dragEndNs = 0L
   /** The drag layer's latest target: its clip, the source frame asked for, and that frame's timeline time. */
   private var dragClip = -1
   private var dragSourceUs = C.TIME_UNSET
@@ -164,15 +182,38 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   /** The frame the drag layer last drew (its clip and source time). */
   private var layerClip = -1
   private var layerPtsUs = C.TIME_UNSET
-  // A seek that never showed: resolved with where the picture is (the layer's target while it's up).
-  private val seekTimeout = Runnable { finishSeeks(if (dragging) dragTimelineMs else playbackRate.toTimeline(player?.currentPosition ?: 0L).toDouble()) }
+  // The final seek can supersede the last drag position. After release, reporting that old
+  // position makes JS retry the same seek and leaves the drag layer blocking narration.
+  private val seekTimeout = Runnable {
+    val positionMs = playbackRate.toTimeline(player?.currentPosition ?: 0L)
+    val onLayer = scrubbing && dragging
+    val target = if (onLayer) (dragTimelineMs * 1000).roundToLong() else seekTargetUs
+    context.logPreviewDiagnostic("seekTimeout targetUs=$target shownUs=$lastFrameUs positionMs=$positionMs " +
+      "layerUs=$layerPtsUs fresh=${lastFrameReleaseNs > seekStartNs} scrubbing=$scrubbing dragging=$dragging " +
+      "playing=${player?.isPlaying == true} state=${player?.playbackState ?: -1}")
+    finishSeeks(PreviewFrames.timeoutPositionMs(scrubbing, dragging, dragTimelineMs, positionMs))
+  }
 
+  // A held picture can outlast many progress updates. Sample the player independently.
+  private val progress = PreviewProgress()
   private val ticker = object : Runnable {
+    fun schedule() {
+      main.postAtTime(this, progress.nextAt(SystemClock.uptimeMillis(), voiceover.active))
+    }
+
     override fun run() {
       val p = player ?: return
       if (p.isPlaying) {
-        onTime(shownTimeMs(p), true)
-        main.postDelayed(this, TICK_MS)
+        val position = timelinePosition(p)
+        if (playback?.probeDue(System.nanoTime(), position, voiceover.active) == true) {
+          // A paused exact seek may already have shown a future sample. At recording startup
+          // look up its successor, not the picture already drawn ahead of the player clock.
+          val at = if (voiceover.waitingForMotion && lastFrameUs >= 0) lastFrameUs else position * 1000
+          probeSource(at, seek = false)
+        }
+        val ms = clockMs(p)
+        if (progress.shouldReport(ms, voiceover.active)) onTime(ms, true)
+        schedule()
       }
     }
   }
@@ -180,12 +221,32 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private val listener = object : Player.Listener {
     override fun onIsPlayingChanged(isPlaying: Boolean) {
       val p = player ?: return
+      if (isPlaying) startPlayback(p) else endPlayback()
       voiceover.onPlayingChanged(isPlaying)
       main.removeCallbacks(ticker)
-      if (isPlaying) main.postDelayed(ticker, TICK_MS)
       texture.playing = isPlaying
       // Replacing the composition can buffer briefly. It still intends to play at the new rate.
-      if (isPlaying || !waitingForRate(p)) onTime(shownTimeMs(p), isPlaying)
+      if (isPlaying || !waitingForRate(p)) {
+        val ms = clockMs(p)
+        if (isPlaying) {
+          progress.start(SystemClock.uptimeMillis(), ms)
+          ticker.schedule()
+        }
+        onTime(ms, isPlaying)
+      }
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+      val p = player ?: return
+      if (playbackState == Player.STATE_BUFFERING) {
+        if (p.playWhenReady) bufferingNs = System.nanoTime()
+      } else {
+        bufferingNs?.let {
+          context.logPreviewDiagnostic("buffering positionMs=${timelinePosition(p)} elapsedMs=${(System.nanoTime() - it) / 1_000_000} state=$playbackState")
+        }
+        bufferingNs = null
+        if (playbackState == Player.STATE_READY) checkSparseSeek()
+      }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -196,13 +257,14 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       else if (!p.isPlaying && !waitingForRate(p)) {
         // A real pause/end during buffering may not raise another isPlaying change.
         changingRate = false
-        onTime(shownTimeMs(p), false)
+        onTime(clockMs(p), false)
       }
     }
 
     override fun onPlayerError(error: PlaybackException) {
       normalRateFrame?.completeExceptionally(error)
       normalRateFrame = null
+      context.logPreviewDiagnostic("playerError code=${error.errorCode} shownUs=$lastFrameUs")
       Log.w("PulseEditor", "Preview failed: ${error.errorCodeName}", error)
       onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, error.message ?: error.errorCodeName))
     }
@@ -219,6 +281,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     main.post {
       if (generation != compositionGeneration) return@post
       val timelineUs = rate.toTimeline(presentationTimeUs)
+      playback?.release(timelineUs, releaseTimeNs)
       inFlight.addLast(timelineUs to releaseTimeNs)
       while (inFlight.size > 16) inFlight.removeFirst()
       voiceover.onFrame(timelineUs, releaseTimeNs)
@@ -295,15 +358,15 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           list.map { clip -> probe(clip.uri) }.also(::logDecoders)
         }
         // Narration lanes, as merge mixes them (none when muted); each take file probed once.
-        val pictureUs = list.zip(media).sumOf { (c, m) -> (com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m) * 1000).roundToLong() }
+        val pictureUs = list.zip(media).sumOf { (c, m) -> (MergePlan.timelineMs(c, m) * 1000).roundToLong() }
         val narration = Merge.narration(context, options, pictureUs) { probe(it) }
         val fileDurationsUs = narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
           .associateWith { uri -> ((probes[uri]?.durationMs ?: -1.0) * 1000).roundToLong() }.filterValues { it > 0 }
         val makeComposition = PreviewComposition.prepare(context, list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
-          val length = com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m)
-          val trimStartMs = com.margelo.nitro.pulseeditor.merge.MergePlan.windowUs(c, m)?.let { it.first / 1000.0 } ?: 0.0
+          val length = MergePlan.timelineMs(c, m)
+          val trimStartMs = MergePlan.windowUs(c, m)?.let { it.first / 1000.0 } ?: 0.0
           val v = m.video
           // The layer is a plain player on a TextureView: no tone mapping (HDR, 10-bit), quarter turns only.
           val layerOk = (c.holdEndMs ?: 0.0) <= 0 && v != null && v.transfer == Transfer.SDR && v.bitDepth <= 8 && c.rotation.roundToInt() % 90 == 0
@@ -336,6 +399,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   }
 
   private fun setComposition(p: CompositionPlayer, composition: Composition, rate: PreviewRate, timelineMs: Long) {
+    endPlayback()
+    clearProbe()
     val first = p.playbackState == Player.STATE_IDLE
     inFlight.clear()
     compositionSetNs = System.nanoTime()
@@ -354,6 +419,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     p.setComposition(composition, position)
     p.setVideoFrameMetadataListener(framesForRate(rate, generation))
     if (p.playbackState == Player.STATE_IDLE) p.prepare()
+    if (p.isPlaying && playback == null) startPlayback(p)
+    // Replacing the composition invalidates the old probe but may retain the same paused seek.
+    else probePausedSeek(p)
   }
 
   override fun setPlaybackRate(rate: Double) {
@@ -397,7 +465,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   /**
    * Bench: the decoder ExoPlayer's default selector puts first for each clip codec, once per
-   * rebuild. CompositionPlayer exposes no AnalyticsListener, so this is the first candidate its
+   * rebuild. This is the first candidate its
    * video renderer tries (MediaCodecSelector.DEFAULT), not a report of the one that initialised.
    */
   private fun logDecoders(media: List<ProbeResult>) {
@@ -436,6 +504,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     .build()
     .also { p ->
       p.addListener(listener)
+      p.addAnalyticsListener(PreviewAnalytics(context))
       player = p
       attachSurface()
     }
@@ -469,7 +538,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         repeat(match + 1) { inFlight.removeFirst() }
       }
       inFlight.isNotEmpty() -> inFlight.removeFirst()
-      else -> return
+      else -> {
+        playback?.draw(System.nanoTime(), match, null)
+        return
+      }
     }
     if (match < 0 && !warnedUnmatched) {
       warnedUnmatched = true
@@ -479,6 +551,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     lastFrameUs = presentationTimeUs
     lastFrameReleaseNs = releaseTimeNs
     val shownNs = System.nanoTime()
+    playback?.draw(shownNs, match, presentationTimeUs)
     val afterShown = REFRESH_MARGIN_MS
     if (awaitingFirstFrame) {
       awaitingFirstFrame = false
@@ -498,29 +571,24 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       val swapMs = (shownNs - compositionSetNs) / 1e6
       main.postDelayed({ lastSwapMs = swapMs }, afterShown)
     }
-    if (seekTargetUs != C.TIME_UNSET && presentationTimeUs >= seekTargetUs - 1_000 && presentationTimeUs < seekTargetUs + frameUs()) {
+    if (seekTargetUs != C.TIME_UNSET && (!dragging || releaseTimeNs > seekStartNs) &&
+      matchesSeek(seekTargetUs, presentationTimeUs)) {
       lastSeekMs = (shownNs - seekStartNs) / 1e6
       val target = seekTargetUs
+      val started = seekStartNs
       // Bench: the split of this seek (released = Media3's release time of the matched frame, in
       // the System.nanoTime domain; shown = when it reached the view).
       val releasedMs = if (releaseTimeNs == C.TIME_UNSET) "?" else "${((releaseTimeNs - seekStartNs) / 1e6).roundToInt()}"
       Log.i("PulseEditor", "preview seek target=${target / 1000} released=+$releasedMs shown=+${lastSeekMs.roundToInt()}")
       // Told once it's up, unless a newer seek replaced the target meanwhile.
       main.postDelayed({
-        if (generation == compositionGeneration && seekTargetUs == target) finishSeeks(presentationTimeUs / 1000.0)
+        // Recheck the paused window if the drag ended while this frame was reaching the screen.
+        if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started &&
+          matchesSeek(target, presentationTimeUs))
+          finishSeeks(presentationTimeUs / 1000.0)
       }, afterShown)
     }
-    // The composition is back on the drag's end frame (or playing on from it): take the layer down
-    // once that frame is up.
-    if (dragging && !scrubbing && releaseTimeNs != C.TIME_UNSET && releaseTimeNs > dragEndNs &&
-      (seekTargetUs == C.TIME_UNSET || (presentationTimeUs >= seekTargetUs - 1_000 && presentationTimeUs < seekTargetUs + frameUs()))) {
-      main.postDelayed({
-        if (dragging && !scrubbing) {
-          dragging = false
-          drag.hide()
-        }
-      }, afterShown)
-    }
+    checkSparseSeek()
     // A frame that reaches the view while paused with no seek waiting (released before a pause and
     // drawn after it, or an edit swapped in): the reported time follows the picture, so the playhead
     // doesn't sit a frame or two behind it until the next seek or play. Not under the drag layer:
@@ -529,12 +597,17 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       main.postDelayed({
         val p = player
         if (generation == compositionGeneration && p != null && !p.isPlaying && !waitingForRate(p) &&
-          seekTargetUs == C.TIME_UNSET && !dragging) onTime(presentationTimeUs / 1000.0, false)
+          seekTargetUs == C.TIME_UNSET && !dragging) onTime(clockMs(p), false)
       }, afterShown)
     }
   }
 
-  private fun frameUs(): Long = (1_000_000 / options.fps.coerceAtLeast(1.0)).toLong()
+  private fun matchesSeek(targetUs: Long, shownUs: Long, reuse: Boolean = false): Boolean {
+    val slot = slotAt(targetUs / 1000.0) ?: return false
+    val endUs = ((slot.startMs + slot.durationMs) * 1000).roundToLong()
+    return PreviewFrames.matchesSeek(targetUs, shownUs, endUs, slot.fps, slot.speed, options.fps, reuse,
+      paused = !scrubbing && player?.playWhenReady != true)
+  }
 
   /**
    * Where the frame showing at `timeMs` starts on the timeline. What plays (and what merge
@@ -554,17 +627,96 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   private fun finishSeeks(timeMs: Double) {
     main.removeCallbacks(seekTimeout)
+    if (seekTargetUs != C.TIME_UNSET && playback == null) clearProbe()
     seekTargetUs = C.TIME_UNSET
+    // Once the finger is up, even a timed-out seek belongs to the composition. Retire the
+    // overlay before waking callers so the recorder can use the same clock as the preview.
+    if (dragging && !scrubbing) {
+      dragging = false
+      drag.hide()
+    }
     val waiting = pendingSeeks.toList()
     pendingSeeks.clear()
     waiting.forEach { it.resolve(timeMs) }
     val p = player
-    onTime(timeMs, p != null && (p.isPlaying || waitingForRate(p)))
+    onTime(if (p?.isPlaying == true) clockMs(p) else timeMs, p != null && (p.isPlaying || waitingForRate(p)))
   }
 
-  /** The time of the frame on screen, else the player's position (before the first frame). */
-  private fun shownTimeMs(p: CompositionPlayer): Double =
-    if (lastFrameUs != C.TIME_UNSET) lastFrameUs / 1000.0 else playbackRate.toTimeline(p.currentPosition).toDouble()
+  private fun timelinePosition(p: CompositionPlayer) = playbackRate.toTimeline(p.currentPosition)
+
+  private fun clockMs(p: CompositionPlayer): Double =
+    previewClockMs(timelinePosition(p), lastFrameUs, durationMs, p.isPlaying, p.playbackState == Player.STATE_ENDED)
+
+  private fun startPlayback(p: CompositionPlayer) {
+    clearProbe()
+    playback = PreviewPlayback(timelinePosition(p), System.nanoTime())
+  }
+
+  private fun endPlayback() {
+    val segment = playback ?: return
+    playback = null
+    val p = player ?: return
+    context.logPreviewDiagnostic(segment.summary(timelinePosition(p), System.nanoTime(), playbackRate, p.playbackState))
+    clearProbe()
+  }
+
+  private fun clearProbe() {
+    probeJob?.cancel()
+    probeJob = null
+    seekWindow = null
+    holdWindow = null
+  }
+
+  private fun probePausedSeek(p: CompositionPlayer) {
+    if (seekTargetUs != C.TIME_UNSET && !p.playWhenReady && !scrubbing) probeSource(seekTargetUs, seek = true)
+  }
+
+  /** Only probe a slow seek or a long gap. No I/O on the UI thread, no decoding, no file names
+   * in the log. A newer seek, play period, composition or view disposal invalidates this read. */
+  private fun probeSource(targetUs: Long, seek: Boolean) {
+    val index = slotIndexAt(targetUs / 1000.0)
+    val slot = slots.getOrNull(index) ?: return
+    if (slot.size == null) return
+    val source = PreviewSource(slot.startMs, slot.motionMs, slot.trimStartMs, slot.speed)
+    val sourceUs = source.sourceUs(targetUs) ?: return
+    probeJob?.cancel()
+    probeJob = scope.launch {
+      if (seek) delay(180)
+      val window = withContext(Dispatchers.IO) { SourceFrameProbe.read(context.applicationContext, slot.clip.uri, sourceUs) }
+      val timeline = window?.let(source::timeline)
+      val p = player ?: return@launch
+      context.logPreviewDiagnostic("sampleWindow clip=$index seek=$seek targetUs=$targetUs sourceUs=$sourceUs " +
+        "fps=${slot.fps} speed=${slot.speed} sourceBeforeUs=${window?.beforeUs ?: -1} sourceAfterUs=${window?.afterUs ?: -1} " +
+        "sourceEndUs=${window?.endUs ?: -1} beforeUs=${timeline?.beforeUs ?: -1} afterUs=${timeline?.afterUs ?: -1} " +
+        "shownUs=$lastFrameUs positionMs=${timelinePosition(p)} fresh=${lastFrameReleaseNs > seekStartNs}")
+      if (seek) {
+        seekWindow = timeline
+        checkSparseSeek()
+      } else {
+        holdWindow = timeline
+      }
+    }
+  }
+
+  private fun checkSparseSeek() {
+    val window = seekWindow ?: return
+    val p = player ?: return
+    val target = seekTargetUs
+    val started = seekStartNs
+    val generation = compositionGeneration
+    fun confirmed() = !scrubbing && !p.playWhenReady && p.playbackState == Player.STATE_READY &&
+      window.confirmsSeek(target, timelinePosition(p), lastFrameUs, lastFrameReleaseNs > started) &&
+      slotAt(lastFrameUs / 1000.0) === slotAt(target / 1000.0)
+    if (target == C.TIME_UNSET || !confirmed()) return
+    seekWindow = null
+    main.postDelayed({
+      if (generation == compositionGeneration && seekTargetUs == target && seekStartNs == started && confirmed()) {
+        lastSeekMs = (System.nanoTime() - started) / 1e6
+        context.logPreviewDiagnostic("sampleSeek targetUs=$target shownUs=$lastFrameUs elapsedMs=${lastSeekMs.roundToInt()}")
+        finishSeeks(target / 1000.0)
+      }
+    }, REFRESH_MARGIN_MS)
+  }
 
   /**
    * The composition shows the frame a seek to `target` ms lands on (the first frame starting at or
@@ -573,25 +725,24 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
    * rate, within one of its source frames: two can start inside one canvas frame, and the later one
    * (the clip's last frame, drawn by a rebuild at the end) isn't the one the seek lands on (#32).
    */
-  private fun compositionShows(target: Long): Boolean {
+  private fun compositionShows(p: CompositionPlayer, target: Long): Boolean {
     val shown = lastFrameUs
-    val window = slotAt(target.toDouble())?.takeIf { spedPastCanvas(it) }?.let { (1_000_000 / it.fps / it.speed).toLong() } ?: frameUs()
+    // A seek inside a gap may already show this picture with the player clock still far earlier.
+    if (!scrubbing && !p.playWhenReady && abs(timelinePosition(p) - target) > 1) return false
     return seekTargetUs == C.TIME_UNSET && shown != C.TIME_UNSET && lastFrameReleaseNs != C.TIME_UNSET &&
-      lastFrameReleaseNs > compositionMovedNs && shown >= target * 1000 - 1_000 && shown < target * 1000 + window
+      lastFrameReleaseNs > compositionMovedNs && matchesSeek(target * 1000, shown, reuse = true)
   }
 
   private fun startSeek(p: CompositionPlayer, target: Long) {
     // Already showing that frame, with no seek on its way: nothing new will be drawn (and the drag
     // layer over it, showing the same frame, can come down).
-    if (!p.isPlaying && compositionShows(target)) {
+    if (!p.isPlaying && compositionShows(p, target)) {
       lastSeekMs = 0.0
-      if (dragging && !scrubbing) {
-        dragging = false
-        drag.hide()
-      }
       finishSeeks(lastFrameUs / 1000.0)
       return
     }
+    endPlayback()
+    clearProbe()
     seekTargetUs = target * 1000
     seekStartNs = System.nanoTime()
     compositionMovedNs = seekStartNs
@@ -615,6 +766,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     }
     lastSentMs = position
     p.seekTo(position)
+    if (p.isPlaying && playback == null) startPlayback(p)
+    else probePausedSeek(p)
   }
 
   private fun slotAt(timeMs: Double): Slot? = slots.lastOrNull { it.startMs <= timeMs + 0.001 }
@@ -633,10 +786,19 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     override val player: Player? get() = this@HybridPulsePreview.player
     override val durationMs: Double get() = this@HybridPulsePreview.durationMs
     override val fps: Double get() = options.fps
-    override fun settled(): Boolean {
-      val state = player?.playbackState
-      return playbackRate == PreviewRate.NORMAL && ready && build?.isActive != true && !changed && seekTargetUs == C.TIME_UNSET && !awaitingSwap &&
-        !scrubbing && !dragging && (state == Player.STATE_READY || state == Player.STATE_ENDED)
+    override fun sourceHoldEndUs(framePtsUs: Long) = holdWindow?.holdEndUs(framePtsUs)
+    override fun nextMotionUs(startMs: Double): Long? {
+      if (lastFrameReleaseNs <= compositionMovedNs || slotAt(startMs) !== slotAt(lastFrameUs / 1000.0)) return null
+      return holdWindow?.nextMotionUs(lastFrameUs)
+    }
+    override fun logDiagnostic(line: String) = context.logPreviewDiagnostic(line)
+    override fun recordingBlocker(): String? = when {
+      playbackRate != PreviewRate.NORMAL -> "Restoring normal speed."
+      !ready || build?.isActive == true || changed || awaitingSwap -> "Loading the edited picture."
+      scrubbing || dragging || seekTargetUs != C.TIME_UNSET -> "Waiting for the selected frame."
+      player?.playbackState == Player.STATE_BUFFERING -> "Buffering video."
+      player?.playbackState != Player.STATE_READY && player?.playbackState != Player.STATE_ENDED -> "Player unavailable."
+      else -> null
     }
     override fun time(timeMs: Double, playing: Boolean) = onTime(timeMs, playing)
     override fun status(error: String?) = onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, error))
@@ -746,8 +908,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         } else dragSeek(t)
         return@post
       }
-      // Whole milliseconds, rounded down: the first frame at or after it is the one starting there.
-      val target = kotlin.math.floor(frameStartMs(t)).toLong()
+      // Keep the canvas's last drawable frame and generated stills on their existing grids.
+      val frameMs = kotlin.math.floor(frameStartMs(t)).toLong()
+      val slot = slotAt(t)
+      val target = if (!p.playWhenReady && slot?.size != null && !spedPastCanvas(slot) && t < slot.startMs + slot.motionMs)
+        PreviewFrames.pausedTargetMs(t, frameMs) else frameMs
       // Every seek goes to the player at once (in scrubbing mode it keeps only the latest);
       // callers all resolve when the latest target is on screen.
       pendingSeeks += promise
@@ -773,9 +938,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           this.scrubbing = false
           return@post
         }
-        val from = if (dragging) dragTimelineMs else shownTimeMs(p)
+        val from = if (dragging) dragTimelineMs else clockMs(p)
         if (layerCan(from)) {
           // A composition seek on its way (the last drag's hand-off) would land mid-drag: the drag replaces it.
+          clearProbe()
           seekTargetUs = C.TIME_UNSET
           dragging = true
           drag.arm()
@@ -789,11 +955,12 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         // Let go: the composition goes to where the drag ended (a seek() that follows replaces
         // this target), also when the layer's first frame never came; the layer stays up until
         // that frame is on screen.
-        dragEndNs = System.nanoTime()
         if (compositionScrub) {
           compositionScrub = false
-          compositionMovedNs = dragEndNs
+          compositionMovedNs = System.nanoTime()
           p.setScrubbingModeEnabled(false)
+          // A seek sent during the drag skipped the probe. The final seek can be queued behind it.
+          probePausedSeek(p)
         } else startSeek(p, kotlin.math.floor(frameStartMs(dragTimelineMs)).toLong())
       }
     }
@@ -886,8 +1053,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       val releasedMs = if (releaseNs == C.TIME_UNSET) "?" else "${((releaseNs - seekStartNs) / 1e6).roundToInt()}"
       Log.i("PulseEditor", "preview drag seek target=${dragTimelineMs.roundToInt()} released=+$releasedMs shown=+${lastSeekMs.roundToInt()}")
       val target = dragSourceUs
+      val started = seekStartNs
       main.postDelayed({
-        if (dragSourceUs == target && scrubbing && pendingSeeks.isNotEmpty()) finishSeeks(timeMs)
+        if (dragging && scrubbing && seekStartNs == started && dragClip == clip &&
+          dragSourceUs == target && pendingSeeks.isNotEmpty()) finishSeeks(timeMs)
       }, REFRESH_MARGIN_MS)
     }
   }
@@ -947,6 +1116,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   override fun onDropView() {
     main.post {
       dropped = true
+      endPlayback()
       normalRateFrame?.cancel()
       normalRateFrame = null
       voiceover.onDrop()
@@ -974,7 +1144,6 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   }
 
   private companion object {
-    const val TICK_MS = 80L
     const val SEEK_TIMEOUT_MS = 3_000L
     /** A screen refresh and a bit: from a frame reaching the view to it being on screen. */
     const val REFRESH_MARGIN_MS = 20L

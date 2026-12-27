@@ -73,8 +73,8 @@ export function previewBuildFailed(status: PreviewStatus | null): boolean {
 
 /**
  * Owns the preview's handle and keeps the playhead on the UI thread:
- * - playing: `onTime` (~12 Hz) anchors the playhead and a frame callback moves it at wall-clock
- *   playback speed between reports (independent of the edits baked into the timeline);
+ * - playing: Android follows changed positions from the native player clock. iOS and narration
+ *   advance between reports at wall-clock playback speed;
  * - scrubbing or trimming: the frame callback hands JS at most one new target per frame, and JS
  *   keeps one seek in flight, the newest waiting (the engine chases the latest one natively too).
  * Nothing on JS runs per frame. Also sets the audio session for playback (sound with the silent
@@ -87,6 +87,7 @@ export function usePreviewTransport(
   automaticPictureInPicture = false,
 ) {
   const pictureInPicture = automaticPictureInPicture && active && !recordingSession;
+  const followPlayer = Platform.OS === 'android' && !recordingSession;
   // The recording session uses the microphone's real-time clock, regardless of the viewing preference.
   const defaultRate = recordingSession ? 1 : selectedRate;
   const timeMs = useSharedValue(0);
@@ -614,7 +615,12 @@ export function usePreviewTransport(
       }
     } else {
       const end = recordingEnd.get();
-      if (end != null || playingNow.get()) {
+      if (end == null && followPlayer && playingNow.get()) {
+        // Media3 can be playing while its clock is still stationary after a seek. Predicting
+        // ahead here makes the ruler jump back when the next player report arrives.
+        const position = Math.min(totalMs.get(), anchorMs.get());
+        if (position !== timeMs.get()) timeMs.set(position);
+      } else if (end != null || playingNow.get()) {
         const rate = end == null ? playbackRate.get() : 1;
         timeMs.set(
           Math.min(end ?? totalMs.get(), anchorMs.get() + (Date.now() - anchorAt.get()) * rate),

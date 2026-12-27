@@ -173,10 +173,11 @@ export function VoiceoverControls({
         />
       ),
   );
+  const announcement = error || voiceover.notice;
   useEffect(() => {
-    if (Platform.OS === 'ios' && voiceover.notice)
-      AccessibilityInfo.announceForAccessibility(voiceover.notice);
-  }, [voiceover.notice]);
+    if (Platform.OS === 'ios' && announcement)
+      AccessibilityInfo.announceForAccessibility(announcement);
+  }, [announcement]);
   const timingChoice = (thisBeat: boolean) => {
     const selected = thisBeat === extendBeat;
     const label = thisBeat ? 'This beat' : 'Across beats';
@@ -344,9 +345,11 @@ export function VoiceoverControls({
       <View style={styles.recordingRow}>
         {phase === 'failed' ? (
           <Pressable
+            testID="voiceover.retry"
             onPress={voiceover.retry}
             accessibilityRole="button"
             accessibilityLabel="Retry narration"
+            accessibilityHint={error ?? undefined}
             style={[styles.record, styles.shortcut, { backgroundColor: theme.backgroundElement }]}>
             <Text
               maxFontSizeMultiplier={MaxTextScale}
@@ -437,7 +440,11 @@ export function VoiceoverControls({
           <Text
             maxFontSizeMultiplier={MaxTextScale}
             accessibilityLiveRegion="polite"
-            style={[styles.hint, { color: recording ? theme.text : theme.textSecondary }]}>
+            style={[
+              styles.hint,
+              !!error && styles.error,
+              { color: recording || error ? theme.text : theme.textSecondary },
+            ]}>
             {message}
           </Text>
         </ScrollView>
@@ -532,5 +539,6 @@ const styles = StyleSheet.create({
   recordText: { fontSize: 15, fontWeight: '600', textAlign: 'center', flexShrink: 1 },
   message: { maxHeight: 78, flexGrow: 0 },
   hint: { fontSize: 11, textAlign: 'center' },
+  error: { fontSize: 13, fontWeight: '500' },
   dim: { opacity: 0.35 },
 });

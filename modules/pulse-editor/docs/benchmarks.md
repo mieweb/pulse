@@ -193,6 +193,27 @@ Bench mode `preview`, as described under [`<PulsePreview>` → Tested](methods.m
 
 Every miss is in the 2× clip (the sped-up-clip quirk).
 
+### Returning to the frame before a cut on Android
+
+On 2026-12-26 a native preview harness on a Galaxy S26 Ultra (Android 16, Media3 1.11.1) compared Pulse's separate picture and source audio sequences with a single audiovisual sequence. Both used the same `CompositionPlayer` configuration, 1080×608 `TextureView`, 38 Hz position sampling and generated 1080p30 AVC files with AAC audio. A frame counter in the pixels verified each paused start. A stall means Play remained requested while the player buffered and its position stayed fixed throughout the final second.
+
+| Last outgoing frame | Split stalls | Combined stalls |
+|---|---:|---:|
+| Eight untrimmed clips, first seek after preparation | 0/4 | 0/4 |
+| Same cut after playing into the next clip, two returns per player | 8/8 | 0/8 |
+| Three clips with trims, first seek after preparation | 0/4 | 0/4 |
+| Same trimmed cut after playing through it and seeking back | 4/4 | 4/4 |
+
+**Reproduction.** Use eight separate six-second files. Play into clip four, seek back to 17,966 ms (frame 179 of clip three), then play for three seconds. All eight split returns stopped at 18,157 ms with a stationary audio clock. Starting at 18,000 ms, at 19,800 ms or rolling through from 17,700 ms worked in all 24 controls. Median picture gaps while rolling through were 146 ms split and 155.5 ms combined, four runs each.
+
+For the three-clip case, keep 500–4,500 ms of the first file, 1,000–2,400 ms of the second and the entire third. On the same player, seek and play for 2.5 seconds at each of 3,966 ms, 3,500 ms and 3,966 ms again. Only the return stalled. A single sequence with no narration can still reproduce this failure. Log the prior playback position, seek direction, destination frame, buffering transitions and audio clock together. A fresh player at the reported timestamp can miss the bug.
+
+**Media3 trace.** In a follow-up on the same Galaxy, the decoder sometimes began reading the next clip while still emitting audio from the previous clip. [MediaCodecAudioRenderer](https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/MediaCodecAudioRenderer.java#L722-L727) gave the audio sink the new input period ID alongside the old output offset. [The conversion to composition time](https://github.com/androidx/media/blob/1.11.1/libraries/transformer/src/main/java/androidx/media3/transformer/TransformerUtil.java#L427-L432) put an outgoing audio packet at 8,480 ms instead of 3,980 ms. The mixer consumed zero bytes from that source, audio stopped being ready and the composition buffered with video ready. No audio underrun or player error callback fired.
+
+We interleaved 24 starts per variant. With Media3's original behavior, the six starts where the input and output periods differed at audio configuration all stalled. The other 18 advanced. When the codec kept the period ID with its output offset, all 24 starts advanced, including seven with the same read-ahead. Both layouts reproduced the trimmed failure. With Media3 probes removed, all 74 patched Galaxy starts advanced across cuts, trims, speed changes, mute, missing audio, holds and narration playback. These runs used a separate test app with generated media. The patch is experimental. Count a stationary clock in `STATE_READY` separately. Both 1.5× preview starts on the Android 16 emulator stayed ready without advancing, and a follow-up reproduced that behavior with either choice of period ID.
+
+**Scrubbing.** With seven successive cross-clip targets per player and four players per layout, median first/repeat times were 68.5/62.5 ms split and 70/69 ms combined for composition seeks, 45.5/46 ms and 46/47 ms for the drag layer. All 224 targets matched the expected picture. Each seek settled before the next. The harness omitted the Tracks UI and fling gestures. These measurements cover native seek latency and leave first-open scroll freezes unresolved.
+
 ## Reading the tables
 
 - RNVT's iOS joins are faster because they copy the audio, and that is what drifts in browsers (the +27–32 ms above). pulse-editor re-encodes it to stay in sync everywhere.

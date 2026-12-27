@@ -11,6 +11,7 @@ export function voiceoverPreviewWindow(showCount: (count?: number) => void) {
       if (count === undefined && !restoring) return begin();
       const attempt = ++generation;
       const deadline = Date.now() + 5000;
+      let lastRefusal: unknown;
       while (generation === attempt && Date.now() < deadline) {
         // A fast retake can arrive while the preceding shortened composition is being
         // replaced. Wait for the complete picture before selecting the next end frame.
@@ -26,11 +27,12 @@ export function voiceoverPreviewWindow(showCount: (count?: number) => void) {
             // Both engines can report the new clip count before the layer displays its
             // first frame. This refusal occurs before a native recording starts.
             if (!String(error).includes('Wait for the preview to finish loading')) throw error;
+            lastRefusal = error;
           }
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 16));
       }
-      throw new Error('The preview could not start the take. Tap Retry.');
+      throw lastRefusal ?? new Error('The preview could not start the take. Tap Retry.');
     },
     status(status: PreviewStatus, fullCount: number) {
       if (status.ready && !status.error) shown = status.clipStartsMs.length;

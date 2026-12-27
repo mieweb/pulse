@@ -21,12 +21,48 @@ class VoiceoverStallWatch(private val fps: Double) {
     else nowNs - firstShownNs > SETTLE_NS + SETTLE_GRACE_NS
 
   /**
+   * An exact paused seek may have already drawn the next sample. The first new release then
+   * cannot come until the sample after that. Only allow time for a measured successor while
+   * the player is advancing with the capture clock. Leave 1.25 s of settling plus headroom
+   * within VoiceoverInput's 3 s of pending microphone samples. Never synthesize an anchor.
+   */
+  fun waitingForSample(elapsedMs: Long, advancedMs: Long, dueMs: Long?): Boolean =
+    dueMs != null && dueMs > 0 && advancedMs in 1..dueMs &&
+      kotlin.math.abs(advancedMs - elapsedMs) <= 250 && elapsedMs <= minOf(1_600, dueMs + 250)
+
+  data class HoldProgress(val endUs: Long? = null, val stalled: Boolean = false)
+
+  /** READY and isPlaying can outlive clock progress. Compare advancement since the last
+   * real picture with its age. Two ticks behind is a stall even before the anchor settles. */
+  fun holdProgress(
+    isPlaying: Boolean, positionMs: Long, nowNs: Long, shownNs: Long, ptsUs: Long, endUs: Long,
+  ): HoldProgress {
+    if (!isPlaying || nowNs < shownNs) return HoldProgress()
+    val ageUs = (nowNs - shownNs) / 1000
+    val advancedUs = positionMs * 1000 - ptsUs
+    val lagUs = ageUs - advancedUs
+    val tickUs = WATCH_MS * 1000
+    if (ageUs >= 2 * tickUs && lagUs >= 2 * tickUs) return HoldProgress(stalled = true)
+    if (advancedUs <= 0) return HoldProgress()
+    if (kotlin.math.abs(lagUs) <= tickUs) return HoldProgress(endUs)
+    // A single skewed reading cannot justify more wall-clock time. Keep progress already
+    // observed on both clocks so releasing now doesn't trim the take back to one frame.
+    return HoldProgress(minOf(endUs, positionMs * 1000, ptsUs + ageUs))
+  }
+
+  /**
    * The anchor settles once [SETTLE_NS] of moving picture has been shown, or when the picture
    * ended first (a fit take started in the final beat holds the last frame while the microphone
    * runs on).
    */
   fun settleDue(latestShownNs: Long, firstShownNs: Long, ended: Boolean): Boolean =
     firstShownNs != UNSET && (ended || latestShownNs - firstShownNs >= SETTLE_NS)
+
+  /** A confirmed sample can cover the end of settling without another frame callback.
+   * Only settle while that sample is still due, using the actual releases collected so far. */
+  fun settleDuringHold(nowNs: Long, firstShownNs: Long, shownNs: Long, ptsUs: Long, sourceHoldEndUs: Long?): Boolean =
+    sourceHoldEndUs != null && sourceHoldEndUs > ptsUs && settleDue(nowNs, firstShownNs, ended = false) &&
+      nowNs - shownNs in 0 until (sourceHoldEndUs - ptsUs) * 1000
 
   /**
    * At a decoder transition a few late frames can arrive together before the output catches

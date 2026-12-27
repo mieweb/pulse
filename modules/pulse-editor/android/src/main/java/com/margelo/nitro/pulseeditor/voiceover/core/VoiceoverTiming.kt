@@ -63,14 +63,17 @@ object VoiceoverTiming {
   /**
    * The picture's timeline time (ms) at [nowNs], from the newest frame released to the screen:
    * [ptsUs] shown at [shownNs] (release time + display latency), moving on at the capture clock's
-   * rate until its successor is due ([holdMs], a frame), after which it holds: a stall shows as
-   * the picture falling behind. A frame not shown yet gives the time before it. Not
+   * rate until its successor is due, after which a stall shows as the picture falling behind.
+   * While playing, a measured [sourceHoldEndUs] for this sample replaces the usual frame
+   * estimate [holdMs]. A frame not shown yet gives the time before it. Not
    * Player.currentPosition: CompositionPlayer reports the furthest of its sequence players (the
    * narration lanes' among them), which leads or lags the picture by tens of milliseconds as
    * playback starts.
    */
-  fun pictureMs(ptsUs: Long, shownNs: Long, nowNs: Long, holdMs: Double): Double =
-    ptsUs / 1000.0 + min((nowNs - shownNs) / 1e6, holdMs)
+  fun pictureMs(ptsUs: Long, shownNs: Long, nowNs: Long, holdMs: Double, sourceHoldEndUs: Long? = null): Double {
+    val durationMs = if (sourceHoldEndUs != null && sourceHoldEndUs > ptsUs) (sourceHoldEndUs - ptsUs) / 1000.0 else holdMs
+    return ptsUs / 1000.0 + min((nowNs - shownNs) / 1e6, durationMs)
+  }
 
   /** The first frame released after the press that shows the picture moving past [startMs]. */
   fun isMovingFrame(presentationTimeUs: Long, releaseTimeNs: Long, startMs: Double, pressNs: Long): Boolean =

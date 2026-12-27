@@ -1,0 +1,25 @@
+// Applied to :app by the standalone Expo config plugin. See docs/testing/android-media3-fork.md.
+if (providers.gradleProperty('pulseUseStockMedia3').orNull == 'true') return
+
+def backport = rootProject.file('../third-party/media3')
+def repo = new File(backport, 'maven')
+def aar = new File(repo, 'androidx/media3/media3-exoplayer/1.11.1/media3-exoplayer-1.11.1.aar')
+def expected = '15af6e8b67fcbd94c4b74688381381f5bfb80dfc35cdc5426af3b946c4a857fe'
+def sha256 = java.security.MessageDigest.getInstance('SHA-256')
+if (!aar.isFile() || sha256.digest(aar.bytes).encodeHex().toString() != expected) {
+    throw new GradleException('Missing or modified Pulse ExoPlayer backport. See docs/testing/android-media3-fork.md.')
+}
+
+// Resolve all transitive requests for ExoPlayer in the APK from this repository alone.
+// A Media3 upgrade must deliberately update or remove the backport.
+repositories.exclusiveContent {
+    forRepository {
+        project.repositories.maven {
+            name = 'pulsePatchedExoPlayer'
+            url = repo.toURI()
+        }
+    }
+    filter { includeModule('androidx.media3', 'media3-exoplayer') }
+}
+
+android.sourceSets.main.assets.srcDir(new File(backport, 'notices'))

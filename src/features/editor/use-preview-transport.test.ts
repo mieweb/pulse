@@ -198,7 +198,8 @@ describe('editor Picture in Picture handoff', () => {
   });
 });
 
-it('snapshots the visible playhead between native playback reports', () => {
+it('on iOS, snapshots the visible playhead between native playback reports', () => {
+  mockPlatform.OS = 'ios';
   const { ctl, values } = usePreviewTransport();
   ctl.onTime(4000, true);
   // The UI frame advances the ruler between native reports without updating JS lastMs.
@@ -207,6 +208,33 @@ it('snapshots the visible playhead between native playback reports', () => {
   expect(ctl.getPlayheadMs()).toBe(4072.375);
   ctl.onTime(4075, false);
   expect(ctl.getPlayheadMs()).toBe(4075);
+});
+
+it('on Android, waits for a changed player position across a delayed start and a rate change', () => {
+  const { ctl, values } = usePreviewTransport();
+  ctl.setTotal(10000);
+  const write = jest.spyOn(values.timeMs, 'set');
+  ctl.onTime(4000, true);
+  mockFrame();
+  expect(ctl.getPlayheadMs()).toBe(4000);
+  jest.advanceTimersByTime(125);
+  mockFrame();
+  ctl.onTime(4000, true);
+  mockFrame();
+  expect(write).toHaveBeenCalledTimes(1);
+  ctl.selectRate(2);
+  jest.advanceTimersByTime(100);
+  mockFrame();
+  expect(ctl.getPlayheadMs()).toBe(4000);
+  // The native position already includes the chosen speed. Frames between reports hold it.
+  ctl.onTime(4052, true);
+  mockFrame();
+  jest.advanceTimersByTime(20);
+  mockFrame();
+  expect(ctl.getPlayheadMs()).toBe(4052);
+  expect(write).toHaveBeenCalledTimes(2);
+  ctl.onTime(4052, false);
+  expect(ctl.playing).toBe(false);
 });
 
 describe('playhead drag and native seek', () => {
@@ -289,7 +317,8 @@ it.each([true, false])(
       ctl.onTime(6500, true);
       jest.advanceTimersByTime(1000);
       mockFrame();
-      expect(values.timeMs.get()).toBe(7500);
+      // Back in ordinary Android playback, the capture clock no longer drives the ruler.
+      expect(values.timeMs.get()).toBe(6500);
     } finally {
       jest.useRealTimers();
     }
@@ -806,6 +835,9 @@ describe('full-screen playback', () => {
     ctl.onTime(7990, true); // A resumed decoder can report the preceding display frame.
     jest.advanceTimersByTime(100);
     mockFrame();
+    expect(ctl.getPlayheadMs()).toBe(8000);
+    ctl.onTime(8150, true);
+    mockFrame();
     expect(ctl.getPlayheadMs()).toBe(8150);
     expect(ref.setPlaybackRate).toHaveBeenCalledTimes(1);
     expect(ref.setPlaybackRate).toHaveBeenCalledWith(1.5);
@@ -936,7 +968,8 @@ describe('full-screen playback', () => {
     expect(seek).not.toHaveBeenCalled();
   });
 
-  it('runs the playhead at double speed only for the hold without restarting playback', () => {
+  it('on iOS, runs the playhead at double speed only for the hold without restarting playback', () => {
+    mockPlatform.OS = 'ios';
     const { ctl, ref } = useTestPlayback(true);
     jest.advanceTimersByTime(25);
     mockFrame();
@@ -980,8 +1013,9 @@ describe('full-screen playback', () => {
   });
 
   it.each([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 1.37])(
-    'keeps a %s× choice through a hold, scrub, pause, and a new player',
+    'on iOS, keeps a %s× choice through a hold, scrub, pause, and a new player',
     async (rate) => {
+      mockPlatform.OS = 'ios';
       const { ctl, ref } = useTestPlayback(true);
       ctl.selectRate(rate);
       jest.advanceTimersByTime(100);

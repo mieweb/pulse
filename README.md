@@ -462,6 +462,10 @@ upload outbox and receipts in [docs/persistence.md](docs/persistence.md).
 
 ## Development
 
+Standalone Android builds use a [pinned ExoPlayer backport](docs/testing/android-media3-fork.md)
+to prevent buffering when replaying a cut. Run `npx expo prebuild --platform android --no-install`
+once if your generated Android project predates this change.
+
 ### Commands
 
 | Command                                   | What it does                                                                                                                                          |
