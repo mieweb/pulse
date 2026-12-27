@@ -2,6 +2,10 @@
 
 The [1.11.1 backport](https://github.com/horner/media/commit/51fd68f88078e0a705dda377cd0f850b2a1515fd) keeps the period ID with the stream offset as pending codec output drains across a cut. This addresses one way a preview can enter persistent buffering. A missing source picture, a missed gesture or a late first frame needs separate evidence.
 
+Standard Pulse builds still use Google's Media3 1.11.1. [AndroidX PR #3678](https://github.com/androidx/media/pull/3678) proposes the correction on Media3 main. The [standalone reproducer and traces](https://github.com/horner/media/tree/4c66bc5aeb1ed85a0e2211f150d8d5a328080287) use generated media. On the Galaxy S26 Ultra and the Android 16 ARM64 emulator, each device stalled on four of four returns with stock 1.11.1 and zero of four with the backport. See the [interleaved comparison](../../modules/pulse-editor/docs/benchmarks.md#returning-to-the-frame-before-a-cut-on-android) for the audio timing evidence and separate scrubbing measurements.
+
+In the Pulse editor on an Android 16 emulator, the same generated edit was [still at 4.1 seconds on stock](../../screenshots/validation/android-preview/cut-stock.png) and [approaching eight seconds on the backport](../../screenshots/validation/android-preview/cut-backport.png) about four seconds after restarting playback. Both test builds used the same JavaScript and preview clock.
+
 ## Build a local test
 
 Use Android SDK 36, a JDK 21 shell for Media3 and the normal Pulse Android toolchain for the app. From the Pulse root, choose a fresh directory under the ignored `tmp/` directory. Keep this repository separate from `~/.m2` and Google's downloaded artifacts.
