@@ -36,7 +36,7 @@ On both the emulator and phone, use the same release build and a six-second 1080
 
 Measure three intervals separately.
 
-1. **Finger up to seek completion.** Include the JS queue and the final precise seek. Try both the drag overlay and the composition fallback. Adding a short last-frame hold to the test clip forces the latter. If `seekTimeout` shows a fresh picture, a ready paused player and the expected position, check whether the outstanding drag seek got a sample check after scrubbing stopped. A queued final seek cannot perform that check for the earlier request.
+1. **Finger up to seek completion.** Include the JS queue and the final precise seek. Try both the drag overlay and the composition fallback. In the fallback, a paused seek still pending at finger up starts its sample check when scrubbing stops. The final precise seek may be queued behind it. Match `sampleWindow` and `sampleSeek` to each request by `targetUs`.
 2. **Native Play to first different picture.** A `playback` summary with `gapAtMs` at `startMs` is a clue. For an exact measurement, record the paused picture timestamp and the first matched texture update with a later timestamp. Compare its delay with the interval from the player position to that sample. For a long source hold, much of that wait can be required by the file.
 3. **Native Play to clock advance.** Compare the first playing notification, first positive position change and first two periodic position reports with the actual playhead values on the UI thread. A playing notification can precede clock movement. Even an initial advance of a few milliseconds can be followed by a stationary clock. Extrapolating immediately and then anchoring to the same position again can move the strip backwards. Count backward steps during uninterrupted playback separately from deliberate seeks, pauses and loops.
 
@@ -59,6 +59,20 @@ For each swipe, count distinct matched drag-preview targets between gesture star
 In a test build, repeat the same Tracks swipes with only `TimelineCanvas` removed. Keep the zoom, gestures, target range, thumbnail loading, preview and snap setting fixed. Run both orders to check for warmup. If the preview speeds up, compare drawing the filmstrip and waveforms separately and translating a previously drawn section. Verify that the artwork still lines up with the selected time. Keep these controls out of the user-facing editor.
 
 When testing a moving strip, record a slow forward and reverse sweep across several redraws. Step through the recording and compare the ruler, clip boundaries and controls against the fixed playhead. Moving the view and replacing its picture on different frames can cause a one-frame jump that settled screenshots miss. Collect the performance timings separately, before screen recording starts.
+
+## Release a scrub inside a gap
+
+Generate a six-second clip with no pictures between 1.100 and 2.133 s. Keep the original timestamps when dropping frames.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30:duration=6 \
+  -f lavfi -i anullsrc=r=48000:cl=stereo:d=6 \
+  -vf "select='not(between(n,34,63))'" -fps_mode vfr -c:v libx264 -bf 0 -c:a aac scrub-gap.mp4
+```
+
+1. Use just this clip in a draft. Add a 250 ms last-frame hold (`holdEndMs`) to force composition scrubbing. Turn off snapping.
+2. While paused, drag the full-screen scrubber from about 1.53 s to 1.71 s and release. Check that the outstanding drag seek and the queued final seek each confirm the 2.133 s picture without a `seekTimeout`. A `sampleSeek` only for the final target after a three-second wait is a failure.
+3. Repeat with an immediate tap elsewhere and verify that the latest target wins. Remove the hold and repeat with the drag overlay.
 
 ## Regression checks
 

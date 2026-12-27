@@ -418,7 +418,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     if (p.playbackState == Player.STATE_IDLE) p.prepare()
     if (p.isPlaying && playback == null) startPlayback(p)
     // Replacing the composition invalidates the old probe but may retain the same paused seek.
-    else if (seekTargetUs != C.TIME_UNSET && !p.playWhenReady && !scrubbing) probeSource(seekTargetUs, seek = true)
+    else probePausedSeek(p)
   }
 
   override fun setPlaybackRate(rate: Double) {
@@ -661,6 +661,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     holdWindow = null
   }
 
+  private fun probePausedSeek(p: CompositionPlayer) {
+    if (seekTargetUs != C.TIME_UNSET && !p.playWhenReady && !scrubbing) probeSource(seekTargetUs, seek = true)
+  }
+
   /** Only probe a slow seek or a long gap. No I/O on the UI thread, no decoding, no file names
    * in the log. A newer seek, play period, composition or view disposal invalidates this read. */
   private fun probeSource(targetUs: Long, seek: Boolean) {
@@ -756,7 +760,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     lastSentMs = position
     p.seekTo(position)
     if (p.isPlaying && playback == null) startPlayback(p)
-    else if (!p.playWhenReady && !scrubbing) probeSource(seekTargetUs, seek = true)
+    else probePausedSeek(p)
   }
 
   private fun slotAt(timeMs: Double): Slot? = slots.lastOrNull { it.startMs <= timeMs + 0.001 }
@@ -945,6 +949,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           compositionScrub = false
           compositionMovedNs = System.nanoTime()
           p.setScrubbingModeEnabled(false)
+          // A seek sent during the drag skipped the probe. The final seek can be queued behind it.
+          probePausedSeek(p)
         } else startSeek(p, kotlin.math.floor(frameStartMs(dragTimelineMs)).toLong())
       }
     }
