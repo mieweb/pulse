@@ -79,6 +79,16 @@ fun main() {
     check("1 fps: confirm the fresh successor at the requested clock position",
       samples.confirmsSeek(target, 1000, shown, true) && !samples.confirmsSeek(target, 1800, shown, true) &&
         !samples.confirmsSeek(target, 1000, shown, false))
+    fun paused(atMs: Double, fps: Double) = PreviewFrames.pausedTargetMs(atMs,
+      floor(PreviewFrames.frameStartMs(atMs, 0.0, 6000.0, 0.0, 1.0, fps, 30.0)).toLong())
+    val offGrid = paused(1500.0, 1.0)
+    check("1 fps: seek the player to 1.5 s instead of the 1 s grid", offGrid == 1500L)
+    check("1 fps: the same 1.8 s picture cannot confirm the wrong clock",
+      samples.confirmsSeek(offGrid * 1000, 1500, shown, true) && !samples.confirmsSeek(offGrid * 1000, 1000, shown, true))
+    check("paused seek: keep ordinary alignment within the transport tolerance",
+      paused(1499.0, 30.0) == 1466L && paused(1050.0, 1.0) == 1000L)
+    check("paused seek: preserve whole milliseconds outside the tolerance",
+      paused(1051.9, 1.0) == 1051L && paused(5500.0, 1.0) == 5500L)
   }
   // The frame a seek to `at` shows in a clip at 0 (first source frame starting at or after it).
   fun shown(at: Double, speed: Double) = kotlin.math.ceil(floor(at) * speed / f - 1e-6).toInt()

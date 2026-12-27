@@ -96,6 +96,11 @@ above apply, with these differences:
   move the line at once, which fails the take. So on Android a gap in the input fails a take from
   about 7 ms; a shorter one is absorbed, and the following audio moves back to the line over
   about a second. The preview logs each step (`Voiceover input clock stepped … ms`).
+- **Paused position.** Narration starts from the player clock. When the source frame grid
+  would move a paused video seek back more than 50 ms, the player seeks to the requested
+  whole millisecond. Media3 can show the next picture during a long gap. Seeking again to
+  that picture still has to move the clock. Active drags, generated stills and the canvas
+  grid used for fast video keep their existing alignment.
 - **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and each
   moving frame's release time (`VideoFrameMetadataListener`) plus `DISPLAY_LATENCY_NS` (release
   to screen) estimates the anchor in `voiceover/VoiceoverRecorder.kt`. As playback starts, Media3

@@ -32,6 +32,7 @@ import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import com.margelo.nitro.pulseeditor.merge.Merge
+import com.margelo.nitro.pulseeditor.merge.MergePlan
 import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
 import com.margelo.nitro.pulseeditor.preview.PreviewRate
@@ -123,7 +124,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private class Slot(
     val startMs: Double, val durationMs: Double, val trimStartMs: Double, val speed: Double, val fps: Double,
     val clip: MergeClip, val size: VideoSize?, val layerOk: Boolean,
-  )
+  ) {
+    val motionMs = durationMs - MergePlan.holdMs(clip)
+  }
   private var slots: List<Slot> = emptyList()
   private fun clipStartsMs() = DoubleArray(slots.size) { slots[it].startMs }
   private var ready = false
@@ -355,15 +358,15 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           list.map { clip -> probe(clip.uri) }.also(::logDecoders)
         }
         // Narration lanes, as merge mixes them (none when muted); each take file probed once.
-        val pictureUs = list.zip(media).sumOf { (c, m) -> (com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m) * 1000).roundToLong() }
+        val pictureUs = list.zip(media).sumOf { (c, m) -> (MergePlan.timelineMs(c, m) * 1000).roundToLong() }
         val narration = Merge.narration(context, options, pictureUs) { probe(it) }
         val fileDurationsUs = narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
           .associateWith { uri -> ((probes[uri]?.durationMs ?: -1.0) * 1000).roundToLong() }.filterValues { it > 0 }
         val makeComposition = PreviewComposition.prepare(context, list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
-          val length = com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m)
-          val trimStartMs = com.margelo.nitro.pulseeditor.merge.MergePlan.windowUs(c, m)?.let { it.first / 1000.0 } ?: 0.0
+          val length = MergePlan.timelineMs(c, m)
+          val trimStartMs = MergePlan.windowUs(c, m)?.let { it.first / 1000.0 } ?: 0.0
           val v = m.video
           // The layer is a plain player on a TextureView: no tone mapping (HDR, 10-bit), quarter turns only.
           val layerOk = (c.holdEndMs ?: 0.0) <= 0 && v != null && v.transfer == Transfer.SDR && v.bitDepth <= 8 && c.rotation.roundToInt() % 90 == 0
@@ -674,7 +677,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     val index = slotIndexAt(targetUs / 1000.0)
     val slot = slots.getOrNull(index) ?: return
     if (slot.size == null) return
-    val source = PreviewSource(slot.startMs, slot.durationMs - (slot.clip.holdEndMs ?: 0.0), slot.trimStartMs, slot.speed)
+    val source = PreviewSource(slot.startMs, slot.motionMs, slot.trimStartMs, slot.speed)
     val sourceUs = source.sourceUs(targetUs) ?: return
     probeJob?.cancel()
     probeJob = scope.launch {
@@ -723,8 +726,10 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
    * rate, within one of its source frames: two can start inside one canvas frame, and the later one
    * (the clip's last frame, drawn by a rebuild at the end) isn't the one the seek lands on (#32).
    */
-  private fun compositionShows(target: Long): Boolean {
+  private fun compositionShows(p: CompositionPlayer, target: Long): Boolean {
     val shown = lastFrameUs
+    // A seek inside a gap may already show this picture with the player clock still far earlier.
+    if (!scrubbing && !p.playWhenReady && abs(timelinePosition(p) - target) > 1) return false
     return seekTargetUs == C.TIME_UNSET && shown != C.TIME_UNSET && lastFrameReleaseNs != C.TIME_UNSET &&
       lastFrameReleaseNs > compositionMovedNs && matchesSeek(target * 1000, shown, reuse = true)
   }
@@ -732,7 +737,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private fun startSeek(p: CompositionPlayer, target: Long) {
     // Already showing that frame, with no seek on its way: nothing new will be drawn (and the drag
     // layer over it, showing the same frame, can come down).
-    if (!p.isPlaying && compositionShows(target)) {
+    if (!p.isPlaying && compositionShows(p, target)) {
       lastSeekMs = 0.0
       finishSeeks(lastFrameUs / 1000.0)
       return
@@ -904,8 +909,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         } else dragSeek(t)
         return@post
       }
-      // Whole milliseconds, rounded down: the first frame at or after it is the one starting there.
-      val target = kotlin.math.floor(frameStartMs(t)).toLong()
+      // Keep the canvas's last drawable frame and generated stills on their existing grids.
+      val frameMs = kotlin.math.floor(frameStartMs(t)).toLong()
+      val slot = slotAt(t)
+      val target = if (!p.playWhenReady && slot?.size != null && !spedPastCanvas(slot) && t < slot.startMs + slot.motionMs)
+        PreviewFrames.pausedTargetMs(t, frameMs) else frameMs
       // Every seek goes to the player at once (in scrubbing mode it keeps only the latest);
       // callers all resolve when the latest target is on screen.
       pendingSeeks += promise

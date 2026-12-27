@@ -11,7 +11,13 @@ import kotlin.math.floor
  */
 internal object PreviewFrames {
   // use-preview-transport.ts retries paused landings beyond FRAME_SLACK_MS.
-  private const val PAUSED_SLACK_US = 50_000L
+  const val PAUSED_SLACK_MS = 50L
+
+  /** A slow source's average frame grid can put a paused seek far before the request.
+   * Move the player itself to the requested millisecond in that case. Narration starts
+   * from its position, even when the next available picture is much later. */
+  fun pausedTargetMs(requestMs: Double, frameMs: Long): Long =
+    if (requestMs - frameMs > PAUSED_SLACK_MS) floor(requestMs).toLong() else frameMs
 
   /** The clip's frames come faster than the canvas's (sped up, or a higher frame rate): it plays on the canvas's grid. */
   fun spedPastCanvas(fps: Double, speed: Double, canvasFps: Double): Boolean =
@@ -29,7 +35,7 @@ internal object PreviewFrames {
   ): Boolean {
     // A wider gap needs a sample check, which preserves the requested time. During a drag
     // or playback there is no paused sample check and the picture can keep moving.
-    if (paused && shownUs - targetUs > PAUSED_SLACK_US) return false
+    if (paused && shownUs - targetUs > PAUSED_SLACK_MS * 1000) return false
     val sourceUs = (1_000_000 / fps / speed).toLong()
     val canvasUs = (1_000_000 / canvasFps.coerceAtLeast(1.0)).toLong()
     val windowUs = if (reuse) sourceUs else maxOf(sourceUs, canvasUs)

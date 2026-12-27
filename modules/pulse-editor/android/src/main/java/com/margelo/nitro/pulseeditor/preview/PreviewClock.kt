@@ -10,7 +10,7 @@ internal fun previewClockMs(positionMs: Long, shownUs: Long, durationMs: Double,
   val shownMs = shownUs / 1000.0
   return when {
     ended -> durationMs
-    playing || shownUs < 0 || abs(shownMs - positionMs) > 50 -> positionMs.toDouble()
+    playing || shownUs < 0 || abs(shownMs - positionMs) > PreviewFrames.PAUSED_SLACK_MS -> positionMs.toDouble()
     else -> shownMs
   }.coerceIn(0.0, durationMs)
 }

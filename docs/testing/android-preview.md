@@ -78,6 +78,7 @@ ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30:duration=6 \
 ## Regression checks
 
 - On a clip averaging 1 fps with pictures at 0 and 1.8 s, seek to 1 s while paused. Compare the [old 1.8 s landing](../../screenshots/validation/android-preview/low-fps-before.png) with the [correct 1.0 s playhead](../../screenshots/validation/android-preview/low-fps-after.png) on the Android 16 emulator. Both show the same 1.8 s picture. A picture more than 50 ms late needs sample confirmation even if it lies within one average frame interval. Repeat at the same target to check reuse.
+- In the same clip, seek between grid points at 1.5 s. Check that `sampleWindow` reports the player near 1,500 ms and `sampleSeek` confirms the 1.8 s picture. Start narration and check `voiceoverFirstFrame` for the same start time. Seek to 1.8 s and check that the player moves even though the picture can stay the same.
 - Compare a constant-rate clip with a variable-rate clip containing a known long gap. Check play, pause, resume and the end at normal speed and a different viewing speed. The playhead should advance during a hold, and the picture can legitimately stay unchanged.
 - Seek inside a gap, exactly on a sample, across a cut and near an edited clip’s last frame. A stale picture, a frame in a different clip, or an inconclusive probe must never qualify for the measured-sample shortcut.
 - On a test project, try narration over the gap and separately interrupt playback. Confirm sync on replay. Check that genuine stalls and missing first frames still cancel safely.
