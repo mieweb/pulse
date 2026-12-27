@@ -26,6 +26,17 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 
 <!-- release-notes:start -->
 
+### 3.3.0
+
+- Fixed an Android preview freeze when you went back to just before a cut and tapped Play again. [#472](https://github.com/mieweb/pulse/pull/472)
+- In Tracks on Android, a second quick swipe no longer stops the timeline early. The playhead is less likely to jump back when you drag to a new spot and tap Play. [#472](https://github.com/mieweb/pulse/pull/472)
+- On Android, narration is less likely to stop when the picture stays still. If a take won’t save, stay in Narrate and tap Retry to save it without recording again. [#472](https://github.com/mieweb/pulse/pull/472)
+- If your Mac is linked in My Devices, choose + → Mac display in a project to record its screen without a second pairing. Keep your phone and the updated Pulse Desktop on the same network. [#470](https://github.com/mieweb/pulse/pull/470)
+- Record several Mac clips in a row. After each clip saves, hold the shutter again or tap Start recording. Tap Back to project when you’re done. [#471](https://github.com/mieweb/pulse/pull/471)
+
+<details>
+<summary>Earlier releases</summary>
+
 ### 3.2.0
 
 - Pick up a draft on another phone or tablet. From Home, tap + → Browse devices and choose a draft. Only drafts you open start syncing. [#468](https://github.com/mieweb/pulse/pull/468)
@@ -33,9 +44,6 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 - Bring back a deleted beat without losing later edits. Tap the clock between Undo and Redo, then Restore beside the beat. When you share a draft’s history, other editors can restore beats too. [#467](https://github.com/mieweb/pulse/pull/467)
 - See where someone else is editing in Tracks or Cards. Tap their initials, then choose “Go to” to pause at the same frame. [#464](https://github.com/mieweb/pulse/pull/464)
 - Watch is now Player. See elapsed and total time together, then tap × at the lower left to close. Closing a reply takes you back to the spot you left in the original video. [#463](https://github.com/mieweb/pulse/pull/463)
-
-<details>
-<summary>Earlier releases</summary>
 
 ### 3.1.0
 
@@ -76,19 +84,6 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 - Edit the project title, description and beat titles together by tapping the heading above the preview. [#431](https://github.com/mieweb/pulse/pull/431)
 - Use the shortcuts in Tracks to add a spotlight, insert photos and videos or start a voiceover at the playhead. The + menu groups these tools by track. [#430](https://github.com/mieweb/pulse/pull/430)
 - On iOS, find the Quick capture guide under About → Tips. You can now scroll all the way to Share logs and Report an issue. [#427](https://github.com/mieweb/pulse/pull/427)
-
-### 2.10.1
-
-- Select up to 20 videos and photos together. They appear in the order you chose, and one Undo removes the whole group. [#417](https://github.com/mieweb/pulse/pull/417)
-- On iPhone, use AI edit to keep the parts you narrated or cut around a spoken cue. Undo the cut in one step or save an edited copy. [#393](https://github.com/mieweb/pulse/pull/393) [#408](https://github.com/mieweb/pulse/pull/408)
-- Pulse can draft a project description using your own words from narration or video. Edit it or leave it blank, and Pulse remembers your choice. [#391](https://github.com/mieweb/pulse/pull/391)
-- Add timed arrows, circles, rectangles and text bubbles to highlight details in your video. Callouts keep their placement and timing when you reopen, copy or export a project. [#418](https://github.com/mieweb/pulse/pull/418) [#419](https://github.com/mieweb/pulse/pull/419)
-- Choose Burn captions into video to make captions visible in the finished MP4. Imported narration keeps its captions even if you use a different speech model. [#418](https://github.com/mieweb/pulse/pull/418) [#398](https://github.com/mieweb/pulse/pull/398)
-- In apps that use PulseKit, copied and imported drafts remember when you turned captions off. Changing caption text or placement returns a queued Send to drafts so it won’t upload outdated captions. [#400](https://github.com/mieweb/pulse/pull/400) [#399](https://github.com/mieweb/pulse/pull/399)
-- Export now tells you when there’s nothing to export. Recorder messages stay clear of the timer. [#394](https://github.com/mieweb/pulse/pull/394) [#395](https://github.com/mieweb/pulse/pull/395)
-- Pair with a local HTTP server on iOS or Android and see a warning when the connection is unencrypted. Pulse reports an error if it detects an upload redirect. [#404](https://github.com/mieweb/pulse/pull/404) [#405](https://github.com/mieweb/pulse/pull/405)
-- On Android, tap the screen-recording notification to return to Pulse. Changing the display size or language keeps you on the same screen, and text fields stay above the keyboard. [#397](https://github.com/mieweb/pulse/pull/397) [#403](https://github.com/mieweb/pulse/pull/403) [#413](https://github.com/mieweb/pulse/pull/413)
-- Fixed Android crashes when quickly undoing the first take or recording again after an audio error. Voiceovers are less likely to end early, and the preview no longer flashes white when you return from Export. [#401](https://github.com/mieweb/pulse/pull/401) [#402](https://github.com/mieweb/pulse/pull/402) [#416](https://github.com/mieweb/pulse/pull/416)
 
 </details>
 
