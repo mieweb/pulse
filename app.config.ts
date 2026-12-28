@@ -72,13 +72,17 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       ...config.android,
-      // The whole `/pulse/` prefix covers current and legacy player links.
-      // iOS takes its paths from the association file instead.
+      // Only claim pairing and playback links. The rest of Pages, including
+      // /pulse/download/, must open in the browser even when Pulse is installed.
       intentFilters: [
         {
           action: 'VIEW',
           autoVerify: true,
-          data: [{ scheme: 'https', host: LINK_HOST, pathPrefix: '/pulse/' }],
+          data: ['/pulse/open', '/pulse/open/', '/pulse/watch', '/pulse/player'].map((path) => ({
+            scheme: 'https',
+            host: LINK_HOST,
+            path,
+          })),
           category: ['BROWSABLE', 'DEFAULT'],
         },
       ],
