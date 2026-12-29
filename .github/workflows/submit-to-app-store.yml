@@ -1,5 +1,5 @@
 name: Submit to App Store
-run-name: ${{ inputs.mode }} Pulse ${{ inputs.version }} (${{ inputs.build }})
+run-name: ${{ inputs.mode }} Pulse ${{ inputs.version }} (${{ inputs.build }}) · ${{ inputs.release }} release
 
 on:
   workflow_dispatch:
@@ -13,15 +13,22 @@ on:
         required: true
         type: string
       mode:
-        description: 'Preview is read-only. Submit sends this build to Apple for review with manual release.'
+        description: 'Preview is read-only. Submit sends this build to Apple for review.'
         required: true
         type: choice
         options:
           - preview
           - submit
         default: preview
+      release:
+        description: 'After approval, automatic publishes immediately. Manual waits for you to release the update.'
+        type: choice
+        options:
+          - manual
+          - automatic
+        default: manual
       whats_new:
-        description: "Optional English (US) What's New. Leave blank to generate from merged PRs."
+        description: "English (US) What's New. Leave blank to generate from merged PRs for a main build."
         type: string
 
 permissions:
@@ -54,6 +61,7 @@ jobs:
           PULSE_VERSION: ${{ inputs.version }}
           PULSE_BUILD: ${{ inputs.build }}
           PULSE_MODE: ${{ inputs.mode }}
+          PULSE_RELEASE: ${{ inputs.release }}
           PULSE_WHATS_NEW: ${{ inputs.whats_new }}
           GH_TOKEN: ${{ github.token }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
