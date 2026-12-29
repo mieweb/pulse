@@ -296,6 +296,21 @@ test('retries recognize automatic approval and only the newest distributed build
   assert.deepEqual(s.writes, []);
 });
 
+test('legacy processing retries are read-only and defer to the current state', async () => {
+  const s = store();
+  s.versions.push(s.target);
+  const attrs = s.target.attributes;
+  attrs.releaseType = 'AFTER_APPROVAL';
+  attrs.appStoreState = 'PROCESSING_FOR_APP_STORE';
+  delete attrs.appVersionState;
+  const result = await run(automatic, s.request);
+  assert.match(result.status, /Already PROCESSING_FOR_DISTRIBUTION/);
+  await assert.rejects(run(submit, s.request), /without confirmed manual release/);
+  attrs.appVersionState = 'REJECTED';
+  await assert.rejects(run(automatic, s.request), /Cannot edit version in state REJECTED/);
+  assert.deepEqual(s.writes, []);
+});
+
 test('a ready draft must already match the release choice before submission', async () => {
   const s = store();
   s.versions.push(s.target);

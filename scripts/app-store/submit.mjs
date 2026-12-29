@@ -38,7 +38,10 @@ function singlePage(response) {
 function versionState({ attributes }) {
   // Some responses only include Apple's older appStoreState vocabulary.
   const { appVersionState, appStoreState } = attributes;
-  return appVersionState ?? (appStoreState === 'READY_FOR_SALE' ? distributed : appStoreState);
+  if (appVersionState != null) return appVersionState;
+  if (appStoreState === 'READY_FOR_SALE') return distributed;
+  if (appStoreState === 'PROCESSING_FOR_APP_STORE') return 'PROCESSING_FOR_DISTRIBUTION';
+  return appStoreState;
 }
 
 function describeVersions(versions) {
