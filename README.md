@@ -387,7 +387,7 @@ for the next TestFlight build. Signing continues to use the existing read-only m
 
 After testing, use [Submit to App Store](.github/workflows/submit-to-app-store.yml) on `main`
 to send the selected TestFlight build to Apple for review. The [release guide](docs/app-store.md)
-covers previewing What's New, submitting the update and releasing it manually after approval.
+covers previewing What's New and choosing automatic or manual release after approval.
 
 The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this app is built against. It holds the protocol JSON Schemas that `src/features/upload/core/protocol.gen.ts` is generated from, and it is the server used by the integration suite (see [Testing](#testing)).
 

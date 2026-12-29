@@ -6,20 +6,23 @@ Start with an iOS build you've tested in TestFlight. The
 
 1. Open [Actions → Submit to App Store](https://github.com/mieweb/pulse/actions/workflows/submit-to-app-store.yml)
    and choose **Run workflow** on `main`.
-2. Enter the **version** and **build** shown together in TestFlight. Leave **What's New** blank
-   for merged PR titles or enter the exact English (US) release notes, up to 4,000 characters.
-   Workflow inputs and summaries are visible to people who can read the repository.
-3. Choose **submit** to send the update for review. The default **preview** only reads data
-   and shows the proposed notes in the run summary. You can go straight to **submit**.
-   Each run regenerates automatic notes, so supply the text if you want to freeze the wording.
-4. Follow the link in the summary to check Apple's response. After approval, open
-   [Pulse in App Store Connect](https://appstoreconnect.apple.com/apps/6748621024/distribution)
-   and select **Release This Version** when you're ready to publish.
+2. Enter the **version** and **build** shown together in TestFlight. For a release branch or
+   local upload, supply the English (US) **What's New** text, up to 4,000 characters. For a
+   `main` upload, you can leave it blank to generate notes from merged PR titles.
+3. Choose **submit** and **automatic** to send the update for review and let Apple publish it
+   upon approval in one run. To control the publication date yourself, keep **manual** (the
+   default) and select **Release This Version** in
+   [App Store Connect](https://appstoreconnect.apple.com/apps/6748621024/distribution) after approval.
+4. Select **Run workflow**. The summary shows the release setting and links to Apple's result.
+
+The default **preview** mode checks the build and shows the proposed notes and release setting
+without writing to Apple. You can skip preview. Each run regenerates automatic notes, so supply
+the text to freeze the wording. Workflow inputs and summaries are visible to repository readers.
 
 ## What changes
 
 The action creates or resumes the iOS version for `com.mieweb.pulse`, attaches the exact eligible
-build and selects **manual release**. [Apple carries forward the listing](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/).
+build and applies your release setting. [Apple carries forward the listing](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/).
 The action writes only the English (US) What's New text on that listing. It leaves screenshots,
 review instructions, privacy answers, pricing and TestFlight groups alone. Update those in
 App Store Connect when a release requires changes. The action supports Pulse's single English (US)
@@ -39,13 +42,16 @@ The workflow uses the existing `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and
 A successful TestFlight upload alone doesn't establish submission permissions.
 GitHub's token only reads repository content, workflow runs and PRs. No signing profiles are needed.
 
-If Apple reports a missing field, a competing draft or an unclear result after a timeout,
-inspect App Store Connect before rerunning. Writes can leave a partial draft. The workflow can
-resume an editable version and a matching single-item review draft. It stops on a different
-attached build or unrelated review items. To replace saved notes in an editable version, enter
-the replacement explicitly. A ready review draft must already match the notes, build and manual
-release setting. A repeat run for the same build already in review makes no changes. It flags
-automatic or unconfirmed release settings so you can check them before Apple approves the build.
+The workflow uses the highest distributed iOS version as the baseline. It ignores replaced
+versions and older distributed, rejected, invalid or removed releases. It stops if the baseline
+is missing or ambiguous, another draft or review is active, or a version has an unknown state.
+Check the reported versions and states in App Store Connect before retrying.
+
+After an interruption, inspect the draft before rerunning. An editable version can pick up the
+selected release setting. Supply explicit notes to replace saved text. A ready review draft must
+already match the build, notes and release setting and contain only this version. A repeat run
+for the same build in review makes no changes. If the release setting differs or cannot be
+confirmed, check it in App Store Connect before approval.
 
 ## Local checks
 
@@ -55,7 +61,8 @@ Provide the three Apple credentials through your secret manager, then run this f
 with the intended version and build in place of the examples.
 
 ```sh
-PULSE_VERSION=2.10.3 PULSE_BUILD=84 PULSE_MODE=preview node scripts/app-store/submit.mjs
+PULSE_VERSION=2.10.3 PULSE_BUILD=84 PULSE_MODE=preview PULSE_RELEASE=automatic node scripts/app-store/submit.mjs
 ```
 
-Only `PULSE_MODE=submit` enables writes. Set `PULSE_WHATS_NEW` to supply custom notes.
+Only `PULSE_MODE=submit` enables writes. `PULSE_RELEASE` accepts `manual` (default) or
+`automatic`. Set `PULSE_WHATS_NEW` to supply custom notes.

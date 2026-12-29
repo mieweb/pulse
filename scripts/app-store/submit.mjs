@@ -8,6 +8,23 @@ const app = { data: { type: 'apps', id: APP } };
 const storeUrl = `https://appstoreconnect.apple.com/apps/${APP}/distribution`;
 const queued = ['WAITING_FOR_REVIEW', 'IN_REVIEW'];
 const editable = ['PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW'];
+const distributed = 'READY_FOR_DISTRIBUTION';
+const submitted = [
+  ...queued,
+  'PENDING_DEVELOPER_RELEASE',
+  'PENDING_APPLE_RELEASE',
+  'PROCESSING_FOR_DISTRIBUTION',
+];
+// These can only be history when a strictly newer version has already shipped.
+const historicalStates = [
+  distributed,
+  'DEVELOPER_REJECTED',
+  'REJECTED',
+  'METADATA_REJECTED',
+  'INVALID_BINARY',
+  'DEVELOPER_REMOVED_FROM_SALE',
+  'REMOVED_FROM_SALE',
+];
 
 function requireThat(ok, message) {
   if (!ok) throw new Error(message);
@@ -16,6 +33,45 @@ function requireThat(ok, message) {
 function singlePage(response) {
   requireThat(!response.links?.next, 'More results than expected. Check App Store Connect.');
   return response.data;
+}
+
+function versionState({ attributes }) {
+  // Some responses only include Apple's older appStoreState vocabulary.
+  const { appVersionState, appStoreState } = attributes;
+  if (appVersionState != null) return appVersionState;
+  if (appStoreState === 'READY_FOR_SALE') return distributed;
+  if (appStoreState === 'PROCESSING_FOR_APP_STORE') return 'PROCESSING_FOR_DISTRIBUTION';
+  return appStoreState;
+}
+
+function describeVersions(versions) {
+  return (
+    versions
+      .map((v) => `${v.attributes.versionString} (${versionState(v) ?? 'unknown state'})`)
+      .join(', ') || 'none'
+  );
+}
+
+function compareVersions(a, b) {
+  // Apple also accepts shorter version strings. Treat 2.10 and 2.10.0 as equal.
+  const [major, minor = 0, patch = 0] = a.split('.').map(Number);
+  const [otherMajor, otherMinor = 0, otherPatch = 0] = b.split('.').map(Number);
+  return major - otherMajor || minor - otherMinor || patch - otherPatch;
+}
+
+function findLiveVersion(versions) {
+  // The API returns history too, in no guaranteed order.
+  const [live, next] = versions
+    .filter((v) => versionState(v) === distributed)
+    .sort((a, b) => compareVersions(b.attributes.versionString, a.attributes.versionString));
+  requireThat(
+    live,
+    `No distributed iOS version found. Apple returned ${describeVersions(versions)}.`,
+  );
+  if (next && compareVersions(live.attributes.versionString, next.attributes.versionString) === 0) {
+    throw new Error(`Ambiguous distributed iOS versions ${describeVersions([live, next])}.`);
+  }
+  return live;
 }
 
 async function findBuild(request, version, build) {
@@ -80,7 +136,7 @@ async function checkItems(request, reviewId, versionId) {
   return true;
 }
 
-async function checkVersion(request, id, version, buildId, notes, state) {
+async function checkVersion(request, id, { version, buildId, releaseType, notes }, state) {
   const { data } = await request('GET', `/v1/appStoreVersions/${id}?include=build`);
   const attrs = data.attributes;
   requireThat(
@@ -88,10 +144,10 @@ async function checkVersion(request, id, version, buildId, notes, state) {
       attrs.versionString === version &&
       attrs.platform === 'IOS' &&
       attrs.reviewType === 'APP_STORE' &&
-      attrs.releaseType === 'MANUAL' &&
-      attrs.appVersionState === state &&
+      attrs.releaseType === releaseType &&
+      versionState(data) === state &&
       data.relationships.build.data?.id === buildId,
-    'Could not confirm the selected build, manual release and version state. Check App Store Connect.',
+    `Could not confirm the selected build, ${releaseType} release and ${state} state. Check App Store Connect.`,
   );
   const locale = await localization(request, id);
   requireThat(
@@ -100,9 +156,38 @@ async function checkVersion(request, id, version, buildId, notes, state) {
   );
 }
 
+async function readVersions(request, version) {
+  const query = new URLSearchParams({
+    'filter[platform]': 'IOS',
+    'fields[appStoreVersions]':
+      'platform,versionString,appVersionState,appStoreState,releaseType,reviewType,build',
+    include: 'build',
+    'fields[builds]': 'version',
+    limit: '200',
+  });
+  const versions = await request('GET', `${APP_PATH}/appStoreVersions?${query}`);
+  const current = singlePage(versions).filter(
+    (v) => versionState(v) !== 'REPLACED_WITH_NEW_VERSION',
+  );
+  for (const v of current) {
+    requireThat(
+      /^\d+(?:\.\d+){0,2}$/.test(v.attributes.versionString) &&
+        (!v.attributes.platform || v.attributes.platform === 'IOS') &&
+        (!v.attributes.reviewType || v.attributes.reviewType === 'APP_STORE'),
+      `Unexpected iOS App Store version ${describeVersions([v])}. Check App Store Connect.`,
+    );
+  }
+  const targets = current.filter((v) => v.attributes.versionString === version);
+  requireThat(
+    targets.length <= 1,
+    `Multiple matching iOS versions found for ${describeVersions(targets)}.`,
+  );
+  return { current, target: targets[0], included: versions.included };
+}
+
 // Every read before the preview return also runs on submit. Never retry an ambiguous write.
 export async function run(
-  { version, build, mode = 'preview', whatsNew = '' },
+  { version, build, mode = 'preview', release = 'manual', whatsNew = '' },
   request,
   makeNotes = generateNotes,
 ) {
@@ -111,22 +196,20 @@ export async function run(
     'Enter X.Y.Z and a positive integer build number.',
   );
   requireThat(['preview', 'submit'].includes(mode), 'Choose preview or submit.');
+  requireThat(['manual', 'automatic'].includes(release), 'Choose manual or automatic release.');
+  const releaseType = release === 'automatic' ? 'AFTER_APPROVAL' : 'MANUAL';
+  const releaseSummary =
+    release === 'automatic'
+      ? 'Automatic release after approval.'
+      : 'Manual release after approval.';
   const { data: pulse } = await request('GET', APP_PATH + '?fields[apps]=bundleId');
   requireThat(
     pulse.id === APP && pulse.attributes.bundleId === 'com.mieweb.pulse',
     'Unexpected App Store app.',
   );
   const buildId = await findBuild(request, version, build);
-  const versions = await request(
-    'GET',
-    APP_PATH +
-      '/appStoreVersions?filter[platform]=IOS&include=build&fields[builds]=version&limit=200',
-  );
-  const current = singlePage(versions).filter(
-    (v) => v.attributes.appVersionState !== 'REPLACED_WITH_NEW_VERSION',
-  );
-  const target = current.find((v) => v.attributes.versionString === version);
-  const state = target?.attributes.appVersionState;
+  const { current, target, included } = await readVersions(request, version);
+  const state = target && versionState(target);
   if (target) {
     requireThat(target.attributes.reviewType === 'APP_STORE', 'Expected an App Store version.');
     const attached = target.relationships.build.data?.id;
@@ -134,29 +217,42 @@ export async function run(
       !attached || attached === buildId,
       'A different build is attached. Resolve it in App Store Connect.',
     );
-    if (
-      queued.includes(state) ||
-      ['PENDING_DEVELOPER_RELEASE', 'READY_FOR_DISTRIBUTION'].includes(state)
-    ) {
+    if (state === distributed) {
       requireThat(attached === buildId, 'Cannot confirm the build on this version.');
+      const live = findLiveVersion(current);
       requireThat(
-        state === 'READY_FOR_DISTRIBUTION' || target.attributes.releaseType === 'MANUAL',
-        'This build is already submitted without confirmed manual release. Check the release setting in App Store Connect immediately.',
+        live === target,
+        `A newer version ${live.attributes.versionString} is already distributed.`,
       );
       return { status: `Already ${state}. No changes made.`, url: storeUrl };
+    }
+    if (submitted.includes(state)) {
+      requireThat(attached === buildId, 'Cannot confirm the build on this version.');
+      requireThat(
+        target.attributes.releaseType === releaseType &&
+          (state !== 'PENDING_DEVELOPER_RELEASE' || release === 'manual'),
+        `This build is already ${state} without confirmed ${release} release. Apple reports ${target.attributes.releaseType ?? 'an unknown release type'}. Check App Store Connect.`,
+      );
+      return { status: `Already ${state}. ${releaseSummary} No changes made.`, url: storeUrl };
     }
     requireThat(editable.includes(state), `Cannot edit version in state ${state}.`);
   }
 
-  const live = current.filter((v) => v.attributes.appVersionState === 'READY_FOR_DISTRIBUTION');
+  const live = findLiveVersion(current);
+  const liveVersion = live.attributes.versionString;
   requireThat(
-    live.length === 1 && current.every((v) => v === live[0] || v === target),
-    'Expected one live iOS release and no competing version in progress.',
-  );
-  const liveVersion = live[0].attributes.versionString;
-  requireThat(
-    version.localeCompare(liveVersion, 'en', { numeric: true }) > 0,
+    compareVersions(version, liveVersion) > 0,
     `Choose a version newer than ${liveVersion}.`,
+  );
+  // A draft or pending review blocks even if numbered lower than the live version.
+  const conflicts = current.filter((v) => {
+    if (v === live || v === target) return false;
+    const older = compareVersions(v.attributes.versionString, liveVersion) < 0;
+    return !older || !historicalStates.includes(versionState(v));
+  });
+  requireThat(
+    conflicts.length === 0,
+    `Conflicting iOS versions ${describeVersions(conflicts)} alongside ${liveVersion}. Check App Store Connect.`,
   );
 
   const reviews = singlePage(
@@ -169,7 +265,7 @@ export async function run(
   requireThat(
     reviews.length === 0 ||
       (reviews.length === 1 && reviews[0].attributes.state === 'READY_FOR_REVIEW'),
-    'Another iOS submission needs attention in App Store Connect.',
+    `Another iOS submission needs attention in App Store Connect (${reviews.map((r) => r.attributes.state).join(', ')}).`,
   );
   let review = reviews[0];
   const linked = review ? await checkItems(request, review.id, target?.id) : false;
@@ -177,9 +273,9 @@ export async function run(
     linked === (state === 'READY_FOR_REVIEW'),
     'Version and submission draft disagree. Check App Store Connect.',
   );
-  let locale = await localization(request, (target ?? live[0]).id);
-  const liveBuildId = live[0].relationships?.build?.data?.id;
-  const liveBuild = versions.included?.find(
+  let locale = await localization(request, (target ?? live).id);
+  const liveBuildId = live.relationships?.build?.data?.id;
+  const liveBuild = included?.find(
     (resource) => resource.type === 'builds' && resource.id === liveBuildId,
   )?.attributes.version;
   const notes =
@@ -191,22 +287,23 @@ export async function run(
   const saved = target && locale.attributes.whatsNew;
   if (linked) {
     requireThat(
-      target.attributes.releaseType === 'MANUAL' &&
+      target.attributes.releaseType === releaseType &&
         target.relationships.build.data?.id === buildId &&
         saved === notes,
-      'Ready draft must already match manual release, build and notes.',
+      `Ready draft must already match ${release} release, build and notes.`,
     );
   } else if (saved && saved !== notes && !whatsNew.trim()) {
     throw new Error("Draft has different What's New. Supply explicit notes to replace it.");
   }
   if (mode === 'preview') {
     return {
-      status: `Preview from ${liveVersion}. No changes made. Submission will use manual release.`,
+      status: `Preview from ${liveVersion}. No changes made. ${releaseSummary}`,
       notes,
       url: storeUrl,
     };
   }
 
+  const expected = { version, buildId, releaseType, notes };
   let listing = target;
   if (!linked) {
     const buildLink = { data: { type: 'builds', id: buildId } };
@@ -218,19 +315,22 @@ export async function run(
             platform: 'IOS',
             versionString: version,
             reviewType: 'APP_STORE',
-            releaseType: 'MANUAL',
+            releaseType,
           },
           relationships: { app, build: buildLink },
         },
       }));
       // Apple copies the previous listing, including its screenshots.
       locale = await localization(request, listing.id);
-    } else if (listing.attributes.releaseType !== 'MANUAL' || !listing.relationships.build.data) {
+    } else if (
+      listing.attributes.releaseType !== releaseType ||
+      !listing.relationships.build.data
+    ) {
       await request('PATCH', `/v1/appStoreVersions/${listing.id}`, {
         data: {
           type: 'appStoreVersions',
           id: listing.id,
-          attributes: { releaseType: 'MANUAL' },
+          attributes: { releaseType },
           relationships: { build: buildLink },
         },
       });
@@ -244,7 +344,7 @@ export async function run(
         },
       });
     }
-    await checkVersion(request, listing.id, version, buildId, notes, 'PREPARE_FOR_SUBMISSION');
+    await checkVersion(request, listing.id, expected, 'PREPARE_FOR_SUBMISSION');
     if (!review) {
       ({ data: review } = await request('POST', '/v1/reviewSubmissions', {
         data: {
@@ -265,7 +365,7 @@ export async function run(
     });
   }
 
-  await checkVersion(request, listing.id, version, buildId, notes, 'READY_FOR_REVIEW');
+  await checkVersion(request, listing.id, expected, 'READY_FOR_REVIEW');
   requireThat(await checkItems(request, review.id, listing.id), 'Missing review item.');
   const { data } = await request('PATCH', `/v1/reviewSubmissions/${review.id}`, {
     data: { type: 'reviewSubmissions', id: review.id, attributes: { submitted: true } },
@@ -275,7 +375,7 @@ export async function run(
     'Submission sent but queue status is unconfirmed. Check App Store Connect before retrying.',
   );
   return {
-    status: `${data.attributes.state}. Manual release after approval.`,
+    status: `${data.attributes.state}. ${releaseSummary}`,
     notes,
     url: `${storeUrl}/reviewsubmissions/details/${review.id}`,
   };
@@ -285,10 +385,11 @@ if (import.meta.main) {
   const version = process.env.PULSE_VERSION;
   const build = process.env.PULSE_BUILD;
   const mode = process.env.PULSE_MODE;
+  const release = process.env.PULSE_RELEASE;
   const whatsNew = process.env.PULSE_WHATS_NEW;
   const summary = process.env.GITHUB_STEP_SUMMARY;
   try {
-    const result = await run({ version, build, mode, whatsNew }, createClient());
+    const result = await run({ version, build, mode, release, whatsNew }, createClient());
     const title = `Pulse-Camera ${version} (${build})`;
     console.log(title, result.status, result.url);
     if (summary) {
