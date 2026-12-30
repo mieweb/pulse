@@ -7,6 +7,38 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Getting Pulse on other devices
+
+From Home, open **About → Get Pulse on other devices**. The link opens the
+[downloads page](https://mieweb.github.io/pulse/download/) in the system browser. The link and
+**Close** stay centered at the bottom of About while you scroll. Return from the browser to
+resume About, then use **Close** to return to Home.
+
+An iPhone 17e simulator running iOS 27.3 opened the downloads URL in Safari and returned to About,
+then Home, at both text sizes. The accessibility tree identified the link by its visible label.
+Its touch target measured 342 × 45 points at the default size and 342 × 89 points at
+Accessibility Extra Large.
+
+[Before](../screenshots/validation/pulse-downloads/ios/before.png) ·
+[After](../screenshots/validation/pulse-downloads/ios/after.png) ·
+[Large text](../screenshots/validation/pulse-downloads/ios/large.png)
+
+On an Android 16 emulator, taps on both sides of the link opened Chrome. Back returned to About
+and the bottom **Close** returned to Home. We checked this flow at 100%, 150% and 200% text size.
+Chrome showed its first-run screen, so we checked the page separately in a browser.
+
+[Before](../screenshots/validation/pulse-downloads/android/before.png) ·
+[After](../screenshots/validation/pulse-downloads/android/after.png) ·
+[150% text](../screenshots/validation/pulse-downloads/android/large.png)
+
+Pulse claims only pairing and playback URLs on Android. The emulator's package manager matched
+those paths and excluded the downloads page. For an existing local build, run
+`npx expo prebuild --platform android --no-install` and rebuild to pick up the new intent filter.
+
+The upper About entry on Home remains in the [library audit](#audit-baseline-and-inventory).
+The browser owns its return controls. Physical reach with each hand, smaller phones, RTL,
+spoken VoiceOver and TalkBack, and the browser-unavailable message remain unverified.
+
 ## Reading release notes
 
 Open **About → Release notes**. Tap a numbered GitHub link for details about that change.

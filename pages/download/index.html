@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Download Pulse for mobile and desktop</title>
+    <meta
+      name="description"
+      content="Get Pulse for iPhone, iPad, Android, Mac or Windows. Watch shared videos in your browser." />
+    <meta property="og:title" content="Get Pulse" />
+    <meta property="og:image" content="https://mieweb.github.io/pulse/assets/icon.png" />
+    <meta property="og:url" content="https://mieweb.github.io/pulse/download/" />
+    <link rel="icon" type="image/png" href="../assets/icon.png" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="download.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <nav class="nav" aria-label="Main">
+        <a class="nav-brand" href="../"><img src="../assets/icon.png" alt="" />Pulse</a>
+        <div class="nav-links">
+          <a href="../#features">Features</a>
+          <a href="../support.html">Support</a>
+        </div>
+      </nav>
+      <main>
+        <header>
+          <div>
+            <h1>Get <span>Pulse</span></h1>
+            <p>Record, edit and caption videos on your iPhone, iPad or Android device.</p>
+            <div class="badges">
+              <a href="https://apps.apple.com/us/app/pulse-cam/id6748621024">
+                <img src="../assets/badge-app-store.svg" alt="Download on the App Store" />
+              </a>
+              <a href="https://play.google.com/store/apps/details?id=com.mieweb.pulse">
+                <img src="../assets/badge-google-play.png" alt="Get it on Google Play" />
+              </a>
+            </div>
+          </div>
+          <img class="devices" src="devices.svg" width="418" height="240" alt="" />
+        </header>
+        <section aria-labelledby="desktop">
+          <div class="release">
+            <h2 id="desktop">Pulse Desktop <span>0.1.0 beta 1</span></h2>
+            <a href="https://github.com/mieweb/pulse-desktop/releases/tag/v0.1.0-beta.1"
+              >Release notes and checksums <span aria-hidden="true">↗</span></a
+            >
+          </div>
+          <div class="platforms">
+            <article>
+              <h3>Mac</h3>
+              <p>
+                Control Mac screen recordings from your phone. Use macOS 14 or later for all
+                features.
+              </p>
+              <p class="warning" id="mac-warning">
+                This beta has a Developer ID signature but lacks Apple notarization. macOS may warn
+                you or block the app.
+              </p>
+              <div class="installers">
+                <a
+                  href="https://github.com/mieweb/pulse-desktop/releases/download/v0.1.0-beta.1/Pulse-Desktop-0.1.0-beta.1-mac-arm64.dmg"
+                  aria-label="Download for Mac with Apple silicon (DMG)"
+                  aria-describedby="mac-warning">
+                  <svg aria-hidden="true"><use href="#download" /></svg> Apple silicon
+                </a>
+                <a
+                  href="https://github.com/mieweb/pulse-desktop/releases/download/v0.1.0-beta.1/Pulse-Desktop-0.1.0-beta.1-mac-x64.dmg"
+                  aria-label="Download for Intel Mac (DMG)"
+                  aria-describedby="mac-warning">
+                  <svg aria-hidden="true"><use href="#download" /></svg> Intel
+                </a>
+              </div>
+            </article>
+            <article>
+              <h3>Windows</h3>
+              <p>
+                Record your primary display on a Windows x64 PC. Requires WebView2 and Media
+                Foundation.
+              </p>
+              <p class="warning" id="windows-warning">
+                This beta installer is unsigned. Windows may warn you or block the installation.
+              </p>
+              <div class="installers">
+                <a
+                  href="https://github.com/mieweb/pulse-desktop/releases/download/v0.1.0-beta.1/Pulse-Desktop-0.1.0-beta.1-windows-x64-setup.exe"
+                  aria-label="Download for Windows x64 (EXE)"
+                  aria-describedby="windows-warning">
+                  <svg aria-hidden="true"><use href="#download" /></svg> Windows x64
+                </a>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section class="browser" aria-labelledby="browser">
+          <div>
+            <h2 id="browser">Watch in your browser</h2>
+            <p>Open a shared Pulse link to watch a video without installing an app.</p>
+          </div>
+          <a href="../mp4-format.html#example"
+            >Watch a sample video <span aria-hidden="true">→</span></a
+          >
+        </section>
+      </main>
+      <footer>
+        <div class="footer-inner">
+          <p>© 2026 Medical Informatics Engineering, Inc.</p>
+          <div class="footer-links">
+            <a href="../support.html">Support</a>
+            <a href="../privacy.html">Privacy Policy</a>
+            <a href="https://github.com/mieweb/pulse">GitHub</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <svg style="display: none" aria-hidden="true">
+      <symbol id="download" viewBox="0 0 24 24">
+        <path
+          d="M12 3V15M6 9L12 15L18 9M4 16V20H20V16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round" />
+      </symbol>
+    </svg>
+  </body>
+</html>

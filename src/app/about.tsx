@@ -74,6 +74,7 @@ const COMPATIBILITY_URL = `https://mieweb.github.io/pulse/compatibility.html?app
   build.version,
 )}&protocol=${APP_PROTOCOL.min}-${APP_PROTOCOL.max}`;
 const MP4_FORMAT_URL = 'https://mieweb.github.io/pulse/mp4-format.html';
+const DOWNLOAD_URL = 'https://mieweb.github.io/pulse/download/';
 
 /** A new GitHub issue on the app's repo: Copy details or Share logs gives it the bug report. */
 const NEW_ISSUE_URL = 'https://github.com/mieweb/pulse/issues/new';
@@ -505,6 +506,26 @@ export default function AboutScreen() {
           },
         ]}>
         <Pressable
+          testID="about.downloads"
+          accessibilityRole="link"
+          accessibilityLabel="Get Pulse on other devices"
+          accessibilityHint="Opens the downloads page in your browser"
+          onPress={() =>
+            Linking.openURL(DOWNLOAD_URL).catch(() =>
+              showToast({ kind: 'error', title: 'Couldn’t open the Pulse downloads page' }),
+            )
+          }
+          style={({ pressed }) => [
+            styles.centeredAction,
+            styles.download,
+            { backgroundColor: pressed ? theme.backgroundSelected : theme.card },
+          ]}>
+          <Icon name="square.and.arrow.down" size={18} tintColor={theme.accent} scalesWithText />
+          <ThemedText type="subheadlineEmphasized" themeColor="accent" style={styles.linkLabel}>
+            Get Pulse on other devices
+          </ThemedText>
+        </Pressable>
+        <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close About"
           onPress={closeToHome}
@@ -670,6 +691,16 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   centeredAction: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  download: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    marginHorizontal: Spacing.four,
+    marginTop: Spacing.two,
+    borderRadius: Radius.card,
+    borderCurve: 'continuous',
+  },
   close: { position: 'absolute', top: 0, end: 0 },
   content: { paddingTop: Spacing.five, paddingHorizontal: Spacing.four, gap: Spacing.four },
   // Leading-aligned like the app's other sheets: the icon, then the name and version beside it.
