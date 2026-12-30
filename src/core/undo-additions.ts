@@ -13,11 +13,16 @@ export function registerUndoAdditionOwner(draftId: string, owner: Owner): () => 
   };
 }
 export const undoAdditionSnapshot = (draftId: string) => owners.get(draftId)?.snapshot();
-export function acceptUndoAddition(draftId: string, history: UndoStacks): void {
+/** Only an editor that adopted the receipt can release a transient media hold for it. */
+export function acceptUndoAddition(draftId: string, history: UndoStacks): boolean {
+  const owner = owners.get(draftId);
+  if (!owner) return false;
   try {
-    owners.get(draftId)?.committed(history);
+    owner.committed(history);
+    return true;
   } catch (error) {
     console.warn('[undo] committed addition could not reach its editor', error);
+    return false;
   }
 }
 

@@ -1,32 +1,48 @@
 import { StyleSheet, Text, View } from 'react-native';
+import type { BeatWarning } from '@/core/tutor';
+
+export type TutorCue = { hook: boolean; warning: BeatWarning };
+
+export function cueDescription(cue?: TutorCue) {
+  if (!cue) return '';
+  const status = cue.warning === 'long' ? ', long beat' : cue.warning ? ', review length' : '';
+  return (cue.hook ? ', hook' : '') + status;
+}
 
 /** Cards identify both the numbered beat and its title. A track tile has room for one label. */
 export function BeatBadge({
   label,
   title,
+  cue,
   cards = false,
 }: {
   label: string;
   title: string | null;
+  cue?: TutorCue;
   cards?: boolean;
 }) {
+  const marker = (cue?.hook ? '★ ' : '') + (cue?.warning ? '! ' : '') || null;
+  const tone =
+    cue?.warning === 'long' ? styles.long : cue?.warning ? styles.review : cue?.hook && styles.hook;
   return (
     <View
       style={styles.stack}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
       {(cards || !title) && (
-        <View style={styles.badge}>
+        <View style={[styles.badge, tone]}>
           <Text style={styles.text} numberOfLines={1} maxFontSizeMultiplier={1}>
+            {marker}
             {label}
           </Text>
         </View>
       )}
       {!!title && (
         <Text
-          style={[styles.text, styles.title]}
+          style={[styles.text, styles.title, !cards && tone]}
           numberOfLines={cards ? 2 : 1}
           maxFontSizeMultiplier={1}>
+          {!cards && marker}
           {title}
         </Text>
       )}
@@ -35,6 +51,9 @@ export function BeatBadge({
 }
 
 const styles = StyleSheet.create({
+  long: { backgroundColor: '#b61e2b' },
+  review: { backgroundColor: '#895000' },
+  hook: { backgroundColor: '#165b67' },
   stack: { maxWidth: '100%', alignItems: 'center' },
   badge: {
     maxWidth: '100%',

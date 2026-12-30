@@ -20,7 +20,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatDuration } from '@/utils/format';
 import { haptics } from '@/utils/haptics';
 
-import { BeatBadge } from './beat-badge';
+import { BeatBadge, cueDescription, type TutorCue } from './beat-badge';
 import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
 import type { EditorPresence } from './presence';
@@ -64,6 +64,7 @@ type ThumbProps = {
   audio: ClipAudio;
   index: number;
   title: string | null;
+  cue?: TutorCue;
   cover: string | null;
   selected: boolean;
   onTap: () => void;
@@ -76,6 +77,7 @@ const Thumb = memo(function Thumb({
   audio,
   index,
   title,
+  cue,
   cover,
   selected,
   onTap,
@@ -95,7 +97,9 @@ const Thumb = memo(function Thumb({
         style={styles.inner}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs)}
+        accessibilityLabel={
+          clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs) + cueDescription(cue)
+        }
         accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
         accessibilityHint="Edits this clip. Hold to move it."
         accessibilityState={{ selected }}>
@@ -117,7 +121,7 @@ const Thumb = memo(function Thumb({
         </View>
       </Sortable.Touchable>
       <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
-        <BeatBadge label={label} title={title} cards />
+        <BeatBadge cue={cue} label={label} title={title} cards />
         {presence && <CardPresence presence={presence} clip={clip} />}
       </View>
     </View>
@@ -130,6 +134,7 @@ type Props = {
   sideInset: number;
   clips: EditorClip[];
   audioFor: (clip: EditorClip) => ClipAudio;
+  tutorCues?: ReadonlyMap<string, TutorCue>;
   beatTitles: ReadonlyMap<string, string | null>;
   covers: ReadonlyMap<string, string | null>;
   layout: TimelineLayout;
@@ -366,6 +371,7 @@ export function ClipRow(props: Props) {
                 presence={props.presence}
                 clip={item}
                 audio={props.audioFor(item)}
+                cue={props.tutorCues?.get(item.id)}
                 title={props.beatTitles.get(item.id) ?? null}
                 index={index}
                 cover={covers.get(item.id) ?? null}

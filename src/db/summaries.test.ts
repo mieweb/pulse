@@ -42,7 +42,7 @@ jest.mock('@/db/client', () => {
   return { expoDb: conn, db: drizzle(conn as never) };
 });
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
-jest.mock('@/utils/video', () => ({}));
+jest.mock('@/utils/video', () => ({ generateThumbnailFile: async () => false }));
 jest.mock('./secure-token', () => ({ deleteSavedLink: async () => {} }));
 jest.mock('expo-crypto', () => {
   let n = 0;
@@ -50,21 +50,28 @@ jest.mock('expo-crypto', () => {
 });
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
+import { placeVoiceoverTakes } from '@/core/media/voiceover-placement';
+import { evaluateCut } from '@/core/tutor';
 import { env, File } from '@/test-support/expo-fs-node';
-import { renderKey } from '@/utils/segment-window';
+import { bakedAudioEdit, clipRender, renderKey, segmentDefaults } from '@/utils/segment-window';
 import { expoDb, db } from './client';
 import {
   addSegment,
   createDraft,
   duplicateDraft,
+  promoteHook,
   renameDraft,
   segmentsForDraft,
   splitSegment,
 } from './drafts';
+import { voiceoverTakes } from './schema';
+import { getVoiceover } from './voiceovers';
 import { buildProject, commitCopy, planCopy } from './project';
 import {
   createSummary,
   latestSummaryQuery,
+  latestStandUpQuery,
+  standUpHooks,
   selectSummaryBeats,
   summaryBeatsQuery,
   type SummaryBeat,
@@ -379,5 +386,259 @@ describe('createSummary', () => {
     expect(
       (await summaryBeatsQuery).filter((s) => plan.draftIds.includes(s.projectId)),
     ).toHaveLength(1);
+  });
+});
+
+describe('stand-up hook collections', () => {
+  it('uses exact playback time for single beats and designated hooks at the 10-second limit', async () => {
+    const exact = await project('Exactly ten seconds');
+    const longer = await project('A third of a millisecond over');
+    const marked = await project('Designated but now too long', [1000, 1500]);
+    for (const id of [exact, longer, marked]) {
+      const [clip] = await segmentsForDraft(id);
+      const endMs = id === exact ? 30000 : 30001;
+      conn.runSync(
+        'UPDATE segments SET duration_ms = ?, edit_state = ?, edited_duration_ms = 10000, is_hook = ? WHERE id = ?',
+        endMs,
+        JSON.stringify({ ...segmentDefaults(clip), endMs, speed: 3 }),
+        id === marked ? 1 : null,
+        clip.id,
+      );
+    }
+    const rows = await summaryBeatsQuery;
+    expect(rows.filter((row) => row.durationMs === 10000)).toHaveLength(3);
+    const hooks = standUpHooks(rows);
+    expect(hooks.map((hook) => hook.projectId)).toEqual([exact]);
+    at(2000);
+    const { draftId } = await createSummary({
+      name: 'Stand-up',
+      selection: { mode: 'projects', projectIds: [exact, longer, marked] },
+      standUpHookIds: hooks.map((hook) => hook.segmentId),
+    });
+    expect(evaluateCut(await segmentsForDraft(draftId)).durationMs).toBe(10000);
+  });
+
+  it('offers only valid openings, including single-beat shorts, before filtering by date', async () => {
+    const standalone = await createDraft({ tutorFormat: 'stand-up' });
+    await addBeat(standalone, 990);
+    const single = await project('A single beat');
+    const long = await project('Too long');
+    const unmarked = await project('Two beats', [1000, 1500]);
+    const marked = await project('Feature', [1100, 1400]);
+    const moved = await project('Hook moved back', [1200, 1300]);
+    conn.runSync('UPDATE segments SET duration_ms = 10000 WHERE draft_id = ?', single);
+    conn.runSync('UPDATE segments SET duration_ms = 10001 WHERE draft_id = ?', long);
+    conn.runSync('UPDATE segments SET is_hook = 1 WHERE id = ?', `${moved}-1300`);
+    await promoteHook(marked, `${marked}-1400`);
+    const candidates = standUpHooks(await summaryBeatsQuery);
+    expect(candidates.map((row) => row.segmentId).sort()).toEqual(
+      [`${single}-1000`, `${marked}-1400`].sort(),
+    );
+    at(2000);
+    for (const ids of [
+      [`${unmarked}-1500`],
+      [`${moved}-1300`],
+      [`${marked}-1400`, `${marked}-1400`],
+      [],
+    ]) {
+      await expect(
+        createSummary({
+          name: 'Stale',
+          selection: { mode: 'range', startAt: 1250, endAt: 1600 },
+          standUpHookIds: ids,
+        }),
+      ).rejects.toThrow(/hook/);
+    }
+    expect(await latestStandUpQuery).toEqual([]);
+  });
+
+  it('collects 4s, 6s and 5s in the chosen order, appends a 5s blocker and keeps links and independent media', async () => {
+    const sources = [];
+    for (const [index, name] of [
+      'Resumable uploads',
+      'Faster search',
+      'Offline editing',
+    ].entries()) {
+      const id = await project(name, [1000, 1500]);
+      const hook = `${id}-1000`;
+      conn.runSync(
+        'UPDATE segments SET duration_ms = ? WHERE id = ?',
+        [4000, 6000, 5000][index],
+        hook,
+      );
+      await promoteHook(id, hook);
+      sources.push(id);
+    }
+    at(2000);
+    const ordered = [sources[1], sources[0], sources[2]];
+    const { draftId } = await createSummary({
+      name: 'Stand-up',
+      selection: { mode: 'projects', projectIds: sources },
+      standUpHookIds: ordered.map((id) => `${id}-1000`),
+    });
+    const copied = await segmentsForDraft(draftId);
+    expect(copied.map((s) => [s.sourceDraftId, s.sourceSegmentId])).toEqual(
+      ordered.map((id) => [id, `${id}-1000`]),
+    );
+    expect(copied.map((s) => s.durationMs)).toEqual([6000, 4000, 5000]);
+    for (const row of copied) {
+      expect(row.id).not.toEqual(row.sourceSegmentId);
+      expect(row.originalFilename).toContain(`drafts/${draftId}/`);
+      expect(row.isHook).toBeNull();
+    }
+    const blocker = await addBeat(draftId, 3000);
+    conn.runSync('UPDATE segments SET duration_ms = 5000 WHERE id = ?', blocker);
+    expect(evaluateCut(await segmentsForDraft(draftId))).toMatchObject({
+      durationMs: 20000,
+      needsHook: false,
+    });
+    expect((await latestStandUpQuery)[0]).toMatchObject({ id: draftId, summaryCutoffAt: 2000 });
+    expect(await latestSummaryQuery).toEqual([]);
+    conn.runSync('DELETE FROM drafts WHERE id = ?', ordered[0]);
+    rmSync(join(env.docDir, 'drafts', ordered[0]), { recursive: true });
+    expect(readFileSync(join(env.docDir, copied[0].originalFilename), 'utf8')).toContain(
+      ordered[0],
+    );
+    expect(await segmentsForDraft(draftId)).toHaveLength(4);
+  });
+
+  it('keeps ordinary and stand-up windows independent, including equal timestamps', async () => {
+    const a = await project('Before');
+    at(2000);
+    await createSummary({
+      name: 'First stand-up',
+      selection: { mode: 'range', startAt: 0, endAt: 2000 },
+      standUpHookIds: [`${a}-1000`],
+    });
+    const b = await project('On the boundary', [2000]);
+    at(3000);
+    const summary = await createSummary({
+      name: 'Weekly',
+      selection: { mode: 'projects', projectIds: [a, b] },
+    });
+    at(4000);
+    const next = await createSummary({
+      name: 'Next stand-up',
+      selection: { mode: 'since-last' },
+      standUpHookIds: [`${b}-2000`],
+    });
+    expect((await latestSummaryQuery)[0]).toMatchObject({
+      id: summary.draftId,
+      summaryCutoffAt: 3000,
+    });
+    expect((await latestStandUpQuery)[0]).toMatchObject({
+      id: next.draftId,
+      summaryCutoffAt: 4000,
+    });
+    const [hook] = await segmentsForDraft(next.draftId);
+    expect(hook.sourceDraftId).toBe(b);
+    expect((await summaryBeatsQuery).map((beat) => beat.projectId).sort()).toEqual([a, b].sort());
+    at(5000);
+    await expect(
+      createSummary({
+        name: 'Stale',
+        selection: { mode: 'since-last' },
+        standUpHookIds: [`${a}-1000`],
+      }),
+    ).rejects.toThrow(/hook/);
+    expect((await latestStandUpQuery)[0].id).toBe(next.draftId);
+  });
+
+  it('keeps each project’s source mute without silencing narration or other hooks', async () => {
+    const intro = await project('Audible intro');
+    const demo = await project('Narrated demo');
+    const legacy = await project('Baked edit');
+    conn.runSync('UPDATE drafts SET source_audio_muted = 1 WHERE id IN (?, ?)', demo, legacy);
+    const [clip] = await segmentsForDraft(demo);
+    const edit = { ...segmentDefaults(clip), startMs: 200, endMs: 1800, speed: 2 };
+    conn.runSync(
+      'UPDATE segments SET edit_state = ?, edited_duration_ms = 800 WHERE id = ?',
+      JSON.stringify(edit),
+      clip.id,
+    );
+    const baked = `drafts/${legacy}/segments/legacy.mp4`;
+    put(baked);
+    conn.runSync(
+      'UPDATE segments SET edited_filename = ?, edited_duration_ms = 1100, edit_state = ? WHERE draft_id = ?',
+      baked,
+      'prior edit',
+      legacy,
+    );
+    const filename = `drafts/${demo}/voiceovers/narration.caf`;
+    put(filename);
+    db.insert(voiceoverTakes)
+      .values({
+        id: 'narration',
+        draftId: demo,
+        filename,
+        sequence: 1,
+        startMs: 0,
+        durationMs: 800,
+        trimStartMs: 0,
+        trimEndMs: 800,
+      })
+      .run();
+    at(3000);
+    const projectIds = [intro, demo, legacy];
+    const { draftId } = await createSummary({
+      name: 'Stand-up',
+      selection: { mode: 'projects', projectIds },
+      standUpHookIds: projectIds.map((id) => `${id}-1000`),
+    });
+    const picture = await segmentsForDraft(draftId);
+    const mix = await getVoiceover(draftId);
+    expect(mix.sourceMuted).toBe(false);
+    expect(mix.takes).toMatchObject([{ muted: false }]);
+    expect(picture.map(clipRender)).toMatchObject([
+      { muted: false },
+      { muted: true, inMs: 200, outMs: 1800, speed: 2 },
+      { muted: true, file: picture[2].editedFilename, outMs: 1100 },
+    ]);
+    expect(bakedAudioEdit(picture[2], false)).toBe('prior edit');
+    expect(placeVoiceoverTakes(mix.takes, picture)[0].parts).toMatchObject([
+      { startMs: 2000, trimStartMs: 0, trimEndMs: 800 },
+    ]);
+  });
+
+  it('keeps only the narration heard during a hook, attached to its new position', async () => {
+    const intro = await project('Intro');
+    const demo = await project('Narrated demo', [1000, 1600]);
+    await promoteHook(demo, `${demo}-1000`);
+    const filename = `drafts/${demo}/voiceovers/narration.caf`;
+    put(filename);
+    db.insert(voiceoverTakes)
+      .values({
+        id: 'narration',
+        draftId: demo,
+        filename,
+        sequence: 1,
+        startMs: 250,
+        durationMs: 3000,
+        trimStartMs: 0,
+        trimEndMs: 3000,
+      })
+      .run();
+    at(3000);
+    const options = {
+      name: 'Narrated stand-up',
+      selection: { mode: 'projects' as const, projectIds: [intro, demo] },
+      standUpHookIds: [`${intro}-1000`, `${demo}-1000`],
+    };
+    const { draftId } = await createSummary(options);
+    const { takes } = await getVoiceover(draftId);
+    expect(takes).toHaveLength(1);
+    expect(takes[0].filename).toContain(`drafts/${draftId}/`);
+    expect(readFileSync(join(env.docDir, takes[0].filename), 'utf8')).toEqual(filename);
+    const picture = await segmentsForDraft(draftId);
+    expect(placeVoiceoverTakes(takes, picture)[0].parts).toEqual([
+      { startMs: 2250, trimStartMs: 0, trimEndMs: 1750, playbackRate: 1 },
+    ]);
+    expect(placeVoiceoverTakes(takes, picture.reverse())[0].parts[0].startMs).toBe(250);
+    const before = projectFolders();
+    rmSync(join(env.docDir, filename));
+    at(4000);
+    await expect(createSummary(options)).rejects.toThrow(/narration is missing/);
+    expect(projectFolders()).toEqual(before);
+    expect((await latestStandUpQuery)[0].summaryCutoffAt).toBe(3000);
   });
 });

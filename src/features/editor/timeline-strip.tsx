@@ -59,6 +59,7 @@ import {
   type TimelineLayout,
   type ZoomRequest,
 } from './timeline-geometry';
+import type { TutorCue } from './beat-badge';
 import type { EditorClip } from './use-editor-draft';
 import { hitSpeaker, speakerInset, type ClipAudio } from './track-audio';
 import { TimelineSpeaker } from './timeline-speaker';
@@ -169,6 +170,7 @@ type Props = {
   audioDisabled: boolean;
   onClipMute: (clip: EditorClip) => void;
   onTakeMute: (id: string) => void;
+  tutorCues?: ReadonlyMap<string, TutorCue>;
   beatTitles: ReadonlyMap<string, string | null>;
   frameMs: readonly number[];
   canvasFrameMs: number;
@@ -1013,6 +1015,7 @@ export function TimelineStrip(props: Props) {
               onMute={handlers.clipMute}
               audioDisabled={props.audioDisabled}
               label={c.label || String(i + 1)}
+              cue={props.tutorCues?.get(c.id)}
               title={props.beatTitles.get(c.id) ?? null}
               durationMs={c.lengthMs}
               selected={selected === i}

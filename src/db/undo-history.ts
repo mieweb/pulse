@@ -73,6 +73,8 @@ export function checkpointForRows(
         editedDurationMs: r.editedDurationMs ?? null,
         editState: r.editState ?? null,
         captionEdit: r.captionEdit ?? null,
+        // Keep pre-tutor checkpoints byte-for-byte valid when no hook was designated.
+        ...(r.isHook === true && { isHook: true }),
       })),
   ]);
 }
@@ -83,7 +85,11 @@ export function checkpointForRows(
  * A kill between an ordinary queued edit and its checkpoint leaves the old checkpoint unusable,
  * never an undo stack paired with different rows. Addition undo/redo save inside their transaction.
  */
-export function historyCheckpoint(conn: SQLiteDatabase, draftId: string): string {
+export function historyCheckpoint(
+  conn: SQLiteDatabase,
+  draftId: string,
+  hasHookColumn = true,
+): string {
   const d = drizzle(conn);
   const draft = d
     .select({ captionY: drafts.captionY })
@@ -100,6 +106,7 @@ export function historyCheckpoint(conn: SQLiteDatabase, draftId: string): string
       editedDurationMs: segments.editedDurationMs,
       editState: segments.editState,
       captionEdit: segments.captionEdit,
+      ...(hasHookColumn && { isHook: segments.isHook }),
     })
     .from(segments)
     .where(eq(segments.draftId, draftId))

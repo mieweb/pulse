@@ -83,6 +83,9 @@ import { useUploadTargets } from '@/features/upload/core/target-provider';
 import { uploads } from '@/features/upload/core/upload-manager';
 import { useUpload } from '@/features/upload/core/use-upload';
 import { useUploadAnnouncement, usePlaybackLink } from '@/features/upload/core/use-uploads';
+import { beatWarning, isShortPulse, tutorFormat } from '@/core/tutor';
+import { useTutorEnabled } from '@/features/tutor/use-tutor';
+import { TutorLesson } from '@/features/tutor/lessons';
 import { exportPreviewSize } from '@/features/export/preview-layout';
 import { useExportPlayback } from '@/features/export/use-export-playback';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
@@ -105,6 +108,7 @@ function draftSendQuery(draftId: string) {
   return db
     .select({
       name: drafts.name,
+      tutorFormat: drafts.tutorFormat,
       captionsOff: drafts.captionsOff,
       burnCaptions: drafts.burnCaptions,
       captionY: drafts.captionY,
@@ -200,6 +204,11 @@ export function ExportScreen({
   // never shows the switch, so its drafts keep their captions as before.
   const captionsSwitch = captionsModelPolicy.embedded();
   const { data: sendRows } = useLiveQuery(draftSendQuery(draftId), [draftId]);
+  const coach = useTutorEnabled() && primaryAction.kind === 'upload-pool';
+  const [showLesson, setShowLesson] = useState(false);
+  const longBeats = clips.filter(
+    (s) => beatWarning(effMs(s), tutorFormat(sendRows[0]?.tutorFormat)) === 'long',
+  );
   const captionsOff = sendRows[0]?.captionsOff === true;
   const toggleCaptions = () => {
     setDraftCaptionsOff(draftId, !captionsOff).catch((e) =>
@@ -364,7 +373,7 @@ export function ExportScreen({
       return;
     }
     onClose({ draftLocked: uploading });
-  }, [onClose, returnActions, uploading]);
+  }, [onClose, returnActions, uploading, setShowReturnActions]);
 
   const online = useSyncExternalStore(subscribeNetwork, isOnline, isOnline);
   // A new render can replace export.mp4 at the same path. Read its size once per result.
@@ -536,7 +545,10 @@ export function ExportScreen({
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
             playbackBlocked={
-              busy || sending || (automaticPictureInPicture && photos.status === 'saving')
+              busy ||
+              sending ||
+              showLesson ||
+              (automaticPictureInPicture && photos.status === 'saving')
             }
             automaticPictureInPicture={automaticPictureInPicture}
             meta={[
@@ -554,6 +566,28 @@ export function ExportScreen({
         <View
           style={styles.controls}
           onLayout={({ nativeEvent: { layout } }) => setActionsHeight(layout.height)}>
+          {coach &&
+            !uploading &&
+            state.status === 'done' &&
+            (longBeats.length ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityHint="Play the shorter letter lesson"
+                style={[styles.smallButton, elementSurface]}
+                onPress={() => setShowLesson(true)}>
+                <ThemedText type="subheadline">
+                  Review {longBeats.length === 1 ? 'long beat' : 'long beats'}{' '}
+                  {longBeats.map((s) => s.label ?? s.order + 1).join(', ')} · Why shorter?
+                </ThemedText>
+              </Pressable>
+            ) : (
+              isShortPulse(state.durationMs) && (
+                <ThemedText type="subheadlineEmphasized" style={{ textAlign: 'center' }}>
+                  {Math.ceil(state.durationMs / 1000)} seconds. Beautiful. Ship it.
+                </ThemedText>
+              )
+            ))}
+          {showLesson && <TutorLesson lesson="brevity" onClose={() => setShowLesson(false)} />}
           {!captionsOff && clips.length > 0 && (
             <Pressable
               testID="export.burnCaptions"

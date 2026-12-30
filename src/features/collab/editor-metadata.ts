@@ -2,6 +2,7 @@
 // files or become legacy rows. In particular, no settings, file paths or undo snapshots
 // are permitted inside a caption, overlay, stabilization recipe or narration anchor.
 import * as z from 'zod/v4-mini';
+import { TUTOR_FORMAT_IDS } from '../../core/tutor-format';
 import { validCallout } from '../../core/media/callout';
 import { readStabilizationGeometry } from '../../core/media/stabilization-follow';
 import { MAX_VOICEOVER_RATE } from '../../core/media/voiceover-timing';
@@ -217,6 +218,7 @@ const project = z.strictObject({
   descriptionGenerated: flag,
   isSummary: flag,
   summaryCutoffAt: z.nullable(time),
+  tutorFormat: z.optional(z.enum(TUTOR_FORMAT_IDS)),
   captionY: z.nullable(unit),
   burnCaptions: flag,
   sourceAudioMuted: flag,
@@ -242,6 +244,13 @@ const beat = z
     addedAt: time,
     label: z.nullable(text),
     voiceoverLineage: z.nullable(text),
+    isHook: z.optional(flag),
+    source: z.optional(
+      z.strictObject({
+        draftId: z.string().check(z.regex(/^[\w-]{1,128}$/)),
+        segmentId: z.string().check(z.regex(/^[\w-]{1,128}$/)),
+      }),
+    ),
     edit: z.nullable(edit),
     hold: z.nullable(z.strictObject({ atMs: positive, ms: count })),
     bakedFrom: z.nullable(

@@ -485,6 +485,22 @@ or its first surviving piece has since been deleted.
 
 ## Editor operations and Undo
 
+**Choose hook** moves a beat or an excerpt to the front of the actual cut. The selected range
+uses playback time after trims and speed changes. For an excerpt, structural splits keep the
+other ranges in their original order. A held final frame stays attached to the end of its
+source. One transaction saves the move, the new designation and the Undo receipt. Undo restores
+the earlier order and hook together, including after closing the editor. Redo reapplies the cut.
+Before moving or splitting a beat, Pulse attaches matching hand-edited captions from older
+merged videos to their source beats. A failed hook selection leaves the original captions intact.
+
+Migration 0038 adds nullable `drafts.tutorFormat`, `segments.isHook`, `segments.sourceDraftId`
+and `segments.sourceSegmentId`. Existing projects default to General Pulse with no designated
+hook. Reordering a designated beat keeps its marker, but only a playable opening beat within the
+hook limit qualifies at export. A split keeps the marker on the first piece. The working
+document and `.pulse` snapshots carry the selection and source IDs. The IDs allow a stand-up
+to open an available local original without making its copied footage depend on that project.
+Importing a stand-up together with its source pulses redirects those links to the imported copies.
+
 **Delete clip** in the editor and dropping a clip on the recorder’s trash both record one
 Undo step. Undo restores the same clip between its neighbors, including its trim, speed, title,
 captions and transcript. Redo removes it again. The step survives closing the project and
@@ -881,6 +897,32 @@ These schema columns travel automatically in `.pulse` project transfers and libr
 Imported summary checkpoints participate in the restored library’s next collection.
 The first-pass request is tracked in [#331](https://github.com/mieweb/pulse/issues/331);
 native UI checks and screenshots are in the [Summary verification record](../screenshots/validation/summary/README.md).
+
+### Stand-up projects
+
+Use **+ → Choose a tutor → Stand-up** to collect opening hooks. Choose projects or
+dates for the first collection. Preview the edited hooks, select them and use the
+arrow buttons to order them. **Create stand-up** opens the collected draft in the
+recorder so you can add a blocker or request for help. If no hooks match, choose
+**Record a stand-up instead**. This starts an empty draft without advancing either
+collection cutoff. A stand-up is never a source for another stand-up.
+
+A project contributes at most one hook. Check its opening before filtering by date.
+A single beat up to 10 seconds qualifies automatically. For a longer take, select
+a shorter excerpt as the hook first. For a multi-beat project, explicitly designate
+the opening beat. The same 10-second cap applies after edits and frame holds.
+
+Stand-ups store `isSummary` and `tutorFormat = 'stand-up'`. **Since last stand-up**
+uses the latest saved cutoff for that format. **Since last summary** ignores stand-ups.
+Both use the beat’s original addition date, so designating an older beat later keeps
+its date. Choose the project directly to include an older hook.
+
+Copy the reviewed footage, edits, captions and narration into the new draft. Apply each
+project’s source audio mute to its copied hook, leaving narration and other hooks independent. Place
+each copied narration window on its own hook so it follows later moves. The copied
+beat’s `sourceDraftId` and `sourceSegmentId` identify the original on this device.
+Opening it depends on that project still being available. Playback uses the copy
+even after the original disappears.
 
 ## AI timeline edits
 

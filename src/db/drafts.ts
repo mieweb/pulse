@@ -15,6 +15,7 @@ import {
   voiceoverRelPath,
 } from '@/utils/file-store';
 import { type ClipAnchor, END, noteClipsAdded, resolveAnchor } from '@/core/clip-anchor';
+import { CLOCK_TOLERANCE_MS, hookRangeError } from '@/core/tutor';
 import { findRestorableDeletion } from '@/core/deleted-beat';
 import { calloutsFromSegment, copyCallouts } from '@/core/media/callout';
 import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
@@ -98,6 +99,7 @@ import {
   serializePersistedHistory,
 } from './persisted-history';
 import { pictureHoldEdits, holdsForReplay, savedReplayRows } from './still-narration';
+import { adoptMergedCaptionEditInTransaction } from './transcripts';
 import { deleteSavedLink } from './secure-token';
 import {
   cancelJobForChange,
@@ -244,6 +246,8 @@ export function editorDraftQuery(draftId: string) {
     .select({
       id: drafts.id,
       name: drafts.name,
+      tutorFormat: drafts.tutorFormat,
+      uploadStatus: drafts.uploadStatus,
       contextServer: drafts.contextServer,
       contextRef: drafts.contextRef,
       contextLabel: drafts.contextLabel,
@@ -536,6 +540,7 @@ export async function createDraft(
   opts: {
     name?: string | null;
     description?: string | null;
+    tutorFormat?: Draft['tutorFormat'];
     replyTo?: { source: string; atMs: number };
     context?: DraftContext | null;
     hostContext?: HostContext | null;
@@ -549,6 +554,7 @@ export async function createDraft(
   const values = {
     id,
     name: opts.name ?? null,
+    ...(opts.tutorFormat && { tutorFormat: opts.tutorFormat }),
     description: opts.description?.trim() || null,
     contextServer: opts.context?.server ?? null,
     contextRef: opts.context?.ref ?? null,
@@ -1067,9 +1073,17 @@ export async function restoreDeletedBeatWithUndo(
     if ([...sources].some((path) => !relFileExists(path)))
       throw new Error('The deleted beat’s recording is missing.');
     const replayHold = holdsForReplay(tx, draftId, []);
+    // Selective restore keeps later editorial choices, including a replacement hook.
+    const newerHook =
+      row.isHook &&
+      tx
+        .select({ id: segments.id })
+        .from(segments)
+        .where(and(eq(segments.draftId, draftId), eq(segments.isHook, true)))
+        .get();
     putSegmentsBack(tx, {
       ...receipt.before,
-      rows: [{ ...row, holdEndMs: replayHold(row) }],
+      rows: [{ ...row, isHook: newerHook ? null : row.isHook, holdEndMs: replayHold(row) }],
     });
     tx.update(drafts).set({ lastModified: now }).where(eq(drafts.id, draftId)).run();
     const step: AddedStep = { kind: 'added', ids: [row.id], taken: null };
@@ -1166,6 +1180,7 @@ async function writeTimelineCuts(
           (holdEndMs ?? (window.endMs === settings.outMs ? original.holdEndMs : null)) || null;
         const kept: Segment = {
           ...original,
+          isHook: i === 0 ? original.isHook : null,
           holdEndMs: keptHoldMs,
           id,
           voiceoverLineage: original.voiceoverLineage ?? original.id,
@@ -1466,6 +1481,7 @@ async function commitSegments(
       tx.insert(segments)
         .values({
           ...halves.right,
+          isHook: null,
           thumbnail: null,
           order: at.order + k,
           label: String(firstLabel + k),
@@ -1941,6 +1957,8 @@ export type TakenOutClips = {
 /** A clip split: the original row is retained so Undo rejoins both halves. */
 export type SplitReceipt = {
   before: TakenOutClips;
+  /** A hook promotion can also move a whole beat, without a split. */
+  hook?: true;
   rightId: string;
   /** Present when adding media triggered the split; absent for a standalone split. */
   firstInsertedId?: string;
@@ -2555,6 +2573,157 @@ export async function resetEdit(segmentId: string): Promise<void> {
   });
 }
 
+/** Choose a range in the edited beat's playback clock. Keep its neighbours on their original
+ * side of the cut and move the selected piece, never a second copy of that footage. */
+function hookPieces(original: Segment, range?: ClipWindow) {
+  const duration = effMs(original);
+  const { startMs, endMs } = range ?? { startMs: 0, endMs: duration };
+  const error = hookRangeError(original, { startMs, endMs });
+  if (error) throw new Error(error);
+  const { inMs, speed } = clipRender(original);
+  let hook = original;
+  const rest: Segment[] = [];
+  if (startMs > CLOCK_TOLERANCE_MS) {
+    const { left, right } = splitSegmentAt(hook, inMs + startMs * speed, Crypto.randomUUID());
+    rest.push(left);
+    hook = right;
+  }
+  if (endMs < duration - CLOCK_TOLERANCE_MS) {
+    const { left, right } = splitSegmentAt(hook, inMs + endMs * speed, Crypto.randomUUID());
+    rest.push(right);
+    hook = left;
+  }
+  return { hook, rest };
+}
+
+/**
+ * Use one structural receipt for both the designation and the move. Undo replaces the touched
+ * rows (including a previous hook) in their old slots. Redo restores the promoted cut. As with
+ * a deletion, a whole-beat move needs a receipt id even when it creates no right-hand piece.
+ */
+export async function promoteHook(
+  draftId: string,
+  segmentId: string,
+  range?: ClipWindow,
+  expectedKey?: string,
+): Promise<void> {
+  assertEditable();
+  await waitForClipWrites();
+  await waitForUndoHistory();
+  const result = db.transaction((tx) => {
+    const job = readUploadLock(draftId, tx);
+    const before = additionHistoryBefore(expoDb, draftId);
+    // Direct Export can reach this gate before its captions reader. Adopt legacy edits
+    // while their signature still matches, so the hook and Undo both carry the words.
+    adoptMergedCaptionEditInTransaction(tx, draftId);
+    const all = tx
+      .select()
+      .from(segments)
+      .where(eq(segments.draftId, draftId))
+      .orderBy(asc(segments.order))
+      .all();
+    const original = all.find((s) => s.id === segmentId);
+    if (!original) throw new Error('This beat is no longer in the project.');
+    if (expectedKey !== undefined && expectedKey !== renderKey(original))
+      throw new Error('The beat changed. Preview the hook again.');
+    const { hook, rest } = hookPieces(original, range);
+    const previous = all.filter((s) => s.isHook && s.id !== segmentId);
+    if (original.isHook && original === all[0] && !rest.length && !previous.length) return;
+    const touched = [original, ...previous];
+    const transcripts = tx
+      .select()
+      .from(clipTranscripts)
+      .where(
+        inArray(
+          clipTranscripts.segmentId,
+          touched.map((s) => s.id),
+        ),
+      )
+      .all();
+    const added = [hook, ...rest].filter((s) => s.id !== segmentId);
+    const receipt: SplitReceipt = {
+      hook: true,
+      before: {
+        draftId,
+        rows: savedReplayRows(tx, draftId, touched),
+        order: all.map((s) => s.id),
+        transcripts,
+      },
+      rightId: added[0]?.id ?? Crypto.randomUUID(),
+      fullyRemoved: false,
+    };
+    const [counter] = tx
+      .update(drafts)
+      .set({ lastClipNumber: sql`${drafts.lastClipNumber} + ${added.length}`, lastModified: now })
+      .where(eq(drafts.id, draftId))
+      .returning({ number: drafts.lastClipNumber })
+      .all();
+    let label = counter.number - added.length;
+    // Park the old slots before assigning dense positive positions under the unique index.
+    tx.update(segments)
+      .set({ order: sql`-${segments.order} - 1`, isHook: null })
+      .where(eq(segments.draftId, draftId))
+      .run();
+    const next = [hook, ...all.flatMap((s) => (s === original ? rest : [s]))];
+    next.forEach((piece, order) => {
+      const isHook = order === 0 || null;
+      if (!rest.length || (piece !== hook && !rest.includes(piece))) {
+        tx.update(segments).set({ order, isHook }).where(eq(segments.id, piece.id)).run();
+        return;
+      }
+      const { inMs, outMs } = clipRender(piece);
+      const fresh = piece.id !== original.id;
+      const row = {
+        ...piece,
+        order,
+        isHook,
+        thumbnail: fresh ? null : original.thumbnail,
+        label: fresh ? String(++label) : original.label,
+        callouts: copyCallouts(original, fresh ? Crypto.randomUUID : null, {
+          startMs: inMs,
+          endMs: outMs,
+          holdEndMs: piece.holdEndMs,
+        }),
+      };
+      if (!fresh) {
+        tx.update(segments).set(row).where(eq(segments.id, piece.id)).run();
+        return;
+      }
+      tx.insert(segments).values(row).run();
+      const copied = transcripts
+        .filter((t) => t.segmentId === segmentId)
+        .map((t) => ({ ...t, segmentId: piece.id }));
+      if (copied.length) tx.insert(clipTranscripts).values(copied).run();
+    });
+    noteHeldFiles(tx, takenFiles(receipt.before));
+    const history = checkpointInsertedClips(
+      expoDb,
+      tx,
+      draftId,
+      before,
+      added.slice(1).map((s) => s.id),
+      [receipt],
+    );
+    assertCutHistoryRetained(
+      tx,
+      draftId,
+      [receipt],
+      'This hook is too large to keep in Undo. The timeline is unchanged.',
+    );
+    const notify = job ? cancelJobForChangeInTransaction(tx, draftId, 'edited') : undefined;
+    return { notify, history, receipt, added };
+  });
+  if (!result) return;
+  result.notify?.();
+  if (result.added.length) {
+    invalidateEditWrites([segmentId]);
+    queueSplitCovers(result.added.map((s) => s.id));
+  }
+  // Standalone Export has no editor session. Its saved history already protects the files.
+  if (acceptUndoAddition(draftId, result.history.stacks)) hold(result.receipt.before);
+  await afterCommit('drop invalidated undo media', () => dropHistoryFiles(result.history.removed));
+}
+
 /**
  * Persist a new clip ordering (ids in target order) for a single draft: the clips named take the
  * slots they hold between them, in this order, and every other clip keeps its own. So an order
@@ -2782,6 +2951,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           voiceoverLayout: source.draft.voiceoverLayout,
           captionsOff: source.draft.captionsOff,
           isSummary: source.draft.isSummary,
+          tutorFormat: source.draft.tutorFormat,
           lastClipNumber: source.draft.lastClipNumber,
           createdVia: source.draft.createdVia,
         })

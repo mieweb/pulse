@@ -94,11 +94,9 @@ function checkUndoMedia(
   available: ReadonlyMap<string, number>,
   omitStale = false,
 ): void {
-  if (
-    conn
-      .getAllSync<{ name: string }>('PRAGMA table_info(segments)')
-      .some((c) => c.name === 'stabilization')
-  )
+  const columns = conn.getAllSync<{ name: string }>('PRAGMA table_info(segments)');
+  const hasHookColumn = columns.some((c) => c.name === 'is_hook');
+  if (columns.some((c) => c.name === 'stabilization'))
     assertStabilizationMedia(
       conn.getAllSync(
         'SELECT draft_id AS draftId,stabilization,stabilization_source AS stabilizationSource FROM segments WHERE stabilization IS NOT NULL OR stabilization_source IS NOT NULL',
@@ -126,7 +124,7 @@ function checkUndoMedia(
   )) {
     const history = parsePersistedHistory(row.history, row.id);
     if (!history) continue;
-    if (history.checkpoint !== historyCheckpoint(conn, row.id)) {
+    if (history.checkpoint !== historyCheckpoint(conn, row.id, hasHookColumn)) {
       if (!omitStale) throw new Error('Undo history does not match its draft.');
       conn.runSync('UPDATE drafts SET undo_history = NULL WHERE id = ?', row.id);
     } else if (missingHistoryMedia(history, available)) {

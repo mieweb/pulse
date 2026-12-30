@@ -11,7 +11,7 @@ import { Icon } from '@/components/icon';
 import { clipA11yLabel } from '@/constants/screen-reader';
 import type { ParsedEdit } from '@/utils/segment-window';
 
-import { BeatBadge } from './beat-badge';
+import { BeatBadge, cueDescription, type TutorCue } from './beat-badge';
 import { EditCues } from './edit-cues';
 import { speakerInset, clipAudioLabel, type ClipAudio } from './track-audio';
 import { TimelineSpeaker } from './timeline-speaker';
@@ -45,6 +45,7 @@ type Props = {
   audioDisabled: boolean;
   label: string;
   title: string | null;
+  cue?: TutorCue;
   durationMs: number;
   selected: boolean;
   startMs: number;
@@ -69,6 +70,7 @@ export const ClipTile = memo(function ClipTile({
   audioDisabled,
   label,
   title,
+  cue,
   durationMs,
   selected,
   startMs,
@@ -101,7 +103,7 @@ export const ClipTile = memo(function ClipTile({
   const width = useDerivedValue(() =>
     Math.max(2, (slots.get()[index * 2 + 1] ?? 0) * zoom.get() - TILE_GAP),
   );
-  const cue = useAnimatedStyle(() => {
+  const speakerPosition = useAnimatedStyle(() => {
     const x = (timeMs.get() - startMs) * zoom.get();
     const left = speakerInset(x, width.get(), false);
     return {
@@ -117,7 +119,7 @@ export const ClipTile = memo(function ClipTile({
         style={styles.picture}
         accessible
         accessibilityRole={select ? 'button' : 'text'}
-        accessibilityLabel={clipA11yLabel(label, durationMs, title)}
+        accessibilityLabel={clipA11yLabel(label, durationMs, title) + cueDescription(cue)}
         accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
         accessibilityHint={select ? 'Opens the tools for this beat.' : undefined}
         accessibilityState={{ selected }}
@@ -129,11 +131,11 @@ export const ClipTile = memo(function ClipTile({
           if (nativeEvent.actionName === 'activate') select?.();
         }}>
         <View style={styles.badge}>
-          <BeatBadge label={label} title={title} />
+          <BeatBadge cue={cue} label={label} title={title} />
         </View>
         <EditCues edit={edit} layout="row" style={styles.cues} />
       </View>
-      <Animated.View style={[styles.audioLane, cue]}>
+      <Animated.View style={[styles.audioLane, speakerPosition]}>
         {audio === 'muted' && (
           <View
             style={[StyleSheet.absoluteFill, { backgroundColor: palette.wave, opacity: 0.7 }]}

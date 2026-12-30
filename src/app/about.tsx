@@ -43,6 +43,7 @@ import {
 import { availableSetupGuides } from '@/features/ios-setup/guides';
 import { logEntries, logExportText, writeLogExport } from '@/features/logs/logger';
 import { useToast } from '@/features/toast/toast-provider';
+import { AboutTutor } from '@/features/tutor/about-tutor';
 import {
   clearTrustedServers,
   untrustServer,
@@ -237,6 +238,10 @@ export default function AboutScreen() {
         </View>
 
         {hasCaptureGuide && <AboutTips focused={focused} openCaptureGuide={openCaptureGuide} />}
+
+        <Section title="Storytelling" surface={surface}>
+          <AboutTutor />
+        </Section>
 
         <Section title="Release notes" surface={surface}>
           <ReleaseNoteList release={releaseNotes.current} />

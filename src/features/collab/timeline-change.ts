@@ -109,7 +109,14 @@ function rewindSettings(current: string | undefined, patch?: object | null) {
   if (patch === undefined) return current;
   if (patch === null) return;
   const settings = current && JSON.parse(current);
-  if (!settings || Object.keys(patch).length === Object.keys(settings).length)
+  // Adding optional tutor fields makes the complete prior settings smaller than the
+  // current object. Merging that full record would leave a hook in the pre-hook cut.
+  if (
+    !settings ||
+    Object.keys(patch).length === Object.keys(settings).length ||
+    ('addedAt' in patch && beatSchema.safeParse(patch).success) ||
+    ('isSummary' in patch && projectSchema.safeParse(patch).success)
+  )
     return JSON.stringify(patch);
   return JSON.stringify({ ...settings, ...patch });
 }

@@ -84,6 +84,20 @@ it('keeps just the narrated ranges as editable picture and source-clock mic take
     expect(readFileSync(join(env.docDir, file), 'utf8')).toBe(original);
   }
 });
+it('keeps the tutor format and designates only the first retained piece of the opening hook', async () => {
+  db.update(drafts).set({ tutorFormat: 'pull-request' }).where(eq(drafts.id, 'test')).run();
+  db.update(segments).set({ isHook: true }).where(eq(segments.id, 'a')).run();
+  const original = readProjectCutSource('test');
+  const { draftId } = await save('cue', [
+    { startMs: 100, endMs: 400 },
+    { startMs: 700, endMs: 1300 },
+  ]);
+  const copy = readProjectCutSource(draftId);
+  expect(copy.draft.tutorFormat).toBe('pull-request');
+  expect(copy.segments.map((s) => s.isHook)).toEqual([true, null, null]);
+  expect(readProjectCutSource('test')).toEqual(original);
+});
+
 it('keeps each source clock through a speed edit, a project copy and a second speed change', async () => {
   const original = readProjectCutSource('test');
   const take = original.takes[0];
