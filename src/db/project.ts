@@ -9,6 +9,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import journal from '../../drizzle/meta/_journal.json';
 import {
+  validTutorBeat,
   historyClipIds,
   historyPictureLineages,
   historyOwnedClipIds,
@@ -253,8 +254,9 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.voiceoverTakes)
     return rows.map(({ recordingId, ...r }) => (recordingId == null ? r : { ...r, recordingId }));
   if (table === schema.drafts)
-    return rows.map(({ captionsOff, burnCaptions, ...r }) => ({
+    return rows.map(({ captionsOff, burnCaptions, tutorFormat, ...r }) => ({
       ...r,
+      ...(tutorFormat != null && { tutorFormat }),
       ...(captionsOff ? { captionsOff } : {}),
       ...(burnCaptions ? { burnCaptions } : {}),
       nativeReturnUrl: null,
@@ -262,11 +264,25 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
     }));
   if (table === schema.segments)
     return rows.map(
-      ({ callouts, stillImage, holdEndMs, title, stabilization, stabilizationSource, ...r }) => ({
+      ({
+        callouts,
+        stillImage,
+        holdEndMs,
+        title,
+        stabilization,
+        stabilizationSource,
+        isHook,
+        sourceDraftId,
+        sourceSegmentId,
+        ...r
+      }) => ({
         ...r,
         ...(stabilization != null && { stabilization }),
         ...(stabilizationSource != null && { stabilizationSource }),
         ...(title != null && { title }),
+        ...(isHook === true && { isHook }),
+        ...(sourceDraftId != null && { sourceDraftId }),
+        ...(sourceSegmentId != null && { sourceSegmentId }),
         ...(callouts != null && { callouts }),
         ...(stillImage != null && { stillImage }),
         ...(holdEndMs != null && { holdEndMs }),
@@ -306,7 +322,7 @@ export function buildProject(
       row.undoHistory = null;
     } else if (
       history &&
-      /"(?:stillImage|holdEndMs|title|stabilization|stabilizationSource)":null/.test(
+      /"(?:stillImage|holdEndMs|title|stabilization|stabilizationSource|isHook|sourceDraftId|sourceSegmentId)":null/.test(
         row.undoHistory as string,
       )
     ) {
@@ -315,6 +331,9 @@ export function buildProject(
         return (key === 'stillImage' ||
           key === 'holdEndMs' ||
           key === 'title' ||
+          key === 'isHook' ||
+          key === 'sourceDraftId' ||
+          key === 'sourceSegmentId' ||
           key === 'stabilization' ||
           key === 'stabilizationSource') &&
           value === null &&
@@ -448,7 +467,10 @@ export function checkProject(value: unknown): ProjectDocument {
   if (
     [...draftIds, ...segmentIds, ...takeIds].some((id) => typeof id !== 'string') ||
     (t.segments ?? []).some(
-      (r) => !draftIds.has(r.draftId) || (r.title != null && typeof r.title !== 'string'),
+      (r) =>
+        !draftIds.has(r.draftId) ||
+        !validTutorBeat(r) ||
+        (r.title != null && typeof r.title !== 'string'),
     ) ||
     (t.draft_transcripts ?? []).some((r) => !draftIds.has(r.draftId)) ||
     (t.clip_transcripts ?? []).some((r) => !segmentIds.has(r.segmentId)) ||
@@ -475,6 +497,11 @@ export function checkProject(value: unknown): ProjectDocument {
     assertProjectCallouts(t.segments ?? []);
     const owners = projectHistoryOwners(t);
     for (const row of t.drafts ?? []) {
+      if (
+        row.tutorFormat != null &&
+        !schema.drafts.tutorFormat.enumValues.some((value) => value === row.tutorFormat)
+      )
+        throw new Error(DAMAGED_PROJECT);
       if (row.burnCaptions !== undefined && typeof row.burnCaptions !== 'boolean')
         throw new Error(DAMAGED_PROJECT);
       const history = parsePersistedHistory(
@@ -680,6 +707,14 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
   for (const [draft, history] of histories) {
     if (history) for (const id of historyClipIds(history)) clipId(draft, id);
   }
+  // A stand-up can travel alone or with its original pulses. Only redirect a source
+  // link when the document includes the referenced beat (possibly in Undo).
+  const mapSource = (row: Row) => {
+    const source = row.sourceDraftId as string;
+    const sourceDraftId = draftIds.get(source);
+    const sourceSegmentId = segIds.get(source)?.get(row.sourceSegmentId as string);
+    return sourceDraftId && sourceSegmentId ? { sourceDraftId, sourceSegmentId } : {};
+  };
   const takeIds = new Map((t.voiceover_takes ?? []).map((r) => [r.id as string, freshId()]));
   const lineages = new Map(
     [...histories].map(([id, history]) => [id, historyPictureLineages(history)]),
@@ -725,6 +760,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
     const p = (v: unknown) => (typeof v === 'string' ? remap(v, draft) : v);
     return {
       ...r,
+      ...mapSource(r),
       id: clipId(draft, r.id as string),
       voiceoverLineage: r.voiceoverLineage ?? lineages.get(draft)?.get(r.id as string) ?? r.id,
       draftId: draftIds.get(draft),
@@ -767,6 +803,7 @@ export function planCopy(doc: ProjectDocument, freshId: () => string): CopyPlan 
               draftId: draftIds.get(draft)!,
               mapId: (id) => clipId(draft, id),
               mapTakeId: (id) => takeIds.get(id),
+              mapSource,
               mapPath: (path) => remap(path, draft),
             }),
           )

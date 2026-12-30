@@ -23,3 +23,14 @@ it.each([
 ])('labels tiles with cards=$cards and title=$title', ({ cards, title, expected }) => {
   expect(visibleText(BeatBadge({ label: '7', title, cards }))).toEqual(expected);
 });
+
+it('marks the hook and long beats even when a title replaces the number in Tracks', () => {
+  expect(
+    visibleText(BeatBadge({ label: '2', title: 'Proof', cue: { hook: true, warning: null } })),
+  ).toEqual(['★ ', 'Proof']);
+  expect(
+    visibleText(
+      BeatBadge({ label: '2', title: null, cards: true, cue: { hook: false, warning: 'long' } }),
+    ),
+  ).toEqual(['! ', '2']);
+});

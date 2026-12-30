@@ -7,7 +7,7 @@ import { parse, stringify } from 'yaml';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
 import { db } from '@/db/client';
-import { addSegment, createDraft, deleteDraft, setDraftCaptionY } from '@/db/drafts';
+import { addSegment, createDraft, deleteDraft, promoteHook, setDraftCaptionY } from '@/db/drafts';
 import { findEditorProject, findLinkedProject, readEditorLink } from '@/db/editor-link';
 import { HISTORY_MAX_MEDIA_BYTES } from '@/db/persisted-history';
 import { drafts, localSettings, clipTranscripts, segments, voiceoverTakes } from '@/db/schema';
@@ -1064,4 +1064,74 @@ it('matches the Home duration and reads only a bounded local cover for the reque
   db.update(segments).set({ thumbnail: 'drafts/other/segments/legacy.thumb.jpg' }).run();
   expect(list()[0].hasThumbnail).toBe(false);
   expect(fetch()).toBeUndefined();
+});
+
+it('rebuilds the chosen hook, stand-up links and one-step Undo from the offline document', async () => {
+  await start();
+  const id = await createDraft({ tutorFormat: 'stand-up' });
+  await record(id, 'intro');
+  await record(id, 'proof');
+  db.update(segments)
+    .set({ sourceDraftId: 'pr', sourceSegmentId: 'demo' })
+    .where(eq(segments.id, 'proof'))
+    .run();
+  await promoteHook(id, 'proof');
+  await waitForUndoHistory();
+  const saved = doc(id).revision;
+  expect(projectMetadata(saved.editor)?.tutorFormat).toBe('stand-up');
+  expect(beatMetadata(saved.beats[0].editor)).toMatchObject({
+    isHook: true,
+    source: { draftId: 'pr', segmentId: 'demo' },
+  });
+  clearProjection();
+  expect([...(await start())]).toEqual([]);
+  const restoredId = readEditorLink(saved.id)!.draftId;
+  const restored = readEditorRows(restoredId);
+  expect(restored.draft.tutorFormat).toBe('stand-up');
+  expect(restored.clips).toMatchObject([
+    { id: 'proof', isHook: true, sourceDraftId: 'pr', sourceSegmentId: 'demo' },
+    { id: 'intro', isHook: null },
+  ]);
+  const session = editorUndoSession(restoredId);
+  const failed = jest.fn();
+  const close = session.open(failed);
+  try {
+    expect(await runRecorderHistory(restoredId, session.store, 'undo', failed)).toBe(true);
+    await waitForUndoHistory();
+    expect(readEditorRows(restoredId).clips).toMatchObject([
+      { id: 'intro', isHook: null },
+      { id: 'proof', isHook: null, sourceDraftId: 'pr', sourceSegmentId: 'demo' },
+    ]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    close();
+    await waitForUndoHistory();
+  }
+});
+
+it('projects a replacement hook through a shared document without retaining the old choice', async () => {
+  await start();
+  const id = await createDraft({ tutorFormat: 'feature' });
+  await record(id, 'intro');
+  await record(id, 'proof');
+  await promoteHook(id, 'intro');
+  room = shareDraft(id);
+  await promoteHook(id, 'proof');
+  await waitForUndoHistory();
+  const markers = () =>
+    doc(id).revision.beats.map((beat) => [beat.id, !!beatMetadata(beat.editor)?.isHook]);
+  expect(markers()).toEqual([
+    ['proof', true],
+    ['intro', false],
+  ]);
+  room.edit(['rename', 'proof', 'What changed']);
+  await syncEditor(room);
+  expect(readEditorRows(id).clips).toMatchObject([
+    { id: 'proof', title: 'What changed', isHook: true },
+    { id: 'intro', isHook: null },
+  ]);
+  expect(markers()).toEqual([
+    ['proof', true],
+    ['intro', false],
+  ]);
 });

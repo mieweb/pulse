@@ -34,6 +34,17 @@ export type ClipRender = {
   crop: ClipCrop | null;
 };
 
+/** Playback projections can omit captions, overlays and other unrelated segment metadata. */
+export type SegmentPlayback = Pick<
+  Segment,
+  | 'originalFilename'
+  | 'editedFilename'
+  | 'durationMs'
+  | 'editedDurationMs'
+  | 'editState'
+  | 'holdEndMs'
+>;
+
 /** The rendering-relevant part of an `editState` — everything but undo/redo history. */
 export type ParsedEdit = Omit<ClipRender, 'file' | 'inMs' | 'outMs'> & {
   startMs: number;
@@ -166,7 +177,9 @@ export function canNarrateStill(s: Segment): s is Segment & { stillImage: string
 
 // A legacy edit plays its baked movie. Keep the original edit string intact (including
 // opaque legacy history) and never reapply the original transforms to that movie.
-function bakedMute(s: Segment): { bakedAudioMuted: true; prior: string | null } | undefined {
+function bakedMute(
+  s: SegmentPlayback,
+): { bakedAudioMuted: true; prior: string | null } | undefined {
   if (!s.editedFilename || !s.editState) return;
   try {
     const value = JSON.parse(s.editState);
@@ -187,7 +200,7 @@ export function bakedAudioEdit(s: Segment, muted: boolean): string | null {
 }
 
 /** How to play / render this clip (see the header for the three kinds). */
-export function clipRender(s: Segment): ClipRender {
+export function clipRender(s: SegmentPlayback): ClipRender {
   const edit = s.editedFilename ? null : parseEdit(s.editState);
   if (edit) {
     return {
@@ -277,7 +290,7 @@ export const inMs = (s: Segment) => clipRender(s).inMs;
 /** Source out-point, ms. */
 export const outMs = (s: Segment) => clipRender(s).outMs;
 /** What the clip contributes to the draft's timeline, ms: its window at its speed. */
-export const effMs = (s: Segment) => {
+export const effMs = (s: SegmentPlayback) => {
   const r = clipRender(s);
   return Math.max(0, (r.outMs - r.inMs) / r.speed) + (s.holdEndMs ?? 0);
 };

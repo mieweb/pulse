@@ -123,8 +123,11 @@ export function beatDelta(old: BeatMetadata | undefined, after: BeatMetadata): B
     settings.rotation = next.rotation;
     settings.flipped = next.flipped;
   }
+  // Omitted flags normally mean unchanged. Moving the hook explicitly clears its old beat.
+  const changes = changed(old, fields);
+  if (old?.isHook && !after.isHook) changes.isHook = false;
   return {
-    fields: changed(old, fields),
+    fields: changes,
     ...(!old || !equalityDeep(old.edit, edit)
       ? { edit: settings, ...(edit === null && { reset: true }) }
       : {}),

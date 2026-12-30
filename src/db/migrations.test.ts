@@ -497,3 +497,30 @@ describe('0031_callout_overlays', () => {
     }
   });
 });
+
+describe('0038_pulse_tutor', () => {
+  it('preserves previous summaries, original media and Undo while leaving coaching fields unset', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      applyMigrations(db, (f) => f < '0038');
+      db.exec(
+        "INSERT INTO drafts (id,is_summary,summary_cutoff_at,undo_history) VALUES ('old',1,123,'old history')",
+      );
+      db.exec(
+        "INSERT INTO segments (id,draft_id,sort_order,original_filename,duration_ms,title) VALUES ('clip','old',0,'old.mp4',10200,'Proof')",
+      );
+      const draft = db.prepare('SELECT * FROM drafts').get();
+      const beat = db.prepare('SELECT * FROM segments').get();
+      applyMigrations(db, (f) => f.startsWith('0038'));
+      expect(db.prepare('SELECT * FROM drafts').get()).toEqual({ ...draft, tutor_format: null });
+      expect(db.prepare('SELECT * FROM segments').get()).toEqual({
+        ...beat,
+        is_hook: null,
+        source_draft_id: null,
+        source_segment_id: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+});

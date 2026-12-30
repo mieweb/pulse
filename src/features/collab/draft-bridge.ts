@@ -169,6 +169,9 @@ export function sharedBeat(
     addedAt: s.addedAt,
     label: s.label,
     voiceoverLineage: s.voiceoverLineage ?? null,
+    ...(s.isHook && { isHook: true }),
+    ...(s.sourceDraftId &&
+      s.sourceSegmentId && { source: { draftId: s.sourceDraftId, segmentId: s.sourceSegmentId } }),
     edit: parsed ? settings : null,
     hold: s.holdEndMs == null ? null : { atMs: render.outMs, ms: s.holdEndMs },
     bakedFrom: s.editedFilename
@@ -228,6 +231,7 @@ export function sharedRevision(
     descriptionGenerated: draft.descriptionGenerated,
     isSummary: draft.isSummary,
     summaryCutoffAt: draft.summaryCutoffAt,
+    ...(draft.tutorFormat && { tutorFormat: draft.tutorFormat }),
     captionY: draft.captionY,
     burnCaptions: draft.burnCaptions,
     captionsOff: draft.captionsOff,
@@ -381,6 +385,9 @@ function legacyBeat(
     draftId,
     order,
     voiceoverLineage: meta?.voiceoverLineage ?? b.id,
+    isHook: meta?.isHook || null,
+    sourceDraftId: meta?.source?.draftId ?? null,
+    sourceSegmentId: meta?.source?.segmentId ?? null,
     addedAt: meta?.addedAt ?? 0,
     label: meta?.label ?? null,
     title: b.title || null,

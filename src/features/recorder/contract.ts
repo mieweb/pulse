@@ -3,6 +3,7 @@
 // navigates.
 import type { ComponentType } from 'react';
 
+import type { TutorFormat } from '@/core/tutor';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { DraftContext } from '@/db/drafts';
 import type { HostContext } from '@/db/host-context';
@@ -10,6 +11,7 @@ import type { InsertionPickerConfiguration, InsertionSelection } from './inserti
 
 /** What a draft this recorder creates starts with (read once, on mount). */
 export type RecorderNewDraft = {
+  tutorFormat?: TutorFormat;
   /** The draft's name, e.g. a link's or a host place's label; null for the default name. */
   name: string | null;
   /** Optional project description provided when the draft is created. */
@@ -60,6 +62,7 @@ export type RecorderScreenProps = {
   /** An existing draft to add clips to; without it the first take creates one from `newDraft`. */
   draftId?: string;
   newDraft: RecorderNewDraft;
+  recordingHook?: boolean;
   /**
    * Open the editor on the draft, `at` the clip tapped in the bar or the insert cursor (Edit). A new
    * editor opens there; an editor the recorder goes back to puts its playhead there

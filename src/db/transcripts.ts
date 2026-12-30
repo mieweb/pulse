@@ -1,11 +1,10 @@
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 
 import { mergedSignature } from '@/core/media/merge-signature';
 import type { TranscriptLine } from '@/core/types/transcription';
 import { clipRender, effMs, segmentSignature } from '@/utils/segment-window';
 import type { CaptionEdit } from './captions';
 import { db } from './client';
-import { segmentsForDraft } from './drafts';
 import { drafts, draftTranscripts, segments } from './schema';
 
 /**
@@ -16,12 +15,26 @@ import { drafts, draftTranscripts, segments } from './schema';
  * the row: an edit against other clips was already stale, and the auto lines are composed now.
  */
 export async function adoptMergedCaptionEdit(draftId: string): Promise<void> {
-  const [row] = await db
+  db.transaction((tx) => adoptMergedCaptionEditInTransaction(tx, draftId));
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Run before any operation that changes the merged signature, in that operation's transaction. */
+export function adoptMergedCaptionEditInTransaction(tx: Tx, draftId: string): void {
+  const row = tx
     .select({ signature: draftTranscripts.signature, editedLines: draftTranscripts.editedLines })
     .from(draftTranscripts)
-    .where(eq(draftTranscripts.draftId, draftId));
+    .where(eq(draftTranscripts.draftId, draftId))
+    .get();
   if (!row) return;
-  const clips = (await segmentsForDraft(draftId)).filter((s) => effMs(s) > 0);
+  const clips = tx
+    .select()
+    .from(segments)
+    .where(eq(segments.draftId, draftId))
+    .orderBy(asc(segments.order))
+    .all()
+    .filter((s) => effMs(s) > 0);
   const edits = new Map<string, string>();
   // Written as the clips' signature by versions up to 2.2.4, and with merge version 2 in front
   // (mergedSignature) by builds of the pulse-editor migration, the last to write these rows:
@@ -62,20 +75,17 @@ export async function adoptMergedCaptionEdit(draftId: string): Promise<void> {
       offsetCs = endCs;
     }
   }
-  // The clips' edits and the row's removal together (sync: drizzle's expo-sqlite transactions
-  // don't wait for promises), so a crash can't adopt the edit again over newer ones.
-  db.transaction((tx) => {
-    for (const [id, value] of edits) {
-      tx.update(segments).set({ captionEdit: value }).where(eq(segments.id, id)).run();
-    }
-    if (edits.size) {
-      tx.update(drafts)
-        .set({ lastModified: sql`(unixepoch('subsec') * 1000)` })
-        .where(eq(drafts.id, draftId))
-        .run();
-    }
-    tx.delete(draftTranscripts).where(eq(draftTranscripts.draftId, draftId)).run();
-  });
+  // The clips' edits and the row's removal commit together so a crash can't adopt them twice.
+  for (const [id, value] of edits) {
+    tx.update(segments).set({ captionEdit: value }).where(eq(segments.id, id)).run();
+  }
+  if (edits.size) {
+    tx.update(drafts)
+      .set({ lastModified: sql`(unixepoch('subsec') * 1000)` })
+      .where(eq(drafts.id, draftId))
+      .run();
+  }
+  tx.delete(draftTranscripts).where(eq(draftTranscripts.draftId, draftId)).run();
 }
 
 function parseLines(json: string): TranscriptLine[] {

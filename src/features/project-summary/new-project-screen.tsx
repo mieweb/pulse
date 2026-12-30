@@ -19,10 +19,13 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxTextScale, Opacity, Radius, Spacing, SystemColors } from '@/constants/theme';
 import { useScreenFocused } from '@/core/navigation/focus';
+import { MAX_HOOK_MS, TUTOR_FORMAT_IDS, TUTOR_FORMATS, type TutorFormat } from '@/core/tutor';
 import { draftDisplayName, draftListQuery } from '@/db/drafts';
 import {
   createSummary,
   latestSummaryQuery,
+  latestStandUpQuery,
+  standUpHooks,
   selectSummaryBeats,
   summaryBeatsQuery,
   type SummarySelection,
@@ -35,12 +38,13 @@ import { formatCount, formatDuration } from '@/utils/format';
 import { formatDateTime } from '@/utils/relative-date';
 import { userMessage } from '@/utils/user-message';
 
+import { HookChoices } from './hook-choices';
 import { SummaryDateRange } from './summary-date-range';
 import { formatSummaryDate, summaryDateRange, todayDate } from './summary-dates';
 
 type Props = {
   onClose: () => void;
-  onBlankProject: () => void;
+  onBlankProject: (format: TutorFormat) => void;
   onDesktopRemote?: () => void;
   onCollaborate?: () => void;
   onBrowseDevices?: () => void;
@@ -67,23 +71,32 @@ export function NewProjectScreen({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const focused = useScreenFocused();
+  const [collection, setCollection] = useState<'summary' | 'stand-up'>('summary');
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const standUp = collection === 'stand-up';
+  const kind = standUp ? 'Stand-up' : 'Summary';
+  const noun = standUp ? 'stand-up' : 'summary';
   const now = useNow(60_000);
   const {
-    data: beats,
+    data: allBeats,
     error: beatsError,
     updatedAt: beatsUpdatedAt,
   } = useLiveQuery(summaryBeatsQuery);
+  const summariesQuery = useLiveQuery(latestSummaryQuery);
+  const standUpsQuery = useLiveQuery(latestStandUpQuery);
   const {
     data: summaries,
     error: summaryError,
     updatedAt: summaryUpdatedAt,
-  } = useLiveQuery(latestSummaryQuery);
+  } = standUp ? standUpsQuery : summariesQuery;
   const latest = summaries[0] ?? null;
+  const beats = standUp ? standUpHooks(allBeats) : allBeats;
   // Use Home's cover query so a filtered range still shows the project's familiar cover.
   const { data: draftRows } = useLiveQuery(draftListQuery);
   const covers = new Map(draftRows.map((draft) => [draft.id, draft]));
   const placeLabel = usePlaceLabels();
-  const [summaryOpen, setSummaryOpen] = useState(false);
+  // In a date window include all hooks by default, then let the author refine and order them.
+  const [hookOrder, setHookOrder] = useState<string[] | null>(null);
   const [chosenMode, setChosenMode] = useState<SummarySelection['mode'] | null>(null);
   const mode = chosenMode ?? (latest ? 'since-last' : 'range');
   const [startDate, setStartDate] = useState(() => todayDate(Date.now()));
@@ -98,7 +111,7 @@ export function NewProjectScreen({
   const range = summaryDateRange(startDate, endDate);
   const selection: SummarySelection | null =
     mode === 'projects'
-      ? { mode, projectIds: [...selectedIds] }
+      ? { mode, projectIds: standUp ? beats.map((beat) => beat.projectId) : [...selectedIds] }
       : mode === 'since-last'
         ? latest
           ? { mode }
@@ -106,7 +119,7 @@ export function NewProjectScreen({
         : range
           ? { mode, ...range }
           : null;
-  const matches = selection
+  const candidates = selection
     ? selectSummaryBeats(beats, selection, {
         // The snapshot includes additions in the query's own millisecond. Creation freezes
         // its separate half-open collection window when the person taps Create.
@@ -114,8 +127,13 @@ export function NewProjectScreen({
         lastSummaryCutoffAt: latest?.summaryCutoffAt ?? null,
       })
     : [];
+  const available = new Map(candidates.map((beat) => [beat.segmentId, beat]));
+  const matches =
+    standUp && (hookOrder || mode === 'projects')
+      ? (hookOrder ?? []).flatMap((id) => available.get(id) ?? [])
+      : candidates;
   const projects = new Map<string, { id: string; name: string; count: number }>();
-  for (const beat of mode === 'projects' ? beats : matches) {
+  for (const beat of mode === 'projects' ? beats : candidates) {
     const existing = projects.get(beat.projectId);
     if (existing) existing.count++;
     else
@@ -127,7 +145,7 @@ export function NewProjectScreen({
   }
   const allSelected = projects.size > 0 && [...projects.keys()].every((id) => selectedIds.has(id));
   const matchingProjectCount = new Set(matches.map((beat) => beat.projectId)).size;
-  const defaultName = `Summary · ${formatSummaryDate(todayDate(now))}`;
+  const defaultName = `${kind} · ${formatSummaryDate(todayDate(now))}`;
   const canCreate = loaded && !queryFailed && matches.length > 0 && !!selection;
 
   // Preserve the summary draft when returning to the chooser. Never leave mid-copy.
@@ -159,10 +177,11 @@ export function NewProjectScreen({
       const result = await createSummary({
         name: dropSplitSurrogate(name.trim()) || defaultName,
         selection,
+        standUpHookIds: standUp ? matches.map((beat) => beat.segmentId) : undefined,
       });
       onCreated(result.draftId);
     } catch (cause) {
-      setError(userMessage(cause, 'Your summary wasn’t created. Try again.', 'summary'));
+      setError(userMessage(cause, `Your ${noun} wasn’t created. Try again.`, 'summary'));
     } finally {
       creating.current = false;
       setBusy(false);
@@ -185,7 +204,13 @@ export function NewProjectScreen({
           onDesktopRemote={onDesktopRemote}
           onCollaborate={onCollaborate}
           onBrowseDevices={onBrowseDevices}
-          onSummary={() => {
+          onSummary={(next) => {
+            if (next !== collection) {
+              setCollection(next);
+              setChosenMode(null);
+              setHookOrder(null);
+              setName('');
+            }
             setSummaryOpen(true);
             setError(null);
           }}
@@ -195,7 +220,7 @@ export function NewProjectScreen({
           <KeyboardAvoidingView style={styles.fill} behavior="padding">
             <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
               <ThemedText type="headline" accessibilityRole="header">
-                Summary
+                {kind}
               </ThemedText>
               <Pressable
                 onPress={onClose}
@@ -210,14 +235,14 @@ export function NewProjectScreen({
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
               <View style={styles.section}>
                 <ThemedText type="headline" accessibilityRole="header">
-                  Summary name
+                  {kind} name
                 </ThemedText>
                 <TextInput
                   value={name}
                   onChangeText={setName}
                   placeholder={defaultName}
                   placeholderTextColor={theme.textSecondary}
-                  accessibilityLabel="Summary name"
+                  accessibilityLabel={`${kind} name`}
                   maxLength={DRAFT_NAME_MAX_LENGTH}
                   maxFontSizeMultiplier={MaxTextScale}
                   editable={!busy}
@@ -230,23 +255,23 @@ export function NewProjectScreen({
                 <Icon name="rectangle.stack" size={20} tintColor={theme.accent} scalesWithText />
                 <View style={styles.reminderText}>
                   <ThemedText type="subheadlineEmphasized">
-                    {latest ? 'Your last summary' : 'Your first summary'}
+                    {latest ? `Your last ${noun}` : `Your first ${noun}`}
                   </ThemedText>
                   <ThemedText type="footnote" themeColor="textSecondary">
                     {latest
-                      ? `${latest.name || 'Untitled summary'}\nCollected through ${formatDateTime(latest.summaryCutoffAt!)}`
-                      : 'Choose a date range or projects. Next time, pick up from this summary.'}
+                      ? `${latest.name || `Untitled ${noun}`}\nCollected through ${formatDateTime(latest.summaryCutoffAt!)}`
+                      : `Choose a date range or projects. Next time, pick up from this ${noun}.`}
                   </ThemedText>
                   {latest && (
                     <Pressable
                       onPress={() => onOpenSummary(latest.id)}
                       disabled={busy}
                       accessibilityRole="button"
-                      accessibilityLabel="View last summary"
+                      accessibilityLabel={`View last ${noun}`}
                       accessibilityState={{ disabled: busy }}
                       style={({ pressed }) => [styles.inlineAction, pressed && styles.pressed]}>
                       <ThemedText type="subheadlineEmphasized" themeColor="accent">
-                        View last summary
+                        View last {noun}
                       </ThemedText>
                       <Icon name="arrow.right" size={14} tintColor={theme.accent} />
                     </Pressable>
@@ -256,21 +281,24 @@ export function NewProjectScreen({
 
               <View style={styles.section}>
                 <ThemedText type="headline" accessibilityRole="header">
-                  Collect beats
+                  {standUp ? 'Collect hooks' : 'Collect beats'}
                 </ThemedText>
                 <View style={styles.modes}>
                   {MODES.map((option) => {
+                    const label =
+                      option.mode === 'since-last' ? `Since last ${noun}` : option.label;
                     const disabled = busy || (option.mode === 'since-last' && !latest);
                     return (
                       <Pressable
                         key={option.mode}
                         onPress={() => {
                           setChosenMode(option.mode);
+                          if (option.mode !== mode) setHookOrder(null);
                           setError(null);
                         }}
                         disabled={disabled}
                         accessibilityRole="radio"
-                        accessibilityLabel={option.label}
+                        accessibilityLabel={label}
                         accessibilityState={{ selected: mode === option.mode, disabled }}
                         style={({ pressed }) => [
                           styles.mode,
@@ -287,7 +315,7 @@ export function NewProjectScreen({
                         <ThemedText
                           type="subheadlineEmphasized"
                           style={{ color: mode === option.mode ? theme.onAccent : theme.text }}>
-                          {option.label}
+                          {label}
                         </ThemedText>
                       </Pressable>
                     );
@@ -301,16 +329,19 @@ export function NewProjectScreen({
                     onChange={(start, end) => {
                       setStartDate(start);
                       setEndDate(end);
+                      setHookOrder(null);
                       setError(null);
                     }}
                   />
                 )}
                 <ThemedText type="footnote" themeColor="textSecondary">
-                  {mode === 'projects'
-                    ? 'Include all beats from the projects you check below.'
-                    : mode === 'since-last'
-                      ? 'New beats added to any project since your last summary.'
-                      : 'Include beats added during these dates, even in older projects.'}
+                  {standUp
+                    ? TUTOR_FORMATS['stand-up'].prompt
+                    : mode === 'projects'
+                      ? 'Include all beats from the projects you check below.'
+                      : mode === 'since-last'
+                        ? 'New beats added to any project since your last summary.'
+                        : 'Include beats added during these dates, even in older projects.'}
                 </ThemedText>
                 {mode === 'range' && !range && (
                   <ThemedText type="footnote" themeColor="accent" accessibilityRole="alert">
@@ -322,9 +353,13 @@ export function NewProjectScreen({
               <View style={styles.section}>
                 <View style={styles.sectionHeading}>
                   <ThemedText type="headline" accessibilityRole="header">
-                    {mode === 'projects' ? 'Choose projects' : 'Included projects'}
+                    {standUp
+                      ? 'Choose hooks'
+                      : mode === 'projects'
+                        ? 'Choose projects'
+                        : 'Included projects'}
                   </ThemedText>
-                  {mode === 'projects' && projects.size > 0 && (
+                  {!standUp && mode === 'projects' && projects.size > 0 && (
                     <Pressable
                       disabled={busy}
                       onPress={() =>
@@ -347,12 +382,26 @@ export function NewProjectScreen({
                   <ThemedText themeColor="textSecondary">Loading projects…</ThemedText>
                 ) : projects.size === 0 ? (
                   <ThemedText themeColor="textSecondary">
-                    {beats.length === 0
-                      ? 'No source beats yet. Start a blank project and record a few beats first.'
-                      : mode === 'since-last'
-                        ? 'You’re all caught up. Add more beats or choose a different collection option.'
-                        : 'No beats in this date range. Try other dates or choose projects.'}
+                    {standUp
+                      ? `No hooks here yet. Try other dates or mark a hook in the editor. A single beat up to ${MAX_HOOK_MS / 1000} seconds counts too.`
+                      : beats.length === 0
+                        ? 'No source beats yet. Start a blank project and record a few beats first.'
+                        : mode === 'since-last'
+                          ? 'You’re all caught up. Add more beats or choose a different collection option.'
+                          : 'No beats in this date range. Try other dates or choose projects.'}
                   </ThemedText>
+                ) : standUp ? (
+                  <HookChoices
+                    hooks={mode === 'projects' ? beats : candidates}
+                    names={projects}
+                    covers={covers}
+                    selected={matches.map((beat) => beat.segmentId)}
+                    busy={busy}
+                    onChange={(ids) => {
+                      setError(null);
+                      setHookOrder(ids);
+                    }}
+                  />
                 ) : (
                   <View style={[styles.projectList, { backgroundColor: theme.card }]}>
                     {[...projects.values()].map((project, index) => {
@@ -416,7 +465,9 @@ export function NewProjectScreen({
                   </View>
                 )}
                 <ThemedText type="footnote" themeColor="textSecondary">
-                  Beats are copied into an editable summary. Your source projects stay as they are.
+                  {standUp
+                    ? 'Each hook plays on its own and links back to the original Pulse on this device.'
+                    : 'Beats are copied into an editable summary. Your source projects stay as they are.'}
                 </ThemedText>
               </View>
             </ScrollView>
@@ -430,8 +481,9 @@ export function NewProjectScreen({
                 },
               ]}>
               <ThemedText type="subheadlineEmphasized" accessibilityLiveRegion="polite">
-                {formatCount(matches.length, 'beat', 'beats')} from{' '}
-                {formatCount(matchingProjectCount, 'project', 'projects')}
+                {standUp
+                  ? formatCount(matches.length, 'hook', 'hooks')
+                  : `${formatCount(matches.length, 'beat', 'beats')} from ${formatCount(matchingProjectCount, 'project', 'projects')}`}
                 {matches.length > 0
                   ? ` · ${formatDuration(matches.reduce((sum, beat) => sum + beat.durationMs, 0))}`
                   : ''}
@@ -441,14 +493,22 @@ export function NewProjectScreen({
                   {error}
                 </ThemedText>
               )}
-              <PrimaryButton
-                label={busy ? 'Collecting beats…' : 'Create summary'}
-                icon="rectangle.stack"
-                onPress={() => void create()}
-                busy={busy}
-                disabled={busy || !canCreate}
-                testID="new-project.create"
-              />
+              {standUp && loaded && !queryFailed && projects.size === 0 && !busy ? (
+                <PrimaryButton
+                  label="Record a stand-up instead"
+                  icon="camera.fill"
+                  onPress={() => onBlankProject('stand-up')}
+                />
+              ) : (
+                <PrimaryButton
+                  label={busy ? 'Collecting beats…' : `Create ${noun}`}
+                  icon="rectangle.stack"
+                  onPress={() => void create()}
+                  busy={busy}
+                  disabled={busy || !canCreate}
+                  testID="new-project.create"
+                />
+              )}
               <PrimaryButton
                 label="Back"
                 variant="card"
@@ -474,11 +534,12 @@ function ProjectChooser({
   Props,
   'onClose' | 'onBlankProject' | 'onDesktopRemote' | 'onCollaborate' | 'onBrowseDevices'
 > & {
-  onSummary: () => void;
+  onSummary: (kind: 'summary' | 'stand-up') => void;
 }) {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const mode = useThemeMode();
+  const [tutors, setTutors] = useState(false);
   const options = [
     {
       id: 'blank',
@@ -486,7 +547,7 @@ function ProjectChooser({
       detail: 'Record a video or take a photo',
       icon: 'camera.fill',
       color: theme.accent,
-      onPress: onBlankProject,
+      onPress: () => onBlankProject('general'),
     },
     {
       id: 'summary',
@@ -494,7 +555,7 @@ function ProjectChooser({
       detail: 'Combine beats from your projects',
       icon: 'rectangle.stack',
       color: SystemColors.indigo[mode],
-      onPress: onSummary,
+      onPress: () => onSummary('summary'),
     },
     {
       id: 'desktop',
@@ -521,7 +582,32 @@ function ProjectChooser({
       onPress: onBrowseDevices,
     },
   ] as const;
-  const compact = options.every(({ onPress }) => onPress);
+  const tutorIcons = {
+    general: ['camera.fill', theme.accent],
+    'pull-request': ['arrow.triangle.merge', SystemColors.purple[mode]],
+    feature: ['sparkles', SystemColors.indigo[mode]],
+    'how-to': ['video.fill', SystemColors.blue[mode]],
+    'stand-up': ['rectangle.stack', SystemColors.teal[mode]],
+  } as const;
+  const choices = tutors
+    ? TUTOR_FORMAT_IDS.map((format) => ({
+        id: format,
+        title: TUTOR_FORMATS[format].title,
+        detail: TUTOR_FORMATS[format].prompt,
+        icon: tutorIcons[format][0],
+        color: tutorIcons[format][1],
+        onPress: () => (format === 'stand-up' ? onSummary('stand-up') : onBlankProject(format)),
+      }))
+    : options;
+  const compact = choices.filter(({ onPress }) => onPress).length >= 5;
+  useEffect(() => {
+    if (!tutors) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setTutors(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [tutors]);
   return (
     <View style={[styles.backdrop, { paddingTop: insets.top }]}>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
@@ -534,12 +620,15 @@ function ProjectChooser({
             paddingHorizontal: Math.max(insets.left, insets.right, Spacing.three),
           },
         ]}>
-        <ScrollView style={styles.chooserScroll} contentContainerStyle={styles.chooserContent}>
+        <ScrollView
+          key={tutors ? 'tutors' : 'projects'}
+          style={styles.chooserScroll}
+          contentContainerStyle={styles.chooserContent}>
           <ThemedText type="subtitle" accessibilityRole="header">
-            New project
+            {tutors ? 'What are you making?' : 'New project'}
           </ThemedText>
           <View style={[styles.choices, { backgroundColor: theme.card }]}>
-            {options.map(
+            {choices.map(
               ({ id, title, detail, icon, color, onPress }, index) =>
                 onPress && (
                   <Pressable
@@ -583,7 +672,19 @@ function ProjectChooser({
             )}
           </View>
         </ScrollView>
-        <PrimaryButton label="Cancel" variant="card" onPress={onClose} />
+        {!tutors && (
+          <PrimaryButton
+            label="Choose a tutor"
+            icon="text.bubble"
+            variant="card"
+            onPress={() => setTutors(true)}
+          />
+        )}
+        <PrimaryButton
+          label={tutors ? 'Back' : 'Cancel'}
+          variant="card"
+          onPress={tutors ? () => setTutors(false) : onClose}
+        />
       </View>
     </View>
   );

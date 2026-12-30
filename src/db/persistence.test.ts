@@ -520,10 +520,34 @@ describe('durability pragmas', () => {
 });
 
 describe('schema-driven project document', () => {
+  it('links copied stand-up beats to imported originals when the source travels with them', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    conn.runSync("UPDATE drafts SET tutor_format='stand-up' WHERE id=?", D2);
+    conn.runSync('UPDATE segments SET is_hook=1 WHERE id=?', S1);
+    conn.runSync('UPDATE segments SET source_draft_id=?,source_segment_id=? WHERE id=?', D, S1, S4);
+    let n = 0;
+    const copy = (draftIds: string[]) =>
+      planCopy(
+        checkProject(buildProject(conn, { draftIds, now: 1, byteLength })),
+        () => `fresh-${++n}`,
+      ).rows;
+    const together = copy([D, D2]);
+    const original = together.segments.find((s) => s.isHook)!;
+    expect(together.segments.find((s) => s.sourceDraftId)).toMatchObject({
+      draftId: together.drafts.find((d) => d.tutorFormat === 'stand-up')!.id,
+      sourceDraftId: original.draftId,
+      sourceSegmentId: original.id,
+    });
+    expect(copy([D2]).segments[0]).toMatchObject({ sourceDraftId: D, sourceSegmentId: S1 });
+  });
+
   it('covers every non-local table and column and strips device launch permissions', async () => {
     const conn = await openMigrated();
     seedFixture(conn);
-    conn.runSync('UPDATE segments SET hold_end_ms=500 WHERE id=?', S1);
+    conn.runSync('UPDATE segments SET hold_end_ms=500, is_hook=1 WHERE id=?', S1);
+    conn.runSync("UPDATE drafts SET tutor_format='stand-up' WHERE id=?", D2);
+    conn.runSync('UPDATE segments SET source_draft_id=?,source_segment_id=? WHERE id=?', D, S1, S4);
     conn.runSync(
       'UPDATE segments SET stabilization_source=?, stabilization=? WHERE id=?',
       P(S1, '.mp4'),
@@ -1558,8 +1582,15 @@ describe('undo history in .pulse files', () => {
     // A regular clip is also portable to readers predating still capture.
     expect(archived).toEqual(
       JSON.parse(sourceSaved, (key, value) =>
-        ['stillImage', 'holdEndMs', 'stabilization', 'stabilizationSource'].includes(key) &&
-        value === null
+        [
+          'stillImage',
+          'holdEndMs',
+          'stabilization',
+          'stabilizationSource',
+          'isHook',
+          'sourceDraftId',
+          'sourceSegmentId',
+        ].includes(key) && value === null
           ? undefined
           : value,
       ),
@@ -1698,7 +1729,7 @@ describe('undo history in .pulse files', () => {
     };
     const history: PersistedHistory = {
       version: 1,
-      checkpoint: historyCheckpoint(conn, D),
+      checkpoint: historyCheckpoint(conn, D, false),
       past: [],
       future: [
         { kind: 'added', ids: [], splits: [{ before, rightId: S2, fullyRemoved: false }], taken },
@@ -2676,6 +2707,13 @@ it('upgrades 0036 without guessing recording links from shared filenames or chan
 });
 
 describe('0036 individual mutes', () => {
+  // Read the historical shape before running any later migrations.
+  const {
+    isHook: _hook,
+    sourceDraftId: _draft,
+    sourceSegmentId: _beat,
+    ...columns
+  } = getTableColumns(schema.segments);
   it.each(['past', 'future'])(
     'migrates snapshots on both sides of a baked split in %s',
     async (stack) => {
@@ -2685,12 +2723,23 @@ describe('0036 individual mutes', () => {
         "INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_filename,edited_duration_ms) VALUES('clip','demo',0,'drafts/demo/orig.mp4',2000,'drafts/demo/baked.mp4',1000)",
       );
       const db = drizzle(src);
-      const original = db.select().from(schema.segments).get()!;
+      const original = db.select(columns).from(schema.segments).get()!;
       const { left, right } = splitSegmentAt(original, 400, 'right');
       const pieces = [left, { ...right, order: 1 }];
       if (stack === 'past') {
         db.delete(schema.segments).run();
-        db.insert(schema.segments).values(pieces).run();
+        for (const part of pieces)
+          src.runSync(
+            'INSERT INTO segments(id,draft_id,sort_order,original_filename,duration_ms,edited_duration_ms,edit_state,voiceover_lineage) VALUES (?,?,?,?,?,?,?,?)',
+            part.id,
+            part.draftId,
+            part.order,
+            part.originalFilename,
+            part.durationMs,
+            part.editedDurationMs,
+            part.editState,
+            part.voiceoverLineage ?? null,
+          );
       }
       const before = { draftId: 'demo', order: ['clip'], rows: [original], transcripts: [] };
       const taken = { ...before, order: ['clip', 'right'], rows: pieces, replaced: [original] };
@@ -2720,7 +2769,7 @@ describe('0036 individual mutes', () => {
       };
       const history: PersistedHistory = {
         version: 1,
-        checkpoint: historyCheckpoint(src, 'demo'),
+        checkpoint: historyCheckpoint(src, 'demo', false),
         past: stack === 'past' ? [baked, split, halves] : [],
         future: stack === 'future' ? [halves, split, baked] : [],
       };
@@ -2765,10 +2814,10 @@ describe('0036 individual mutes', () => {
       "INSERT INTO voiceover_takes(id,draft_id,filename,start_ms,duration_ms,trim_start_ms,trim_end_ms,sequence) VALUES('first','demo',?,0,1000,0,1000,1)",
       narration,
     );
-    const [row] = drizzle(src).select().from(schema.segments).all();
+    const [row] = drizzle(src).select(columns).from(schema.segments).all();
     const history: PersistedHistory = {
       version: 1,
-      checkpoint: historyCheckpoint(src, 'demo'),
+      checkpoint: historyCheckpoint(src, 'demo', false),
       past: [
         {
           kind: 'state',
@@ -2980,7 +3029,7 @@ describe('library backup', () => {
     );
     const history = JSON.stringify({
       version: 1,
-      checkpoint: historyCheckpoint(src, 'beta'),
+      checkpoint: historyCheckpoint(src, 'beta', false),
       past: [
         {
           kind: 'callout',

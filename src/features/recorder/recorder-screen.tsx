@@ -2,7 +2,7 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +24,10 @@ import {
 import { insertionPicker, type InsertionSelection } from '@/features/recorder/insertion-picker';
 import { useScreenFocusEffect, useScreenFocused } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
+import { TUTOR_FORMATS, tutorFormat } from '@/core/tutor';
+import { editorDraftQuery } from '@/db/drafts';
+import { useTutorEnabled } from '@/features/tutor/use-tutor';
+import { TutorLesson, type LessonId } from '@/features/tutor/lessons';
 import { captionsOffQuery } from '@/db/captions';
 import { getSetting, setSetting } from '@/db/settings';
 import type { Segment } from '@/db/schema';
@@ -211,6 +215,7 @@ const AUDIO_HANDOFF_SETTLE_MS = 50;
 export function RecorderScreen({
   draftId: initialDraftId,
   newDraft: newDraftProp,
+  recordingHook,
   onEdit,
   onRecordMac,
   hasPendingTransfer,
@@ -233,6 +238,10 @@ export function RecorderScreen({
   // a refused microphone recording without sound. Without one (the Pulse app) none of them apply.
   const hostContext = newDraft.hostContext ?? null;
   const embedded = hostContext !== null;
+  const tutorEnabled = useTutorEnabled() && !embedded;
+  const [lesson, setLesson] = useState<LessonId | null>(null);
+  const { data: projects } = useLiveQuery(editorDraftQuery(initialDraftId ?? ''), [initialDraftId]);
+  const format = tutorFormat(projects[0]?.tutorFormat ?? newDraft.tutorFormat);
   const permissions = useRecorderPermissions({ micOptional: embedded });
   const { showToast } = useToast();
   // Toasts land below the timer and the notices (the top band) while the recorder is on show.
@@ -759,7 +768,7 @@ export function RecorderScreen({
   // The record button's gestures, and a screen reader's activation of it: not while "Record
   // without sound?" waits for an answer.
   const recordEnabled =
-    cameraReady && !dragging && !micQuestion && !history.replaying && !stillPreview;
+    cameraReady && !lesson && !dragging && !micQuestion && !history.replaying && !stillPreview;
   const onPhoto = () => takeStill('review');
   const onStop = () => {
     if (recordingShownNow()) void onToggle();
@@ -836,16 +845,25 @@ export function RecorderScreen({
       if (touched !== prev) scheduleOnRN(setShutterTouch, touched);
     },
   );
-  const shutterIdle =
+  const captureIdle =
     focused &&
     appActive &&
-    cameraReady &&
     !takeBusy &&
+    !startQueued &&
+    !screenStartingHere &&
     !shutterTouch &&
     !dragging &&
     !panel &&
     !stillPreview &&
-    !savingStills;
+    !savingStills &&
+    !lesson;
+  const shutterIdle = cameraReady && captureIdle;
+  // Touching a control dismisses transient tips on touch-down. Keep this lesson
+  // link independent of those tips so the press can finish on touch-up.
+  const showLesson =
+    captureIdle &&
+    (recordingHook ||
+      (tutorEnabled && (format !== 'general' || (!initialDraftId && segments.length <= 1))));
   const recordTip = useTip('shutter', shutterIdle, {
     learned: isRecording || !!stillPreview,
   });
@@ -896,6 +914,7 @@ export function RecorderScreen({
   // "From another Pulse" sheet covers it too (full screen on Android): no camera behind it.
   const cameraActive =
     !audioHandoff &&
+    !lesson &&
     focused &&
     (appActive || isRecording) &&
     !recovering &&
@@ -1131,6 +1150,7 @@ export function RecorderScreen({
                   key={textSizeKey}
                   style={styles.timerText}
                   segments={segments}
+                  coaching={tutorEnabled ? format : undefined}
                   startedAt={recordStartedAt}
                   stoppedAt={recordStoppedAt}
                 />
@@ -1219,6 +1239,29 @@ export function RecorderScreen({
               onStop={() => void screenCapture?.stop()}
             />
           )}
+          {lesson && <TutorLesson lesson={lesson} onClose={() => setLesson(null)} />}
+          {showLesson && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint="Play a short lesson"
+              onPress={() =>
+                setLesson(recordingHook ? 'hook' : segments.length ? 'beat' : 'capture')
+              }
+              style={styles.lesson}>
+              <GlassPill style={styles.timerPill} tintColor="rgba(15,15,15,0.8)">
+                <Text style={styles.hintText} maxFontSizeMultiplier={1.3}>
+                  {recordingHook
+                    ? 'Record 3–5 seconds. Close to choose your hook.'
+                    : format !== 'general'
+                      ? TUTOR_FORMATS[format].prompt
+                      : segments.length
+                        ? 'One idea per beat. Capture now, order later.'
+                        : 'Does this need to move? Tap for photo · Hold for video'}
+                  {'  ▶'}
+                </Text>
+              </GlassPill>
+            </Pressable>
+          )}
           {/* Tools open above the shutter so Stop stays reachable and the strip stays put. */}
           {panel === 'tools' && (
             <View
@@ -1302,7 +1345,7 @@ export function RecorderScreen({
                 onStart={startVideo}
                 testID="recorder.record"
               />
-              {recordTip.shown && shutterIdle && (
+              {recordTip.shown && shutterIdle && !showLesson && (
                 <View style={styles.recordTip} pointerEvents="none">
                   <GlassPill style={styles.timerPill}>
                     <Text style={styles.hintText} maxFontSizeMultiplier={1.3}>
@@ -1485,6 +1528,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   timerText: {
+    textAlign: 'center',
+    flexShrink: 1,
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
@@ -1502,7 +1547,7 @@ const styles = StyleSheet.create({
   hidden: { transform: [{ scale: 0 }] },
   liveTimer: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
   recordLight: { width: 9, height: 9, borderRadius: 5, backgroundColor: Accent },
-  hintText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  hintText: { flexShrink: 1, color: '#fff', fontSize: 12, fontWeight: '600' },
   commands: {
     alignSelf: 'stretch',
     flexDirection: 'row',
@@ -1515,6 +1560,7 @@ const styles = StyleSheet.create({
   // Full-width row; the record button is centered by the row itself, so its position can't
   // be disturbed by the + control.
   buttonRow: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+  lesson: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.three },
   recordTip: { position: 'absolute', bottom: '100%', marginBottom: Spacing.two },
   importWrap: {
     position: 'absolute',

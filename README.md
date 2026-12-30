@@ -26,6 +26,18 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 
 <!-- release-notes:start -->
 
+### 3.4.0
+
+- Open About → Pulse Tutor for ten short, illustrated lessons you can watch offline. Try “What’s a hook?” first. The narrated demonstrations are still in progress. [#477](https://github.com/mieweb/pulse/pull/477)
+- Tap + → Blank project to capture right away, or tap Choose a tutor for a pull request, feature announcement, how-to or stand-up. [#477](https://github.com/mieweb/pulse/pull/477)
+- Test the camera with one tap for a photo, then hold for a video longer than 10 seconds. Watch for amber at five seconds and red after ten. Check that recording and sound continue. [#477](https://github.com/mieweb/pulse/pull/477)
+- Export a 20-second Pulse directly. Add another beat and try again. Pick a hook of up to ten seconds, preview it, and check that it moves to the front and plays once. Try Undo and Redo. [#477](https://github.com/mieweb/pulse/pull/477)
+- Build a stand-up from recent hooks. Select a borrowed beat and tap Original to open its source on this device. Add a blocker at the end. [#477](https://github.com/mieweb/pulse/pull/477)
+- To pause coaching for 30 days, open About → Pulse Tutor and tap I know what I’m doing. Try a wrong answer to see its lesson, then try again. [#477](https://github.com/mieweb/pulse/pull/477)
+
+<details>
+<summary>Earlier releases</summary>
+
 ### 3.3.0
 
 - Fixed an Android preview freeze when you went back to just before a cut and tapped Play again. [#472](https://github.com/mieweb/pulse/pull/472)
@@ -33,9 +45,6 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 - On Android, narration is less likely to stop when the picture stays still. If a take won’t save, stay in Narrate and tap Retry to save it without recording again. [#472](https://github.com/mieweb/pulse/pull/472)
 - If your Mac is linked in My Devices, choose + → Mac display in a project to record its screen without a second pairing. Keep your phone and the updated Pulse Desktop on the same network. [#470](https://github.com/mieweb/pulse/pull/470)
 - Record several Mac clips in a row. After each clip saves, hold the shutter again or tap Start recording. Tap Back to project when you’re done. [#471](https://github.com/mieweb/pulse/pull/471)
-
-<details>
-<summary>Earlier releases</summary>
 
 ### 3.2.0
 
@@ -73,17 +82,6 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 - Rear-camera stabilization now defaults to High on iOS and On on Android. If you previously chose Off, select it again to keep it off. [#438](https://github.com/mieweb/pulse/pull/438)
 - On compatible PulseVault servers, publish one MP4 with named beat chapters, your title and description, and selectable captions when available. [#433](https://github.com/mieweb/pulse/pull/433)
 - Fixed a problem that could block draft exports on devices that had run an earlier preview build. [#443](https://github.com/mieweb/pulse/pull/443)
-
-### 2.10.2
-
-- Use Add Spotlight to follow a moving detail or keep a mark in one place. [#421](https://github.com/mieweb/pulse/pull/421)
-- Take a series of stills and narrate them now or later. Extend beat holds a photo or the last frame of a video until you finish speaking. [#425](https://github.com/mieweb/pulse/pull/425)
-- Narration stays aligned with the picture when you change the speed of a beat, even when a sentence spans several beats. [#425](https://github.com/mieweb/pulse/pull/425)
-- Correct or hide caption words and remove mistaken transcripts without cutting the recording. Switch to Cut video to review how much footage you’ll remove before confirming. [#423](https://github.com/mieweb/pulse/pull/423)
-- Tap the clock between Undo and Redo to preview your edits. Tap an entry to jump to its location without changing the timeline. [#429](https://github.com/mieweb/pulse/pull/429)
-- Edit the project title, description and beat titles together by tapping the heading above the preview. [#431](https://github.com/mieweb/pulse/pull/431)
-- Use the shortcuts in Tracks to add a spotlight, insert photos and videos or start a voiceover at the playhead. The + menu groups these tools by track. [#430](https://github.com/mieweb/pulse/pull/430)
-- On iOS, find the Quick capture guide under About → Tips. You can now scroll all the way to Share logs and Report an issue. [#427](https://github.com/mieweb/pulse/pull/427)
 
 </details>
 
@@ -141,6 +139,11 @@ flowchart TB
 - 📦 **Local-first drafts** — SQLite-backed library that works fully offline, shareable device-to-device as `.pulse` bundles
 
 ## Features
+
+### Pulse Tutor
+
+- Open **About → Pulse Tutor** for short offline lessons on hooks, showing the result and cutting extra explanation. Start with **+ → Blank project** or choose a tutor for a pull request, feature announcement, how-to or stand-up.
+- Export a Pulse of up to 20 seconds directly. With coaching on, longer projects need an opening hook of up to 10 seconds. Tap **Hook** to choose a beat or excerpt, preview it and move it to the front. [Make a short Pulse and reuse hooks in a stand-up](docs/pulse-tutor.md)
 
 ### Recording & camera
 
@@ -382,7 +385,7 @@ for the next TestFlight build. Signing continues to use the existing read-only m
 
 After testing, use [Submit to App Store](.github/workflows/submit-to-app-store.yml) on `main`
 to send the selected TestFlight build to Apple for review. The [release guide](docs/app-store.md)
-covers previewing What's New, submitting the update and releasing it manually after approval.
+covers previewing What's New and choosing automatic or manual release after approval.
 
 The [`pulsevault-mieweb/`](pulsevault-mieweb/) submodule pins the server this app is built against. It holds the protocol JSON Schemas that `src/features/upload/core/protocol.gen.ts` is generated from, and it is the server used by the integration suite (see [Testing](#testing)).
 
