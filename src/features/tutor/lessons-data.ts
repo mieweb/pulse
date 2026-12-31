@@ -77,8 +77,8 @@ export const lessons = {
       {
         seconds: 5,
         icon: 'pause.fill',
-        headline: 'Will the upload resume?',
-        caption: 'At 62% the upload stalls. Will it start over when Wi-Fi comes back?',
+        headline: 'Find the moment in the editor',
+        caption: 'The upload stalls at 62%. Play or scrub in the editor until you see it resume.',
         image: 'paused',
       },
       {
@@ -86,23 +86,21 @@ export const lessons = {
         icon: 'film',
         headline: 'Show the answer',
         caption:
-          'In Title card, pause at 79%. Tap “Use this frame as title card” to show the upload resumed.',
+          'Pause at 79%. Tap “Title card”, then “Use this frame”. Playback still opens with the question.',
         image: 'resumed',
       },
       {
         seconds: 5,
         icon: 'photo.on.rectangle',
         headline: 'Prefer a screenshot?',
-        caption:
-          'Tap “Choose photo” and pick a screenshot. Confirm with “Use this photo as title card”.',
+        caption: 'Tap “Choose photo”, check the preview, then tap “Use this photo”.',
         beats: ['Choose photo', 'Use this photo'],
       },
       {
         seconds: 5,
         icon: 'link',
         headline: 'The preview shows 79%',
-        caption:
-          'The MP4 carries the picture. Anyone with the preview link can see it. Press Play to hear the opening question.',
+        caption: 'The picture travels in the MP4. Anyone with the preview link can see it.',
         image: 'preview',
       },
     ],

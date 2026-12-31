@@ -46,8 +46,6 @@ jest.mock('@/utils/file-store', () => ({
   absolutize: (p: string) => `file:///docs/${p}`,
   exportRelPath: (id: string) => `drafts/${id}/export.mp4`,
   exportFileExists: () => mockFile.exists,
-  toFileUri: (p: string) => 'file://' + p,
-  deleteQuietly: jest.fn(),
   persistExportFile: async (id: string, from: string) => {
     mockFile.exists = true;
     mockFile.from = from;
@@ -62,7 +60,7 @@ jest.mock('./editor-merge', () => ({
 
 /* eslint-disable import/first -- the mocks above must be registered before these load */
 import { mergeWithEditor } from './editor-merge';
-import { mergeForSend, renderSavedCut } from './send-merge';
+import { mergeForSend } from './send-merge';
 /* eslint-enable import/first */
 
 const seg = (id: string, over: Partial<Segment> = {}): Segment =>
@@ -90,26 +88,6 @@ describe('mergeForSend', () => {
     // Sent again with the same clips: the saved export, no merge.
     await expect(mergeForSend('d1')).resolves.toEqual({ durationMs: 1500 });
     expect(mergeWithEditor).toHaveBeenCalledTimes(1);
-  });
-
-  it('renders the title card from the reusable finished cut and honors closing the picker', async () => {
-    mockSegments.list = [seg('a')];
-    const progress = jest.fn();
-    const first = new AbortController();
-    first.abort();
-    await expect(renderSavedCut('d1', first.signal, progress)).rejects.toThrow('Export cancelled');
-    expect(mockFile.exists).toBe(false);
-    const second = new AbortController();
-    await expect(renderSavedCut('d1', second.signal, progress)).resolves.toEqual({
-      path: 'file:///docs/drafts/d1/export.mp4',
-      durationMs: 1500,
-    });
-    expect(jest.mocked(mergeWithEditor).mock.calls.at(-1)?.slice(2, 4)).toEqual([
-      second.signal,
-      progress,
-    ]);
-    await mergeForSend('d1');
-    expect(mergeWithEditor).toHaveBeenCalledTimes(2);
   });
 
   it('includes saved track mutes in a Send and invalidates the earlier export', async () => {

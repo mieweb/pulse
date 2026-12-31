@@ -64,11 +64,11 @@ items remain open. No physical reach, VoiceOver speech or Android result is impl
 
 ## Choosing a title card
 
-Open **Title card** in the editor’s lower toolbar. Play the cut, pause, then use **−1s**, **−1f**, **+1f** and **+1s** to adjust the frame. Tapping or dragging the position bar is optional. It also exposes increment and decrement actions. **Choose photo** opens the system picker. **Video frame** returns to the cut. The preview is above the controls. Use the full-width save button, or the bottom **Cancel** and **Clear card** buttons. Cancel remains available while the render loads. A render error offers **Retry** and **Choose photo**.
+Play and pause in the editor, or scrub to a picture. Tapping **Title card** in the lower toolbar pauses playback and opens a bottom sheet over the same frame. Tap **Use this frame** to save it. **Cancel** returns to the timeline to pick a different moment. **Choose photo** opens the system picker. Review the image and tap **Use this photo** or **Cancel**. Reopen the sheet to replace or **Clear card**.
 
-Tap **Watch lesson** below the preview. The picker pauses while you step through the example. The lesson keeps playback, previous and next beat, and **Back to title card** at the bottom. Returning keeps the unsaved selection. You can also open **About → Pulse Tutor → Choose a title card** and return with **Back to lessons**.
+**Watch lesson** opens the four-beat example in the sheet. Play, step between beats or use **Back to title card** without changing the paused position. The same lesson opens from **About → Pulse Tutor → Choose a title card**. The sheet keeps the primary action and **Cancel** below the scrollable content. Paired actions stack when their labels need more space.
 
-The [simulator evidence and walkthrough](../screenshots/validation/title-cards/README.md) cover the editor, picker, Export, Publish, the iOS share sheet and Safari. The iPhone 17 simulator ran iOS 27.3 at default and Accessibility Extra Large text sizes. The photo picker, share sheet and browser own their controls. Physical reach with each hand, smaller screens, RTL, spoken VoiceOver, TalkBack, Android and the render failure path remain unverified.
+See [simulator evidence and walkthrough](../screenshots/validation/title-cards/README.md) for platform and text-size checks. The system owns the photo picker, share sheet and browser. Physical reach with each hand, smaller screens, RTL, spoken VoiceOver and TalkBack remain unverified.
 
 ## Browse library
 

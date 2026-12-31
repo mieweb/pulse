@@ -107,13 +107,13 @@ Include **More → Record video** in the caption as the hands-free alternative.
 
 ### 11. Choose a title card · 20 seconds · `titleCard`
 
-Use the [upload example and share preview](../screenshots/validation/title-cards/README.md#choose-a-title-card). The timed lesson includes frames from the demo and the iOS link preview. The separate walkthrough shows the actual picker.
+Use the [upload example and share preview](../screenshots/validation/title-cards/README.md#choose-a-title-card). The timed lesson includes frames from the demo and the iOS link preview. The walkthrough shows the editor and its action sheet.
 
 | Seconds | Show | Say |
 | --- | --- | --- |
-| 0–5 | Hold the Wi-Fi interruption at 62%. | “The upload stalls. Will it start over?” |
-| 5–10 | Pause on the resumed upload at 79%. Tap **Use this frame as title card**. | “Give the answer away. This picture proves it resumed.” |
-| 10–15 | Open **Choose photo** and confirm a screenshot. | “A screenshot works too. Choose one you can share.” |
+| 0–5 | Play through the Wi-Fi interruption at 62% in the editor. | “The upload stalls. Will it start over?” |
+| 5–10 | Pause in the editor at 79%. Tap **Title card → Use this frame**. | “Give the answer away. This picture proves it resumed.” |
+| 10–15 | Tap **Choose photo**, preview a screenshot and tap **Use this photo**. | “A screenshot works too. Choose one you can share.” |
 | 15–20 | Show the 79% picture on the link, then press Play. | “Anyone with the preview link can see the card. Play still starts with the question.” |
 
 ## Hand off the recordings

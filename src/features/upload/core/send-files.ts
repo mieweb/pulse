@@ -99,10 +99,7 @@ export async function writeSendFiles(
     ),
   );
 
-  const titleCard = await renderTitleCard(
-    await readTitleCard(draftId, segments, durationMs),
-    video.uri,
-  );
+  const titleCard = await renderTitleCard(await readTitleCard(draftId, segments), video.uri);
   const thumb = new File(dir, 'thumbnail.jpg');
   if (await writeUploadThumbnail(thumb, video.uri, titleCard)) {
     parts.push(

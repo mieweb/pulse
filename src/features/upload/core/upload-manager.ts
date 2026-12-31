@@ -514,7 +514,7 @@ class BackgroundUploadManager {
     pending: { cancelled: boolean },
   ): Promise<void> {
     const { draftId, destination, segments, merged, returnTo = null } = params;
-    const titleCard = await readTitleCard(draftId, segments, merged.durationMs);
+    const titleCard = await readTitleCard(draftId, segments);
     // The captions now, as the export screen shows them (see UploadSession.captions).
     const captions = await getDraftCaptions(draftId).catch((e: unknown) => {
       uploadLog.warn(`${draftLabel(draftId)}: couldn’t read the captions yet: ${describeError(e)}`);

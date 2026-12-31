@@ -1,37 +1,54 @@
 # Title cards in Pulse Camera
 
-[Watch the offline lesson](lesson.mp4) · [Watch the captioned walkthrough](walkthrough.mp4) · [Download the published MP4](upload-recovery.mp4) · [See the iOS link preview](preview.jpg)
-
-The seven-second example asks whether an upload can survive losing Wi-Fi. The card shows the answer at 5.01 seconds. The progress graphics and spoken question are original test footage. The Wi-Fi interruption is illustrated. The publication to a local PulseVault used the real app upload path.
+[Watch the captioned walkthrough](walkthrough.mp4) · [Watch the offline lesson](lesson.mp4) · [Download the published MP4](upload-recovery.mp4) · [See the iOS link preview](preview.jpg)
 
 ## Choose a title card
 
-Open **About → Pulse Tutor → Choose a title card** or **Editor → Title card → Watch lesson**. The 20-second example plays offline. You can pause, step between four beats, replay it or return to your selection with **Back to title card**. The [screen recording](lesson.mp4) includes opening and closing the lesson. It has on-screen text and no narration.
+Play or scrub in the editor. In this seven-second example, the upload stalls at 62%. Pause at 79% to show that it recovered. Tap **Title card → Use this frame**. The opening question still plays first.
 
-| The upload stalls                                   | Pick the proof                              | Choose a photo instead                        | Check the link                                         |
-| --------------------------------------------------- | ------------------------------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| ![Will the upload resume at 62%?](lesson-start.jpg) | ![Choose the frame showing 79%](lesson.jpg) | ![Choose photo and confirm](lesson-photo.jpg) | ![The link shows 79% before playback](lesson-link.jpg) |
+| Pause in the editor                    | Open Title card                                    | Use this frame                               |
+| -------------------------------------- | -------------------------------------------------- | -------------------------------------------- |
+| ![The editor paused at 79%](after.jpg) | ![The action sheet over the same frame](sheet.jpg) | ![Title card saved in the editor](saved.jpg) |
 
-| Editor before                                                          | Editor after                                              |
-| ---------------------------------------------------------------------- | --------------------------------------------------------- |
-| [![Editor toolbar without Title card](toolbar-before.jpg)](before.jpg) | [![Title card beside Hook](toolbar-after.jpg)](after.jpg) |
+**Cancel** returns to the timeline to find a different moment. To use a separate picture, tap **Choose photo**, [review the image](photo.jpg) and tap **Use this photo**. [Reopen the sheet](replace.jpg) to replace the card or use **Clear card**.
 
-| Pulse Tutor before                 | Pulse Tutor after                                                 | Picker                                              |
-| ---------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- |
-| ![Ten lessons](library-before.jpg) | ![Choose a title card follows the hook lesson](library-after.jpg) | ![Watch lesson below the unsaved frame](picker.jpg) |
+### Pulse Tutor
 
-The before screens use the Pulse Tutor base at `60668fab`. Both versions used the same isolated iPhone 17 simulator and draft. We opened the lesson from About and the picker, stepped forward and back, and let all four beats play through to Replay. At default text size and Accessibility Extra Large, we returned to the same paused frame at 5.00 seconds, then saved it and checked the source position. See the larger [picker](large.jpg) and [lesson](lesson-large.jpg).
+Tap **Watch lesson** in the sheet or open **About → Pulse Tutor → Choose a title card**. The 20-second lesson plays offline. **Back to title card** returns to the sheet over the paused video. The [Android recording](lesson.mp4) includes opening the lesson, all four beats, Replay and the return to the sheet. It uses on-screen text without narration.
+
+| Find the moment                                     | Show the answer                                              | Choose a photo                                | Check the link                                 |
+| --------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------- |
+| ![Will the upload resume at 62%?](lesson-start.jpg) | ![Pause at 79% in the editor and use this frame](lesson.jpg) | ![Choose photo and confirm](lesson-photo.jpg) | ![The link preview shows 79%](lesson-link.jpg) |
+
+### Before and after
+
+| Editor before                                                          | Editor after                                 |
+| ---------------------------------------------------------------------- | -------------------------------------------- |
+| [![Editor toolbar without Title card](toolbar-before.jpg)](before.jpg) | ![Title card beside Hook](toolbar-after.jpg) |
+
+| Pulse Tutor before                 | Pulse Tutor after                                                 |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| ![Ten lessons](library-before.jpg) | ![Choose a title card follows the hook lesson](library-after.jpg) |
+
+The matching toolbar and library comparisons use the same iPhone 17 simulator on iOS 27.3. The baseline was the Pulse Tutor branch at `60668fab`. The toolbar and lesson entry stayed the same when the separate player was removed.
+
+### Phone checks
+
+- On an Android 16 ARM64 emulator, we played the draft in the editor, paused, saved the frame and reopened the sheet. We checked photo preview, Cancel, Clear card and Undo. We returned from the lesson at default and [150% text size](android-large.jpg). We extracted the JPEG from two saved MP4s. The [paused 78% frame](paused-78.jpg) at 4,966.666 ms matches the [first cover](cover-78.jpg). The [next frame at 79%](after.jpg) at 5,000 ms matches the [second cover](cover-79.jpg). The video runs for 7,000 ms and the audio for 7,021 ms. The extra audio leaves the frame time unchanged.
+- On an iPhone 15 Pro simulator running iOS 17.5, we used a compatible simulator build with the updated JavaScript and a seeded draft. We opened the lesson from both places, stepped in both directions, played through to Replay, saved and reopened a frame selection, imported a photo, cleared the card and checked Undo and Redo. See the [sheet](large.jpg) and [lesson](lesson-large.jpg) at Accessibility Extra Large. The editor preview was black with this clip on the iOS simulators, including the [baseline](before.jpg). We could verify saved selections there, but could not compare a moving frame visually.
+- The system owns the photo picker, share sheet and browser. Physical thumb reach with each hand, small screens, RTL, spoken VoiceOver and TalkBack remain unverified.
 
 ## File and link checks
 
-The original publishing run used an isolated iPhone 17 simulator on iOS 27.3 with a seeded draft, a compatible Pulse simulator shell and the app bundle pointed at an HTTPS loopback Vault. The walkthrough predates the Watch lesson button. The [baseline](before.jpg) and [updated](after.jpg) editor both showed a black timeline preview with this fixture. The finished render played in the [picker](picker.jpg), Export and Safari. The [large text check](large.jpg) used Accessibility Extra Large. The walkthrough combines simulator recordings and stills, crops the editor to the controls, hides the link address and syncs the original MP4 audio to the two playback sections.
+The [walkthrough](walkthrough.mp4) starts with the current Android editor and sheet. Its second half shows the earlier iOS publishing check against a local HTTPS PulseVault. The progress graphics, question and audio are original test material. The interruption is illustrated. The upload used the app’s real publishing path. The recording hides the preview address.
 
-- We played, paused, stepped by seconds and frames, selected a frame, relaunched and recovered the selection. We replaced it with a simulator photo, cleared a card, cancelled changes and exercised Undo and Redo.
+The earlier check used an isolated iPhone 17 simulator running iOS 27.3. The [published example](upload-recovery.mp4) and [share preview](preview.jpg) come from that run.
+
 - The Photos original and the file handed to the iOS share sheet each contained the same JPEG as the downloaded MP4. FFmpeg and macOS AVFoundation independently extracted the same 55,780 bytes from Photos and the download. The encoded video and audio streams matched between these files.
 - One TUS video upload produced a 1,016,414-byte download identical to the Vault’s stored original. The copied URL matched the preview path and playback fragment. A request without cookies or a playback token returned the initial Open Graph HTML and a 720 × 1280 JPEG. The authorized poster matched it. The video returned HTTP 401 without a token.
 - The iOS share sheet fetched the image and displayed the selected frame. **Open in Safari** showed it before playback. Pressing Play returned to the opening question. No message was sent and no public upload was made.
 
-The check does not establish what third-party apps preserve after transcoding or how a particular chat service crops or caches its preview. Android, physical reach, spoken accessibility, RTL and small-screen coverage remain open.
+The check does not establish what third-party apps preserve after transcoding or how a particular chat service crops or caches its preview.
 
 ## Extract the picture independently
 

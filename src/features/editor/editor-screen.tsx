@@ -65,6 +65,7 @@ import { CropEditor } from '@/features/editor/crop-editor';
 import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
 import { historyPreviewRows } from './history-preview';
 import { HistoryButtons, HistoryPreviewSheet, type HistoryTab } from './history-preview-sheet';
+import { TitleCardSheet, type TitleCardTarget } from './title-card-sheet';
 import { restoreDeletedBeat } from './persistent-editor-history';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
@@ -105,12 +106,7 @@ import {
   type BeatTranscriptEdit,
   type TranscriptCutRequest,
 } from '@/db/drafts';
-import {
-  resolveTitleCard,
-  titleCardCutKey,
-  titleCardQuery,
-  titleCardStatusQuery,
-} from '@/db/title-card';
+import { resolveTitleCard, titleCardCutKey, titleCardStatusQuery } from '@/db/title-card';
 import { libraryNewerSchema } from '@/db/host-context';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
@@ -296,7 +292,6 @@ export function EditorScreen({
   onClose,
   onExport,
   onOpenSource,
-  onTitleCard,
   collaboration,
   documentHistory,
   onAiEdit,
@@ -381,6 +376,7 @@ export function EditorScreen({
   const coaching = useTutorEnabled() && !!onOpenSource;
   const format = tutorFormat(project?.tutorFormat);
   const [hookReview, setHookReview] = useState<{ id?: string } | null>(null);
+  const [titleCard, setTitleCard] = useState<TitleCardTarget | null>(null);
   const [showBrevity, setShowBrevity] = useState(false);
   const tutorCues = useMemo(
     () =>
@@ -1955,6 +1951,24 @@ export function EditorScreen({
     () => resolveTitleCard(cardRows[0]?.frame, draft.segments, layout),
     [cardRows, draft.segments, layout],
   );
+  const savedCard =
+    card?.kind === 'frame' ? card.timeMs : (card?.kind ?? (cardRows[0]?.image ? 'image' : null));
+  const openTitleCard = () => {
+    ctl.pause();
+    const ready =
+      measuredPicture &&
+      !builtStatus?.error &&
+      !ctl.seeking() &&
+      ctl.afterBuild == null &&
+      ctl.placeMs == null &&
+      layout.totalMs > 0;
+    setTitleCard({
+      // Read on confirmation so the native pause has time to report its final frame.
+      getFrameMs: ready ? () => clamp(ctl.getPausedFrameMs(), 0, layout.totalMs - 1) : null,
+      layout,
+      cutKey: titleCardCutKey(draft.segments),
+    });
+  };
   const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
   const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
   const placeLabel = project
@@ -3055,32 +3069,11 @@ export function EditorScreen({
                       }
                     }
                     titleCard={
-                      onTitleCard && {
-                        selected: !!card || !!cardRows[0]?.image,
-                        cut: card?.kind === 'cut',
-                        disabled:
-                          !metadataEditable ||
-                          !clips.length ||
-                          add.busy ||
-                          splitBusy ||
-                          history.busy,
-                        onPress: () => {
-                          const ms = ctl.getPlayheadMs();
-                          openOver(
-                            () =>
-                              onTitleCard({
-                                playheadMs: ms,
-                                cutKey: titleCardCutKey(draft.segments),
-                                layout,
-                                current: resolveTitleCard(
-                                  titleCardQuery(draftId).get()?.titleCard,
-                                  draft.segments,
-                                  layout,
-                                ),
-                              }),
-                            callouts.waitForDetection,
-                          );
-                        },
+                      onOpenSource && {
+                        selected: savedCard !== null,
+                        cut: savedCard === 'cut',
+                        disabled: !metadataEditable || !clips.length,
+                        onPress: openTitleCard,
                       }
                     }
                     onDescription={canEditDetails ? () => openDetails('description') : undefined}
@@ -3187,6 +3180,14 @@ export function EditorScreen({
           />
         )}
         {showBrevity && <TutorLesson lesson="brevity" onClose={() => setShowBrevity(false)} />}
+        {titleCard && (
+          <TitleCardSheet
+            draftId={draftId}
+            target={titleCard}
+            saved={savedCard}
+            onClose={() => setTitleCard(null)}
+          />
+        )}
         {hookReview && (
           <BottomActionSheet onClose={() => setHookReview(null)}>
             <HookReview

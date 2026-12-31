@@ -109,6 +109,7 @@ export function usePreviewTransport(
   // which a worklet would copy and freeze).
   const [ctl] = useState(() => {
     let intentSequence = 0;
+    let pausedFrameMs: number | undefined;
     const c = {
       ref: null as PulsePreviewRef | null,
       inflight: false,
@@ -129,6 +130,8 @@ export function usePreviewTransport(
       totalMs: 0,
       /** Snapshot the visible playhead, including UI-thread interpolation during playback. */
       getPlayheadMs: () => timeMs.get(),
+      /** A scrub can leave the cursor between frames. Use the picture native actually showed. */
+      getPausedFrameMs: () => pausedFrameMs ?? timeMs.get(),
       /** Seek here once the next timeline is built (a trim's new edge). */
       afterBuild: null as number | null,
       /** Where the editor opened (a clip's start): the preview's first seek goes there. */
@@ -160,11 +163,13 @@ export function usePreviewTransport(
       setPlayingState: (p: boolean) => {
         if (p === c.playing) return;
         if (!p) c.clearHold();
+        if (p) pausedFrameMs = undefined;
         c.playing = p;
         playingNow.set(p);
         setPlaying(p);
       },
       seek: (ms: number, retries = 0) => {
+        pausedFrameMs = undefined;
         c.cancelRetry();
         c.lastMs = ms;
         const ref = c.ref;
@@ -253,6 +258,7 @@ export function usePreviewTransport(
       /** The preview paused on the frame at `ms`: the playhead goes there, unless it's the frame
        * for where the playhead was sent (it stays where it was sent). */
       settle: (ms: number) => {
+        pausedFrameMs = ms;
         if (c.target != null && Math.abs(ms - c.target) <= FRAME_SLACK_MS) {
           c.lastMs = c.target;
           timeMs.set(c.target);

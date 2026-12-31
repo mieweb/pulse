@@ -491,7 +491,6 @@ export function ExportScreen({
       await withTitleCardFile(
         draftId,
         state.outputPath,
-        state.durationMs,
         sharing ? (uri) => shareAsync(uri, { mimeType: 'video/mp4' }) : photos.save,
         action,
       );

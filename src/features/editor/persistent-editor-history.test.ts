@@ -210,11 +210,11 @@ describe('title card history', () => {
     const cutKey = titleCardCutKey(await segmentsForDraft(id));
     const frame = { kind: 'frame' as const, timeMs: 300 };
     const layout = { starts: [0, 1000], totalMs: 2000 };
-    await saveTitleCard(id, frame, layout, 2000, cutKey);
+    await saveTitleCard(id, frame, layout, cutKey);
     await draftFunctions.reorderSegments([b.id, a.id]);
-    await expect(saveTitleCard(id, frame, layout, 2000, cutKey)).rejects.toThrow('cut changed');
+    await expect(saveTitleCard(id, frame, layout, cutKey)).rejects.toThrow('cut changed');
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1300 });
-    await saveTitleCard(id, null, layout, 2000, cutKey);
+    await saveTitleCard(id, null, layout, cutKey);
     expect(await readTitleCard(id)).toBeNull();
   });
 
@@ -257,7 +257,7 @@ describe('title card history', () => {
     await active.close();
   });
 
-  it('keeps rounding inside the selected clip when speed and render duration change', async () => {
+  it('keeps the selected frame inside the clip after a speed change at a fractional boundary', async () => {
     const id = await createDraft();
     const a = await add(id, 'a');
     await add(id, 'b');
@@ -265,22 +265,28 @@ describe('title card history', () => {
     await draftFunctions.setEditState(a.id, speedEdit);
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 499 });
     await saveTitleCard(id, { kind: 'frame', timeMs: 500 });
-    // A 1501 ms render puts the second clip's start at 500⅓ ms.
-    expect(await readTitleCard(id, undefined, 1501)).toEqual({ kind: 'frame', timeMs: 501 });
+    const raw = titleCardQuery(id).get()!.titleCard;
+    const layout = { starts: [0, 500.333], totalMs: 1501 };
+    expect(resolveTitleCard(raw, await segmentsForDraft(id), layout)).toEqual({
+      kind: 'frame',
+      timeMs: 501,
+    });
+  });
+
+  it('preserves a fractional video timestamp until the native thumbnail request', async () => {
+    const id = await createDraft();
+    await add(id, 'a');
+    const frame = { kind: 'frame' as const, timeMs: 4966.666 };
+    await saveTitleCard(id, frame, { starts: [0], totalMs: 7000 });
+    expect(await readTitleCard(id)).toEqual(frame);
   });
 
   it('distinguishes a measured slot boundary, a trimmed frame, and a removed hold', async () => {
     const id = await createDraft();
     await add(id, 'a');
     const b = await add(id, 'b');
-    await saveTitleCard(
-      id,
-      { kind: 'frame', timeMs: 490 },
-      { starts: [0, 980], totalMs: 1980 },
-      990,
-    );
+    await saveTitleCard(id, { kind: 'frame', timeMs: 980 }, { starts: [0, 980], totalMs: 1980 });
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 980 });
-    expect(await readTitleCard(id, undefined, 990)).toEqual({ kind: 'frame', timeMs: 490 });
     const rows = await segmentsForDraft(id);
     const raw = titleCardQuery(id).get()!.titleCard;
     expect(

@@ -489,10 +489,13 @@ Migration `0039` adds an optional `drafts.title_card`. Existing projects start w
 The first title-card preview used `0038` for the same column. When upgrading that library or
 restoring its backup, Pulse keeps the selection and adds any missing Pulse Tutor columns.
 Choosing, replacing or clearing a card saves the choice and its Undo step in one transaction.
-The card leaves playback and the cached video render unchanged.
+Opening the sheet pauses the editor. **Use this frame** records the paused picture’s time
+without rendering the video. Save, Share and Publish extract the JPEG from the finished cut. The card
+leaves the original opening and cached video render unchanged.
 
 A frame choice records the source time and clip lineage. Split pieces share that lineage.
 Pulse maps the moment back into the final render after trimming, changing speed or reordering.
+Audio padding can extend the file duration without moving the selected video frame.
 A frame in a narration hold also records the source boundary and time within the hold. If the
 cut removes the chosen moment, restore it with Undo, choose another frame or clear the card
 before publishing. The published picture comes from the finished video, including visible edits.

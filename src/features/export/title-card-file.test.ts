@@ -9,7 +9,7 @@ import { readTitleCard } from '@/db/title-card';
 import { env } from '@/test-support/expo-fs-node';
 import { embeddedJpeg, sampleCard } from '@/test-support/title-card-fixture';
 import { withTitleCardFile } from './title-card-file';
-import { titleCardFrame } from './title-card';
+import { renderTitleCard } from './title-card';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'test' }));
@@ -30,31 +30,33 @@ const render = join(__dirname, '../../../pages/examples/pulse-beats/example.mp4'
 const frame = join(root, 'grab.jpg');
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 beforeEach(() => {
+  Object.assign(Platform, { OS: 'ios' });
   env.cacheDir = root;
   mockThumbnail.mockReset();
   jest.mocked(readTitleCard).mockReset();
 });
 
-it('uses a selected moment from the finished render, cleans up temporary files and preserves the source', async () => {
+it.each<[string, number]>([
+  ['ios', 4967],
+  ['android', 4966],
+])('extracts the selected frame on %s and preserves the render', async (os, seekMs) => {
+  Object.assign(Platform, { OS: os });
   const source = readFileSync(render);
-  const grab = async () => {
+  mockThumbnail.mockImplementation(async () => {
     writeFileSync(frame, sampleCard);
     return { uri: frame };
-  };
-  mockThumbnail.mockImplementation(grab);
-  jest.mocked(readTitleCard).mockResolvedValue({ kind: 'frame', timeMs: 13000 });
-  const preview = await titleCardFrame(render, 13000);
-  expect(existsSync(frame)).toBe(false);
+  });
+  jest.mocked(readTitleCard).mockResolvedValue({ kind: 'frame', timeMs: 4966.666 });
   let path = '';
-  await withTitleCardFile('draft', render, 36000, async (uri) => {
+  await withTitleCardFile('draft', render, async (uri) => {
     path = fileURLToPath(uri);
     expect(path).not.toBe(render);
-    expect(embeddedJpeg(readFileSync(path)).toString('base64')).toBe(preview);
+    expect(embeddedJpeg(readFileSync(path))).toEqual(sampleCard);
   });
-  expect(mockThumbnail).toHaveBeenCalledTimes(2);
+  expect(mockThumbnail).toHaveBeenCalledTimes(1);
   expect(mockThumbnail).toHaveBeenLastCalledWith(
     'file://' + render,
-    expect.objectContaining({ timeMs: 13000 }),
+    expect.objectContaining({ timeMs: seekMs }),
   );
   expect(existsSync(frame)).toBe(false);
   expect(existsSync(path)).toBe(false);
@@ -72,21 +74,21 @@ it('retries an oversized frame at a smaller size and rejects a removed moment be
       writeFileSync(frame, sampleCard);
       return { uri: frame };
     });
-  expect(await titleCardFrame(render, 800)).toBe(sampleCard.toString('base64'));
+  expect(await renderTitleCard({ kind: 'frame', timeMs: 800 }, render)).toEqual(sampleCard);
   expect(mockThumbnail).toHaveBeenLastCalledWith(
     'file://' + render,
     expect.objectContaining({ timeMs: 800, maxWidth: 960 }),
   );
   jest.mocked(readTitleCard).mockResolvedValue({ kind: 'cut' });
   const use = jest.fn<() => Promise<void>>();
-  await expect(withTitleCardFile('draft', render, 36000, use)).rejects.toThrow('was cut');
+  await expect(withTitleCardFile('draft', render, use)).rejects.toThrow('was cut');
   expect(use).not.toHaveBeenCalled();
 });
 
 it('preserves the original URI without a card and removes a failed share without removing the source', async () => {
   jest.mocked(readTitleCard).mockResolvedValueOnce(null);
   const use = jest.fn(async (_uri: string) => {});
-  await withTitleCardFile('draft', render, 36000, use);
+  await withTitleCardFile('draft', render, use);
   expect(use).toHaveBeenCalledWith('file://' + render);
   jest
     .mocked(readTitleCard)
@@ -96,7 +98,6 @@ it('preserves the original URI without a card and removes a failed share without
     withTitleCardFile(
       'draft',
       render,
-      36000,
       async (uri) => {
         path = fileURLToPath(uri);
         expect(embeddedJpeg(readFileSync(path))).toEqual(sampleCard);
@@ -112,22 +113,17 @@ it('preserves the original URI without a card and removes a failed share without
 
 it('leaves the shared Android file readable after the chooser finishes', async () => {
   Object.assign(Platform, { OS: 'android' });
-  try {
-    jest
-      .mocked(readTitleCard)
-      .mockResolvedValue({ kind: 'image', jpegBase64: sampleCard.toString('base64') });
-    let path = '';
-    await withTitleCardFile(
-      'draft',
-      render,
-      36000,
-      async (uri) => {
-        path = fileURLToPath(uri);
-      },
-      'share',
-    );
-    expect(embeddedJpeg(readFileSync(path))).toEqual(sampleCard);
-  } finally {
-    Object.assign(Platform, { OS: 'ios' });
-  }
+  jest
+    .mocked(readTitleCard)
+    .mockResolvedValue({ kind: 'image', jpegBase64: sampleCard.toString('base64') });
+  let path = '';
+  await withTitleCardFile(
+    'draft',
+    render,
+    async (uri) => {
+      path = fileURLToPath(uri);
+    },
+    'share',
+  );
+  expect(embeddedJpeg(readFileSync(path))).toEqual(sampleCard);
 });

@@ -269,9 +269,9 @@ Select the spotlight above the video track to switch modes, change its timing, o
 
 ### Choose a title card
 
-Tap **Title card** in the editor. For a 20-second example, tap **Watch lesson** or open **About → Pulse Tutor → Choose a title card**. [See the lesson and walkthrough](screenshots/validation/title-cards/README.md).
+Play or scrub in the editor. Pause on the picture you want and tap **Title card → Use this frame**. You can also tap **Title card** while playing to pause there. To use a separate image, tap **Choose photo**, review the picture and tap **Use this photo**.
 
-Play the finished cut and pause on the picture you want, then step by a frame or a second and tap **Use this frame as title card**. You can also **Choose photo**. Open the tool again to replace or clear the picture. If an edit removes the chosen moment, choose a new one or clear the card before exporting.
+Repeat to replace the card, or tap **Title card → Clear card**. If you cut out the selected frame, choose another one or clear the card before exporting. **Watch lesson** opens the same 20-second example as **About → Pulse Tutor → Choose a title card**. [See the lesson and walkthrough](screenshots/validation/title-cards/README.md).
 
 Save, Share and Publish embed the JPEG in the MP4. The video still starts at the beginning. On a Vault that offers link previews, anyone with the preview address can see the picture. A chat service may keep a cached copy. [Watch the walkthrough](screenshots/validation/title-cards/walkthrough.mp4) or [extract the JPEG from an example](pages/mp4-format.html#title-card).
 

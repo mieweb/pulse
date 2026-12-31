@@ -208,6 +208,7 @@ it('on iOS, snapshots the visible playhead between native playback reports', () 
   expect(ctl.getPlayheadMs()).toBe(4072.375);
   ctl.onTime(4075, false);
   expect(ctl.getPlayheadMs()).toBe(4075);
+  expect(ctl.getPausedFrameMs()).toBe(4075);
 });
 
 it('on Android, waits for a changed player position across a delayed start and a rate change', () => {
@@ -352,6 +353,7 @@ describe('preview initial placement', () => {
     append.resolve(11999);
     await drain();
     ctl.onTime(11960, false); // Frame rounding retains the exact insertion target.
+    expect(ctl.getPausedFrameMs()).toBe(11960);
     jest.advanceTimersByTime(1500);
     expect(values.timeMs.get()).toBe(11999);
     expect(native.seek).toHaveBeenCalledTimes(2);

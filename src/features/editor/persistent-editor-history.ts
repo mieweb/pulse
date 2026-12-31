@@ -384,12 +384,9 @@ export function saveTitleCard(
   draftId: string,
   choice: TitleCardChoice | null,
   layout?: TitleCardLayout,
-  durationMs?: number,
   cutKey?: string,
 ): Promise<void> {
-  return changeTimelineBeat(draftId, () =>
-    commitTitleCard(draftId, { choice, layout, durationMs, cutKey }),
-  );
+  return changeTimelineBeat(draftId, () => commitTitleCard(draftId, { choice, layout, cutKey }));
 }
 
 export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {

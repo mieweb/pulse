@@ -20,7 +20,7 @@ import { cancelJobForChangeInTransaction } from './upload-jobs';
 export type { ResolvedTitleCard, TitleCardChoice };
 export type TitleCardLayout = { starts: readonly number[]; totalMs: number };
 
-/** A peer can reorder even two identical copies of a clip while the frame picker is open. */
+/** A peer can reorder even two identical copies of a clip while the title card sheet is open. */
 export function titleCardCutKey(rows: readonly Segment[]): string {
   return JSON.stringify(
     rows.filter((s) => effMs(s) > 0).map((s) => [s.id, s.voiceoverLineage, renderKey(s), effMs(s)]),
@@ -35,7 +35,7 @@ export function titleCardQuery(draftId: string) {
 }
 
 // The editor watches this row on every draft write. Keep large imported pictures in SQLite
-// until the picker actually displays the JPEG or a publication needs the full selection.
+// until a publication needs the full selection.
 export function titleCardStatusQuery(draftId: string) {
   const prefix = '{"kind":"image"';
   const image = sql`substr(${drafts.titleCard}, 1, ${prefix.length}) = ${prefix}`;
@@ -53,7 +53,7 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
   const clips = segments.filter((s) => effMs(s) > 0);
   const layout = measured?.starts.length === clips.length ? measured : undefined;
   let endMs = 0;
-  const spans = clips.flatMap((s, i) => {
+  return clips.flatMap((s, i) => {
     const { inMs, outMs } = clipRender(s);
     const startMs = endMs;
     endMs = layout ? (layout.starts[i + 1] ?? layout.totalMs) : startMs + effMs(s);
@@ -71,25 +71,21 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
       ? [motion, { lineage, inMs: 0, outMs: hold, startMs: endMs - hold, endMs, holdAtMs: outMs }]
       : [motion];
   });
-  return { spans, totalMs: endMs };
 }
 
 function encodeChoice(
   choice: TitleCardChoice | null,
   segments: readonly Segment[],
   layout?: TitleCardLayout,
-  durationMs?: number,
 ) {
   if (!choice) return null;
   let card: StoredTitleCard;
   if (choice.kind === 'image') card = { kind: 'image', jpegBase64: choice.jpegBase64 };
   else {
-    const { spans, totalMs } = windows(segments, layout);
-    const position =
-      durationMs && durationMs > 0 ? (choice.timeMs * totalMs) / durationMs : choice.timeMs;
-    const w = spans.find((s) => s.startMs <= position && position < s.endMs);
+    const spans = windows(segments, layout);
+    const w = spans.find((s) => s.startMs <= choice.timeMs && choice.timeMs < s.endMs);
     if (!w) throw new Error('Choose a frame in this cut.');
-    const fraction = (position - w.startMs) / (w.endMs - w.startMs);
+    const fraction = (choice.timeMs - w.startMs) / (w.endMs - w.startMs);
     card = {
       kind: 'frame',
       lineage: w.lineage,
@@ -106,13 +102,12 @@ export function resolveTitleCard(
   raw: string | null | undefined,
   segments: readonly Segment[],
   layout?: TitleCardLayout,
-  durationMs?: number,
 ): ResolvedTitleCard | null {
   if (raw == null) return null;
   if (!validTitleCard(raw)) return { kind: 'cut' };
   const card = JSON.parse(raw) as StoredTitleCard;
   if (card.kind === 'image') return card;
-  const { spans, totalMs } = windows(segments, layout);
+  const spans = windows(segments, layout);
   const w = spans.find(
     (s) =>
       s.lineage === card.lineage &&
@@ -123,39 +118,28 @@ export function resolveTitleCard(
   if (!w) return { kind: 'cut' };
   const fraction = (card.sourceMs - w.inMs) / (w.outMs - w.inMs);
   const position = w.startMs + fraction * (w.endMs - w.startMs);
-  const duration = durationMs && durationMs > 0 ? durationMs : totalMs;
-  // Round within this clip (or hold). After retiming, the closest millisecond can
-  // belong to a different clip on either side of a fractional boundary.
-  const first = Math.max(0, Math.ceil((w.startMs * duration) / totalMs));
-  const last = Math.ceil(Math.min(duration, (w.endMs * duration) / totalMs)) - 1;
+  // Keep picture time independent of audio padding at the end of the MP4.
+  // Clamp to whole milliseconds inside this clip, preserving fractional frame times between them.
+  const first = Math.ceil(w.startMs);
+  const last = Math.ceil(w.endMs) - 1;
   if (last < first) return { kind: 'cut' };
-  return {
-    kind: 'frame',
-    timeMs: Math.max(first, Math.min(Math.round((position * duration) / totalMs), last)),
-  };
+  return { kind: 'frame', timeMs: Math.max(first, Math.min(position, last)) };
 }
 
 export async function readTitleCard(
   draftId: string,
   segments?: readonly Segment[],
-  durationMs?: number,
 ): Promise<ResolvedTitleCard | null> {
   const draft = titleCardQuery(draftId).get();
   if (!draft?.titleCard) return null;
   const rows = segments ?? segmentsForDraft(draftId).all();
-  return resolveTitleCard(
-    draft.titleCard,
-    rows,
-    readPictureLayout(rows, draft.voiceoverLayout),
-    durationMs,
-  );
+  return resolveTitleCard(draft.titleCard, rows, readPictureLayout(rows, draft.voiceoverLayout));
 }
 
 type Change =
   | {
       choice: TitleCardChoice | null;
       layout?: TitleCardLayout;
-      durationMs?: number;
       cutKey?: string;
     }
   | { step: TitleCardStep; direction: 'undo' | 'redo' };
@@ -179,9 +163,9 @@ export async function commitTitleCard(draftId: string, change: Change, pending?:
         change.cutKey !== undefined &&
         titleCardCutKey(rows) !== change.cutKey
       )
-        throw new Error('The cut changed. Reopen the title card picker to choose a frame.');
+        throw new Error('The cut changed. Choose the frame again in the editor.');
       const layout = change.layout ?? readPictureLayout(rows, draft.voiceoverLayout);
-      after = encodeChoice(change.choice, rows, layout, change.durationMs);
+      after = encodeChoice(change.choice, rows, layout);
       if (before === after) return;
       if (change.choice?.kind === 'frame' && change.layout)
         voiceoverLayout = savePictureLayout(rows, change.layout);

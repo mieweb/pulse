@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { checkedTitleCardJpeg, TITLE_CARD_MAX_BYTES } from '@/core/title-card-jpeg';
 import type { ResolvedTitleCard } from '@/db/title-card';
@@ -17,7 +18,9 @@ async function frameJpeg(outputPath: string, timeMs: number): Promise<Buffer> {
   const { thumbnail } = require('@mieweb/pulse-editor') as typeof import('@mieweb/pulse-editor');
   for (const { side, quality } of sizes) {
     const frame = await thumbnail(toFileUri(outputPath), {
-      timeMs,
+      // Media3 seeks to the first frame at or after the requested millisecond.
+      // AVFoundation returns the frame containing it. Stay on the selected frame.
+      timeMs: Platform.OS === 'android' ? Math.floor(timeMs) : Math.ceil(timeMs),
       maxWidth: side,
       maxHeight: side,
       quality: quality / 100,
@@ -30,11 +33,6 @@ async function frameJpeg(outputPath: string, timeMs: number): Promise<Buffer> {
     }
   }
   throw new Error('This frame is too large. Choose another frame.');
-}
-
-/** Use the final render, including every crop, callout and burned caption. */
-export async function titleCardFrame(outputPath: string, timeMs: number): Promise<string> {
-  return (await frameJpeg(outputPath, timeMs)).toString('base64');
 }
 
 /** Decode the upright picture and paint only its pixels onto a fresh, opaque sRGB surface. */
@@ -81,6 +79,7 @@ export async function titleCardImage(uri: string): Promise<string> {
   }
 }
 
+/** Use the final render, including every crop, callout and burned caption. */
 export async function renderTitleCard(
   card: ResolvedTitleCard | null,
   outputPath: string,

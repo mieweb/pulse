@@ -37,9 +37,9 @@ In the hook picker, tap the example to see **What’s a hook?** or tap the lengt
 
 ## Choose a title card
 
-The hook is what viewers hear or see when playback starts. The title card is the picture they see in a link preview. Try **About → Pulse Tutor → Choose a title card**, or open **Title card → Watch lesson** while editing. **Back to title card** keeps your place and your unsaved choice.
+The hook is what viewers hear or see when playback starts. The title card is the picture they see in a link preview. Try **About → Pulse Tutor → Choose a title card**, or open **Title card → Watch lesson** while editing. **Back to title card** returns to the sheet with the editor paused in the same place.
 
-In the [20-second lesson](../screenshots/validation/title-cards/README.md#choose-a-title-card), the upload stalls at 62%. Pick the frame at 79% to show it recovered. You can also choose a photo. The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
+In the [20-second lesson](../screenshots/validation/title-cards/README.md#choose-a-title-card), the upload stalls at 62%. Play or scrub in the editor and pause at 79% to show it recovered. Tap **Title card → Use this frame**. For a screenshot, tap **Choose photo**, review it and tap **Use this photo**. The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
 
 ## Coaching rules for this first version
 

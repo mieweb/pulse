@@ -144,6 +144,7 @@ jest.mock('@/db/secure-token', () => {
     }),
   };
 });
+jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('@/db/title-card', () => ({ readTitleCard: jest.fn(async () => null) }));
 jest.mock('./published-metadata', () => ({
   readPublishedMetadata: jest.fn(async (pulseId: string, publicationId: string) => ({

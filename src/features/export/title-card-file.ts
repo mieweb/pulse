@@ -15,12 +15,11 @@ import { renderTitleCard } from './title-card';
 export async function withTitleCardFile(
   draftId: string,
   outputPath: string,
-  durationMs: number,
   deliver: (uri: string) => Promise<void>,
   action: 'save' | 'share' = 'save',
 ): Promise<void> {
   const source = new File(toFileUri(outputPath));
-  const card = await readTitleCard(draftId, undefined, durationMs);
+  const card = await readTitleCard(draftId);
   const titleCard = await renderTitleCard(card, source.uri);
   if (!titleCard) return deliver(source.uri);
 
