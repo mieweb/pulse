@@ -50,6 +50,7 @@ import {
   clamp,
   clipIndexAt,
   DP_PER_MS,
+  WARNING_TARGET,
   MAX_DP_PER_MS,
   minDpPerMs,
   snapPlayhead,
@@ -59,6 +60,7 @@ import {
   type TimelineLayout,
   type ZoomRequest,
 } from './timeline-geometry';
+import type { TutorCue } from './beat-badge';
 import type { EditorClip } from './use-editor-draft';
 import { hitSpeaker, speakerInset, type ClipAudio } from './track-audio';
 import { TimelineSpeaker } from './timeline-speaker';
@@ -169,6 +171,8 @@ type Props = {
   audioDisabled: boolean;
   onClipMute: (clip: EditorClip) => void;
   onTakeMute: (id: string) => void;
+  tutorCues?: ReadonlyMap<string, TutorCue>;
+  onWarning: () => void;
   beatTitles: ReadonlyMap<string, string | null>;
   frameMs: readonly number[];
   canvasFrameMs: number;
@@ -324,6 +328,7 @@ export function TimelineStrip(props: Props) {
     dragStart: () => latest.current.onDragStart(),
     scrubEnd: (ms: number) => latest.current.onScrubEnd(ms),
     tap: (ms: number) => latest.current.onTap?.(ms),
+    warning: () => latest.current.onWarning(),
     captionTap: (ms: number, z: number) => latest.current.onCaptionTap(ms, z),
     calloutTap: (ms: number, zoom: number) => {
       const props = latest.current;
@@ -342,17 +347,29 @@ export function TimelineStrip(props: Props) {
       const clip = current.clips.find((c) => c.id === id);
       if (clip && !current.audioDisabled) current.onClipMute(clip);
     },
-    waveformTap: (ms: number, z: number, playhead: number) => {
+    // Route stationary taps here so swiping or pinching over a warning or
+    // speaker still scrubs or zooms. Use the scale at the instant of the tap.
+    tileTap: (ms: number, y: number, z: number, playhead: number) => {
       const current = latest.current;
       const { starts, totalMs } = current.layout;
       const i = clipIndexAt(starts, ms);
       const clip = current.clips[i];
       const start = starts[i];
       const width = ((starts[i + 1] ?? totalMs) - start) * z - TILE_GAP;
+      const x = (ms - start) * z;
+      if (clip && y < WAVE_TOP && current.tutorCues?.get(clip.id)?.warning) {
+        // Keep the lower picture selectable when zoomed out to a narrow tile.
+        const height = width < WARNING_TARGET * 2 ? 24 : WARNING_TARGET;
+        if (x >= 0 && x < Math.min(width, WARNING_TARGET) && y < height) {
+          current.onWarning();
+          return;
+        }
+      }
       if (
         clip &&
+        y >= WAVE_TOP &&
         current.audioFor(clip) !== 'missing' &&
-        hitSpeaker((ms - start) * z, (playhead - start) * z, width, false)
+        hitSpeaker(x, (playhead - start) * z, width, false)
       ) {
         if (!current.audioDisabled) current.onClipMute(clip);
       } else current.onTap?.(ms);
@@ -449,7 +466,7 @@ export function TimelineStrip(props: Props) {
     dragStart,
     scrubEnd,
     tap: tapAt,
-    waveformTap,
+    tileTap,
     captionTap,
     calloutTap,
     voiceoverTap,
@@ -630,8 +647,7 @@ export function TimelineStrip(props: Props) {
           scheduleOnRN(tapAt, -1);
           return;
         }
-        if (y >= WAVE_TOP) scheduleOnRN(waveformTap, ms, zoomNow.get(), timeMs.get());
-        else scheduleOnRN(tapAt, ms);
+        scheduleOnRN(tileTap, ms, y, zoomNow.get(), timeMs.get());
       });
 
     const grip = (s: TrimSide) =>
@@ -1013,6 +1029,8 @@ export function TimelineStrip(props: Props) {
               onMute={handlers.clipMute}
               audioDisabled={props.audioDisabled}
               label={c.label || String(i + 1)}
+              cue={props.tutorCues?.get(c.id)}
+              onWarning={handlers.warning}
               title={props.beatTitles.get(c.id) ?? null}
               durationMs={c.lengthMs}
               selected={selected === i}

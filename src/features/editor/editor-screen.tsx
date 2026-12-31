@@ -200,6 +200,12 @@ import {
 import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
+import { BottomActionSheet } from '@/components/bottom-action-sheet';
+import { beatWarning, tutorFormat } from '@/core/tutor';
+import { HookReview } from '@/features/tutor/hook-review';
+import { TutorLesson } from '@/features/tutor/lessons';
+import { useTutorEnabled } from '@/features/tutor/use-tutor';
+import { effMs } from '@/utils/segment-window';
 import type { EditorScreenProps } from './contract';
 
 /** Tries at the preview's playback session while the camera underneath still holds the mic. */
@@ -283,6 +289,7 @@ export function EditorScreen({
   reviewCut,
   onClose,
   onExport,
+  onOpenSource,
   collaboration,
   documentHistory,
   onAiEdit,
@@ -364,6 +371,25 @@ export function EditorScreen({
     error: draftRowError,
   } = useLiveQuery(editorDraftQuery(draftId), [draftId]);
   const project = draftRows[0]?.id === draftId ? draftRows[0] : undefined;
+  const coaching = useTutorEnabled() && !!onOpenSource;
+  const format = tutorFormat(project?.tutorFormat);
+  const [hookReview, setHookReview] = useState<{ id?: string } | null>(null);
+  const [showBrevity, setShowBrevity] = useState(false);
+  const tutorCues = useMemo(
+    () =>
+      onOpenSource
+        ? new Map(
+            draft.segments.map((s) => [
+              s.id,
+              {
+                hook: !!s.isHook,
+                warning: coaching ? beatWarning(effMs(s), format) : null,
+              },
+            ]),
+          )
+        : undefined,
+    [coaching, format, draft.segments, onOpenSource],
+  );
   const captionYValue = project?.captionY;
   const [textField, setTextField] = useState<EditorTextField | null>(null);
   const history = useEditorHistory(
@@ -1180,6 +1206,37 @@ export function EditorScreen({
   const openSharing = () => {
     if (collaboration)
       openOver(() => collaboration.onPress(projectTitle), callouts.waitForDetection);
+  };
+  const openHook = (id?: string) => {
+    ctl.pause();
+    setHookReview({ id });
+  };
+  const openBrevity = () => {
+    ctl.pause();
+    setShowBrevity(true);
+  };
+  const openSource = () => {
+    const source = selectedSegment?.sourceDraftId;
+    const beat = selectedSegment?.sourceSegmentId;
+    if (!source || !beat || !onOpenSource) return;
+    if (editorDraftQuery(source).get()?.uploadStatus === 'uploading') {
+      showToast({ kind: 'error', title: 'Wait for this project to finish uploading.' });
+      return;
+    }
+    if (
+      source === draftId ||
+      !segmentsForDraft(source)
+        .all()
+        .some((s) => s.id === beat)
+    ) {
+      showToast({
+        kind: 'error',
+        title: 'Original unavailable',
+        message: 'This copy still plays in your stand-up.',
+      });
+      return;
+    }
+    openOver(() => onOpenSource(source, beat));
   };
   const openExport = () => {
     if (voiceoverMode || voiceover.busy || splitting.current) return;
@@ -2522,6 +2579,8 @@ export function EditorScreen({
               frameMs={frameMs}
               canvasFrameMs={canvasFrameMs}
               covers={covers}
+              tutorCues={tutorCues}
+              onWarning={openBrevity}
               beatTitles={timelineTitles}
               peaks={peaks}
               snapTargets={snapTargets}
@@ -2569,6 +2628,8 @@ export function EditorScreen({
               snapTargets={snapTargets}
               clips={clips}
               covers={covers}
+              tutorCues={tutorCues}
+              onWarning={openBrevity}
               beatTitles={timelineTitles}
               layout={layout}
               selected={current}
@@ -2956,6 +3017,7 @@ export function EditorScreen({
                   />
                 ) : !sel ? (
                   <MainToolbar
+                    onHook={onOpenSource && !add.busy ? () => openHook() : undefined}
                     key={textSizeKey}
                     canEdit={clips.length > 0 && !splitBusy && !history.busy}
                     canSplit={canSplit && !add.busy && !splitBusy && !history.busy}
@@ -3000,6 +3062,14 @@ export function EditorScreen({
                   />
                 ) : (
                   <ClipToolbar
+                    onHook={onOpenSource && !add.busy ? () => openHook(sel.id) : undefined}
+                    onSource={
+                      onOpenSource &&
+                      selectedSegment?.sourceDraftId &&
+                      selectedSegment.sourceSegmentId
+                        ? openSource
+                        : undefined
+                    }
                     key={textSizeKey}
                     beatTitle={beatTitles.get(sel.id) ?? null}
                     onTitle={canEditBeatTitle ? openBeatTitle : undefined}
@@ -3074,6 +3144,35 @@ export function EditorScreen({
             onCancel={() => setCropping(null)}
             onDone={finishCrop}
           />
+        )}
+        {showBrevity && <TutorLesson lesson="brevity" onClose={() => setShowBrevity(false)} />}
+        {hookReview && (
+          <BottomActionSheet onClose={() => setHookReview(null)}>
+            <HookReview
+              segments={draft.segments}
+              initialId={hookReview.id}
+              format={format}
+              enabled={coaching}
+              onClose={() => setHookReview(null)}
+              onSaved={() => {
+                setHookReview(null);
+                setMode('main');
+                ctl.seekTo(0);
+                AccessibilityInfo.announceForAccessibility('Your hook is first.');
+              }}
+              onEdit={(id) => {
+                setHookReview(null);
+                const i = clips.findIndex((c) => c.id === id);
+                if (i < 0) return;
+                setView('timeline');
+                ctl.seekTo(layout.starts[i]);
+                enterEdit(i);
+                requestZoom(
+                  clipZoom(clips[i].lengthMs, layout.totalMs, Dimensions.get('window').width),
+                );
+              }}
+            />
+          </BottomActionSheet>
         )}
         {historyDirection && (
           <HistoryPreviewSheet

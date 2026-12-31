@@ -32,6 +32,8 @@ import { automaticPictureInPicture } from '@/shell/standalone/picture-in-picture
 
 /** Back to the library or the recorder that opened this editor; links fall back to Home. */
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+const openSource = (draftId: string, clipId: string) =>
+  router.push({ pathname: '/editor', params: { draftId, clipId, playOnOpen: '1' } });
 const openExport = (draftId: string) => router.push({ pathname: '/export', params: { draftId } });
 /** Record a clip here: the recorder for this draft, its cursor at `anchor`; its Edit comes back. */
 const addClips = (draftId: string, anchor: ClipAnchor) =>
@@ -152,6 +154,7 @@ export default function EditorRoute() {
             : undefined
         }
         onClose={close}
+        onOpenSource={openSource}
         onExport={openExport}
         documentHistory={
           project?.hasSharedHistory

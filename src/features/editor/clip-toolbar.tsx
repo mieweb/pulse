@@ -199,6 +199,8 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
+  onHook?: () => void;
+  onSource?: () => void;
   beatTitle: string | null;
   onTitle?: () => void;
   audio: ClipAudio;
@@ -312,6 +314,15 @@ export function ClipToolbar(p: Props) {
       disabled: !p.editable,
     },
   ];
+  if (p.onHook) tools.splice(1, 0, hookTool(p.onHook));
+  if (p.onSource)
+    tools.unshift({
+      key: 'source',
+      label: 'Original',
+      accessibilityLabel: 'Watch original Pulse',
+      icon: 'play.fill',
+      onPress: p.onSource,
+    });
   return (
     <View>
       {!!p.beatTitle && (
@@ -398,8 +409,13 @@ export function SpeedRow({
   );
 }
 
+function hookTool(onPress: () => void): Tool {
+  return { key: 'hook', label: 'Hook', accessibilityLabel: 'Choose a hook', text: '★', onPress };
+}
+
 /** Outside the modes: split directly, or open Edit/Captions (✓ there comes back). */
 export function MainToolbar({
+  onHook,
   canEdit,
   onEdit,
   canSplit,
@@ -411,6 +427,7 @@ export function MainToolbar({
   sharing,
   tip,
 }: {
+  onHook?: () => void;
   /** Some clip can be edited (the draft has clips). */
   canEdit: boolean;
   /** Edit mode, on the clip under the playhead. */
@@ -452,6 +469,7 @@ export function MainToolbar({
       tip,
     },
   ];
+  if (onHook) tools.splice(1, 0, { ...hookTool(onHook), disabled: !canEdit });
   if (sharing)
     tools.push({
       key: 'sharing',

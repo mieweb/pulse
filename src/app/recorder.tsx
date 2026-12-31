@@ -8,6 +8,7 @@ import {
   type ClipAnchor,
   returnEditorTo,
 } from '@/core/clip-anchor';
+import { tutorFormat } from '@/core/tutor';
 import { ScreenFocusProvider } from '@/core/navigation/focus';
 import { remote } from '@/features/desktop-remote/session';
 import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
@@ -50,9 +51,17 @@ export default function RecorderRoute() {
   // route (see `link-place.ts`): `forLink` only says this recorder was opened for a link. A
   // recorder opened for a new draft takes a place still on offer too — the one a link paired
   // during the welcome screen left for the first recording.
-  const { draftId, forLink, returnTo, anchor, blankProject } = useLocalSearchParams<{
+  const {
+    draftId,
+    forLink,
+    returnTo,
+    anchor,
+    blankProject,
+    tutorFormat: format,
+  } = useLocalSearchParams<{
     draftId?: string;
     blankProject?: string;
+    tutorFormat?: string;
     forLink?: string;
     returnTo?: string;
     anchor?: string;
@@ -63,6 +72,7 @@ export default function RecorderRoute() {
     if (linkPlace) takeRecorderPlace(linkPlace);
   }, [linkPlace]);
   const [newDraft] = useState(() => ({
+    tutorFormat: tutorFormat(format),
     name: linkPlace?.name ?? null,
     description: linkPlace?.description,
     context: linkPlace?.context ?? null,
@@ -72,6 +82,7 @@ export default function RecorderRoute() {
       <RecorderScreen
         draftId={draftId}
         newDraft={newDraft}
+        recordingHook={returnTo === 'hook'}
         onRecordMac={pairedMac ? recordMac : undefined}
         hasPendingTransfer={hasPendingTransfer}
         onEdit={(id, at) => {
@@ -85,7 +96,11 @@ export default function RecorderRoute() {
             router.push({ pathname: '/editor', params: editorParams(id, at) });
           }
         }}
-        onExport={(id) => router.push({ pathname: '/export', params: { draftId: id } })}
+        onExport={(id) =>
+          returnTo === 'hook'
+            ? closeToHome()
+            : router.push({ pathname: '/export', params: { draftId: id } })
+        }
         onClose={blankProject === '1' ? closeBlankProject : closeToHome}
         handleAndroidBack={Platform.OS === 'android'}
         // Screen recording is the Pulse app's: the embed's recorder has no Record screen.

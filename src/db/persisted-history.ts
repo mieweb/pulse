@@ -97,6 +97,14 @@ function validSnapshot(value: unknown): value is Snapshot {
   );
 }
 
+export function validTutorBeat(value: Record<string, unknown>): boolean {
+  return (
+    (value.isHook == null || typeof value.isHook === 'boolean') &&
+    ((value.sourceDraftId == null && value.sourceSegmentId == null) ||
+      (isId(value.sourceDraftId) && isId(value.sourceSegmentId)))
+  );
+}
+
 function validRow(value: unknown, draftId: string): value is Segment {
   if (
     !object(value) ||
@@ -108,6 +116,9 @@ function validRow(value: unknown, draftId: string): value is Segment {
       'voiceoverLineage',
       'label',
       'title',
+      'isHook',
+      'sourceDraftId',
+      'sourceSegmentId',
       'originalFilename',
       'stillImage',
       'stabilization',
@@ -134,6 +145,7 @@ function validRow(value: unknown, draftId: string): value is Segment {
         isId(value.voiceoverLineage.replace(/^original:/, '')))) &&
     nullableString(value.label) &&
     (value.title == null || typeof value.title === 'string') &&
+    validTutorBeat(value) &&
     safePath(value.originalFilename) &&
     (value.stabilizationSource == null
       ? value.stabilization == null
@@ -198,7 +210,8 @@ function validTaken(value: unknown, draftId: string): value is TakenOutClips {
 function validSplit(value: unknown, draftId: string): value is SplitReceipt {
   return (
     object(value) &&
-    keys(value, ['before', 'rightId', 'firstInsertedId', 'fullyRemoved', 'appliedIds']) &&
+    keys(value, ['before', 'rightId', 'firstInsertedId', 'fullyRemoved', 'appliedIds', 'hook']) &&
+    (value.hook === undefined || value.hook === true) &&
     validTaken(value.before, draftId) &&
     isId(value.rightId) &&
     (value.fullyRemoved === undefined || typeof value.fullyRemoved === 'boolean') &&
@@ -536,6 +549,7 @@ export function remapPersistedHistory(
     draftId: string;
     mapId: (id: string) => string;
     mapTakeId?: (id: string) => string | undefined;
+    mapSource?: (row: Segment) => Partial<Pick<Segment, 'sourceDraftId' | 'sourceSegmentId'>>;
     mapPath: (path: string) => string;
     checkpoint?: string;
   },
@@ -547,6 +561,7 @@ export function remapPersistedHistory(
   };
   const row = (value: Segment): Segment => ({
     ...value,
+    ...remap.mapSource?.(value),
     addedAt: value.addedAt ?? 0,
     voiceoverLineage: value.voiceoverLineage ?? value.id,
     id: mapId(value.id),
@@ -631,6 +646,7 @@ export function remapPersistedHistory(
                   splits: value.splits.map((split) => ({
                     before: taken(split.before),
                     rightId: mapId(split.rightId),
+                    ...(split.hook && { hook: true as const }),
                     ...(split.fullyRemoved !== undefined
                       ? { fullyRemoved: split.fullyRemoved }
                       : {}),

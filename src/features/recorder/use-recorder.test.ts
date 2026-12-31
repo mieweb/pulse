@@ -512,6 +512,35 @@ describe('recorder media selection history', () => {
 });
 
 describe('saving a camera take at the insertion point', () => {
+  it('offers the recorded duration to Tutor only after the beat commits and clears it on a failed retry', async () => {
+    const recorder = readyRecorder();
+    const writing = Promise.withResolvers<void>();
+    const committed = Promise.withResolvers<void>();
+    mockDuration.mockResolvedValueOnce(12_500);
+    mockAddSegment.mockImplementationOnce(() => {
+      writing.resolve();
+      return committed.promise;
+    });
+    recorder.startHoldRecording();
+    const saving = recorder.finalizeRecording();
+    await writing.promise;
+    expect(renderRecorder()).toMatchObject({ isRecording: true, savedTake: null });
+    committed.resolve();
+    await saving;
+    const saved = renderRecorder();
+    expect(saved).toMatchObject({
+      isRecording: false,
+      savedTake: { id: expect.any(String), durationMs: 12_500 },
+    });
+
+    mockAddSegment.mockRejectedValueOnce(new Error('Not enough space'));
+    saved.startHoldRecording();
+    expect(renderRecorder().savedTake).toBeNull();
+    await saved.finalizeRecording();
+    expect(renderRecorder()).toMatchObject({ isRecording: false, savedTake: null });
+    expect(mockShowToast).toHaveBeenCalled();
+  });
+
   it('reports a stale split target and removes only the uncommitted saved recording', async () => {
     const message = 'The clip at the insertion point changed. Choose the position again.';
     mockAddSegment.mockRejectedValueOnce(new Error(message));

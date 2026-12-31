@@ -9,6 +9,8 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
+import { TUTOR_FORMAT_IDS } from '../core/tutor-format';
+
 const now = sql`(unixepoch('subsec') * 1000)`;
 
 /**
@@ -34,6 +36,8 @@ export const drafts = sqliteTable(
     // duplicating a summary keeps its marker without advancing the next collection window.
     isSummary: integer('is_summary', { mode: 'boolean' }).notNull().default(false),
     summaryCutoffAt: integer('summary_cutoff_at'),
+    // Older drafts use the default general coaching. A stand-up has its own collection window.
+    tutorFormat: text('tutor_format', { enum: TUTOR_FORMAT_IDS }),
     // Per-draft upload destination (§4). A draft is "paired" when these are set (via
     // `setUploadDestination`); there is no separate mode flag. `uploadArtifactId` is the video's
     // artifact id from the pairing deep link — the TUS artifactId of the video, and the `relatedTo`
@@ -129,6 +133,10 @@ export const segments = sqliteTable(
     label: text('label'),
     // Optional editor metadata. Titles travel with beats and do not affect the rendered movie.
     title: text('title'),
+    isHook: integer('is_hook', { mode: 'boolean' }),
+    // Provenance only. A copied stand-up must survive deletion of the original draft.
+    sourceDraftId: text('source_draft_id'),
+    sourceSegmentId: text('source_segment_id'),
     // Pristine source clip (relative path) — never mutated.
     originalFilename: text('original_filename').notNull(),
     // Full camera or library still. Its silent video can be extended when a voiceover outlasts the beat.
@@ -388,13 +396,20 @@ export const localSettings = sqliteTable('local_settings', {
 /** Local editor checkpoints are valid only with the draft rows written alongside them. */
 export const EDITOR_LINK_PREFIX = 'nearby.editor.';
 
-export type Draft = Omit<typeof drafts.$inferSelect, 'voiceoverLayout' | 'burnCaptions'> & {
+export type Draft = Omit<
+  typeof drafts.$inferSelect,
+  'voiceoverLayout' | 'burnCaptions' | 'tutorFormat'
+> & {
+  tutorFormat?: typeof drafts.$inferSelect.tutorFormat;
   burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };
 // Older Undo snapshots can predate picture lineage, callouts, beat titles, and narration holds.
 export type Segment = Omit<
   typeof segments.$inferSelect,
+  | 'isHook'
+  | 'sourceDraftId'
+  | 'sourceSegmentId'
   | 'voiceoverLineage'
   | 'callouts'
   | 'title'
@@ -403,6 +418,9 @@ export type Segment = Omit<
   | 'stabilizationSource'
   | 'stabilization'
 > & {
+  isHook?: boolean | null;
+  sourceDraftId?: string | null;
+  sourceSegmentId?: string | null;
   title?: string | null;
   stillImage?: string | null;
   stabilizationSource?: string | null;

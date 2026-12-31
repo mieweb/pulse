@@ -44,6 +44,8 @@ export type EditorScreenProps = {
   onClose: () => void;
   /** Export, after the editor's pending writes are on disk. */
   onExport: (draftId: string) => void;
+  /** Standalone editing tools, including the local source of a borrowed stand-up beat. */
+  onOpenSource?: (draftId: string, clipId: string) => void;
   documentHistory?: {
     personal?: boolean;
     rows: () => HistoryPreviewRow[];

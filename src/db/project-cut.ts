@@ -70,6 +70,7 @@ function readSource(tx: Tx, draftId: string) {
     .all();
   const signature = JSON.stringify([
     draft.name,
+    draft.tutorFormat,
     draft.captionY,
     draft.burnCaptions,
     draft.captionsOff,
@@ -170,7 +171,7 @@ function pictureRows(
 ) {
   const rows: Segment[] = [];
   const words: ClipTranscript[] = [];
-  for (const piece of pieces) {
+  for (const [index, piece] of pieces.entries()) {
     const { segment, source } = piece;
     const { file, ...settings } = clipRender(segment);
     const id = Crypto.randomUUID();
@@ -185,6 +186,8 @@ function pictureRows(
     )!;
     rows.push({
       ...segment,
+      // Ordered windows keep each beat's pieces together. Only its first can inherit the hook.
+      isHook: pieces[index - 1]?.segment.id === segment.id ? null : segment.isHook,
       id,
       draftId,
       order: rows.length,
@@ -337,6 +340,36 @@ function narrationRows(
     }
   }
   return rows;
+}
+
+/** Copy just the narration heard during the opening beat. Anchor it to the copied picture
+ * so it follows that hook through reordering, including a recorded final-frame hold. */
+export async function copyOpeningNarration(source: Source, draftId: string, copyId: string) {
+  if (!source.takes.length) return [];
+  const segment = source.segments[0];
+  const layout = projectEditLayout(source.segments, source.takes, source.draft.voiceoverLayout);
+  const { inMs, outMs } = clipRender(segment);
+  const endMs = layout?.starts[1] ?? layout?.totalMs ?? effMs(segment);
+  const piece: Piece = {
+    segment,
+    source: { startMs: inMs, endMs: outMs },
+    timeline: { startMs: 0, endMs },
+    outputMs: 0,
+    holdEndMs: segment.holdEndMs ?? 0,
+  };
+  const picture = { ...segment, draftId, id: copyId, voiceoverLineage: null };
+  const files = new Map<string, string>();
+  const takes = narrationRows(source, layout, [piece], [picture], draftId, files);
+  const release = holdMediaPaths(files.keys());
+  try {
+    for (const [from, to] of files) {
+      if (!(await copyRelFile(from, to)))
+        throw new Error('A hook’s narration is missing. Restore it and try again.');
+    }
+    return takes;
+  } finally {
+    release();
+  }
 }
 
 type ProjectCutRequest = {
@@ -509,6 +542,7 @@ export async function createProjectCut(request: ProjectCutRequest & { name: stri
           id: draftId,
           name,
           createdVia: source.draft.createdVia,
+          tutorFormat: source.draft.tutorFormat,
           captionY: source.draft.captionY,
           burnCaptions: source.draft.burnCaptions,
           captionsOff: source.draft.captionsOff,

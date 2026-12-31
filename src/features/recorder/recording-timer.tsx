@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, type StyleProp, type TextStyle } from 'react-native';
 
+import { beatWarning, type BeatWarning, type TutorFormat } from '@/core/tutor';
 import type { Segment } from '@/db/schema';
 import { formatDuration } from '@/utils/format';
 import { effMs } from '@/utils/segment-window';
@@ -13,18 +14,30 @@ import { effMs } from '@/utils/segment-window';
  */
 export function RecordingTimer({
   segments,
+  coaching,
+  onWarning,
   startedAt,
   stoppedAt,
   style,
 }: {
   segments: Segment[];
+  coaching?: TutorFormat;
+  onWarning: (warning: BeatWarning) => void;
   /** Wall-clock start of the take in progress; null when idle. */
   startedAt: number | null;
   /** When its stop was asked for: the total holds there while the clip saves. */
   stoppedAt: number | null;
   style: StyleProp<TextStyle>;
 }) {
-  const totalMs = useRecordingTimer(segments, startedAt, stoppedAt);
+  const elapsed = useTakeDuration(startedAt, stoppedAt);
+  const totalMs = segments.reduce((sum, s) => sum + effMs(s), 0) + elapsed;
+  const warning = coaching && stoppedAt == null ? beatWarning(elapsed, coaching) : null;
+  // Only cross the screen boundary when the warning changes. Its button sits near
+  // the shutter so the clock can stay in view without becoming a high tap target.
+  useEffect(() => {
+    onWarning(warning);
+    return () => onWarning(null);
+  }, [onWarning, warning]);
   // Floored like a playhead while recording, so it doesn't tick to the next second half a second
   // early; at rest it rounds, like the draft's total on Home.
   const total = formatDuration(totalMs, { pad: true, floor: startedAt != null });
@@ -43,12 +56,7 @@ export function RecordingTimer({
 // wall-clock elapsed since `startedAt`, ticking every 100ms, and holds at `stoppedAt` once the
 // take is stopped. When the clip is saved its precise file duration lands in `segments` and the
 // live estimate is dropped — a sub-second snap that's expected.
-function useRecordingTimer(
-  segments: Segment[],
-  startedAt: number | null,
-  stoppedAt: number | null,
-): number {
-  const savedTotal = segments.reduce((sum, s) => sum + effMs(s), 0);
+function useTakeDuration(startedAt: number | null, stoppedAt: number | null): number {
   // Only the interval mutates `now`; elapsed is derived in render. A stale `now` (idle, or the
   // first 100ms of a fresh recording) yields a negative diff that the clamp floors to 0.
   const [now, setNow] = useState(0);
@@ -60,6 +68,6 @@ function useRecordingTimer(
     return () => clearInterval(id);
   }, [ticking]);
 
-  if (startedAt == null) return savedTotal;
-  return savedTotal + Math.max(0, (stoppedAt ?? now) - startedAt);
+  if (startedAt == null) return 0;
+  return Math.max(0, (stoppedAt ?? now) - startedAt);
 }

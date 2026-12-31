@@ -20,13 +20,18 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatDuration } from '@/utils/format';
 import { haptics } from '@/utils/haptics';
 
-import { BeatBadge } from './beat-badge';
+import { BeatBadge, cueDescription, warningButton, type TutorCue } from './beat-badge';
 import { TILE_HEIGHT } from './clip-tile';
 import { EditCues } from './edit-cues';
 import type { EditorPresence } from './presence';
 import { CardPresence } from './presence-markers';
 import { RULER_HEIGHT, STRIP_HEIGHT } from './timeline-strip';
-import { clamp, clipRowScrubPosition, type TimelineLayout } from './timeline-geometry';
+import {
+  clamp,
+  clipRowScrubPosition,
+  WARNING_TARGET,
+  type TimelineLayout,
+} from './timeline-geometry';
 import { clipAudioLabel, type ClipAudio } from './track-audio';
 import type { EditorClip } from './use-editor-draft';
 import { usePlayheadScroll } from './use-playhead-scroll';
@@ -64,9 +69,11 @@ type ThumbProps = {
   audio: ClipAudio;
   index: number;
   title: string | null;
+  cue?: TutorCue;
   cover: string | null;
   selected: boolean;
   onTap: () => void;
+  onWarning: () => void;
 };
 
 /** One clip as a thumbnail, in the recorder's look: number pill on top, length at the bottom. */
@@ -76,50 +83,68 @@ const Thumb = memo(function Thumb({
   audio,
   index,
   title,
+  cue,
   cover,
   selected,
   onTap,
+  onWarning,
 }: ThumbProps) {
   const theme = useTheme();
   const audioLabel = clipAudioLabel(audio);
   const label = clip.label || String(index + 1);
   return (
-    <View
-      style={[
-        styles.thumb,
-        { backgroundColor: theme.backgroundElement },
-        selected && styles.selected,
-      ]}>
-      <Sortable.Touchable
-        onTap={onTap}
-        style={styles.inner}
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs)}
-        accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
-        accessibilityHint="Edits this clip. Hold to move it."
-        accessibilityState={{ selected }}>
-        {cover ? (
-          <Image source={cover} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} />
-        ) : (
-          <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
-        )}
-        <View style={[styles.glyphs, !!title && styles.titledGlyphs]} pointerEvents="none">
-          <EditCues edit={clip.edit} layout="stack" audio={audio} part="glyphs" />
+    <View style={styles.slot}>
+      <View
+        style={[
+          styles.thumb,
+          { backgroundColor: theme.backgroundElement },
+          selected && styles.selected,
+        ]}>
+        <Sortable.Touchable
+          onTap={onTap}
+          style={styles.inner}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={
+            clipA11yLabel(title ? `${label}, ${title}` : label, clip.lengthMs) + cueDescription(cue)
+          }
+          accessibilityValue={audioLabel ? { text: audioLabel } : undefined}
+          accessibilityHint="Edits this clip. Hold to move it."
+          accessibilityState={{ selected }}>
+          {cover ? (
+            <Image
+              source={cover}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              transition={0}
+            />
+          ) : (
+            <Icon name="video.fill" size={18} tintColor={theme.textSecondary} />
+          )}
+          <View style={[styles.glyphs, !!title && styles.titledGlyphs]} pointerEvents="none">
+            <EditCues edit={clip.edit} layout="stack" audio={audio} part="glyphs" />
+          </View>
+          <View style={styles.speedWrap} pointerEvents="none">
+            <EditCues edit={clip.edit} layout="stack" part="speed" />
+          </View>
+          <View style={styles.durationWrap} pointerEvents="none">
+            <Text style={styles.duration} numberOfLines={1} maxFontSizeMultiplier={1}>
+              {formatDuration(Math.max(clip.lengthMs, 1000), { pad: true })}
+            </Text>
+          </View>
+        </Sortable.Touchable>
+        <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
+          <BeatBadge cue={cue} label={label} title={title} cards />
+          {presence && <CardPresence presence={presence} clip={clip} />}
         </View>
-        <View style={styles.speedWrap} pointerEvents="none">
-          <EditCues edit={clip.edit} layout="stack" part="speed" />
-        </View>
-        <View style={styles.durationWrap} pointerEvents="none">
-          <Text style={styles.duration} numberOfLines={1} maxFontSizeMultiplier={1}>
-            {formatDuration(Math.max(clip.lengthMs, 1000), { pad: true })}
-          </Text>
-        </View>
-      </Sortable.Touchable>
-      <View style={[styles.badgeWrap, !!title && styles.titledBadgeWrap]} pointerEvents="none">
-        <BeatBadge label={label} title={title} cards />
-        {presence && <CardPresence presence={presence} clip={clip} />}
       </View>
+      {cue?.warning && (
+        <Sortable.Touchable
+          {...warningButton(label, title, onWarning)}
+          onTap={onWarning}
+          style={styles.warning}
+        />
+      )}
     </View>
   );
 });
@@ -130,6 +155,8 @@ type Props = {
   sideInset: number;
   clips: EditorClip[];
   audioFor: (clip: EditorClip) => ClipAudio;
+  tutorCues?: ReadonlyMap<string, TutorCue>;
+  onWarning: () => void;
   beatTitles: ReadonlyMap<string, string | null>;
   covers: ReadonlyMap<string, string | null>;
   layout: TimelineLayout;
@@ -343,7 +370,7 @@ export function ClipRow(props: Props) {
         <Animated.View style={thumbnails}>
           <Sortable.Grid
             rows={1}
-            rowHeight={THUMB_HEIGHT}
+            rowHeight={THUMB_HEIGHT + RULER_HEIGHT}
             columnGap={THUMB_GAP}
             data={clips}
             keyExtractor={(c) => c.id}
@@ -366,11 +393,13 @@ export function ClipRow(props: Props) {
                 presence={props.presence}
                 clip={item}
                 audio={props.audioFor(item)}
+                cue={props.tutorCues?.get(item.id)}
                 title={props.beatTitles.get(item.id) ?? null}
                 index={index}
                 cover={covers.get(item.id) ?? null}
                 selected={index === selected}
                 onTap={() => latest.current.onSelect(item.id)}
+                onWarning={props.onWarning}
               />
             )}
           />
@@ -386,7 +415,11 @@ export function ClipRow(props: Props) {
 
 const styles = StyleSheet.create({
   row: { height: ROW_HEIGHT },
-  content: { paddingTop: RULER_HEIGHT, paddingBottom: ROW_HEIGHT - RULER_HEIGHT - THUMB_HEIGHT },
+  content: { paddingBottom: ROW_HEIGHT - RULER_HEIGHT - THUMB_HEIGHT },
+  // Include the raised badge in the sortable item's hit bounds. A child cannot
+  // receive touches above its parent, even where the badge is visible.
+  slot: { paddingTop: RULER_HEIGHT, width: THUMB_WIDTH },
+  warning: { position: 'absolute', top: 0, width: THUMB_WIDTH, height: WARNING_TARGET },
   thumb: {
     width: THUMB_WIDTH,
     height: THUMB_HEIGHT,

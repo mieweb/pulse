@@ -147,6 +147,11 @@ flowchart TB
 
 ## Features
 
+### Pulse Tutor
+
+- Open **About → Pulse Tutor** for short offline lessons on hooks, showing the result and cutting extra explanation. Start with **+ → Blank project** or choose a tutor for a pull request, feature announcement, how-to or stand-up.
+- Export a Pulse of up to 20 seconds directly. With coaching on, longer projects need an opening hook of up to 10 seconds. Tap **Hook** to choose a beat or excerpt, preview it and move it to the front. [Make a short Pulse and reuse hooks in a stand-up](docs/pulse-tutor.md)
+
 ### Recording & camera
 
 - Tap the shutter to take a photo. Choose **Retake** to discard it, **Done** to keep it, or **Record voice** to keep it and open [narration](docs/voiceover.md#narrating-a-camera-still). Tap **Start** when you’re ready to speak.

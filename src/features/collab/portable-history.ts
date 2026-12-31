@@ -436,11 +436,13 @@ export function portableHistoryEntries(
         } else if (split) {
           row = {
             id,
-            title: split.appliedIds
-              ? 'Cut video ranges'
-              : split.firstInsertedId
-                ? 'Split and insert beats'
-                : 'Split beat',
+            title: split.hook
+              ? 'Choose hook'
+              : split.appliedIds
+                ? 'Cut video ranges'
+                : split.firstInsertedId
+                  ? 'Split and insert beats'
+                  : 'Split beat',
             beatId: split.before.rows[0].id,
           };
         } else if (step.ids.length === 1) {

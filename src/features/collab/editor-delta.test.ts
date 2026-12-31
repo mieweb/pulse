@@ -376,3 +376,9 @@ it('keeps a concurrent rename when a narrator unmutes the same take and when del
   send(a, b);
   expect(projectMetadata(snapshot(a).editor)?.voiceovers).toEqual([{ ...take, name: 'Opening' }]);
 });
+
+it('clears a previously designated hook when another beat is promoted', () => {
+  const first = { ...settings, isHook: true };
+  const changed = beatSettings(JSON.stringify(first), [beatDelta(first, settings)]);
+  expect(beatMetadata(changed)?.isHook).toBe(false);
+});

@@ -14,7 +14,7 @@ import { checkpointForRows } from './undo-history';
 
 type Tx = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
-function mutedEdit(row: Segment): string | null {
+export function mutedEdit(row: Segment): string | null {
   if (row.stillImage) return row.editState;
   if (row.editedFilename) return bakedAudioEdit(row, true);
   // Preserve older extra fields, split bounds and source precision. An unusable state

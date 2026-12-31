@@ -315,6 +315,12 @@ function additionEntry(
     return entry;
   }
   const [split] = step.splits;
+  if (split.hook)
+    return beatEntry(
+      'Choose hook',
+      ctx,
+      direction === 'undo' ? now.clips[0]?.id : split.before.rows[0].id,
+    );
   if (
     !step.ids.length &&
     step.splits.length === 1 &&

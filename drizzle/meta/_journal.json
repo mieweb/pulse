@@ -267,6 +267,13 @@
       "when": 1797657661565,
       "tag": "0037_voiceover_recording_id",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798592855052,
+      "tag": "0038_pulse_tutor",
+      "breakpoints": true
     }
   ]
 }

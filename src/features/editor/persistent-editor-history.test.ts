@@ -49,6 +49,8 @@ jest.mock('expo-crypto', () => {
 
 /* eslint-disable import/first -- Register native stand-ins before loading the real persistence. */
 import { waitForUndoHistory } from '@/core/undo-write-barrier';
+import { isMediaHeld } from '@/core/media-holds';
+import { evaluateCut } from '@/core/tutor';
 import { expectClipsAdded, takeClipsAdded } from '@/core/clip-anchor';
 import { clearUndoAdditionBatch, markUndoAdditionBatch } from '@/core/undo-additions';
 import { trackDraftWrite, writeEdit, writeOrder } from '@/features/editor/draft-writes';
@@ -62,6 +64,7 @@ import {
 import { env } from '@/test-support/expo-fs-node';
 import { dropBakedEdits } from '@/db/baked-edits-migration';
 import { setCaptionEdits, setCaptionY } from '@/db/captions';
+import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { db, expoDb } from '@/db/client';
 import { segments } from '@/db/schema';
@@ -76,7 +79,8 @@ import * as draftFunctions from '@/db/drafts';
 import * as fileStore from '@/utils/file-store';
 import * as video from '@/utils/video';
 import { makeExportOverlays } from '@/features/export/export-overlays';
-import { canonicalEdit, renderKey } from '@/utils/segment-window';
+import { canonicalEdit, renderKey, segmentSignature } from '@/utils/segment-window';
+import { composeCaptions } from '@/features/transcription/compose';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { dropHeldFiles } from '@/db/held-files';
 import { referencedMediaPaths } from '@/db/media-refs';
@@ -2480,4 +2484,270 @@ describe('persistent editor Undo on a migrated library', () => {
       expect(existsSync(a.absolute)).toBe(true);
     },
   );
+});
+
+describe('choose a hook', () => {
+  it.each(['whole beat', 'excerpt'])(
+    'preserves hand-edited merged captions on direct Export (%s)',
+    async (kind) => {
+      const id = await createDraft();
+      for (const [suffix, durationMs] of [
+        ['context', 16000],
+        ['demo', 8000],
+      ] as const) {
+        const clip = id + '-' + suffix;
+        await addSegment(id, { id: clip, originalFilename: file(id, clip).relative, durationMs });
+      }
+      const before = await segmentsForDraft(id);
+      const lines = [
+        { text: 'Context', t0: 15, t1: 55 },
+        { text: 'Setup', t0: 1610, t1: 1650 },
+        { text: 'Proof', t0: 1850, t1: 1890 },
+        { text: 'Close', t0: 2250, t1: 2290 },
+      ];
+      const excerpt = kind === 'excerpt';
+      conn.runSync(
+        'INSERT INTO draft_transcripts (draft_id, signature, edited_lines) VALUES (?, ?, ?)',
+        id,
+        (excerpt ? '2|' : '') + segmentSignature(before),
+        JSON.stringify(lines),
+      );
+      const captions = async () =>
+        composeCaptions(await segmentsForDraft(id), new Map()).lines.map(({ text, t0 }) => [
+          text,
+          t0,
+        ]);
+      await expect(
+        draftFunctions.promoteHook(id, before[1].id, undefined, 'stale preview'),
+      ).rejects.toThrow('changed');
+      expect(await segmentsForDraft(id)).toEqual(before);
+      expect(
+        conn.getFirstSync('SELECT edited_lines FROM draft_transcripts WHERE draft_id = ?', id),
+      ).toEqual({ edited_lines: JSON.stringify(lines) });
+      await draftFunctions.promoteHook(
+        id,
+        before[1].id,
+        excerpt ? { startMs: 2000, endMs: 5000 } : undefined,
+      );
+      // Export mounts the captions reader only after the hook gate has cleared.
+      await adoptMergedCaptionEdit(id);
+      expect(await captions()).toEqual(
+        excerpt
+          ? [
+              ['Proof', 50],
+              ['Context', 315],
+              ['Setup', 1910],
+              ['Close', 2250],
+            ]
+          : [
+              ['Setup', 10],
+              ['Proof', 250],
+              ['Close', 650],
+              ['Context', 815],
+            ],
+      );
+      expect(saved(id)?.past).toHaveLength(3);
+      const undo = open(id);
+      expect(await runRecorderHistory(id, undo.store, 'undo', undo.failed)).toBe(true);
+      await undo.close();
+      expect(await captions()).toEqual(lines.map(({ text, t0 }) => [text, t0]));
+    },
+  );
+
+  it.each([false, true])(
+    'releases hook media for draft deletion (editor open: %s)',
+    async (editing) => {
+      const id = await createDraft();
+      const first = await add(id, 'first');
+      const demo = await add(id, 'demo');
+      const active = editing ? open(id) : null;
+      await draftFunctions.promoteHook(id, first.id);
+      await draftFunctions.promoteHook(id, demo.id, { startMs: 250, endMs: 750 });
+      await active?.close();
+      expect(saved(id)?.past).toHaveLength(4);
+      expect(isMediaHeld(first.relative)).toBe(false);
+      expect(isMediaHeld(demo.relative)).toBe(false);
+      expect(existsSync(demo.absolute)).toBe(true);
+      await draftFunctions.deleteDraft(id);
+      expect(existsSync(first.absolute)).toBe(false);
+      expect(existsSync(demo.absolute)).toBe(false);
+    },
+  );
+
+  it('accepts a ten-second excerpt at fractional speed after projecting back to the source clock', async () => {
+    const id = await createDraft();
+    const source = id + '-clip';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 35000,
+      editedDurationMs: 30000,
+      editState: JSON.stringify({
+        ...JSON.parse(speedEdit),
+        startMs: 2000,
+        endMs: 35000,
+        speed: 1.1,
+      }),
+    });
+    await draftFunctions.promoteHook(id, source, { startMs: 13500, endMs: 23500 });
+    const promoted = await segmentsForDraft(id);
+    expect(promoted[0].editedDurationMs).toBe(10000);
+    expect(evaluateCut(promoted).openingHook).toBe(promoted[0]);
+    expect(evaluateCut(promoted).needsHook).toBe(false);
+    await draftFunctions.promoteHook(id, promoted[0].id, { startMs: 0, endMs: 10000 });
+    expect(await segmentsForDraft(id)).toEqual(promoted);
+  });
+
+  it('designates the opening without shuffling, replaces it, and replays each choice after reopening', async () => {
+    const id = await createDraft({ tutorFormat: 'pull-request' });
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const c = await add(id, 'c');
+    const order = async () => (await segmentsForDraft(id)).map((s) => [s.id, s.isHook]);
+    const active = open(id);
+    await draftFunctions.promoteHook(id, a.id);
+    const first = [
+      [a.id, true],
+      [b.id, null],
+      [c.id, null],
+    ];
+    expect(await order()).toEqual(first);
+    await draftFunctions.promoteHook(id, c.id);
+    await active.close();
+    const second = [
+      [c.id, true],
+      [a.id, null],
+      [b.id, null],
+    ];
+    expect(await order()).toEqual(second);
+    expect(saved(id)?.past).toHaveLength(5);
+    const replay = async (direction: 'undo' | 'redo') => {
+      const next = open(id);
+      expect(await runRecorderHistory(id, next.store, direction, next.failed)).toBe(true);
+      await next.close();
+      expect(next.failed).not.toHaveBeenCalled();
+    };
+    await replay('undo');
+    expect(await order()).toEqual(first);
+    await replay('undo');
+    expect(await order()).toEqual([
+      [a.id, null],
+      [b.id, null],
+      [c.id, null],
+    ]);
+    await replay('redo');
+    await replay('redo');
+    expect(await order()).toEqual(second);
+    await deleteTimelineClip(id, c.id);
+    expect(await order()).toEqual([
+      [a.id, null],
+      [b.id, null],
+    ]);
+    await replay('undo');
+    expect(await order()).toEqual(second);
+  });
+
+  it('moves a middle excerpt in playback time exactly once, preserving trims, speed, captions and order', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'opening');
+    const sourceId = id + '-demo';
+    const media = file(id, sourceId);
+    const captionEdit = JSON.stringify({
+      file: media.relative,
+      words: [{ text: 'proof', t0: 800, t1: 900 }],
+    });
+    await addSegment(id, {
+      id: sourceId,
+      originalFilename: media.relative,
+      durationMs: 32000,
+      editedDurationMs: 14000,
+      editState: JSON.stringify({ ...JSON.parse(speedEdit), startMs: 2000, endMs: 30000 }),
+      captionEdit,
+    });
+    const c = await add(id, 'end');
+    const before = await segmentsForDraft(id);
+    await draftFunctions.promoteHook(id, sourceId, { startMs: 3000, endMs: 7000 });
+    const applied = await segmentsForDraft(id);
+    expect(applied.map((r) => r.id)).toEqual([
+      expect.any(String),
+      a.id,
+      sourceId,
+      expect.any(String),
+      c.id,
+    ]);
+    const pieces = applied.filter((r) => r.originalFilename === media.relative);
+    expect(
+      pieces.map((r) => {
+        const { startMs, endMs, speed } = JSON.parse(r.editState!);
+        return [startMs, endMs, speed, r.editedDurationMs, r.isHook];
+      }),
+    ).toEqual([
+      [8000, 16000, 2, 4000, true],
+      [2000, 8000, 2, 3000, null],
+      [16000, 30000, 2, 7000, null],
+    ]);
+    expect(
+      pieces.every((r) => r.captionEdit === captionEdit && r.voiceoverLineage === sourceId),
+    ).toBe(true);
+    expect(saved(id)?.past).toHaveLength(4);
+    const undo = open(id);
+    expect(await runRecorderHistory(id, undo.store, 'undo', undo.failed)).toBe(true);
+    await undo.close();
+    // Replay preserves relative order. SQLite slots can have gaps after Undo.
+    const timeline = async () => (await segmentsForDraft(id)).map((s, order) => ({ ...s, order }));
+    expect(await timeline()).toEqual(before);
+    const redo = open(id);
+    expect(await runRecorderHistory(id, redo.store, 'redo', redo.failed)).toBe(true);
+    await redo.close();
+    expect(await timeline()).toEqual(applied);
+  });
+
+  it('rejects a stale preview even when the source still fits the selected range', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const [preview] = await segmentsForDraft(id);
+    const active = open(id);
+    active.store.record(present(id), null);
+    writeEdit(a.id, speedEdit, id);
+    await expect(
+      draftFunctions.promoteHook(id, a.id, { startMs: 0, endMs: 300 }, renderKey(preview)),
+    ).rejects.toThrow('Preview the hook again');
+    await active.close();
+    expect((await segmentsForDraft(id)).map((s) => [s.isHook, s.editedDurationMs])).toEqual([
+      [null, 500],
+    ]);
+  });
+
+  it('refuses overlong or stale selections and rolls back a failed checkpoint before touching the cut', async () => {
+    const id = await createDraft();
+    const source = id + '-clip';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 14000,
+    });
+    const before = await segmentsForDraft(id);
+    const history = saved(id);
+    await expect(draftFunctions.promoteHook(id, source)).rejects.toThrow('10 seconds');
+    await expect(
+      draftFunctions.promoteHook(id, source, { startMs: 0, endMs: 10001 }),
+    ).rejects.toThrow('10 seconds');
+    await expect(
+      draftFunctions.promoteHook(id, source, { startMs: 6000, endMs: 14001 }),
+    ).rejects.toThrow('changed');
+    conn.execSync(
+      "CREATE TRIGGER reject_undo_checkpoint BEFORE UPDATE OF undo_history ON drafts BEGIN SELECT RAISE(ABORT, 'Unavailable'); END",
+    );
+    await expect(
+      draftFunctions.promoteHook(id, source, { startMs: 0, endMs: 10000 }),
+    ).rejects.toThrow();
+    expect(await segmentsForDraft(id)).toEqual(before);
+    expect(saved(id)).toEqual(history);
+    conn.execSync('DROP TRIGGER reject_undo_checkpoint');
+    await draftFunctions.promoteHook(id, source, { startMs: 0, endMs: 10000 });
+    expect((await segmentsForDraft(id)).map((s) => [s.isHook, s.editedDurationMs])).toEqual([
+      [true, 10000],
+      [null, 4000],
+    ]);
+  });
 });

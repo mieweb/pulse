@@ -130,3 +130,24 @@ it('rejects untrusted fields, invalid paths, overlapping changes and impossible 
   expect(() => rewindTimeline(before, { order: ['a', 'b', 'unknown'] })).toThrow();
   expect(() => rewindTimeline(before, { beats: [{ id: 'a', startMs: 2000 }] })).toThrow();
 });
+
+it('rewinds an explicit hook and its provenance without adding either to earlier cuts', () => {
+  const after = {
+    ...before,
+    editor: JSON.stringify({ ...project, tutorFormat: 'stand-up' }),
+    beats: before.beats.map((beat, index) =>
+      index
+        ? beat
+        : {
+            ...beat,
+            editor: JSON.stringify({
+              ...metadata,
+              isHook: true,
+              source: { draftId: 'pr', segmentId: 'demo' },
+            }),
+          },
+    ),
+  };
+  expect(rewindTimeline(after, timelineChange(before, after)!)).toEqual(before);
+  expect(rewindTimeline(before, timelineChange(after, before)!)).toEqual(after);
+});

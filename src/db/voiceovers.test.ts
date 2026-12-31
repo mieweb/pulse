@@ -1600,6 +1600,9 @@ describe('existing voiceover library upgrade', () => {
           ...r,
           stabilization: null,
           stabilization_source: null,
+          is_hook: null,
+          source_draft_id: null,
+          source_segment_id: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1903,7 +1906,7 @@ describe('phone persistent-Undo library upgrade', () => {
       };
       const history = JSON.stringify({
         version: 1,
-        checkpoint: historyCheckpoint(expoDb, 'phone-draft'),
+        checkpoint: historyCheckpoint(expoDb, 'phone-draft', false),
         past: [
           {
             kind: 'state',
@@ -1960,6 +1963,9 @@ describe('phone persistent-Undo library upgrade', () => {
           ...r,
           stabilization: null,
           stabilization_source: null,
+          is_hook: null,
+          source_draft_id: null,
+          source_segment_id: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
@@ -1996,6 +2002,9 @@ describe('phone persistent-Undo library upgrade', () => {
           ...r,
           stabilization: null,
           stabilization_source: null,
+          is_hook: null,
+          source_draft_id: null,
+          source_segment_id: null,
           voiceover_lineage: null,
           callouts: null,
           title: null,
