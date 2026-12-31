@@ -15,6 +15,8 @@ Give the viewer a reason to stay in the first few seconds. [Pulse Tutor](https:/
 
 Choose **+ → Blank project** to get straight to the shutter. Ask “Does this need to move?” Tap for a photo or import a screenshot if one frame proves it. Hold and narrate when motion matters. For hands-free video, tap **More → Record video** and tap the shutter to stop. Capture one idea per beat in any order. Lead with the hook if you already know it.
 
+If **Keep it short** or **Trim later** appears above the shutter, tap it to watch **The shorter letter** after the take saves. Keep recording as long as you need. Tap **Cancel** on the reminder to cancel just the lesson. If your thumb is on the shutter, release it first. The warning stays available for 10 seconds after saving.
+
 Use **+ → Choose a tutor** to change the advice for this project.
 
 | Story | Order |
@@ -29,7 +31,9 @@ Use **+ → Choose a tutor** to change the advice for this project.
 
 Use **Hook** in the editor or select a beat and tap **Hook**. Preview a whole beat or adjust **Start** and **Length** to lift a moment out of a longer take. Aim for 3–5 seconds. Choose **Use this opening** or **Move hook to the front**. The star marks your choice. The rest plays once in its original order. Use **Undo** to restore the previous cut and hook together.
 
-In Cards or Tracks, an exclamation point asks you to review a beat. Select it, tap **Hook** and use **Why shorter?** or **Edit this beat**. Try a still, split two ideas or say it in half the time. Preview the result before sharing.
+In Cards or Tracks, tap an amber or red **! ▶** badge to watch **The shorter letter**. Close the lesson to return to the same selection and playhead. Tap the picture below the badge to edit the beat.
+
+In the hook picker, tap the example to see **What’s a hook?** or tap the length advice to see **The shorter letter**. The picker keeps your start and length. **Edit this beat** opens the editor. Try a still, split two ideas or say it in half the time.
 
 ## Coaching rules for this first version
 

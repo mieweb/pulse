@@ -68,6 +68,7 @@ it('guards full screen from pickup through drop or cancellation and ignores a pr
       snapTargets: [],
       reorderActive: active,
       onSelect: jest.fn(),
+      onWarning: jest.fn(),
       onDragStart: jest.fn(),
       onScrubEnd: jest.fn(),
       onReorderStart: pause,

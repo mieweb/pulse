@@ -24,7 +24,7 @@ import {
 import { insertionPicker, type InsertionSelection } from '@/features/recorder/insertion-picker';
 import { useScreenFocusEffect, useScreenFocused } from '@/core/navigation/focus';
 import { useStatusBarStyle } from '@/core/status-bar/status-bar';
-import { TUTOR_FORMATS, tutorFormat } from '@/core/tutor';
+import { beatWarning, type BeatWarning, TUTOR_FORMATS, tutorFormat } from '@/core/tutor';
 import { editorDraftQuery } from '@/db/drafts';
 import { useTutorEnabled } from '@/features/tutor/use-tutor';
 import { TutorLesson, type LessonId } from '@/features/tutor/lessons';
@@ -75,6 +75,7 @@ import {
   type ShutterSource,
 } from '@/features/recorder/recording-hold';
 import { RecordingTimer } from '@/features/recorder/recording-timer';
+import { queuedLessonAction, RecordingWarning } from './recording-warning';
 import type { RecorderScreenProps } from '@/features/recorder/contract';
 import { setClipQueuePaused } from '@/features/transcription/clip-queue';
 import {
@@ -264,6 +265,7 @@ export function RecorderScreen({
     isRecording,
     recordStartedAt,
     recordStoppedAt,
+    savedTake,
     startQueued,
     recordingShownNow,
     cameraReady,
@@ -721,6 +723,7 @@ export function RecorderScreen({
     diskAllowsTake,
     hasFlash,
     panel,
+    setPanel,
     stillPreview,
     savingStills,
   ]);
@@ -753,6 +756,7 @@ export function RecorderScreen({
       diskAllowsTake,
       hasFlash,
       panel,
+      setPanel,
       stillPreview,
       savingStills,
     ],
@@ -845,23 +849,68 @@ export function RecorderScreen({
       if (touched !== prev) scheduleOnRN(setShutterTouch, touched);
     },
   );
-  const captureIdle =
+  const [liveWarning, setLiveWarning] = useState<BeatWarning>(null);
+  const [lessonQueued, setLessonQueued] = useState(false);
+  const [reviewedTake, setReviewedTake] = useState<string | null>(null);
+  const canPlayLesson =
     focused &&
     appActive &&
     !takeBusy &&
     !startQueued &&
-    !screenStartingHere &&
+    !screen.starting &&
     !shutterTouch &&
     !dragging &&
-    !panel &&
     !stillPreview &&
     !savingStills &&
     !lesson;
+  const captureIdle = canPlayLesson && !panel;
+  // A lesson pauses the camera. Wait through the entire native save and any queued
+  // start. Close or a failed save wins, and the lesson never covers a save error.
+  useEffect(() => {
+    if (!lessonQueued) return;
+    const action = queuedLessonAction({
+      leaving: opening.current || !focused || !tutorEnabled,
+      recording: isRecording || startQueued,
+      saved: !!savedTake,
+      ready: canPlayLesson && !shutterStarting.current && !recordingShownNow(),
+    });
+    if (action === 'wait') return;
+    setLessonQueued(false);
+    if (action === 'play' && savedTake) {
+      setReviewedTake(savedTake.id);
+      setLesson('brevity');
+    }
+  }, [
+    lessonQueued,
+    isRecording,
+    startQueued,
+    focused,
+    savedTake,
+    tutorEnabled,
+    canPlayLesson,
+    recordingShownNow,
+  ]);
+
+  // A thumb holding the shutter can't tap a warning until after release.
+  const savedWarning =
+    tutorEnabled && savedTake && reviewedTake !== savedTake.id
+      ? beatWarning(savedTake.durationMs, format)
+      : null;
+  useEffect(() => {
+    if (!savedWarning || !savedTake) return;
+    const timer = setTimeout(() => setReviewedTake(savedTake.id), 10_000);
+    return () => clearTimeout(timer);
+  }, [savedWarning, savedTake]);
+  const warning =
+    isRecording && recordStoppedAt == null && tutorEnabled
+      ? liveWarning
+      : captureIdle && savedWarning;
   const shutterIdle = cameraReady && captureIdle;
   // Touching a control dismisses transient tips on touch-down. Keep this lesson
   // link independent of those tips so the press can finish on touch-up.
   const showLesson =
     captureIdle &&
+    !warning &&
     (recordingHook ||
       (tutorEnabled && (format !== 'general' || (!initialDraftId && segments.length <= 1))));
   const recordTip = useTip('shutter', shutterIdle, {
@@ -1151,6 +1200,7 @@ export function RecorderScreen({
                   style={styles.timerText}
                   segments={segments}
                   coaching={tutorEnabled ? format : undefined}
+                  onWarning={setLiveWarning}
                   startedAt={recordStartedAt}
                   stoppedAt={recordStoppedAt}
                 />
@@ -1240,6 +1290,14 @@ export function RecorderScreen({
             />
           )}
           {lesson && <TutorLesson lesson={lesson} onClose={() => setLesson(null)} />}
+          {warning && (
+            <RecordingWarning
+              warning={warning}
+              recording={isRecording}
+              queued={lessonQueued}
+              onPress={() => setLessonQueued((queued) => !queued)}
+            />
+          )}
           {showLesson && (
             <Pressable
               accessibilityRole="button"
@@ -1345,7 +1403,7 @@ export function RecorderScreen({
                 onStart={startVideo}
                 testID="recorder.record"
               />
-              {recordTip.shown && shutterIdle && !showLesson && (
+              {recordTip.shown && shutterIdle && !showLesson && !warning && (
                 <View style={styles.recordTip} pointerEvents="none">
                   <GlassPill style={styles.timerPill}>
                     <Text style={styles.hintText} maxFontSizeMultiplier={1.3}>

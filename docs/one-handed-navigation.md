@@ -44,6 +44,13 @@ the scrolling preview. Play and step through lessons with buttons. A wrong answe
 buttons for reordering, a bottom Create action and Back. Photos and permission dialogs
 belong to iOS.
 
+Tap the warning above the shutter to queue or cancel a lesson during a take.
+After a hold, release the shutter and tap the warning within 10 seconds of saving.
+In Cards and Tracks, tap the warning badge to open the lesson directly. The picture
+below it still selects the beat. At low zoom a narrow track limits the target, so
+switch to Cards for a full-size button. The preview and editor share **Close lesson**
+at the bottom of the sheet.
+
 The iPhone 17 Simulator checked layout and accessible controls at default text size and
 the export prompt and picker at Accessibility Extra Large. An iPhone SE (3rd generation)
 Simulator running iOS 27.3 with the 3.4.0 (92) release bundle also showed the first

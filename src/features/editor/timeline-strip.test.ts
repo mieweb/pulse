@@ -2,7 +2,7 @@ import { afterEach, expect, it, jest } from '@jest/globals';
 import type { Gesture } from 'react-native-gesture-handler';
 import type { SharedValue } from 'react-native-reanimated';
 
-import { TimelineStrip } from './timeline-strip';
+import { RULER_HEIGHT, TimelineStrip } from './timeline-strip';
 import { DP_PER_MS } from './timeline-geometry';
 
 // Exercise the strip's actual gesture callbacks with native offsets and a controlled clock.
@@ -61,20 +61,28 @@ jest.mock('@/components/icon', () => ({}));
 jest.mock('@/hooks/use-theme', () => ({ useTheme: () => ({}), useThemeMode: () => 'light' }));
 jest.mock('@/constants/motion', () => ({}));
 jest.mock('@/utils/haptics', () => ({}));
-jest.mock('./clip-tile', () => ({ TILE_HEIGHT: 46 }));
-jest.mock('./filmstrip', () => ({ useFrames: () => 0 }));
+jest.mock('./clip-tile', () => ({ TILE_HEIGHT: 88, TILE_GAP: 2, WAVE_TOP: 48 }));
+jest.mock('./filmstrip', () => ({
+  useFrames: () => 0,
+  anyFrame: () => null,
+  tileWidth: () => 36,
+  frameStep: () => 1000,
+  frameTimes: () => [],
+  nearHeldFrameMs: () => undefined,
+  framesOf: () => ({ times: [], images: [] }),
+}));
 jest.mock('./timeline-canvas', () => ({ useCovers: () => [] }));
 jest.mock('./timeline-speaker', () => ({}));
 jest.mock('./use-preview-transport', () => ({ Mode: { idle: 0, scrub: 1, trim: 2 } }));
 
-function mount(platform = 'android', snapTargets: number[] = []) {
+type Props = Parameters<typeof TimelineStrip>[0];
+function mount(platform = 'android', snapTargets: number[] = [], overrides: Partial<Props> = {}) {
   jest.useFakeTimers();
   jest.requireMock<{ Platform: { OS: string } }>('react-native').Platform.OS = platform;
   mockScrollTo.mockClear();
   const timeMs = mockShared(0);
   const onDragStart = jest.fn();
   const onScrubEnd = jest.fn();
-  type Props = Parameters<typeof TimelineStrip>[0];
   const props: Partial<Props> = {
     clips: [],
     selected: -1,
@@ -92,6 +100,7 @@ function mount(platform = 'android', snapTargets: number[] = []) {
     snapTargets,
     onDragStart,
     onScrubEnd,
+    ...overrides,
   };
   const strip = TimelineStrip(props as Props);
   const pinch: ReturnType<typeof Gesture.Pinch> = strip.props.gesture.gestures[0];
@@ -135,6 +144,47 @@ const touch = {
   velocity: 0,
 } as const;
 const tapEvent = { ...touch, x: 50, y: 50, absoluteX: 50, absoluteY: 50 };
+
+it('opens the lesson only from a warning, leaving the playhead, picture and speaker independent', () => {
+  const onWarning = jest.fn();
+  const onTap = jest.fn();
+  const onClipMute = jest.fn();
+  const clips = ['short', 'long'].map((id) => ({
+    id,
+    uri: id,
+    merge: {},
+    edit: { speed: 1, startMs: 0, endMs: 12000 },
+  })) as Props['clips'];
+  const { tap, timeMs } = mount('ios', [], {
+    clips,
+    covers: new Map(),
+    peaks: new Map(),
+    beatTitles: new Map(),
+    layout: { starts: [0, 2000], totalMs: 14000 },
+    tutorCues: new Map([['long', { hook: false, warning: 'long' }]]),
+    audioFor: () => 'on',
+    onTap,
+    onWarning,
+    onClipMute,
+  });
+  const press = (x: number, y: number, success = true) => {
+    const event = { ...tapEvent, x: 375 / 2 + x, y: y + RULER_HEIGHT };
+    tap.onBegin!(event);
+    tap.onEnd!(event, success);
+  };
+  const start = 2000 * DP_PER_MS;
+  press(start + 20, 12);
+  expect(onWarning).toHaveBeenCalledTimes(1);
+  expect(timeMs.get()).toBe(0);
+  expect(onTap).not.toHaveBeenCalled();
+  press(start + 20, 12, false);
+  press(20, 12);
+  press(start + 50, 12);
+  press(start + 20, 62);
+  expect(onTap).toHaveBeenCalledTimes(2);
+  expect(onClipMute).toHaveBeenCalledWith(clips[1]);
+  expect(onWarning).toHaveBeenCalledTimes(1);
+});
 
 it('keeps momentum and the next swipe when one finger lifts without pinching', () => {
   const { timeMs, onDragStart, onScrubEnd, pinch, scroll } = mount();

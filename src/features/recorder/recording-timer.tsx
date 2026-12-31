@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, type StyleProp, type TextStyle } from 'react-native';
 
-import { beatWarning, type TutorFormat } from '@/core/tutor';
+import { beatWarning, type BeatWarning, type TutorFormat } from '@/core/tutor';
 import type { Segment } from '@/db/schema';
 import { formatDuration } from '@/utils/format';
 import { effMs } from '@/utils/segment-window';
@@ -15,12 +15,14 @@ import { effMs } from '@/utils/segment-window';
 export function RecordingTimer({
   segments,
   coaching,
+  onWarning,
   startedAt,
   stoppedAt,
   style,
 }: {
   segments: Segment[];
   coaching?: TutorFormat;
+  onWarning: (warning: BeatWarning) => void;
   /** Wall-clock start of the take in progress; null when idle. */
   startedAt: number | null;
   /** When its stop was asked for: the total holds there while the clip saves. */
@@ -29,19 +31,23 @@ export function RecordingTimer({
 }) {
   const elapsed = useTakeDuration(startedAt, stoppedAt);
   const totalMs = segments.reduce((sum, s) => sum + effMs(s), 0) + elapsed;
-  const warning = coaching && beatWarning(elapsed, coaching);
-  const hint = warning === 'long' ? 'Trim later' : warning ? 'Keep it short' : '';
+  const warning = coaching && stoppedAt == null ? beatWarning(elapsed, coaching) : null;
+  // Only cross the screen boundary when the warning changes. Its button sits near
+  // the shutter so the clock can stay in view without becoming a high tap target.
+  useEffect(() => {
+    onWarning(warning);
+    return () => onWarning(null);
+  }, [onWarning, warning]);
   // Floored like a playhead while recording, so it doesn't tick to the next second half a second
   // early; at rest it rounds, like the draft's total on Home.
   const total = formatDuration(totalMs, { pad: true, floor: startedAt != null });
   return (
     <Text
-      style={[style, warning && { color: warning === 'long' ? '#ff7376' : '#ffcf58' }]}
+      style={style}
       maxFontSizeMultiplier={1.3}
       // Stopped (saving) reads as recorded: the total is frozen at `stoppedAt` by then.
-      accessibilityLabel={`${startedAt != null && stoppedAt == null ? 'Recording' : 'Recorded'}, ${total} ${hint}`}>
+      accessibilityLabel={`${startedAt != null && stoppedAt == null ? 'Recording' : 'Recorded'}, ${total}`}>
       {total}
-      {hint && '\n' + hint}
     </Text>
   );
 }

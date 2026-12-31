@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
@@ -118,18 +118,17 @@ export function HookReview({
               height={Math.min(210, height * 0.23)}
             />
             {long && (
-              <View style={[styles.advice, { backgroundColor: theme.backgroundElement }]}>
-                <ThemedText type="headline">
-                  {long === 'long' ? 'Is there a shorter letter in there?' : 'Keep it tight.'}
-                </ThemedText>
-                <ThemedText type="callout">
-                  Could a still prove it? Split it into two ideas or say it in half the time.
-                </ThemedText>
-                <View style={styles.row}>
-                  <Link label="Why shorter?" onPress={() => setLesson('brevity')} />
-                  {onEdit && <Link label="Edit this beat" onPress={() => onEdit(selected.id)} />}
-                </View>
-              </View>
+              <>
+                <Link label="Why shorter?" onPress={() => setLesson('brevity')}>
+                  <ThemedText type="headline">
+                    {long === 'long' ? 'Is there a shorter letter in there?' : 'Keep it tight.'}
+                  </ThemedText>
+                  <ThemedText type="callout">
+                    Could a still prove it? Split it into two ideas or say it in half the time.
+                  </ThemedText>
+                </Link>
+                {onEdit && <Link label="Edit this beat" onPress={() => onEdit(selected.id)} />}
+              </>
             )}
             <ThemedText type="callout">
               Aim for 3–5 seconds. Keep up to 10. The rest stays in order and plays once.
@@ -201,11 +200,10 @@ export function HookReview({
               You’ve got {seconds(cut.durationMs)} seconds of story here. What will make someone
               want to keep watching?
             </ThemedText>
-            <View style={[styles.advice, { backgroundColor: theme.backgroundElement }]}>
+            <Link label="Show me what a hook is" onPress={() => setLesson('hook')}>
               <ThemedText type="headline">{guide.prompt}</ThemedText>
               <ThemedText type="callout">“{guide.example}”</ThemedText>
-            </View>
-            <Link label="Show me what a hook is" onPress={() => setLesson('hook')} />
+            </Link>
           </>
         )}
       </ScrollView>
@@ -244,9 +242,29 @@ export function HookReview({
   );
 }
 
-function Link({ label, onPress }: { label: string; onPress: () => void }) {
+function Link({
+  label,
+  onPress,
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  children?: ReactNode;
+}) {
+  const theme = useTheme();
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={styles.link}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={children ? 'Play a short lesson' : undefined}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.link,
+        !!children && styles.advice,
+        !!children && {
+          backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
+        },
+      ]}>
+      {children}
       <ThemedText type="subheadlineEmphasized" style={styles.underlined}>
         {label}
       </ThemedText>
