@@ -1,8 +1,16 @@
+import type { ResolvedTitleCard, TitleCardLayout } from '@/db/title-card';
 import type { HistoryPreviewRow } from './history-preview';
 import type { ClipAnchor } from '@/core/clip-anchor';
 import type { EditorView } from '@/db/settings';
 import type { PlaceLabels, ScreenCapturePort } from '@/features/recorder/contract';
 import type { EditorPresence } from './presence';
+
+export type TitleCardEntry = {
+  playheadMs: number;
+  cutKey: string;
+  layout: TitleCardLayout;
+  current: ResolvedTitleCard | null;
+};
 
 export type EditorMediaClipboard = {
   refresh: () => void;
@@ -46,6 +54,8 @@ export type EditorScreenProps = {
   onExport: (draftId: string) => void;
   /** Standalone editing tools, including the local source of a borrowed stand-up beat. */
   onOpenSource?: (draftId: string, clipId: string) => void;
+  /** Choose a poster from the rendered cut, starting at the editor playhead. */
+  onTitleCard?: (entry: TitleCardEntry) => void;
   documentHistory?: {
     personal?: boolean;
     rows: () => HistoryPreviewRow[];

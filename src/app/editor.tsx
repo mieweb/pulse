@@ -22,6 +22,8 @@ import {
   sharingLabel,
 } from '@/features/collab/sharing-view';
 import { usePairedMac } from '@/features/desktop-remote/use-paired-mac';
+import type { TitleCardEntry } from '@/features/editor/contract';
+import { TitleCardPicker } from '@/features/editor/title-card-picker';
 import { EditorScreen } from '@/features/editor/editor-screen';
 import { isAiEditingEnabled } from '@/features/ai-edit/enabled';
 import { rememberCaptureProject } from '@/features/screen-capture/active-project';
@@ -99,6 +101,7 @@ export default function EditorRoute() {
     () => (draftId && (!project || !isLinked(project)) ? personalHistory(draftId) : undefined),
     [draftId, project],
   );
+  const [cardEntry, setCardEntry] = useState<TitleCardEntry | null>(null);
   const [access, setAccess] = useState<SharingEntry | null>(null);
   const roomId = project && !project.left && !project.recovered ? project.id : undefined;
   const presence = useSharedEditorPresence(roomId, draftId, focused && !!access);
@@ -137,7 +140,7 @@ export default function EditorRoute() {
       />
     );
   return (
-    <ScreenFocusProvider focused={focused && !access}>
+    <ScreenFocusProvider focused={focused && !access && cardEntry === null}>
       <EditorScreen
         draftId={draftId}
         allowEmpty
@@ -156,6 +159,7 @@ export default function EditorRoute() {
         onClose={close}
         onOpenSource={openSource}
         onExport={openExport}
+        onTitleCard={setCardEntry}
         documentHistory={
           project?.hasSharedHistory
             ? {
@@ -183,6 +187,9 @@ export default function EditorRoute() {
         onOpenModelSheet={openModelSheet}
         placeLabels={placeLabels}
       />
+      {cardEntry !== null && (
+        <TitleCardPicker draftId={draftId} entry={cardEntry} onClose={() => setCardEntry(null)} />
+      )}
       {access && (
         <Modal transparent onRequestClose={closeSharing}>
           <SharingScreen

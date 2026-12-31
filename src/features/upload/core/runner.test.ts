@@ -514,13 +514,18 @@ function expectOneUpload(vault: Vault, id: string, clientKey: string) {
 // ---- tests -------------------------------------------------------------------------------------
 
 describe('the job loop', () => {
-  it.each([true, false])(
-    'freezes the negotiated format through a restart (singleFileMp4=%s)',
-    async (singleFileMp4) => {
-      const id = 'negotiated-' + singleFileMp4;
+  it.each([
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    'freezes the negotiated format through a restart (singleFileMp4=%s, title card=%s)',
+    async (singleFileMp4, hasTitleCard) => {
+      const id = 'negotiated-' + singleFileMp4 + '-' + hasTitleCard;
       const vault = new Vault();
       const parts = partsFor(id);
       parts[3].publication = { mode: 'pending' };
+      if (hasTitleCard) parts[3].hasTitleCard = true;
       jest.mocked(writeSendFiles).mockResolvedValueOnce({ parts, bytesTotal: VIDEO_BYTES });
       await queued(id);
       const check = jest.fn<RunnerDeps['checkCapabilities']>(async () => ({
@@ -538,10 +543,12 @@ describe('the job loop', () => {
         file: `drafts/${id}/send/published.mp4`,
         bytes: VIDEO_BYTES + 61,
       };
-      const pack = jest.fn<RunnerDeps['packSendFile']>(async () => {
-        writeDoc(packed.file, packed.bytes);
-        return packed;
-      });
+      const pack = jest.fn<RunnerDeps['packSendFile']>(
+        async (_draftId, _video, _signal, mode = 'mp4-v1') => {
+          writeDoc(packed.file, packed.bytes);
+          return { ...packed, mode };
+        },
+      );
       // Kill the process immediately after its first POST. A new decision here could cause the
       // client to send sidecars for one layout and later resume the other layout's video.
       const interrupted = makeProcess(vault, {
@@ -552,7 +559,8 @@ describe('the job loop', () => {
       });
       void interrupted.runner.drain();
       await untilDead(interrupted);
-      expect(getUploadJob(id)?.bytesTotal).toBe(singleFileMp4 ? packed.bytes : VIDEO_BYTES);
+      const mustPack = singleFileMp4 || hasTitleCard;
+      expect(getUploadJob(id)?.bytesTotal).toBe(mustPack ? packed.bytes : VIDEO_BYTES);
       const restarted = makeProcess(vault, { checkCapabilities: check, packSendFile: pack });
       await bootAndSettle(restarted, id);
       const finished = [...vault.complete.values()];
@@ -561,10 +569,10 @@ describe('the job loop', () => {
       );
       expect(finished.at(-1)).toMatchObject({
         pulseFormat: singleFileMp4 ? 'mp4-v1' : undefined,
-        length: singleFileMp4 ? packed.bytes : VIDEO_BYTES,
+        length: mustPack ? packed.bytes : VIDEO_BYTES,
       });
       expect(check).toHaveBeenCalledTimes(1);
-      expect(pack).toHaveBeenCalledTimes(singleFileMp4 ? 1 : 0);
+      expect(pack).toHaveBeenCalledTimes(mustPack ? 1 : 0);
     },
   );
 

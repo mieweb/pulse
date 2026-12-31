@@ -105,6 +105,12 @@ import {
   type BeatTranscriptEdit,
   type TranscriptCutRequest,
 } from '@/db/drafts';
+import {
+  resolveTitleCard,
+  titleCardCutKey,
+  titleCardQuery,
+  titleCardStatusQuery,
+} from '@/db/title-card';
 import { libraryNewerSchema } from '@/db/host-context';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
@@ -290,6 +296,7 @@ export function EditorScreen({
   onClose,
   onExport,
   onOpenSource,
+  onTitleCard,
   collaboration,
   documentHistory,
   onAiEdit,
@@ -1943,6 +1950,11 @@ export function EditorScreen({
     void voiceover.toggleTakeMute(takeId).catch(audioFailure);
   };
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
+  const { data: cardRows } = useLiveQuery(titleCardStatusQuery(draftId), [draftId]);
+  const card = useMemo(
+    () => resolveTitleCard(cardRows[0]?.frame, draft.segments, layout),
+    [cardRows, draft.segments, layout],
+  );
   const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
   const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
   const placeLabel = project
@@ -3040,6 +3052,35 @@ export function EditorScreen({
                             : (collaboration.label ?? 'Invite someone to edit this project'),
                         onPress: openSharing,
                         disabled: !project || add.busy || history.busy || splitBusy,
+                      }
+                    }
+                    titleCard={
+                      onTitleCard && {
+                        selected: !!card || !!cardRows[0]?.image,
+                        cut: card?.kind === 'cut',
+                        disabled:
+                          !metadataEditable ||
+                          !clips.length ||
+                          add.busy ||
+                          splitBusy ||
+                          history.busy,
+                        onPress: () => {
+                          const ms = ctl.getPlayheadMs();
+                          openOver(
+                            () =>
+                              onTitleCard({
+                                playheadMs: ms,
+                                cutKey: titleCardCutKey(draft.segments),
+                                layout,
+                                current: resolveTitleCard(
+                                  titleCardQuery(draftId).get()?.titleCard,
+                                  draft.segments,
+                                  layout,
+                                ),
+                              }),
+                            callouts.waitForDetection,
+                          );
+                        },
                       }
                     }
                     onDescription={canEditDetails ? () => openDetails('description') : undefined}

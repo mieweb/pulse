@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { File } from 'expo-file-system';
 
+import { embeddedJpeg, sampleCard } from '@/test-support/title-card-fixture';
+
 import { box, children, full, handler, header, read64, required, u32, u64 } from './mp4/boxes';
 import { mediaTrack } from './mp4/media';
 import { planPublishedMp4, writePublishedMp4 } from './published-mp4';
@@ -74,6 +76,28 @@ function trackSamples(file: Buffer, sampleType: string) {
 }
 
 describe('published MP4', () => {
+  it('embeds one JPEG in local files or publications, leaving media and chapter timing intact', () => {
+    const local = pack(example, { titleCard: sampleCard });
+    const published = pack(example, { ...publication, titleCard: sampleCard });
+    expect(embeddedJpeg(local)).toEqual(sampleCard);
+    expect(embeddedJpeg(published)).toEqual(sampleCard);
+    expect(children(local).map((atom) => atom.type)).toEqual(['ftyp', 'moov', 'mdat']);
+    expect(trackSamples(local, 'text')).toEqual([]);
+    expect(trackSamples(local, 'wvtt')).toEqual([]);
+    expect(local.includes(Buffer.from('Pulse Demo Studio'))).toBe(false);
+    const unmarked = pack(example);
+    expect(required(children(published), 'mdat').equals(required(children(unmarked), 'mdat'))).toBe(
+      true,
+    );
+    expect(trackSamples(published, 'text')).toEqual(trackSamples(unmarked, 'text'));
+    expect(trackSamples(published, 'wvtt')).toEqual(trackSamples(unmarked, 'wvtt'));
+    // A new export cannot inherit source artwork when the card has been cleared.
+    expect(pack(published).equals(unmarked)).toBe(true);
+    expect(() => pack(example, { titleCard: Buffer.from('not a JPEG') })).toThrow(
+      'Invalid title card',
+    );
+  });
+
   it('indexes named chapters and selectable captions on the finished timeline', () => {
     const file = pack(example);
     const types = children(file).map((atom) => atom.type);

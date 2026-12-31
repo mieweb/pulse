@@ -184,12 +184,12 @@ export function mediaTrack(track: Atom[], media: Extent[], movieScale: number, m
     alternateGroup: tkhd.readUInt16BE(tkhd[0] ? 46 : 34),
     type,
     chunks,
-    build(chapterId: number) {
+    build(chapterId?: number) {
       return box(
         'trak',
         box('tkhd', tkhd),
         ...(edit ? [box('edts', box('elst', edit))] : []),
-        box('tref', box('chap', u32(chapterId))),
+        ...(chapterId === undefined ? [] : [box('tref', box('chap', u32(chapterId)))]),
         box(
           'mdia',
           box('mdhd', mdhd),

@@ -415,6 +415,8 @@ export function portableHistoryEntries(
         row = { id, ...stateChange(step.snapshot, comparison) };
         comparison = step.snapshot;
       } else if (step.kind === 'narrationCaption') row = { id, title: 'Edit narration captions' };
+      else if (step.kind === 'titleCard')
+        row = { id, title: step.after ? 'Set title card' : 'Clear title card' };
       else if (step.kind === 'callout')
         row = {
           id,

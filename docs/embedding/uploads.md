@@ -7,9 +7,11 @@ closes, while your app is in the background and with the phone locked. A killed 
 the bytes the server already has.
 
 A PulseVault host that opts in with `singleFileMp4: true` receives one video artifact containing
-the finished media, chapters, public IDs and any published WebVTT captions. A server that omits
-the flag or returns false receives the existing video, beat manifest and available captions and
-thumbnail. The initial host reservation uses the rendered video size. After negotiation, upload
+the finished media, chapters, public IDs, any published WebVTT captions and the creator’s
+[chosen title card](../../pages/mp4-format.html#title-card) when present. A server that omits
+the flag or returns false receives the video with its chosen cover, a beat manifest and available
+captions and thumbnail. The thumbnail is the same JPEG when the creator selects a title card.
+The initial host reservation uses the rendered video size. After negotiation, upload
 progress and the TUS length use the actual file size. [Published MP4 format](https://mieweb.github.io/pulse/mp4-format.html)
 
 **Before you start:**
@@ -87,7 +89,7 @@ pulse.setHostServices(services);
   server already reserved. Return that upload (with its `state`), not a new one. When the server
   already has the outcome, Pulse skips straight to retiring the draft.
 - `draftKey` stays the same for every Send of one draft; `clientKey` changes when the video or
-  its captions, saved description, or beat titles are edited. A project rename keeps the cut key. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
+  its captions, saved description, beat titles or title card are edited. A project rename keeps the cut key. When a new `clientKey` arrives for a `draftKey`, cancel the older upload.
 
 ## Upload types
 

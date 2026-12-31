@@ -42,6 +42,7 @@ export async function deleteDestinationToken(id: string): Promise<void> {
 export type SavedLink = {
   /** Null for a completed paired delivery whose Vault refused a read-only playback link. */
   url: string | null;
+  previewId?: string;
   expiresAt: number | null;
   hostReturn?: {
     at: number;
@@ -63,6 +64,7 @@ export async function getSavedLink(draftId: string): Promise<SavedLink | null> {
     return {
       url: parsed.url,
       expiresAt: parsed.expiresAt,
+      ...(typeof parsed.previewId === 'string' && { previewId: parsed.previewId }),
       ...(host &&
       Number.isSafeInteger(host.at) &&
       typeof host.url === 'string' &&

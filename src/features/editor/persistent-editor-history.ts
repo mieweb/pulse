@@ -38,6 +38,7 @@ import {
   takeOutSegments,
   type TakenOutClips,
 } from '@/db/drafts';
+import { commitTitleCard, type TitleCardChoice, type TitleCardLayout } from '@/db/title-card';
 import { replayCallout } from '@/db/callouts';
 import { replayVoiceoverCaptionEdit, setCutAnchors } from '@/db/voiceovers';
 import { drafts, segments, voiceoverTakes } from '@/db/schema';
@@ -193,6 +194,8 @@ function createSession(draftId: string) {
       : emptyHistory(),
     retainOnClose: true,
     additionsCommittedByStorage: true,
+    replayTitleCard: (step, direction) =>
+      commitTitleCard(draftId, { step, direction }, () => hasPendingDraftWrites(draftId)),
     replayCallout: (step, direction) =>
       replayCallout(draftId, step, direction, () => hasPendingDraftWrites(draftId)),
     replayNarrationCaption: (step, direction) =>
@@ -377,6 +380,18 @@ async function changeTimelineBeat(draftId: string, commit: () => Promise<void>):
   }
 }
 
+export function saveTitleCard(
+  draftId: string,
+  choice: TitleCardChoice | null,
+  layout?: TitleCardLayout,
+  durationMs?: number,
+  cutKey?: string,
+): Promise<void> {
+  return changeTimelineBeat(draftId, () =>
+    commitTitleCard(draftId, { choice, layout, durationMs, cutKey }),
+  );
+}
+
 export async function deleteTimelineClip(draftId: string, clipId: string): Promise<void> {
   await changeTimelineBeat(draftId, () => deleteSegmentWithUndo(draftId, clipId));
   dropClipJobs({ segmentIds: [clipId] });
@@ -402,8 +417,12 @@ export function canProjectEditor(draftId: string) {
 }
 
 function projectionRows(draftId: string) {
-  const captionY =
-    db.select({ y: drafts.captionY }).from(drafts).where(eq(drafts.id, draftId)).get()?.y ?? null;
+  const draft = db
+    .select({ captionY: drafts.captionY, titleCard: drafts.titleCard })
+    .from(drafts)
+    .where(eq(drafts.id, draftId))
+    .get();
+  const captionY = draft?.captionY ?? null;
   const clips = db
     .select()
     .from(segments)
@@ -421,7 +440,13 @@ function projectionRows(draftId: string) {
     .where(eq(voiceoverTakes.draftId, draftId))
     .orderBy(voiceoverTakes.id)
     .all();
-  return { captionY, clips, takes, checkpoint: checkpointForRows(captionY, clips) };
+  return {
+    captionY,
+    titleCard: draft?.titleCard ?? null,
+    clips,
+    takes,
+    checkpoint: checkpointForRows(captionY, clips),
+  };
 }
 
 /** Capture synchronously before replacing rows. An interrupted older checkpoint stays invalid. */

@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   AppState,
   I18nManager,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -152,18 +153,32 @@ function StepButton({
   );
 }
 
+const images = {
+  paused: require('./examples/upload-paused.jpg'),
+  resumed: require('./examples/upload-resumed.jpg'),
+  preview: require('./examples/upload-preview.jpg'),
+};
+
 function Example({ shot }: { shot: Shot }) {
   const theme = useTheme();
-  const { uploadPercent, beats } = shot;
+  const { uploadPercent, beats, image } = shot;
   return (
     <View
       style={[styles.example, { backgroundColor: theme.backgroundElement }]}
       accessible
       accessibilityLiveRegion="polite">
-      <Icon name={shot.icon} size={36} tintColor={theme.accent} />
+      {!image && <Icon name={shot.icon} size={36} tintColor={theme.accent} />}
       <ThemedText type="headline" style={styles.center}>
         {shot.headline}
       </ThemedText>
+      {image && (
+        <Image
+          accessible={false}
+          source={images[image]}
+          resizeMode="contain"
+          style={image === 'preview' ? styles.preview : styles.frame}
+        />
+      )}
       {uploadPercent != null && (
         <View style={styles.timeline}>
           <View
@@ -206,6 +221,8 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
     borderRadius: Radius.card,
   },
+  frame: { width: '100%', height: 240, borderRadius: Radius.row },
+  preview: { width: '100%', height: 88 },
   strip: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one, justifyContent: 'center' },
   beat: {
     paddingHorizontal: Spacing.two,

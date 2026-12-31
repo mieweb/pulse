@@ -1,3 +1,4 @@
+import { validTitleCard } from '@/core/title-card';
 import { readCalloutData, validCallout } from '@/core/media/callout';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import type { ClipTranscript, Segment } from '@/db/schema';
@@ -275,6 +276,14 @@ function validLegacyCutAnchors(value: unknown): value is LegacyCutAnchors {
 
 function validStep(value: unknown, draftId: string, direction: 'past' | 'future'): value is Step {
   if (!object(value)) return false;
+  if (value.kind === 'titleCard') {
+    return (
+      keys(value, ['kind', 'before', 'after']) &&
+      value.before !== value.after &&
+      (value.before === null || validTitleCard(value.before)) &&
+      (value.after === null || validTitleCard(value.after))
+    );
+  }
   if (value.kind === 'callout') {
     return (
       keys(value, ['kind', 'clipId', 'before', 'after', 'index', 'refinable']) &&
@@ -607,6 +616,7 @@ export function remapPersistedHistory(
       : {};
   };
   const step = (value: Step): Step[] => {
+    if (value.kind === 'titleCard') return [value]; // Source clocks survive a project copy.
     if (value.kind === 'callout') return [{ ...value, clipId: mapId(value.clipId) }];
     if (value.kind === 'narrationCaption') {
       // Text-only history cannot resurrect a deleted take or independently retain its CAF.

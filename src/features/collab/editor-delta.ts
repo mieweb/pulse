@@ -54,6 +54,8 @@ export function projectDelta(before: string | undefined, after: string): Project
     takes.push({ id, patch, ...(replaces && { replaces }) });
   }
   for (const id of prior.keys()) if (!current.has(id)) takes.push({ id, value: null });
+  // Removing an optional project field must also clear it on peers.
+  if (old?.titleCard && !fields.titleCard) fields.titleCard = undefined;
   return { fields: changed(old, fields), takes };
 }
 

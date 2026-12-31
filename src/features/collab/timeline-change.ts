@@ -67,8 +67,12 @@ function priorSettings(before?: string, after?: string) {
   if (after === undefined) return previous;
   const current = JSON.parse(after);
   const patch = priorFields(previous, current);
-  if (JSON.stringify({ ...current, ...patch }) !== before) return previous;
-  return Object.keys(patch).length ? patch : undefined;
+  // A null inverse removes the optional card, preserving the exact older document stamp.
+  const clear = current.titleCard && previous.titleCard === undefined;
+  if (clear) delete current.titleCard;
+  const restore = JSON.stringify({ ...current, ...patch }) === before ? patch : previous;
+  if (clear) return { ...restore, titleCard: null };
+  return Object.keys(restore).length ? restore : undefined;
 }
 
 /** Store one inverse patch per committed change, independent of the bounded Undo cursor.
@@ -111,14 +115,14 @@ function rewindSettings(current: string | undefined, patch?: object | null) {
   const settings = current && JSON.parse(current);
   // Adding optional tutor fields makes the complete prior settings smaller than the
   // current object. Merging that full record would leave a hook in the pre-hook cut.
-  if (
+  const replace =
     !settings ||
     Object.keys(patch).length === Object.keys(settings).length ||
     ('addedAt' in patch && beatSchema.safeParse(patch).success) ||
-    ('isSummary' in patch && projectSchema.safeParse(patch).success)
-  )
-    return JSON.stringify(patch);
-  return JSON.stringify({ ...settings, ...patch });
+    ('isSummary' in patch && projectSchema.safeParse(patch).success);
+  const restored = replace ? { ...patch } : { ...settings, ...patch };
+  if (restored.titleCard === null) delete restored.titleCard;
+  return JSON.stringify(restored);
 }
 
 /** Walk the private history newest first. A patch applies to the cut directly after it. */

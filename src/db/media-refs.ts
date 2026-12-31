@@ -2,6 +2,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { validTitleCard } from '@/core/title-card';
 import { assertProjectCallouts } from '@/core/media/callout';
 import { readStabilizationGeometry } from '@/core/media/stabilization-follow';
 import { historyMediaPaths, parsePersistedHistory } from '@/db/persisted-history';
@@ -235,6 +236,12 @@ export function assertSafeLibrary(conn: SQLiteDatabase): void {
   ];
   for (const path of paths) {
     if (path != null && !isSafeMediaPath(path)) throw new Error('Unsafe media path.');
+  }
+  if (has('drafts').has('title_card')) {
+    for (const row of conn.getAllSync<{ title_card: unknown }>(
+      'SELECT title_card FROM drafts WHERE title_card IS NOT NULL',
+    ))
+      if (!validTitleCard(row.title_card)) throw new Error('Invalid title card.');
   }
   if (has('segments').has('callouts'))
     assertProjectCallouts(

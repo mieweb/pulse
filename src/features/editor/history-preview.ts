@@ -562,6 +562,12 @@ export function historyPreviewRows(
             });
         }
       }
+    } else if (step.kind === 'titleCard') {
+      entry = {
+        title: step.after ? 'Set title card' : 'Clear title card',
+        location: 'Project',
+        atMs: null,
+      };
     } else if (step.kind === 'callout') {
       const title = !step.before
         ? 'Add spotlight'

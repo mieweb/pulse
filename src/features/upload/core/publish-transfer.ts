@@ -10,7 +10,7 @@ import {
   getDestinationToken,
   setDestinationToken,
 } from '@/db/secure-token';
-import { parseParts, type UploadPart } from '@/db/upload-jobs';
+import { outgoingFile, parseParts, type UploadPart } from '@/db/upload-jobs';
 import { absolutize } from '@/utils/file-store';
 
 import { clientHeaders } from './client-identity';
@@ -86,11 +86,6 @@ function save(transfer: PublishTransfer, initial = false): void {
   }
 }
 
-/** A negotiated single-file transfer uses the frozen packed MP4, including after a restart. */
-function outgoingFile(part: UploadPart) {
-  return part.publication?.mode === 'mp4-v1' ? part.publication : part;
-}
-
 /** With the draft locked, prepare everything before asking for the first reservation.
  * maxUploadSize applies to each artifact. Only the public Vault publishes a known aggregate cap. */
 export async function preparePublish(
@@ -102,13 +97,17 @@ export async function preparePublish(
   postReply?: true,
 ): Promise<PublishTransfer> {
   let { parts } = await writeSendFiles(draftId, merged.durationMs, merged.path);
-  if (checked.singleFileMp4) {
-    const video = parts.find((part) => part.role === 'video');
-    if (!video)
-      throw new PublishFileError('Couldn’t prepare the video. Reopen the draft and retry.');
-    video.publication = await packSendFile(draftId, video.file, signal);
-    parts = [video];
-  } else if (!parts.some((part) => part.role === 'thumbnail')) {
+  const video = parts.find((part) => part.role === 'video');
+  if (!video) throw new PublishFileError('Couldn’t prepare the video. Reopen the draft and retry.');
+  if (checked.singleFileMp4 || video.hasTitleCard)
+    video.publication = await packSendFile(
+      draftId,
+      video,
+      signal,
+      checked.singleFileMp4 ? 'mp4-v1' : 'cover',
+    );
+  if (checked.singleFileMp4) parts = [video];
+  else if (!parts.some((part) => part.role === 'thumbnail')) {
     throw new PublishFileError('Couldn’t prepare the video thumbnail. Reopen the draft and retry.');
   }
   const total = parts.reduce((sum, part) => sum + outgoingFile(part).bytes, 0);

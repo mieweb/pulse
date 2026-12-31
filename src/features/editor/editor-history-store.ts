@@ -1,4 +1,4 @@
-import type { CalloutStep, NarrationCaptionStep } from '@/core/types/editor-history';
+import type { CalloutStep, NarrationCaptionStep, TitleCardStep } from '@/core/types/editor-history';
 import type { SplitReceipt, TakenOutClips } from '@/db/drafts';
 import {
   closeCoalescing,
@@ -37,7 +37,8 @@ export type HistoryDeps = {
     next: (splits?: readonly SplitReceipt[]) => History<Step>,
     step: AddedStep,
   ) => Promise<void>;
-  /** Commits the caption and moves its step together, then publishes the resulting stacks. */
+  /** Each replay commits the edit and moves its step together, then publishes the new stacks. */
+  replayTitleCard?: (step: TitleCardStep, direction: 'undo' | 'redo') => Promise<void>;
   replayCallout?: (step: CalloutStep, direction: 'undo' | 'redo') => Promise<void>;
   replayNarrationCaption?: (
     step: NarrationCaptionStep,
@@ -253,6 +254,7 @@ export function createEditorHistory(deps: HistoryDeps) {
         apply(plan.diff);
         set(plan.history);
         return null;
+      case 'titleCard':
       case 'callout':
       case 'narrationCaption':
         pendingEdit = true;
@@ -261,6 +263,10 @@ export function createEditorHistory(deps: HistoryDeps) {
         return deps
           .flush()
           .then(() => {
+            if (plan.kind === 'titleCard') {
+              if (!deps.replayTitleCard) throw new Error('Title card history is unavailable.');
+              return deps.replayTitleCard(plan.step, direction);
+            }
             if (plan.kind === 'callout') {
               if (!deps.replayCallout) throw new Error('Spotlight history is unavailable.');
               return deps.replayCallout(plan.step, direction);

@@ -1715,7 +1715,10 @@ export async function assertNotUploading(draftId: string): Promise<void> {
 }
 
 /** `assertNotUploading`, returning the state of the draft's outbox job (null: none). */
-function readUploadLock(draftId: string, reader: Pick<typeof db, 'select'> = db): JobState | null {
+export function readUploadLock(
+  draftId: string,
+  reader: Pick<typeof db, 'select'> = db,
+): JobState | null {
   const row = reader
     .select({
       status: drafts.uploadStatus,
@@ -2946,6 +2949,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           name: `${source.draft.name || 'Untitled'} copy`,
           description: source.draft.description,
           descriptionGenerated: source.draft.descriptionGenerated,
+          titleCard: source.draft.titleCard,
           burnCaptions: source.draft.burnCaptions,
           captionY: source.draft.captionY,
           voiceoverLayout: source.draft.voiceoverLayout,

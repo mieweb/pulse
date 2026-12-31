@@ -34,7 +34,7 @@ type Tool = {
   onPress: () => void;
   disabled?: boolean;
   destructive?: boolean;
-  muted?: boolean;
+  selected?: boolean;
   /** Working on it: a spinner in place of the glyph (still tappable). */
   busy?: boolean;
   /** A tip's anchor, laid over the glyph. */
@@ -43,7 +43,7 @@ type Tool = {
 
 function ToolButton({ tool }: { tool: Tool }) {
   const theme = useTheme();
-  const color = tool.destructive || tool.muted ? Accent : theme.text;
+  const color = tool.destructive || tool.selected ? Accent : theme.text;
   return (
     <Pressable
       onPress={tool.onPress}
@@ -51,7 +51,7 @@ function ToolButton({ tool }: { tool: Tool }) {
       accessibilityRole="button"
       accessibilityLabel={tool.accessibilityLabel ?? tool.label}
       accessibilityHint={tool.accessibilityHint}
-      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy, selected: tool.muted }}
+      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy, selected: tool.selected }}
       style={({ pressed }) => [
         styles.tool,
         tool.disabled && styles.disabled,
@@ -236,7 +236,7 @@ function clipAudioTool(p: Props): Tool {
     label: muted ? 'Unmute' : 'Mute',
     accessibilityLabel: muted ? 'Unmute clip' : 'Mute clip',
     icon: muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
-    muted,
+    selected: muted,
     onPress: p.onMute,
     disabled: p.muteDisabled,
   };
@@ -424,6 +424,7 @@ export function MainToolbar({
   onCaptions,
   onTranscript,
   onDescription,
+  titleCard,
   sharing,
   tip,
 }: {
@@ -440,6 +441,7 @@ export function MainToolbar({
   onCaptions: () => void;
   onTranscript: () => void;
   onDescription?: () => void;
+  titleCard?: { onPress: () => void; disabled: boolean; selected: boolean; cut: boolean };
   sharing?: { label: string; hint: string; onPress: () => void; disabled: boolean };
   tip?: ReactNode;
 }) {
@@ -469,6 +471,17 @@ export function MainToolbar({
       tip,
     },
   ];
+  if (titleCard)
+    tools.splice(1, 0, {
+      key: 'title-card',
+      label: 'Title card',
+      icon: 'photo.on.rectangle',
+      accessibilityLabel: titleCard.cut ? 'Title card, frame removed' : 'Title card',
+      accessibilityHint: 'Choose a picture for the video and link preview.',
+      onPress: titleCard.onPress,
+      disabled: titleCard.disabled,
+      selected: titleCard.selected,
+    });
   if (onHook) tools.splice(1, 0, { ...hookTool(onHook), disabled: !canEdit });
   if (sharing)
     tools.push({

@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { requestViewLink } from './view-link';
+import { requestViewLink, urlForSharing } from './view-link';
 
 const SERVER = 'https://vault.example.test/pulsevault';
 const ARTIFACT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -37,6 +37,56 @@ describe('requestViewLink', () => {
     expect(calls[0].url).toBe(`${SERVER}/artifacts/${ARTIFACT_ID}/view-link`);
     expect(calls[0].init).toMatchObject({ method: 'POST', redirect: 'manual' });
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer pairing');
+  });
+
+  it('shares the preview on the issuing Vault and keeps the media credential in the fragment', async () => {
+    const previewId = 'only-the-preview_123';
+    const { fetchImpl } = fetchAnswering(() => {
+      const response = json({ token: 'view.only', expiresAt: 2000000000 });
+      response.headers.set('Pulse-Preview', previewId);
+      return response;
+    });
+    const link = await requestViewLink({
+      server: SERVER,
+      artifactId: ARTIFACT_ID,
+      token: 'owner',
+      fetchImpl,
+    });
+    if (!link || link === 'forbidden') throw new Error('Missing view link');
+    expect(link.url).toBe(`${SERVER}/artifacts/${ARTIFACT_ID}?token=view.only`);
+    expect(urlForSharing(link)).toBe(
+      `${SERVER}/previews/${previewId}#id=${ARTIFACT_ID}&token=view.only`,
+    );
+    expect(urlForSharing({ ...link, url: link.url.replace('view.only', 'bad%2Ftoken') })).toBe(
+      link.url.replace('view.only', 'bad%2Ftoken'),
+    );
+    expect(urlForSharing({ ...link, url: link.url.replace('https:', 'http:') })).toBe(
+      link.url.replace('https:', 'http:'),
+    );
+  });
+
+  it.each([
+    '',
+    'https://other.test',
+    '../artifacts/foo',
+    'x'.repeat(257),
+    'owner-credential-abc',
+    'read-credential-def',
+  ])('ignores an invalid or echoed preview header %s', async (header) => {
+    const { fetchImpl } = fetchAnswering(() => {
+      const response = json({ token: 'read-credential-def', expiresAt: 2000000000 });
+      response.headers.set('Pulse-Preview', header);
+      return response;
+    });
+    const link = await requestViewLink({
+      server: SERVER,
+      artifactId: ARTIFACT_ID,
+      token: 'owner-credential-abc',
+      fetchImpl,
+    });
+    if (!link || link === 'forbidden') throw new Error('Missing view link');
+    expect(link.previewId).toBeUndefined();
+    expect(urlForSharing(link)).toBe(link.url);
   });
 
   it.each([

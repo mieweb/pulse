@@ -42,6 +42,7 @@ const updateColumns: Record<string, string> = {
     drafts.name,
     drafts.description,
     drafts.descriptionGenerated,
+    drafts.titleCard,
     drafts.isSummary,
     drafts.summaryCutoffAt,
     drafts.tutorFormat,

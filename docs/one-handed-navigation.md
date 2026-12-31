@@ -7,6 +7,14 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
+## Choosing a title card
+
+Open **Title card** in the editor’s lower toolbar. Play the cut, pause, then use **−1s**, **−1f**, **+1f** and **+1s** to adjust the frame. Tapping or dragging the position bar is optional. It also exposes increment and decrement actions. **Choose photo** opens the system picker. **Video frame** returns to the cut. The preview is above the controls. Use the full-width save button, or the bottom **Cancel** and **Clear card** buttons. Cancel remains available while the render loads. A render error offers **Retry** and **Choose photo**.
+
+Tap **Watch lesson** below the preview. The picker pauses while you step through the example. The lesson keeps playback, previous and next beat, and **Back to title card** at the bottom. Returning keeps the unsaved selection. You can also open **About → Pulse Tutor → Choose a title card** and return with **Back to lessons**.
+
+The [simulator evidence and walkthrough](../screenshots/validation/title-cards/README.md) cover the editor, picker, Export, Publish, the iOS share sheet and Safari. The iPhone 17 simulator ran iOS 27.3 at default and Accessibility Extra Large text sizes. The photo picker, share sheet and browser own their controls. Physical reach with each hand, smaller screens, RTL, spoken VoiceOver, TalkBack, Android and the render failure path remain unverified.
+
 ## Reading release notes
 
 Open **About → Release notes**. Tap a numbered GitHub link for details about that change.

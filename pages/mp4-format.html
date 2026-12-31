@@ -140,8 +140,9 @@
         </p>
         <nav class="jump" aria-label="On this page">
           <a href="#example">Try the MP4</a><a href="#export">Current export</a
-          ><a href="#file">File format</a><a href="#replies">Replies and credits</a
-          ><a href="#players">Interoperability</a><a href="#inspect">Inspect the file</a>
+          ><a href="#title-card">Title cards</a><a href="#file">File format</a
+          ><a href="#replies">Replies and credits</a><a href="#players">Interoperability</a
+          ><a href="#inspect">Inspect the file</a>
         </nav>
 
         <h2 id="example">Try a chaptered MP4</h2>
@@ -241,6 +242,38 @@
           remix import still need application and host support.
         </p>
 
+        <h2 id="title-card">Extract a title card from the MP4</h2>
+        <p>
+          An author can choose a frame from the finished cut or approve a separate image. Save,
+          Share and every upload carry the JPEG inside the MP4. It adds no playback time. Older
+          upload destinations also receive that same JPEG as the related thumbnail. With no choice,
+          the MP4 has no attached image and a host can generate its own poster from the final
+          picture.
+        </p>
+        <p>
+          <a href="examples/pulse-beats/title-card.mp4" download>Download the title card example</a
+          >. It opens on <strong>Introduction</strong>. Its cover shows
+          <strong>Demonstration</strong>
+          from the second beat at 0:13. Recover the JPEG offline with FFmpeg 8.1 or later.
+        </p>
+        <pre><code>ffmpeg -i title-card.mp4 -map 0:v:disp:attached_pic -frames:v 1 -c copy card.jpg</code></pre>
+        <p>
+          Look for one <code>covr</code> entry under <code>moov/udta/meta/ilst</code>. Its
+          <code>data</code> box has type 13 (JPEG), locale 0 and the complete image bytes. Pulse
+          limits the JPEG to 512 KiB and each dimension to 2,048 pixels. FFmpeg exposes this as
+          <code>attached_pic</code>. AVFoundation exposes it as
+          <a href="https://developer.apple.com/documentation/avfoundation/retrieving-media-metadata"
+            >iTunes cover art</a
+          >. Read the original before remuxing or transcoding, since a processor that copies only
+          video and audio can drop the artwork.
+        </p>
+        <p>
+          For a link preview, serve the approved JPEG over HTTPS and reference it in the initial
+          share page’s <a href="https://ogp.me/">Open Graph</a> <code>og:image</code> tag. Give the
+          preview access only to the approved image and public text. Keep playback credentials out
+          of the metadata and image URL.
+        </p>
+
         <h2 id="file">What goes in the proposed file</h2>
         <dl>
           <dt>Picture and sound</dt>
@@ -313,8 +346,9 @@
         <p>
           <strong>The publication boundary applies to every track and tag.</strong> Render only the
           author-approved ranges and words. A hidden track, a trim expressed only as a playback
-          instruction, or an original thumbnail could expose material the author cut. Generate
-          covers from the published picture. Omit unused takes, muted speech, hidden captions,
+          instruction, or an original thumbnail could expose material the author cut. Generate frame
+          covers from the published picture. For an independent image, publish only the approved
+          pixels and strip private metadata. Omit unused takes, muted speech, hidden captions,
           history, device paths, and upload credentials. Separate audio tracks are independently
           recoverable by recipients.
         </p>

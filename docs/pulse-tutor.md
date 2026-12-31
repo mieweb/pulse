@@ -1,6 +1,6 @@
 # Make a short Pulse
 
-Give the viewer a reason to stay in the first few seconds. [Pulse Tutor](https://github.com/mieweb/pulse/issues/476) teaches this in the standalone app. Open **About → Pulse Tutor** for ten short, illustrated lessons that play offline. Close a lesson from the recorder or editor to return to the same work.
+Give the viewer a reason to stay in the first few seconds. [Pulse Tutor](https://github.com/mieweb/pulse/issues/476) teaches this in the standalone app. Open **About → Pulse Tutor** for eleven short, illustrated lessons that play offline. Close a lesson from the recorder or editor to return to the same work.
 
 ## Start with the result
 
@@ -34,6 +34,12 @@ Use **Hook** in the editor or select a beat and tap **Hook**. Preview a whole be
 In Cards or Tracks, tap an amber or red **! ▶** badge to watch **The shorter letter**. Close the lesson to return to the same selection and playhead. Tap the picture below the badge to edit the beat.
 
 In the hook picker, tap the example to see **What’s a hook?** or tap the length advice to see **The shorter letter**. The picker keeps your start and length. **Edit this beat** opens the editor. Try a still, split two ideas or say it in half the time.
+
+## Choose a title card
+
+The hook is what viewers hear or see when playback starts. The title card is the picture they see in a link preview. Try **About → Pulse Tutor → Choose a title card**, or open **Title card → Watch lesson** while editing. **Back to title card** keeps your place and your unsaved choice.
+
+In the [20-second lesson](../screenshots/validation/title-cards/README.md#choose-a-title-card), the upload stalls at 62%. Pick the frame at 79% to show it recovered. You can also choose a photo. The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
 
 ## Coaching rules for this first version
 

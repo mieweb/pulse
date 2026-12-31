@@ -6,6 +6,7 @@ import { ProgressRing } from '@/components/progress-ring';
 import { PROJECT_THUMB_RADIUS, ProjectThumbnail } from '@/components/project-thumbnail';
 import { CardShadow, MaxTextScale, Spacing } from '@/constants/theme';
 import { draftDisplayName } from '@/db/drafts';
+import { urlForSharing } from '@/features/upload/core/view-link';
 import { shareUploadLink } from '@/features/upload/pairing/link-actions';
 import type { PlaybackLink } from '@/features/upload/core/upload-manager';
 import { useDraftUploadState, usePlaybackLinkAt } from '@/features/upload/core/use-uploads';
@@ -160,7 +161,7 @@ export function DraftCard({
  */
 function LinkButton({ link, name }: { link: PlaybackLink; name: string | null }) {
   const theme = useTheme();
-  const { url } = link;
+  const url = urlForSharing(link);
   return (
     <Pressable
       onPress={() => void shareUploadLink(url, name ?? undefined).catch(() => {})}

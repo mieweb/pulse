@@ -5,6 +5,7 @@ export type Shot = {
   icon: IconName;
   headline: string;
   caption: string;
+  image?: 'paused' | 'resumed' | 'preview';
   uploadPercent?: number;
   beats?: string[];
 };
@@ -68,6 +69,42 @@ export const lessons = {
         caption: 'Give me a reason to keep watching.',
       },
       { ...drop, seconds: 3, caption: '“Will this upload survive losing Wi-Fi?”' },
+    ],
+  },
+  titleCard: {
+    title: 'Choose a title card',
+    shots: [
+      {
+        seconds: 5,
+        icon: 'pause.fill',
+        headline: 'Will the upload resume?',
+        caption: 'At 62% the upload stalls. Will it start over when Wi-Fi comes back?',
+        image: 'paused',
+      },
+      {
+        seconds: 5,
+        icon: 'film',
+        headline: 'Show the answer',
+        caption:
+          'In Title card, pause at 79%. Tap “Use this frame as title card” to show the upload resumed.',
+        image: 'resumed',
+      },
+      {
+        seconds: 5,
+        icon: 'photo.on.rectangle',
+        headline: 'Prefer a screenshot?',
+        caption:
+          'Tap “Choose photo” and pick a screenshot. Confirm with “Use this photo as title card”.',
+        beats: ['Choose photo', 'Use this photo'],
+      },
+      {
+        seconds: 5,
+        icon: 'link',
+        headline: 'The preview shows 79%',
+        caption:
+          'The MP4 carries the picture. Anyone with the preview link can see it. Press Play to hear the opening question.',
+        image: 'preview',
+      },
     ],
   },
   baby: {

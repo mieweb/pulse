@@ -19,6 +19,16 @@ import { loadMergedExport, resolveMergedExport } from './merged-export';
  * those older bytes under this cut's key.
  */
 export async function mergeForSend(draftId: string): Promise<{ durationMs: number }> {
+  const { durationMs } = await renderSavedCut(draftId, new AbortController().signal);
+  return { durationMs };
+}
+
+/** The title card picker and Send both need the finished picture, including burned overlays. */
+export async function renderSavedCut(
+  draftId: string,
+  signal: AbortSignal,
+  onProgress: (fraction: number) => void = () => {},
+) {
   async function snapshot() {
     const clips = (await segmentsForDraft(draftId)).filter((s) => effMs(s) > 0);
     const burn = getBurnCaptions(draftId) && !(await isCaptionsOff(draftId));
@@ -41,16 +51,9 @@ export async function mergeForSend(draftId: string): Promise<{ durationMs: numbe
     draftId,
     segments,
     audio,
-    (voiceover) =>
-      mergeWithEditor(
-        segments,
-        recorder,
-        new AbortController().signal,
-        () => {},
-        voiceover,
-        overlays,
-      ),
+    (voiceover) => mergeWithEditor(segments, recorder, signal, onProgress, voiceover, overlays),
     overlays.key,
+    signal,
   );
   const current = await snapshot();
   const saved = await loadMergedExport(
@@ -61,5 +64,5 @@ export async function mergeForSend(draftId: string): Promise<{ durationMs: numbe
     current.overlays.key,
   );
   if (!saved) throw new Error(`Draft ${draftId}: the merged video couldn't be saved for sending.`);
-  return { durationMs: saved.durationMs };
+  return saved;
 }

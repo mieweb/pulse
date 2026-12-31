@@ -21,10 +21,11 @@ jest.mock('@/db/client', () => {
 });
 
 describe('offline lessons', () => {
-  it('keeps the ten examples playable with the intended times, in seconds', () => {
+  it('keeps the examples playable with the intended times, in seconds', () => {
     expect(Object.fromEntries(lessonIds.map((id) => [id, lessonDuration(id)]))).toEqual({
       intro: 20,
       hook: 5,
+      titleCard: 20,
       baby: 8,
       show: 6,
       brevity: 10,
