@@ -203,6 +203,7 @@ import { TranscriptEditorSheet, type TranscriptSource } from './transcript-edito
 import { BottomActionSheet } from '@/components/bottom-action-sheet';
 import { beatWarning, tutorFormat } from '@/core/tutor';
 import { HookReview } from '@/features/tutor/hook-review';
+import { TutorLesson } from '@/features/tutor/lessons';
 import { useTutorEnabled } from '@/features/tutor/use-tutor';
 import { effMs } from '@/utils/segment-window';
 import type { EditorScreenProps } from './contract';
@@ -373,6 +374,7 @@ export function EditorScreen({
   const coaching = useTutorEnabled() && !!onOpenSource;
   const format = tutorFormat(project?.tutorFormat);
   const [hookReview, setHookReview] = useState<{ id?: string } | null>(null);
+  const [showBrevity, setShowBrevity] = useState(false);
   const tutorCues = useMemo(
     () =>
       onOpenSource
@@ -1208,6 +1210,10 @@ export function EditorScreen({
   const openHook = (id?: string) => {
     ctl.pause();
     setHookReview({ id });
+  };
+  const openBrevity = () => {
+    ctl.pause();
+    setShowBrevity(true);
   };
   const openSource = () => {
     const source = selectedSegment?.sourceDraftId;
@@ -2574,6 +2580,7 @@ export function EditorScreen({
               canvasFrameMs={canvasFrameMs}
               covers={covers}
               tutorCues={tutorCues}
+              onWarning={openBrevity}
               beatTitles={timelineTitles}
               peaks={peaks}
               snapTargets={snapTargets}
@@ -2622,6 +2629,7 @@ export function EditorScreen({
               clips={clips}
               covers={covers}
               tutorCues={tutorCues}
+              onWarning={openBrevity}
               beatTitles={timelineTitles}
               layout={layout}
               selected={current}
@@ -3137,6 +3145,7 @@ export function EditorScreen({
             onDone={finishCrop}
           />
         )}
+        {showBrevity && <TutorLesson lesson="brevity" onClose={() => setShowBrevity(false)} />}
         {hookReview && (
           <BottomActionSheet onClose={() => setHookReview(null)}>
             <HookReview

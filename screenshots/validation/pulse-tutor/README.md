@@ -17,6 +17,20 @@ The main editor’s paused picture was black at the initial playhead in both bui
 
 Opened Blank project, tapped [Does this need to move?](capture.jpg), stepped into the [capture lesson](capture-lesson.jpg) and returned without creating a draft.
 
+## Tap a Tutor warning
+
+Checked on 2026-12-30 in an isolated iPhone 17 Simulator running iOS 27.3. Compared the previous Tutor build with the updated iOS bundle in the same Release simulator shell.
+
+| Operation | Previous Tutor                     | Tappable warning                                                                            |
+| --------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| Cards     | [Number and warning](editor.jpg)   | [Tap the red or amber badge](alert-cards.jpg) to open [The shorter letter](alert-amber.jpg) |
+| Tracks    | [Colored title](tracks.jpg)        | [Tap the badge beside the title](alert-tracks.jpg)                                          |
+| Export    | [Link below the example](gate.jpg) | [Tap anywhere in the hook example](alert-hookgate.jpg)                                      |
+
+- Selected **Proof** at 12 seconds, tapped **Backstory**’s warning, closed the lesson, then switched to Tracks and opened **Proof**’s warning. Both returned to [the same selection and time](alert-selection-return-tracks.jpg). The unflagged four-second beat had no lesson button. Reducing a seven-second opening to 6.5 seconds, tapping the advice and closing the lesson kept the new length. The export example opened **What’s a hook?** and returned to the same prompt.
+- Used a simulator-only recording fixture to drive the actual recorder screen through a running timer and delayed save. Tapped [Trim later](alert-long-warning.jpg), [cancelled the queued lesson](alert-queued.jpg), queued it again and stopped the take. The simulated timer kept advancing with Stop in place. The lesson opened after the simulated save. A second run opened the [post-save warning](alert-saved-warning.jpg) directly. This checks the controls and timing. Real camera and microphone continuity still require a phone.
+- Used native button labels at default Large and Accessibility Extra Large for Cards, Tracks, the export example, the recorder reminder and Close lesson. VoiceOver speech, focus restoration and physical thumb reach remain open.
+
 ## Choose a hook
 
 | [Pick a moment](choose.jpg)                       | [Preview a beat](picker.jpg)                   | [Choose an excerpt](excerpt.jpg)                         |
@@ -39,6 +53,6 @@ Selected 4, 6 and 5 seconds from three separate projects, [checked the 15-second
 ## Coverage and remaining checks
 
 - Used native accessibility identifiers, labels, values and roles with WebDriverAgent. Verified hook, long-beat and review labels, checkbox state and lesson controls. Checked the [export prompt](gate-large.jpg) and [selection list](choose-large.jpg) at Accessibility Extra Large as well as default Large. The prompt scrolls with the three action buttons fixed below it. See the [one-handed audit](../../../docs/one-handed-navigation.md#pulse-tutor).
-- Passed `npx tsc --noEmit`, `npm run lint`, `node scripts/gen-protocol-types.mjs --check`, both embed TypeScript projects and `npm run check:embed -- --platform ios`. The default `npm test -- --runInBand` run passed 4,373 tests across 295 suites. Built the pinned PulseVault submodule locally and ran the two skipped suites separately with `PULSE_INTEGRATION=1 npx jest --runInBand pv-integration history-size`. All 12 passed.
+- Passed `npx tsc --noEmit`, `npm run lint`, `node scripts/gen-protocol-types.mjs --check`, both embed TypeScript projects and `npm run check:embed -- --platform ios`. The default `npm test -- --runInBand` run passed 4,380 tests across 296 suites. Built the pinned PulseVault submodule locally and ran the two skipped suites separately with `PULSE_INTEGRATION=1 npx jest --runInBand pv-integration history-size`. All 12 passed.
 - Focused tests cover [timing boundaries](../../../src/core/tutor.test.ts), [lesson timing and graduation](../../../src/features/tutor/graduation.test.ts), [Undo and durable hook edits](../../../src/features/editor/persistent-editor-history.test.ts), [migration](../../../src/db/migrations.test.ts), [offline and shared documents](../../../src/features/collab/working-documents.test.ts) and [stand-up selection, mute, narration, links and independent copies](../../../src/db/summaries.test.ts).
 - No physical devices or Android testing. Live camera and microphone capture, real thumb reach with each hand, VoiceOver speech and focus, small screens, RTL, actual creator footage, and a live end-to-end publish remain unverified. No media was published.

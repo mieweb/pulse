@@ -11,8 +11,9 @@ import { Icon } from '@/components/icon';
 import { clipA11yLabel } from '@/constants/screen-reader';
 import type { ParsedEdit } from '@/utils/segment-window';
 
-import { BeatBadge, cueDescription, type TutorCue } from './beat-badge';
+import { BeatBadge, cueDescription, warningButton, type TutorCue } from './beat-badge';
 import { EditCues } from './edit-cues';
+import { WARNING_TARGET } from './timeline-geometry';
 import { speakerInset, clipAudioLabel, type ClipAudio } from './track-audio';
 import { TimelineSpeaker } from './timeline-speaker';
 
@@ -46,6 +47,7 @@ type Props = {
   label: string;
   title: string | null;
   cue?: TutorCue;
+  onWarning: () => void;
   durationMs: number;
   selected: boolean;
   startMs: number;
@@ -71,6 +73,7 @@ export const ClipTile = memo(function ClipTile({
   label,
   title,
   cue,
+  onWarning,
   durationMs,
   selected,
   startMs,
@@ -135,6 +138,7 @@ export const ClipTile = memo(function ClipTile({
         </View>
         <EditCues edit={edit} layout="row" style={styles.cues} />
       </View>
+      {cue?.warning && <View style={styles.warning} {...warningButton(label, title, onWarning)} />}
       <Animated.View style={[styles.audioLane, speakerPosition]}>
         {audio === 'muted' && (
           <View
@@ -187,6 +191,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   picture: { height: FILM_HEIGHT },
+  warning: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: WARNING_TARGET,
+    maxWidth: '100%',
+    height: WARNING_TARGET,
+  },
   audioLane: {
     ...StyleSheet.absoluteFill,
     top: WAVE_TOP,

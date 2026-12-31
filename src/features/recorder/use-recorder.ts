@@ -117,6 +117,9 @@ export function useRecorder(
   // until it's in the draft): the button and the timer show the take as over from here, so a stop
   // answers at once even where saving takes a while (CameraX finalizing the file, the row).
   const [recordStoppedAt, setRecordStoppedAt] = useState<number | null>(null);
+  // Available only once the row commits. A failed take must never trigger the previous
+  // clip's post-recording lesson or cover the save error with an explanation.
+  const [savedTake, setSavedTake] = useState<{ id: string; durationMs: number } | null>(null);
   // A start asked for while the last clip was still saving; it runs as soon as that one is in.
   const [startQueued, setStartQueued] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -538,6 +541,7 @@ export function useRecorder(
     isRecordingRef.current = true;
     stopRequestedRef.current = false;
     recordCallAtRef.current = Date.now();
+    setSavedTake(null);
     setRecordStartedAt(Date.now());
     setRecordStoppedAt(null);
     setIsRecording(true);
@@ -628,6 +632,7 @@ export function useRecorder(
         () => anchorRef.current,
       );
       uncommittedFile = null;
+      setSavedTake({ id: segmentId, durationMs });
       everHadSegments.current = true;
       segmentCount.current = Math.max(segmentCount.current, 1);
       void addSegmentCover(id, segmentId, originalFilename);
@@ -992,6 +997,7 @@ export function useRecorder(
     isRecording,
     recordStartedAt,
     recordStoppedAt,
+    savedTake,
     startQueued,
     recordingShownNow,
     cameraReady,

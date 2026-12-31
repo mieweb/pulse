@@ -7,6 +7,8 @@ import type { ParsedEdit } from '@/utils/segment-window';
 /** The strip's scale when the editor opens: dp per timeline ms (48 dp per second; a 12 s clip is
  * a 576 dp tile). A pinch zooms it between the draft fitting the strip and MAX_DP_PER_MS. */
 export const DP_PER_MS = 0.048;
+/** Width of the track warning pill and its touch target, in points. */
+export const WARNING_TARGET = 44;
 /** The furthest a pinch zooms in: 600 dp per second (a 0.3 s caption is 180 dp wide). */
 export const MAX_DP_PER_MS = 0.6;
 

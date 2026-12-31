@@ -7,26 +7,6 @@ row alone does not establish that its opposite edge is reachable. The developmen
 [AGENTS.md](../AGENTS.md#one-handed-phone-use); the [PR template](../.github/pull_request_template.md)
 requires applicability, flow evidence and reviewed exceptions.
 
-## Pulse Tutor
-
-[Walkthrough](pulse-tutor.md) · [iOS before and after, large text and outstanding checks](../screenshots/validation/pulse-tutor/README.md)
-
-Use **+ → Blank project** to keep the shutter one choice away. **More → Record video**
-provides the hands-free alternative. The recorder’s lesson opens above the bottom controls
-and closes back to the same insert point. Select **Hook** in the editor or use Export to
-reach the picker. Adjust Start and Length with buttons. Confirm, go back or cancel below
-the scrolling preview. Play and step through lessons with buttons. A wrong answer keeps
-**Try again** and **Keep helping me** below the lesson. The stand-up picker has arrow
-buttons for reordering, a bottom Create action and Back. Photos and permission dialogs
-belong to iOS.
-
-The iPhone 17 Simulator checked layout and accessible controls at default text size and
-the export prompt and picker at Accessibility Extra Large. Home’s existing About entry
-is high on the screen. Some lesson and source rows also begin in the upper half of a
-short list. Check reach from both hands, including the first row, the end buttons on
-the editor toolbar, scrolling at large sizes and the existing About shortcut. These
-items remain open. No physical reach, VoiceOver speech or Android result is implied.
-
 ## Reading release notes
 
 Open **About → Release notes**. Tap a numbered GitHub link for details about that change.
@@ -50,6 +30,37 @@ GitHub destination.
 The upper About entry on Home remains in the [library audit](#audit-baseline-and-inventory).
 Physical reach with each hand, smaller phones, RTL, spoken VoiceOver and TalkBack, Android
 layout and the browser-unavailable error message remain unverified for this change.
+
+## Pulse Tutor
+
+[Walkthrough](pulse-tutor.md) · [iOS before and after, large text and outstanding checks](../screenshots/validation/pulse-tutor/README.md)
+
+Use **+ → Blank project** to keep the shutter one choice away. **More → Record video**
+provides the hands-free alternative. The recorder’s lesson opens above the bottom controls
+and closes back to the same insert point. Select **Hook** in the editor or use Export to
+reach the picker. Adjust Start and Length with buttons. Confirm, go back or cancel below
+the scrolling preview. Play and step through lessons with buttons. A wrong answer keeps
+**Try again** and **Keep helping me** below the lesson. The stand-up picker has arrow
+buttons for reordering, a bottom Create action and Back. Photos and permission dialogs
+belong to iOS.
+
+Tap the warning above the shutter to queue or cancel a lesson during a take.
+After a hold, release the shutter and tap the warning within 10 seconds of saving.
+In Cards and Tracks, tap the warning badge to open the lesson directly. The picture
+below it still selects the beat. At low zoom a narrow track limits the target, so
+switch to Cards for a full-size button. The preview and editor share **Close lesson**
+at the bottom of the sheet.
+
+The iPhone 17 Simulator checked layout and accessible controls at default text size and
+the export prompt and picker at Accessibility Extra Large. An iPhone SE (3rd generation)
+Simulator running iOS 27.3 with the 3.4.0 (92) release bundle also showed the first
+capture prompt, all six release notes in the accessibility tree, the Tutor library,
+the hook lesson and all five project choices at default size.
+
+Home’s existing About entry is high on the screen. Some lesson and source rows also begin in the upper half of a
+short list. Check reach from both hands, including the first row, the end buttons on
+the editor toolbar, scrolling at large sizes and the existing About shortcut. These
+items remain open. No physical reach, VoiceOver speech or Android result is implied.
 
 ## Browse library
 

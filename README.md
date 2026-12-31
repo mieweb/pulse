@@ -28,9 +28,12 @@ You’ll find these notes in **About → Release notes**. Follow a change’s nu
 
 ### 3.4.0
 
+- In Cards or Tracks, tap an amber or red ! badge to watch The shorter letter. Close it and check that the same beat and playhead are still selected. [#477](https://github.com/mieweb/pulse/pull/477)
+- Try More → Record video. Tap Keep it short or Trim later, then keep talking. The lesson waits until the take saves. Check the picture and sound, and try tapping Cancel while recording. [#477](https://github.com/mieweb/pulse/pull/477)
+- If you hold the shutter, let go first. You have 10 seconds after saving to tap the reminder. [#477](https://github.com/mieweb/pulse/pull/477)
+- Tap the hook example or length advice to open a lesson. Check that closing it keeps your chosen start and length. [#477](https://github.com/mieweb/pulse/pull/477)
 - Open About → Pulse Tutor for ten short, illustrated lessons you can watch offline. Try “What’s a hook?” first. The narrated demonstrations are still in progress. [#477](https://github.com/mieweb/pulse/pull/477)
 - Tap + → Blank project to capture right away, or tap Choose a tutor for a pull request, feature announcement, how-to or stand-up. [#477](https://github.com/mieweb/pulse/pull/477)
-- Test the camera with one tap for a photo, then hold for a video longer than 10 seconds. Watch for amber at five seconds and red after ten. Check that recording and sound continue. [#477](https://github.com/mieweb/pulse/pull/477)
 - Export a 20-second Pulse directly. Add another beat and try again. Pick a hook of up to ten seconds, preview it, and check that it moves to the front and plays once. Try Undo and Redo. [#477](https://github.com/mieweb/pulse/pull/477)
 - Build a stand-up from recent hooks. Select a borrowed beat and tap Original to open its source on this device. Add a blocker at the end. [#477](https://github.com/mieweb/pulse/pull/477)
 - To pause coaching for 30 days, open About → Pulse Tutor and tap I know what I’m doing. Try a wrong answer to see its lesson, then try again. [#477](https://github.com/mieweb/pulse/pull/477)
