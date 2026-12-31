@@ -73,6 +73,15 @@ const MIN_RECORD_MS = 350;
  * instead of waiting forever with every later take queued behind it. */
 const STOP_STALL_MS = 5000;
 
+type Exposure = { uri: string | null; anchor: ClipAnchor };
+export type SavedPhoto = { draftId: string; clipId: string };
+export type NarratedPhoto = {
+  image: string;
+  saving: Promise<SavedPhoto | null>;
+  retry: () => Promise<SavedPhoto | null>;
+};
+type StartPhotoVoice = (photo: NarratedPhoto) => void;
+
 async function captureStillUri(camera: CameraRef, photoOutput: CameraPhotoOutput | null) {
   if (photoOutput) {
     const photo = await photoOutput.capturePhotoToFile({}, {});
@@ -305,10 +314,14 @@ export function useRecorder(
   const [savingStills, setSavingStills] = useState(false);
   // A shutter tap owns just a temporary photo until the person accepts it. Keep the
   // insertion point from exposure, even if an external beat arrives during review.
-  const pendingStill = useRef<{ uri: string | null; anchor: ClipAnchor } | null>(null);
+  const pendingStill = useRef<Exposure | null>(null);
+  // Stop gives the shutter back before the previous picture has necessarily converted.
+  // Keep one new exposure behind it, including when the first needs a retry.
+  const nextStill = useRef<Exposure | null>(null);
+  const [nextPreview, setNextPreview] = useState<string | null>(null);
   const [stillPreview, setStillPreview] = useState<string | null>(null);
-  // An exit cancels only the pending navigation. A failed save can still be retried
-  // with narration, even when a host requested the exit without touching Close.
+  // A host can request an exit while the quick shortcut is still exposing the image.
+  // In that case keep the photo without starting the microphone.
   const exitGeneration = useRef(0);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
@@ -365,7 +378,7 @@ export function useRecorder(
       // by startRecording's cleanup since we've unmounted), avoiding a dangling capture.
       if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
       if (isRecordingRef.current) void recorderRef.current?.stopRecording().catch(() => {});
-      discardStill();
+      clearUnfinishedPhotos();
       // An active import checks for an empty draft after its last clip write settles.
       if (!importRunningRef.current) dropEmptyDraft();
     };
@@ -687,7 +700,7 @@ export function useRecorder(
       if (stillWrites.current !== tail) return;
       stillWrites.current = null;
       if (unmountedRef.current) {
-        discardStill();
+        clearUnfinishedPhotos();
         dropEmptyDraft();
       } else setSavingStills(false);
     });
@@ -705,7 +718,7 @@ export function useRecorder(
     return null;
   }
 
-  async function reviewStill() {
+  async function reviewStill(narrate?: StartPhotoVoice, afterPhoto?: string) {
     const camera = cameraRef.current;
     if (
       !camera ||
@@ -713,31 +726,67 @@ export function useRecorder(
       recordingShownNow() ||
       isRecordingRef.current ||
       importRunningRef.current ||
-      stillWrites.current ||
-      pendingStill.current
+      nextStill.current ||
+      (pendingStill.current ? pendingStill.current.uri !== afterPhoto : stillWrites.current)
     )
       return;
     // Reserve the shutter synchronously so a second callback cannot expose another frame.
     const shot = { uri: null as string | null, anchor: anchorRef.current };
-    pendingStill.current = shot;
-    await trackStill(
-      captureStillUri(camera, photoOutput)
-        .then((uri) => {
-          shot.uri = uri;
-          if (!unmountedRef.current) setStillPreview(uri);
-        })
-        .catch((error: unknown) => {
-          pendingStill.current = null;
-          stillFailed(error);
-        }),
-    );
+    if (pendingStill.current) nextStill.current = shot;
+    else pendingStill.current = shot;
+    const generation = exitGeneration.current;
+    const previous = stillWrites.current;
+    const exposure = captureStillUri(camera, photoOutput)
+      .then(async (uri) => {
+        shot.uri = uri;
+        if (!unmountedRef.current) {
+          if (nextStill.current === shot) setNextPreview(uri);
+          else setStillPreview(uri);
+        }
+        if (!narrate) return;
+        return commitStill(
+          uri,
+          shot.anchor,
+          generation === exitGeneration.current ? narrate : undefined,
+        );
+      })
+      .catch((error: unknown) => {
+        if (nextStill.current === shot) nextStill.current = null;
+        else pendingStill.current = null;
+        return stillFailed(error);
+      });
+    return trackStill(Promise.all([previous, exposure]).then(([, result]) => result));
+  }
+
+  function clearUnfinishedPhotos() {
+    // The last writer calls this again after all pending exposures have returned.
+    if (stillWrites.current) return;
+    if (pendingStill.current?.uri) deleteQuietly(pendingStill.current.uri);
+    if (nextStill.current?.uri) deleteQuietly(nextStill.current.uri);
+    pendingStill.current = nextStill.current = null;
+  }
+
+  function releaseStill(uri: string) {
+    deleteQuietly(uri);
+    pendingStill.current = nextStill.current;
+    nextStill.current = null;
+    if (!unmountedRef.current) {
+      setStillPreview(pendingStill.current?.uri ?? null);
+      setNextPreview(null);
+    }
   }
 
   function discardStill() {
     if (stillWrites.current || !pendingStill.current?.uri) return;
-    deleteQuietly(pendingStill.current.uri);
-    pendingStill.current = null;
-    if (!unmountedRef.current) setStillPreview(null);
+    releaseStill(pendingStill.current.uri);
+  }
+
+  function discardNextStill(uri: string) {
+    if (nextStill.current?.uri === uri) {
+      deleteQuietly(uri);
+      nextStill.current = null;
+      setNextPreview(null);
+    } else if (pendingStill.current?.uri === uri) discardStill();
   }
 
   async function saveStill(uri: string, anchor: ClipAnchor) {
@@ -752,23 +801,27 @@ export function useRecorder(
     return { draftId: result.draftId, clipId: result.added[0] };
   }
 
-  async function acceptStill() {
+  function commitStill(uri: string, anchor: ClipAnchor, narrate?: StartPhotoVoice) {
+    // Convert while the person speaks. A failed conversion keeps this exact exposure for retry.
+    const saving = saveStill(uri, anchor)
+      .catch(stillFailed)
+      .then((beat) => {
+        if (beat) releaseStill(uri);
+        return beat;
+      });
+    if (!unmountedRef.current)
+      narrate?.({
+        image: uri,
+        saving,
+        retry: () => (pendingStill.current?.uri === uri ? acceptStill() : Promise.resolve(null)),
+      });
+    return saving;
+  }
+
+  async function acceptStill(narrate?: StartPhotoVoice) {
     const shot = pendingStill.current;
     if (!shot?.uri || stillWrites.current) return null;
-    const uri = shot.uri;
-    // A failed conversion leaves the preview and its source available for retry.
-    return trackStill(
-      saveStill(uri, shot.anchor)
-        .catch(stillFailed)
-        .then((beat) => {
-          if (beat) {
-            deleteQuietly(uri);
-            pendingStill.current = null;
-            if (!unmountedRef.current) setStillPreview(null);
-          }
-          return beat;
-        }),
-    );
+    return trackStill(commitStill(shot.uri, shot.anchor, narrate));
   }
 
   async function captureStill() {
@@ -798,14 +851,10 @@ export function useRecorder(
     return trackStill(saving);
   }
 
-  async function savePhoto(
-    onNarrate?: (beat: { draftId: string; clipId: string }, stillRequested: () => boolean) => void,
-  ) {
-    const generation = exitGeneration.current;
-    const stillRequested = () => generation === exitGeneration.current && !unmountedRef.current;
-    const beat = await (stillPreview ? acceptStill() : captureStill());
-    if (beat && stillRequested()) onNarrate?.(beat, stillRequested);
-    return beat;
+  async function savePhoto(narrate?: StartPhotoVoice) {
+    if (stillPreview) return acceptStill(narrate);
+    if (narrate) return (await reviewStill(narrate)) ?? null;
+    return captureStill();
   }
 
   async function importMedia() {
@@ -981,7 +1030,10 @@ export function useRecorder(
     videoOutput,
     photoOutput,
     savePhoto,
-    reviewStill,
+    reviewStill: () => reviewStill(),
+    reviewNextStill: (afterPhoto: string) => reviewStill(undefined, afterPhoto),
+    nextPreview,
+    discardNextStill,
     stillPreview,
     hasPendingStill: () => pendingStill.current != null,
     discardStill,

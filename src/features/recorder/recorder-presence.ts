@@ -6,7 +6,7 @@ import { createPresence } from '@/utils/presence';
 export type MountedRecorder = {
   /** Stop and save the take. False keeps the recorder mounted for photo review or retry. */
   finalize(): Promise<boolean>;
-  /** A photo is being captured, reviewed or saved, and still needs its source file. */
+  /** A photo or its narration still needs review, recording or saving before leaving. */
   hasPendingStill(): boolean;
   /** The place a link opened it for, if one did. */
   place(): DraftContext | null;

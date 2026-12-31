@@ -39,7 +39,6 @@ export type ClipSplit = {
 export type ClipAnchor = { before: string; next?: string; split?: ClipSplit } | { at: 'end' };
 
 export type EditorReturn = ClipAnchor & {
-  narrateStillId?: string;
   previewClipIds?: readonly string[];
 };
 

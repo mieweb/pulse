@@ -73,17 +73,15 @@ function useSharedEditorPresence(
  * re-render never hands the screen new callbacks) and tells it whether it is the one on top.
  */
 export default function EditorRoute() {
-  const { draftId, clipId, narrateStillId, playOnOpen, view, anchor, reviewCut, reviewMs } =
-    useLocalSearchParams<{
-      draftId: string;
-      clipId?: string;
-      narrateStillId?: string;
-      playOnOpen?: string;
-      view?: string;
-      anchor?: string;
-      reviewCut?: string;
-      reviewMs?: string;
-    }>();
+  const { draftId, clipId, playOnOpen, view, anchor, reviewCut, reviewMs } = useLocalSearchParams<{
+    draftId: string;
+    clipId?: string;
+    playOnOpen?: string;
+    view?: string;
+    anchor?: string;
+    reviewCut?: string;
+    reviewMs?: string;
+  }>();
   // Read once, as the editor places its playhead once.
   const [openAnchor] = useState(() => (anchor ? anchorFromRouteParam(anchor) : undefined));
   const focused = useIsFocused();
@@ -141,7 +139,6 @@ export default function EditorRoute() {
         allowEmpty
         automaticPictureInPicture={automaticPictureInPicture}
         clipId={clipId}
-        narrateStillId={narrateStillId}
         playOnOpen={playOnOpen === '1' || playOnOpen === 'fullScreen'}
         startFullScreen={playOnOpen === 'fullScreen'}
         anchor={openAnchor}

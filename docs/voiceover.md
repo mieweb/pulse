@@ -7,18 +7,24 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 ## Narrating a camera still
 
-Tap the shutter to review a photo. **Retake** discards the shot and returns to the camera.
-**Done** adds it to the timeline as a three-second beat. **Record voice** saves the same
-beat and opens the narration controls at its start.
+Tap the shutter, then **Record voice**. The photo stays on screen and recording starts
+automatically. Speak when **Recording…** appears. **Stop** saves the take, fits the photo
+to your voice and returns to the camera. If you see **Saving voice…**, you can already
+tap **Take a photo**. The next photo waits in review until the previous save finishes.
 
-To skip review, choose **+ → Capture still and narrate** or **More → Tools → Capture & narrate**.
-Both shortcuts save a new shot and open narration.
+**Cancel** drops the voice recording and keeps the photo. If a save fails, **Retry save**
+uses the same recording. After an interruption, **Try again** starts a new recording.
+To skip review, use **+ → Capture still and narrate** or **More → Tools → Capture & narrate**.
 
-In the narration panel, tap **Start** or press **Hold to record**.
+For a photo without narration, choose **Done** in review to keep it as a three-second beat.
+**Retake** discards the unsaved shot. These camera actions leave the editor’s narration
+timing preference alone.
+
+## Narrating in the editor
+
+Move the playhead to the shot and choose **+ → Narrate** in **Cards** or **Tracks**.
+The microphone in **Tracks** opens the same controls. Tap **Start** or press **Hold to record**.
 Wait for **Recording…** before you speak. Tap **Stop** or release to save the take.
-
-To narrate later, move the playhead to the shot and choose **+ → Narrate** in **Cards** or
-**Tracks**. The microphone in **Tracks** opens the same controls.
 
 Choose how the picture should follow your voice. Pulse starts with **This beat** and remembers
 your choice.
@@ -200,7 +206,7 @@ Video sound normally continues beneath narration and in gaps. The separate
 ## Storage and rendering
 
 Migration `0023` adds draft track mutes and `voiceover_takes`. Each take stores its own relative
-CAF path, draft timeline start, source duration and source trim interval, plus its recording
+audio path, draft timeline start, source duration and source trim interval, plus its recording
 sequence. The original draft position and source trims remain available for correction history.
 Migration `0024` adds a nullable `recordStartMs` per take. New recordings preserve the visible
 playhead at Record separately from the sample-aligned audio start; failed-save Retry, reopening,
@@ -247,7 +253,7 @@ Android plays and exports narration with no setting, so a draft made on an iPhon
 narration when it is opened, sent or exported on Android. The engine's rules are in
 pulse-editor's [voiceover notes](../modules/pulse-editor/docs/voiceover.md).
 
-Android records narration too (**+ → Narrate**, or tap a take). Takes are WAV files. The
+The Android editor records WAV files (**+ → Narrate**, or tap a take). The
 microphone permission dialog doesn't cancel preparation. Device results and the timing rules
 are in [pulse-editor#31](https://github.com/morepriyam/pulse-editor/pull/31); a measured
 display-latency constant is still open
@@ -266,7 +272,11 @@ steps, field meanings and limits of those measurements.
 
 ## Capture and synchronization
 
-The native microphone is prepared before enabling the hold control and stays warm between takes.
+In the camera, Pulse records mono AAC in an M4A file while the photo converts. It measures
+the finished audio file and anchors the take to the start of that exact photo, even when
+the photo was inserted between other clips. See [captured still beats](persistence.md#captured-still-beats).
+
+In the editor, the native microphone is prepared before enabling the hold control and stays warm between takes.
 The native player and timestamped input samples share the host clock. A press starts playback
 and selects input samples; release pauses playback and closes the sample interval. The saved
 audio start comes from the first included input sample, and the end is bounded by the picture or the final-beat allowance and available samples. File I/O runs off the main thread. A new take waits for the saved
@@ -281,7 +291,7 @@ the workflow discards that unsaved capture.
 Once native capture delivers a completed file, Pulse owns its lifetime. A later recording or
 preview closure cannot delete that file while a save or retry is using it.
 
-Each saved take logs `[voiceover] capture timing` with timeline bounds and these native metrics:
+Each take saved in the editor logs `[voiceover] capture timing` with timeline bounds and these native metrics:
 
 | Field | Meaning |
 | --- | --- |

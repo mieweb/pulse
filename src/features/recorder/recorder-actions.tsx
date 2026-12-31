@@ -5,6 +5,9 @@ import { Icon, type IconName } from '@/components/icon';
 import { Accent, Opacity, Spacing } from '@/constants/theme';
 import { useTextSizeKey } from '@/hooks/use-text-size-key';
 
+import { RecordingTimer } from './recording-timer';
+import type { PhotoVoice } from './use-photo-narration';
+
 type Action = {
   title: string;
   label?: string;
@@ -185,10 +188,108 @@ export function StillReview({
   );
 }
 
+export function PhotoVoiceControls({
+  voice,
+  onStop,
+  onPhoto,
+  onRetake,
+  onCancel,
+  onRetry,
+  onClose,
+}: {
+  voice: PhotoVoice;
+  onStop: () => void;
+  onPhoto?: () => void;
+  onRetake?: () => void;
+  onCancel: () => void;
+  onRetry?: () => void;
+  onClose: () => void;
+}) {
+  const recording = voice.phase === 'recording';
+  const saving = voice.phase === 'stopping' || voice.phase === 'saving';
+  const failed = voice.phase === 'failed';
+  const status = recording
+    ? 'Recording…'
+    : saving
+      ? onRetake
+        ? 'Saving previous voice…'
+        : 'Saving voice…'
+      : failed
+        ? voice.error
+        : 'Starting microphone…';
+  return (
+    <View style={styles.voice}>
+      <GlassPill style={[styles.pill, styles.action]} tintColor="rgba(0,0,0,0.72)">
+        {!recording && !failed && <ActivityIndicator color="#fff" />}
+        {recording && <View style={styles.recordLight} />}
+        <Text
+          style={[styles.title, styles.status]}
+          accessibilityLiveRegion="polite"
+          maxFontSizeMultiplier={1.3}>
+          {status}
+        </Text>
+        {recording && (
+          <RecordingTimer
+            segments={[]}
+            startedAt={voice.startedAt}
+            stoppedAt={null}
+            style={styles.timer}
+          />
+        )}
+      </GlassPill>
+      <View style={styles.review}>
+        {onPhoto && (
+          <ActionButton
+            title="Take a photo"
+            icon="camera.fill"
+            primary
+            onPress={onPhoto}
+            testID="recorder.voice.photo"
+          />
+        )}
+        {recording && (
+          <ActionButton
+            title="Stop"
+            label="Stop recording narration"
+            icon="square"
+            primary
+            onPress={onStop}
+            testID="recorder.voice.stop"
+          />
+        )}
+        {failed && (
+          <ActionButton
+            title={voice.retrySave ? 'Retry save' : 'Try again'}
+            primary
+            onPress={onRetry}
+            testID="recorder.voice.retry"
+          />
+        )}
+        <GlassPill style={styles.pill} tintColor="rgba(0,0,0,0.72)">
+          {onRetake ? (
+            <ActionButton title="Retake" onPress={onRetake} testID="recorder.voice.retake" />
+          ) : (
+            <ActionButton
+              title={saving ? 'Close' : voice.retrySave ? 'Discard voice' : 'Cancel'}
+              label={saving ? 'Close recorder' : 'Discard narration and keep photo'}
+              onPress={saving ? onClose : onCancel}
+              testID="recorder.voice.close"
+            />
+          )}
+        </GlassPill>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   panel: { width: '92%', maxWidth: 350, borderRadius: 22, padding: Spacing.one },
   row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-evenly' },
   shortcuts: { marginTop: Spacing.two },
+  voice: { alignItems: 'center', gap: Spacing.two },
+  recordLight: { width: 10, height: 10, borderRadius: 5, backgroundColor: Accent },
+  status: { flexShrink: 1, textAlign: 'center' },
+  timer: { color: '#fff', fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
   review: {
     flexDirection: 'row',
     alignItems: 'center',

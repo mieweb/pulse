@@ -3,7 +3,8 @@ import { Children, isValidElement, type ReactNode } from 'react';
 
 import { CameraTools, FlipCameraButton, MicrophoneButton } from './camera-controls';
 import { LensSelector } from './lens-selector';
-import { StillReview } from './recorder-actions';
+import { PhotoVoiceControls, StillReview } from './recorder-actions';
+import type { PhotoVoice } from './use-photo-narration';
 
 jest.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
@@ -17,6 +18,7 @@ jest.mock('@/components/icon', () => ({ Icon: 'Icon' }));
 jest.mock('@/components/glass-pill', () => ({ GlassPill: 'GlassPill' }));
 jest.mock('@/hooks/use-text-size-key', () => ({ useTextSizeKey: () => 1 }));
 jest.mock('react-native-reanimated', () => ({ __esModule: true, default: { View: 'View' } }));
+jest.mock('./recording-timer', () => ({ RecordingTimer: 'RecordingTimer' }));
 jest.mock('./record-button', () => ({ CONTROLS_FADE: {} }));
 jest.mock('@/utils/haptics', () => ({ haptics: { tap: jest.fn() } }));
 
@@ -134,5 +136,34 @@ it('keeps Close available alongside the saving status without offering another p
       disabled: false,
       onPress: onClose,
     },
+  ]);
+});
+
+it('offers Stop, the next photo and retry directly on the camera', () => {
+  const handlers = {
+    onStop: jest.fn(),
+    onCancel: jest.fn(),
+    onRetry: jest.fn(),
+    onClose: jest.fn(),
+  };
+  const photo = { image: 'photo.jpg', startedAt: 0, retrySave: false };
+  const controls = (voice: PhotoVoice, extras = {}) =>
+    controlsIn(PhotoVoiceControls({ voice, ...handlers, ...extras }));
+  expect(controls({ ...photo, phase: 'recording' })).toMatchObject([
+    { accessibilityLabel: 'Stop recording narration', onPress: handlers.onStop },
+    { accessibilityLabel: 'Discard narration and keep photo', onPress: handlers.onCancel },
+  ]);
+  const onPhoto = jest.fn();
+  expect(controls({ ...photo, phase: 'saving' }, { onPhoto })).toMatchObject([
+    { accessibilityLabel: 'Take a photo', onPress: onPhoto },
+    { accessibilityLabel: 'Close recorder', onPress: handlers.onClose },
+  ]);
+  const onRetake = jest.fn();
+  expect(controls({ ...photo, phase: 'saving' }, { onRetake })).toMatchObject([
+    { accessibilityLabel: 'Retake', onPress: onRetake },
+  ]);
+  expect(controls({ ...photo, phase: 'failed', retrySave: true })).toMatchObject([
+    { accessibilityLabel: 'Retry save', onPress: handlers.onRetry },
+    { accessibilityLabel: 'Discard narration and keep photo', onPress: handlers.onCancel },
   ]);
 });

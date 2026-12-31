@@ -307,8 +307,11 @@ save the photo at that insertion point. If saving fails, the photo stays availab
 A pairing link or a normal PulseKit close waits for the save and leaves the review open
 if the photo still needs a decision. An explicit [host discard](embedding/contract.md#closeoptions)
 still ends the flow.
-**Record voice** opens narration on the saved beat, which stays in the draft even if the user
-closes narration without recording.
+**Record voice** starts the microphone while the photo converts. The camera keeps the
+recording until it can attach it to the saved clip ID. **Cancel** keeps the photo alone.
+If either write fails, **Retry save** reuses the recording and retries only the missing work.
+After **Stop**, the shutter can hold one more exposure for review while the first write
+finishes. Retaking the second photo leaves the first photo and its narration intact.
 
 New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
 MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
@@ -888,7 +891,7 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 ## Voiceover takes
 
-The editor’s **+ → Narrate** action stores narration as independent draft-level audio takes with source
+The camera and the editor’s **+ → Narrate** action store independent draft-level audio takes with source
 trims. Migration `0023`, whole-take Undo, full-draft transfer
 and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
 later correction, to the original beats’ picture windows. Split descendants share their beat’s

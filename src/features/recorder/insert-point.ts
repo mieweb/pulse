@@ -51,7 +51,7 @@ export function editAnchor(at: RecorderEditAt): EditorReturn {
     const first = at.clipIds[0];
     return first ? { before: first, previewClipIds: at.clipIds } : { at: 'end' };
   }
-  return at.voiceover ? { before: at.clipId, narrateStillId: at.clipId } : { before: at.clipId };
+  return { before: at.clipId };
 }
 
 // --- Following the draft --------------------------------------------------------------------------

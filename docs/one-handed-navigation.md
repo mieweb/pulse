@@ -463,20 +463,44 @@ and Android playback remain unverified.
 
 ## Still capture and narration
 
-Tap the shutter to review a photo. The lower controls offer **Retake** to discard it,
-**Done** to save it and **Record voice** to save it and open narration at that beat.
-While the photo saves, **Close** stays beside **Saving photo**. It waits for the save
-and skips narration. If the save fails, the photo stays open for retry.
-In the standalone Android app, system Back follows the same rule as **Close** during
-a save. During review or after a failed save, Back keeps the photo open until you
-choose **Retake**, **Done** or **Record voice**.
+Tap the shutter, then **Record voice**. Recording starts over the photo. **Stop** saves the
+voice and returns to the camera. **Cancel** keeps just the photo. A bottom **Take a photo**
+button lets you take the next shot while the previous take saves. **Retake** can discard
+that new exposure. If saving fails, **Retry save** and **Discard voice** stay at the bottom.
 
-To skip review, use **More → Tools → Capture still** or **Capture & narrate**.
-**+ → Capture still and narrate** also goes straight to narration. For an existing photo,
-use the microphone in Tracks or **+ → Narrate** in either view. The bottom panel keeps
-**This beat** and **Across beats** together at default and accessibility text sizes.
-The bottom row groups **Hold to record**, **Start/Stop** and **Done**. Large text
-shortens the first label to **Hold**. See the [still narration flow](voiceover.md#narrating-a-camera-still).
+**Done** in photo review saves a silent photo. **Close** beside **Saving photo** waits
+for that save. Android Back keeps an undecided photo or failed save open for review.
+The **+** and **More → Tools** capture-and-narrate shortcuts use the same recording controls.
+For a photo already in the project, use [narration in the editor](voiceover.md#narrating-in-the-editor).
+
+An iPhone 17 simulator on iOS 27.3 exercised the controls by accessibility identifier at
+default and maximum text sizes. The test used a [fixture image](../assets/dev/README.md#current-clips)
+and synthetic audio. Two consecutive recordings landed on different photos at 0 and 3,200 ms.
+Delaying the first photo conversion or the narration write allowed the next photo to be taken
+before the save finished. At maximum text size, **Retake** measured 78 × 44 points and
+returned to the shutter without interrupting the first save. A failed audio write kept
+the recording for **Retry save**.
+These checks used the app’s normal photo conversion, storage and timeline placement.
+
+[Previous timeline](../screenshots/validation/compact-camera/voice-before.jpg) ·
+[Record in camera](../screenshots/validation/compact-camera/voice-recording.jpg) ·
+[Next shutter while saving](../screenshots/validation/compact-camera/voice-saving.jpg) ·
+[Retake while saving](../screenshots/validation/compact-camera/voice-retake.jpg) ·
+[Next photo](../screenshots/validation/compact-camera/voice-next.jpg) ·
+[Maximum text](../screenshots/validation/compact-camera/voice-large.jpg) ·
+[Back in camera](../screenshots/validation/compact-camera/voice-return.jpg)
+
+On an Android 16 ARM64 emulator with virtual inputs, two consecutive photos with voice,
+a cancelled recording and the Tools shortcut produced four photos and three takes. At
+1.6× font scale, a muted video microphone stayed muted after narration. Backgrounding
+interrupted recording and **Try again** started a new take. Both capture-and-narrate
+shortcuts and retaking the next photo during a save also worked.
+[Android before](../screenshots/validation/compact-camera/voice-android-before.jpg) ·
+[Android recording](../screenshots/validation/compact-camera/voice-android.jpg) ·
+[Camera after Stop](../screenshots/validation/compact-camera/voice-android-return.jpg)
+
+Physical reach with either hand, real camera and microphone handoff, audio quality,
+spoken VoiceOver and TalkBack, and RTL layouts remain unverified.
 
 ## In-app camera controls
 
@@ -533,7 +557,7 @@ The test harness simulated VisionCamera using [sample clips](../assets/dev/READM
 from [Big Buck Bunny](https://peach.blender.org/)
 © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 Retake left the draft unchanged. Done saved one still and brought it into view in a
-12-beat project. Record voice opened narration on the new photo. Holding and releasing
+12-beat project. In that earlier build, Record voice opened the editor on the photo. Holding and releasing
 the shutter and using **More → Record video** each added one video. Play started from
 the beginning in both a new and an already-open editor on app-created projects.
 A manually seeded test project showed a black preview with both Play controls.
@@ -556,7 +580,7 @@ Opening the camera from Edit and closing it returned to that editor with or with
 On an Android 16 emulator (API 36), the 2.10.3 JavaScript bundle ran in a 2.10.2 shell
 with a simulated camera and one deliberately failed photo conversion. System Back during
 review, twice while saving and again after the failure kept the same source image.
-**Done** saved it on retry without taking another photo. In a separate run, pressing
+**Done** saved it on retry without taking another photo. In that earlier build, pressing
 Back twice while **Record voice** saved the photo opened Edit with one still and
 skipped narration. Back after a video also opened Edit. Back from an empty project
 returned to the library.
