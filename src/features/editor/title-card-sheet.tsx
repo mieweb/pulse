@@ -20,14 +20,14 @@ import { saveTitleCard } from './persistent-editor-history';
 import { formatTime } from './timeline-geometry';
 
 export type TitleCardTarget = {
-  getFrameMs: (() => number) | null;
+  timeMs: number | null;
   layout: TitleCardLayout;
   cutKey: string;
 };
 
 export function TitleCardSheet({
   draftId,
-  target: { getFrameMs, layout, cutKey },
+  target: { timeMs, layout, cutKey },
   saved,
   onClose,
 }: {
@@ -88,7 +88,7 @@ export function TitleCardSheet({
 
   const message =
     error ??
-    (!picture && !getFrameMs
+    (!picture && timeMs === null
       ? 'Wait for the editor preview, then reopen Title card.'
       : !picture && saved === 'cut'
         ? 'Your saved frame was cut. Choose another picture or clear the card.'
@@ -154,11 +154,11 @@ export function TitleCardSheet({
           <PrimaryButton
             testID="titleCard.use"
             label={picture ? 'Use this photo' : 'Use this frame'}
-            disabled={busy || (!picture && !getFrameMs)}
+            disabled={busy || (!picture && timeMs === null)}
             busy={operation === 'save'}
             onPress={() => {
               if (picture) void save({ kind: 'image', jpegBase64: picture });
-              else if (getFrameMs) void save({ kind: 'frame', timeMs: getFrameMs() });
+              else if (timeMs !== null) void save({ kind: 'frame', timeMs });
             }}
           />
           <PrimaryButton

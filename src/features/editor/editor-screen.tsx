@@ -1953,7 +1953,7 @@ export function EditorScreen({
   );
   const savedCard =
     card?.kind === 'frame' ? card.timeMs : (card?.kind ?? (cardRows[0]?.image ? 'image' : null));
-  const openTitleCard = () => {
+  const openTitleCard = async () => {
     ctl.pause();
     const ready =
       measuredPicture &&
@@ -1962,11 +1962,15 @@ export function EditorScreen({
       ctl.afterBuild == null &&
       ctl.placeMs == null &&
       layout.totalMs > 0;
+    const cutKey = titleCardCutKey(draft.segments);
+    // During playback the clock can lead the displayed picture. Land on the
+    // tapped position before offering it, just as the editor does after a scrub.
+    if (ready && playing) ctl.seekTo(ctl.getPlayheadMs());
+    const paused = ready && (await ctl.waitUntilSettled());
     setTitleCard({
-      // Read on confirmation so the native pause has time to report its final frame.
-      getFrameMs: ready ? () => clamp(ctl.getPausedFrameMs(), 0, layout.totalMs - 1) : null,
+      timeMs: paused ? clamp(ctl.getPausedFrameMs(), 0, layout.totalMs - 1) : null,
       layout,
-      cutKey: titleCardCutKey(draft.segments),
+      cutKey,
     });
   };
   const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
