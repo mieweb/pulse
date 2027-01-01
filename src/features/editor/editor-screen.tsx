@@ -98,7 +98,6 @@ import {
   draftDisplayName,
   editBeatTranscripts,
   editorDraftQuery,
-  segmentsForDraft,
   setDraftCaptionY,
   setBakedClipMuted,
   splitSegment,
@@ -153,7 +152,7 @@ import {
 import { useWaveforms } from '@/features/editor/use-waveforms';
 import { useVoiceover } from '@/features/editor/use-voiceover';
 import { VoiceoverTranscriptSheet } from './voiceover-transcript-sheet';
-import { stillForVoiceover, stillPreviewTime } from './voiceover-timing';
+import { stillForVoiceover } from './voiceover-timing';
 import { VoiceoverControls, VOICEOVER_CONTROLS_HEIGHT } from '@/features/editor/voiceover-controls';
 import { loadCustomSpeeds, speedMenu } from '@/features/editor/editor-speeds';
 import { TipAnchor } from '@/features/tips/tip-anchor';
@@ -275,7 +274,6 @@ export function EditorScreen({
   allowEmpty = false,
   automaticPictureInPicture = false,
   clipId,
-  narrateStillId,
   playOnOpen,
   startFullScreen = false,
   anchor: openAnchor,
@@ -345,7 +343,6 @@ export function EditorScreen({
   }, [activePlacement, confirmation]);
   const wantCaptions = useRef(false);
   const [narrationTranscript, setNarrationTranscript] = useState(false);
-  const [pendingStill, setPendingStill] = useState(narrateStillId);
   const [stillTarget, setStillTarget] = useState<string>();
   const voiceoverMode = mode === 'voiceover';
   const [extendBeat, setExtendBeat] = useState(getVoiceoverExtendBeat);
@@ -808,60 +805,6 @@ export function EditorScreen({
     allowEmpty,
     draft.loaded,
   ]);
-  // Capture-and-narrate follows the still by ID while queued additions settle on return.
-  useEffect(() => {
-    if (!pendingStill || !focused || !draft.loaded) return;
-    let live = true;
-    const open = async () => {
-      const i = draft.segments.findIndex((s) => s.id === pendingStill && canNarrateStill(s));
-      if (i < 0) {
-        // The recorder committed before returning, but its live-query notification may still
-        // be queued. A deleted or trimmed beat can never become ready for this request.
-        const rows = await segmentsForDraft(draftId);
-        if (!rows.some((s) => s.id === pendingStill && canNarrateStill(s)))
-          throw new Error('This still is no longer available to narrate.');
-        return;
-      }
-      if (builtStatus?.error) throw new Error(builtStatus.error);
-      if (!builtStatus?.ready || builtStatus.clipStartsMs.length !== clips.length) return;
-      ctl.pause();
-      ctl.seekTo(
-        extendBeat
-          ? stillPreviewTime(builtStatus.clipStartsMs[i], draft.segments[i].durationMs)
-          : builtStatus.clipStartsMs[i],
-      );
-      if (!(await ctl.waitUntilSettled()))
-        throw new Error('Select the still and choose + → Narrate to try again.');
-      if (!live) return;
-      setPendingStill(undefined);
-      setStillTarget(extendBeat ? pendingStill : undefined);
-      setView('timeline');
-      setMode('voiceover');
-    };
-    void open().catch((error: unknown) => {
-      if (!live) return;
-      setPendingStill(undefined);
-      showToast({
-        kind: 'error',
-        title: 'Couldn’t show the still',
-        message: userMessage(error, 'Select the still and try again.', 'open still narration'),
-      });
-    });
-    return () => {
-      live = false;
-    };
-  }, [
-    pendingStill,
-    extendBeat,
-    focused,
-    draft.loaded,
-    draft.segments,
-    draftId,
-    builtStatus,
-    clips.length,
-    ctl,
-    showToast,
-  ]);
   // The scale the timeline opens at, once the clips are known: the clip it was opened on fitted
   // (`clipZoom`, ready to trim), or the whole draft when it's short (`draftZoom`).
   const openedZoom = useRef(false);
@@ -1203,7 +1146,6 @@ export function EditorScreen({
     getTransportIntent: ctl.getTransportIntent,
     pause: ctl.pause,
     seekTo: ctl.seekTo,
-    onNarrateStill: setPendingStill,
     recordAdded: history.recordAdded,
     beginBatch: history.beginBatch,
     endBatch: history.endBatch,

@@ -149,7 +149,7 @@ flowchart TB
 
 ### Recording & camera
 
-- Tap the shutter to take a photo. Choose **Retake** to discard it, **Done** to keep it, or **Record voice** to keep it and open [narration](docs/voiceover.md#narrating-a-camera-still). Tap **Start** when you’re ready to speak.
+- Tap the shutter to take a photo. **Hold to talk** for each thought and release to pause. Use **Retry** to replace the last thought or **Draw** to mark up the picture. **Done** saves [the photo and its narration](docs/voiceover.md#narrating-a-camera-still) and returns to the camera.
 - Hold the shutter to record video and release to finish. For hands-free recording, tap **More → Record video**, then tap the shutter to stop.
 - The beat strip below the shutter shows the project duration. Tap **Play** to preview the project. The lens selector sits at the bottom between **Close** and **More**.
 - Open **About → Tips → Quick capture** for illustrated instructions for the shortcuts on your device. Expand **Tips** to revisit a completed guide. Open the project you’re working on and collect small beats throughout the day. Choose the Action button on a supported iPhone, or add Pulse to your Lock Screen or Control Center. The guide also shows how to send a screen recording from another app into your project. [iOS setup and capture destinations](docs/one-handed-navigation.md#ios-quick-capture-setup)

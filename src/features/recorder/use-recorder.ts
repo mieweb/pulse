@@ -73,6 +73,9 @@ const MIN_RECORD_MS = 350;
  * instead of waiting forever with every later take queued behind it. */
 const STOP_STALL_MS = 5000;
 
+type Exposure = { uri: string | null; anchor: ClipAnchor };
+export type SavedPhoto = { draftId: string; clipId: string };
+
 async function captureStillUri(camera: CameraRef, photoOutput: CameraPhotoOutput | null) {
   if (photoOutput) {
     const photo = await photoOutput.capturePhotoToFile({}, {});
@@ -305,11 +308,12 @@ export function useRecorder(
   const [savingStills, setSavingStills] = useState(false);
   // A shutter tap owns just a temporary photo until the person accepts it. Keep the
   // insertion point from exposure, even if an external beat arrives during review.
-  const pendingStill = useRef<{ uri: string | null; anchor: ClipAnchor } | null>(null);
+  const pendingStill = useRef<Exposure | null>(null);
+  // Done gives the shutter back before the previous picture has necessarily converted.
+  // Keep one new exposure behind it, including when the first needs a retry.
+  const nextStill = useRef<Exposure | null>(null);
+  const [nextPreview, setNextPreview] = useState<string | null>(null);
   const [stillPreview, setStillPreview] = useState<string | null>(null);
-  // An exit cancels only the pending navigation. A failed save can still be retried
-  // with narration, even when a host requested the exit without touching Close.
-  const exitGeneration = useRef(0);
 
   // Drop an empty draft on leave so it doesn't litter Home: either one we created this
   // session and never kept a clip in, or a resumed draft whose every clip was deleted.
@@ -365,7 +369,7 @@ export function useRecorder(
       // by startRecording's cleanup since we've unmounted), avoiding a dangling capture.
       if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
       if (isRecordingRef.current) void recorderRef.current?.stopRecording().catch(() => {});
-      discardStill();
+      clearUnfinishedPhotos();
       // An active import checks for an empty draft after its last clip write settles.
       if (!importRunningRef.current) dropEmptyDraft();
     };
@@ -687,7 +691,7 @@ export function useRecorder(
       if (stillWrites.current !== tail) return;
       stillWrites.current = null;
       if (unmountedRef.current) {
-        discardStill();
+        clearUnfinishedPhotos();
         dropEmptyDraft();
       } else setSavingStills(false);
     });
@@ -705,7 +709,7 @@ export function useRecorder(
     return null;
   }
 
-  async function reviewStill() {
+  async function reviewStill(afterPhoto?: string) {
     const camera = cameraRef.current;
     if (
       !camera ||
@@ -713,31 +717,60 @@ export function useRecorder(
       recordingShownNow() ||
       isRecordingRef.current ||
       importRunningRef.current ||
-      stillWrites.current ||
-      pendingStill.current
+      nextStill.current ||
+      (pendingStill.current ? pendingStill.current.uri !== afterPhoto : stillWrites.current)
     )
       return;
     // Reserve the shutter synchronously so a second callback cannot expose another frame.
     const shot = { uri: null as string | null, anchor: anchorRef.current };
-    pendingStill.current = shot;
-    await trackStill(
-      captureStillUri(camera, photoOutput)
-        .then((uri) => {
-          shot.uri = uri;
-          if (!unmountedRef.current) setStillPreview(uri);
-        })
-        .catch((error: unknown) => {
-          pendingStill.current = null;
-          stillFailed(error);
-        }),
-    );
+    if (pendingStill.current) nextStill.current = shot;
+    else pendingStill.current = shot;
+    const previous = stillWrites.current;
+    const exposure = captureStillUri(camera, photoOutput)
+      .then((uri) => {
+        shot.uri = uri;
+        if (!unmountedRef.current) {
+          if (nextStill.current === shot) setNextPreview(uri);
+          else setStillPreview(uri);
+        }
+      })
+      .catch((error: unknown) => {
+        if (nextStill.current === shot) nextStill.current = null;
+        else pendingStill.current = null;
+        return stillFailed(error);
+      });
+    await trackStill(Promise.all([previous, exposure]));
+  }
+
+  function clearUnfinishedPhotos() {
+    // The last writer calls this again after all pending exposures have returned.
+    if (stillWrites.current) return;
+    if (pendingStill.current?.uri) deleteQuietly(pendingStill.current.uri);
+    if (nextStill.current?.uri) deleteQuietly(nextStill.current.uri);
+    pendingStill.current = nextStill.current = null;
+  }
+
+  function releaseStill(uri: string) {
+    deleteQuietly(uri);
+    pendingStill.current = nextStill.current;
+    nextStill.current = null;
+    if (!unmountedRef.current) {
+      setStillPreview(pendingStill.current?.uri ?? null);
+      setNextPreview(null);
+    }
   }
 
   function discardStill() {
     if (stillWrites.current || !pendingStill.current?.uri) return;
-    deleteQuietly(pendingStill.current.uri);
-    pendingStill.current = null;
-    if (!unmountedRef.current) setStillPreview(null);
+    releaseStill(pendingStill.current.uri);
+  }
+
+  function discardNextStill(uri: string) {
+    if (nextStill.current?.uri === uri) {
+      deleteQuietly(uri);
+      nextStill.current = null;
+      setNextPreview(null);
+    } else if (pendingStill.current?.uri === uri) discardStill();
   }
 
   async function saveStill(uri: string, anchor: ClipAnchor) {
@@ -752,23 +785,22 @@ export function useRecorder(
     return { draftId: result.draftId, clipId: result.added[0] };
   }
 
-  async function acceptStill() {
+  // Reserve the original exposure and its insertion point while any markup is rendered.
+  // A failed conversion leaves the source available for another attempt or a retake.
+  async function saveReviewedPhoto(image: string, render?: () => Promise<string>) {
     const shot = pendingStill.current;
-    if (!shot?.uri || stillWrites.current) return null;
-    const uri = shot.uri;
-    // A failed conversion leaves the preview and its source available for retry.
-    return trackStill(
-      saveStill(uri, shot.anchor)
-        .catch(stillFailed)
-        .then((beat) => {
-          if (beat) {
-            deleteQuietly(uri);
-            pendingStill.current = null;
-            if (!unmountedRef.current) setStillPreview(null);
-          }
-          return beat;
-        }),
-    );
+    if (!shot || shot.uri !== image || stillWrites.current) return null;
+    const commit = async () => {
+      const source = render ? await render() : image;
+      try {
+        const beat = await saveStill(source, shot.anchor);
+        releaseStill(image);
+        return beat;
+      } finally {
+        if (source !== image) deleteQuietly(source);
+      }
+    };
+    return trackStill(commit().catch(stillFailed));
   }
 
   async function captureStill() {
@@ -798,14 +830,8 @@ export function useRecorder(
     return trackStill(saving);
   }
 
-  async function savePhoto(
-    onNarrate?: (beat: { draftId: string; clipId: string }, stillRequested: () => boolean) => void,
-  ) {
-    const generation = exitGeneration.current;
-    const stillRequested = () => generation === exitGeneration.current && !unmountedRef.current;
-    const beat = await (stillPreview ? acceptStill() : captureStill());
-    if (beat && stillRequested()) onNarrate?.(beat, stillRequested);
-    return beat;
+  async function savePhoto() {
+    return stillPreview ? saveReviewedPhoto(stillPreview) : captureStill();
   }
 
   async function importMedia() {
@@ -981,7 +1007,11 @@ export function useRecorder(
     videoOutput,
     photoOutput,
     savePhoto,
-    reviewStill,
+    saveReviewedPhoto,
+    reviewStill: () => reviewStill(),
+    reviewNextStill: (afterPhoto: string) => reviewStill(afterPhoto),
+    nextPreview,
+    discardNextStill,
     stillPreview,
     hasPendingStill: () => pendingStill.current != null,
     discardStill,
@@ -1017,11 +1047,7 @@ export function useRecorder(
     // dies with the old one on every reconfigure).
     onSessionConfigured: () => setConnectionEpoch((prev) => prev + 1),
     toggleRecording,
-    // Backgrounding also flushes writes, but only navigation supersedes Record voice.
-    finalizeRecording: () => {
-      exitGeneration.current++;
-      return finalizeRecording();
-    },
+    finalizeRecording,
     ensureDraft,
     insertAnchor,
     setInsertAnchor,

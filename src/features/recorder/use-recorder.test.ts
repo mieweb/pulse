@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { CameraRef } from 'react-native-vision-camera';
+import type { NewVoiceoverTake } from '@/db/voiceovers';
 
 import { type ClipAnchor, END } from '@/core/clip-anchor';
 import { undoAdditionBatch } from '@/core/undo-additions';
 
 import { RecordingHold } from './recording-hold';
 import { useRecorder } from './use-recorder';
+import type { PhotoVoiceTake } from './join-photo-voice';
+import { photoContents } from './photo-beat';
+import type { PhotoMark } from './photo-markup-model';
 import { useRecorderClose } from './use-recorder-close';
+import { usePhotoNarration } from './use-photo-narration';
 
 // Run the recorder's save flow through its public controls. Native effects are intentionally
 // absent; these tests cover file ownership and insertion failures, not camera capture.
@@ -45,6 +50,7 @@ jest.mock('react', () => ({
   useRef: mockUseRef,
   useMemo: mockUseMemo,
   useEffectEvent: (handler: unknown) => handler,
+  useLayoutEffect: (effect: () => void) => effect(),
   useEffect: (effect: () => void | (() => void), deps?: unknown[]) => {
     mockEffects.push(effect);
     mockEffectDeps.push(deps);
@@ -67,12 +73,55 @@ jest.mock('react-native', () => ({
       return mockOS;
     },
   },
-  AppState: { addEventListener: () => ({ remove: () => {} }) },
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_event: string, listener: (state: string) => void) => {
+      mockAppState = listener;
+      return { remove: () => {} };
+    },
+  },
+}));
+let mockAppState: (state: string) => void;
+let mockVoiceNumber = 0;
+const mockJoinPhotoVoice = jest.fn<typeof import('./join-photo-voice').joinPhotoVoice>();
+jest.mock('./join-photo-voice', () => ({
+  joinPhotoVoice: (takes: PhotoVoiceTake[]) => mockJoinPhotoVoice(takes),
+}));
+const mockRenderMarkedPhoto = jest.fn<typeof import('./photo-markup-render').renderMarkedPhoto>();
+jest.mock('./photo-markup-render', () => ({
+  renderMarkedPhoto: (uri: string, marks: PhotoMark[]) => mockRenderMarkedPhoto(uri, marks),
+}));
+const mockRecordVoice = jest.fn();
+const mockStopVoice = jest.fn(async () => {});
+const mockReleaseVoice = jest.fn();
+const mockPrepareVoice = jest.fn(async () => {});
+const mockSaveVoice = jest.fn<(input: NewVoiceoverTake) => Promise<void>>();
+jest.mock('@/db/voiceovers', () => ({
+  addVoiceoverTake: (input: NewVoiceoverTake) => mockSaveVoice(input),
+}));
+jest.mock('expo-audio', () => ({
+  RecordingPresets: { HIGH_QUALITY: {} },
+  AudioModule: {
+    AudioRecorder: class {
+      isRecording = true;
+      uri = 'file:///voice-' + ++mockVoiceNumber + '.m4a';
+      prepareToRecordAsync = mockPrepareVoice;
+      addListener = jest.fn();
+      record = mockRecordVoice;
+      stop = mockStopVoice;
+      release = mockReleaseVoice;
+    },
+  },
 }));
 let mockLiveClips: { id: string }[] = [];
 jest.mock('drizzle-orm/expo-sqlite', () => ({ useLiveQuery: () => ({ data: mockLiveClips }) }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'picker-action' }));
-const mockProbe = jest.fn<(uri: string) => Promise<{ video?: { durationMs: number } }>>();
+const mockProbe =
+  jest.fn<
+    (
+      uri: string,
+    ) => Promise<{ video?: { durationMs: number }; audio?: object; durationMs?: number }>
+  >();
 jest.mock('@mieweb/pulse-editor', () => ({ probe: (uri: string) => mockProbe(uri) }), {
   virtual: true,
 });
@@ -149,7 +198,9 @@ jest.mock('@/utils/video', () => ({
   getDurationMs: () => mockDuration(),
   coverFailed: (...args: unknown[]) => mockCoverFailed(...args),
 }));
-jest.mock('../../../modules/expo-call-detector/src/CallDetectorModule', () => ({}));
+jest.mock('../../../modules/expo-call-detector/src/CallDetectorModule', () => ({
+  isCallActive: () => false,
+}));
 jest.mock('./recorder-format', () => ({ learnRecorderFormat: async () => {} }));
 jest.mock('./screen-take', () => ({ useScreenTake: () => ({ phase: 'idle' }) }));
 const mockImportMedia =
@@ -744,36 +795,110 @@ describe('capturing stills', () => {
     expect(mockSubscribeBack).not.toHaveBeenCalled();
   });
 
-  it.each(['review', 'shortcut'])(
-    'an external exit during a %s save keeps the beat and cancels only that narration',
-    async (source) => {
+  it('keeps a review undecided if the host exits during exposure', async () => {
+    const recorder = readyRecorder();
+    const exposure = Promise.withResolvers<{ filePath: string }>();
+    mockCapturePhoto.mockReturnValueOnce(exposure.promise);
+    const reviewing = recorder.reviewStill();
+    const exiting = recorder.finalizeRecording();
+    exposure.resolve({ filePath: '/first.jpg' });
+    await reviewing;
+    await expect(exiting).resolves.toBe(false);
+    expect(mockAddMediaClips).not.toHaveBeenCalled();
+    expect(renderRecorder().stillPreview).toBe('file:///first.jpg');
+  });
+
+  it('converts the marked copy at the original anchor, retaining the raw source on failure', async () => {
+    const recorder = readyRecorder();
+    mockCapturePhoto.mockResolvedValueOnce({ filePath: '/raw.jpg' });
+    await recorder.reviewStill();
+    recorder.setInsertAnchor({ before: 'later' });
+    const render = jest.fn(async () => 'file:///marked.jpg');
+    mockAddMediaClips.mockRejectedValueOnce(new Error('Disk full'));
+    const accept = () => renderRecorder().saveReviewedPhoto('file:///raw.jpg', render);
+    await expect(accept()).resolves.toBeNull();
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///marked.jpg']);
+    expect(renderRecorder().stillPreview).toBe('file:///raw.jpg');
+    await expect(accept()).resolves.toMatchObject({ clipId: 'marked.jpg' });
+    const [items, , opts] = mockAddMediaClips.mock.calls[1];
+    expect(items).toEqual([{ type: 'image', uri: 'file:///marked.jpg' }]);
+    expect(opts.anchor?.()).toEqual(anchor);
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([
+      'file:///marked.jpg',
+      'file:///raw.jpg',
+      'file:///marked.jpg',
+    ]);
+    await expect(accept()).resolves.toBeNull();
+    expect(render).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    'takes the next picture while the first converts (success: %s)',
+    async (success) => {
       const recorder = readyRecorder();
-      const narrate = jest.fn<(beat: unknown, stillRequested: () => boolean) => void>();
       mockCapturePhoto
         .mockResolvedValueOnce({ filePath: '/first.jpg' })
         .mockResolvedValueOnce({ filePath: '/next.jpg' });
-      if (source === 'review') await recorder.reviewStill();
       const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
       mockAddMediaClips.mockReturnValueOnce(conversion.promise);
-      const saving = renderRecorder().savePhoto(narrate);
-      // PulseKit Back and VoiceOver escape finalize without the on-screen Close button.
-      const exiting = recorder.finalizeRecording();
-      conversion.resolve({ draftId: 'draft', added: ['first'], skipped: [], cancelled: false });
-      await expect(exiting).resolves.toBe(true);
-      await expect(saving).resolves.toEqual({ draftId: 'draft', clipId: 'first' });
-      expect(narrate).not.toHaveBeenCalled();
-
-      // Canceling the exit sheet leaves the same recorder mounted.
-      await renderRecorder().savePhoto(narrate);
-      expect(narrate).toHaveBeenCalledTimes(1);
-      const [beat, stillRequested] = narrate.mock.calls[0];
-      expect(beat).toEqual({ draftId: 'draft', clipId: 'next.jpg' });
-      expect(stillRequested()).toBe(true);
-      // An exit after conversion, while navigation waits for earlier draft writes.
-      await renderRecorder().finalizeRecording();
-      expect(stillRequested()).toBe(false);
+      await recorder.reviewStill();
+      const first = { image: 'file:///first.jpg' };
+      const saving = renderRecorder().saveReviewedPhoto(first.image);
+      const second = renderRecorder().reviewNextStill(first.image);
+      void renderRecorder().reviewNextStill(first.image);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockCapturePhoto).toHaveBeenCalledTimes(2);
+      expect(renderRecorder().nextPreview).toBe('file:///next.jpg');
+      if (success)
+        conversion.resolve({ draftId: 'draft', added: ['first'], skipped: [], cancelled: false });
+      else conversion.reject(new Error('Disk full'));
+      await Promise.all([saving, second]);
+      if (!success) {
+        expect(renderRecorder().stillPreview).toBe('file:///first.jpg');
+        expect(mockDeleteQuietly).not.toHaveBeenCalled();
+        await renderRecorder().saveReviewedPhoto(first.image);
+      }
+      expect(renderRecorder().stillPreview).toBe('file:///next.jpg');
+      expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///first.jpg']);
+      await expect(recorder.finalizeRecording()).resolves.toBe(false);
+      await expect(renderRecorder().savePhoto()).resolves.toEqual({
+        draftId: 'draft',
+        clipId: 'next.jpg',
+      });
+      expect(mockCapturePhoto).toHaveBeenCalledTimes(2);
     },
   );
+
+  it('can retake an early next shot and releases a late exposure on unmount', async () => {
+    const recorder = readyRecorder();
+    const cleanup = mockEffects.map((effect) => effect());
+    const late = Promise.withResolvers<{ filePath: string }>();
+    mockCapturePhoto
+      .mockResolvedValueOnce({ filePath: '/first.jpg' })
+      .mockResolvedValueOnce({ filePath: '/bad.jpg' })
+      .mockReturnValueOnce(late.promise);
+    const conversion = Promise.withResolvers<Awaited<ReturnType<typeof mockAddMediaClips>>>();
+    mockAddMediaClips.mockReturnValueOnce(conversion.promise);
+    await recorder.reviewStill();
+    const saving = renderRecorder().saveReviewedPhoto('file:///first.jpg');
+    await jest.advanceTimersByTimeAsync(0);
+    void renderRecorder().reviewNextStill('file:///first.jpg');
+    await jest.advanceTimersByTimeAsync(0);
+    renderRecorder().discardNextStill('file:///bad.jpg');
+    expect(renderRecorder().nextPreview).toBeNull();
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///bad.jpg']);
+    const next = renderRecorder().reviewNextStill('file:///first.jpg');
+    for (const dispose of cleanup) dispose?.();
+    conversion.resolve({ draftId: 'draft', added: ['first'], skipped: [], cancelled: false });
+    await saving;
+    late.resolve({ filePath: '/late.jpg' });
+    await next;
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([
+      'file:///bad.jpg',
+      'file:///first.jpg',
+      'file:///late.jpg',
+    ]);
+  });
 
   it('reviews just one exposure, with no draft write or history entry on Retake', async () => {
     const recorder = readyRecorder();
@@ -815,7 +940,6 @@ describe('capturing stills', () => {
 
   it('retries a failed save without exposing again or deleting its input', async () => {
     const recorder = readyRecorder();
-    const narrate = jest.fn();
     mockCapturePhoto
       .mockRejectedValueOnce(new Error('Unavailable'))
       .mockResolvedValueOnce({ filePath: '/retry.jpg' });
@@ -823,7 +947,7 @@ describe('capturing stills', () => {
     expect(renderRecorder().savingStills).toBe(false);
     await recorder.reviewStill();
     mockAddMediaClips.mockRejectedValueOnce(new Error('Disk full'));
-    const failed = renderRecorder().savePhoto(narrate);
+    const failed = renderRecorder().savePhoto();
     await expect(recorder.finalizeRecording()).resolves.toBe(false);
     await expect(failed).resolves.toBeNull();
     expect(recorder.hasPendingStill()).toBe(true);
@@ -831,12 +955,10 @@ describe('capturing stills', () => {
     expect(mockShowToast).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly).not.toHaveBeenCalled();
     expect(renderRecorder().stillPreview).toBe('file:///retry.jpg');
-    expect(narrate).not.toHaveBeenCalled();
-    await expect(renderRecorder().savePhoto(narrate)).resolves.toEqual({
+    await expect(renderRecorder().savePhoto()).resolves.toEqual({
       draftId: 'draft',
       clipId: 'retry.jpg',
     });
-    expect(narrate.mock.calls[0][0]).toEqual({ draftId: 'draft', clipId: 'retry.jpg' });
     await expect(recorder.finalizeRecording()).resolves.toBe(true);
     expect(mockCapturePhoto).toHaveBeenCalledTimes(2);
     expect(mockDeleteQuietly.mock.calls).toEqual([['file:///retry.jpg']]);
@@ -946,5 +1068,246 @@ describe('capturing stills', () => {
     });
     expect(save).toHaveBeenCalledWith('jpg', 90);
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('push-to-talk photo beats', () => {
+  const saved = { draftId: 'draft', clipId: 'photo' };
+  const shot = 'file:///raw.jpg';
+  const acquireFocus = jest.fn(async () => {});
+  const discardStill = jest.fn();
+  const saveReviewedPhoto = jest.fn<ReturnType<typeof useRecorder>['saveReviewedPhoto']>();
+  const mark: PhotoMark = { tool: 'text', at: { x: 0.5, y: 0.5 }, color: '#FFFFFF', text: 'Here' };
+  const picture = [
+    { id: 'before', durationMs: 4500, originalFilename: 'before.mp4' },
+    { id: 'photo', durationMs: 3000, originalFilename: 'still.mp4', stillImage: 'photo.jpg' },
+    { id: 'after', durationMs: 2000, originalFilename: 'after.mp4' },
+  ];
+  const audio = (n: number) => 'file:///voice-' + n + '.m4a';
+  let image: string | null;
+  function render(available = true) {
+    mockSlot = 0;
+    mockEffects = [];
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- Same controlled hook harness as above.
+    return usePhotoNarration({ image, acquireFocus, available, discardStill, saveReviewedPhoto });
+  }
+  function contents() {
+    return photoContents(render().voice!.history);
+  }
+  const voices = () => contents().thoughts.map((thought) => thought.uri);
+  async function thought(input: 'hold' | 'tap' = 'hold') {
+    render().press(input);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(render().voice?.phase).toBe('recording');
+    await render().release(input);
+    expect(render().voice?.phase).toBe('ready');
+  }
+  beforeEach(() => {
+    mockVoiceNumber = 0;
+    image = shot;
+    mockSegmentsForDraft.mockReturnValue({ all: () => picture });
+    mockProbe.mockResolvedValue({ durationMs: 1200, audio: {} });
+    mockSaveVoice.mockResolvedValue();
+    mockRenderMarkedPhoto.mockResolvedValue('file:///marked.jpg');
+    saveReviewedPhoto.mockImplementation(async (_, renderImage) => {
+      await renderImage?.();
+      image = null;
+      return saved;
+    });
+    mockJoinPhotoVoice.mockImplementation(async (takes) =>
+      takes.length === 1
+        ? takes[0]
+        : { uri: 'file:///combined.wav', durationMs: takes.length * 1200 },
+    );
+    render();
+    mockEffects.forEach((effect) => effect());
+  });
+
+  it('waits for a press, pauses between thoughts, and attaches just the speech to the exact photo', async () => {
+    expect(mockPrepareVoice).not.toHaveBeenCalled();
+    expect(render().voice?.phase).toBe('ready');
+    await thought();
+    await jest.advanceTimersByTimeAsync(30000);
+    await thought('tap');
+    expect(mockRecordVoice).toHaveBeenCalledTimes(2);
+    expect(mockReleaseVoice).toHaveBeenCalledTimes(2);
+    expect(mockSaveVoice).not.toHaveBeenCalled();
+    expect(saveReviewedPhoto).not.toHaveBeenCalled();
+    const finish = render().done();
+    const duplicate = render().done();
+    const close = render().finalize();
+    expect(render().voice?.phase).toBe('saving');
+    await expect(Promise.all([finish, duplicate, close])).resolves.toEqual([true, true, true]);
+    expect(saveReviewedPhoto).toHaveBeenCalledTimes(1);
+    expect(mockJoinPhotoVoice.mock.calls[0][0].map((t) => t.uri)).toEqual([audio(1), audio(2)]);
+    expect(mockSaveVoice).toHaveBeenCalledTimes(1);
+    expect(mockSaveVoice.mock.calls[0][0]).toMatchObject({
+      draftId: 'draft',
+      stillSegmentId: 'photo',
+      startMs: 4500,
+      recordStartMs: 4500,
+      durationMs: 2400,
+      cacheUri: 'file:///combined.wav',
+      pictureSignature: expect.any(String),
+    });
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([audio(1), audio(2)]);
+    expect(render().voice).toBeNull();
+    image = 'file:///next.jpg';
+    render();
+    render().undo();
+    render().redo();
+    expect(contents()).toEqual({ thoughts: [], marks: [] });
+  });
+
+  it('replaces only the last thought, keeps later drawings, and undoes or redoes one edit at a time', async () => {
+    await thought();
+    await thought();
+    render().draw();
+    render().addMark(mark);
+    render().endDrawing(false);
+    render().retry();
+    expect(render().voice?.replacing).toBe(true);
+    expect(voices()).toEqual([audio(1), audio(2)]);
+    await thought();
+    expect(voices()).toEqual([audio(1), audio(3)]);
+    expect(contents().marks).toEqual([mark]);
+    render().undo();
+    expect(voices()).toEqual([audio(1), audio(2)]);
+    render().undo();
+    expect(contents().marks).toEqual([]);
+    render().redo();
+    render().redo();
+    expect(voices()).toEqual([audio(1), audio(3)]);
+    await render().done();
+    expect(mockRenderMarkedPhoto).toHaveBeenCalledWith(shot, [mark]);
+    expect(mockJoinPhotoVoice.mock.calls[0][0].map((t) => t.uri)).toEqual([audio(1), audio(3)]);
+    expect(mockDeleteQuietly).toHaveBeenCalledWith(audio(2));
+  });
+
+  it('limits drawing history to the open overlay and restores the previous branch on Cancel', async () => {
+    await thought();
+    await thought();
+    render().undo();
+    render().draw();
+    render().redo();
+    render().undo();
+    expect(voices()).toEqual([audio(1)]);
+    render().addMark(mark);
+    render().undo();
+    expect(contents().marks).toEqual([]);
+    render().redo();
+    expect(contents().marks).toEqual([mark]);
+    render().endDrawing(true);
+    render().redo();
+    expect(voices()).toEqual([audio(1), audio(2)]);
+    expect(contents().marks).toEqual([]);
+    render().undo();
+    await thought();
+    render().redo();
+    expect(voices()).toEqual([audio(1), audio(3)]);
+    expect(render().voice?.history.edits).toHaveLength(2);
+  });
+
+  it('allows a marked photo without audio and confirms a destructive retake', async () => {
+    render().draw();
+    render().addMark(mark);
+    render().endDrawing(false);
+    render().retake();
+    expect(render().voice?.confirmRetake).toBe(true);
+    expect(discardStill).not.toHaveBeenCalled();
+    render().cancelRetake();
+    await render().done();
+    expect(mockRenderMarkedPhoto).toHaveBeenCalledWith(shot, [mark]);
+    expect(mockSaveVoice).not.toHaveBeenCalled();
+    expect(mockJoinPhotoVoice).not.toHaveBeenCalled();
+  });
+
+  it('does not start after an early release or let an old touch release end a tap recording', async () => {
+    const original = Promise.withResolvers<void>();
+    acquireFocus.mockReturnValueOnce(original.promise);
+    render().press('hold');
+    await render().release('hold');
+    render().press('tap');
+    await jest.advanceTimersByTimeAsync(0);
+    original.resolve();
+    await render().release('hold');
+    expect(mockPrepareVoice).toHaveBeenCalledTimes(1);
+    expect(mockRecordVoice).toHaveBeenCalledTimes(1);
+    expect(render().voice?.phase).toBe('recording');
+    await render().release('tap');
+    expect(voices()).toEqual([audio(1)]);
+  });
+
+  it('keeps earlier thoughts on interruption, failed replacement, and discarding a live attempt', async () => {
+    await thought();
+    render().retry();
+    render().press('hold');
+    await jest.advanceTimersByTimeAsync(0);
+    mockAppState('inactive');
+    mockAppState('active');
+    await render().release('hold');
+    expect(render().voice?.phase).toBe('ready');
+    expect(voices()).toEqual([audio(1)]);
+    mockProbe.mockResolvedValueOnce({ durationMs: 0 });
+    await thought();
+    expect(voices()).toEqual([audio(1)]);
+    render().press('tap');
+    await jest.advanceTimersByTimeAsync(0);
+    render().retry();
+    expect(voices()).toEqual([audio(1)]);
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([audio(2), audio(3), audio(4)]);
+    await thought();
+    expect(voices()).toEqual([audio(5)]);
+  });
+
+  it('preserves original files across photo and voice failures and retries only missing work', async () => {
+    await thought();
+    await thought();
+    saveReviewedPhoto.mockResolvedValueOnce(null);
+    await expect(render().done()).resolves.toBe(false);
+    expect(render().voice?.phase).toBe('failed');
+    expect(mockDeleteQuietly).not.toHaveBeenCalled();
+    mockSaveVoice.mockRejectedValueOnce(new Error('Disk full'));
+    await expect(render().done()).resolves.toBe(false);
+    expect(render().voice).toMatchObject({ phase: 'failed', saved, error: 'Disk full' });
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual(['file:///combined.wav']);
+    await expect(render().finalize()).resolves.toBe(false);
+    await expect(render(false).done()).resolves.toBe(true);
+    expect(saveReviewedPhoto).toHaveBeenCalledTimes(2);
+    expect(mockRecordVoice).toHaveBeenCalledTimes(2);
+    expect(mockSaveVoice.mock.calls[1]).toEqual(mockSaveVoice.mock.calls[0]);
+    expect(mockDeleteQuietly.mock.calls.flat()).toEqual([
+      'file:///combined.wav',
+      audio(1),
+      audio(2),
+    ]);
+  });
+
+  it('ends an active thought on external exit and holds this beat until a decision', async () => {
+    render().press('tap');
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(render().finalize()).resolves.toBe(false);
+    expect(voices()).toEqual([audio(1)]);
+    expect(mockSaveVoice).not.toHaveBeenCalled();
+    render().retake();
+    render().retake();
+    expect(discardStill).toHaveBeenCalledTimes(1);
+    expect(mockDeleteQuietly).toHaveBeenCalledWith(audio(1));
+  });
+
+  it('keeps the next shot separate when it arrives during the previous audio write', async () => {
+    await thought();
+    const pending = Promise.withResolvers<void>();
+    mockSaveVoice.mockReturnValueOnce(pending.promise);
+    const saving = render().done();
+    await jest.advanceTimersByTimeAsync(0);
+    image = 'file:///next.jpg';
+    expect(render().voice?.image).toBe(shot);
+    pending.resolve();
+    await saving;
+    render();
+    expect(render().voice?.image).toBe(image);
+    expect(voices()).toEqual([]);
+    expect(render().voice?.history.edits).toHaveLength(0);
   });
 });

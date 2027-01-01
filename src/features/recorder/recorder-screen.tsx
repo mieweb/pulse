@@ -38,7 +38,7 @@ import {
 } from '@/features/recorder/camera-controls';
 import recorderStyle from '@/features/recorder/recorder-style.json';
 import { holdsCamera, releaseCamera, takeCamera } from '@/features/recorder/camera-holder';
-import { RecorderMenu, StillReview, StillShortcuts } from './recorder-actions';
+import { PhotoVoiceControls, RecorderMenu, StillShortcuts } from './recorder-actions';
 import { AddMenu } from '@/features/recorder/add-menu';
 import { RecorderRoundButton } from './recorder-round-button';
 import { useFromAnotherPulse } from '@/features/recorder/from-another-pulse';
@@ -60,6 +60,9 @@ import { useAudioFocus } from '@/features/recorder/use-audio-focus';
 import { type MountedRecorder, registerRecorder } from '@/features/recorder/recorder-presence';
 import { useScreenTake } from '@/features/recorder/screen-take';
 import { useRecorder } from '@/features/recorder/use-recorder';
+import { usePhotoNarration } from './use-photo-narration';
+import { photoContents } from './photo-beat';
+import { PhotoMarkup, PhotoMarkupPreview } from './photo-markup';
 import { useRecorderClose } from '@/features/recorder/use-recorder-close';
 import { useRecorderHistory } from '@/features/recorder/use-recorder-history';
 import { RETICLE_SIZE, useFocusReticle } from '@/features/recorder/use-focus-reticle';
@@ -84,6 +87,7 @@ import { TipAnchor } from '@/features/tips/tip-anchor';
 import { TipLayer } from '@/features/tips/tip-callout';
 import { TIPS } from '@/features/tips/tips';
 import { useTip } from '@/features/tips/use-tip';
+import { absolutize } from '@/utils/file-store';
 import { haptics, muteHaptics } from '@/utils/haptics';
 import { userMessage } from '@/utils/user-message';
 
@@ -244,9 +248,13 @@ export function RecorderScreen({
     videoOutput,
     photoOutput,
     savePhoto,
+    saveReviewedPhoto,
     reviewStill,
-    stillPreview,
-    hasPendingStill,
+    reviewNextStill,
+    nextPreview,
+    discardNextStill,
+    stillPreview: reviewImage,
+    hasPendingStill: hasUnsavedPhoto,
     discardStill,
     savingStills,
     getDraftId,
@@ -270,7 +278,7 @@ export function RecorderScreen({
     onCameraRemount,
     onSessionConfigured,
     toggleRecording,
-    finalizeRecording,
+    finalizeRecording: finalizeCamera,
     ensureDraft,
     insertAnchor,
     setInsertAnchor,
@@ -377,7 +385,37 @@ export function RecorderScreen({
   const screenHere = screenLive && screen.draftId != null && screen.draftId === draftId;
   const screenStartingHere = screen.starting && !screenLive && screen.draftId === draftId;
   const micOff = muted || screenLive;
-  const takeBusy = isRecording || screenLive;
+  const [focused, setFocused] = useState(true);
+  const { acquire: acquireFocus, release: releaseFocus } = useAudioFocus();
+  const canNarrate = focused && appActive && permissions.micGranted && !callActive && !screenLive;
+  const narration = usePhotoNarration({
+    image: reviewImage,
+    acquireFocus,
+    available: canNarrate,
+    saveReviewedPhoto,
+    discardStill,
+  });
+  const { voice } = narration;
+  const savedImage =
+    voice?.saved && segments.find((row) => row.id === voice.saved?.clipId)?.stillImage;
+  const photoHistory = voice?.history;
+  const marks = useMemo(
+    () => (photoHistory ? photoContents(photoHistory).marks : []),
+    [photoHistory],
+  );
+  const stillPreview = savedImage ? absolutize(savedImage) : (voice?.image ?? reviewImage);
+  // Keep the strip locked while the previous take saves, but give the shutter back.
+  const displayedPhoto =
+    voice?.phase === 'saving'
+      ? (nextPreview ?? (reviewImage !== voice.image ? reviewImage : null))
+      : stillPreview;
+  const takeBusy = isRecording || screenLive || !!voice;
+  const hasPendingStill = () => hasUnsavedPhoto() || narration.pending();
+  const finalizeRecording = async () => {
+    // A pending review stays on screen. An accepted beat must finish saving before exit.
+    const [cameraDone, voiceDone] = await Promise.all([finalizeCamera(), narration.finalize()]);
+    return cameraDone && voiceDone;
+  };
   const ScreenStopPill = screenCapture?.StopPill;
   const recordScreen = () => {
     if (isRecording || isImporting || savingStills || screenLive || screen.importing) return;
@@ -386,7 +424,6 @@ export function RecorderScreen({
 
   // While the editor or Export is presented over this one, the recorder is unfocused — drop the
   // camera session so it isn't capturing (and burning power) behind the modal. Restored on return.
-  const [focused, setFocused] = useState(true);
   useScreenFocusEffect(
     useCallback(() => {
       if (draftId) onProjectFocus?.(draftId);
@@ -510,12 +547,22 @@ export function RecorderScreen({
   // Destructured because useAudioFocus() returns a fresh object each render — depending on
   // the stable acquire/release callbacks (not the object) keeps the effect from re-running
   // (and re-applying the session config) on every render.
-  const { acquire: acquireFocus, release: releaseFocus } = useAudioFocus();
+  const voiceUsingMic = !!voice?.input;
   useEffect(() => {
-    const shouldHold = focused && appActive && !micOff && !callActive && prefsReady;
+    const shouldHold =
+      focused && appActive && (!micOff || voiceUsingMic) && !callActive && prefsReady;
     if (shouldHold) void acquireFocus();
     else void releaseFocus();
-  }, [focused, appActive, micOff, callActive, prefsReady, acquireFocus, releaseFocus]);
+  }, [
+    focused,
+    appActive,
+    micOff,
+    voiceUsingMic,
+    callActive,
+    prefsReady,
+    acquireFocus,
+    releaseFocus,
+  ]);
   useEffect(() => () => void releaseFocus(), [releaseFocus]);
 
   // Audio handoff: back from a screen that played video (the editor sets a playback session), or
@@ -531,7 +578,7 @@ export function RecorderScreen({
   // restart video-only, and a category can't break a session with no mic input.
   const [audioHandoff, setAudioHandoff] = useState(false);
   // Back on screen, or the mic back from a screen take.
-  const cameraWanted = focused && !screenLive;
+  const cameraWanted = focused && !screenLive && !voiceUsingMic;
   const [wasWanted, setWasWanted] = useState(cameraWanted);
   if (wasWanted !== cameraWanted) {
     setWasWanted(cameraWanted);
@@ -544,6 +591,9 @@ export function RecorderScreen({
   const [cameraHolder] = useState(() => ({}));
   const [cameraKey, setCameraKey] = useState(0);
   const [cameraViewTag, setCameraViewTag] = useState<number>();
+  // Android captures the current preview bitmap. The session can still report ready while
+  // returning from a paused photo review, before CameraX has a new frame to capture.
+  const [previewing, setPreviewing] = useState(Platform.OS !== 'android');
   useEffect(() => takeCamera(cameraHolder), [cameraHolder, cameraKey]);
   useEffect(() => () => releaseCamera(cameraHolder), [cameraHolder]);
   const [wasFocused, setWasFocused] = useState(focused);
@@ -900,7 +950,8 @@ export function RecorderScreen({
     (appActive || isRecording) &&
     !recovering &&
     !anotherPulse.open &&
-    !stillPreview;
+    // Bring the viewfinder back while the audio and picture length commit.
+    !displayedPhoto;
 
   const historyDisabled =
     history.busy ||
@@ -940,10 +991,10 @@ export function RecorderScreen({
     });
   };
 
+  const photoReady = Boolean(device) && cameraReady && cameraActive && previewing;
   const canCaptureStill =
-    Boolean(device) &&
+    photoReady &&
     recordEnabled &&
-    cameraActive &&
     appActive &&
     !takeBusy &&
     !savingStills &&
@@ -951,17 +1002,6 @@ export function RecorderScreen({
     !screen.importing &&
     !screen.starting &&
     !startQueued;
-  // Both the quick shortcut and photo review must narrate the exact beat just saved.
-  const narratePhoto = () => {
-    void savePhoto(({ draftId, clipId }, stillRequested) => {
-      if (!mounted.current?.focused()) return;
-      open(() => {
-        // A shell exit can also arrive while open() flushes earlier draft writes.
-        if (stillRequested()) onEdit(draftId, { clipId, voiceover: true });
-        else opening.current = false;
-      });
-    });
-  };
   const takeStill = (action: 'review' | 'save' | 'narrate') => {
     // A hold remains available during a screen take or import, even when a photo must wait.
     if (action === 'review' && !canCaptureStill && !opening.current && !recordingShownNow()) {
@@ -981,11 +1021,12 @@ export function RecorderScreen({
     )
       return;
     haptics.tap();
-    if (action === 'review') {
+    // The shutter and both narration shortcuts open directly on Hold to talk.
+    if (action === 'save') void savePhoto();
+    else {
       setPanel(null);
       void reviewStill();
-    } else if (action === 'narrate') narratePhoto();
-    else void savePhoto();
+    }
   };
   const videoLive = (isRecording && recordStoppedAt == null) || startQueued;
   const showMore = panel === 'more' && !videoLive && !dragging;
@@ -1052,6 +1093,8 @@ export function RecorderScreen({
           // device support so it never throws; tap-to-focus stays snappy via `responsiveness`.
           enableSmoothAutoFocus={device?.supportsSmoothAutoFocus ?? false}
           onConfigured={onSessionConfigured}
+          onPreviewStarted={Platform.OS === 'android' ? () => setPreviewing(true) : undefined}
+          onPreviewStopped={Platform.OS === 'android' ? () => setPreviewing(false) : undefined}
           onStarted={() => {
             onCameraReady();
             // The capture session reconfigures the app's audio session as it starts, after the
@@ -1101,19 +1144,27 @@ export function RecorderScreen({
         <View style={StyleSheet.absoluteFill} />
       </GestureDetector>
 
-      {stillPreview && (
-        <Image
-          source={{ uri: stillPreview }}
-          cachePolicy="none"
-          style={[StyleSheet.absoluteFill, styles.fill]}
-          contentFit="contain"
-        />
-      )}
+      {displayedPhoto &&
+        !voice?.drawingStart &&
+        (marks.length && voice?.phase !== 'saving' && !voice?.saved ? (
+          <PhotoMarkupPreview key={displayedPhoto} image={displayedPhoto} marks={marks} />
+        ) : (
+          <Image
+            source={{ uri: displayedPhoto }}
+            cachePolicy="none"
+            style={[StyleSheet.absoluteFill, styles.fill]}
+            contentFit="contain"
+          />
+        ))}
 
       {/* Focus reticle — driven imperatively by onFocus; pointer-transparent. */}
       <Animated.View pointerEvents="none" style={[styles.reticle, reticleStyle]} />
 
-      <View style={[StyleSheet.absoluteFill, styles.overlay]} pointerEvents="box-none">
+      <View
+        style={[StyleSheet.absoluteFill, styles.overlay]}
+        pointerEvents={voice?.drawingStart ? 'none' : 'box-none'}
+        accessibilityElementsHidden={!!voice?.drawingStart}
+        importantForAccessibility={voice?.drawingStart ? 'no-hide-descendants' : 'auto'}>
         {/* The top band, from the window's top: measured so toasts keep clear of it. */}
         <View
           pointerEvents="box-none"
@@ -1244,17 +1295,27 @@ export function RecorderScreen({
               )}
             </View>
           )}
-          {stillPreview ? (
+          {voice ? (
             <View style={styles.review}>
-              <StillReview
-                saving={savingStills}
+              <PhotoVoiceControls
+                voice={voice}
+                narration={narration}
+                onPhoto={
+                  voice.phase === 'saving' && !displayedPhoto && photoReady
+                    ? () => {
+                        if (!opening.current && diskAllowsTake()) void reviewNextStill(voice.image);
+                      }
+                    : undefined
+                }
+                onRetake={
+                  voice.phase === 'saving' && displayedPhoto
+                    ? () => discardNextStill(displayedPhoto)
+                    : undefined
+                }
                 onClose={handleClose}
-                onRetake={discardStill}
-                onNarrate={narratePhoto}
-                onDone={() => void savePhoto()}
               />
             </View>
-          ) : showMore ? (
+          ) : stillPreview ? null : showMore ? (
             <RecorderMenu
               onRecord={recordEnabled && !savingStills ? startVideo : undefined}
               onEdit={
@@ -1343,7 +1404,7 @@ export function RecorderScreen({
               their children as the scale resets during navigation to Edit. */}
           <View
             collapsable={false}
-            style={[styles.strip, videoLive && styles.hidden]}
+            style={[styles.strip, videoLive && styles.hidden, !!voice && styles.duringReview]}
             pointerEvents={stripLocked ? 'none' : 'box-none'}
             accessibilityElementsHidden={stripLocked}
             importantForAccessibility={stripLocked ? 'no-hide-descendants' : 'auto'}>
@@ -1392,7 +1453,7 @@ export function RecorderScreen({
           </View>
           <View
             collapsable={false}
-            style={[styles.commands, !!stillPreview && styles.hidden]}
+            style={[styles.commands, !!stillPreview && styles.duringReview]}
             pointerEvents={stillPreview ? 'none' : 'box-none'}
             accessibilityElementsHidden={!!stillPreview}
             importantForAccessibility={stillPreview ? 'no-hide-descendants' : 'auto'}>
@@ -1444,6 +1505,18 @@ export function RecorderScreen({
         </View>
       </View>
 
+      {voice?.drawingStart && (
+        <PhotoMarkup
+          key={voice.image}
+          image={voice.image}
+          marks={marks}
+          onAdd={narration.addMark}
+          onUndo={voice.history.cursor > voice.drawingStart.cursor ? narration.undo : undefined}
+          onRedo={voice.history.cursor < voice.history.edits.length ? narration.redo : undefined}
+          onDone={() => narration.endDrawing(false)}
+          onCancel={() => narration.endDrawing(true)}
+        />
+      )}
       {anotherPulse.sheet}
       {/* Over everything: the recorder's tips are callouts, which leave the shutter tappable. */}
       <TipLayer />
@@ -1492,7 +1565,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   bottom: { alignItems: 'center', gap: RECORD_BAR_GAP },
+  duringReview: { display: 'none' },
   review: {
+    width: '100%',
     minHeight: RECORD_BUTTON_SIZE,
     justifyContent: 'center',
     paddingHorizontal: Spacing.two,

@@ -301,14 +301,25 @@ The shared files, proposals and membership stay intact. Keep all original media 
 
 ## Captured still beats
 
-Tapping the recorder shutter keeps a temporary photo and its insertion point for review.
-**Retake** discards the file without adding a beat or an Undo step. **Done** and **Record voice**
-save the photo at that insertion point. If saving fails, the photo stays available for retry.
-A pairing link or a normal PulseKit close waits for the save and leaves the review open
-if the photo still needs a decision. An explicit [host discard](embedding/contract.md#closeoptions)
-still ends the flow.
-**Record voice** opens narration on the saved beat, which stays in the draft even if the user
-closes narration without recording.
+The shutter holds a temporary photo and its insertion point for review. Each press of
+**Hold to talk** records a temporary thought. The camera keeps those files and a local
+history of thoughts, replacements and marks for this exposure. **Retry** replaces the
+latest thought only after a new recording succeeds. **Retake** discards the exposure
+and its edits without adding a draft Undo step. Until **Done**, these edits are temporary
+and cannot be recovered after process termination.
+
+**Done** commits a marked JPEG when there are drawings, or the original photo otherwise.
+The saved JPEG is the source for the cover, silent movie and any later extensions.
+The camera joins the chosen thoughts into [one narration take](voiceover.md#capture-and-synchronization)
+and attaches it to the saved clip ID. A failure before insertion keeps the original
+exposure. A failed audio write keeps the thought files and saved clip ID so **Retry save**
+cannot insert a duplicate photo. On completion the camera releases temporary files,
+including any thoughts held for Redo.
+
+The shutter can hold one more exposure for review while the previous save finishes.
+Retaking that second photo leaves the first save intact. A pairing link or a normal
+PulseKit close waits for an active save and leaves the recorder open for an undecided
+photo or retry. An explicit [host discard](embedding/contract.md#closeoptions) ends the flow.
 
 New camera stills and imported photos keep their source image in `segments.still_image` (migration 0032) and a silent
 MP4 in `original_filename`. Its initial timeline duration is three seconds. A saved still
@@ -888,7 +899,7 @@ native UI checks and screenshots are in the [Summary verification record](../scr
 
 ## Voiceover takes
 
-The editor’s **+ → Narrate** action stores narration as independent draft-level audio takes with source
+The camera and the editor’s **+ → Narrate** action store independent draft-level audio takes with source
 trims. Migration `0023`, whole-take Undo, full-draft transfer
 and recovery behavior are described in [voiceover.md](voiceover.md). Migration `0027` binds whole recordings, including any source hidden by a
 later correction, to the original beats’ picture windows. Split descendants share their beat’s

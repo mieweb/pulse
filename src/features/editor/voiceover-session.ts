@@ -9,13 +9,13 @@ export type VoiceoverFailure = {
   recordStartMs?: number;
 };
 
-type Ports = {
+type Ports<Take> = {
   prepare: () => Promise<void>;
   start: () => Promise<void | number>;
-  stop: () => Promise<VoiceoverTake>;
+  stop: () => Promise<Take>;
   cancel: () => void;
-  save: (take: VoiceoverTake, recordStartMs: number) => Promise<void>;
-  discard?: (take: VoiceoverTake) => void;
+  save: (take: Take, recordStartMs: number) => Promise<void>;
+  discard?: (take: Take) => void;
   changed: (phase: VoiceoverPhase, failure?: VoiceoverFailure) => void;
 };
 
@@ -24,17 +24,17 @@ type Ports = {
  * workflow until the take is durable; a failed save can be retried without recording again.
  * An interruption invalidates a pending start/stop, so it cannot commit a canceled take.
  */
-export class VoiceoverSession {
+export class VoiceoverSession<Take = VoiceoverTake> {
   phase: VoiceoverPhase = 'preparing';
   private generation = 0;
   private held = false;
   private startTask: Promise<void> | null = null;
   private finishTask: Promise<void> | null = null;
   private recordStartMs = 0;
-  private unsaved: { take: VoiceoverTake; recordStartMs: number } | null = null;
+  private unsaved: { take: Take; recordStartMs: number } | null = null;
   private prepared = false;
 
-  constructor(private readonly ports: Ports) {}
+  constructor(private readonly ports: Ports<Take>) {}
 
   private change(phase: VoiceoverPhase, failure?: VoiceoverFailure) {
     this.phase = phase;

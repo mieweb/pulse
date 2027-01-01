@@ -42,9 +42,7 @@ export type RecorderCloseResult = {
  * Play carries the visible order so an editor underneath can wait for its live rows.
  */
 export type RecorderEditAt =
-  | { clipId: string; voiceover?: true }
-  | { play: true; clipIds: readonly string[] }
-  | { anchor: ClipAnchor };
+  { clipId: string } | { play: true; clipIds: readonly string[] } | { anchor: ClipAnchor };
 
 export type HardwareShutterProps = {
   holdDurationMs: number;

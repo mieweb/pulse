@@ -21,8 +21,6 @@ export type EditorScreenProps = {
   draftId: string;
   /** Opens paused at this clip's start, the timeline fitted to it (a clip tapped in the recorder). */
   clipId?: string;
-  /** Open Voiceover for this captured still as soon as its picture is ready. */
-  narrateStillId?: string;
   /** Recorder Play starts from the beginning once the native preview is ready. */
   playOnOpen?: boolean;
   /** Open a saved reply in the full-screen preview, keeping its editor a tap away. */

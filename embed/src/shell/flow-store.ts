@@ -22,7 +22,6 @@ export type StackItem = {
   screen: FlowScreen;
   /** The editor opens on this clip (a clip tapped in the recorder, or the edit entry's clipId). */
   clipId?: string;
-  narrateStillId?: string;
   playOnOpen?: boolean;
   /**
    * A recorder: its insert cursor starts here (the editor's "Record a clip here"). An editor: it
@@ -32,7 +31,7 @@ export type StackItem = {
 };
 
 /** What a screen pushed by an event opens with. */
-export type PushedWith = Pick<StackItem, 'clipId' | 'anchor' | 'narrateStillId' | 'playOnOpen'>;
+export type PushedWith = Pick<StackItem, 'clipId' | 'anchor' | 'playOnOpen'>;
 
 export type FlowSnapshot = { readonly state: FlowState; readonly items: readonly StackItem[] };
 
@@ -45,7 +44,7 @@ export function stackItems(
   prev: readonly StackItem[],
   stack: readonly FlowScreen[],
   newKey: (screen: FlowScreen) => string,
-  { clipId, anchor, narrateStillId, playOnOpen }: PushedWith = {},
+  { clipId, anchor, playOnOpen }: PushedWith = {},
 ): StackItem[] {
   let kept = 0;
   while (kept < prev.length && kept < stack.length && prev[kept].screen === stack[kept]) kept++;
@@ -55,7 +54,6 @@ export function stackItems(
       key: newKey(screen),
       screen,
       ...(screen === 'editor' && clipId ? { clipId } : null),
-      ...(screen === 'editor' && narrateStillId ? { narrateStillId } : null),
       ...(screen === 'editor' && playOnOpen ? { playOnOpen } : null),
       ...((screen === 'recorder' || (screen === 'editor' && !clipId)) && anchor
         ? { anchor }
@@ -131,7 +129,7 @@ export function createFlowStore(opts: {
         const at = event.at;
         if ('anchor' in at) pushed = { anchor: at.anchor };
         else if ('play' in at) pushed = { playOnOpen: true };
-        else pushed = { clipId: at.clipId, narrateStillId: at.voiceover ? at.clipId : undefined };
+        else pushed = { clipId: at.clipId };
       }
       const items =
         state.stack === snapshot.state.stack
