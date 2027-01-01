@@ -12,20 +12,28 @@ import { canNarrateStill, segmentOffsets, voiceoverPictureSignature } from '@/ut
 import { userMessage } from '@/utils/user-message';
 
 import CallDetector from '../../../modules/expo-call-detector/src/CallDetectorModule';
-import type { NarratedPhoto, SavedPhoto } from './use-recorder';
+import { joinPhotoVoice, type PhotoVoiceTake } from './join-photo-voice';
+import { addPhotoEdit, emptyPhotoHistory, photoContents, type PhotoHistory } from './photo-beat';
+import type { PhotoMark } from './photo-markup-model';
+import { renderMarkedPhoto } from './photo-markup-render';
+import type { SavedPhoto, useRecorder } from './use-recorder';
 
-type Capture = { uri: string; durationMs: number };
+type Input = 'hold' | 'tap';
 export type PhotoVoice = {
   image: string;
-  clipId?: string;
-  phase: 'starting' | 'recording' | 'stopping' | 'saving' | 'failed';
+  phase: 'ready' | 'starting' | 'recording' | 'stopping' | 'saving' | 'failed';
   startedAt: number | null;
+  input?: Input;
+  history: PhotoHistory;
+  drawingStart?: PhotoHistory;
+  replacing: boolean;
+  confirmRetake?: boolean;
   error?: string;
-  retrySave: boolean;
+  saved?: SavedPhoto;
 };
 
 // The strip can be a render behind the write, and a new photo can be in the middle of the draft.
-function saveNarration({ draftId, clipId }: SavedPhoto, take: Capture) {
+function saveNarration({ draftId, clipId }: SavedPhoto, take: PhotoVoiceTake) {
   return trackAtomicDraftWrite(draftId, async () => {
     const rows = segmentsForDraft(draftId).all();
     const index = rows.findIndex((row) => row.id === clipId && canNarrateStill(row));
@@ -43,17 +51,46 @@ function saveNarration({ draftId, clipId }: SavedPhoto, take: Capture) {
   });
 }
 
-/** A still needs no player, timeline build or seek. Record one file against the saved photo. */
-export function usePhotoNarration(acquireFocus: () => Promise<void>, available: boolean) {
+type Options = Pick<ReturnType<typeof useRecorder>, 'saveReviewedPhoto' | 'discardStill'> & {
+  image: string | null;
+  acquireFocus: () => Promise<void>;
+  available: boolean;
+};
+
+/** Each press produces one temporary thought. Only Done publishes this beat to the draft. */
+export function usePhotoNarration({
+  image,
+  acquireFocus,
+  available,
+  saveReviewedPhoto,
+  discardStill,
+}: Options) {
   const [voice, setVoice] = useState<PhotoVoice | null>(null);
-  const availableNow = useRef(available);
-  const active = useRef<VoiceoverSession<Capture> | null>(null);
+  const current = useRef<PhotoVoice | null>(null);
+  const recording = useRef<VoiceoverSession<PhotoVoiceTake> | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
+  const files = useRef(new Set<string>());
+
+  function show(next: PhotoVoice | null) {
+    current.current = next;
+    setVoice(next);
+  }
+
+  function change(values: Partial<PhotoVoice>) {
+    const beat = current.current;
+    if (beat) show({ ...beat, ...values });
+  }
+
+  function cleanFiles() {
+    for (const uri of files.current) deleteQuietly(uri);
+    files.current.clear();
+  }
 
   function interrupt() {
-    const session = active.current;
-    if (session && session.phase !== 'saving' && session.phase !== 'failed')
+    const session = recording.current;
+    if (session && session.phase !== 'saving')
       session.interrupt(
-        new Error('Recording interrupted. Try again when the microphone is available.'),
+        new Error('Recording interrupted. Hold to talk when the microphone is available.'),
       );
   }
 
@@ -63,37 +100,38 @@ export function usePhotoNarration(acquireFocus: () => Promise<void>, available: 
     });
     return () => {
       sub.remove();
-      active.current?.dispose();
-      active.current = null;
+      recording.current?.dispose();
+      recording.current = null;
+      current.current = null;
+      // An already accepted beat may still be joining its audio when the host unmounts.
+      if (saving.current) void saving.current.then(cleanFiles);
+      else cleanFiles();
     };
   }, []);
   useLayoutEffect(() => {
-    availableNow.current = available;
     if (!available) interrupt();
   }, [available]);
+  useLayoutEffect(() => {
+    // A second photo can already be exposed when the first save completes.
+    if (image && !current.current)
+      show({
+        image,
+        phase: 'ready',
+        history: emptyPhotoHistory,
+        startedAt: null,
+        replacing: false,
+      });
+  }, [image, voice?.image]);
 
-  function dismiss() {
-    active.current?.dispose();
-    active.current = null;
-    setVoice(null);
-  }
-
-  function begin(photo: NarratedPhoto) {
-    if (active.current) return;
-    const { image } = photo;
-    let clipId: string | undefined;
-    // The temporary exposure is deleted on commit. Use the saved image for any later
-    // preview, including when a photo retry succeeds but writing the narration fails.
-    const rememberPhoto = async (commit: NarratedPhoto['saving']) => {
-      const beat = await commit;
-      clipId = beat?.clipId;
-      return beat;
-    };
-    let saving: NarratedPhoto['saving'] | null = rememberPhoto(photo.saving);
+  function press(input: Input) {
+    const beat = current.current;
+    if (!beat || beat.phase !== 'ready' || beat.drawingStart || recording.current) return;
+    if (!available || CallDetector.isCallActive() || AppState.currentState !== 'active') {
+      change({ error: 'Microphone unavailable. Try again when it’s free.' });
+      return;
+    }
     let mic: AudioRecorder | null = null;
-    let preparation = 0;
     const cancel = () => {
-      preparation++;
       if (!mic) return;
       const recorder = mic;
       mic = null;
@@ -101,17 +139,10 @@ export function usePhotoNarration(acquireFocus: () => Promise<void>, available: 
       recorder.release();
       if (uri) deleteQuietly(uri);
     };
-    const session: VoiceoverSession<Capture> = new VoiceoverSession<Capture>({
+    const session: VoiceoverSession<PhotoVoiceTake> = new VoiceoverSession<PhotoVoiceTake>({
       prepare: async () => {
-        if (
-          !availableNow.current ||
-          CallDetector.isCallActive() ||
-          AppState.currentState !== 'active'
-        )
-          throw new Error('The microphone is unavailable. Try again when it’s free.');
-        const attempt = ++preparation;
         await acquireFocus();
-        if (attempt !== preparation) return;
+        if (recording.current !== session) return;
         const preset = RecordingPresets.HIGH_QUALITY;
         // eslint-disable-next-line import/namespace -- Expo re-exports a typed native module.
         const recorder = new AudioModule.AudioRecorder({
@@ -135,7 +166,6 @@ export function usePhotoNarration(acquireFocus: () => Promise<void>, available: 
         const uri = recorder.uri;
         await recorder.stop();
         if (!uri) throw new Error('No audio was recorded.');
-        // Expo resets its clock at Stop. Use the actual file, including for short Android takes.
         const { audio, durationMs } = await probe(uri);
         if (!audio || !(durationMs > 0)) throw new Error('No audio was recorded.');
         if (recorder === mic) {
@@ -147,71 +177,194 @@ export function usePhotoNarration(acquireFocus: () => Promise<void>, available: 
       cancel,
       discard: (take) => deleteQuietly(take.uri),
       save: async (take) => {
-        // Resume the camera as soon as native capture releases the mic, even on a long resize.
-        setVoice({ image, phase: 'saving', startedAt: null, retrySave: false });
-        const beat = await (saving ??= rememberPhoto(photo.retry()));
-        if (!beat) {
-          saving = null;
-          throw new Error('Couldn’t save the photo. Retry to keep the photo and voice together.');
-        }
-        await saveNarration(beat, take);
+        files.current.add(take.uri);
+        change({
+          history: addPhotoEdit(beat.history, { kind: 'voice', take, replace: beat.replacing }),
+          replacing: false,
+        });
       },
       changed: (phase, failure) => {
-        if (active.current !== session || phase === 'ready') return;
-        if (phase === 'failed') cancel();
-        setVoice({
-          image,
-          clipId,
+        if (recording.current !== session || phase === 'ready') return;
+        if (phase === 'failed') {
+          cancel();
+          recording.current = null;
+          change({
+            phase: 'ready',
+            input: undefined,
+            startedAt: null,
+            error: userMessage(
+              failure?.cause,
+              'Couldn’t record. Hold to try again.',
+              'photo narration',
+            ),
+          });
+          return;
+        }
+        change({
+          input,
+          error: undefined,
           phase: phase === 'preparing' ? 'starting' : phase === 'saving' ? 'stopping' : phase,
           startedAt: phase === 'recording' ? Date.now() : null,
-          error: failure
-            ? userMessage(
-                failure.cause,
-                session.canRetrySave
-                  ? 'Couldn’t save your voice. Retry to keep this recording.'
-                  : 'Couldn’t record narration. Try again.',
-                'photo narration',
-              )
-            : undefined,
-          retrySave: session.canRetrySave,
         });
       },
     });
-    active.current = session;
+    recording.current = session;
     void session.prepare().then(() => {
-      if (active.current === session) session.press(0);
+      if (recording.current === session) session.press(0);
     });
   }
 
-  async function finish() {
-    const session = active.current;
-    if (!session) return true;
-    if (session.phase === 'preparing' || session.phase === 'starting') dismiss();
-    else {
-      await session.release();
-      if (active.current === session && session.phase === 'ready') dismiss();
-    }
-    return !active.current;
+  async function release(input?: Input) {
+    const session = recording.current;
+    if (!session || (input && current.current?.input !== input)) return;
+    // Lifting before native preparation finishes must never start recording later.
+    if (session.phase === 'preparing') session.dispose();
+    else await session.release();
+    if (recording.current !== session) return;
+    recording.current = null;
+    change({ phase: 'ready', input: undefined, startedAt: null });
   }
 
-  async function retry() {
-    const session = active.current;
-    if (session?.phase !== 'failed' || (!session.canRetrySave && !availableNow.current)) return;
-    const saving = session.canRetrySave;
-    await session.retry();
-    if (active.current !== session) return;
-    if (saving) await finish();
-    else session.press(0);
+  function retry() {
+    const beat = current.current;
+    if (!beat || beat.drawingStart) return;
+    if (beat.phase === 'recording' || beat.phase === 'starting') {
+      recording.current?.dispose();
+      recording.current = null;
+      change({ phase: 'ready', input: undefined, startedAt: null });
+    } else if (beat.phase === 'ready' && photoContents(beat.history).thoughts.length) {
+      change({ replacing: !beat.replacing, error: undefined });
+    }
+  }
+
+  function step(delta: -1 | 1) {
+    const beat = current.current;
+    if (!beat || beat.phase !== 'ready') return;
+    const { history, drawingStart } = beat;
+    const cursor = history.cursor + delta;
+    if (cursor < (drawingStart?.cursor ?? 0) || cursor > history.edits.length) return;
+    change({ history: { ...history, cursor }, replacing: false, error: undefined });
+  }
+
+  function draw() {
+    const beat = current.current;
+    if (beat?.phase !== 'ready') return;
+    const { history } = beat;
+    // A drawing session can only redo its own strokes. Cancel restores the old redo branch too.
+    change({
+      drawingStart: history,
+      history: { cursor: history.cursor, edits: history.edits.slice(0, history.cursor) },
+      replacing: false,
+      error: undefined,
+    });
+  }
+  function addMark(mark: PhotoMark) {
+    const beat = current.current;
+    if (beat?.drawingStart) change({ history: addPhotoEdit(beat.history, { kind: 'mark', mark }) });
+  }
+  function endDrawing(cancel: boolean) {
+    const beat = current.current;
+    if (beat?.drawingStart)
+      change({
+        history:
+          cancel || beat.history.cursor === beat.drawingStart.cursor
+            ? beat.drawingStart
+            : beat.history,
+        drawingStart: undefined,
+      });
+  }
+
+  async function save(beat: PhotoVoice) {
+    const { thoughts, marks } = photoContents(beat.history);
+    let saved = beat.saved;
+    try {
+      saved ??=
+        (await saveReviewedPhoto(
+          beat.image,
+          marks.length ? () => renderMarkedPhoto(beat.image, marks) : undefined,
+        )) ?? undefined;
+      if (!saved) throw new Error('Couldn’t save the photo. Retry to keep your edits.');
+      if (thoughts.length) {
+        const take = await joinPhotoVoice(thoughts);
+        try {
+          await saveNarration(saved, take);
+          files.current.delete(take.uri); // addVoiceoverTake consumed this cache file.
+        } catch (error) {
+          // A retry can recreate the combined WAV from the original thoughts.
+          if (thoughts.length > 1) deleteQuietly(take.uri);
+          throw error;
+        }
+      }
+      cleanFiles();
+      if (current.current) show(null);
+      return true;
+    } catch (error) {
+      change({
+        phase: 'failed',
+        saved,
+        error: userMessage(
+          error,
+          'Couldn’t save. Retry to keep your recording.',
+          'save photo beat',
+        ),
+      });
+      return false;
+    } finally {
+      saving.current = null;
+    }
+  }
+
+  function done() {
+    if (saving.current) return saving.current;
+    const beat = current.current;
+    if (!beat || beat.drawingStart || (beat.phase !== 'ready' && beat.phase !== 'failed')) return;
+    change({ phase: 'saving', error: undefined, replacing: false });
+    return (saving.current = save(beat));
+  }
+
+  function retake() {
+    const beat = current.current;
+    if (!beat || beat.phase !== 'ready' || beat.drawingStart) return;
+    if (beat.history.edits.length && !beat.confirmRetake) {
+      change({ confirmRetake: true });
+      return;
+    }
+    discardStill();
+    cleanFiles();
+    show(null);
+  }
+
+  function leaveFailure() {
+    const beat = current.current;
+    if (beat?.phase !== 'failed') return;
+    if (beat.saved) {
+      cleanFiles();
+      show(null);
+    } else change({ phase: 'ready', error: undefined });
+  }
+
+  // External exits may wait for Done, but must not accept an undecided review.
+  async function finalize() {
+    if (saving.current) return saving.current;
+    if (recording.current) await release();
+    return current.current === null;
   }
 
   return {
     voice,
-    begin,
-    finish,
+    press,
+    release,
     retry,
-    pending: () => active.current !== null,
-    cancel: () => {
-      if (active.current?.phase !== 'saving') dismiss();
-    },
+    done,
+    retake,
+    leaveFailure,
+    finalize,
+    draw,
+    addMark,
+    endDrawing,
+    pending: () => current.current !== null,
+    cancelRetake: () => change({ confirmRetake: false }),
+    undo: () => step(-1),
+    redo: () => step(1),
   };
 }

@@ -7,18 +7,33 @@ See [#224](https://github.com/mieweb/pulse/issues/224) and [#345](https://github
 
 ## Narrating a camera still
 
-Tap the shutter, then **Record voice**. The photo stays on screen and recording starts
-automatically. Speak when **Recording…** appears. **Stop** saves the take, fits the photo
-to your voice and returns to the camera. If you see **Saving voice…**, you can already
-tap **Take a photo**. The next photo waits in review until the previous save finishes.
+Tap the shutter. Press **Hold to talk**, speak when **Recording…** appears, and release
+to pause. Keep the same photo on screen while you think. Hold again to add another
+thought. Pulse joins your thoughts in order and leaves out the time between presses.
+You can also tap **Start** and **Stop** for each thought. Both **+ → Capture still and narrate**
+and **More → Tools → Capture & narrate** open these controls.
 
-**Cancel** drops the voice recording and keeps the photo. If a save fails, **Retry save**
-uses the same recording. After an interruption, **Try again** starts a new recording.
-To skip review, use **+ → Capture still and narrate** or **More → Tools → Capture & narrate**.
+- **Retry** while paused lets you replace the last thought. Hold and speak again, or tap
+  **Keep** to leave it alone. The original survives until you finish a replacement.
+  During a recording, **Retry** discards the unfinished attempt.
+- **Undo** and **Redo** step through speech, replacements and drawings on this photo only.
+  **Retake** discards the whole photo after you confirm any edits.
+- **Done** saves this beat and brings the camera back. You can take the next photo while
+  the previous one saves. If a save fails, **Retry save** uses the recording you already made.
+  A photo without speech lasts three seconds.
 
-For a photo without narration, choose **Done** in review to keep it as a three-second beat.
-**Retake** discards the unsaved shot. These camera actions leave the editor’s narration
-timing preference alone.
+### Drawing on a photo
+
+Tap **Draw** before or between thoughts. Pick a color and use the pen, translucent
+highlighter, circle, arrow or text tool. Drag to draw, tap to place a shape, or tap
+the photo with the text tool selected and type a label. Labels wrap and shrink to fit
+and have a light or dark shadow for contrast. The target button lets you position
+marks with arrow buttons instead of dragging.
+
+**Done** in Draw returns to the recording controls. **Cancel** removes the changes
+from this visit to Draw. The photo’s **Done** saves the marks as part of the picture.
+They appear for the whole beat in the editor and exported video. Individual marks
+and thoughts are editable until you save the photo.
 
 ## Narrating in the editor
 
@@ -272,9 +287,10 @@ steps, field meanings and limits of those measurements.
 
 ## Capture and synchronization
 
-In the camera, Pulse records mono AAC in an M4A file while the photo converts. It measures
-the finished audio file and anchors the take to the start of that exact photo, even when
-the photo was inserted between other clips. See [captured still beats](persistence.md#captured-still-beats).
+The camera records each press as mono AAC. A single thought keeps its M4A file.
+For multiple thoughts, Pulse decodes each file in order and writes a single mono
+44.1 kHz WAV. Its sample count determines the duration. The take starts on the exact
+saved photo, even when inserted between clips. See [captured still beats](persistence.md#captured-still-beats).
 
 In the editor, the native microphone is prepared before enabling the hold control and stays warm between takes.
 The native player and timestamped input samples share the host clock. A press starts playback

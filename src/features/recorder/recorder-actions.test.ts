@@ -3,8 +3,9 @@ import { Children, isValidElement, type ReactNode } from 'react';
 
 import { CameraTools, FlipCameraButton, MicrophoneButton } from './camera-controls';
 import { LensSelector } from './lens-selector';
-import { PhotoVoiceControls, StillReview } from './recorder-actions';
+import { PhotoVoiceControls } from './recorder-actions';
 import type { PhotoVoice } from './use-photo-narration';
+import { emptyPhotoHistory, addPhotoEdit } from './photo-beat';
 
 jest.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
@@ -24,6 +25,10 @@ jest.mock('@/utils/haptics', () => ({ haptics: { tap: jest.fn() } }));
 
 type Control = {
   children?: ReactNode;
+  testID?: string;
+  onPressIn?: () => void;
+  onTouchEnd?: () => void;
+  onTouchCancel?: () => void;
   accessibilityLabel?: string;
   accessibilityRole?: string;
   accessibilityState?: { busy?: boolean; disabled?: boolean };
@@ -39,7 +44,8 @@ function controlsIn(root: ReactNode) {
       visit((node.type as (props: Control) => ReactNode)(node.props));
       return;
     }
-    if (node.props.accessibilityLabel) controls.push(node.props);
+    if (node.props.accessibilityLabel || node.props.testID === 'recorder.voice.hold')
+      controls.push(node.props);
     Children.forEach(node.props.children, visit);
   }
   Children.forEach(root, visit);
@@ -116,54 +122,95 @@ it('locks both settings during capture and explains microphone locks outside a t
   ]);
 });
 
-it('keeps Close available alongside the saving status without offering another photo action', () => {
+function photoReview(
+  voice: Partial<PhotoVoice> = {},
+  options: { onPhoto?: () => void; onRetake?: () => void } = {},
+) {
+  const narration = {
+    press: jest.fn(),
+    release: jest.fn(async () => {}),
+    retry: jest.fn(),
+    done: jest.fn(async () => true),
+    undo: jest.fn(),
+    redo: jest.fn(),
+    draw: jest.fn(),
+    endDrawing: jest.fn(),
+    addMark: jest.fn(),
+    retake: jest.fn(),
+    cancelRetake: jest.fn(),
+    leaveFailure: jest.fn(),
+    pending: () => true,
+    finalize: async () => false,
+  };
   const onClose = jest.fn();
-  const controls = controlsIn(
-    StillReview({
-      saving: true,
-      onClose,
-      onDone: jest.fn(),
-      onNarrate: jest.fn(),
-      onRetake: jest.fn(),
-    }),
-  );
-  expect(controls).toMatchObject([
-    { accessibilityLabel: 'Saving photo', accessibilityState: { busy: true } },
-    {
-      accessibilityLabel: 'Close recorder',
-      accessibilityRole: 'button',
-      accessibilityState: { disabled: false },
-      disabled: false,
-      onPress: onClose,
+  const tree = PhotoVoiceControls({
+    voice: {
+      image: 'photo.jpg',
+      history: emptyPhotoHistory,
+      startedAt: null,
+      replacing: false,
+      phase: 'ready',
+      ...voice,
     },
-  ]);
+    narration,
+    onClose,
+    ...options,
+  });
+  const buttons = controlsIn(tree);
+  const button = (label: string) => buttons.find((b) => b.accessibilityLabel === label);
+  return { narration, button, onClose, buttons };
+}
+
+it('records on touch-down and pauses on release or touch cancellation without saving the beat', () => {
+  const { buttons, narration } = photoReview();
+  const hold = buttons.find((b) => b.testID === 'recorder.voice.hold');
+  hold?.onPressIn?.();
+  expect(narration.press).toHaveBeenCalledWith('hold');
+  expect(narration.release).not.toHaveBeenCalled();
+  hold?.onTouchEnd?.();
+  expect(narration.release).toHaveBeenCalledWith('hold');
+  hold?.onPressIn?.();
+  hold?.onTouchCancel?.();
+  expect(narration.release).toHaveBeenCalledTimes(2);
+  expect(narration.done).not.toHaveBeenCalled();
 });
 
-it('offers Stop, the next photo and retry directly on the camera', () => {
-  const handlers = {
-    onStop: jest.fn(),
-    onCancel: jest.fn(),
-    onRetry: jest.fn(),
-    onClose: jest.fn(),
-  };
-  const photo = { image: 'photo.jpg', startedAt: 0, retrySave: false };
-  const controls = (voice: PhotoVoice, extras = {}) =>
-    controlsIn(PhotoVoiceControls({ voice, ...handlers, ...extras }));
-  expect(controls({ ...photo, phase: 'recording' })).toMatchObject([
-    { accessibilityLabel: 'Stop recording narration', onPress: handlers.onStop },
-    { accessibilityLabel: 'Discard narration and keep photo', onPress: handlers.onCancel },
-  ]);
+it('offers the accessible tap alternative, beat history, Draw, and Done without a timeline', () => {
+  const { button, narration } = photoReview();
+  expect(button('Undo on this photo')?.accessibilityState?.disabled).toBe(true);
+  expect(button('Redo on this photo')?.accessibilityState?.disabled).toBe(true);
+  expect(button('Retry last thought')?.accessibilityState?.disabled).toBe(true);
+  button('Start recording thought')?.onPress?.();
+  expect(narration.press).toHaveBeenCalledWith('tap');
+  button('Draw on photo')?.onPress?.();
+  expect(narration.draw).toHaveBeenCalledTimes(1);
+  button('Save photo and return to camera')?.onPress?.();
+  expect(narration.done).toHaveBeenCalledTimes(1);
+  const active = photoReview({ phase: 'recording', input: 'tap' });
+  active.button('Stop recording thought')?.onPress?.();
+  expect(active.narration.release).toHaveBeenCalledWith('tap');
+  expect(active.button('Save photo and return to camera')?.accessibilityState?.disabled).toBe(true);
+  const recorded = photoReview({
+    history: addPhotoEdit(emptyPhotoHistory, {
+      kind: 'voice',
+      take: { uri: 'speech.m4a', durationMs: 1200 },
+      replace: false,
+    }),
+  });
+  expect(recorded.button('Retry last thought')?.onPress).toBe(recorded.narration.retry);
+  expect(recorded.button('Undo on this photo')?.onPress).toBe(recorded.narration.undo);
+});
+
+it('offers the next shot during saving and differentiates a save retry from a new recording', () => {
   const onPhoto = jest.fn();
-  expect(controls({ ...photo, phase: 'saving' }, { onPhoto })).toMatchObject([
-    { accessibilityLabel: 'Take a photo', onPress: onPhoto },
-    { accessibilityLabel: 'Close recorder', onPress: handlers.onClose },
-  ]);
+  const saving = photoReview({ phase: 'saving' }, { onPhoto });
+  expect(saving.button('Take a photo')?.onPress).toBe(onPhoto);
+  expect(saving.button('Close recorder')?.onPress).toBe(saving.onClose);
   const onRetake = jest.fn();
-  expect(controls({ ...photo, phase: 'saving' }, { onRetake })).toMatchObject([
-    { accessibilityLabel: 'Retake', onPress: onRetake },
-  ]);
-  expect(controls({ ...photo, phase: 'failed', retrySave: true })).toMatchObject([
-    { accessibilityLabel: 'Retry save', onPress: handlers.onRetry },
-    { accessibilityLabel: 'Discard narration and keep photo', onPress: handlers.onCancel },
-  ]);
+  expect(photoReview({ phase: 'saving' }, { onRetake }).button('Retake')?.onPress).toBe(onRetake);
+  const failure = photoReview({ phase: 'failed', saved: { draftId: 'draft', clipId: 'clip' } });
+  failure.button('Retry save')?.onPress?.();
+  expect(failure.narration.done).toHaveBeenCalledTimes(1);
+  expect(failure.narration.press).not.toHaveBeenCalled();
+  expect(failure.button('Keep photo only')?.onPress).toBe(failure.narration.leaveFailure);
 });

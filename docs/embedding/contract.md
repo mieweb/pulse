@@ -143,11 +143,11 @@ active photo save. If the save fails or the photo is still under review, the rec
 for retry or retake. That close request ends there. Call `close()` again after resolving the photo
 or wait for the user to finish the flow. The `open` promise stays pending until the flow ends.
 
-Android Back and VoiceOver escape also wait for a photo save. If the user asks to leave
-before the microphone starts, Pulse keeps the photo and skips recording. During camera
-narration, leaving stops the recording and waits for both the photo and the voice to save.
-A failed save or a second photo awaiting review keeps the recorder open. On iOS, a native
-attempt to pop the recorder restores the same screen until the user resolves the pending item.
+Android Back and VoiceOver escape also wait for a photo save. During photo narration,
+a close request stops the current thought and leaves the photo open for review.
+**Done** accepts the photo, its drawings and any recorded thoughts. A failed save or
+a second photo awaiting review keeps the recorder open. On iOS, a native attempt to
+pop the recorder restores the same screen until the user resolves the pending item.
 
 If Pulse stops responding for 5 seconds (30 while a Send is running), PulseKit dismisses it and
 writes the result itself.
