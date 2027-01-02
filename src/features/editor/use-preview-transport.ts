@@ -130,8 +130,6 @@ export function usePreviewTransport(
       totalMs: 0,
       /** Snapshot the visible playhead, including UI-thread interpolation during playback. */
       getPlayheadMs: () => timeMs.get(),
-      /** A scrub can leave the cursor between frames. Use the picture native actually showed. */
-      getPausedFrameMs: () => pausedFrameMs ?? timeMs.get(),
       /** Seek here once the next timeline is built (a trim's new edge). */
       afterBuild: null as number | null,
       /** Where the editor opened (a clip's start): the preview's first seek goes there. */
@@ -458,6 +456,47 @@ export function usePreviewTransport(
         c.clearHold();
         c.setPlayingState(false);
       },
+      /** Stop at the visible cursor, even while a fling is moving the strip. */
+      pauseAtPlayhead: (): number => {
+        const ms = timeMs.get();
+        c.pause();
+        if (c.dragging && mode.get() !== Mode.trim) {
+          mode.set(Mode.idle);
+          c.endScrub(ms);
+        }
+        return ms;
+      },
+      /** Keep the picture native actually showed, waiting for a final scrub or playback seek. */
+      pauseAtFrame: async (): Promise<number | null> => {
+        const ref = c.ref;
+        if (
+          !ref ||
+          c.buildFailed ||
+          c.afterBuild != null ||
+          c.placeMs != null ||
+          mode.get() === Mode.trim
+        )
+          return null;
+        const moving = c.playing;
+        const ms = c.pauseAtPlayhead();
+        if (!moving && !c.seeking()) return pausedFrameMs ?? ms;
+        // An iOS scrub requests an exact time. The card stores that position for export,
+        // so a slow earlier decode needn't hold up the tap. Android can land a frame earlier.
+        if (!moving && Platform.OS === 'ios' && !c.placing && c.target === ms) return ms;
+        if (moving) c.seekTo(ms);
+        const intent = intentSequence;
+        if (
+          !(await c.waitUntilSettled()) ||
+          intent !== intentSequence ||
+          c.ref !== ref ||
+          c.buildFailed ||
+          c.wantsPlayback() ||
+          pausedFrameMs == null ||
+          missedSeek(pausedFrameMs, ms, c.totalMs)
+        )
+          return null;
+        return pausedFrameMs;
+      },
       toggle: () => {
         if (c.dragging) return;
         if (c.wantsPlayback()) c.pause();
@@ -585,6 +624,8 @@ export function usePreviewTransport(
       },
       /** A scrub (or a caption grip's drag) ended at `ms`: the playhead there, one exact seek. */
       endScrub: (ms: number) => {
+        // A momentum-end callback can already be queued when pauseAtPlayhead ends the scrub.
+        if (!c.dragging) return;
         c.cancelPlace();
         c.ref?.setScrubbing(false);
         c.dragging = false;

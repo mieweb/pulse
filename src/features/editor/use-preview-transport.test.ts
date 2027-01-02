@@ -56,7 +56,7 @@ jest.mock('@/utils/audio-session', () => ({ claimAudioSession: () => {} }));
 /* eslint-disable import/first -- controller imports follow native stand-ins */
 import { snapPlayhead } from './timeline-geometry';
 import { usePlayheadScroll } from './use-playhead-scroll';
-import { previewBuildFailed, usePreviewTransport } from './use-preview-transport';
+import { Mode, previewBuildFailed, usePreviewTransport } from './use-preview-transport';
 /* eslint-enable import/first */
 
 function gate() {
@@ -198,9 +198,11 @@ describe('editor Picture in Picture handoff', () => {
   });
 });
 
-it('on iOS, snapshots the visible playhead between native playback reports', () => {
+it('on iOS, snapshots the visible playhead between native playback reports', async () => {
   mockPlatform.OS = 'ios';
   const { ctl, values } = usePreviewTransport();
+  ctl.onReady(preview().ref);
+  ctl.setTotal(10000);
   ctl.onTime(4000, true);
   // The UI frame advances the ruler between native reports without updating JS lastMs.
   values.timeMs.set(4072.375);
@@ -208,7 +210,7 @@ it('on iOS, snapshots the visible playhead between native playback reports', () 
   expect(ctl.getPlayheadMs()).toBe(4072.375);
   ctl.onTime(4075, false);
   expect(ctl.getPlayheadMs()).toBe(4075);
-  expect(ctl.getPausedFrameMs()).toBe(4075);
+  await expect(ctl.pauseAtFrame()).resolves.toBe(4075);
 });
 
 it('on Android, waits for a changed player position across a delayed start and a rate change', () => {
@@ -236,6 +238,108 @@ it('on Android, waits for a changed player position across a delayed start and a
   expect(write).toHaveBeenCalledTimes(2);
   ctl.onTime(4052, false);
   expect(ctl.playing).toBe(false);
+});
+
+it('captures a coasting playhead without waiting for the native preview to be ready', () => {
+  const { ctl, values } = usePreviewTransport();
+  ctl.setTotal(10000);
+  ctl.beginDrag();
+  values.mode.set(Mode.scrub);
+  values.timeMs.set(4050);
+  expect(ctl.pauseAtPlayhead()).toBe(4050);
+  expect(values.mode.get()).toBe(Mode.idle);
+  expect(ctl.dragging).toBe(false);
+  ctl.onTarget(4200);
+  ctl.endScrub(4300);
+  expect(ctl.getPlayheadMs()).toBe(4050);
+});
+
+describe('pausing at the title card frame', () => {
+  function useTestEditor(...landings: ReturnType<typeof gate>[]) {
+    const native = preview(...landings);
+    const { ctl, values } = usePreviewTransport();
+    ctl.onReady(native.ref);
+    ctl.setTotal(10000);
+    return { ctl, values, ...native };
+  }
+
+  it('keeps the first frame without a redundant seek', async () => {
+    const { ctl, seek } = useTestEditor();
+    await expect(ctl.pauseAtFrame()).resolves.toBe(0);
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it('saves the exact iOS scrub target even while an earlier frame is still decoding', async () => {
+    mockPlatform.OS = 'ios';
+    const older = gate();
+    const { ctl, seek } = useTestEditor(older);
+    ctl.beginDrag();
+    ctl.onTarget(1000);
+    ctl.endScrub(9333.333);
+    await expect(ctl.pauseAtFrame()).resolves.toBe(9333.333);
+    older.resolve(1000);
+    await drain();
+    expect(seek.mock.calls).toEqual([[1000], [9333.333]]);
+  });
+
+  it('settles the exact playhead at the tap during iOS playback', async () => {
+    mockPlatform.OS = 'ios';
+    const { ctl, values, ref, seek } = useTestEditor();
+    ctl.onTime(4000, true);
+    values.timeMs.set(4072.375);
+    const frame = ctl.pauseAtFrame();
+    expect(ref.pause).toHaveBeenCalled();
+    expect(seek).toHaveBeenCalledWith(4072.375);
+    await jest.runAllTimersAsync();
+    await expect(frame).resolves.toBe(4072.375);
+    expect(ctl.wantsPlayback()).toBe(false);
+  });
+
+  it.each(['during momentum', 'just after release'])(
+    'uses the last exact seek %s, including native frame rounding',
+    async (when) => {
+      const old = gate();
+      const last = gate();
+      const { ctl, values, seek, ref } = useTestEditor(old, last);
+      ctl.beginDrag();
+      ctl.onTarget(1200);
+      values.timeMs.set(2140);
+      if (when === 'during momentum') values.mode.set(Mode.scrub);
+      else ctl.endScrub(2140);
+      const frame = ctl.pauseAtFrame();
+      expect(values.mode.get()).toBe(Mode.idle);
+      expect(ref.setScrubbing).toHaveBeenLastCalledWith(false);
+      ctl.onTarget(2240);
+      if (when === 'during momentum') ctl.endScrub(2260); // Late momentum-end event.
+      old.resolve(1200);
+      await jest.advanceTimersByTimeAsync(32);
+      expect(seek.mock.calls).toEqual([[1200], [2140]]);
+      last.resolve(2110);
+      await jest.runAllTimersAsync();
+      await expect(frame).resolves.toBe(2110);
+      expect(values.timeMs.get()).toBe(2140);
+    },
+  );
+
+  it.each(['seek', 'play', 'detach', 'failure', 'timeout', 'miss'])(
+    'does not accept the wrong frame after %s',
+    async (reason) => {
+      const landing = gate();
+      const { ctl, seek } = useTestEditor(landing);
+      ctl.seekTo(5500);
+      const frame = ctl.pauseAtFrame();
+      if (reason === 'seek') ctl.seekTo(5520);
+      if (reason === 'play') ctl.play();
+      if (reason === 'detach') ctl.detach();
+      if (reason === 'failure') landing.reject(new Error('No frame'));
+      else if (reason === 'miss') {
+        seek.mockResolvedValue(3000);
+        landing.resolve(3000);
+      } else if (reason !== 'timeout') landing.resolve(5500);
+      await jest.runAllTimersAsync();
+      await expect(frame).resolves.toBeNull();
+    },
+  );
 });
 
 describe('playhead drag and native seek', () => {
@@ -353,7 +457,7 @@ describe('preview initial placement', () => {
     append.resolve(11999);
     await drain();
     ctl.onTime(11960, false); // Frame rounding retains the exact insertion target.
-    expect(ctl.getPausedFrameMs()).toBe(11960);
+    await expect(ctl.pauseAtFrame()).resolves.toBe(11960);
     jest.advanceTimersByTime(1500);
     expect(values.timeMs.get()).toBe(11999);
     expect(native.seek).toHaveBeenCalledTimes(2);

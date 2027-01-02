@@ -199,7 +199,7 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
-  onHook?: () => void;
+  hook?: Pick<Tool, 'onPress' | 'disabled'>;
   onSource?: () => void;
   beatTitle: string | null;
   onTitle?: () => void;
@@ -314,7 +314,7 @@ export function ClipToolbar(p: Props) {
       disabled: !p.editable,
     },
   ];
-  if (p.onHook) tools.splice(1, 0, hookTool(p.onHook));
+  if (p.hook) tools.splice(1, 0, hookTool(p.hook));
   if (p.onSource)
     tools.unshift({
       key: 'source',
@@ -409,13 +409,19 @@ export function SpeedRow({
   );
 }
 
-function hookTool(onPress: () => void): Tool {
-  return { key: 'hook', label: 'Hook', accessibilityLabel: 'Choose a hook', text: '★', onPress };
+function hookTool(action: Pick<Tool, 'onPress' | 'disabled'>): Tool {
+  return {
+    key: 'hook',
+    label: 'Hook',
+    accessibilityHint: 'Moves the current beat to the front and marks it as the hook.',
+    text: '★',
+    ...action,
+  };
 }
 
 /** Outside the modes: split directly, or open Edit/Captions (✓ there comes back). */
 export function MainToolbar({
-  onHook,
+  hook,
   canEdit,
   onEdit,
   canSplit,
@@ -428,7 +434,7 @@ export function MainToolbar({
   sharing,
   tip,
 }: {
-  onHook?: () => void;
+  hook?: Pick<Tool, 'onPress' | 'disabled'>;
   /** Some clip can be edited (the draft has clips). */
   canEdit: boolean;
   /** Edit mode, on the clip under the playhead. */
@@ -441,7 +447,13 @@ export function MainToolbar({
   onCaptions: () => void;
   onTranscript: () => void;
   onDescription?: () => void;
-  titleCard?: { onPress: () => void; disabled: boolean; selected: boolean; cut: boolean };
+  titleCard?: {
+    onPress: () => void;
+    onOptions: () => void;
+    disabled: boolean;
+    selected: boolean;
+    cut: boolean;
+  };
   sharing?: { label: string; hint: string; onPress: () => void; disabled: boolean };
   tip?: ReactNode;
 }) {
@@ -472,17 +484,30 @@ export function MainToolbar({
     },
   ];
   if (titleCard)
-    tools.splice(1, 0, {
-      key: 'title-card',
-      label: 'Title card',
-      icon: 'photo.on.rectangle',
-      accessibilityLabel: titleCard.cut ? 'Title card, frame removed' : 'Title card',
-      accessibilityHint: 'Choose a picture for the video and link preview.',
-      onPress: titleCard.onPress,
-      disabled: titleCard.disabled,
-      selected: titleCard.selected,
-    });
-  if (onHook) tools.splice(1, 0, { ...hookTool(onHook), disabled: !canEdit });
+    tools.splice(
+      1,
+      0,
+      {
+        key: 'title-card',
+        label: 'Title card',
+        icon: 'photo.on.rectangle',
+        accessibilityLabel: titleCard.cut ? 'Title card, frame removed' : 'Title card',
+        accessibilityHint: 'Saves the current frame as the video and link preview.',
+        onPress: titleCard.onPress,
+        disabled: titleCard.disabled,
+        selected: titleCard.selected,
+      },
+      {
+        key: 'card-options',
+        label: 'Card options',
+        icon: 'slider.horizontal.3',
+        accessibilityLabel: 'Title card options',
+        accessibilityHint: 'Choose a photo, clear the card or watch the lesson.',
+        onPress: titleCard.onOptions,
+        disabled: titleCard.disabled,
+      },
+    );
+  if (hook) tools.splice(1, 0, hookTool(hook));
   if (sharing)
     tools.push({
       key: 'sharing',

@@ -20,7 +20,7 @@ import { cancelJobForChangeInTransaction } from './upload-jobs';
 export type { ResolvedTitleCard, TitleCardChoice };
 export type TitleCardLayout = { starts: readonly number[]; totalMs: number };
 
-/** A peer can reorder even two identical copies of a clip while the title card sheet is open. */
+/** A peer can reorder even two identical copies of a clip while the preview settles. */
 export function titleCardCutKey(rows: readonly Segment[]): string {
   return JSON.stringify(
     rows.filter((s) => effMs(s) > 0).map((s) => [s.id, s.voiceoverLineage, renderKey(s), effMs(s)]),

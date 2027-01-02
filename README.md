@@ -150,7 +150,7 @@ flowchart TB
 ### Pulse Tutor
 
 - Open **About → Pulse Tutor** for short offline lessons on hooks, showing the result and cutting extra explanation. Start with **+ → Blank project** or choose a tutor for a pull request, feature announcement, how-to or stand-up.
-- Export a Pulse of up to 20 seconds directly. With coaching on, longer projects need an opening hook of up to 10 seconds. Tap **Hook** to choose a beat or excerpt, preview it and move it to the front. [Make a short Pulse and reuse hooks in a stand-up](docs/pulse-tutor.md)
+- Tap **Hook** to move the whole beat at the playhead to the front and mark it as the opening. **Undo** restores the previous order and hook. With coaching on, Export asks you to choose a hook only for cuts over 20 seconds without a marked opening. [Make a short Pulse and reuse hooks in a stand-up](docs/pulse-tutor.md)
 
 ### Recording & camera
 
@@ -269,9 +269,9 @@ Select the spotlight above the video track to switch modes, change its timing, o
 
 ### Choose a title card
 
-Play or scrub in the editor. Pause on the picture you want and tap **Title card → Use this frame**. You can also tap **Title card** while playing to pause there. To use a separate image, tap **Choose photo**, review the picture and tap **Use this photo**.
+In **Cards** or **Tracks**, play or scrub to the picture you want. Tap **Title card** once to pause and save that frame. Tap it at another frame to replace the card, or tap **Undo** to restore the previous choice.
 
-Repeat to replace the card, or tap **Title card → Clear card**. If you cut out the selected frame, choose another one or clear the card before exporting. **Watch lesson** opens the same 20-second example as **About → Pulse Tutor → Choose a title card**. [See the lesson and walkthrough](screenshots/validation/title-cards/README.md).
+For a separate image, tap **Card options → Choose photo**, review the picture and tap **Use this photo**. If you cut out the selected frame, choose another one or tap **Card options → Clear card** before exporting. **Card options → Watch lesson** opens the same [20-second example](screenshots/validation/title-cards/README.md) as **About → Pulse Tutor → Choose a title card**.
 
 Save, Share and Publish embed the JPEG in the MP4. The video still starts at the beginning. On a Vault that offers link previews, anyone with the preview address can see the picture. A chat service may keep a cached copy. [Watch the walkthrough](screenshots/validation/title-cards/walkthrough.mp4) or [extract the JPEG from an example](pages/mp4-format.html#title-card).
 

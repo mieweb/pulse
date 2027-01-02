@@ -2763,11 +2763,19 @@ describe('choose a hook', () => {
     expect(await segmentsForDraft(id)).toEqual(promoted);
   });
 
-  it('designates the opening without shuffling, replaces it, and replays each choice after reopening', async () => {
+  it('replaces the opening with a whole long beat and replays both choices after reopening', async () => {
     const id = await createDraft({ tutorFormat: 'pull-request' });
     const a = await add(id, 'a');
     const b = await add(id, 'b');
-    const c = await add(id, 'c');
+    const source = id + '-c';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 46000,
+      editedDurationMs: 21000,
+      editState: JSON.stringify({ ...JSON.parse(speedEdit), startMs: 2000, endMs: 44000 }),
+    });
+    const c = (await segmentsForDraft(id))[2];
     const order = async () => (await segmentsForDraft(id)).map((s) => [s.id, s.isHook]);
     const active = open(id);
     await draftFunctions.promoteHook(id, a.id);
@@ -2777,8 +2785,11 @@ describe('choose a hook', () => {
       [c.id, null],
     ];
     expect(await order()).toEqual(first);
-    await draftFunctions.promoteHook(id, c.id);
+    await draftFunctions.promoteHook(id, c.id, undefined, renderKey(c));
     await active.close();
+    const promoted = await segmentsForDraft(id);
+    expect(promoted[0]).toEqual({ ...c, order: 0, isHook: true });
+    expect(evaluateCut(promoted)).toMatchObject({ durationMs: 23000, needsHook: false });
     const second = [
       [c.id, true],
       [a.id, null],
@@ -2883,7 +2894,30 @@ describe('choose a hook', () => {
     ]);
   });
 
-  it('refuses overlong or stale selections and rolls back a failed checkpoint before touching the cut', async () => {
+  it('refuses a whole beat with no playback time or an upload lock without changing Undo', async () => {
+    const id = await createDraft();
+    const source = id + '-empty';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 0,
+    });
+    const playable = await add(id, 'playable');
+    const before = await segmentsForDraft(id);
+    const history = saved(id);
+    await expect(draftFunctions.promoteHook(id, source)).rejects.toThrow('changed');
+    conn.runSync(
+      "INSERT INTO upload_jobs (draft_id, state, client_key, draft_key, merged_signature, sent_at) VALUES (?, 'uploading', 'hook-client', 'draft', 'sig', 1)",
+      id,
+    );
+    await expect(draftFunctions.promoteHook(id, playable.id)).rejects.toMatchObject({
+      code: 'draft.locked',
+    });
+    expect(await segmentsForDraft(id)).toEqual(before);
+    expect(saved(id)).toEqual(history);
+  });
+
+  it('refuses overlong or stale excerpts and rolls back a failed checkpoint before touching the cut', async () => {
     const id = await createDraft();
     const source = id + '-clip';
     await addSegment(id, {
@@ -2893,7 +2927,6 @@ describe('choose a hook', () => {
     });
     const before = await segmentsForDraft(id);
     const history = saved(id);
-    await expect(draftFunctions.promoteHook(id, source)).rejects.toThrow('10 seconds');
     await expect(
       draftFunctions.promoteHook(id, source, { startMs: 0, endMs: 10001 }),
     ).rejects.toThrow('10 seconds');

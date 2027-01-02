@@ -10,7 +10,6 @@ import { ButtonPair } from '@/components/button-pair';
 import { PrimaryButton } from '@/components/primary-button';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
-import type { TitleCardChoice, TitleCardLayout } from '@/db/title-card';
 import { titleCardImage } from '@/features/export/title-card';
 import { useToast } from '@/features/toast/toast-provider';
 import { LessonPlayer } from '@/features/tutor/lessons';
@@ -19,20 +18,12 @@ import { deleteQuietly } from '@/utils/file-store';
 import { saveTitleCard } from './persistent-editor-history';
 import { formatTime } from './timeline-geometry';
 
-export type TitleCardTarget = {
-  timeMs: number | null;
-  layout: TitleCardLayout;
-  cutKey: string;
-};
-
 export function TitleCardSheet({
   draftId,
-  target: { timeMs, layout, cutKey },
   saved,
   onClose,
 }: {
   draftId: string;
-  target: TitleCardTarget;
   saved: number | 'image' | 'cut' | null;
   onClose: () => void;
 }) {
@@ -70,14 +61,14 @@ export function TitleCardSheet({
       setOperation(null);
     }
   };
-  const save = async (choice: TitleCardChoice | null) => {
+  const save = async (photo: string | null) => {
     if (busy || saving.current) return;
     saving.current = true;
     setOperation('save');
     try {
-      await saveTitleCard(draftId, choice, layout, cutKey);
+      await saveTitleCard(draftId, photo ? { kind: 'image', jpegBase64: photo } : null);
       onClose();
-      showToast({ kind: 'success', title: choice ? 'Title card saved' : 'Title card cleared' });
+      showToast({ kind: 'success', title: photo ? 'Title card saved' : 'Title card cleared' });
     } catch {
       setError('Couldn’t save the title card. Close this sheet and try again.');
     } finally {
@@ -88,11 +79,9 @@ export function TitleCardSheet({
 
   const message =
     error ??
-    (!picture && timeMs === null
-      ? 'Wait for the editor preview, then reopen Title card.'
-      : !picture && saved === 'cut'
-        ? 'Your saved frame was cut. Choose another picture or clear the card.'
-        : 'Anyone with the preview link can see this picture.');
+    (!picture && saved === 'cut'
+      ? 'Your saved frame was cut. Choose another picture or clear the card.'
+      : 'Anyone with the preview link can see this picture.');
   return (
     <BottomActionSheet onClose={close}>
       {lesson ? (
@@ -101,7 +90,7 @@ export function TitleCardSheet({
         <>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
             <ThemedText type="headline" accessibilityRole="header" style={styles.center}>
-              Title card
+              Title card options
             </ThemedText>
             {picture ? (
               <Image
@@ -151,16 +140,15 @@ export function TitleCardSheet({
               />
             )}
           </ScrollView>
-          <PrimaryButton
-            testID="titleCard.use"
-            label={picture ? 'Use this photo' : 'Use this frame'}
-            disabled={busy || (!picture && timeMs === null)}
-            busy={operation === 'save'}
-            onPress={() => {
-              if (picture) void save({ kind: 'image', jpegBase64: picture });
-              else if (timeMs !== null) void save({ kind: 'frame', timeMs });
-            }}
-          />
+          {picture && (
+            <PrimaryButton
+              testID="titleCard.use"
+              label="Use this photo"
+              disabled={busy}
+              busy={operation === 'save'}
+              onPress={() => void save(picture)}
+            />
+          )}
           <PrimaryButton
             label="Cancel"
             variant="card"

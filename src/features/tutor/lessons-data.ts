@@ -86,14 +86,14 @@ export const lessons = {
         icon: 'film',
         headline: 'Show the answer',
         caption:
-          'Pause at 79%. Tap “Title card”, then “Use this frame”. Playback still opens with the question.',
+          'At 79%, tap “Title card” to save that frame. Playback still opens with the question.',
         image: 'resumed',
       },
       {
         seconds: 5,
         icon: 'photo.on.rectangle',
         headline: 'Prefer a screenshot?',
-        caption: 'Tap “Choose photo”, check the preview, then tap “Use this photo”.',
+        caption: 'Open “Card options”, choose a photo, then tap “Use this photo”.',
         beats: ['Choose photo', 'Use this photo'],
       },
       {
@@ -199,7 +199,7 @@ export const lessons = {
         seconds: 5,
         icon: 'arrow.left.to.line',
         headline: 'Make that your hook.',
-        caption: 'Choose the beat or a few seconds of it. Move it to the front.',
+        caption: 'Tap “Hook” to move the current beat to the front. Undo puts it back.',
         beats: ['Result', 'Context', 'Steps'],
       },
     ],

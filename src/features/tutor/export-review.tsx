@@ -70,7 +70,6 @@ export function ExportReview({
             initialId={recorded?.id}
             segments={data}
             format={tutorFormat(projects[0]?.tutorFormat)}
-            enabled
             onClose={onClose}
             onEdit={onEdit}
             onSaved={onSaved}

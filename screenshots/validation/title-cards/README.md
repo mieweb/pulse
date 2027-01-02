@@ -1,20 +1,42 @@
 # Title cards in Pulse Camera
 
-[Watch the captioned walkthrough](walkthrough.mp4) · [Watch the offline lesson](lesson.mp4) · [Download the published MP4](upload-recovery.mp4) · [See the iOS link preview](preview.jpg)
+[Download the published MP4](upload-recovery.mp4) · [See the iOS link preview](preview.jpg)
 
 ## Choose a title card
 
-Play or scrub in the editor. In this seven-second example, the upload stalls at 62%. Pause at 79% to show that it recovered. Tap **Title card → Use this frame**. The opening question still plays first.
+In Cards or Tracks, play or scrub to the picture you want. In this seven-second example, the upload stalls at 62%. Tap **Title card** once at 79% to pause and save the frame that shows it recovered. The opening question still plays first. Tap **Title card** at another frame to replace the card or use **Undo**.
+
+Tap **Card options → Choose photo** to review a separate picture, then tap **Use this photo** or **Cancel**. Use **Card options → Clear card** to remove the card.
+
+### Pulse Tutor
+
+Tap **Card options → Watch lesson** or open **About → Pulse Tutor → Choose a title card**. The 20-second lesson plays offline. **Back to title card** returns to the sheet over the paused video.
+
+## One-tap editor checks
+
+| Tap        | Before                                        | After                                                          |
+| ---------- | --------------------------------------------- | -------------------------------------------------------------- |
+| Title card | ![Frame confirmation sheet](before-frame.png) | ![The frame saved at 9.3 seconds in Tracks](one-tap-frame.png) |
+| Hook       | ![The beat chooser opened](before-hook.png)   | ![Recovery moved to the front with a star](one-tap-hook.png)   |
+
+On an iPhone 15 Pro simulator running iOS 17.5, we used a 28-second test draft with three beats made from the example above.
+
+- In Tracks at default text size, we scrolled to 9.33 seconds and tapped **Title card**. The saved position was 2.33 seconds into the second beat, Recovery. Tapping **Hook** moved all 14 seconds of Recovery to the front. The card stayed with that beat. Export opened directly.
+- Undo and Redo restored the order, hook and card. With coaching on, undoing the hook brought the chooser back on Export.
+- In Cards at default and Accessibility Extra Large text sizes, we scrolled to the end, replaced the card, opened [Card options](card-options-large.png), cancelled, tapped **Hook** and reached Export directly.
+- In a separate Tracks check with Recovery already first, we selected 9.33 seconds, tapped **Hook** again and saved to the simulator’s Photos library. The 28-second MP4 contained one 720 × 1280 cover JPEG. Both the extracted cover and the video frame at the chosen time showed the offline message at 62%.
+
+The editor preview was black with this fixture before and after the change. We checked the filmstrip, playhead and saved source times. Visual matching during playback, physical reach with either hand, smaller screens, RTL, spoken VoiceOver and TalkBack remain unverified.
+
+## Earlier confirmation flow
+
+The [captioned walkthrough](walkthrough.mp4), [lesson recording](lesson.mp4) and checks below predate one-tap saving. The earlier editor asked for confirmation after tapping **Title card**.
 
 | Pause in the editor                    | Open Title card                                    | Use this frame                               |
 | -------------------------------------- | -------------------------------------------------- | -------------------------------------------- |
 | ![The editor paused at 79%](after.jpg) | ![The action sheet over the same frame](sheet.jpg) | ![Title card saved in the editor](saved.jpg) |
 
-**Cancel** returns to the timeline to find a different moment. To use a separate picture, tap **Choose photo**, [review the image](photo.jpg) and tap **Use this photo**. [Reopen the sheet](replace.jpg) to replace the card or use **Clear card**.
-
-### Pulse Tutor
-
-Tap **Watch lesson** in the sheet or open **About → Pulse Tutor → Choose a title card**. The 20-second lesson plays offline. **Back to title card** returns to the sheet over the paused video. The [Android recording](lesson.mp4) includes opening the lesson, all four beats, Replay and the return to the sheet. It uses on-screen text without narration.
+The earlier sheet also showed a [photo preview](photo.jpg) and [replacement and clearing controls](replace.jpg). The Android lesson recording includes opening the lesson, all four beats, Replay and the return to the sheet. It uses on-screen text without narration.
 
 | Find the moment                                     | Show the answer                                              | Choose a photo                                | Check the link                                 |
 | --------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------- |
@@ -40,7 +62,7 @@ The matching toolbar and library comparisons use the same iPhone 17 simulator on
 
 ## File and link checks
 
-The [walkthrough](walkthrough.mp4) starts with the current Android editor and sheet. Its second half shows the earlier iOS publishing check against a local HTTPS PulseVault. The progress graphics, question and audio are original test material. The interruption is illustrated. The upload used the app’s real publishing path. The recording hides the preview address.
+The [walkthrough](walkthrough.mp4) starts with the earlier Android editor and sheet. Its second half shows the earlier iOS publishing check against a local HTTPS PulseVault. The progress graphics, question and audio are original test material. The interruption is illustrated. The upload used the app’s real publishing path. The recording hides the preview address.
 
 The earlier check used an isolated iPhone 17 simulator running iOS 27.3. The [published example](upload-recovery.mp4) and [share preview](preview.jpg) come from that run.
 

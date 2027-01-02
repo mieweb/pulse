@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import * as Crypto from 'expo-crypto';
 
-import { evaluateCut, isHookDuration, type TutorFormat } from '@/core/tutor';
+import { isHookDuration, type TutorFormat } from '@/core/tutor';
 import { deleteDraftDir } from '@/utils/file-store';
 import { effMs, type SegmentPlayback } from '@/utils/segment-window';
 import { db } from './client';
@@ -187,9 +187,12 @@ export async function createSummary({
       await adoptMergedCaptionEdit(projectId);
       const source = standUpHookIds ? readProjectCutSource(projectId) : null;
       if (source) {
-        const { openingHook, durationMs } = evaluateCut(source.segments);
-        const single = source.segments.length === 1 && isHookDuration(durationMs);
-        if (source.segments[0]?.id !== ids[0] || (!openingHook && !single))
+        const opening = source.segments[0];
+        if (
+          opening?.id !== ids[0] ||
+          (!opening.isHook && source.segments.length !== 1) ||
+          !isHookDuration(effMs(opening))
+        )
           throw new Error('A hook changed. Review your selection and try again.');
       }
       const staged = await prepareClipsCopy(async () => draftId, projectId, ids);

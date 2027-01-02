@@ -26,14 +26,24 @@ it('gives instructional steps more room without changing hook eligibility', () =
   expect(tutorFormat('pull-request')).toBe('pull-request');
 });
 
-it('gates only cuts over twenty seconds and only without an eligible opening', () => {
+it('gates only cuts over twenty seconds without a designated first playable beat', () => {
   for (const ms of [19999, 20000, 20001]) {
     expect(evaluateCut([beat(ms)]).needsHook).toBe(ms > 20000);
   }
   expect(evaluateCut([beat(6000), beat(3000, true), beat(12000)]).needsHook).toBe(true);
   expect(evaluateCut([beat(0), beat(10000, true), beat(14000)]).needsHook).toBe(false);
-  expect(evaluateCut([beat(10001, true), beat(14000)]).needsHook).toBe(true);
+  expect(evaluateCut([beat(0, true), beat(21000)])).toMatchObject({
+    openingHook: null,
+    needsHook: true,
+  });
   expect(evaluateCut([beat(4000), beat(40000)]).needsHook).toBe(true);
+});
+
+it('accepts a long opening beat intact while limiting picker excerpts to ten seconds', () => {
+  const hook = beat(24000, true);
+  expect(evaluateCut([beat(0), hook])).toMatchObject({ openingHook: hook, needsHook: false });
+  expect(hookRangeError(hook)).toBeNull();
+  expect(hookRangeError(hook, { startMs: 0, endMs: hook.durationMs })).toMatch(/10 seconds/);
 });
 
 it('ignores arithmetic noise at ten and twenty seconds but counts real fractional milliseconds', () => {
@@ -43,7 +53,7 @@ it('ignores arithmetic noise at ten and twenty seconds but counts real fractiona
   expect(evaluateCut([hook, beat(14000)]).openingHook).toBe(hook);
   expect(evaluateCut([beat(20000.000000000004)]).needsHook).toBe(false);
   expect(evaluateCut([beat(20000.001)]).needsHook).toBe(true);
-  expect(evaluateCut([beat(10000.001, true), beat(14000)]).needsHook).toBe(true);
+  expect(evaluateCut([beat(10000.001, true), beat(14000)]).needsHook).toBe(false);
   expect(hookRangeError(beat(11000), { startMs: 0, endMs: 10000.001 })).toMatch(/10 seconds/);
 });
 

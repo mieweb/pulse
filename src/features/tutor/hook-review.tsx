@@ -30,19 +30,17 @@ const nameOf = (s: Segment) => s.title?.trim() || `Beat ${s.label || s.order + 1
 type Props = {
   segments: readonly Segment[];
   format: TutorFormat;
-  enabled: boolean;
   initialId?: string;
-  onRecord?: () => void;
-  onEdit?: (id: string) => void;
+  onRecord: () => void;
+  onEdit: (id: string) => void;
   onClose: () => void;
   onSaved: () => void;
 };
 
-/** Shared by the voluntary editor tool and the standalone pre-export review. */
+/** Export offers a choice of excerpts when a longer cut has no designated opening. */
 export function HookReview({
   segments,
   format,
-  enabled,
   initialId,
   onRecord,
   onEdit,
@@ -51,9 +49,7 @@ export function HookReview({
 }: Props) {
   const theme = useTheme();
   const [lesson, setLesson] = useState<LessonId>();
-  const [choice, setChoice] = useState<string | null | undefined>(
-    initialId ?? (onRecord ? undefined : null),
-  );
+  const [choice, setChoice] = useState<string | null | undefined>(initialId);
   const selected = segments.find((s) => s.id === choice);
   const cut = evaluateCut(segments);
   const guide = TUTOR_FORMATS[format];
@@ -69,7 +65,7 @@ export function HookReview({
     setError('');
     setChoice(id);
   };
-  const canGoBack = selected ? !initialId : choice !== undefined && !!onRecord;
+  const canGoBack = selected ? !initialId : choice !== undefined;
   const back = () => {
     if (savingNow.current) return;
     if (!canGoBack) onClose();
@@ -95,7 +91,7 @@ export function HookReview({
   const window = range ?? initialHookRange(duration, selected?.holdEndMs ?? 0);
   const invalid = selected && hookRangeError(selected, window);
   const hookLength = window.endMs - window.startMs;
-  const long = selected && enabled && beatWarning(duration, format);
+  const long = selected && beatWarning(duration, format);
   const first = segments[0]?.id === selected?.id && window.startMs === 0;
   return (
     <>
@@ -127,7 +123,7 @@ export function HookReview({
                     Could a still prove it? Split it into two ideas or say it in half the time.
                   </ThemedText>
                 </Link>
-                {onEdit && <Link label="Edit this beat" onPress={() => onEdit(selected.id)} />}
+                <Link label="Edit this beat" onPress={() => onEdit(selected.id)} />
               </>
             )}
             <ThemedText type="callout">
@@ -149,21 +145,15 @@ export function HookReview({
               range={window}
               onChange={setRange}
             />
-            {enabled && (
-              <Link label="Show me how to find a hook" onPress={() => setLesson('find')} />
-            )}
+            <Link label="Show me how to find a hook" onPress={() => setLesson('find')} />
           </>
         ) : choice !== undefined ? (
           <>
             <ThemedText type="title2" accessibilityRole="header">
               Which moment earns attention?
             </ThemedText>
-            <ThemedText type="callout">
-              {enabled
-                ? guide.prompt
-                : 'Choose a beat to preview it or pick a few seconds from it.'}
-            </ThemedText>
-            {enabled && <Link label="Show me what a hook is" onPress={() => setLesson('hook')} />}
+            <ThemedText type="callout">{guide.prompt}</ThemedText>
+            <Link label="Show me what a hook is" onPress={() => setLesson('hook')} />
             {segments
               .filter((s) => effMs(s) > 0)
               .map((s) => (
@@ -221,14 +211,12 @@ export function HookReview({
         choice === undefined && (
           <>
             <PrimaryButton label="Choose an existing beat" onPress={() => choose(null)} />
-            {onRecord && (
-              <PrimaryButton
-                label="Record a new hook"
-                variant="card"
-                icon="video.fill"
-                onPress={onRecord}
-              />
-            )}
+            <PrimaryButton
+              label="Record a new hook"
+              variant="card"
+              icon="video.fill"
+              onPress={onRecord}
+            />
           </>
         )
       )}

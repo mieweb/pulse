@@ -567,6 +567,8 @@ export function TimelineStrip(props: Props) {
   // view is on screen is: switching views fast left it at 0, and its offset IS the time, so the
   // next swipe would have scrubbed from the start). `moving` marks its own moves for the handlers.
   useFrameCallback(() => {
+    // A frame capture can end a fling before the native momentum-end event.
+    if (user.get() && mode.get() === Mode.idle) user.set(false);
     if (user.get()) {
       const remaining = settleFrames.get();
       if (remaining === 1) finish();
@@ -598,7 +600,7 @@ export function TimelineStrip(props: Props) {
     'worklet';
     if (settleFrames.get() > 0 && offsetNow.get() !== x) waitForRest();
     offsetNow.set(x);
-    if (!user.get() || moving.get() || pinchy()) return;
+    if (!user.get() || mode.get() !== Mode.scrub || moving.get() || pinchy()) return;
     const scale = zoomNow.get();
     const total = totalMs.get();
     const raw = clamp(x / scale, 0, total);

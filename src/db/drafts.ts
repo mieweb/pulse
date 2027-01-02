@@ -2579,10 +2579,11 @@ export async function resetEdit(segmentId: string): Promise<void> {
 /** Choose a range in the edited beat's playback clock. Keep its neighbours on their original
  * side of the cut and move the selected piece, never a second copy of that footage. */
 function hookPieces(original: Segment, range?: ClipWindow) {
-  const duration = effMs(original);
-  const { startMs, endMs } = range ?? { startMs: 0, endMs: duration };
-  const error = hookRangeError(original, { startMs, endMs });
+  const error = hookRangeError(original, range);
   if (error) throw new Error(error);
+  if (!range) return { hook: original, rest: [] };
+  const duration = effMs(original);
+  const { startMs, endMs } = range;
   const { inMs, speed } = clipRender(original);
   let hook = original;
   const rest: Segment[] = [];

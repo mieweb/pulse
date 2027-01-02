@@ -797,8 +797,8 @@ export function ExportScreen({
 
               {frameCut && (
                 <ThemedText type="footnote" themeColor="warning" accessibilityLiveRegion="polite">
-                  The frame you chose was cut. Go back to Title card and choose another picture or
-                  clear the card.
+                  The frame you chose was cut. Tap Title card on another frame or clear the card in
+                  Card options.
                 </ThemedText>
               )}
               {/* Compact inline row — these are secondary actions; the upload button(s) below

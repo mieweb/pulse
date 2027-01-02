@@ -489,8 +489,9 @@ Migration `0039` adds an optional `drafts.title_card`. Existing projects start w
 The first title-card preview used `0038` for the same column. When upgrading that library or
 restoring its backup, Pulse keeps the selection and adds any missing Pulse Tutor columns.
 Choosing, replacing or clearing a card saves the choice and its Undo step in one transaction.
-Opening the sheet pauses the editor. **Use this frame** records the paused picture’s time
-without rendering the video. Save, Share and Publish extract the JPEG from the finished cut. The card
+**Title card** pauses playback and saves the displayed frame’s time in one tap without
+rendering the video. **Card options** lets you import a photo or clear the card.
+Save, Share and Publish extract the JPEG from the finished cut. The card
 leaves the original opening and cached video render unchanged.
 
 A frame choice records the source time and clip lineage. Split pieces share that lineage.
@@ -508,8 +509,9 @@ choices in edit history. The published MP4 carries only the current selection as
 
 ## Editor operations and Undo
 
-**Choose hook** moves a beat or an excerpt to the front of the actual cut. The selected range
-uses playback time after trims and speed changes. For an excerpt, structural splits keep the
+**Hook** moves the whole beat at the playhead to the front and replaces the previous hook
+designation, even for beats over 10 seconds. The pre-export picker can also lift an excerpt
+of up to 10 seconds, measured after trims and speed changes. Structural splits keep the
 other ranges in their original order. A held final frame stays attached to the end of its
 source. One transaction saves the move, the new designation and the Undo receipt. Undo restores
 the earlier order and hook together, including after closing the editor. Redo reapplies the cut.
@@ -518,9 +520,10 @@ merged videos to their source beats. A failed hook selection leaves the original
 
 Migration 0038 adds nullable `drafts.tutorFormat`, `segments.isHook`, `segments.sourceDraftId`
 and `segments.sourceSegmentId`. Existing projects default to General Pulse with no designated
-hook. Reordering a designated beat keeps its marker, but only a playable opening beat within the
-hook limit qualifies at export. A split keeps the marker on the first piece. The working
-document and `.pulse` snapshots carry the selection and source IDs. The IDs allow a stand-up
+hook. Reordering a designated beat keeps its marker. With coaching on, Export prompts for
+a hook only if the cut exceeds 20 seconds and the first playable beat has no marker.
+A split keeps the marker on the first piece. The working document and `.pulse` snapshots
+carry the selection and source IDs. The IDs allow a stand-up
 to open an available local original without making its copied footage depend on that project.
 Importing a stand-up together with its source pulses redirects those links to the imported copies.
 
@@ -931,9 +934,9 @@ recorder so you can add a blocker or request for help. If no hooks match, choose
 collection cutoff. A stand-up is never a source for another stand-up.
 
 A project contributes at most one hook. Check its opening before filtering by date.
-A single beat up to 10 seconds qualifies automatically. For a longer take, select
-a shorter excerpt as the hook first. For a multi-beat project, explicitly designate
-the opening beat. The same 10-second cap applies after edits and frame holds.
+A single beat up to 10 seconds qualifies automatically. For a multi-beat project, explicitly
+designate the opening beat. Stand-ups still require a hook of at most 10 seconds after edits
+and frame holds. Trim or split a longer beat before marking it for a stand-up.
 
 Stand-ups store `isSummary` and `tutorFormat = 'stand-up'`. **Since last stand-up**
 uses the latest saved cutoff for that format. **Since last summary** ignores stand-ups.

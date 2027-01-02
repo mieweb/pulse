@@ -37,8 +37,10 @@ layout and the browser-unavailable error message remain unverified for this chan
 
 Use **+ → Blank project** to keep the shutter one choice away. **More → Record video**
 provides the hands-free alternative. The recorder’s lesson opens above the bottom controls
-and closes back to the same insert point. Select **Hook** in the editor or use Export to
-reach the picker. Adjust Start and Length with buttons. Confirm, go back or cancel below
+and closes back to the same insert point. Tap **Hook** on the lower editor or clip toolbar
+to move the whole beat at the playhead to the front. **Undo** restores the previous hook
+and order. With coaching on, Export opens the picker for cuts over 20 seconds without a
+marked opening. Adjust Start and Length with buttons. Confirm, go back or cancel below
 the scrolling preview. Play and step through lessons with buttons. A wrong answer keeps
 **Try again** and **Keep helping me** below the lesson. The stand-up picker has arrow
 buttons for reordering, a bottom Create action and Back. Photos and permission dialogs
@@ -51,8 +53,8 @@ below it still selects the beat. At low zoom a narrow track limits the target, s
 switch to Cards for a full-size button. The preview and editor share **Close lesson**
 at the bottom of the sheet.
 
-The iPhone 17 Simulator checked layout and accessible controls at default text size and
-the export prompt and picker at Accessibility Extra Large. An iPhone SE (3rd generation)
+Earlier iPhone 17 simulator checks covered layout and accessible controls at default
+text size and the export prompt and picker at Accessibility Extra Large. An iPhone SE (3rd generation)
 Simulator running iOS 27.3 with the 3.4.0 (92) release bundle also showed the first
 capture prompt, all six release notes in the accessibility tree, the Tutor library,
 the hook lesson and all five project choices at default size.
@@ -64,11 +66,13 @@ items remain open. No physical reach, VoiceOver speech or Android result is impl
 
 ## Choosing a title card
 
-Play and pause in the editor, or scrub to a picture. Tapping **Title card** in the lower toolbar pauses playback and opens a bottom sheet over the same frame. Tap **Use this frame** to save it. **Cancel** returns to the timeline to pick a different moment. **Choose photo** opens the system picker. Review the image and tap **Use this photo** or **Cancel**. Reopen the sheet to replace or **Clear card**.
+In Cards or Tracks, use Play and Pause or scrub to a picture. Tap **Title card** in the lower toolbar to pause and save the displayed frame immediately. Repeat to replace the card. **Undo** restores the previous choice.
+
+The adjacent **Card options** button opens a bottom sheet. **Choose photo** opens the system picker. Review the image and tap **Use this photo** or **Cancel**. To remove a saved card, tap **Card options → Clear card**.
 
 **Watch lesson** opens the four-beat example in the sheet. Play, step between beats or use **Back to title card** without changing the paused position. The same lesson opens from **About → Pulse Tutor → Choose a title card**. The sheet keeps the primary action and **Cancel** below the scrollable content. Paired actions stack when their labels need more space.
 
-See [simulator evidence and walkthrough](../screenshots/validation/title-cards/README.md) for platform and text-size checks. The system owns the photo picker, share sheet and browser. Physical reach with each hand, smaller screens, RTL, spoken VoiceOver and TalkBack remain unverified.
+The [one-tap checks](../screenshots/validation/title-cards/README.md#one-tap-editor-checks) cover the lower toolbar, Card options, Hook and Undo on an iPhone 15 Pro simulator. We checked Tracks at default text size and Cards at default and Accessibility Extra Large. The system owns the photo picker, share sheet and browser. Physical reach with each hand, smaller screens, RTL, spoken VoiceOver and TalkBack remain unverified.
 
 ## Browse library
 

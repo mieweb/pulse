@@ -46,7 +46,7 @@ export function tutorFormat(value?: string | null): TutorFormat {
 
 export type BeatWarning = 'review' | 'long' | null;
 
-/** Instructional steps can take longer. This changes reminders only, never the hook limit. */
+/** Instructional steps can take longer. This changes reminders only, never the excerpt limit. */
 export function beatWarning(ms: number, format: TutorFormat = 'general'): BeatWarning {
   const step = format === 'how-to';
   return ms > (step ? 15_000 : 10_000) + CLOCK_TOLERANCE_MS
@@ -56,21 +56,27 @@ export function beatWarning(ms: number, format: TutorFormat = 'general'): BeatWa
       : null;
 }
 
-/** Use the same cut as Export, including fractional speed changes and held frames. */
+/** Export accepts a designated opening of any length, including fractional speeds and holds. */
 export function evaluateCut(segments: readonly Segment[]) {
   const playable = segments.filter((s) => effMs(s) > 0);
   const durationMs = playable.reduce((sum, s) => sum + effMs(s), 0);
   const first = playable[0];
-  const openingHook = first?.isHook && isHookDuration(effMs(first)) ? first : null;
+  const openingHook = first?.isHook ? first : null;
   return { durationMs, openingHook, needsHook: !isShortPulse(durationMs) && !openingHook };
 }
 
-/** An extended ending belongs to its last picture. Never split a held frame from it. */
-export function hookRangeError(segment: Segment, { startMs, endMs }: ClipWindow): string | null {
+/** Only the excerpt picker supplies a range. A whole beat keeps its existing trim and hold. */
+export function hookRangeError(segment: Segment, range?: ClipWindow): string | null {
   const duration = effMs(segment);
-  if (!(startMs >= 0 && endMs > startMs && endMs <= duration + CLOCK_TOLERANCE_MS))
+  const { startMs, endMs } = range ?? { startMs: 0, endMs: duration };
+  if (!(
+    startMs >= 0 &&
+    endMs > startMs &&
+    Number.isFinite(endMs) &&
+    endMs <= duration + CLOCK_TOLERANCE_MS
+  ))
     return 'The beat changed. Choose the hook again.';
-  if (!isHookDuration(endMs - startMs)) return 'Choose a hook of 10 seconds or less.';
+  if (range && !isHookDuration(endMs - startMs)) return 'Choose a hook of 10 seconds or less.';
   const motion = duration - (segment.holdEndMs ?? 0);
   if (startMs >= motion || (endMs < duration - CLOCK_TOLERANCE_MS && endMs >= motion))
     return 'Keep the frozen ending with its last frame, or end the hook earlier.';

@@ -86,8 +86,8 @@ Include **More → Record video** in the caption as the hands-free alternative.
 
 | Seconds | Show | Say |
 | --- | --- | --- |
-| 0–5 | Show **Context → Steps → Result**. Choose **Result** and preview the four-second payoff. | “Which few seconds would you show a friend?” |
-| 5–10 | Tap **Move hook to the front**. Return to the timeline and show **Result → Context → Steps**. | “Make those your hook. Everything else stays in order.” |
+| 0–5 | Show **Context → Steps → Result**. Scrub to the four-second **Result** beat. | “Which few seconds would you show a friend?” |
+| 5–10 | Tap **Hook** once. Show the star on **Result** and the new order **Result → Context → Steps**. | “Make those your hook. Everything else stays in order.” |
 
 ### 9. Cut a long beat · 8 seconds · `trim`
 
@@ -107,13 +107,13 @@ Include **More → Record video** in the caption as the hands-free alternative.
 
 ### 11. Choose a title card · 20 seconds · `titleCard`
 
-Use the [upload example and share preview](../screenshots/validation/title-cards/README.md#choose-a-title-card). The timed lesson includes frames from the demo and the iOS link preview. The walkthrough shows the editor and its action sheet.
+Use the [upload example and share preview](../screenshots/validation/title-cards/README.md#choose-a-title-card). The timed lesson includes frames from the demo and the iOS link preview. The earlier walkthrough shows the old confirmation step.
 
 | Seconds | Show | Say |
 | --- | --- | --- |
 | 0–5 | Play through the Wi-Fi interruption at 62% in the editor. | “The upload stalls. Will it start over?” |
-| 5–10 | Pause in the editor at 79%. Tap **Title card → Use this frame**. | “Give the answer away. This picture proves it resumed.” |
-| 10–15 | Tap **Choose photo**, preview a screenshot and tap **Use this photo**. | “A screenshot works too. Choose one you can share.” |
+| 5–10 | Tap **Title card** once at 79% to pause and save the frame. | “Give the answer away. This picture proves it resumed.” |
+| 10–15 | Tap **Card options → Choose photo**, preview a screenshot and tap **Use this photo**. | “A screenshot works too. Choose one you can share.” |
 | 15–20 | Show the 79% picture on the link, then press Play. | “Anyone with the preview link can see the card. Play still starts with the question.” |
 
 ## Hand off the recordings
