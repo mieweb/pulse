@@ -9,6 +9,39 @@ const segments = ['a', 'b'].map(
 );
 const slots = { starts: [0, 980], totalMs: 1970 };
 
+it.each(['ios', 'android'])('keeps the last displayed frame of a 250 ms trim on %s', async (os) => {
+  let media!: typeof import('./voiceover-layout');
+  jest.isolateModules(() => {
+    jest.doMock('@/utils/engine-rounding', () => ({ WHOLE_MS_BEFORE_FRAME: os === 'ios' }));
+    media = jest.requireActual('./voiceover-layout');
+  });
+  const editState = JSON.stringify({
+    startMs: 0,
+    endMs: 250,
+    rotation: 0,
+    flipped: false,
+    crop: null,
+    muted: false,
+    speed: 1,
+  });
+  const clips = [{ ...segments[0], editState }, segments[1]];
+  const layout = await media.titleCardLayout(clips, null, async () => 1000 / 30);
+  expect(layout.starts).toEqual([0, 266]);
+  const fromHalf = media.titleCardWindow({ inMs: 250, outMs: 1000, speed: 1 }, 1000, 1000 / 30);
+  expect(fromHalf).toEqual({ originMs: 266.667, motionMs: 733 });
+  // Native iOS backs off by one frame duration, Android by one frame index.
+  const tail = media.titleCardWindow({ inMs: 985, outMs: 990, speed: 1 }, 990, 1000 / 30);
+  expect(tail).toEqual(
+    os === 'ios' ? { originMs: 956.667, motionMs: 33 } : { originMs: 966.667, motionMs: 23 },
+  );
+  if (os === 'android') {
+    // MergePlan truncates both timestamps to µs before applying slow motion.
+    expect(
+      media.titleCardWindow({ inMs: 33, outMs: 16116, speed: 0.25 }, 20000, 1000 / 29.97).motionMs,
+    ).toBe(64331);
+  }
+});
+
 it('moves measured slots with their clips without reusing the old narration layout', async () => {
   const saved = savePictureLayout(segments, { ...slots, frameMs: [40, 50] });
   const probe = jest.fn(async () => 10);

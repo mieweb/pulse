@@ -5,7 +5,7 @@ import {
   readPictureLayout,
   savePictureLayout,
   titleCardLayout,
-  titleCardOrigin,
+  titleCardWindow,
   type PictureLayout,
 } from '@/core/media/voiceover-layout';
 import {
@@ -63,14 +63,15 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
   const layout = measured?.starts.length === clips.length ? measured : undefined;
   let endMs = 0;
   return clips.flatMap((s, i) => {
-    const { inMs, outMs, speed } = clipRender(s);
+    const render = clipRender(s);
+    const { outMs, speed } = render;
     const startMs = endMs;
     endMs = layout ? (layout.starts[i + 1] ?? layout.totalMs) : startMs + effMs(s);
     const hold = s.holdEndMs ?? 0;
     const lineage = s.voiceoverLineage ?? s.id;
     // The engine snaps the trim and truncates the slot to whole milliseconds.
     // Playback still runs at the authored speed, even when the last frame is shorter.
-    const origin = titleCardOrigin(inMs, s.durationMs, layout?.frameMs?.[i] ?? 0);
+    const { originMs: origin } = titleCardWindow(render, s.durationMs, layout?.frameMs?.[i] ?? 0);
     const motion = {
       segment: s,
       lineage,

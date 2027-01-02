@@ -1,5 +1,6 @@
 import type { Segment, VoiceoverTake } from '@/db/schema';
-import { clipRender, effMs, snapToFrame } from '@/utils/segment-window';
+import { WHOLE_MS_BEFORE_FRAME } from '@/utils/engine-rounding';
+import { clipRender, effMs } from '@/utils/segment-window';
 import { recordedPictureLayout } from './voiceover-placement';
 
 export type PictureLayout = {
@@ -96,10 +97,43 @@ export function readPictureLayout(
     return record.layout;
 }
 
-/** Like the native trim, a start in the final half-frame uses the last frame of the file. */
-export function titleCardOrigin(inMs: number, durationMs: number, frameMs: number) {
-  const start = snapToFrame(inMs, frameMs);
-  return start >= durationMs && inMs < durationMs ? Math.max(0, durationMs - frameMs) : start;
+/** Keep the same nearest-µs source reference on both platforms. Native slot lengths use
+ * each engine's own rounding, including a trim that starts in the final half-frame. */
+export function titleCardWindow(
+  { inMs, outMs, speed }: { inMs: number; outMs: number; speed: number },
+  durationMs: number,
+  frameMs: number,
+) {
+  if (!(frameMs > 0) || !Number.isFinite(frameMs) || outMs <= inMs)
+    return { originMs: inMs, motionMs: Math.floor(Math.max(0, outMs - inMs) / speed) };
+
+  if (WHOLE_MS_BEFORE_FRAME) {
+    // Join.trimRange divides seconds. Dividing ms by frameMs can round a half-frame down.
+    const index = (ms: number) => Math.round(Math.round(ms) / 1000 / (frameMs / 1000));
+    const first = index(inMs);
+    let start = first * frameMs;
+    if (start >= durationMs && inMs < durationMs) start = Math.max(0, durationMs - frameMs);
+    const frames = Math.max(1, index(outMs) - first);
+    const motion = Math.min(frames * frameMs, durationMs - start);
+    return {
+      originMs: Math.round(start * 1000) / 1000,
+      motionMs: Math.floor(motion / speed + 1e-6),
+    };
+  }
+
+  // Probe.kt reports fps to 0.001. MergePlan.window truncates each boundary to µs
+  // before subtracting, and backs up one frame index at the end of the media.
+  const fps = Math.round(1_000_000 / frameMs) / 1000;
+  const index = (ms: number) => Math.round((ms * fps) / 1000);
+  const atUs = (i: number) => Math.floor((i * 1_000_000) / fps);
+  const durationUs = Math.round(durationMs * 1000);
+  let first = index(inMs);
+  const endUs = Math.min(atUs(Math.max(index(outMs), first + 1)), durationUs);
+  if (atUs(first) >= durationUs && inMs < durationMs) first = Math.max(0, first - 1);
+  return {
+    originMs: Math.round((first * 1_000_000) / fps) / 1000,
+    motionMs: Math.floor((endUs - atUs(first)) / speed / 1000 + 1e-6),
+  };
 }
 
 /** Home and Send can run after an edit or transfer, before the editor measures the new cut.
@@ -130,27 +164,19 @@ export async function titleCardLayout(
   const frameMs: number[] = [];
   let totalMs = 0;
   for (const [i, clip] of clips.entries()) {
-    const { inMs, outMs, speed, file } = clipRender(clip);
+    const render = clipRender(clip);
     const length = lengths.get(JSON.stringify(windows[i]));
-    const duration = clip.editedFilename ? outMs : clip.durationMs;
+    const duration = clip.editedFilename ? render.outMs : clip.durationMs;
     let frame = framesBySource.get(JSON.stringify(windows[i].slice(0, 2)));
     // toMergeClip passes an explicit end even for a whole file. Both engines snap it.
-    if (!frame && (inMs > 0 || length === undefined)) {
-      frame = await probeFrameMs(file);
+    if (!frame && (render.inMs > 0 || length === undefined)) {
+      frame = await probeFrameMs(render.file);
       if (!Number.isFinite(frame) || frame <= 0) frame = undefined;
     }
     starts.push(totalMs);
     frameMs.push(frame ?? 0);
-    if (length !== undefined) {
-      totalMs += length;
-    } else if (frame && outMs > inMs) {
-      const start = titleCardOrigin(inMs, duration, frame);
-      const frames = Math.max(1, Math.round((snapToFrame(outMs, frame) - start) / frame));
-      const motion = Math.min(frames * frame, duration - start);
-      totalMs += Math.floor(motion / speed + 1e-6) + (clip.holdEndMs ?? 0);
-    } else {
-      totalMs += Math.floor(effMs(clip) + 1e-6);
-    }
+    totalMs +=
+      length ?? titleCardWindow(render, duration, frame ?? 0).motionMs + (clip.holdEndMs ?? 0);
   }
   return { starts, totalMs, frameMs };
 }
