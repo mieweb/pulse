@@ -14,13 +14,14 @@ import {
   setUploadDestination,
 } from '@/db/drafts';
 import { deleteSavedLink, getSavedLink, setSavedLink } from '@/db/secure-token';
+import { readTitleCard } from '@/db/title-card';
 import { writePublishedMp4 } from '@/features/export/published-mp4';
+import { renderTitleCard } from '@/features/export/title-card';
 import { linesToVtt } from '@/features/transcription/vtt';
 import { getDraftCaptions } from '@/features/transcription/draft-captions';
-import { absolutize, toFileUri } from '@/utils/file-store';
+import { toFileUri } from '@/utils/file-store';
 import { hostOf } from '@/utils/format';
 import { userMessage } from '@/utils/user-message';
-import { generateCoverFile } from '@/utils/video';
 
 import { buildBeatManifest } from './beat-manifest';
 import { isTokenExpired } from './capability-token';
@@ -32,6 +33,7 @@ import {
   uploadChunkNative,
 } from './native-chunk-upload';
 import { readPublishedMetadata } from './published-metadata';
+import { writeUploadThumbnail } from './upload-thumbnail';
 import { uploadNotify } from './notify';
 import {
   type ArtifactKind,
@@ -57,7 +59,7 @@ import type {
   UploadClaim,
   UploadSession,
 } from './types';
-import { artifactUrl, isPreviousArtifactLink, requestViewLink } from './view-link';
+import { artifactUrl, isPreviousArtifactLink, requestViewLink, urlForSharing } from './view-link';
 import { checkPublishCancelled } from './publish-chunk';
 import {
   burnPublish,
@@ -128,6 +130,7 @@ export type CopyLink = (url: string, isCurrent: () => boolean) => Promise<boolea
  */
 export type PlaybackLink = {
   url: string;
+  previewId?: string;
   /** When it stops working, in ms since the epoch; `null` if unknown (tokenless or opaque). */
   expiresAt: number | null;
   shareable: boolean;
@@ -154,10 +157,11 @@ function saveDeliveryReceipt(
   slot: string,
   destination: Destination,
   { at, returnTo }: FinishedDelivery,
-  link: Pick<PlaybackLink, 'url' | 'expiresAt'> | null,
+  link: Pick<PlaybackLink, 'url' | 'expiresAt' | 'previewId'> | null,
 ): Promise<void> {
   return setSavedLink(slot, {
     url: link?.url ?? null,
+    ...(link?.previewId && { previewId: link.previewId }),
     expiresAt: link?.expiresAt ?? null,
     ...(returnTo && {
       hostReturn: {
@@ -438,6 +442,7 @@ class BackgroundUploadManager {
         if (link.url) {
           this.playbackLinks.set(draftId, {
             url: link.url,
+            ...(link.previewId && { previewId: link.previewId }),
             expiresAt: link.expiresAt,
             shareable: true,
           });
@@ -509,6 +514,7 @@ class BackgroundUploadManager {
     pending: { cancelled: boolean },
   ): Promise<void> {
     const { draftId, destination, segments, merged, returnTo = null } = params;
+    const titleCard = await readTitleCard(draftId, segments);
     // The captions now, as the export screen shows them (see UploadSession.captions).
     const captions = await getDraftCaptions(draftId).catch((e: unknown) => {
       uploadLog.warn(`${draftLabel(draftId)}: couldn’t read the captions yet: ${describeError(e)}`);
@@ -537,7 +543,7 @@ class BackgroundUploadManager {
         await burnUploadPairing(draftId, destination.artifactId);
         return;
       }
-      this.enqueue({ draftId, destination, segments, merged, captions, returnTo });
+      this.enqueue({ draftId, destination, segments, merged, captions, titleCard, returnTo });
     } catch (err) {
       // The pairing or the pool write failed: undo the pairing (if it landed) rather than leave
       // the draft locked with nothing uploading it.
@@ -766,7 +772,11 @@ class BackgroundUploadManager {
       if (!compat.ok && compat.reason !== 'unreachable') {
         throw new UploadStoppedError(STOPPED_MESSAGE[compat.reason]);
       }
-      await this.uploadPulse(run, acceptsSingleFileMp4(compat));
+      await this.uploadPulse(
+        run,
+        acceptsSingleFileMp4(compat),
+        compat.ok ? compat.capabilities.maxUploadSize : undefined,
+      );
       const direct: PlaybackLink = {
         url: artifactUrl(destination.server, destination.artifactId),
         expiresAt: null,
@@ -930,7 +940,7 @@ class BackgroundUploadManager {
       current() &&
       link?.shareable === true &&
       copy !== null &&
-      (await copy(link.url, current).catch(() => false));
+      (await copy(urlForSharing(link), current).catch(() => false));
     uploadLog.info(`${draftLabel(draftId)}: link ${copied ? 'copied' : 'not copied'}`);
     this.showToast?.(copied ? 'Share link copied to clipboard' : 'Uploaded');
     void uploadNotify.complete(copied);
@@ -1000,25 +1010,11 @@ class BackgroundUploadManager {
     });
   }
 
-  /**
-   * The pulse's cover: the uploaded video's first frame at full size (`generateCoverFile`) — its
-   * own frame and shape, sharp enough for a video card or a link's preview card. The first clip's
-   * small list jpeg only when that frame can't be made.
-   */
-  private async resolveThumbnailFile(run: Run, videoPath: string): Promise<File | null> {
-    const { session } = run;
-    const out = tempFile(`${session.draftId}.jpg`);
-    run.temps.push(out);
-    if ((await generateCoverFile(toFileUri(videoPath), out.uri)) && out.exists) return out;
-    const firstThumb = session.segments[0]?.thumbnail;
-    const persisted = firstThumb ? new File(absolutize(firstThumb)) : null;
-    return persisted?.exists ? persisted : null;
-  }
-
   /** Legacy servers receive the related artifacts before the video anchor. */
   private async uploadRelatedFiles(
     run: Run,
     captions: NonNullable<UploadSession['captions']>,
+    titleCard?: Uint8Array,
   ): Promise<void> {
     const { draftId, destination, segments, merged } = run.session;
     // The small related artifacts go FIRST. The big video PATCH is the only network step that
@@ -1054,15 +1050,18 @@ class BackgroundUploadManager {
 
     // Thumbnail (poster frame).
     this.setRunLive(run, { status: 'uploading', phase: 'thumbnail', progress: 0 });
-    const thumbFile = await this.resolveThumbnailFile(run, merged.path);
-    if (thumbFile) await related(`${draftId}.jpg`, 'thumbnail', thumbFile);
+    const thumbFile = tempFile(`${draftId}.jpg`);
+    run.temps.push(thumbFile);
+    if (await writeUploadThumbnail(thumbFile, merged.path, titleCard))
+      await related(`${draftId}.jpg`, 'thumbnail', thumbFile);
   }
 
-  private async uploadPulse(run: Run, singleFile: boolean): Promise<void> {
+  private async uploadPulse(run: Run, singleFile: boolean, maxUploadSize?: number): Promise<void> {
     const { draftId, destination, segments, merged } = run.session;
     const source = new File(toFileUri(merged.path));
     if (!source.exists) throw new UploadStoppedError(STOPPED_MESSAGE['video-missing']);
     const captions = run.session.captions ?? (await getDraftCaptions(draftId));
+    const titleCard = await renderTitleCard(run.session.titleCard, source.uri);
     let file = source;
     let draftName: string | undefined;
     if (singleFile) {
@@ -1081,11 +1080,21 @@ class BackgroundUploadManager {
         destination: file,
         ...metadata,
         captions,
+        titleCard,
         signal: run.signal,
       });
     } else {
       draftName = await getDraftName(draftId);
+      if (titleCard) {
+        file = tempFile(`cover-${Crypto.randomUUID()}.mp4`);
+        run.temps.push(file);
+        await writePublishedMp4({ source, destination: file, titleCard, signal: run.signal });
+      }
     }
+    if (maxUploadSize && file.size > maxUploadSize)
+      throw new UploadStoppedError(
+        `The video exceeds this Vault’s ${formatBytes(maxUploadSize)} limit.`,
+      );
     const hashStarted = Date.now();
     const checksum = await md5Checksum(file);
     const videoBytes = file.size ?? 0;
@@ -1093,7 +1102,7 @@ class BackgroundUploadManager {
       `video: ${formatBytes(videoBytes)}, checksum took ${formatSeconds(Date.now() - hashStarted)}`,
     );
 
-    if (!singleFile) await this.uploadRelatedFiles(run, captions);
+    if (!singleFile) await this.uploadRelatedFiles(run, captions, titleCard);
 
     // The video itself — LAST, so it's the only thing still moving when backgrounded.
     // Throttle progress to at most one store update / 200ms — the native task ticks fast; the

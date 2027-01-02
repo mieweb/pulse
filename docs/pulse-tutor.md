@@ -1,6 +1,6 @@
 # Make a short Pulse
 
-Give the viewer a reason to stay in the first few seconds. [Pulse Tutor](https://github.com/mieweb/pulse/issues/476) teaches this in the standalone app. Open **About → Pulse Tutor** for ten short, illustrated lessons that play offline. Close a lesson from the recorder or editor to return to the same work.
+Give the viewer a reason to stay in the first few seconds. [Pulse Tutor](https://github.com/mieweb/pulse/issues/476) teaches this in the standalone app. Open **About → Pulse Tutor** for eleven short, illustrated lessons that play offline. Close a lesson from the recorder or editor to return to the same work.
 
 ## Start with the result
 
@@ -29,19 +29,29 @@ Use **+ → Choose a tutor** to change the advice for this project.
 
 ## Pick an opening
 
-Use **Hook** in the editor or select a beat and tap **Hook**. Preview a whole beat or adjust **Start** and **Length** to lift a moment out of a longer take. Aim for 3–5 seconds. Choose **Use this opening** or **Move hook to the front**. The star marks your choice. The rest plays once in its original order. Use **Undo** to restore the previous cut and hook together.
+In Cards or Tracks, move the playhead to the beat you want. Tap **Hook** on the main or clip toolbar. The whole beat moves to the front in one tap, even if it lasts more than 10 seconds. If it’s already first, it stays there. The star moves to your new choice. The other beats keep their order. **Undo** restores the previous cut and hook together.
 
 In Cards or Tracks, tap an amber or red **! ▶** badge to watch **The shorter letter**. Close the lesson to return to the same selection and playhead. Tap the picture below the badge to edit the beat.
 
-In the hook picker, tap the example to see **What’s a hook?** or tap the length advice to see **The shorter letter**. The picker keeps your start and length. **Edit this beat** opens the editor. Try a still, split two ideas or say it in half the time.
+With coaching on, Export asks you to pick a hook only for cuts over 20 seconds without a marked opening. Tap **Choose an existing beat** to preview a beat and adjust **Start** and **Length** for an excerpt of up to 10 seconds. Aim for 3–5 seconds. Tap **Use this opening** or **Move hook to the front**. You can also record a new hook, watch a lesson or cancel to keep editing.
+
+In the picker, tap the example to see **What’s a hook?** or tap the length advice to see **The shorter letter**. The picker keeps your start and length. **Edit this beat** opens the editor. Try a still, split two ideas or say it in half the time.
+
+## Choose a title card
+
+The hook is what viewers hear or see when playback starts. The title card is the picture they see in a link preview. Try **About → Pulse Tutor → Choose a title card**, or open **Card options → Watch lesson** while editing. **Back to title card** returns to the sheet with the editor paused in the same place.
+
+In the [20-second lesson](../screenshots/validation/title-cards/README.md#choose-a-title-card), the upload stalls at 62%. Play or scrub to 79% and tap **Title card** once to pause and save that picture. Repeat to replace it or tap **Undo**. For a screenshot, tap **Card options → Choose photo**, review it and tap **Use this photo**. Use **Card options → Clear card** to remove it.
+
+Home shows the saved card on the project. Open **Card options** to see it at a larger size and check its time in the current cut. The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
 
 ## Coaching rules for this first version
 
 - Keep coaching on by default. Keep the first capture available and never interrupt a take. Measure the current take separately from the project timer.
 - Show amber from 5 through 10 seconds and red above 10. Give a how-to step more room with amber from 8 through 15 seconds and red above 15. These reminders never block export on their own.
 - Check actual playback time after trims, speed changes and held frames. At 20 seconds or less, go straight to Export from either the recorder or editor. Skip editing entirely when the cut is ready.
-- Above 20 seconds, require an explicitly designated first playable beat of at most 10 seconds. Recheck the current cut even after reordering. Choose existing footage, record a new hook or open the lesson. Cancel to keep working on the draft. Existing uploads can continue.
-- Allow a single playable beat up to 10 seconds to serve as its own stand-up hook. For longer takes, designate an excerpt. For multiple beats, explicitly designate the opening even when the entire Pulse qualifies for immediate export.
+- Above 20 seconds, check that the first playable beat is marked as the hook, even after reordering. A marked opening of any length qualifies for export. Existing uploads can continue.
+- Stand-ups only collect hooks up to 10 seconds. A single playable beat within that limit qualifies automatically. For multiple beats, mark the opening even when the entire Pulse qualifies for immediate export.
 - In **About → Pulse Tutor**, choose **I know what I’m doing**, confirm twice and answer four editing questions. Review the matching lesson after a miss and retry that question. **Keep helping me** cancels. After passing, choose a 30-day pause. The tutor returns automatically. Choose **Resume coaching** to turn it back on early. Voluntary hook editing and lesson playback stay available throughout.
 
 ## Make a stand-up

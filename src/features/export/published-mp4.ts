@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import type { File } from 'expo-file-system';
 
+import { checkedTitleCardJpeg } from '@/core/title-card-jpeg';
 import type { TranscriptLine } from '@/features/transcription/whisper';
 
 import { box, children, extent, full, handler, header, u32, type Extent } from './mp4/boxes';
@@ -9,9 +10,13 @@ import { captionSamples, chapterSamples, timedTrack } from './mp4/text-tracks';
 import { publishedXmp, publicText, type PublishedMetadata } from './published-xmp';
 
 type Captions = { lines: readonly TranscriptLine[]; y: number | null };
-type Publication = PublishedMetadata & { captions: Captions };
+// A plain Save or Share carries only approved artwork. Never opt it into publishing project
+// identifiers, titles, cue text or chapter names just because the creator picked a card.
+type Publication =
+  (PublishedMetadata & { captions: Captions; titleCard?: Uint8Array }) | { titleCard: Uint8Array };
 
-function publicTags(metadata: PublishedMetadata): Buffer {
+function publicTags(publication: Publication): Buffer {
+  const metadata: Partial<PublishedMetadata> = 'beats' in publication ? publication : {};
   const tags: Buffer[] = [];
   for (const [key, value] of [
     ['©nam', metadata.title],
@@ -19,7 +24,50 @@ function publicTags(metadata: PublishedMetadata): Buffer {
   ] as const) {
     if (value) tags.push(box(key, box('data', u32(1), u32(0), Buffer.from(publicText(value)))));
   }
+  if (publication.titleCard) {
+    const jpeg = checkedTitleCardJpeg(publication.titleCard);
+    tags.push(box('covr', box('data', u32(13), u32(0), jpeg)));
+  }
   return box('udta', full('meta', handler('mdir', ''), box('ilst', ...tags)));
+}
+
+function publishedTracks(
+  publication: Publication,
+  chapterId: number,
+  ticks: number,
+  durationMs: number,
+  tracks: readonly { alternateGroup: number }[],
+) {
+  if (!('beats' in publication)) return { texts: [], xmp: Buffer.alloc(0) };
+  const beats = publication.beats
+    .filter((beat) => beat.endMs > beat.startMs && beat.startMs < durationMs)
+    .map((beat, i) => ({
+      ...beat,
+      endMs: Math.min(beat.endMs, durationMs),
+      title: publicText(beat.title ?? '').trim() || `Beat ${i + 1}`,
+    }));
+  if (!beats.length) throw new Error('The published movie must contain a playable beat.');
+  beats[beats.length - 1].endMs = durationMs;
+  if (
+    beats.some(
+      (beat, i) =>
+        !Number.isSafeInteger(beat.startMs) || beat.startMs !== (i ? beats[i - 1].endMs : 0),
+    )
+  ) {
+    throw new Error('Published beats must cover the finished timeline in order.');
+  }
+  const texts = [timedTrack(chapterSamples(beats), chapterId, ticks, durationMs, 0)];
+  const cues = captionSamples(publication.captions.lines, publication.captions.y, durationMs);
+  if (cues.length) {
+    const group = Math.max(...tracks.map((track) => track.alternateGroup)) + 1;
+    texts.push(timedTrack(cues, chapterId + 1, ticks, durationMs, group));
+  }
+  const xmp = box(
+    'uuid',
+    Buffer.from('be7acfcb97a942e89c71999491e3afac', 'hex'),
+    Buffer.from(publishedXmp({ ...publication, beats })),
+  );
+  return { texts, xmp };
 }
 
 /** Plan a fast-start publication from a finished native render. The read callback never reads mdat. */
@@ -56,36 +104,9 @@ export function planPublishedMp4(
   if (!tracks.some((track) => track.type === 'vide')) throw new Error('Rendered MP4 has no video.');
   const chapterId = Math.max(...tracks.map((track) => track.id)) + 1;
 
-  const beats = publication.beats
-    .filter((beat) => beat.endMs > beat.startMs && beat.startMs < durationMs)
-    .map((beat, i) => ({
-      ...beat,
-      endMs: Math.min(beat.endMs, durationMs),
-      title: publicText(beat.title ?? '').trim() || `Beat ${i + 1}`,
-    }));
-  if (!beats.length) throw new Error('The published movie must contain a playable beat.');
-  beats[beats.length - 1].endMs = durationMs;
-  if (
-    beats.some(
-      (beat, i) =>
-        !Number.isSafeInteger(beat.startMs) || beat.startMs !== (i ? beats[i - 1].endMs : 0),
-    )
-  ) {
-    throw new Error('Published beats must cover the finished timeline in order.');
-  }
-  const texts = [timedTrack(chapterSamples(beats), chapterId, ticks, durationMs, 0)];
-  const cues = captionSamples(publication.captions.lines, publication.captions.y, durationMs);
-  if (cues.length) {
-    const group = Math.max(...tracks.map((track) => track.alternateGroup)) + 1;
-    texts.push(timedTrack(cues, chapterId + 1, ticks, durationMs, group));
-  }
+  const { texts, xmp } = publishedTracks(publication, chapterId, ticks, durationMs, tracks);
   mvhd.writeUInt32BE(chapterId + texts.length, mvhd.length - 4);
   const tags = publicTags(publication);
-  const xmp = box(
-    'uuid',
-    Buffer.from('be7acfcb97a942e89c71999491e3afac', 'hex'),
-    Buffer.from(publishedXmp({ ...publication, beats })),
-  );
   const chunks = tracks.flatMap((track) => track.chunks).sort((a, b) => a.source - b.source);
   const mediaLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const mdat = header(
@@ -102,7 +123,7 @@ export function planPublishedMp4(
     return box(
       'moov',
       box('mvhd', mvhd),
-      ...tracks.map((track) => track.build(chapterId)),
+      ...tracks.map((track) => track.build(texts.length ? chapterId : undefined)),
       ...textTracks,
       tags,
     );
@@ -117,14 +138,18 @@ export function planPublishedMp4(
     if (last && last.start + last.length === chunk.source) last.length += chunk.length;
     else ranges.push({ start: chunk.source, length: chunk.length });
   }
+  const moov = buildMovie(cursor);
+  // Keep older readers' box order whenever possible. For a large index, put the marker packet
+  // and the movie header ahead of the artwork so the player can read both in its first MiB.
+  const earlyXmp = publication.titleCard && ftyp.length + moov.length + xmp.length > 1024 * 1024;
   return {
-    prefix: Buffer.concat([ftyp, buildMovie(cursor), xmp, mdat]),
+    prefix: Buffer.concat(earlyXmp ? [ftyp, xmp, moov, mdat] : [ftyp, moov, xmp, mdat]),
     ranges,
     text: texts.map((track) => track.data),
   };
 }
 
-/** Create a distinct upload artifact. Failed/cancelled writes never modify the cached native render. */
+/** Create a distinct MP4. Failed/cancelled writes never modify the cached native render. */
 export async function writePublishedMp4(
   options: Publication & { source: File; destination: File; signal?: AbortSignal },
 ): Promise<void> {

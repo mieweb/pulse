@@ -7,6 +7,7 @@ import { db } from '@/db/client';
 import { segmentsForDraft } from '@/db/drafts';
 import { LibraryError } from '@/db/host-context';
 import { drafts, uploadJobs } from '@/db/schema';
+import { titleCardQuery } from '@/db/title-card';
 import {
   getUploadJob,
   listUploadJobs,
@@ -546,7 +547,8 @@ export async function sendDraft(
     text.description || titles.some(Boolean)
       ? JSON.stringify([cut, text.description ?? '', titles])
       : cut;
-  const keys = await jobKeys(draftId, identity);
+  const card = titleCardQuery(draftId).get()?.titleCard;
+  const keys = await jobKeys(draftId, card ? JSON.stringify([identity, card]) : identity);
   const sent = applyTransition(draftId, { type: 'send', ...keys, mergedSignature: signature });
   if (sent.kind === 'refuse') throw refused(sent, draftId);
   if (sent.kind !== 'insert') {

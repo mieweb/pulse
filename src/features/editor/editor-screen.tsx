@@ -47,7 +47,11 @@ import {
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, RibbonButton, ViewSwitcher } from '@/features/editor/editor-controls';
-import { hasSourceAudio, useFrameRates } from '@/features/editor/use-frame-rates';
+import {
+  hasSourceAudio,
+  loadPictureFrameMs,
+  useFrameRates,
+} from '@/features/editor/use-frame-rates';
 import {
   flushDraftWrites,
   trackAtomicDraftWrite,
@@ -65,7 +69,8 @@ import { CropEditor } from '@/features/editor/crop-editor';
 import { EditorTextSheet, type EditorTextField } from '@/features/editor/editor-text-sheet';
 import { historyPreviewRows } from './history-preview';
 import { HistoryButtons, HistoryPreviewSheet, type HistoryTab } from './history-preview-sheet';
-import { restoreDeletedBeat } from './persistent-editor-history';
+import { TitleCardSheet } from './title-card-sheet';
+import { restoreDeletedBeat, saveTitleCard } from './persistent-editor-history';
 import { CaptionBurnCheckbox } from '@/features/transcription/caption-burn-checkbox';
 import { SkiaCaption } from '@/features/transcription/skia-caption';
 import {
@@ -98,6 +103,7 @@ import {
   draftDisplayName,
   editBeatTranscripts,
   editorDraftQuery,
+  promoteHook,
   segmentsForDraft,
   setDraftCaptionY,
   setBakedClipMuted,
@@ -105,6 +111,7 @@ import {
   type BeatTranscriptEdit,
   type TranscriptCutRequest,
 } from '@/db/drafts';
+import { resolveTitleCard, titleCardCutKey, titleCardStatusQuery } from '@/db/title-card';
 import { libraryNewerSchema } from '@/db/host-context';
 import { pruneFrameCache } from '@/features/editor/filmstrip';
 import { toMergeClip } from '@/features/export/editor-merge';
@@ -200,9 +207,7 @@ import {
 import { interiorCutWindow } from '@/utils/transcript-cut';
 import { TranscriptEditorSheet, type TranscriptSource } from './transcript-editor-sheet';
 
-import { BottomActionSheet } from '@/components/bottom-action-sheet';
 import { beatWarning, tutorFormat } from '@/core/tutor';
-import { HookReview } from '@/features/tutor/hook-review';
 import { TutorLesson } from '@/features/tutor/lessons';
 import { useTutorEnabled } from '@/features/tutor/use-tutor';
 import { effMs } from '@/utils/segment-window';
@@ -373,7 +378,7 @@ export function EditorScreen({
   const project = draftRows[0]?.id === draftId ? draftRows[0] : undefined;
   const coaching = useTutorEnabled() && !!onOpenSource;
   const format = tutorFormat(project?.tutorFormat);
-  const [hookReview, setHookReview] = useState<{ id?: string } | null>(null);
+  const [showCardOptions, setShowCardOptions] = useState(false);
   const [showBrevity, setShowBrevity] = useState(false);
   const tutorCues = useMemo(
     () =>
@@ -585,15 +590,17 @@ export function EditorScreen({
   const modelId = captions.model?.id ?? null;
 
   const canvasFrameMs = options ? 1000 / options.fps : 0;
+  const { data: cardRows } = useLiveQuery(titleCardStatusQuery(draftId), [draftId]);
+  const pictureLayout = useMemo(() => ({ ...layout, frameMs }), [layout, frameMs]);
+  const hasFrameCard = !!cardRows[0]?.frame;
   const voiceover = useVoiceover(
     draftId,
     ctl,
     voiceoverMode,
     focused,
-    layout,
+    hasFrameCard ? pictureLayout : layout,
     draft.segments,
-    measuredPicture,
-    !!(arrows.length || captions.lines.length),
+    { measuredPicture, hasTimedOverlays: !!(arrows.length || captions.lines.length), hasFrameCard },
     narratingStill,
     extendBeat,
     (index) => lastFrameAt(clips[index].edit, layout.starts[index], frameMs[index], canvasFrameMs),
@@ -1206,10 +1213,6 @@ export function EditorScreen({
   const openSharing = () => {
     if (collaboration)
       openOver(() => collaboration.onPress(projectTitle), callouts.waitForDetection);
-  };
-  const openHook = (id?: string) => {
-    ctl.pause();
-    setHookReview({ id });
   };
   const openBrevity = () => {
     ctl.pause();
@@ -1943,7 +1946,69 @@ export function EditorScreen({
     void voiceover.toggleTakeMute(takeId).catch(audioFailure);
   };
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
+  const card = useMemo(
+    () => resolveTitleCard(cardRows[0]?.frame, draft.segments, pictureLayout),
+    [cardRows, draft.segments, pictureLayout],
+  );
+  const savedCard =
+    card?.kind === 'frame' ? card.timeMs : (card?.kind ?? (cardRows[0]?.image ? 'image' : null));
   const metadataEditable = !libraryNewerSchema() && !voiceoverEntryDisabled;
+  const canSetOpening = metadataEditable && !history.stacks.batchOpen && clips.length > 0;
+  const makeHook = async () => {
+    if (!canSetOpening || splitting.current) return;
+    // The UI clock can cross a beat boundary before React hears about the new selection.
+    const beat = clips[clipIndexAt(layout.starts, ctl.pauseAtPlayhead())];
+    if (!beat) return;
+    splitting.current = true;
+    setSplitBusy(true);
+    try {
+      await promoteHook(draftId, beat.id, undefined, beat.sourceKey);
+      keepOn.current = null;
+      setMode('main');
+      ctl.seekTo(0);
+      showToast({ kind: 'success', title: 'Your hook is first' });
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t set the hook',
+        message: userMessage(error, 'Choose the beat again.', 'promote hook'),
+      });
+    } finally {
+      splitting.current = false;
+      setSplitBusy(false);
+    }
+  };
+  const hookAction = onOpenSource && { onPress: makeHook, disabled: !canSetOpening };
+  const saveCurrentFrame = async () => {
+    if (!canSetOpening || splitting.current) return;
+    splitting.current = true;
+    setSplitBusy(true);
+    try {
+      // Freeze this tap before waiting for the seek and any outstanding source probes.
+      const cutKey = titleCardCutKey(draft.segments);
+      const timeMs =
+        measuredPicture && !builtStatus?.error && layout.totalMs > 0
+          ? await ctl.pauseAtFrame()
+          : null;
+      if (timeMs === null) {
+        showToast({ kind: 'info', title: 'Wait for the preview, then tap Title card again' });
+        return;
+      }
+      const frame = { kind: 'frame' as const, timeMs: clamp(timeMs, 0, layout.totalMs - 1) };
+      const sourceFrames = await loadPictureFrameMs(clips, frameMs);
+      await saveTitleCard(draftId, frame, { ...layout, frameMs: sourceFrames }, cutKey);
+      showToast({ kind: 'success', title: 'Title card saved' });
+    } catch (error) {
+      showToast({
+        kind: 'error',
+        title: 'Couldn’t save the title card',
+        message: userMessage(error, 'Try again.', 'save title card'),
+      });
+    } finally {
+      splitting.current = false;
+      setSplitBusy(false);
+    }
+  };
   const canEditDetails = metadataEditable && !!project && description !== undefined && draft.ready;
   const placeLabel = project
     ? (placeLabels?.(project.contextServer, project.contextRef) ?? project.contextLabel)
@@ -3017,7 +3082,7 @@ export function EditorScreen({
                   />
                 ) : !sel ? (
                   <MainToolbar
-                    onHook={onOpenSource && !add.busy ? () => openHook() : undefined}
+                    hook={hookAction}
                     key={textSizeKey}
                     canEdit={clips.length > 0 && !splitBusy && !history.busy}
                     canSplit={canSplit && !add.busy && !splitBusy && !history.busy}
@@ -3042,6 +3107,18 @@ export function EditorScreen({
                         disabled: !project || add.busy || history.busy || splitBusy,
                       }
                     }
+                    titleCard={
+                      onOpenSource && {
+                        selected: savedCard !== null,
+                        cut: savedCard === 'cut',
+                        disabled: !canSetOpening,
+                        onPress: saveCurrentFrame,
+                        onOptions: () => {
+                          ctl.pauseAtPlayhead();
+                          setShowCardOptions(true);
+                        },
+                      }
+                    }
                     onDescription={canEditDetails ? () => openDetails('description') : undefined}
                     tip={
                       captionsTip.mounted && (
@@ -3062,7 +3139,7 @@ export function EditorScreen({
                   />
                 ) : (
                   <ClipToolbar
-                    onHook={onOpenSource && !add.busy ? () => openHook(sel.id) : undefined}
+                    hook={hookAction}
                     onSource={
                       onOpenSource &&
                       selectedSegment?.sourceDraftId &&
@@ -3107,8 +3184,8 @@ export function EditorScreen({
                 {/* Keep command slots fixed when disabled, including an empty draft awaiting Redo. */}
                 <HistoryButtons
                   hasSharedHistory={!!documentHistory}
-                  canUndo={history.canUndo}
-                  canRedo={history.canRedo}
+                  canUndo={history.canUndo && !splitBusy}
+                  canRedo={history.canRedo && !splitBusy}
                   onUndo={undo}
                   onRedo={redo}
                   onOpen={openHistory}
@@ -3146,33 +3223,13 @@ export function EditorScreen({
           />
         )}
         {showBrevity && <TutorLesson lesson="brevity" onClose={() => setShowBrevity(false)} />}
-        {hookReview && (
-          <BottomActionSheet onClose={() => setHookReview(null)}>
-            <HookReview
-              segments={draft.segments}
-              initialId={hookReview.id}
-              format={format}
-              enabled={coaching}
-              onClose={() => setHookReview(null)}
-              onSaved={() => {
-                setHookReview(null);
-                setMode('main');
-                ctl.seekTo(0);
-                AccessibilityInfo.announceForAccessibility('Your hook is first.');
-              }}
-              onEdit={(id) => {
-                setHookReview(null);
-                const i = clips.findIndex((c) => c.id === id);
-                if (i < 0) return;
-                setView('timeline');
-                ctl.seekTo(layout.starts[i]);
-                enterEdit(i);
-                requestZoom(
-                  clipZoom(clips[i].lengthMs, layout.totalMs, Dimensions.get('window').width),
-                );
-              }}
-            />
-          </BottomActionSheet>
+        {showCardOptions && (
+          <TitleCardSheet
+            draftId={draftId}
+            lastModified={project?.lastModified}
+            saved={savedCard}
+            onClose={() => setShowCardOptions(false)}
+          />
         )}
         {historyDirection && (
           <HistoryPreviewSheet

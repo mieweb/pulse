@@ -383,7 +383,7 @@ export function NewProjectScreen({
                 ) : projects.size === 0 ? (
                   <ThemedText themeColor="textSecondary">
                     {standUp
-                      ? `No hooks here yet. Try other dates or mark a hook in the editor. A single beat up to ${MAX_HOOK_MS / 1000} seconds counts too.`
+                      ? `Try other dates or mark a hook up to ${MAX_HOOK_MS / 1000} seconds in the editor. A single beat that short counts too.`
                       : beats.length === 0
                         ? 'No source beats yet. Start a blank project and record a few beats first.'
                         : mode === 'since-last'

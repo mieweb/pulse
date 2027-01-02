@@ -67,6 +67,16 @@ import { setCaptionEdits, setCaptionY } from '@/db/captions';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { db, expoDb } from '@/db/client';
+import { savePictureLayout } from '@/core/media/voiceover-layout';
+import {
+  readTitleCard,
+  readTitleCardPreview,
+  resolveTitleCard,
+  titleCardCutKey,
+  titleCardQuery,
+  titleCardStatusQuery,
+} from '@/db/title-card';
+import { sampleCard } from '@/test-support/title-card-fixture';
 import { segments } from '@/db/schema';
 import {
   addSegment,
@@ -92,9 +102,10 @@ import {
   deleteTimelineClip,
   editorUndoSession,
   hasRetainedUndo,
+  saveTitleCard,
   restoreDeletedBeat,
 } from './persistent-editor-history';
-import { addVoiceoverTake } from '@/db/voiceovers';
+import { addVoiceoverTake, rememberVoiceoverLayout } from '@/db/voiceovers';
 /* eslint-enable import/first */
 
 const root = mkdtempSync(join(tmpdir(), 'pulse-persistent-undo-'));
@@ -193,6 +204,323 @@ afterEach(async () => {
   await waitForUndoHistory();
 });
 
+describe('title card history', () => {
+  it('refuses a stale frame when a peer reorders clips with the same duration', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const cutKey = titleCardCutKey(await segmentsForDraft(id));
+    const frame = { kind: 'frame' as const, timeMs: 300 };
+    const layout = { starts: [0, 1000], totalMs: 2000 };
+    await saveTitleCard(id, frame, layout, cutKey);
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    await expect(saveTitleCard(id, frame, layout, cutKey)).rejects.toThrow('cut changed');
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1300 });
+    await saveTitleCard(id, null, layout, cutKey);
+    expect(await readTitleCard(id)).toBeNull();
+    expect(await readTitleCardPreview(id)).toBeNull();
+    expect((await draftFunctions.draftListQuery).find((row) => row.id === id)?.hasTitleCard).toBe(
+      false,
+    );
+  });
+
+  it('preserves the source moment through native slot truncation and restoring normal speed', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    conn.runSync('UPDATE segments SET duration_ms = 2100 WHERE id = ?', a.id);
+    await draftFunctions.setEditState(
+      a.id,
+      JSON.stringify({ ...JSON.parse(speedEdit), endMs: 1033, speed: 4 }),
+    );
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 166.667 },
+      { starts: [0], totalMs: 258, frameMs: [1000 / 30] },
+    );
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      timeMs: 666.668,
+      segment: { id: a.id },
+    });
+    await draftFunctions.resetEdit(a.id);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 666.668 });
+  });
+
+  it('keeps the snapped first frame after reorder until a trim removes it', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const trim = (startMs: number) =>
+      draftFunctions.setEditState(
+        a.id,
+        JSON.stringify({ ...JSON.parse(speedEdit), startMs, speed: 1 }),
+      );
+    await trim(110);
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 0 },
+      { starts: [0, 900], totalMs: 1900, frameMs: [1000 / 30, 1000 / 30] },
+    );
+    const preview = { kind: 'frame', segment: { id: a.id }, timeMs: 100 };
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1000 });
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+
+    await trim(140);
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(await readTitleCardPreview(id)).toBeNull();
+  });
+
+  it('honors the snapped trim origin and the latest measured slots for a frame-only draft', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    await draftFunctions.setEditState(
+      a.id,
+      JSON.stringify({ ...JSON.parse(speedEdit), startMs: 110, speed: 1 }),
+    );
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 100 },
+      { starts: [0, 900], totalMs: 1900, frameMs: [1000 / 30, 1000 / 30] },
+    );
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 200,
+    });
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1100 });
+    const rows = await segmentsForDraft(id);
+    rememberVoiceoverLayout(
+      id,
+      savePictureLayout(rows, { starts: [0, 980], totalMs: 1880, frameMs: [1000 / 30, 1000 / 30] }),
+    );
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1080 });
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 200,
+    });
+  });
+
+  it('keeps the source moment through reorder, speed, split, deletion and Undo across reopen', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const initial = open(id);
+    await saveTitleCard(id, { kind: 'frame', timeMs: 1750 });
+    expect(initial.store.getState().past.at(-1)?.kind).toBe('titleCard');
+    await initial.close();
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1750 });
+    const active = open(id);
+    const replay = async (direction: 'undo' | 'redo') => {
+      active.store[direction](present(id), (diff) => apply(id, diff));
+      await waitForUndoHistory();
+      expect(active.failed).not.toHaveBeenCalled();
+    };
+    await replay('undo');
+    expect(await readTitleCard(id)).toBeNull();
+    await replay('redo');
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 750 });
+    await draftFunctions.setEditState(b.id, speedEdit);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
+    const [row] = await segmentsForDraft(id);
+    await draftFunctions.splitSegment(id, {
+      before: b.id,
+      split: { sourceMs: 500, offsetMs: 250, rightId: id + '-right', sourceKey: renderKey(row) },
+    });
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      timeMs: 750,
+      segment: { id: id + '-right' },
+    });
+    await deleteTimelineClip(id, id + '-right');
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(await readTitleCardPreview(id)).toBeNull();
+    await replay('undo');
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
+    await saveTitleCard(id, null);
+    expect(await readTitleCard(id)).toBeNull();
+    await replay('undo');
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
+    await active.close();
+  });
+
+  it('keeps a title frame on the cropped copy of a split beat through reorder and Undo', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const [row] = await segmentsForDraft(id);
+    const rightId = id + '-right';
+    await draftFunctions.splitSegment(id, {
+      before: a.id,
+      split: { sourceMs: 500, offsetMs: 500, rightId, sourceKey: renderKey(row) },
+    });
+    const clipboard = await draftFunctions.copyBeat(id, rightId);
+    const [copyId] = await clipboard.paste({ at: 'end' });
+    clipboard.dispose();
+    const copy = (await segmentsForDraft(id))[2];
+    const editState = JSON.stringify({
+      ...JSON.parse(copy.editState!),
+      crop: { x: 0, y: 0, w: 0.75, h: 1 },
+    });
+    await draftFunctions.setEditState(copyId, editState);
+    const preview = { kind: 'frame', timeMs: 750, segment: { id: copyId, editState } };
+    await saveTitleCard(id, { kind: 'frame', timeMs: 1250 });
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1250 });
+    await draftFunctions.reorderSegments([copyId, a.id, rightId]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
+
+    const initial = open(id);
+    await deleteTimelineClip(id, copyId);
+    await initial.close();
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    const reopened = open(id);
+    reopened.store.undo(present(id), (diff) => apply(id, diff));
+    await reopened.close();
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
+  });
+
+  it('keeps the selected frame inside the clip after a speed change at a fractional boundary', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    await add(id, 'b');
+    await saveTitleCard(id, { kind: 'frame', timeMs: 999 });
+    await draftFunctions.setEditState(a.id, speedEdit);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 499 });
+    await saveTitleCard(id, { kind: 'frame', timeMs: 500 });
+    const raw = titleCardQuery(id).get()!.titleCard;
+    const layout = { starts: [0, 500.333], totalMs: 1501 };
+    expect(resolveTitleCard(raw, await segmentsForDraft(id), layout)).toEqual({
+      kind: 'frame',
+      timeMs: 501,
+    });
+  });
+
+  it('keeps the final source frame when slow motion truncates the slot, until a trim removes it', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    await add(id, 'b');
+    const frameMs = [1000 / 30, 1000 / 30];
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 999.8 },
+      {
+        starts: [0, 1000],
+        totalMs: 2000,
+        frameMs,
+      },
+    );
+    const slow = { ...JSON.parse(speedEdit), speed: 0.75 };
+    await draftFunctions.setEditState(a.id, JSON.stringify(slow));
+    const expected = { kind: 'frame', timeMs: 1332 };
+    expect(await readTitleCard(id)).toEqual(expected);
+    rememberVoiceoverLayout(
+      id,
+      savePictureLayout(await segmentsForDraft(id), {
+        starts: [0, 1333],
+        totalMs: 2333,
+        frameMs,
+      }),
+    );
+    expect(await readTitleCard(id)).toEqual(expected);
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 999.8,
+    });
+    await draftFunctions.setEditState(a.id, JSON.stringify({ ...slow, endMs: 967 }));
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(await readTitleCardPreview(id)).toBeNull();
+  });
+
+  it('preserves a fractional video timestamp until the native thumbnail request', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    conn.runSync('UPDATE segments SET duration_ms = 7000 WHERE id = ?', a.id);
+    const frame = { kind: 'frame' as const, timeMs: 4966.666 };
+    await saveTitleCard(id, frame, { starts: [0], totalMs: 7000 });
+    expect(await readTitleCard(id)).toEqual(frame);
+  });
+
+  it('distinguishes a measured slot boundary, a trimmed frame, and a removed hold', async () => {
+    const id = await createDraft();
+    await add(id, 'a');
+    const b = await add(id, 'b');
+    await saveTitleCard(id, { kind: 'frame', timeMs: 980 }, { starts: [0, 980], totalMs: 1980 });
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 980 });
+    const rows = await segmentsForDraft(id);
+    const raw = titleCardQuery(id).get()!.titleCard;
+    expect(
+      resolveTitleCard(raw, [
+        { ...rows[1], editState: JSON.stringify({ ...JSON.parse(speedEdit), startMs: 100 }) },
+      ]),
+    ).toEqual({ kind: 'cut' });
+    conn.runSync('UPDATE segments SET hold_end_ms = 500 WHERE id = ?', b.id);
+    await saveTitleCard(id, { kind: 'frame', timeMs: 2250 });
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 2250 });
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: b.id },
+      timeMs: expect.closeTo(966.667, 2),
+    });
+    conn.runSync('UPDATE segments SET hold_end_ms = NULL WHERE id = ?', b.id);
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+  });
+
+  it('keeps the imported JPEG across replacement and Undo but omits its bytes from the live editor query', async () => {
+    const id = await createDraft();
+    await add(id, 'a');
+    expect(titleCardStatusQuery(id).get()).toEqual({ frame: null, image: false });
+    const image = { kind: 'image' as const, jpegBase64: sampleCard.toString('base64') };
+    await saveTitleCard(id, image);
+    expect(titleCardStatusQuery(id).get()).toEqual({ frame: null, image: true });
+    const row = (await draftFunctions.draftListQuery).find((draft) => draft.id === id);
+    expect(row?.hasTitleCard).toBe(true);
+    expect(JSON.stringify(row)).not.toContain(image.jpegBase64);
+    expect(await readTitleCardPreview(id)).toEqual(image);
+    await saveTitleCard(id, { kind: 'frame', timeMs: 520 });
+    expect(titleCardStatusQuery(id).get()).toEqual({
+      frame: titleCardQuery(id).get()!.titleCard,
+      image: false,
+    });
+    await waitForUndoHistory();
+    const active = open(id);
+    active.store.undo(present(id), (diff) => apply(id, diff));
+    await active.close();
+    expect(await readTitleCard(id)).toEqual(image);
+  });
+
+  it('keeps the saved frame, Undo and a waiting Send on invalid or unchanged input', async () => {
+    const id = await createDraft();
+    await add(id, 'a');
+    await saveTitleCard(id, { kind: 'frame', timeMs: 250 });
+    await waitForUndoHistory();
+    const prior = saved(id);
+    conn.runSync(
+      "INSERT INTO upload_jobs (draft_id, state, client_key, draft_key, merged_signature, sent_at) VALUES (?, 'queued', 'card-client', 'draft', 'sig', 1)",
+      id,
+    );
+    await saveTitleCard(id, { kind: 'frame', timeMs: 250 });
+    await expect(
+      saveTitleCard(id, { kind: 'image', jpegBase64: 'bm90IGFuIGltYWdl' }),
+    ).rejects.toThrow('title card');
+    expect(conn.getFirstSync('SELECT state FROM upload_jobs WHERE draft_id = ?', id)).toEqual({
+      state: 'queued',
+    });
+    conn.runSync("UPDATE upload_jobs SET state = 'uploading' WHERE draft_id = ?", id);
+    await expect(saveTitleCard(id, null)).rejects.toMatchObject({ code: 'draft.locked' });
+    await waitForUndoHistory();
+    expect(saved(id)).toEqual(prior);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
+  });
+});
+
 describe('remote editor projection', () => {
   function project(draftId: string, replace: () => void, restoredClipId?: string) {
     const publish = db.transaction((tx) => {
@@ -207,6 +535,19 @@ describe('remote editor projection', () => {
     conn.runSync('UPDATE segments SET sort_order = -sort_order - 1 WHERE draft_id = ?', draftId);
     ids.forEach((id, i) => conn.runSync('UPDATE segments SET sort_order = ? WHERE id = ?', i, id));
   }
+
+  it('drops stale title card Undo after a peer clears the selection', async () => {
+    const id = await createDraft();
+    const clip = await add(id, 'a');
+    const active = open(id);
+    await saveTitleCard(id, { kind: 'frame', timeMs: 250 });
+    await waitForUndoHistory();
+    project(id, () => conn.runSync('UPDATE drafts SET title_card = NULL WHERE id = ?', id));
+    expect(active.store.getState().past).toEqual([{ kind: 'added', ids: [clip.id], taken: null }]);
+    await active.close();
+    expect(saved(id)?.past).toHaveLength(1);
+    expect(await readTitleCard(id)).toBeNull();
+  });
 
   async function makeCut(kind: 'split' | 'compound cut') {
     const id = await createDraft();
@@ -2598,11 +2939,19 @@ describe('choose a hook', () => {
     expect(await segmentsForDraft(id)).toEqual(promoted);
   });
 
-  it('designates the opening without shuffling, replaces it, and replays each choice after reopening', async () => {
+  it('replaces the opening with a whole long beat and replays both choices after reopening', async () => {
     const id = await createDraft({ tutorFormat: 'pull-request' });
     const a = await add(id, 'a');
     const b = await add(id, 'b');
-    const c = await add(id, 'c');
+    const source = id + '-c';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 46000,
+      editedDurationMs: 21000,
+      editState: JSON.stringify({ ...JSON.parse(speedEdit), startMs: 2000, endMs: 44000 }),
+    });
+    const c = (await segmentsForDraft(id))[2];
     const order = async () => (await segmentsForDraft(id)).map((s) => [s.id, s.isHook]);
     const active = open(id);
     await draftFunctions.promoteHook(id, a.id);
@@ -2612,8 +2961,11 @@ describe('choose a hook', () => {
       [c.id, null],
     ];
     expect(await order()).toEqual(first);
-    await draftFunctions.promoteHook(id, c.id);
+    await draftFunctions.promoteHook(id, c.id, undefined, renderKey(c));
     await active.close();
+    const promoted = await segmentsForDraft(id);
+    expect(promoted[0]).toEqual({ ...c, order: 0, isHook: true });
+    expect(evaluateCut(promoted)).toMatchObject({ durationMs: 23000, needsHook: false });
     const second = [
       [c.id, true],
       [a.id, null],
@@ -2718,7 +3070,30 @@ describe('choose a hook', () => {
     ]);
   });
 
-  it('refuses overlong or stale selections and rolls back a failed checkpoint before touching the cut', async () => {
+  it('refuses a whole beat with no playback time or an upload lock without changing Undo', async () => {
+    const id = await createDraft();
+    const source = id + '-empty';
+    await addSegment(id, {
+      id: source,
+      originalFilename: file(id, source).relative,
+      durationMs: 0,
+    });
+    const playable = await add(id, 'playable');
+    const before = await segmentsForDraft(id);
+    const history = saved(id);
+    await expect(draftFunctions.promoteHook(id, source)).rejects.toThrow('changed');
+    conn.runSync(
+      "INSERT INTO upload_jobs (draft_id, state, client_key, draft_key, merged_signature, sent_at) VALUES (?, 'uploading', 'hook-client', 'draft', 'sig', 1)",
+      id,
+    );
+    await expect(draftFunctions.promoteHook(id, playable.id)).rejects.toMatchObject({
+      code: 'draft.locked',
+    });
+    expect(await segmentsForDraft(id)).toEqual(before);
+    expect(saved(id)).toEqual(history);
+  });
+
+  it('refuses overlong or stale excerpts and rolls back a failed checkpoint before touching the cut', async () => {
     const id = await createDraft();
     const source = id + '-clip';
     await addSegment(id, {
@@ -2728,7 +3103,6 @@ describe('choose a hook', () => {
     });
     const before = await segmentsForDraft(id);
     const history = saved(id);
-    await expect(draftFunctions.promoteHook(id, source)).rejects.toThrow('10 seconds');
     await expect(
       draftFunctions.promoteHook(id, source, { startMs: 0, endMs: 10001 }),
     ).rejects.toThrow('10 seconds');

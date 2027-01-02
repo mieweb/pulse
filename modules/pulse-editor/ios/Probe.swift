@@ -131,6 +131,14 @@ enum Probe {
     time.isNumeric ? (time.seconds * 1000).rounded() : -1
   }
 
+  /// Keep the preview's microsecond precision. An edit list can shorten the last sample,
+  /// so subtracting a nominal frame from the track end can land in the previous picture.
+  static func frameTime(_ ms: Double, in range: CMTimeRange) -> CMTime {
+    let tick = CMTime(value: 1, timescale: 1_000_000)
+    let offset = CMTime(value: CMTimeValue((max(0, ms) * 1000).rounded()), timescale: tick.timescale)
+    return CMTimeMaximum(range.start, CMTimeMinimum(range.start + offset, range.end - tick))
+  }
+
   private static func videoCodec(_ subtype: FourCharCode) -> String {
     switch subtype {
     case kCMVideoCodecType_H264: return "h264"

@@ -1,6 +1,6 @@
 # Record the Pulse Tutor lessons
 
-Produce one 20-second introduction and nine independently playable beats for [#476](https://github.com/mieweb/pulse/issues/476). Keep each lesson understandable when someone opens it from a prompt in the middle of editing.
+Produce one 20-second introduction and ten independently playable lessons for [#476](https://github.com/mieweb/pulse/issues/476) and [#480](https://github.com/mieweb/pulse/issues/480). Keep each lesson understandable when someone opens it from a prompt in the middle of editing.
 
 **Recording status.** Use the [timed illustrations](../src/features/tutor/lessons-data.ts) to preview the lessons offline in **About → Pulse Tutor**. The creator’s footage and narration are still outstanding. Treat the spoken lines below as a script for recording.
 
@@ -22,7 +22,7 @@ Use the same moment from the same recording for both openings. Keep the source t
 
 Use the opening of **Before** in the introduction. Keep **After** as the standalone 15-second example. Record it in story order so it can go straight from the recorder to Export. If the upload takes longer, adjust the test file size and try another take. Preserve the visible interruption and the real recovery.
 
-## Record the ten lessons
+## Record the eleven lessons
 
 Use elapsed seconds from the start of each lesson. Keep the spoken line and its visible action together. Leave the last image legible when playback stops.
 
@@ -86,8 +86,8 @@ Include **More → Record video** in the caption as the hands-free alternative.
 
 | Seconds | Show | Say |
 | --- | --- | --- |
-| 0–5 | Show **Context → Steps → Result**. Choose **Result** and preview the four-second payoff. | “Which few seconds would you show a friend?” |
-| 5–10 | Tap **Move hook to the front**. Return to the timeline and show **Result → Context → Steps**. | “Make those your hook. Everything else stays in order.” |
+| 0–5 | Show **Context → Steps → Result**. Scrub to the four-second **Result** beat. | “Which few seconds would you show a friend?” |
+| 5–10 | Tap **Hook** once. Show the star on **Result** and the new order **Result → Context → Steps**. | “Make those your hook. Everything else stays in order.” |
 
 ### 9. Cut a long beat · 8 seconds · `trim`
 
@@ -104,6 +104,17 @@ Include **More → Record video** in the caption as the hands-free alternative.
 | 4–8 | Switch Wi-Fi off. Leave the frozen count in view. | “…in the middle of this upload.” |
 | 8–12 | Reconnect. Let the viewer see the count advance. | Stay silent. |
 | 12–15 | Hold on completion. | “You never have to start over.” |
+
+### 11. Choose a title card · 20 seconds · `titleCard`
+
+Use the [upload example and share preview](../screenshots/validation/title-cards/README.md#choose-a-title-card). The timed lesson includes frames from the demo and the iOS link preview. The earlier walkthrough shows the old confirmation step.
+
+| Seconds | Show | Say |
+| --- | --- | --- |
+| 0–5 | Play through the Wi-Fi interruption at 62% in the editor. | “The upload stalls. Will it start over?” |
+| 5–10 | Tap **Title card** once at 79% to pause and save the frame. | “Give the answer away. This picture proves it resumed.” |
+| 10–15 | Tap **Card options → Choose photo**, preview a screenshot and tap **Use this photo**. | “A screenshot works too. Choose one you can share.” |
+| 15–20 | Show the 79% picture on the link, then press Play. | “Anyone with the preview link can see the card. Play still starts with the question.” |
 
 ## Hand off the recordings
 

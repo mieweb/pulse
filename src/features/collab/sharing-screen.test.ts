@@ -132,7 +132,15 @@ jest.mock('@/components/primary-button', () => ({
   },
 }));
 jest.mock('@/components/progress-ring', () => ({ ProgressRing: () => null }));
-jest.mock('@/components/project-thumbnail', () => ({ ProjectThumbnail: () => null }));
+jest.mock('@/components/project-thumbnail', () => ({
+  ProjectThumbnail: () => null,
+  ProjectCover: ({ image }: { image?: { uri: string } }) => image?.uri ?? null,
+}));
+jest.mock('@/hooks/use-thumbnail', () => ({ useThumbnail: (uri?: string) => uri && { uri } }));
+const mockPreview = jest.fn<() => string | null | undefined>(() => null);
+jest.mock('@/features/editor/use-title-card-preview', () => ({
+  useTitleCardPreview: () => mockPreview(),
+}));
 jest.mock('@/db/drafts', () => ({ draftDisplayName: (name: string) => name }));
 jest.mock('@/features/upload/core/use-uploads', () => ({
   useDraftUploadState: () => ({ status: 'idle' }),
@@ -180,6 +188,7 @@ it('keeps the optional playback link and draft options outside the card’s pres
   const props = {
     id: 'd',
     name: 'Interview',
+    hasTitleCard: false,
     segmentCount: 2,
     durationMs: 3000,
     lastModified: 1,
@@ -203,6 +212,27 @@ it('keeps the optional playback link and draft options outside the card’s pres
   const editing = render(createElement(DraftCard, { ...props, editing: true }));
   expect(editing).toContain('<input');
   expect(editing).not.toContain('drafts.options');
+});
+
+it('shows the saved Home cover and restores the first beat if the card is cut or cleared', () => {
+  const card = (hasTitleCard: boolean) =>
+    render(
+      createElement(DraftCard, {
+        id: 'd',
+        name: 'Demo',
+        segmentCount: 2,
+        durationMs: 3000,
+        lastModified: 1,
+        now: 2,
+        firstSegmentThumbnail: 'opening.jpg',
+        hasTitleCard,
+        onPausedPress: noop,
+      }),
+    );
+  mockPreview.mockReturnValueOnce('saved.jpg');
+  expect(card(true)).toContain('saved.jpg');
+  expect(card(true)).toContain('opening.jpg');
+  expect(card(false)).toContain('opening.jpg');
 });
 
 it('offers collaboration on unlocked drafts separately from sharing a playback link', () => {

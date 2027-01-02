@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import { eq } from 'drizzle-orm';
 
 import { fileA, fileB, words, mic } from '@/test-support/project-cut-fixture';
+import { sampleCard } from '@/test-support/title-card-fixture';
 import { Directory, File } from 'expo-file-system';
 import { parse, stringify } from 'yaml';
 import { commitPulseRevision } from '@/core/commit-pulse-revision';
@@ -14,7 +15,12 @@ import { drafts, localSettings, clipTranscripts, segments, voiceoverTakes } from
 import { pendingDocumentRetirement } from '@/db/restore-staging';
 import { editVoiceoverCaptionWithUndo } from '@/db/voiceovers';
 import type { HistoryPreviewRow } from '@/features/editor/history-preview';
-import { deleteTimelineClip, editorUndoSession } from '@/features/editor/persistent-editor-history';
+import { readTitleCard } from '@/db/title-card';
+import {
+  deleteTimelineClip,
+  editorUndoSession,
+  saveTitleCard,
+} from '@/features/editor/persistent-editor-history';
 import { runRecorderHistory } from '@/features/recorder/recorder-history';
 import { absolutize } from '@/utils/file-store';
 import { documentDir } from '@/utils/storage-root';
@@ -264,6 +270,38 @@ it('retains the private cut after a failed first share and retries without dupli
   );
   expect(checksum).toBe(digest(JSON.stringify(data)));
 });
+
+it.each([
+  { kind: 'frame' as const, timeMs: 250 },
+  { kind: 'image' as const, jpegBase64: sampleCard.toString('base64') },
+])(
+  'recovers a title card ($kind) and its Undo from the private working document alone',
+  async (card) => {
+    await start();
+    await saveTitleCard('test', card);
+    await waitForUndoHistory();
+    const saved = doc('test').revision;
+    expect(projectMetadata(saved.editor)?.titleCard).toContain(card.kind);
+    clearProjection();
+    projectFolder('test').delete();
+    expect([...(await start())]).toEqual([]);
+    const id = readEditorLink(saved.id)!.draftId;
+    expect(await readTitleCard(id)).toEqual(card);
+    const session = editorUndoSession(id);
+    const failed = jest.fn();
+    const close = session.open(failed);
+    try {
+      expect(await runRecorderHistory(id, session.store, 'undo', failed)).toBe(true);
+      await waitForUndoHistory();
+      expect(failed).not.toHaveBeenCalled();
+      expect(await readTitleCard(id)).toBeNull();
+      expect(projectMetadata(doc(id).revision.editor)?.titleCard).toBeUndefined();
+    } finally {
+      close();
+      await waitForUndoHistory();
+    }
+  },
+);
 
 it('converts a legacy cut, preserves transcripts and narration, and rebuilds the editor with working Undo from the folder alone', async () => {
   db.update(drafts).set({ summaryCutoffAt: 123 }).where(eq(drafts.id, 'test')).run();

@@ -227,6 +227,8 @@ export function ClipRow(props: Props) {
   // layout or content change, and when a scrollTo was dropped (one sent before the view is on
   // screen is: switching views fast left the row at its start, out of step with the playhead).
   useFrameCallback(() => {
+    // A frame capture can end a fling before the native momentum-end event.
+    if (user.get() && mode.get() === Mode.idle) user.set(false);
     if (user.get() || moving.get()) return;
     const g = geom.get();
     const x = offsetOfTime(g.starts, g.total, timeMs.get());
@@ -251,7 +253,7 @@ export function ClipRow(props: Props) {
   };
   const move = (x: number) => {
     'worklet';
-    if (!user.get() || moving.get()) return;
+    if (!user.get() || mode.get() !== Mode.scrub || moving.get()) return;
     const g = geom.get();
     const pos = clipRowScrubPosition(g.starts, g.total, STEP, x, g.snapTargets);
     shiftDp.set(pos.shiftDp);

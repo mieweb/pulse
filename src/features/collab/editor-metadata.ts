@@ -3,6 +3,7 @@
 // are permitted inside a caption, overlay, stabilization recipe or narration anchor.
 import * as z from 'zod/v4-mini';
 import { TUTOR_FORMAT_IDS } from '../../core/tutor-format';
+import { validTitleCard } from '../../core/title-card';
 import { validCallout } from '../../core/media/callout';
 import { readStabilizationGeometry } from '../../core/media/stabilization-follow';
 import { MAX_VOICEOVER_RATE } from '../../core/media/voiceover-timing';
@@ -216,6 +217,7 @@ const take = z
 const project = z.strictObject({
   description: z.nullable(text),
   descriptionGenerated: flag,
+  titleCard: z.optional(z.nullable(text.check(z.refine(validTitleCard)))),
   isSummary: flag,
   summaryCutoffAt: z.nullable(time),
   tutorFormat: z.optional(z.enum(TUTOR_FORMAT_IDS)),

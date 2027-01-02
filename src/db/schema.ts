@@ -29,6 +29,8 @@ export const drafts = sqliteTable(
     // NULL is eligible for a description from speech. A generated description can follow later
     // audio edits until the person saves it. An empty string is a deliberate clear.
     description: text('description'),
+    // Source position or approved JPEG for the exported movie's optional cover artwork.
+    titleCard: text('title_card'),
     descriptionGenerated: integer('description_generated', { mode: 'boolean' })
       .notNull()
       .default(false),
@@ -398,9 +400,10 @@ export const EDITOR_LINK_PREFIX = 'nearby.editor.';
 
 export type Draft = Omit<
   typeof drafts.$inferSelect,
-  'voiceoverLayout' | 'burnCaptions' | 'tutorFormat'
+  'voiceoverLayout' | 'burnCaptions' | 'tutorFormat' | 'titleCard'
 > & {
   tutorFormat?: typeof drafts.$inferSelect.tutorFormat;
+  titleCard?: string | null;
   burnCaptions?: boolean;
   voiceoverLayout?: string | null;
 };

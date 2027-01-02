@@ -1,3 +1,4 @@
+import { validTitleCard } from '@/core/title-card';
 import { assertProjectCallouts } from '@/core/media/callout';
 import { checkVoiceoverCorrections } from './voiceover-recovery';
 import { migrateIndividualMutes } from './individual-mutes';
@@ -114,10 +115,13 @@ const pictureAnchorVersion = journal.entries[27].when;
 export const CALLOUT_PREVIEW_SCHEMA_VERSION = 1796441323813;
 // The beat-title preview shipped its own 0032 before adopting main’s still and hold migrations.
 export const BEAT_TITLES_PREVIEW_SCHEMA_VERSION = 1796706195567;
+// The first title-card build used 0038 before the Pulse Tutor migration became its base.
+export const TITLE_CARD_PREVIEW_SCHEMA_VERSION = 1798703968639;
 export const KNOWN_SCHEMA_VERSIONS = new Set([
   ...journal.entries.map((e) => e.when),
   CALLOUT_PREVIEW_SCHEMA_VERSION,
   BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
+  TITLE_CARD_PREVIEW_SCHEMA_VERSION,
 ]);
 
 /** The newest migration applied to `conn` (drizzle records each in `__drizzle_migrations`). */
@@ -254,9 +258,10 @@ function portableRows(table: SQLiteTable, rows: Row[]): Row[] {
   if (table === schema.voiceoverTakes)
     return rows.map(({ recordingId, ...r }) => (recordingId == null ? r : { ...r, recordingId }));
   if (table === schema.drafts)
-    return rows.map(({ captionsOff, burnCaptions, tutorFormat, ...r }) => ({
+    return rows.map(({ captionsOff, burnCaptions, tutorFormat, titleCard, ...r }) => ({
       ...r,
       ...(tutorFormat != null && { tutorFormat }),
+      ...(titleCard != null && { titleCard }),
       ...(captionsOff ? { captionsOff } : {}),
       ...(burnCaptions ? { burnCaptions } : {}),
       nativeReturnUrl: null,
@@ -502,6 +507,7 @@ export function checkProject(value: unknown): ProjectDocument {
         !schema.drafts.tutorFormat.enumValues.some((value) => value === row.tutorFormat)
       )
         throw new Error(DAMAGED_PROJECT);
+      if (row.titleCard != null && !validTitleCard(row.titleCard)) throw new Error(DAMAGED_PROJECT);
       if (row.burnCaptions !== undefined && typeof row.burnCaptions !== 'boolean')
         throw new Error(DAMAGED_PROJECT);
       const history = parsePersistedHistory(

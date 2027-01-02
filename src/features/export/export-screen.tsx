@@ -49,6 +49,7 @@ import { db } from '@/db/client';
 import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
+import { resolveSavedTitleCard } from '@/db/title-card';
 import type { ExportScreenProps } from '@/features/export/contract';
 import { PublishSheet } from '@/features/export/publish-sheet';
 import { exportActions } from '@/features/export/primary-action';
@@ -79,6 +80,8 @@ import { makeExportOverlays } from './export-overlays';
 import { captionsModelPolicy } from '@/features/transcription/model-policy';
 import { type DraftCaptions, useDraftCaptions } from '@/features/transcription/use-draft-captions';
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
+import { withTitleCardFile } from './title-card-file';
+import { urlForSharing } from '@/features/upload/core/view-link';
 import { useUploadTargets } from '@/features/upload/core/target-provider';
 import { uploads } from '@/features/upload/core/upload-manager';
 import { useUpload } from '@/features/upload/core/use-upload';
@@ -109,6 +112,7 @@ function draftSendQuery(draftId: string) {
     .select({
       name: drafts.name,
       tutorFormat: drafts.tutorFormat,
+      titleCard: drafts.titleCard,
       captionsOff: drafts.captionsOff,
       burnCaptions: drafts.burnCaptions,
       captionY: drafts.captionY,
@@ -231,6 +235,7 @@ export function ExportScreen({
 
   // Whether the share sheet is being presented, so we can disable the button and show a spinner.
   const [busy, setBusy] = useState(false);
+  const [preparingSave, setPreparingSave] = useState(false);
 
   const { showToast } = useToast();
   const theme = useTheme();
@@ -263,7 +268,11 @@ export function ExportScreen({
     overlays,
     sendRows.length > 0 && overlays.ready && !waitingForCaptions && !burn.saving,
   );
-  const photos = useSaveToPhotos(exportKey);
+  // Photos saves the packaged file. A different frame or JPEG needs a new save
+  // even when the underlying video can be reused without another merge.
+  const titleCard = sendRows[0]?.titleCard;
+  const photosKey = useMemo(() => exportKey + ':' + (titleCard ?? ''), [exportKey, titleCard]);
+  const photos = useSaveToPhotos(photosKey);
   // The upload reads `mergedRef.current` at enqueue time, not via a reactive prop — update it
   // whenever the merge's own state changes instead of threading `merged` through as a value.
   useEffect(() => {
@@ -297,7 +306,30 @@ export function ExportScreen({
 
   // Uploading needs the video, so the Upload button waits for the merge. It only shows a spinner
   // while the merge runs — a failed merge has its own Retry above, so the button just stays disabled.
-  const uploadReady = state.status === 'done';
+  const saving = preparingSave || photos.status === 'saving';
+  const savedLayout = sendRows[0]?.voiceoverLayout;
+  const selection = useMemo(
+    () => (titleCard ? { titleCard, clips, savedLayout } : null),
+    [titleCard, clips, savedLayout],
+  );
+  const [checked, setChecked] = useState<{ selection: typeof selection; cut: boolean }>();
+  useEffect(() => {
+    if (!selection) return;
+    let current = true;
+    void resolveSavedTitleCard(selection.titleCard, selection.clips, selection.savedLayout)
+      .then((card) => {
+        if (current) setChecked({ selection, cut: card?.kind === 'cut' });
+      })
+      .catch(() => {
+        if (current) setChecked({ selection, cut: true });
+      });
+    return () => {
+      current = false;
+    };
+  }, [selection]);
+  const checkingCard = !!selection && checked?.selection !== selection;
+  const frameCut = !!selection && checked?.selection === selection && checked.cut;
+  const uploadReady = state.status === 'done' && !busy && !saving && !checkingCard && !frameCut;
   // What the Upload button is called: the picked target's name (the provider's). Send ('pulse'
   // mode) is one button like "Use this video", named by the draft's upload type.
   const actions = exportActions({
@@ -388,7 +420,7 @@ export function ExportScreen({
     uploading ||
     sending ||
     busy ||
-    photos.status === 'saving' ||
+    saving ||
     !editable ||
     burn.saving ||
     (!haveCaptions && !burnCaptions);
@@ -468,19 +500,27 @@ export function ExportScreen({
     }
   };
 
-  const runShare = async () => {
-    if (state.status !== 'done' || busy) return;
-    setBusy(true);
+  const exportFile = async (action: 'share' | 'save') => {
+    if (!uploadReady) return;
+    const sharing = action === 'share';
+    const setWorking = sharing ? setBusy : setPreparingSave;
+    setWorking(true);
     try {
-      await shareAsync(toFileUri(state.outputPath), { mimeType: 'video/mp4' });
+      await withTitleCardFile(
+        draftId,
+        state.outputPath,
+        sharing ? (uri) => shareAsync(uri, { mimeType: 'video/mp4' }) : photos.save,
+        action,
+      );
     } catch (e) {
       showToast({
         kind: 'error',
-        title: 'Couldn’t share the video',
-        message: userMessage(e, 'Try again.', 'share'),
+        title: sharing ? 'Couldn’t share the video' : 'Couldn’t save the video',
+        message: userMessage(e, 'Try again.', sharing ? 'share' : 'photos'),
       });
+    } finally {
+      setWorking(false);
     }
-    setBusy(false);
   };
 
   const runShareLink = async (url: string) => {
@@ -544,12 +584,7 @@ export function ExportScreen({
             uri={state.outputPath}
             width={Math.max(0, viewport.width - Spacing.three * 2)}
             availableHeight={viewport.height - actionsHeight - bottomPadding - Spacing.two}
-            playbackBlocked={
-              busy ||
-              sending ||
-              showLesson ||
-              (automaticPictureInPicture && photos.status === 'saving')
-            }
+            playbackBlocked={busy || sending || showLesson || (automaticPictureInPicture && saving)}
             automaticPictureInPicture={automaticPictureInPicture}
             meta={[
               formatClipCount(clips.length),
@@ -778,18 +813,24 @@ export function ExportScreen({
                 </ThemedText>
               )}
 
+              {frameCut && (
+                <ThemedText type="footnote" themeColor="warning" accessibilityLiveRegion="polite">
+                  The frame you chose was cut. Tap Title card on another frame or clear the card in
+                  Card options.
+                </ThemedText>
+              )}
               {/* Compact inline row — these are secondary actions; the upload button(s) below
                 own the vertical space. */}
               {(actions.share || actions.saveToPhotos) && (
                 <View style={styles.actionsRow}>
                   {actions.share && (
                     <Pressable
-                      onPress={runShare}
-                      disabled={busy}
+                      onPress={() => void exportFile('share')}
+                      disabled={!uploadReady}
                       accessibilityRole="button"
                       accessibilityLabel={busy ? 'Sharing' : 'Share'}
                       testID="export.share"
-                      accessibilityState={{ disabled: busy, busy }}
+                      accessibilityState={{ disabled: !uploadReady, busy }}
                       // Extra room around the 44pt control.
                       hitSlop={5}
                       // No disabled dimming while busy: the spinner stays at full strength, like
@@ -817,19 +858,19 @@ export function ExportScreen({
 
                   {actions.saveToPhotos && (
                     <Pressable
-                      onPress={() => void photos.save(toFileUri(state.outputPath))}
-                      disabled={photos.status !== 'idle'}
+                      onPress={() => void exportFile('save')}
+                      disabled={!uploadReady || photos.status !== 'idle'}
                       accessibilityRole="button"
                       accessibilityLabel={
                         photos.status === 'saved'
                           ? 'Saved to Photos'
-                          : photos.status === 'saving'
+                          : saving
                             ? 'Saving to Photos'
                             : 'Save to Photos'
                       }
                       accessibilityState={{
-                        disabled: photos.status !== 'idle',
-                        busy: photos.status === 'saving',
+                        disabled: !uploadReady || photos.status !== 'idle',
+                        busy: saving,
                       }}
                       testID="export.saveToPhotos"
                       // Extra room around the 44pt control.
@@ -839,7 +880,7 @@ export function ExportScreen({
                         elementSurface,
                         pressed && styles.pressed,
                       ]}>
-                      {photos.status === 'saving' ? (
+                      {saving ? (
                         <ActivityIndicator size="small" color={theme.text} />
                       ) : photos.status === 'saved' ? (
                         <>
@@ -960,7 +1001,7 @@ export function ExportScreen({
               icon="square.and.arrow.up"
               busy={busy}
               disabled={busy}
-              onPress={() => void runShareLink(finished.url)}
+              onPress={() => void runShareLink(urlForSharing(finished))}
               style={styles.footerButton}
               testID="export.shareLink"
             />

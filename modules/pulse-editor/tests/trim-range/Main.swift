@@ -3,6 +3,16 @@ import AVFoundation
 // Join.trimRange at a video's end (#365). Host-only: no simulator, no media files.
 @main struct TrimRangeCheck {
   static func main() throws {
+    // The last 30 fps picture starts at 1 s but an edit list ends the track at 1.016 s.
+    let start = CMTime(value: 2, timescale: 5)
+    let shortened = CMTimeRange(start: start, duration: CMTime(value: 1016, timescale: 1000))
+    let tick = CMTime(value: 1, timescale: 1_000_000)
+    precondition(Probe.frameTime(-1, in: shortened) == start)
+    precondition(Probe.frameTime(999.8, in: shortened) == start + CMTime(value: 999800, timescale: 1_000_000))
+    precondition(Probe.frameTime(1010, in: shortened) == start + CMTime(value: 1010, timescale: 1000))
+    precondition(Probe.frameTime(1016, in: shortened) == shortened.end - tick)
+    precondition(Probe.frameTime(2000, in: shortened) == shortened.end - tick)
+
     let frame = CMTime(value: 1, timescale: 30)
     // A 12 s, 30 fps track: 360 frames, the last starting at 11966.7 ms.
     let track = CMTimeRange(start: .zero, duration: CMTime(value: 360, timescale: 30))

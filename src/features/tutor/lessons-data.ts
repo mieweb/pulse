@@ -5,6 +5,7 @@ export type Shot = {
   icon: IconName;
   headline: string;
   caption: string;
+  image?: 'paused' | 'resumed' | 'preview';
   uploadPercent?: number;
   beats?: string[];
 };
@@ -68,6 +69,40 @@ export const lessons = {
         caption: 'Give me a reason to keep watching.',
       },
       { ...drop, seconds: 3, caption: '“Will this upload survive losing Wi-Fi?”' },
+    ],
+  },
+  titleCard: {
+    title: 'Choose a title card',
+    shots: [
+      {
+        seconds: 5,
+        icon: 'pause.fill',
+        headline: 'Find the moment in the editor',
+        caption: 'The upload stalls at 62%. Play or scrub in the editor until you see it resume.',
+        image: 'paused',
+      },
+      {
+        seconds: 5,
+        icon: 'film',
+        headline: 'Show the answer',
+        caption:
+          'At 79%, tap “Title card” to save that frame. Playback still opens with the question.',
+        image: 'resumed',
+      },
+      {
+        seconds: 5,
+        icon: 'photo.on.rectangle',
+        headline: 'Prefer a screenshot?',
+        caption: 'Open “Card options”, choose a photo, then tap “Use this photo”.',
+        beats: ['Choose photo', 'Use this photo'],
+      },
+      {
+        seconds: 5,
+        icon: 'link',
+        headline: 'The preview shows 79%',
+        caption: 'The picture travels in the MP4. Anyone with the preview link can see it.',
+        image: 'preview',
+      },
     ],
   },
   baby: {
@@ -164,7 +199,7 @@ export const lessons = {
         seconds: 5,
         icon: 'arrow.left.to.line',
         headline: 'Make that your hook.',
-        caption: 'Choose the beat or a few seconds of it. Move it to the front.',
+        caption: 'Tap “Hook” to move the current beat to the front. Undo puts it back.',
         beats: ['Result', 'Context', 'Steps'],
       },
     ],

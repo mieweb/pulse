@@ -39,25 +39,36 @@ function parseMarkers(xml: string, durationMs: number): ExampleBeat[] {
 /** undefined means the prefix is still incomplete. An empty list ends the optional lookup. */
 function beatsInPrefix(prefix: Buffer): ExampleBeat[] | undefined {
   let offset = 0;
-  let movie: Buffer | undefined;
-  for (const type of ['ftyp', 'moov', 'uuid']) {
+  let xmp: Buffer | undefined;
+  let durationMs: number | undefined;
+  // The writer can place XMP before a large moov so artwork never consumes the marker budget.
+  for (let i = 0; i < 3; i++) {
     if (prefix.length - offset < 8) return undefined;
     const header = prefix.slice(offset, offset + 16);
-    if (header.toString('ascii', 4, 8) !== type || header.readUInt32BE(0) === 0) return [];
+    if (!header.readUInt32BE(0)) return [];
     if (header.readUInt32BE(0) === 1 && header.length < 16) return undefined;
-    const { start, end } = extent(header, offset, PREFIX_BYTES);
-    if (end > prefix.length) return undefined;
-    if (type === 'moov') movie = prefix.slice(start, end);
-    if (type === 'uuid' && movie) {
+    const { start, end, type } = extent(
+      header,
+      offset,
+      xmp ? Number.MAX_SAFE_INTEGER : PREFIX_BYTES,
+    );
+    if (i === 0 ? type !== 'ftyp' : type !== 'moov' && type !== 'uuid') return [];
+    if (type === 'moov') {
+      // Only the first child (mvhd) is needed to check the complete timeline against the movie.
+      if (prefix.length < start + 16) return undefined;
+      const mvhd = extent(prefix.slice(start, start + 16), start, end);
+      if (mvhd.type !== 'mvhd' || mvhd.end > PREFIX_BYTES) return [];
+      if (prefix.length < mvhd.end) return undefined;
+      if (prefix[mvhd.start] > 1) return [];
+      durationMs = movieHeader([
+        { type: 'mvhd', data: prefix.slice(mvhd.start, mvhd.end) },
+      ]).durationMs;
+    } else if (type === 'uuid') {
+      if (end > prefix.length) return undefined;
       if (end - start < 16 || prefix.toString('hex', start, start + 16) !== XMP_UUID) return [];
-      // The publisher places mvhd first. Match the complete beat timeline to its actual duration.
-      const mvhd = extent(movie, 0, movie.length);
-      if (mvhd.type !== 'mvhd' || movie[mvhd.start] > 1) return [];
-      const { durationMs } = movieHeader([
-        { type: 'mvhd', data: movie.slice(mvhd.start, mvhd.end) },
-      ]);
-      return parseMarkers(prefix.toString('utf8', start + 16, end), durationMs);
+      xmp = prefix.slice(start + 16, end);
     }
+    if (xmp && durationMs) return parseMarkers(xmp.toString('utf8'), durationMs);
     offset = end;
   }
   return [];

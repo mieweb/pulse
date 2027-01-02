@@ -272,6 +272,8 @@ export function sharedRevision(
           createdAt: merged.createdAt,
         }
       : null,
+    // Keep pre-title-card document stamps byte-identical until a card is chosen.
+    ...(draft.titleCard != null && { titleCard: draft.titleCard }),
   };
   return { id: projectId, title: draft.name ?? '', beats, editor: JSON.stringify(data) };
 }
@@ -431,7 +433,12 @@ export function forEditor(
     sources.set(rel, asset);
     return rel;
   };
-  const { voiceovers = [], merged, ...settings } = projectMetadata(revision.editor) ?? {};
+  const {
+    voiceovers = [],
+    merged,
+    titleCard = null,
+    ...settings
+  } = projectMetadata(revision.editor) ?? {};
   const clips = beats.map((b, i) => ({
     ...legacyBeat(b, draftId, i, path),
     id: target?.clip(b.id) ?? b.id,
@@ -466,6 +473,7 @@ export function forEditor(
     drafts: [
       {
         ...settings,
+        titleCard,
         id: draftId,
         name: revision.title || null,
         lastModified: now,

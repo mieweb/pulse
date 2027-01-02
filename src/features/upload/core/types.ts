@@ -1,3 +1,4 @@
+import type { ResolvedTitleCard } from '@/core/title-card';
 import type { PairedDestination } from '@/db/destinations';
 import type { Segment } from '@/db/schema';
 import type { CaptionLine } from '@/features/transcription/compose';
@@ -23,6 +24,8 @@ export type UploadSession = {
   destination: Destination;
   segments: Segment[];
   merged: MergedOutput;
+  /** Approved image or final presentation time frozen when the destination was claimed. */
+  titleCard: ResolvedTitleCard | null;
   /** The captions as composed when Upload was tapped (what the export screen showed), so a model
    * switch while the upload waits can't drop them; null if they couldn't be read then. */
   captions: { lines: CaptionLine[]; y: number | null } | null;

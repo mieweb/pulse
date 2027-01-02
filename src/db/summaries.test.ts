@@ -390,6 +390,34 @@ describe('createSummary', () => {
 });
 
 describe('stand-up hook collections', () => {
+  it('rechecks a designated opening that grows past ten seconds while copying another hook', async () => {
+    const a = await project('Intro');
+    const b = await project('Demo', [1000, 1500]);
+    const hook = `${b}-1000`;
+    await promoteHook(b, hook);
+    const copy = File.prototype.copy;
+    jest.spyOn(File.prototype, 'copy').mockImplementationOnce(async function (
+      this: File,
+      dest: File,
+    ) {
+      await copy.call(this, dest);
+      conn.runSync('UPDATE segments SET duration_ms = 21000 WHERE id = ?', hook);
+    });
+    at(2000);
+    await expect(
+      createSummary({
+        name: 'Stand-up',
+        selection: { mode: 'projects', projectIds: [a, b] },
+        standUpHookIds: [`${a}-1000`, hook],
+      }),
+    ).rejects.toThrow('A hook changed');
+    expect(evaluateCut(await segmentsForDraft(b))).toMatchObject({
+      durationMs: 23000,
+      needsHook: false,
+    });
+    expect(await latestStandUpQuery).toEqual([]);
+  });
+
   it('uses exact playback time for single beats and designated hooks at the 10-second limit', async () => {
     const exact = await project('Exactly ten seconds');
     const longer = await project('A third of a millisecond over');

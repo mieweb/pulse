@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import type { Segment } from '@/db/schema';
+import { sampleCard } from '@/test-support/title-card-fixture';
 import type { SendFiles } from './send-files';
 
 // ---- module-boundary mocks (hoisted by jest above the imports below) ----
@@ -143,6 +144,8 @@ jest.mock('@/db/secure-token', () => {
     }),
   };
 });
+jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+jest.mock('@/db/title-card', () => ({ readTitleCard: jest.fn(async () => null) }));
 jest.mock('./published-metadata', () => ({
   readPublishedMetadata: jest.fn(async (pulseId: string, publicationId: string) => ({
     pulseId,
@@ -354,6 +357,8 @@ import { keepAlive } from './keep-alive';
 import { checkCapabilities } from './capabilities';
 // eslint-disable-next-line import/first
 import { generateCoverFile } from '@/utils/video';
+// eslint-disable-next-line import/first
+import { readTitleCard } from '@/db/title-card';
 // eslint-disable-next-line import/first
 import { TusUploadError } from './tus-client';
 // eslint-disable-next-line import/first
@@ -593,12 +598,12 @@ describe('upload', () => {
     expect(uploadedCover()).not.toBe('/abs/drafts/c1/clip.jpg');
   });
 
-  it("falls back to the clip's list thumbnail when the cover can't be made", async () => {
+  it("keeps the clip's list thumbnail private if the finished frame can't be made", async () => {
     jest.mocked(generateCoverFile).mockResolvedValueOnce(false);
     tusWith();
     await claimWithListThumbnail('c2');
     await eventually(() => db.status.get('c2') === 'uploaded');
-    expect(uploadedCover()).toBe('/abs/drafts/c2/clip.jpg');
+    expect(uploadedCover()).toBeUndefined();
   });
 
   it('goes without a cover when none can be made and the draft has no list thumbnail', async () => {
@@ -675,7 +680,32 @@ describe('upload', () => {
     });
   }
 
+  it('uploads the chosen image on a legacy server without decoding an unrelated frame', async () => {
+    jest
+      .mocked(readTitleCard)
+      .mockResolvedValueOnce({ kind: 'image', jpegBase64: sampleCard.toString('base64') });
+    jest.mocked(generateCoverFile).mockClear();
+    tusWith();
+    await claim('artwork');
+    await eventually(() => db.status.get('artwork') === 'uploaded');
+    expect(uploadedCover()).toBe('artwork.jpg');
+    expect(generateCoverFile).not.toHaveBeenCalled();
+    const [video] = mockUploadViaTus.mock.calls.at(-1)!;
+    expect(video.file.uri).toMatch(/^cover-.+\.mp4$/);
+    expect(video.pulseFormat).toBeUndefined();
+    expect(writePublishedMp4).toHaveBeenLastCalledWith({
+      source: expect.objectContaining({ uri: 'file:///drafts/artwork/export.mp4' }),
+      destination: video.file,
+      titleCard: sampleCard,
+      signal: video.signal,
+    });
+    expect(getInfoAsync).toHaveBeenLastCalledWith(video.file.uri, { md5: true });
+  });
+
   it('uploads only the packaged MP4 and computes its checksum from those bytes', async () => {
+    jest
+      .mocked(readTitleCard)
+      .mockResolvedValueOnce({ kind: 'image', jpegBase64: sampleCard.toString('base64') });
     advertiseSingleFile();
     tusWith();
     await claim('single');
@@ -697,6 +727,7 @@ describe('upload', () => {
       expect.objectContaining({
         source: expect.objectContaining({ uri: 'file:///drafts/single/export.mp4' }),
         destination: video.file,
+        titleCard: sampleCard,
         captions: { lines: [{ text: 'hi', t0: 0, t1: 100 }], y: null },
         signal: video.signal,
       }),
@@ -1357,6 +1388,35 @@ describe('outbox jobs', () => {
     });
   }
 
+  it('copies the preview link and restores its separate playback URL after relaunch', async () => {
+    const { manager, library } = launchWithLibrary();
+    const draftId = 'card';
+    const artifactId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const previewId = 'preview-only_123456';
+    const url = `${PUBLIC_VAULT_SERVER}/artifacts/${artifactId}?token=read-only`;
+    const view = { url, previewId, expiresAt: Date.now() + 60000 };
+    addDraft(library, draftId, null);
+    mockPrepareFiles.mockResolvedValueOnce(sendFiles(draftId));
+    jest.mocked(mockReserve).mockResolvedValueOnce({
+      server: PUBLIC_VAULT_SERVER,
+      artifactId,
+      token: 'owner',
+      ref: null,
+    });
+    mockRequestViewLink.mockResolvedValueOnce(view);
+    manager.setCopyLink(mockCopy);
+    tusWith();
+    await publish(manager, draftId);
+    await eventually(() => mockCopy.mock.calls.length > 0);
+    expect(mockCopy.mock.calls[0][0]).toBe(
+      `${PUBLIC_VAULT_SERVER}/previews/${previewId}#id=${artifactId}&token=read-only`,
+    );
+    expect(manager.getPlaybackLink(draftId)).toEqual({ ...view, shareable: true });
+    const reopened = launchWithLibrary(false).manager;
+    await reopened.prepareLaunch();
+    expect(reopened.getPlaybackLink(draftId)).toEqual({ ...view, shareable: true });
+  });
+
   it('posts only with the selected original open, then resumes with just the child credential', async () => {
     const { manager, library } = launchWithLibrary();
     const draftId = 'reply-resume';
@@ -1563,6 +1623,30 @@ describe('outbox jobs', () => {
     });
     jest.mocked(mockReserve).mockClear();
     await expect(publish(manager, 'packed-limit')).rejects.toThrow(/Trim it to 10 MiB/);
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockUploadViaTus).not.toHaveBeenCalled();
+  });
+
+  it('counts the embedded artwork and legacy thumbnail before reserving a multi-file upload', async () => {
+    const { manager, library } = launchWithLibrary();
+    const id = 'cover-limit';
+    addDraft(library, id, null);
+    const prepared = sendFiles(id);
+    const video = prepared.parts.at(-1)!;
+    video.hasTitleCard = true;
+    mockPrepareFiles.mockResolvedValueOnce(prepared);
+    const pack = jest.mocked(
+      jest.requireMock<typeof import('./send-files')>('./send-files').packSendFile,
+    );
+    // The packed video fits alone. The legacy transfer also needs three small sidecars.
+    pack.mockResolvedValueOnce({
+      mode: 'cover',
+      file: 'cover.mp4',
+      bytes: 10 * 1024 * 1024 - 2500,
+    });
+    jest.mocked(mockReserve).mockClear();
+    await expect(publish(manager, id)).rejects.toThrow(/Trim it to 10 MiB/);
+    expect(pack).toHaveBeenLastCalledWith(id, video, expect.anything(), 'cover');
     expect(mockReserve).not.toHaveBeenCalled();
     expect(mockUploadViaTus).not.toHaveBeenCalled();
   });

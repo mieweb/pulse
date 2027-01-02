@@ -3,6 +3,11 @@ import type { VoiceoverTake } from '@mieweb/pulse-editor';
 
 import type { Segment, VoiceoverTake as SavedTake } from '@/db/schema';
 import { captureVoiceoverAnchor, stillVoiceoverAnchor } from '@/core/media/voiceover-placement';
+import {
+  readPictureLayout,
+  savePictureLayout,
+  type PictureLayout,
+} from '@/core/media/voiceover-layout';
 import { voiceoverPictureSignature } from '@/utils/segment-window';
 import type { NewVoiceoverTake, VoiceoverRedo } from '@/db/voiceovers';
 
@@ -69,9 +74,13 @@ let extendBeat = false;
 let lastFrameOf: ((index: number) => number) | undefined;
 let segments: Segment[];
 const defaultLayout = { starts: [0, 5200], totalMs: 30000 };
-let layout: typeof defaultLayout;
+let layout: PictureLayout;
+let mockSavedLayout: string | undefined;
+const mockRememberLayout = jest.fn<typeof import('@/db/voiceovers').rememberVoiceoverLayout>();
 jest.mock('drizzle-orm/expo-sqlite', () => ({
-  useLiveQuery: (q: string) => ({ data: q === 'takes' ? mockTakes : [] }),
+  useLiveQuery: (q: string) => ({
+    data: q === 'takes' ? mockTakes : [{ voiceoverLayout: mockSavedLayout }],
+  }),
 }));
 const mockMute = jest.fn<typeof import('@/db/voiceovers').setVoiceoverTakeMuted>();
 const mockAddTake = jest.fn<(input: NewVoiceoverTake) => Promise<unknown>>();
@@ -80,7 +89,9 @@ const mockUndoTake =
 jest.mock('@/db/voiceovers', () => ({
   setVoiceoverTakeMuted: (...args: Parameters<typeof mockMute>) => mockMute(...args),
   voiceoverTakesQuery: () => 'takes',
-  voiceoverSettingsQuery: () => [],
+  voiceoverSettingsQuery: () => 'settings',
+  rememberVoiceoverLayout: (...args: Parameters<typeof mockRememberLayout>) =>
+    mockRememberLayout(...args),
   addVoiceoverTake: (input: NewVoiceoverTake) => mockAddTake(input),
   undoVoiceoverTake: (draftId: string, retain: true, takeId?: string) =>
     mockUndoTake(draftId, retain, takeId),
@@ -166,7 +177,11 @@ function controller(position: number) {
   };
   return ctl;
 }
-function render(ctl: ReturnType<typeof controller>, enabled = true) {
+function render(
+  ctl: ReturnType<typeof controller>,
+  enabled = true,
+  timing = { measuredPicture: false, hasTimedOverlays: false, hasFrameCard: false },
+) {
   mockSlot = 0;
   mockEffects = [];
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Controlled hook harness without a native renderer.
@@ -177,8 +192,7 @@ function render(ctl: ReturnType<typeof controller>, enabled = true) {
     true,
     layout,
     segments,
-    false,
-    false,
+    timing,
     stillId,
     extendBeat,
     lastFrameOf,
@@ -203,6 +217,7 @@ beforeEach(() => {
   mockTakes = [];
   segments = [];
   layout = defaultLayout;
+  mockSavedLayout = undefined;
   mockSlots = [];
   jest.clearAllMocks();
   jest.spyOn(console, 'info').mockImplementation(() => {});
@@ -213,6 +228,29 @@ beforeEach(() => {
 afterEach(() => {
   unmount();
   jest.restoreAllMocks();
+});
+
+it('refreshes the measured slots after a reorder with just a frame card and no narration', () => {
+  const ctl = controller(0);
+  const first = clip('a', 1000);
+  const second = clip('b', 2000);
+  mockSavedLayout = savePictureLayout([first, second], { starts: [0, 990], totalMs: 2970 });
+  segments = [second, first];
+  layout = { starts: [0, 1980], totalMs: 2970, frameMs: [1000 / 30, 40] };
+  const timing = { measuredPicture: true, hasTimedOverlays: false, hasFrameCard: true };
+  expect(readPictureLayout(segments, mockSavedLayout)).toBeUndefined();
+  render(ctl, false, { ...timing, measuredPicture: false });
+  render(ctl, false, { ...timing, hasFrameCard: false });
+  expect(mockRememberLayout).not.toHaveBeenCalled();
+  render(ctl, false, timing);
+  expect(mockRememberLayout).toHaveBeenCalledWith('draft', savePictureLayout(segments, layout));
+  mockSavedLayout = mockRememberLayout.mock.calls[0][1];
+  expect(readPictureLayout(segments, mockSavedLayout)).toEqual(layout);
+  render(ctl, false, timing);
+  // An editor reopened with a cold frame-rate cache must not erase the measured rates.
+  layout = { ...layout, frameMs: [1000 / 30, NaN] };
+  render(ctl, false, timing);
+  expect(mockRememberLayout).toHaveBeenCalledTimes(1);
 });
 
 it('explains an Android preview refusal at 22 seconds and keeps the native trace in Debug logs', async () => {

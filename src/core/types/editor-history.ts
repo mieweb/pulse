@@ -47,8 +47,18 @@ export type CalloutStep = {
   /** The matching creation can absorb its detector result until it is edited or replayed. */
   refinable?: true;
 };
+export type TitleCardStep = {
+  kind: 'titleCard';
+  before: string | null;
+  after: string | null;
+};
+
 export type Step =
-  { kind: 'state'; snapshot: Snapshot } | AddedStep | NarrationCaptionStep | CalloutStep;
+  | { kind: 'state'; snapshot: Snapshot }
+  | AddedStep
+  | NarrationCaptionStep
+  | CalloutStep
+  | TitleCardStep;
 
 /** What the clips are now, as far as a step can change them. */
 export type Present = {

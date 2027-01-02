@@ -12,6 +12,7 @@ import { drafts } from '@/db/schema';
 import {
   getUploadJob,
   listUploadJobs,
+  outgoingFile,
   parseParts,
   subscribeUploadJobs,
   type UploadJob,
@@ -495,9 +496,15 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
       return null;
     }
     let publication: NonNullable<UploadPart['publication']> = { mode: 'legacy' };
-    if (acceptsSingleFileMp4(capabilities)) {
+    const singleFile = acceptsSingleFileMp4(capabilities);
+    if (singleFile || video.hasTitleCard) {
       try {
-        publication = await deps.packSendFile(job.draftId, video.file, signal);
+        publication = await deps.packSendFile(
+          job.draftId,
+          video,
+          signal,
+          singleFile ? 'mp4-v1' : 'cover',
+        );
       } catch (e) {
         if (!signal.aborted)
           apply(job, {
@@ -510,7 +517,11 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
       if (signal.aborted) return null;
       const draft = draftFor(job.draftId);
       const maxBytes = draft && uploadRulesOf(hostContextOf(draft)?.uploadType)?.maxBytes;
-      if (maxBytes && publication.bytes > maxBytes) {
+      const serverMax = capabilities.ok && capabilities.capabilities.maxUploadSize;
+      if (
+        (maxBytes && publication.bytes > maxBytes) ||
+        (serverMax && publication.bytes > serverMax)
+      ) {
         apply(job, {
           type: 'permanentError',
           code: 'upload.too_large',
@@ -523,7 +534,7 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
     return apply(job, {
       type: 'partsProgress',
       parts,
-      bytesTotal: publication.mode === 'mp4-v1' ? publication.bytes : video.bytes,
+      bytesTotal: outgoingFile(video).bytes,
     });
   }
 
@@ -566,12 +577,12 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
       if (signal.aborted) return;
       const part = parts[i];
       const video = parts.find((p) => p.role === 'video');
-      const published = video?.publication?.mode === 'mp4-v1' ? video.publication : null;
-      if (part.done || (published && part.role !== 'video')) {
+      const singleFile = video?.publication?.mode === 'mp4-v1';
+      if (part.done || (singleFile && part.role !== 'video')) {
         i++;
         continue;
       }
-      const outgoing = published ?? part;
+      const outgoing = outgoingFile(part);
       const file = deps.openFile(outgoing.file);
       if (!part.artifactId || !video?.artifactId || !job.endpoint) {
         apply(job, {
@@ -600,7 +611,7 @@ export function createJobRunner(overrides: Partial<RunnerDeps> = {}): JobRunner 
           artifactId: part.artifactId,
           filename: FILENAME[part.role](job.draftId),
           kind: KIND[part.role],
-          pulseFormat: published ? 'mp4-v1' : undefined,
+          pulseFormat: singleFile ? 'mp4-v1' : undefined,
           relatedTo: isVideo ? undefined : video.artifactId,
           checksum: isVideo && !part.tusUrl ? await deps.checksum(file) : undefined,
           name,

@@ -80,6 +80,18 @@ function send(one: Replica, two: Replica) {
   expect(snapshot(one).editor).toEqual(snapshot(two).editor);
 }
 
+it('propagates both a chosen frame and its removal to another editor', () => {
+  const a = initial();
+  const b = Replica.open(a.save());
+  const titleCard = JSON.stringify({ kind: 'frame', lineage: 'A', sourceMs: 14 });
+  for (const card of [titleCard, undefined]) {
+    const before = snapshot(a);
+    a.applyEditor(before, { ...before, editor: JSON.stringify({ ...project, titleCard: card }) });
+    send(a, b);
+    expect(projectMetadata(snapshot(b).editor)?.titleCard).toBe(card);
+  }
+});
+
 it('binds Undo to the normalized editor result without absorbing unseen peer changes', () => {
   const local = initial();
   local.enableHistory();

@@ -19,9 +19,24 @@ export function playbackCredentials(parameters: string) {
 /** A shareable, read-only link to an uploaded video (PROTOCOL.md §6.4). */
 export type ViewLink = {
   url: string;
+  /** Opaque, preview-only identifier issued alongside this read-only link. */
+  previewId?: string;
   /** When the link stops working, in ms since the epoch. */
   expiresAt: number;
 };
+
+const PREVIEW_ID = /^[A-Za-z0-9_-]{16,256}$/;
+
+/** Keep the direct video URL for playback. Only the same Vault may host its share page. */
+export function urlForSharing({ url, previewId }: Pick<ViewLink, 'url' | 'previewId'>): string {
+  if (!previewId || !PREVIEW_ID.test(previewId)) return url;
+  const match = /^(https:\/\/[^?#]+)\/artifacts\/([^/?#]+)\?token=([^&#]+)$/.exec(url);
+  if (!match) return url;
+  const [, server, id, token] = match;
+  const fragment = `id=${id}&token=${token}`;
+  if (!playbackCredentials(fragment) || previewId === token) return url;
+  return `${server}/previews/${previewId}#${fragment}`;
+}
 
 export function artifactUrl(server: string, artifactId: string): string {
   return `${server}/artifacts/${encodeURIComponent(artifactId)}`;
@@ -72,7 +87,11 @@ export async function requestViewLink(opts: {
     const body = (await res.json()) as Partial<ViewLinkResponse>;
     if (typeof body.token !== 'string' || body.token === '' || body.token === token) return null;
     if (typeof body.expiresAt !== 'number' || !Number.isSafeInteger(body.expiresAt)) return null;
+    const previewId = res.headers.get('Pulse-Preview');
     return {
+      ...(previewId && PREVIEW_ID.test(previewId) && previewId !== token && previewId !== body.token
+        ? { previewId }
+        : {}),
       url: `${url}?token=${encodeURIComponent(body.token)}`,
       expiresAt: body.expiresAt * 1000,
     };

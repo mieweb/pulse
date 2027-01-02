@@ -7,6 +7,7 @@ import { migrateIndividualMutes } from './individual-mutes';
 import {
   BEAT_TITLES_PREVIEW_SCHEMA_VERSION,
   CALLOUT_PREVIEW_SCHEMA_VERSION,
+  TITLE_CARD_PREVIEW_SCHEMA_VERSION,
   schemaVersion,
 } from './project';
 
@@ -54,6 +55,13 @@ export async function migrateSchema(conn: SQLiteDatabase): Promise<void> {
     if (!columns.some((c) => c.name === 'still_image')) repair.push(sql.m0032);
     if (!columns.some((c) => c.name === 'hold_end_ms')) repair.push(sql.m0033);
     sql.m0034 = repair.join('\n--> statement-breakpoint\n');
+  } else if (version === TITLE_CARD_PREVIEW_SCHEMA_VERSION) {
+    // The preview already added title_card. Its timestamp skips Tutor's 0038, which
+    // the library only has if it ran the Tutor build before the title-card preview.
+    const hasTutor = conn.getFirstSync(
+      "SELECT 1 FROM pragma_table_info('drafts') WHERE name = 'tutor_format'",
+    );
+    sql.m0039 = hasTutor ? 'SELECT title_card FROM drafts LIMIT 0' : sql.m0038;
   }
   const db = drizzle(conn);
   await migrate(db, { ...migrations, migrations: sql });

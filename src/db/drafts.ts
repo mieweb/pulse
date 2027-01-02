@@ -166,7 +166,11 @@ export const draftListFields = {
 
 /** One row per draft with its segment count, trim-aware duration, and cover clip. */
 export const draftListQuery = db
-  .select(draftListFields)
+  .select({
+    ...draftListFields,
+    // Home loads an individual picture only when its row is mounted.
+    hasTitleCard: sql<boolean>`${drafts.titleCard} is not null`.mapWith(Boolean),
+  })
   .from(drafts)
   .leftJoin(segments, eq(segments.draftId, drafts.id))
   .groupBy(drafts.id)
@@ -245,6 +249,7 @@ export function editorDraftQuery(draftId: string) {
   return db
     .select({
       id: drafts.id,
+      lastModified: drafts.lastModified,
       name: drafts.name,
       tutorFormat: drafts.tutorFormat,
       uploadStatus: drafts.uploadStatus,
@@ -1499,6 +1504,8 @@ async function commitSegments(
         .values(
           newSegments.map((segment, i) => ({
             id: segment.id,
+            // Even a paste of a split beat starts its own lineage, identified by its new ID.
+            voiceoverLineage: null,
             addedAt: Date.now(),
             draftId,
             order: at.order + i,
@@ -1715,7 +1722,10 @@ export async function assertNotUploading(draftId: string): Promise<void> {
 }
 
 /** `assertNotUploading`, returning the state of the draft's outbox job (null: none). */
-function readUploadLock(draftId: string, reader: Pick<typeof db, 'select'> = db): JobState | null {
+export function readUploadLock(
+  draftId: string,
+  reader: Pick<typeof db, 'select'> = db,
+): JobState | null {
   const row = reader
     .select({
       status: drafts.uploadStatus,
@@ -2576,10 +2586,11 @@ export async function resetEdit(segmentId: string): Promise<void> {
 /** Choose a range in the edited beat's playback clock. Keep its neighbours on their original
  * side of the cut and move the selected piece, never a second copy of that footage. */
 function hookPieces(original: Segment, range?: ClipWindow) {
-  const duration = effMs(original);
-  const { startMs, endMs } = range ?? { startMs: 0, endMs: duration };
-  const error = hookRangeError(original, { startMs, endMs });
+  const error = hookRangeError(original, range);
   if (error) throw new Error(error);
+  if (!range) return { hook: original, rest: [] };
+  const duration = effMs(original);
+  const { startMs, endMs } = range;
   const { inMs, speed } = clipRender(original);
   let hook = original;
   const rest: Segment[] = [];
@@ -2946,6 +2957,7 @@ export async function duplicateDraft(draftId: string): Promise<string> {
           name: `${source.draft.name || 'Untitled'} copy`,
           description: source.draft.description,
           descriptionGenerated: source.draft.descriptionGenerated,
+          titleCard: source.draft.titleCard,
           burnCaptions: source.draft.burnCaptions,
           captionY: source.draft.captionY,
           voiceoverLayout: source.draft.voiceoverLayout,

@@ -1,19 +1,22 @@
 import * as Crypto from 'expo-crypto';
 import { Directory, File } from 'expo-file-system';
 
+import { TITLE_CARD_MAX_BYTES } from '@/core/title-card-jpeg';
 import type { TranscriptLine } from '@/core/types/transcription';
 import type { PublishedMetadata } from '@/features/export/published-xmp';
 import { writePublishedMp4 } from '@/features/export/published-mp4';
+import { renderTitleCard } from '@/features/export/title-card';
 import { segmentsForDraft } from '@/db/drafts';
+import { readTitleCard } from '@/db/title-card';
 import type { UploadPart } from '@/db/upload-jobs';
 import { getDraftCaptions } from '@/features/transcription/draft-captions';
 import { linesToVtt } from '@/features/transcription/vtt';
 import { absolutize, exportRelPath, toFileUri } from '@/utils/file-store';
 import { documentDir } from '@/utils/storage-root';
-import { generateCoverFile } from '@/utils/video';
 
 import { buildBeatManifest } from './beat-manifest';
 import { readPublishedMetadata } from './published-metadata';
+import { writeUploadThumbnail } from './upload-thumbnail';
 
 // The files a Send or anonymous Publish uploads, written at PREPARING into the draft's own folder
 // (pulse-schema.md §3.2): the captions, the beat manifest and the cover, next to the export they
@@ -96,19 +99,9 @@ export async function writeSendFiles(
     ),
   );
 
-  // The cover: the export's first frame, else the first clip's list cover.
+  const titleCard = await renderTitleCard(await readTitleCard(draftId, segments), video.uri);
   const thumb = new File(dir, 'thumbnail.jpg');
-  let haveThumb = await generateCoverFile(toFileUri(video.uri), thumb.uri).catch(() => false);
-  if (!haveThumb || !thumb.exists) {
-    const first = segments[0]?.thumbnail;
-    const fallback = first ? new File(absolutize(first)) : null;
-    haveThumb = !!fallback?.exists;
-    if (fallback && haveThumb) {
-      if (thumb.exists) thumb.delete();
-      await fallback.copy(thumb);
-    }
-  }
-  if (haveThumb && thumb.exists) {
+  if (await writeUploadThumbnail(thumb, video.uri, titleCard)) {
     parts.push(
       part('thumbnail', Crypto.randomUUID(), {
         file: `${sendDirRelPath(draftId)}/thumbnail.jpg`,
@@ -126,10 +119,14 @@ export async function writeSendFiles(
     text,
     words: words?.map(({ t0, t1, text }) => ({ t0, t1, text })),
   }));
-  const snapshot: PublicationSnapshot = { metadata, captions: { y: captions.y, lines } };
+  const snapshot: PublicationSnapshot = {
+    metadata,
+    captions: { y: captions.y, lines },
+  };
   writeText(draftId, 'publication.json', JSON.stringify(snapshot));
   parts.push({
     ...part('video', null, { file: videoRel, bytes: videoBytes }),
+    ...(titleCard && { hasTitleCard: true }),
     publication: { mode: 'pending' },
   });
   return { parts, bytesTotal: videoBytes };
@@ -144,8 +141,13 @@ type PublicationSnapshot = {
 // another draft or account packing at the same time has an independent working file.
 const activePackingFiles = new Set<string>();
 
-/** Materialize the frozen publication only for a destination that explicitly accepts it. */
-export async function packSendFile(draftId: string, sourcePath: string, signal: AbortSignal) {
+/** Legacy hosts still need their related files. Their MP4 gets just the approved artwork. */
+export async function packSendFile(
+  draftId: string,
+  video: UploadPart,
+  signal: AbortSignal,
+  mode: 'mp4-v1' | 'cover' = 'mp4-v1',
+) {
   const dir = sendDir(draftId);
   for (const entry of dir.list()) {
     if (
@@ -159,7 +161,7 @@ export async function packSendFile(draftId: string, sourcePath: string, signal: 
   const { metadata, captions } = JSON.parse(
     new File(dir, 'publication.json').textSync(),
   ) as PublicationSnapshot;
-  const name = `published-${metadata.publicationId}.mp4`;
+  const name = `${mode === 'cover' ? 'cover' : 'published'}-${metadata.publicationId}.mp4`;
   const destination = new File(dir, name);
   if (!destination.exists) {
     // A final name means the complete file was closed and renamed. A kill during packing leaves
@@ -168,10 +170,14 @@ export async function packSendFile(draftId: string, sourcePath: string, signal: 
     const temporaryUri = temporary.uri; // Expo updates the File's URI when moveSync succeeds.
     activePackingFiles.add(temporaryUri);
     try {
+      const thumb = new File(dir, 'thumbnail.jpg');
+      if (video.hasTitleCard && (!thumb.exists || thumb.size > TITLE_CARD_MAX_BYTES))
+        throw new Error('The saved title card is missing or too large.');
+      const titleCard = video.hasTitleCard ? thumb.bytesSync() : undefined;
+      if (mode === 'cover' && !titleCard) throw new Error('Missing title card.');
       await writePublishedMp4({
-        ...metadata,
-        captions,
-        source: new File(absolutize(sourcePath)),
+        ...(mode === 'cover' && titleCard ? { titleCard } : { ...metadata, captions, titleCard }),
+        source: new File(absolutize(video.file)),
         destination: temporary,
         signal,
       });
@@ -186,7 +192,7 @@ export async function packSendFile(draftId: string, sourcePath: string, signal: 
     }
   }
   return {
-    mode: 'mp4-v1' as const,
+    mode,
     file: `${sendDirRelPath(draftId)}/${name}`,
     bytes: destination.size,
   };

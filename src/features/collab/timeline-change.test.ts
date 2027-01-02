@@ -98,6 +98,18 @@ it('saves only the prior changed fields and preserves older transcript signature
   expect(timelineChange(before, append)).toEqual({ remove: ['d'] });
 });
 
+it('rewinds setting and clearing a card without changing an older project stamp', () => {
+  const titleCard = JSON.stringify({ kind: 'frame', lineage: 'a', sourceMs: 550 });
+  const after = { ...before, editor: JSON.stringify({ ...project, titleCard }) };
+  const change = timelineChange(before, after)!;
+  expect(change).toEqual({ editor: { titleCard: null } });
+  expect(rewindTimeline(after, change)).toEqual(before);
+  expect(rewindTimeline(before, timelineChange(after, before)!)).toEqual(after);
+  // Shared editor metadata can have a different field order from the local working document.
+  const shared = { ...after, editor: JSON.stringify({ titleCard, ...project }) };
+  expect(rewindTimeline(before, timelineChange(shared, before)!)).toEqual(shared);
+});
+
 it('reverses a compound edit and retains all replaced recordings and narration', () => {
   const [a, , c] = before.beats;
   const after = {

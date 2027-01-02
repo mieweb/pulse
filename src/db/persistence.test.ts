@@ -193,6 +193,7 @@ function seedFixture(conn: SQLiteDatabase) {
         id: D,
         name: 'Trip',
         description: 'A walk along the river.',
+        titleCard: JSON.stringify({ kind: 'frame', lineage: 'first-picture', sourceMs: 320 }),
         descriptionGenerated: true,
         uploadServer: 'https://vault.example.org',
         uploadArtifactId: 'art-1',
@@ -582,6 +583,21 @@ describe('schema-driven project document', () => {
     }
     expect(doc.media.map((m) => m.path)).toEqual(FIXTURE_MEDIA);
     expect(doc.schemaVersion).toBe(APP_SCHEMA_VERSION);
+  });
+
+  it('preserves the source clock in a project copy and refuses malformed title cards', async () => {
+    const conn = await openMigrated();
+    seedFixture(conn);
+    const doc = checkProject(buildProject(conn, { now: 1, byteLength, draftIds: [D] }));
+    let n = 0;
+    const copy = planCopy(doc, () => 'fresh-' + ++n);
+    expect(copy.rows.drafts[0].titleCard).toBe(doc.tables.drafts[0].titleCard);
+    expect(copy.rows.segments[0].voiceoverLineage).toBe('first-picture');
+    const bad = JSON.stringify({ kind: 'image', jpegBase64: 'not-an-image' });
+    doc.tables.drafts[0].titleCard = bad;
+    expect(() => checkProject(doc)).toThrow();
+    conn.runSync('UPDATE drafts SET title_card=? WHERE id=?', bad, D);
+    expect(() => assertSafeLibrary(conn)).toThrow('title card');
   });
 
   it('exports the same selected draft when unrelated preview tables exist', async () => {
@@ -2938,6 +2954,35 @@ describe('0036 individual mutes', () => {
 });
 
 describe('library backup', () => {
+  it.each([37, 38])(
+    'keeps the title-card preview selection on launch and restore after migration %i',
+    async (base) => {
+      const src = await openMigrated(base);
+      const card = JSON.stringify({ kind: 'frame', lineage: 'first-picture', sourceMs: 320 });
+      src.execSync('ALTER TABLE drafts ADD title_card text');
+      src.runSync("INSERT INTO __drizzle_migrations(hash,created_at) VALUES('',1798703968639)");
+      src.runSync("INSERT INTO drafts(id,name,title_card) VALUES('demo','Upload',?)", card);
+      const backup = oldBackup(src, []);
+      const verify = async (conn: SQLiteDatabase) => {
+        await migrateSchema(conn);
+        await migrateSchema(conn);
+        expect(schemaVersion(conn)).toBe(APP_SCHEMA_VERSION);
+        expect(
+          conn.getFirstSync("SELECT tutor_format,title_card FROM drafts WHERE id='demo'"),
+        ).toEqual({ tutor_format: null, title_card: card });
+        conn.getAllSync('SELECT is_hook,source_draft_id,source_segment_id FROM segments LIMIT 0');
+      };
+      await verify(src);
+      use(newDevice());
+      const dest = await openMigrated();
+      await restoreLibraryBackup(dest, backup, 100);
+      dest.closeSync();
+      const restored = openLibrary(200);
+      expect(restored.restored).toBe(true);
+      await verify(restored.conn);
+    },
+  );
+
   it.each([
     { base: 33, preview: false },
     { base: 31, preview: true },

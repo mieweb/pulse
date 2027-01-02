@@ -6,7 +6,7 @@ import { installationId } from '@/db/local-settings';
 //   draftKey  = `${installationId}:${draftId}`          one video, the same across edits and Moves
 //   clientKey = `${installationId}:${draftId}:${sig16}` one attempt at sending exactly this cut
 // sig16 is the first 16 hex digits of SHA-256 over the Send's merged signature, captions, and
-// authored description and beat titles. Sending again without editing gives the same key, so the host can
+// authored description, beat titles and title card. Sending again without editing gives the same key, so the host can
 // return the existing upload. A rename or move keeps its cut identity.
 
 /** The captions a Send carries: each clip's caption edit in clip order, their place and switch. */

@@ -89,6 +89,7 @@ import {
   setDraftContext,
 } from '@/db/drafts';
 import { isCaptionsOff } from '@/db/captions';
+import { commitTitleCard } from '@/db/title-card';
 import { getUploadJob } from '@/db/upload-jobs';
 import {
   applyTransition,
@@ -699,6 +700,18 @@ describe('sendDraft and cancelJob', () => {
     expect(second.draftKey).toBe(first.draftKey);
     expect(second.clientKey).not.toBe(first.clientKey);
     expect(getUploadJob('d1')).toMatchObject({ state: 'queued', clientKey: second.clientKey });
+  });
+
+  it('changing only a title card withdraws a queued Send and changes its client key', async () => {
+    addDraft('d1');
+    const first = await sendDraft('d1', merge);
+    await commitTitleCard('d1', { choice: { kind: 'frame', timeMs: 1500 } });
+    expect(getUploadJob('d1')).toBeNull();
+    const second = await sendDraft('d1', merge);
+    expect(second.draftKey).toBe(first.draftKey);
+    expect(second.clientKey).not.toBe(first.clientKey);
+    await commitTitleCard('d1', { choice: null });
+    expect((await sendDraft('d1', merge)).clientKey).toBe(first.clientKey);
   });
 
   it('keeps a queued Send without a publication snapshot for local details and releases it on rename', async () => {

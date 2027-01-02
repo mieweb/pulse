@@ -4,6 +4,7 @@ import { fetch } from 'expo/fetch';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { sampleCard } from '@/test-support/title-card-fixture';
 import { planPublishedMp4 } from '@/features/export/published-mp4';
 import { publishedBeats } from './published-beats';
 
@@ -67,6 +68,35 @@ it.each([200, 206])(
     expect(mockFetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
   },
 );
+
+it('reads the complete beat list before a large movie header and title card exhaust the 1 MiB window', async () => {
+  const large = planPublishedMp4(
+    source.length,
+    (start, size) => source.slice(start, start + size),
+    {
+      pulseId: 'work',
+      publicationId: 'cut',
+      beats: [{ segmentId: 'one', startMs: 0, endMs: 36000, title: 'Chosen frame' }],
+      // The description is carried by both the movie tags and XMP.
+      description: 'a'.repeat(520000),
+      titleCard: sampleCard,
+      captions: { lines: [], y: null },
+    },
+  ).prefix;
+  expect(large.length).toBeGreaterThan(1024 * 1024);
+  expect(large.indexOf('uuid')).toBeLessThan(large.indexOf('moov'));
+  const header = large.indexOf('mvhd');
+  const { pull, cancel } = serve([
+    large.slice(0, header),
+    large.slice(header, header + 120),
+    large.slice(header + 120),
+  ]);
+  expect(await publishedBeats(uri, new AbortController().signal)).toEqual([
+    { title: 'Chosen frame', startMs: 0 },
+  ]);
+  expect(pull).toHaveBeenCalledTimes(2);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
 
 it('reads beat titles when Android delivers empty chunks before or between MP4 bytes', async () => {
   const { pull, cancel } = serve([

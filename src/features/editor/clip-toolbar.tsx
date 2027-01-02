@@ -34,7 +34,7 @@ type Tool = {
   onPress: () => void;
   disabled?: boolean;
   destructive?: boolean;
-  muted?: boolean;
+  selected?: boolean;
   /** Working on it: a spinner in place of the glyph (still tappable). */
   busy?: boolean;
   /** A tip's anchor, laid over the glyph. */
@@ -43,7 +43,7 @@ type Tool = {
 
 function ToolButton({ tool }: { tool: Tool }) {
   const theme = useTheme();
-  const color = tool.destructive || tool.muted ? Accent : theme.text;
+  const color = tool.destructive || tool.selected ? Accent : theme.text;
   return (
     <Pressable
       onPress={tool.onPress}
@@ -51,7 +51,7 @@ function ToolButton({ tool }: { tool: Tool }) {
       accessibilityRole="button"
       accessibilityLabel={tool.accessibilityLabel ?? tool.label}
       accessibilityHint={tool.accessibilityHint}
-      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy, selected: tool.muted }}
+      accessibilityState={{ disabled: !!tool.disabled, busy: !!tool.busy, selected: tool.selected }}
       style={({ pressed }) => [
         styles.tool,
         tool.disabled && styles.disabled,
@@ -199,7 +199,7 @@ function splitTool(canSplit: boolean, onSplit: () => void): Tool {
 
 /** The clip under the playhead's tools (edit mode). */
 type Props = {
-  onHook?: () => void;
+  hook?: Pick<Tool, 'onPress' | 'disabled'>;
   onSource?: () => void;
   beatTitle: string | null;
   onTitle?: () => void;
@@ -236,7 +236,7 @@ function clipAudioTool(p: Props): Tool {
     label: muted ? 'Unmute' : 'Mute',
     accessibilityLabel: muted ? 'Unmute clip' : 'Mute clip',
     icon: muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill',
-    muted,
+    selected: muted,
     onPress: p.onMute,
     disabled: p.muteDisabled,
   };
@@ -314,7 +314,7 @@ export function ClipToolbar(p: Props) {
       disabled: !p.editable,
     },
   ];
-  if (p.onHook) tools.splice(1, 0, hookTool(p.onHook));
+  if (p.hook) tools.splice(1, 0, hookTool(p.hook));
   if (p.onSource)
     tools.unshift({
       key: 'source',
@@ -409,13 +409,19 @@ export function SpeedRow({
   );
 }
 
-function hookTool(onPress: () => void): Tool {
-  return { key: 'hook', label: 'Hook', accessibilityLabel: 'Choose a hook', text: '★', onPress };
+function hookTool(action: Pick<Tool, 'onPress' | 'disabled'>): Tool {
+  return {
+    key: 'hook',
+    label: 'Hook',
+    accessibilityHint: 'Moves the current beat to the front and marks it as the hook.',
+    text: '★',
+    ...action,
+  };
 }
 
 /** Outside the modes: split directly, or open Edit/Captions (✓ there comes back). */
 export function MainToolbar({
-  onHook,
+  hook,
   canEdit,
   onEdit,
   canSplit,
@@ -424,10 +430,11 @@ export function MainToolbar({
   onCaptions,
   onTranscript,
   onDescription,
+  titleCard,
   sharing,
   tip,
 }: {
-  onHook?: () => void;
+  hook?: Pick<Tool, 'onPress' | 'disabled'>;
   /** Some clip can be edited (the draft has clips). */
   canEdit: boolean;
   /** Edit mode, on the clip under the playhead. */
@@ -440,6 +447,13 @@ export function MainToolbar({
   onCaptions: () => void;
   onTranscript: () => void;
   onDescription?: () => void;
+  titleCard?: {
+    onPress: () => void;
+    onOptions: () => void;
+    disabled: boolean;
+    selected: boolean;
+    cut: boolean;
+  };
   sharing?: { label: string; hint: string; onPress: () => void; disabled: boolean };
   tip?: ReactNode;
 }) {
@@ -469,7 +483,32 @@ export function MainToolbar({
       tip,
     },
   ];
-  if (onHook) tools.splice(1, 0, { ...hookTool(onHook), disabled: !canEdit });
+  if (titleCard)
+    tools.splice(
+      1,
+      0,
+      {
+        key: 'title-card',
+        label: 'Title card',
+        icon: 'photo.on.rectangle',
+        accessibilityLabel: titleCard.cut ? 'Title card, frame removed' : 'Title card',
+        accessibilityHint: 'Saves the current frame as the video and link preview.',
+        onPress: titleCard.onPress,
+        disabled: titleCard.disabled,
+        selected: titleCard.selected,
+      },
+      {
+        key: 'card-options',
+        label: 'Card options',
+        icon: 'slider.horizontal.3',
+        accessibilityLabel: 'Title card options',
+        accessibilityHint:
+          'Preview the saved card, choose a photo, clear the card or watch the lesson.',
+        onPress: titleCard.onOptions,
+        disabled: titleCard.disabled,
+      },
+    );
+  if (hook) tools.splice(1, 0, hookTool(hook));
   if (sharing)
     tools.push({
       key: 'sharing',

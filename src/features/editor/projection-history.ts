@@ -6,6 +6,7 @@ import { canonicalEdit, parseEdit, segmentDefaults, type ParsedEdit } from '@/ut
 import { diffSnapshot, restoreOrder, type Present, type Step } from './editor-history';
 
 type Rows = {
+  titleCard?: string | null;
   captionY: number | null;
   clips: Segment[];
   takes: Pick<VoiceoverTake, 'id' | 'filename' | 'captionEdit' | 'pictureAnchor'>[];
@@ -181,6 +182,8 @@ export function projectHistorySteps(before: Rows, after: Rows) {
             continue;
         }
         kept.push({ kind: 'state', snapshot: next });
+      } else if (step.kind === 'titleCard') {
+        if (before.titleCard === after.titleCard) kept.push(step);
       } else if (step.kind === 'narrationCaption') {
         const a = priorTakes.get(step.takeId);
         const b = takes.get(step.takeId);

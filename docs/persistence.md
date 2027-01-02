@@ -483,10 +483,55 @@ the other piece's own title. Each Redo also saves the rejoined beat's latest tit
 transaction as its cut. A later Undo can recover that title even when the whole beat was cut
 or its first surviving piece has since been deleted.
 
+### Title cards
+
+Migration `0039` adds an optional `drafts.title_card`. Existing projects start with no selection.
+The first title-card preview used `0038` for the same column. When upgrading that library or
+restoring its backup, Pulse keeps the selection and adds any missing Pulse Tutor columns.
+Choosing, replacing or clearing a card saves the choice and its Undo step in one transaction.
+**Title card** pauses playback and holds the tapped position while any pending source
+frame-rate probes finish. The same tap saves the frame’s time without rendering the video.
+Home loads the saved preview for mounted rows, keeping JPEGs out of
+the list query. **Card options** shows a larger preview and lets you import a photo or clear
+the card. Both previews read the saved photo or decode one frame with the current crop,
+rotation and flip. If a frame is cut or unavailable, Home falls back to the first clip.
+On iOS, frame requests retain microsecond precision through the end of the video track,
+even when the final frame has been shortened.
+Save, Share and Publish extract the JPEG from the finished cut. The card
+leaves the original opening and cached video render unchanged.
+
+A frame choice records the source time and clip lineage. Split pieces share that lineage.
+Pasting or duplicating a beat starts a new lineage, even when both copies use the same
+source file. The card follows the selected copy and its edits.
+Pulse maps the moment back into the final render after trimming, changing speed or reordering.
+The editor refreshes native clip boundaries after edits, including for projects with only
+a frame card. The source clock starts at the snapped trim and runs at the authored speed.
+When a speed change shortens the final frame by a fraction of a millisecond, the card
+keeps that frame and uses the last available time inside the clip for export.
+Saved layouts may include source frame durations. Earlier layouts without them remain readable.
+Before the next preview rebuild, Home and Export can reuse a measured length for an unchanged
+clip window in a new position. For a new trim or an imported project without measurements,
+they use the source frame rate to estimate the snapped boundaries, including the explicit
+end of a whole clip. The estimate follows the local engine’s rounding at half-frame
+boundaries and at the end of a file. It never replaces the native measurements used
+for narration.
+Audio padding can extend the file duration without moving the selected video frame.
+A frame in a narration hold also records the source boundary and time within the hold. If the
+cut removes the chosen moment, restore it with Undo, choose another frame or clear the card
+before publishing. The published picture comes from the finished video, including visible edits.
+
+An imported image is stored inline as a re-encoded JPEG of at most 512 KiB with camera metadata
+removed. Import checks baseline JPEG tables, component references and scan parameters.
+Pulse keeps no reference to the original photo. Project copies, working documents,
+collaborators, `.pulse` transfers and library backups can retain the image, including earlier
+choices in edit history. The published MP4 carries only the current selection as
+[cover artwork](../pages/mp4-format.html).
+
 ## Editor operations and Undo
 
-**Choose hook** moves a beat or an excerpt to the front of the actual cut. The selected range
-uses playback time after trims and speed changes. For an excerpt, structural splits keep the
+**Hook** moves the whole beat at the playhead to the front and replaces the previous hook
+designation, even for beats over 10 seconds. The pre-export picker can also lift an excerpt
+of up to 10 seconds, measured after trims and speed changes. Structural splits keep the
 other ranges in their original order. A held final frame stays attached to the end of its
 source. One transaction saves the move, the new designation and the Undo receipt. Undo restores
 the earlier order and hook together, including after closing the editor. Redo reapplies the cut.
@@ -495,9 +540,10 @@ merged videos to their source beats. A failed hook selection leaves the original
 
 Migration 0038 adds nullable `drafts.tutorFormat`, `segments.isHook`, `segments.sourceDraftId`
 and `segments.sourceSegmentId`. Existing projects default to General Pulse with no designated
-hook. Reordering a designated beat keeps its marker, but only a playable opening beat within the
-hook limit qualifies at export. A split keeps the marker on the first piece. The working
-document and `.pulse` snapshots carry the selection and source IDs. The IDs allow a stand-up
+hook. Reordering a designated beat keeps its marker. With coaching on, Export prompts for
+a hook only if the cut exceeds 20 seconds and the first playable beat has no marker.
+A split keeps the marker on the first piece. The working document and `.pulse` snapshots
+carry the selection and source IDs. The IDs allow a stand-up
 to open an available local original without making its copied footage depend on that project.
 Importing a stand-up together with its source pulses redirects those links to the imported copies.
 
@@ -908,9 +954,9 @@ recorder so you can add a blocker or request for help. If no hooks match, choose
 collection cutoff. A stand-up is never a source for another stand-up.
 
 A project contributes at most one hook. Check its opening before filtering by date.
-A single beat up to 10 seconds qualifies automatically. For a longer take, select
-a shorter excerpt as the hook first. For a multi-beat project, explicitly designate
-the opening beat. The same 10-second cap applies after edits and frame holds.
+A single beat up to 10 seconds qualifies automatically. For a multi-beat project, explicitly
+designate the opening beat. Stand-ups still require a hook of at most 10 seconds after edits
+and frame holds. Trim or split a longer beat before marking it for a stand-up.
 
 Stand-ups store `isSummary` and `tutorFormat = 'stand-up'`. **Since last stand-up**
 uses the latest saved cutoff for that format. **Since last summary** ignores stand-ups.
@@ -1221,7 +1267,9 @@ The thread overlay combines the source beats, this device’s drafts and shared 
 
 The server lists direct replies in pages of up to 50. Each child has its own access scope. Opening it streams that video and leaves the previous player paused at the reply’s timestamp. If loading an earlier page times out or the service is temporarily unavailable, **Retry loading earlier replies** requests that same page. Already loaded replies stay in memory. A refresh or return to the player reloads the thread from the beginning. A matching uploaded draft appears once while its shared copy is available. Denied access or a disabled thread clears shared replies and stops new reply reservations. Existing media links remain subject to their normal expiry, and local reply drafts are still available.
 
-For a public PulseVault view link, the app checks the bare `https://mieweb.github.io/pulse/watch` page before sharing or copying a link. It caches a successful HTML response for the session. If the page is unavailable or the check times out, the app shares the original Vault URL. Other Vaults always keep their own URLs and skip the check.
+When a Vault returns a valid `Pulse-Preview` header with a view link, Pulse saves the preview ID alongside the playback URL in SecureStore. Share and Copy use the issuing Vault’s HTTPS page at `/previews/{previewId}#id=…&token=…`. The initial page and its Open Graph JPEG are accessible to anyone with the preview path. The playback token stays in the fragment. A messaging service can cache the image after the link expires. Player continues to use the direct video URL.
+
+Without a preview ID, for a public PulseVault view link the app checks the bare `https://mieweb.github.io/pulse/watch` page before sharing or copying a link. It caches a successful HTML response for the session. If the page is unavailable or the check times out, the app shares the original Vault URL. Other Vaults always keep their own URLs and skip the check.
 
 A public playback link carries the artifact UUID and read-only token in `#id=…&token=…`. The fragment stays out of the Pages request. The [browser player](../pages/player.html) and [native handler](../src/features/upload/pairing/player-link.ts) accept only that format and construct playback URLs on the public Vault. When delivered to Pulse, both HTTPS paths (`/pulse/watch` and `/pulse/player`) and both app links (`pulsecam:///watch` and `pulsecam:///player`) open the same `/player` route. The app passes a temporary request number to the player so navigation history contains no token. Opening the link neither pairs a Vault nor imports a draft.
 
@@ -1263,8 +1311,9 @@ stateDiagram-v2
 
 - **Keys.** `draftKey` is `<installationId>:<draftId>`, the same for every Send of the draft.
   `clientKey` adds the first 16 hex of SHA-256 over the merged signature and the captions (clip
-  caption edits, position, the switch), plus the saved description and beat titles when present.
-  Changes to those published fields produce a new Send identity. Renaming the project retains its cut key.
+  caption edits, position, the switch), plus the saved description, beat titles and exact stored
+  title card selection when present. Projects without a card keep their previous key.
+  Changes to published fields produce a new Send identity. Renaming the project retains its cut key.
   The server cancels an older `clientKey` with the same `draftKey`.
 - **The lock.** While a job is `preparing`, `uploading` or `delivering`, a rename, an edit (caption
   words and position included), Move to and Delete refuse with `draft.locked` (`cancelUpload` still works while `uploading`). On a
@@ -1272,9 +1321,16 @@ stateDiagram-v2
   host's target is released and the job's TUS uploads are deleted.
 - **What a Send freezes.** The merged signature, and the send files under `drafts/<id>/send/`
   (captions, beat manifest and thumbnail), plus the public metadata and caption cues as of Send.
+  An explicit card freezes its JPEG in `thumbnail.jpg` and sets `hasTitleCard` on the video
+  part in `upload_jobs.parts_json`.
+  Only that flag allows the packer to embed the thumbnail as MP4 artwork. Without a card, a
+  separate thumbnail may come from the final render. Pulse skips it if that fails because a
+  cached source thumbnail could reveal trimmed or cropped content.
   The host supplies its endpoint after the Send is queued. Before its first TUS create, the
-  runner persists the negotiated format. For a single-file endpoint it packs a separate MP4
-  and records its path and size. Retrying the packing step removes abandoned working files and
+  runner persists the negotiated format. A single-file endpoint receives the published MP4.
+  For a legacy endpoint, `publication.mode` is `cover` when an author chose a card. The MP4
+  includes that same JPEG and the thumbnail also travels as a separate part. The runner records
+  the packed file's path and size. Retrying the packing step removes abandoned working files and
   reuses the completed MP4 if present. A resumed transfer sends the same bytes. A fresh artifact
   or changed endpoint negotiates again. Jobs already queued by older builds retain their original parts.
 - **Tokens stay in memory.** A job stores the token's expiry, never the token. After a relaunch the

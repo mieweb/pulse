@@ -68,6 +68,7 @@ import { getDraftCaptions } from '@/features/transcription/draft-captions';
 import { expoDb } from '@/db/client';
 import { setCaptionsOff } from '@/db/captions';
 import { env } from '@/test-support/expo-fs-node';
+import { embeddedJpeg, sampleCard } from '@/test-support/title-card-fixture';
 import { generateCoverFile } from '@/utils/video';
 import { packSendFile, sendDirRelPath, writeSendFiles } from './send-files';
 /* eslint-enable import/first */
@@ -188,6 +189,32 @@ describe('writeSendFiles', () => {
     ]);
   });
 
+  it('freezes the same selected JPEG for legacy and single-file uploads across a restart', async () => {
+    addDraft();
+    const render = readFileSync(
+      join(__dirname, '../../../../pages/examples/pulse-beats/example.mp4'),
+    );
+    writeFileSync(docPath('drafts/d1/export.mp4'), render);
+    const card = JSON.stringify({ kind: 'image', jpegBase64: sampleCard.toString('base64') });
+    conn.runSync('UPDATE drafts SET title_card=? WHERE id=?', card, 'd1');
+    const { parts } = await writeSendFiles('d1', 36000);
+    const thumbnail = parts.find((p) => p.role === 'thumbnail')!;
+    expect(readFileSync(docPath(thumbnail.file))).toEqual(sampleCard);
+    expect(generateCoverFile).not.toHaveBeenCalled();
+    conn.runSync('UPDATE drafts SET title_card=NULL WHERE id=?', 'd1');
+    const video = parts.at(-1)!;
+    const packed = await packSendFile('d1', video, new AbortController().signal);
+    expect(embeddedJpeg(readFileSync(docPath(packed.file)))).toEqual(sampleCard);
+    expect(packed.bytes).toBe(readFileSync(docPath(packed.file)).length);
+    const legacy = await packSendFile('d1', video, new AbortController().signal, 'cover');
+    expect(legacy.file).not.toBe(packed.file);
+    const bytes = readFileSync(docPath(legacy.file));
+    expect(embeddedJpeg(bytes)).toEqual(sampleCard);
+    expect(bytes.includes(Buffer.from('wvtt'))).toBe(false);
+    expect(legacy.bytes).toBe(bytes.length);
+    expect(readFileSync(docPath(video.file)).equals(render)).toBe(true);
+  });
+
   it('freezes the actual rendered file if the merge returned a cache path', async () => {
     addDraft();
     mkdirSync(env.cacheDir, { recursive: true });
@@ -216,7 +243,7 @@ describe('writeSendFiles', () => {
     writeDoc(orphan, 'incomplete');
     writeDoc(`${send}/published-previous.mp4`, 'previous publication');
     writeDoc(`${send}/another.tmp`, 'unrelated');
-    const packed = await packSendFile('d1', video.file, new AbortController().signal);
+    const packed = await packSendFile('d1', video, new AbortController().signal);
     expect(existsSync(docPath(orphan))).toBe(false);
     expect(readFileSync(docPath(`${send}/published-previous.mp4`), 'utf8')).toBe(
       'previous publication',
@@ -229,7 +256,7 @@ describe('writeSendFiles', () => {
     expect(bytes.includes(Buffer.from('Pulse Demo Studio'))).toBe(false);
     expect(readFileSync(docPath(video.file)).equals(render)).toBe(true);
     writeDoc(orphan, 'left by a second interrupted attempt');
-    expect(await packSendFile('d1', video.file, new AbortController().signal)).toEqual(packed);
+    expect(await packSendFile('d1', video, new AbortController().signal)).toEqual(packed);
     expect(existsSync(docPath(orphan))).toBe(false);
     expect(readFileSync(docPath(packed.file)).equals(bytes)).toBe(true);
   });
@@ -245,10 +272,10 @@ describe('writeSendFiles', () => {
     const dir = docPath(sendDirRelPath('d1'));
     const packingFiles = () => readdirSync(dir).filter((name) => name.startsWith('packing-'));
     const signal = new AbortController().signal;
-    const first = packSendFile('d1', video.file, signal);
+    const first = packSendFile('d1', video, signal);
     const live = packingFiles();
     expect(live).toHaveLength(1);
-    const second = packSendFile('d1', video.file, signal);
+    const second = packSendFile('d1', video, signal);
     expect(packingFiles()).toEqual(expect.arrayContaining(live));
     const [a, b] = await Promise.all([first, second]);
     expect(a).toEqual(b);
@@ -261,9 +288,7 @@ describe('writeSendFiles', () => {
     const { parts } = await writeSendFiles('d1', 12_000);
     const send = sendDirRelPath('d1');
     for (const attempt of ['a', 'b']) writeDoc(`${send}/packing-${attempt}.tmp`, 'partial');
-    await expect(
-      packSendFile('d1', parts.at(-1)!.file, new AbortController().signal),
-    ).rejects.toThrow();
+    await expect(packSendFile('d1', parts.at(-1)!, new AbortController().signal)).rejects.toThrow();
     expect(
       readdirSync(docPath(send)).filter((name) => /^(packing-|published-)/.test(name)),
     ).toEqual([]);
@@ -549,14 +574,14 @@ describe('writeSendFiles', () => {
     ]);
   });
 
-  it('falls back to the first clip’s cover, and sends no captions part without captions', async () => {
+  it('keeps the source thumbnail private and sends no captions part without captions', async () => {
     addDraft();
     await writeSendFiles('d1', 12_000);
     writeDoc('drafts/d1/segments/s1.thumb.jpg', 'small');
     conn.execSync(`UPDATE segments SET caption_edit = NULL`);
     const { parts } = await writeSendFiles('d1', 12_000);
-    expect(parts.map((p) => p.role)).toEqual(['manifest', 'thumbnail', 'video']);
-    expect(readFileSync(docPath('drafts/d1/send/thumbnail.jpg'), 'utf8')).toBe('small');
+    expect(parts.map((p) => p.role)).toEqual(['manifest', 'video']);
+    expect(existsSync(docPath('drafts/d1/send/thumbnail.jpg'))).toBe(false);
     // The earlier Send's captions are gone with it.
     expect(existsSync(docPath('drafts/d1/send/captions.vtt'))).toBe(false);
   });
