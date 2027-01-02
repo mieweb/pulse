@@ -218,7 +218,7 @@ describe('title card history', () => {
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1300 });
     await saveTitleCard(id, null, layout, cutKey);
     expect(await readTitleCard(id)).toBeNull();
-    expect(readTitleCardPreview(id)).toBeNull();
+    expect(await readTitleCardPreview(id)).toBeNull();
     expect((await draftFunctions.draftListQuery).find((row) => row.id === id)?.hasTitleCard).toBe(
       false,
     );
@@ -237,13 +237,39 @@ describe('title card history', () => {
       { kind: 'frame', timeMs: 166.667 },
       { starts: [0], totalMs: 258, frameMs: [1000 / 30] },
     );
-    expect(readTitleCardPreview(id)).toMatchObject({
+    expect(await readTitleCardPreview(id)).toMatchObject({
       kind: 'frame',
       timeMs: 666.668,
       segment: { id: a.id },
     });
     await draftFunctions.resetEdit(a.id);
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 666.668 });
+  });
+
+  it('keeps the snapped first frame after reorder until a trim removes it', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    const trim = (startMs: number) =>
+      draftFunctions.setEditState(
+        a.id,
+        JSON.stringify({ ...JSON.parse(speedEdit), startMs, speed: 1 }),
+      );
+    await trim(110);
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 0 },
+      { starts: [0, 900], totalMs: 1900, frameMs: [1000 / 30, 1000 / 30] },
+    );
+    const preview = { kind: 'frame', segment: { id: a.id }, timeMs: 100 };
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1000 });
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
+
+    await trim(140);
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(await readTitleCardPreview(id)).toBeNull();
   });
 
   it('honors the snapped trim origin and the latest measured slots for a frame-only draft', async () => {
@@ -259,19 +285,20 @@ describe('title card history', () => {
       { kind: 'frame', timeMs: 100 },
       { starts: [0, 900], totalMs: 1900, frameMs: [1000 / 30, 1000 / 30] },
     );
-    expect(readTitleCardPreview(id)).toMatchObject({
+    expect(await readTitleCardPreview(id)).toMatchObject({
       kind: 'frame',
       segment: { id: a.id },
       timeMs: 200,
     });
     await draftFunctions.reorderSegments([b.id, a.id]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1100 });
     const rows = await segmentsForDraft(id);
     rememberVoiceoverLayout(
       id,
       savePictureLayout(rows, { starts: [0, 980], totalMs: 1880, frameMs: [1000 / 30, 1000 / 30] }),
     );
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1080 });
-    expect(readTitleCardPreview(id)).toMatchObject({
+    expect(await readTitleCardPreview(id)).toMatchObject({
       kind: 'frame',
       segment: { id: a.id },
       timeMs: 200,
@@ -306,14 +333,14 @@ describe('title card history', () => {
       split: { sourceMs: 500, offsetMs: 250, rightId: id + '-right', sourceKey: renderKey(row) },
     });
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
-    expect(readTitleCardPreview(id)).toMatchObject({
+    expect(await readTitleCardPreview(id)).toMatchObject({
       kind: 'frame',
       timeMs: 750,
       segment: { id: id + '-right' },
     });
     await deleteTimelineClip(id, id + '-right');
     expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
-    expect(readTitleCardPreview(id)).toBeNull();
+    expect(await readTitleCardPreview(id)).toBeNull();
     await replay('undo');
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
     await saveTitleCard(id, null);
@@ -343,7 +370,7 @@ describe('title card history', () => {
     await draftFunctions.setEditState(copyId, editState);
     const preview = { kind: 'frame', timeMs: 750, segment: { id: copyId, editState } };
     await saveTitleCard(id, { kind: 'frame', timeMs: 1250 });
-    expect(readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1250 });
     await draftFunctions.reorderSegments([copyId, a.id, rightId]);
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
@@ -355,7 +382,7 @@ describe('title card history', () => {
     const reopened = open(id);
     reopened.store.undo(present(id), (diff) => apply(id, diff));
     await reopened.close();
-    expect(readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCardPreview(id)).toMatchObject(preview);
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
   });
 
@@ -400,7 +427,7 @@ describe('title card history', () => {
     conn.runSync('UPDATE segments SET hold_end_ms = 500 WHERE id = ?', b.id);
     await saveTitleCard(id, { kind: 'frame', timeMs: 2250 });
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 2250 });
-    expect(readTitleCardPreview(id)).toMatchObject({
+    expect(await readTitleCardPreview(id)).toMatchObject({
       kind: 'frame',
       segment: { id: b.id },
       timeMs: expect.closeTo(966.667, 2),
@@ -419,7 +446,7 @@ describe('title card history', () => {
     const row = (await draftFunctions.draftListQuery).find((draft) => draft.id === id);
     expect(row?.hasTitleCard).toBe(true);
     expect(JSON.stringify(row)).not.toContain(image.jpegBase64);
-    expect(readTitleCardPreview(id)).toEqual(image);
+    expect(await readTitleCardPreview(id)).toEqual(image);
     await saveTitleCard(id, { kind: 'frame', timeMs: 520 });
     expect(titleCardStatusQuery(id).get()).toEqual({
       frame: titleCardQuery(id).get()!.titleCard,

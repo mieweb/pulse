@@ -1,5 +1,5 @@
 import type { Segment, VoiceoverTake } from '@/db/schema';
-import { clipRender } from '@/utils/segment-window';
+import { clipRender, effMs, snapToFrame } from '@/utils/segment-window';
 import { recordedPictureLayout } from './voiceover-placement';
 
 export type PictureLayout = {
@@ -17,21 +17,21 @@ function sourceFrames(frameMs: unknown, count: number): Pick<PictureLayout, 'fra
 
 // Filenames and row IDs may change in a full-draft copy. The immutable source is identified by
 // its lineage; legacy baked edits and pristine originals have different source clocks.
+function pictureWindow(s: Segment, r = clipRender(s)) {
+  return [
+    s.voiceoverLineage ?? s.id,
+    !!s.editedFilename,
+    r.inMs,
+    r.outMs,
+    r.speed,
+    ...(s.holdEndMs ? [s.holdEndMs] : []),
+  ];
+}
+
 function pictureWindows(segments: readonly Segment[]) {
   return segments.flatMap((s) => {
     const r = clipRender(s);
-    return r.outMs > r.inMs
-      ? [
-          [
-            s.voiceoverLineage ?? s.id,
-            !!s.editedFilename,
-            r.inMs,
-            r.outMs,
-            r.speed,
-            ...(s.holdEndMs ? [s.holdEndMs] : []),
-          ],
-        ]
-      : [];
+    return r.outMs > r.inMs ? [pictureWindow(s, r)] : [];
   });
 }
 
@@ -47,19 +47,27 @@ export function savePictureLayout(segments: readonly Segment[], layout: PictureL
   });
 }
 
-export function readPictureLayout(
-  segments: readonly Segment[],
-  saved: string | null | undefined,
-): PictureLayout | undefined {
+function savedPictureLayout(saved: string | null | undefined) {
   if (!saved) return;
   try {
     const record = JSON.parse(saved);
-    const windows = pictureWindows(segments);
     if (
       record?.platform !== process.env.EXPO_OS ||
-      JSON.stringify(record.windows) !== JSON.stringify(windows) ||
+      !Array.isArray(record.windows) ||
+      !record.windows.every(
+        (w: unknown) =>
+          Array.isArray(w) &&
+          (w.length === 5 || w.length === 6) &&
+          typeof w[0] === 'string' &&
+          typeof w[1] === 'boolean' &&
+          w.slice(2).every(Number.isFinite) &&
+          w[2] >= 0 &&
+          w[3] > w[2] &&
+          w[4] > 0 &&
+          (w.length === 5 || w[5] > 0),
+      ) ||
       !Array.isArray(record.starts) ||
-      record.starts.length !== windows.length ||
+      record.starts.length !== record.windows.length ||
       record.starts[0] !== 0 ||
       !Number.isFinite(record.totalMs) ||
       !record.starts.every(
@@ -68,14 +76,83 @@ export function readPictureLayout(
       )
     )
       return;
-    return {
+    const layout: PictureLayout = {
       starts: record.starts,
       totalMs: record.totalMs,
-      ...sourceFrames(record.frameMs, windows.length),
+      ...sourceFrames(record.frameMs, record.windows.length),
     };
+    return { windows: record.windows as unknown[][], layout };
   } catch {
     return;
   }
+}
+
+export function readPictureLayout(
+  segments: readonly Segment[],
+  saved: string | null | undefined,
+): PictureLayout | undefined {
+  const record = savedPictureLayout(saved);
+  if (record && JSON.stringify(record.windows) === JSON.stringify(pictureWindows(segments)))
+    return record.layout;
+}
+
+/** Like the native trim, a start in the final half-frame uses the last frame of the file. */
+export function titleCardOrigin(inMs: number, durationMs: number, frameMs: number) {
+  const start = snapToFrame(inMs, frameMs);
+  return start >= durationMs && inMs < durationMs ? Math.max(0, durationMs - frameMs) : start;
+}
+
+/** Home and Send can run after an edit or transfer, before the editor measures the new cut.
+ * A measured length belongs to one exact window. Its source frame rate survives a trim or split.
+ * Never write these estimates back as a measured layout for narration. */
+export async function titleCardLayout(
+  segments: readonly Segment[],
+  saved: string | null | undefined,
+  probeFrameMs: (file: string) => Promise<number>,
+): Promise<PictureLayout> {
+  const clips = segments.filter((s) => effMs(s) > 0);
+  const windows = clips.map((clip) => pictureWindow(clip));
+  const record = savedPictureLayout(saved);
+  const sameCut = record && JSON.stringify(record.windows) === JSON.stringify(windows);
+  if (sameCut && record.layout.frameMs) return record.layout;
+
+  const lengths = new Map<string, number>();
+  const framesBySource = new Map<string, number>();
+  // A legacy layout without source rates only describes the original cut as a whole.
+  if (record && (sameCut || record.layout.frameMs)) {
+    const { starts, totalMs, frameMs } = record.layout;
+    record.windows.forEach((window, i) => {
+      lengths.set(JSON.stringify(window), (starts[i + 1] ?? totalMs) - starts[i]);
+      if (frameMs) framesBySource.set(JSON.stringify(window.slice(0, 2)), frameMs[i]);
+    });
+  }
+  const starts: number[] = [];
+  const frameMs: number[] = [];
+  let totalMs = 0;
+  for (const [i, clip] of clips.entries()) {
+    const { inMs, outMs, speed, file } = clipRender(clip);
+    const length = lengths.get(JSON.stringify(windows[i]));
+    const duration = clip.editedFilename ? outMs : clip.durationMs;
+    const trimmed = inMs > 0 || outMs < duration;
+    let frame = framesBySource.get(JSON.stringify(windows[i].slice(0, 2)));
+    if (!frame && (inMs > 0 || (length === undefined && trimmed))) {
+      frame = await probeFrameMs(file);
+      if (!Number.isFinite(frame) || frame <= 0) frame = undefined;
+    }
+    starts.push(totalMs);
+    frameMs.push(frame ?? 0);
+    if (length !== undefined) {
+      totalMs += length;
+    } else if (frame && trimmed) {
+      const start = titleCardOrigin(inMs, duration, frame);
+      const frames = Math.max(1, Math.round((snapToFrame(outMs, frame) - start) / frame));
+      const motion = Math.min(frames * frame, duration - start);
+      totalMs += Math.floor(motion / speed + 1e-6) + (clip.holdEndMs ?? 0);
+    } else {
+      totalMs += Math.floor(effMs(clip) + 1e-6);
+    }
+  }
+  return { starts, totalMs, frameMs };
 }
 
 /** Resolve the source picture clock identically while planning and saving a timeline cut. */

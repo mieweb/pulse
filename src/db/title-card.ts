@@ -4,6 +4,8 @@ import { REELS_TARGET } from '@/core/media/merge-signature';
 import {
   readPictureLayout,
   savePictureLayout,
+  titleCardLayout,
+  titleCardOrigin,
   type PictureLayout,
 } from '@/core/media/voiceover-layout';
 import {
@@ -14,7 +16,9 @@ import {
 } from '@/core/title-card';
 import type { TitleCardStep } from '@/core/types/editor-history';
 import { acceptUndoAddition } from '@/core/undo-additions';
-import { clipRender, effMs, renderKey, snapToFrame } from '@/utils/segment-window';
+import { absolutize } from '@/utils/file-store';
+import { clipRender, effMs, renderKey } from '@/utils/segment-window';
+import { loadFrameRate } from '@/utils/video-frame-rates';
 import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
 import { db, expoDb } from './client';
 import { dropHistoryFiles, readUploadLock, segmentsForDraft } from './drafts';
@@ -66,7 +70,7 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
     const lineage = s.voiceoverLineage ?? s.id;
     // The engine snaps the trim and truncates the slot to whole milliseconds.
     // Playback still runs at the authored speed, even when the last frame is shorter.
-    const origin = snapToFrame(inMs, layout?.frameMs?.[i] ?? 0);
+    const origin = titleCardOrigin(inMs, s.durationMs, layout?.frameMs?.[i] ?? 0);
     const motion = {
       segment: s,
       lineage,
@@ -132,15 +136,22 @@ function cardWindow(
   );
 }
 
+async function probeFrameMs(file: string) {
+  return 1000 / (await loadFrameRate(absolutize(file)));
+}
+
 /** Only mounted Home cards and the open sheet need a picture. Decode a single source
  * frame with its current edit, without merging the draft or keeping a second selection. */
-export function readTitleCardPreview(draftId: string) {
+export async function readTitleCardPreview(draftId: string) {
   const draft = titleCardQuery(draftId).get();
   if (!draft || !validTitleCard(draft.titleCard)) return null;
   const card = JSON.parse(draft.titleCard) as StoredTitleCard;
   if (card.kind === 'image') return card;
-  const rows = segmentsForDraft(draftId).all();
-  const spans = windows(rows, readPictureLayout(rows, draft.voiceoverLayout));
+  // A source preview doesn't need the timing of unrelated clips before the chosen beat.
+  const rows = segmentsForDraft(draftId)
+    .all()
+    .filter((s) => (s.voiceoverLineage ?? s.id) === card.lineage);
+  const spans = windows(rows, await titleCardLayout(rows, draft.voiceoverLayout, probeFrameMs));
   const w = cardWindow(card, spans);
   if (!w) return null;
   let timeMs = card.sourceMs;
@@ -175,6 +186,18 @@ export function resolveTitleCard(
   return { kind: 'frame', timeMs: Math.max(first, Math.min(position, last)) };
 }
 
+/** The Export screen and every delivery path must agree about retained frames. */
+export async function resolveSavedTitleCard(
+  raw: string | null | undefined,
+  segments: readonly Segment[],
+  savedLayout: string | null | undefined,
+): Promise<ResolvedTitleCard | null> {
+  const layout = raw?.startsWith('{"kind":"frame"')
+    ? await titleCardLayout(segments, savedLayout, probeFrameMs)
+    : undefined;
+  return resolveTitleCard(raw, segments, layout);
+}
+
 export async function readTitleCard(
   draftId: string,
   segments?: readonly Segment[],
@@ -182,7 +205,7 @@ export async function readTitleCard(
   const draft = titleCardQuery(draftId).get();
   if (!draft?.titleCard) return null;
   const rows = segments ?? segmentsForDraft(draftId).all();
-  return resolveTitleCard(draft.titleCard, rows, readPictureLayout(rows, draft.voiceoverLayout));
+  return resolveSavedTitleCard(draft.titleCard, rows, draft.voiceoverLayout);
 }
 
 type Change =

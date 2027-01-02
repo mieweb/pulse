@@ -1,11 +1,54 @@
-import { expect, it } from '@jest/globals';
+import { expect, it, jest } from '@jest/globals';
 
 import type { Segment } from '@/db/schema';
 
-import { readPictureLayout, savePictureLayout } from './voiceover-layout';
+import { readPictureLayout, savePictureLayout, titleCardLayout } from './voiceover-layout';
 
 const segments = ['a', 'b'].map((id) => ({ id, durationMs: 1000 }) as Segment);
 const slots = { starts: [0, 980], totalMs: 1970 };
+
+it('moves measured slots with their clips without reusing the old narration layout', async () => {
+  const saved = savePictureLayout(segments, { ...slots, frameMs: [40, 50] });
+  const probe = jest.fn(async () => 10);
+  const reversed = [...segments].reverse();
+  expect(readPictureLayout(reversed, saved)).toBeUndefined();
+  expect(await titleCardLayout(reversed, saved, probe)).toEqual({
+    starts: [0, 990],
+    totalMs: 1970,
+    frameMs: [50, 40],
+  });
+  expect(probe).not.toHaveBeenCalled();
+});
+
+it('snaps transferred trims before applying speed, whole milliseconds and a final hold', async () => {
+  const trimmed = {
+    ...segments[0],
+    originalFilename: 'a.mp4',
+    editState: JSON.stringify({
+      startMs: 110,
+      endMs: 944,
+      speed: 2,
+      rotation: 0,
+      flipped: false,
+      crop: null,
+      muted: false,
+    }),
+    holdEndMs: 250,
+  };
+  const clips = [trimmed, segments[1]];
+  const probe = jest.fn(async (_file: string) => 1000 / 30);
+  // From frame 3 through 27, 25 frames at 2x take 416 whole ms before the hold.
+  expect(await titleCardLayout(clips, undefined, probe)).toMatchObject({
+    starts: [0, 666],
+    totalMs: 1666,
+  });
+  expect(probe.mock.calls).toEqual([['a.mp4']]);
+  const legacy = savePictureLayout(clips, slots);
+  expect(await titleCardLayout(clips, legacy, probe)).toEqual({
+    ...slots,
+    frameMs: [1000 / 30, 0],
+  });
+});
 
 it('keeps source frame durations with the measured cut and accepts earlier layouts without them', () => {
   const legacy = savePictureLayout(segments, slots);

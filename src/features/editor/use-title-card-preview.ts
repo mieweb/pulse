@@ -5,7 +5,7 @@ import { toMergeClip } from '@/features/export/editor-merge';
 import { titleCardFrameJpeg } from '@/features/export/title-card';
 
 async function previewUri(draftId: string, small: boolean) {
-  const card = readTitleCardPreview(draftId);
+  const card = await readTitleCardPreview(draftId);
   if (!card) return null;
   if (card.kind === 'image') return 'data:image/jpeg;base64,' + card.jpegBase64;
   const clip = toMergeClip(card.segment);

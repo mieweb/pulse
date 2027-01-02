@@ -49,8 +49,7 @@ import { db } from '@/db/client';
 import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
-import { readPictureLayout } from '@/core/media/voiceover-layout';
-import { resolveTitleCard } from '@/db/title-card';
+import { resolveSavedTitleCard } from '@/db/title-card';
 import type { ExportScreenProps } from '@/features/export/contract';
 import { PublishSheet } from '@/features/export/publish-sheet';
 import { exportActions } from '@/features/export/primary-action';
@@ -309,14 +308,28 @@ export function ExportScreen({
   // while the merge runs — a failed merge has its own Retry above, so the button just stays disabled.
   const saving = preparingSave || photos.status === 'saving';
   const savedLayout = sendRows[0]?.voiceoverLayout;
-  const frameCut = useMemo(
-    () =>
-      segmentsRead !== undefined &&
-      titleCard != null &&
-      resolveTitleCard(titleCard, clips, readPictureLayout(clips, savedLayout))?.kind === 'cut',
-    [segmentsRead, titleCard, clips, savedLayout],
+  const selection = useMemo(
+    () => (titleCard ? { titleCard, clips, savedLayout } : null),
+    [titleCard, clips, savedLayout],
   );
-  const uploadReady = state.status === 'done' && !busy && !saving && !frameCut;
+  const [checked, setChecked] = useState<{ selection: typeof selection; cut: boolean }>();
+  useEffect(() => {
+    if (!selection) return;
+    let current = true;
+    void resolveSavedTitleCard(selection.titleCard, selection.clips, selection.savedLayout)
+      .then((card) => {
+        if (current) setChecked({ selection, cut: card?.kind === 'cut' });
+      })
+      .catch(() => {
+        if (current) setChecked({ selection, cut: true });
+      });
+    return () => {
+      current = false;
+    };
+  }, [selection]);
+  const checkingCard = !!selection && checked?.selection !== selection;
+  const frameCut = !!selection && checked?.selection === selection && checked.cut;
+  const uploadReady = state.status === 'done' && !busy && !saving && !checkingCard && !frameCut;
   // What the Upload button is called: the picked target's name (the provider's). Send ('pulse'
   // mode) is one button like "Use this video", named by the draft's upload type.
   const actions = exportActions({

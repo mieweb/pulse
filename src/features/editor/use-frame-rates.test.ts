@@ -1,6 +1,7 @@
 import { expect, it, jest } from '@jest/globals';
 
 import { sourceAtTime } from '@/utils/segment-window';
+import { frameRateSnapshot, hasFrameRate } from '@/utils/video-frame-rates';
 import {
   hasSourceAudio,
   loadFrameRate,
@@ -25,6 +26,20 @@ it('shares the video probe and only reports missing audio after it succeeds', as
   expect(videoFormatFor(uri)?.fps).toBe(24);
   expect(hasSourceAudio(uri)).toBe(false);
   expect(mockProbe).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes an editor snapshot only when a shared source probe adds a rate', async () => {
+  const uri = 'file:///shared-clock.mp4';
+  const before = frameRateSnapshot();
+  mockProbe.mockResolvedValueOnce({ video: { fps: 25 } });
+  const pending = loadFrameRate(uri);
+  expect(hasFrameRate(uri)).toBe(false);
+  await pending;
+  expect(hasFrameRate(uri)).toBe(true);
+  expect(before.has(uri)).toBe(false);
+  const after = frameRateSnapshot(before);
+  expect(after.get(uri)).toBe(25);
+  expect(frameRateSnapshot(after)).toBe(after);
 });
 
 it('reports an audio track even if the frame rate is unknown and no waveform is available', async () => {
