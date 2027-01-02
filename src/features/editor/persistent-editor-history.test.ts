@@ -402,6 +402,43 @@ describe('title card history', () => {
     });
   });
 
+  it('keeps the final source frame when slow motion truncates the slot, until a trim removes it', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    await add(id, 'b');
+    const frameMs = [1000 / 30, 1000 / 30];
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 999.8 },
+      {
+        starts: [0, 1000],
+        totalMs: 2000,
+        frameMs,
+      },
+    );
+    const slow = { ...JSON.parse(speedEdit), speed: 0.75 };
+    await draftFunctions.setEditState(a.id, JSON.stringify(slow));
+    const expected = { kind: 'frame', timeMs: 1332 };
+    expect(await readTitleCard(id)).toEqual(expected);
+    rememberVoiceoverLayout(
+      id,
+      savePictureLayout(await segmentsForDraft(id), {
+        starts: [0, 1333],
+        totalMs: 2333,
+        frameMs,
+      }),
+    );
+    expect(await readTitleCard(id)).toEqual(expected);
+    expect(await readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 999.8,
+    });
+    await draftFunctions.setEditState(a.id, JSON.stringify({ ...slow, endMs: 967 }));
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(await readTitleCardPreview(id)).toBeNull();
+  });
+
   it('preserves a fractional video timestamp until the native thumbnail request', async () => {
     const id = await createDraft();
     const a = await add(id, 'a');

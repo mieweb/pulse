@@ -504,6 +504,8 @@ source file. The card follows the selected copy and its edits.
 Pulse maps the moment back into the final render after trimming, changing speed or reordering.
 The editor refreshes native clip boundaries after edits, including for projects with only
 a frame card. The source clock starts at the snapped trim and runs at the authored speed.
+When a speed change shortens the final frame by a fraction of a millisecond, the card
+keeps that frame and uses the last available time inside the clip for export.
 Saved layouts may include source frame durations. Earlier layouts without them remain readable.
 Before the next preview rebuild, Home and Export can reuse a measured length for an unchanged
 clip window in a new position. For a new trim or an imported project without measurements,

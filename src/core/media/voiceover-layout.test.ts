@@ -28,11 +28,13 @@ it.each(['ios', 'android'])('keeps the last displayed frame of a 250 ms trim on 
   const layout = await media.titleCardLayout(clips, null, async () => 1000 / 30);
   expect(layout.starts).toEqual([0, 266]);
   const fromHalf = media.titleCardWindow({ inMs: 250, outMs: 1000, speed: 1 }, 1000, 1000 / 30);
-  expect(fromHalf).toEqual({ originMs: 266.667, motionMs: 733 });
+  expect(fromHalf).toEqual({ originMs: 266.667, sourceEndMs: 1000, motionMs: 733 });
   // Native iOS backs off by one frame duration, Android by one frame index.
   const tail = media.titleCardWindow({ inMs: 985, outMs: 990, speed: 1 }, 990, 1000 / 30);
   expect(tail).toEqual(
-    os === 'ios' ? { originMs: 956.667, motionMs: 33 } : { originMs: 966.667, motionMs: 23 },
+    os === 'ios'
+      ? { originMs: 956.667, sourceEndMs: 990, motionMs: 33 }
+      : { originMs: 966.667, sourceEndMs: 990, motionMs: 23 },
   );
   if (os === 'android') {
     // MergePlan truncates both timestamps to µs before applying slow motion.

@@ -69,14 +69,21 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
     endMs = layout ? (layout.starts[i + 1] ?? layout.totalMs) : startMs + effMs(s);
     const hold = s.holdEndMs ?? 0;
     const lineage = s.voiceoverLineage ?? s.id;
-    // The engine snaps the trim and truncates the slot to whole milliseconds.
-    // Playback still runs at the authored speed, even when the last frame is shorter.
-    const { originMs: origin } = titleCardWindow(render, s.durationMs, layout?.frameMs?.[i] ?? 0);
+    const duration = s.editedFilename ? outMs : s.durationMs;
+    const { originMs, sourceEndMs, motionMs } = titleCardWindow(
+      render,
+      duration,
+      layout?.frameMs?.[i] ?? 0,
+    );
+    const slotMs = endMs - hold - startMs;
+    // Flooring playback to whole ms can shorten the final source frame without cutting it.
+    // Prefer the measured interval if the engine reported a different length altogether.
+    const measuredMismatch = layout && (slotMs <= 0 || slotMs !== motionMs);
     const motion = {
       segment: s,
       lineage,
-      inMs: origin,
-      outMs: layout ? origin + (endMs - hold - startMs) * speed : outMs,
+      inMs: originMs,
+      outMs: measuredMismatch ? originMs + slotMs * speed : sourceEndMs,
       speed,
       startMs,
       endMs: endMs - hold,

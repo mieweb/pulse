@@ -105,7 +105,11 @@ export function titleCardWindow(
   frameMs: number,
 ) {
   if (!(frameMs > 0) || !Number.isFinite(frameMs) || outMs <= inMs)
-    return { originMs: inMs, motionMs: Math.floor(Math.max(0, outMs - inMs) / speed) };
+    return {
+      originMs: inMs,
+      sourceEndMs: outMs,
+      motionMs: Math.floor(Math.max(0, outMs - inMs) / speed),
+    };
 
   if (WHOLE_MS_BEFORE_FRAME) {
     // Join.trimRange divides seconds. Dividing ms by frameMs can round a half-frame down.
@@ -117,6 +121,7 @@ export function titleCardWindow(
     const motion = Math.min(frames * frameMs, durationMs - start);
     return {
       originMs: Math.round(start * 1000) / 1000,
+      sourceEndMs: Math.round((start + motion) * 1000) / 1000,
       motionMs: Math.floor(motion / speed + 1e-6),
     };
   }
@@ -128,10 +133,12 @@ export function titleCardWindow(
   const atUs = (i: number) => Math.floor((i * 1_000_000) / fps);
   const durationUs = Math.round(durationMs * 1000);
   let first = index(inMs);
-  const endUs = Math.min(atUs(Math.max(index(outMs), first + 1)), durationUs);
+  const last = Math.max(index(outMs), first + 1);
+  const endUs = Math.min(atUs(last), durationUs);
   if (atUs(first) >= durationUs && inMs < durationMs) first = Math.max(0, first - 1);
   return {
     originMs: Math.round((first * 1_000_000) / fps) / 1000,
+    sourceEndMs: Math.min(Math.round((last * 1_000_000) / fps), durationUs) / 1000,
     motionMs: Math.floor((endUs - atUs(first)) / speed / 1000 + 1e-6),
   };
 }
