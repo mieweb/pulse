@@ -46,7 +46,7 @@ enum FrameGrab {
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = .zero
 
-    let wanted = time(options.timeMs, in: range, frame: frameDuration(frame))
+    let wanted = Probe.frameTime(options.timeMs, in: range)
     let image: CGImage
     var actual = CMTime.zero
     if #available(iOS 16, *) {
@@ -80,8 +80,7 @@ enum FrameGrab {
   static func frames(_ uri: String, _ options: FramesOptions) async throws -> [Frame] {
     let media = try await Probe.load(fileURL(uri))
     guard let track = media.videoTrack else { throw MergeError.invalid("The file has no video.") }
-    let (range, minFrame) = try await track.load(.timeRange, .minFrameDuration)
-    let frame = frameDuration(minFrame)
+    let range = try await track.load(.timeRange)
     let generator = AVAssetImageGenerator(asset: media.asset)
     generator.appliesPreferredTrackTransform = true
     // Decoded to fit a square of the larger side (the generator keeps the aspect, never scales
@@ -95,7 +94,7 @@ enum FrameGrab {
 
     // In source order (one forward pass); results go back to the order asked.
     let order = options.timesMs.indices.sorted { options.timesMs[$0] < options.timesMs[$1] }
-    let times = order.map { time(options.timesMs[$0], in: range, frame: frame) }
+    let times = order.map { Probe.frameTime(options.timesMs[$0], in: range) }
     var out = [Frame?](repeating: nil, count: times.count)
     var answered = [Bool](repeating: false, count: times.count)
     var lastError: Error?
@@ -130,14 +129,6 @@ enum FrameGrab {
       throw MergeError.failed("Couldn't decode any frame of the file\(why)")
     }
     return got
-  }
-
-  /// `ms` (from the video's start) as a time inside it: past the last frame is the last frame.
-  private static func time(_ ms: Double, in range: CMTimeRange, frame: CMTime) -> CMTime {
-    // Use the preview's microsecond clock. Rounding 4999.8 ms to a whole millisecond
-    // would select the next frame even with zero seek tolerance.
-    CMTimeMaximum(range.start, CMTimeMinimum(
-      range.start + CMTime(value: CMTimeValue((max(0, ms) * 1000).rounded()), timescale: 1_000_000), range.end - frame))
   }
 
   /// A track's frame duration, or 1/30 s when it doesn't say.

@@ -495,6 +495,8 @@ Home loads the saved preview for mounted rows, keeping JPEGs out of
 the list query. **Card options** shows a larger preview and lets you import a photo or clear
 the card. Both previews read the saved photo or decode one frame with the current crop,
 rotation and flip. If a frame is cut or unavailable, Home falls back to the first clip.
+On iOS, frame requests retain microsecond precision through the end of the video track,
+even when the final frame has been shortened.
 Save, Share and Publish extract the JPEG from the finished cut. The card
 leaves the original opening and cached video render unchanged.
 
