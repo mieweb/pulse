@@ -1,3 +1,4 @@
+import type { MergeClip } from '@mieweb/pulse-editor';
 import { Buffer } from 'buffer';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
@@ -13,14 +14,23 @@ const sizes = [
   { side: 640, quality: 65 },
 ];
 
-async function frameJpeg(outputPath: string, timeMs: number): Promise<Buffer> {
+export async function titleCardFrameJpeg(
+  outputPath: string,
+  timeMs: number,
+  preview?: { clip: MergeClip; small: boolean },
+): Promise<Buffer> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- restored Sends and photo cards need no native decoder
   const { thumbnail } = require('@mieweb/pulse-editor') as typeof import('@mieweb/pulse-editor');
-  for (const { side, quality } of sizes) {
+  for (const { side, quality } of preview?.small ? [{ side: 256, quality: 80 }] : sizes) {
     const frame = await thumbnail(toFileUri(outputPath), {
-      // Media3 seeks to the first frame at or after the requested millisecond.
-      // AVFoundation returns the frame containing it. Stay on the selected frame.
-      timeMs: Platform.OS === 'android' ? Math.floor(timeMs) : Math.ceil(timeMs),
+      // Media3 seeks forward from an integer millisecond. AVFoundation accepts
+      // the same fractional time as the editor, including just before a cut.
+      timeMs: Platform.OS === 'android' ? Math.floor(timeMs) : timeMs,
+      ...(preview && {
+        rotation: preview.clip.rotation,
+        flipped: preview.clip.flipped,
+        crop: preview.clip.crop,
+      }),
       maxWidth: side,
       maxHeight: side,
       quality: quality / 100,
@@ -89,5 +99,5 @@ export async function renderTitleCard(
     throw new Error('The title card frame was cut. Choose another or clear it.');
   return card.kind === 'image'
     ? checkedTitleCardJpeg(Buffer.from(card.jpegBase64, 'base64'))
-    : frameJpeg(outputPath, card.timeMs);
+    : titleCardFrameJpeg(outputPath, card.timeMs);
 }

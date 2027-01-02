@@ -5,7 +5,11 @@ import { AppState } from 'react-native';
 
 import { voiceoverSignature } from '@/core/media/merge-signature';
 import { fitNarration, takeDuration } from '@/core/media/voiceover-timing';
-import { savePictureLayout } from '@/core/media/voiceover-layout';
+import {
+  readPictureLayout,
+  savePictureLayout,
+  type PictureLayout,
+} from '@/core/media/voiceover-layout';
 import {
   narratedStillLineage,
   narratedStillStart,
@@ -59,10 +63,17 @@ export function useVoiceover(
   ctl: PreviewTransport['ctl'],
   enabled: boolean,
   focused: boolean,
-  layout: BeatLayout,
+  layout: PictureLayout,
   segments: readonly Segment[],
-  measuredPicture = false,
-  hasTimedOverlays = false,
+  {
+    measuredPicture,
+    hasTimedOverlays,
+    hasFrameCard,
+  }: {
+    measuredPicture: boolean;
+    hasTimedOverlays: boolean;
+    hasFrameCard: boolean;
+  },
   stillId?: string,
   extendBeat = false,
   lastFrameOf?: (index: number) => number,
@@ -82,17 +93,26 @@ export function useVoiceover(
     placeVoiceoverTakes([take], picture.current.segments, picture.current.layout)[0]?.parts ?? [];
   const { data: settings } = useLiveQuery(voiceoverSettingsQuery(draftId), [draftId]);
   const savedLayout = settings[0]?.voiceoverLayout;
-  const hasRecordings = rows.length > 0;
+  // Save, Share and Publish need the latest native boundaries even for a frame-only draft.
+  const needsLayout = rows.length > 0 || hasTimedOverlays || hasFrameCard;
   useEffect(() => {
-    if (!measuredPicture || (!hasRecordings && !hasTimedOverlays)) return;
-    const measured = savePictureLayout(segments, layout);
+    if (!measuredPicture || !needsLayout) return;
+    // Reopening can deliver the native slots before all source probes finish. Keep the
+    // previous frame durations only if they still describe this exact cut.
+    const priorFrames = layout.frameMs?.some((ms) => !Number.isFinite(ms))
+      ? readPictureLayout(segments, savedLayout)?.frameMs
+      : undefined;
+    const measured = savePictureLayout(
+      segments,
+      priorFrames ? { ...layout, frameMs: priorFrames } : layout,
+    );
     if (measured === savedLayout) return;
     try {
       rememberVoiceoverLayout(draftId, measured);
     } catch (e) {
       console.warn('[voiceover] could not remember measured beat times', e);
     }
-  }, [draftId, hasRecordings, hasTimedOverlays, layout, measuredPicture, savedLayout, segments]);
+  }, [draftId, layout, measuredPicture, needsLayout, savedLayout, segments]);
   const sourceMuted = settings[0]?.sourceAudioMuted ?? false;
   const voiceoverMuted = settings[0]?.voiceoverMuted ?? false;
   // A new transcription row does not change audio. Keep the native composition alive during

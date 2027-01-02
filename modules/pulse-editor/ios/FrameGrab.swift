@@ -134,8 +134,10 @@ enum FrameGrab {
 
   /// `ms` (from the video's start) as a time inside it: past the last frame is the last frame.
   private static func time(_ ms: Double, in range: CMTimeRange, frame: CMTime) -> CMTime {
+    // Use the preview's microsecond clock. Rounding 4999.8 ms to a whole millisecond
+    // would select the next frame even with zero seek tolerance.
     CMTimeMaximum(range.start, CMTimeMinimum(
-      range.start + CMTime(value: CMTimeValue(max(0, ms).rounded()), timescale: 1000), range.end - frame))
+      range.start + CMTime(value: CMTimeValue((max(0, ms) * 1000).rounded()), timescale: 1_000_000), range.end - frame))
   }
 
   /// A track's frame duration, or 1/30 s when it doesn't say.

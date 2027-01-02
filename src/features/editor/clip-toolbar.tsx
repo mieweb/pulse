@@ -502,7 +502,8 @@ export function MainToolbar({
         label: 'Card options',
         icon: 'slider.horizontal.3',
         accessibilityLabel: 'Title card options',
-        accessibilityHint: 'Choose a photo, clear the card or watch the lesson.',
+        accessibilityHint:
+          'Preview the saved card, choose a photo, clear the card or watch the lesson.',
         onPress: titleCard.onOptions,
         disabled: titleCard.disabled,
       },

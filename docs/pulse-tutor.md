@@ -43,7 +43,7 @@ The hook is what viewers hear or see when playback starts. The title card is the
 
 In the [20-second lesson](../screenshots/validation/title-cards/README.md#choose-a-title-card), the upload stalls at 62%. Play or scrub to 79% and tap **Title card** once to pause and save that picture. Repeat to replace it or tap **Undo**. For a screenshot, tap **Card options → Choose photo**, review it and tap **Use this photo**. Use **Card options → Clear card** to remove it.
 
-The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
+Home shows the saved card on the project. Open **Card options** to see it at a larger size and check its time in the current cut. The MP4 carries the picture, and anyone with the preview link can see it. Pressing Play still opens with the question about losing Wi-Fi.
 
 ## Coaching rules for this first version
 

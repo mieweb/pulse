@@ -3,7 +3,14 @@ import {
   UIImagePickerPreferredAssetRepresentationMode,
 } from 'expo-image-picker';
 import { useRef, useState } from 'react';
-import { Image, Platform, ScrollView, StyleSheet } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 
 import { BottomActionSheet } from '@/components/bottom-action-sheet';
 import { ButtonPair } from '@/components/button-pair';
@@ -17,18 +24,28 @@ import { deleteQuietly } from '@/utils/file-store';
 
 import { saveTitleCard } from './persistent-editor-history';
 import { formatTime } from './timeline-geometry';
+import { useTitleCardPreview } from './use-title-card-preview';
 
 export function TitleCardSheet({
   draftId,
+  lastModified,
   saved,
   onClose,
 }: {
   draftId: string;
+  lastModified?: number;
   saved: number | 'image' | 'cut' | null;
   onClose: () => void;
 }) {
   const { showToast } = useToast();
+  const { height, fontScale } = useWindowDimensions();
+  // Leave room for stacked actions in large text. Reserve this space while
+  // decoding so a button doesn't move under a tap when the picture arrives.
+  const previewHeight = Math.min(400, height * (fontScale > 1.3 ? 0.3 : 0.42));
+  const hasPicture = typeof saved === 'number' || saved === 'image';
+  const preview = useTitleCardPreview(hasPicture ? draftId : undefined, lastModified, 'preview');
   const [picture, setPicture] = useState<string>();
+  const uri = picture ? 'data:image/jpeg;base64,' + picture : preview;
   const [error, setError] = useState<string>();
   const [operation, setOperation] = useState<'import' | 'save' | null>(null);
   const [lesson, setLesson] = useState(false);
@@ -92,19 +109,29 @@ export function TitleCardSheet({
             <ThemedText type="headline" accessibilityRole="header" style={styles.center}>
               Title card options
             </ThemedText>
-            {picture ? (
+            {uri ? (
               <Image
                 accessible
-                accessibilityLabel="Title card preview"
-                source={{ uri: `data:image/jpeg;base64,${picture}` }}
+                accessibilityLabel={picture ? 'Title card preview' : 'Saved title card'}
+                source={{ uri }}
                 resizeMode="contain"
-                style={styles.photo}
+                style={{ width: '100%', height: previewHeight }}
               />
-            ) : typeof saved === 'number' || saved === 'image' ? (
+            ) : preview === undefined ? (
+              <ActivityIndicator
+                accessibilityLabel="Loading title card"
+                style={{ height: previewHeight }}
+              />
+            ) : hasPicture ? (
+              <ThemedText type="footnote" accessibilityRole="alert" style={styles.center}>
+                Couldn’t load the title card preview.
+              </ThemedText>
+            ) : null}
+            {!picture && hasPicture && (
               <ThemedText type="footnote" style={styles.center}>
                 {saved === 'image' ? 'Current card: photo' : `Current card at ${formatTime(saved)}`}
               </ThemedText>
-            ) : null}
+            )}
             <ThemedText
               accessibilityLiveRegion="polite"
               type="footnote"
@@ -165,5 +192,4 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { gap: Spacing.two },
   center: { textAlign: 'center' },
-  photo: { width: '100%', height: 240 },
 });

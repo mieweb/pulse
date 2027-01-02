@@ -68,7 +68,7 @@ items remain open. No physical reach, VoiceOver speech or Android result is impl
 
 In Cards or Tracks, use Play and Pause or scrub to a picture. Tap **Title card** in the lower toolbar to pause and save the displayed frame immediately. Repeat to replace the card. **Undo** restores the previous choice.
 
-The adjacent **Card options** button opens a bottom sheet. **Choose photo** opens the system picker. Review the image and tap **Use this photo** or **Cancel**. To remove a saved card, tap **Card options → Clear card**.
+Home shows the saved card on the project. The adjacent **Card options** button in the editor opens a bottom sheet with a large preview and the saved time or photo label. The preview and actions scroll together above **Cancel**. **Choose photo** opens the system picker. Review the image and tap **Use this photo** or **Cancel**. To remove a saved card, tap **Card options → Clear card**.
 
 **Watch lesson** opens the four-beat example in the sheet. Play, step between beats or use **Back to title card** without changing the paused position. The same lesson opens from **About → Pulse Tutor → Choose a title card**. The sheet keeps the primary action and **Cancel** below the scrollable content. Paired actions stack when their labels need more space.
 

@@ -9,7 +9,7 @@ import { readTitleCard } from '@/db/title-card';
 import { env } from '@/test-support/expo-fs-node';
 import { embeddedJpeg, sampleCard } from '@/test-support/title-card-fixture';
 import { withTitleCardFile } from './title-card-file';
-import { renderTitleCard } from './title-card';
+import { renderTitleCard, titleCardFrameJpeg } from './title-card';
 
 jest.mock('expo-file-system', () => jest.requireActual('@/test-support/expo-fs-node'));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'test' }));
@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 it.each<[string, number]>([
-  ['ios', 4967],
+  ['ios', 4966.666],
   ['android', 4966],
 ])('extracts the selected frame on %s and preserves the render', async (os, seekMs) => {
   Object.assign(Platform, { OS: os });
@@ -61,6 +61,38 @@ it.each<[string, number]>([
   expect(existsSync(frame)).toBe(false);
   expect(existsSync(path)).toBe(false);
   expect(readFileSync(render).equals(source)).toBe(true);
+});
+
+it('preserves an iOS sub-millisecond position and applies the current edits to a small Home cover', async () => {
+  mockThumbnail.mockImplementation(async () => {
+    writeFileSync(frame, sampleCard);
+    return { uri: frame };
+  });
+  const clip = {
+    uri: render,
+    startMs: 0,
+    endMs: 6000,
+    speed: 1,
+    muted: false,
+    rotation: 90,
+    flipped: true,
+    crop: { x: 0.1, y: 0, w: 0.5, h: 1 },
+  };
+  await expect(titleCardFrameJpeg(render, 4999.8, { clip, small: true })).resolves.toEqual(
+    sampleCard,
+  );
+  expect(mockThumbnail).toHaveBeenCalledWith(
+    'file://' + render,
+    expect.objectContaining({
+      timeMs: 4999.8,
+      maxWidth: 256,
+      maxHeight: 256,
+      rotation: 90,
+      flipped: true,
+      crop: clip.crop,
+    }),
+  );
+  expect(existsSync(frame)).toBe(false);
 });
 
 it('retries an oversized frame at a smaller size and rejects a removed moment before handing off a file', async () => {

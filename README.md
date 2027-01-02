@@ -271,9 +271,9 @@ Select the spotlight above the video track to switch modes, change its timing, o
 
 In **Cards** or **Tracks**, play or scrub to the picture you want. Tap **Title card** once to pause and save that frame. Tap it at another frame to replace the card, or tap **Undo** to restore the previous choice.
 
-For a separate image, tap **Card options → Choose photo**, review the picture and tap **Use this photo**. If you cut out the selected frame, choose another one or tap **Card options → Clear card** before exporting. **Card options → Watch lesson** opens the same [20-second example](screenshots/validation/title-cards/README.md) as **About → Pulse Tutor → Choose a title card**.
+Home shows the saved frame or photo as the project thumbnail. Open **Card options** to inspect it at a larger size. For a separate image, tap **Card options → Choose photo**, review the picture and tap **Use this photo**. If you cut out the selected frame, choose another one or tap **Card options → Clear card** before exporting. **Card options → Watch lesson** opens the same [20-second example](screenshots/validation/title-cards/README.md) as **About → Pulse Tutor → Choose a title card**.
 
-Save, Share and Publish embed the JPEG in the MP4. The video still starts at the beginning. On a Vault that offers link previews, anyone with the preview address can see the picture. A chat service may keep a cached copy. [Watch the walkthrough](screenshots/validation/title-cards/walkthrough.mp4) or [extract the JPEG from an example](pages/mp4-format.html#title-card).
+Save, Share and Publish embed the JPEG in the MP4. The video still starts at the beginning. On a Vault that offers link previews, anyone with the preview address can see the picture. A chat service may keep a cached copy. [See the editor and Home previews](screenshots/validation/title-cards/README.md#saved-card-previews) or [extract the JPEG from an example](pages/mp4-format.html#title-card).
 
 ### Publish & pairing
 

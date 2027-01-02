@@ -1,6 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
 
-import { readPictureLayout, savePictureLayout } from '@/core/media/voiceover-layout';
+import { REELS_TARGET } from '@/core/media/merge-signature';
+import {
+  readPictureLayout,
+  savePictureLayout,
+  type PictureLayout,
+} from '@/core/media/voiceover-layout';
 import {
   validTitleCard,
   type ResolvedTitleCard,
@@ -9,7 +14,7 @@ import {
 } from '@/core/title-card';
 import type { TitleCardStep } from '@/core/types/editor-history';
 import { acceptUndoAddition } from '@/core/undo-additions';
-import { clipRender, effMs, renderKey } from '@/utils/segment-window';
+import { clipRender, effMs, renderKey, snapToFrame } from '@/utils/segment-window';
 import { additionHistoryBefore, checkpointHistoryStacks } from './addition-history';
 import { db, expoDb } from './client';
 import { dropHistoryFiles, readUploadLock, segmentsForDraft } from './drafts';
@@ -18,7 +23,7 @@ import { drafts, type Segment } from './schema';
 import { cancelJobForChangeInTransaction } from './upload-jobs';
 
 export type { ResolvedTitleCard, TitleCardChoice };
-export type TitleCardLayout = { starts: readonly number[]; totalMs: number };
+export type TitleCardLayout = PictureLayout;
 
 /** A peer can reorder even two identical copies of a clip while the preview settles. */
 export function titleCardCutKey(rows: readonly Segment[]): string {
@@ -35,7 +40,7 @@ export function titleCardQuery(draftId: string) {
 }
 
 // The editor watches this row on every draft write. Keep large imported pictures in SQLite
-// until a publication needs the full selection.
+// until a preview or publication needs the full selection.
 export function titleCardStatusQuery(draftId: string) {
   const prefix = '{"kind":"image"';
   const image = sql`substr(${drafts.titleCard}, 1, ${prefix.length}) = ${prefix}`;
@@ -54,21 +59,38 @@ function windows(segments: readonly Segment[], measured?: TitleCardLayout) {
   const layout = measured?.starts.length === clips.length ? measured : undefined;
   let endMs = 0;
   return clips.flatMap((s, i) => {
-    const { inMs, outMs } = clipRender(s);
+    const { inMs, outMs, speed } = clipRender(s);
     const startMs = endMs;
     endMs = layout ? (layout.starts[i + 1] ?? layout.totalMs) : startMs + effMs(s);
     const hold = s.holdEndMs ?? 0;
     const lineage = s.voiceoverLineage ?? s.id;
+    // The engine snaps the trim and truncates the slot to whole milliseconds.
+    // Playback still runs at the authored speed, even when the last frame is shorter.
+    const origin = snapToFrame(inMs, layout?.frameMs?.[i] ?? 0);
     const motion = {
+      segment: s,
       lineage,
-      inMs,
-      outMs,
+      inMs: origin,
+      outMs: layout ? origin + (endMs - hold - startMs) * speed : outMs,
+      speed,
       startMs,
       endMs: endMs - hold,
       holdAtMs: undefined,
     };
     return hold
-      ? [motion, { lineage, inMs: 0, outMs: hold, startMs: endMs - hold, endMs, holdAtMs: outMs }]
+      ? [
+          motion,
+          {
+            segment: s,
+            lineage,
+            inMs: 0,
+            outMs: hold,
+            speed: 1,
+            startMs: endMs - hold,
+            endMs,
+            holdAtMs: outMs,
+          },
+        ]
       : [motion];
   });
 }
@@ -85,17 +107,52 @@ function encodeChoice(
     const spans = windows(segments, layout);
     const w = spans.find((s) => s.startMs <= choice.timeMs && choice.timeMs < s.endMs);
     if (!w) throw new Error('Choose a frame in this cut.');
-    const fraction = (choice.timeMs - w.startMs) / (w.endMs - w.startMs);
     card = {
       kind: 'frame',
       lineage: w.lineage,
-      sourceMs: w.inMs + fraction * (w.outMs - w.inMs),
+      sourceMs: w.inMs + (choice.timeMs - w.startMs) * w.speed,
       holdAtMs: w.holdAtMs,
     };
   }
   const raw = JSON.stringify(card);
   if (!validTitleCard(raw)) throw new Error('Choose another title card.');
   return raw;
+}
+
+function cardWindow(
+  card: Extract<StoredTitleCard, { kind: 'frame' }>,
+  spans: ReturnType<typeof windows>,
+) {
+  return spans.find(
+    (s) =>
+      s.lineage === card.lineage &&
+      s.holdAtMs === card.holdAtMs &&
+      s.inMs <= card.sourceMs &&
+      card.sourceMs < s.outMs,
+  );
+}
+
+/** Only mounted Home cards and the open sheet need a picture. Decode a single source
+ * frame with its current edit, without merging the draft or keeping a second selection. */
+export function readTitleCardPreview(draftId: string) {
+  const draft = titleCardQuery(draftId).get();
+  if (!draft || !validTitleCard(draft.titleCard)) return null;
+  const card = JSON.parse(draft.titleCard) as StoredTitleCard;
+  if (card.kind === 'image') return card;
+  const rows = segmentsForDraft(draftId).all();
+  const spans = windows(rows, readPictureLayout(rows, draft.voiceoverLayout));
+  const w = cardWindow(card, spans);
+  if (!w) return null;
+  let timeMs = card.sourceMs;
+  if (w.holdAtMs !== undefined) {
+    // A hold's stored time is an offset into the freeze. The picture is the
+    // preceding motion's final output frame, including any speed change.
+    const motion = spans[spans.indexOf(w) - 1];
+    const tick = 1000 / REELS_TARGET.targetFps;
+    const last = Math.max(0, Math.ceil((motion.endMs - motion.startMs) / tick - 1e-7) - 1);
+    timeMs = motion.inMs + last * tick * motion.speed;
+  }
+  return { kind: 'frame' as const, segment: w.segment, timeMs };
 }
 
 export function resolveTitleCard(
@@ -107,17 +164,9 @@ export function resolveTitleCard(
   if (!validTitleCard(raw)) return { kind: 'cut' };
   const card = JSON.parse(raw) as StoredTitleCard;
   if (card.kind === 'image') return card;
-  const spans = windows(segments, layout);
-  const w = spans.find(
-    (s) =>
-      s.lineage === card.lineage &&
-      s.holdAtMs === card.holdAtMs &&
-      s.inMs <= card.sourceMs &&
-      card.sourceMs < s.outMs,
-  );
+  const w = cardWindow(card, windows(segments, layout));
   if (!w) return { kind: 'cut' };
-  const fraction = (card.sourceMs - w.inMs) / (w.outMs - w.inMs);
-  const position = w.startMs + fraction * (w.endMs - w.startMs);
+  const position = w.startMs + (card.sourceMs - w.inMs) / w.speed;
   // Keep picture time independent of audio padding at the end of the MP4.
   // Clamp to whole milliseconds inside this clip, preserving fractional frame times between them.
   const first = Math.ceil(w.startMs);

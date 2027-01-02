@@ -28,6 +28,21 @@ On an iPhone 15 Pro simulator running iOS 17.5, we used a 28-second test draft w
 
 The editor preview was black with this fixture before and after the change. We checked the filmstrip, playhead and saved source times. Visual matching during playback, physical reach with either hand, smaller screens, RTL, spoken VoiceOver and TalkBack remain unverified.
 
+## Saved card previews
+
+Home uses the saved title card. Open **Card options** in the editor to inspect the full picture and see the frame time or photo label.
+
+| Screen       | Before                                  | After                                                   |
+| ------------ | --------------------------------------- | ------------------------------------------------------- |
+| Home         | ![First beat at 62%](home-before.png)   | ![The saved photo at 79%](home-photo.png)               |
+| Card options | ![Photo label only](options-before.png) | ![The saved photo above the actions](options-photo.png) |
+
+On an iPhone 15 Pro simulator running iOS 17.5 at default text size, we reopened a [saved frame at 9.33 seconds](options-frame.png), cleared it, left the editor and used Undo after reopening. We then imported the 79% picture, confirmed it, inspected it on Home and in Card options, and used Undo to restore the 62% frame. The saved previews appeared even with the black editor video in this fixture. At [Accessibility Extra Large](options-frame-large.png), we checked that the preview, stacked actions, Clear card and Cancel fit, then repeated Clear and Undo.
+
+To check a fractional timestamp, we seeded two frame selections in the isolated simulator draft. Home and Card options showed 78% at 4,999.8 ms and 79% at 5,000 ms. We saved each video to the simulator’s Photos library. The [first extracted JPEG](ios-4999-8.jpg) matched the 78% frame starting at 4,966.667 ms and the [second JPEG](ios-5000.jpg) matched the 79% frame starting at 5,000 ms.
+
+The preview shows the selected source frame with its current crop, rotation and flip. Save, Share and Publish take that moment from the final video, which also includes any callouts and burned captions.
+
 ## Earlier confirmation flow
 
 The [captioned walkthrough](walkthrough.mp4), [lesson recording](lesson.mp4) and checks below predate one-tap saving. The earlier editor asked for confirmation after tapping **Title card**.

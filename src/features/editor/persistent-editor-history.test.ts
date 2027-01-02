@@ -67,8 +67,10 @@ import { setCaptionEdits, setCaptionY } from '@/db/captions';
 import { adoptMergedCaptionEdit } from '@/db/transcripts';
 import { editCallout, getBurnCaptions, loadCallouts, setBurnCaptions } from '@/db/callouts';
 import { db, expoDb } from '@/db/client';
+import { savePictureLayout } from '@/core/media/voiceover-layout';
 import {
   readTitleCard,
+  readTitleCardPreview,
   resolveTitleCard,
   titleCardCutKey,
   titleCardQuery,
@@ -103,7 +105,7 @@ import {
   saveTitleCard,
   restoreDeletedBeat,
 } from './persistent-editor-history';
-import { addVoiceoverTake } from '@/db/voiceovers';
+import { addVoiceoverTake, rememberVoiceoverLayout } from '@/db/voiceovers';
 /* eslint-enable import/first */
 
 const root = mkdtempSync(join(tmpdir(), 'pulse-persistent-undo-'));
@@ -216,6 +218,64 @@ describe('title card history', () => {
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1300 });
     await saveTitleCard(id, null, layout, cutKey);
     expect(await readTitleCard(id)).toBeNull();
+    expect(readTitleCardPreview(id)).toBeNull();
+    expect((await draftFunctions.draftListQuery).find((row) => row.id === id)?.hasTitleCard).toBe(
+      false,
+    );
+  });
+
+  it('preserves the source moment through native slot truncation and restoring normal speed', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    conn.runSync('UPDATE segments SET duration_ms = 2100 WHERE id = ?', a.id);
+    await draftFunctions.setEditState(
+      a.id,
+      JSON.stringify({ ...JSON.parse(speedEdit), endMs: 1033, speed: 4 }),
+    );
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 166.667 },
+      { starts: [0], totalMs: 258, frameMs: [1000 / 30] },
+    );
+    expect(readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      timeMs: 666.668,
+      segment: { id: a.id },
+    });
+    await draftFunctions.resetEdit(a.id);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 666.668 });
+  });
+
+  it('honors the snapped trim origin and the latest measured slots for a frame-only draft', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const b = await add(id, 'b');
+    await draftFunctions.setEditState(
+      a.id,
+      JSON.stringify({ ...JSON.parse(speedEdit), startMs: 110, speed: 1 }),
+    );
+    await saveTitleCard(
+      id,
+      { kind: 'frame', timeMs: 100 },
+      { starts: [0, 900], totalMs: 1900, frameMs: [1000 / 30, 1000 / 30] },
+    );
+    expect(readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 200,
+    });
+    await draftFunctions.reorderSegments([b.id, a.id]);
+    const rows = await segmentsForDraft(id);
+    rememberVoiceoverLayout(
+      id,
+      savePictureLayout(rows, { starts: [0, 980], totalMs: 1880, frameMs: [1000 / 30, 1000 / 30] }),
+    );
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1080 });
+    expect(readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: a.id },
+      timeMs: 200,
+    });
   });
 
   it('keeps the source moment through reorder, speed, split, deletion and Undo across reopen', async () => {
@@ -246,8 +306,14 @@ describe('title card history', () => {
       split: { sourceMs: 500, offsetMs: 250, rightId: id + '-right', sourceKey: renderKey(row) },
     });
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
+    expect(readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      timeMs: 750,
+      segment: { id: id + '-right' },
+    });
     await deleteTimelineClip(id, id + '-right');
     expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    expect(readTitleCardPreview(id)).toBeNull();
     await replay('undo');
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 375 });
     await saveTitleCard(id, null);
@@ -275,7 +341,8 @@ describe('title card history', () => {
 
   it('preserves a fractional video timestamp until the native thumbnail request', async () => {
     const id = await createDraft();
-    await add(id, 'a');
+    const a = await add(id, 'a');
+    conn.runSync('UPDATE segments SET duration_ms = 7000 WHERE id = ?', a.id);
     const frame = { kind: 'frame' as const, timeMs: 4966.666 };
     await saveTitleCard(id, frame, { starts: [0], totalMs: 7000 });
     expect(await readTitleCard(id)).toEqual(frame);
@@ -297,6 +364,11 @@ describe('title card history', () => {
     conn.runSync('UPDATE segments SET hold_end_ms = 500 WHERE id = ?', b.id);
     await saveTitleCard(id, { kind: 'frame', timeMs: 2250 });
     expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 2250 });
+    expect(readTitleCardPreview(id)).toMatchObject({
+      kind: 'frame',
+      segment: { id: b.id },
+      timeMs: expect.closeTo(966.667, 2),
+    });
     conn.runSync('UPDATE segments SET hold_end_ms = NULL WHERE id = ?', b.id);
     expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
   });
@@ -308,6 +380,10 @@ describe('title card history', () => {
     const image = { kind: 'image' as const, jpegBase64: sampleCard.toString('base64') };
     await saveTitleCard(id, image);
     expect(titleCardStatusQuery(id).get()).toEqual({ frame: null, image: true });
+    const row = (await draftFunctions.draftListQuery).find((draft) => draft.id === id);
+    expect(row?.hasTitleCard).toBe(true);
+    expect(JSON.stringify(row)).not.toContain(image.jpegBase64);
+    expect(readTitleCardPreview(id)).toEqual(image);
     await saveTitleCard(id, { kind: 'frame', timeMs: 520 });
     expect(titleCardStatusQuery(id).get()).toEqual({
       frame: titleCardQuery(id).get()!.titleCard,

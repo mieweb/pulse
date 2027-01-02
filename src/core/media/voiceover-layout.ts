@@ -2,7 +2,18 @@ import type { Segment, VoiceoverTake } from '@/db/schema';
 import { clipRender } from '@/utils/segment-window';
 import { recordedPictureLayout } from './voiceover-placement';
 
-type PictureLayout = { starts: readonly number[]; totalMs: number };
+export type PictureLayout = {
+  starts: readonly number[];
+  totalMs: number;
+  /** Source frame durations for reproducing the preview's trimmed windows. */
+  frameMs?: readonly number[];
+};
+
+function sourceFrames(frameMs: unknown, count: number): Pick<PictureLayout, 'frameMs'> {
+  if (!Array.isArray(frameMs) || frameMs.length !== count) return {};
+  for (const ms of frameMs) if (!Number.isFinite(ms) || ms <= 0) return {};
+  return { frameMs };
+}
 
 // Filenames and row IDs may change in a full-draft copy. The immutable source is identified by
 // its lineage; legacy baked edits and pristine originals have different source clocks.
@@ -26,11 +37,13 @@ function pictureWindows(segments: readonly Segment[]) {
 
 /** The editor's measured frame boundaries, reusable by Send after leaving or reopening the app. */
 export function savePictureLayout(segments: readonly Segment[], layout: PictureLayout): string {
+  const windows = pictureWindows(segments);
   return JSON.stringify({
     platform: process.env.EXPO_OS,
-    windows: pictureWindows(segments),
+    windows,
     starts: layout.starts,
     totalMs: layout.totalMs,
+    ...sourceFrames(layout.frameMs, windows.length),
   });
 }
 
@@ -55,7 +68,11 @@ export function readPictureLayout(
       )
     )
       return;
-    return { starts: record.starts, totalMs: record.totalMs };
+    return {
+      starts: record.starts,
+      totalMs: record.totalMs,
+      ...sourceFrames(record.frameMs, windows.length),
+    };
   } catch {
     return;
   }

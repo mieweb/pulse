@@ -433,6 +433,7 @@ export function DraftsScreen({
             return (
               <DraftCard
                 id={item.id}
+                hasTitleCard={item.hasTitleCard}
                 uploadStatus={item.uploadStatus}
                 name={name}
                 sharingLabel={project && sharingLabel(project)}

@@ -586,15 +586,17 @@ export function EditorScreen({
   const modelId = captions.model?.id ?? null;
 
   const canvasFrameMs = options ? 1000 / options.fps : 0;
+  const { data: cardRows } = useLiveQuery(titleCardStatusQuery(draftId), [draftId]);
+  const pictureLayout = useMemo(() => ({ ...layout, frameMs }), [layout, frameMs]);
+  const hasFrameCard = !!cardRows[0]?.frame;
   const voiceover = useVoiceover(
     draftId,
     ctl,
     voiceoverMode,
     focused,
-    layout,
+    hasFrameCard ? pictureLayout : layout,
     draft.segments,
-    measuredPicture,
-    !!(arrows.length || captions.lines.length),
+    { measuredPicture, hasTimedOverlays: !!(arrows.length || captions.lines.length), hasFrameCard },
     narratingStill,
     extendBeat,
     (index) => lastFrameAt(clips[index].edit, layout.starts[index], frameMs[index], canvasFrameMs),
@@ -1940,10 +1942,9 @@ export function EditorScreen({
     void voiceover.toggleTakeMute(takeId).catch(audioFailure);
   };
   const stripHeight = timelineStripHeight(laneHeight, showVoiceovers);
-  const { data: cardRows } = useLiveQuery(titleCardStatusQuery(draftId), [draftId]);
   const card = useMemo(
-    () => resolveTitleCard(cardRows[0]?.frame, draft.segments, layout),
-    [cardRows, draft.segments, layout],
+    () => resolveTitleCard(cardRows[0]?.frame, draft.segments, pictureLayout),
+    [cardRows, draft.segments, pictureLayout],
   );
   const savedCard =
     card?.kind === 'frame' ? card.timeMs : (card?.kind ?? (cardRows[0]?.image ? 'image' : null));
@@ -1990,7 +1991,7 @@ export function EditorScreen({
         return;
       }
       const frame = { kind: 'frame' as const, timeMs: clamp(timeMs, 0, layout.totalMs - 1) };
-      await saveTitleCard(draftId, frame, layout, cutKey);
+      await saveTitleCard(draftId, frame, pictureLayout, cutKey);
       showToast({ kind: 'success', title: 'Title card saved' });
     } catch (error) {
       showToast({
@@ -3220,6 +3221,7 @@ export function EditorScreen({
         {showCardOptions && (
           <TitleCardSheet
             draftId={draftId}
+            lastModified={project?.lastModified}
             saved={savedCard}
             onClose={() => setShowCardOptions(false)}
           />

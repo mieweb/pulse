@@ -3,21 +3,24 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ProgressRing } from '@/components/progress-ring';
-import { PROJECT_THUMB_RADIUS, ProjectThumbnail } from '@/components/project-thumbnail';
+import { PROJECT_THUMB_RADIUS, ProjectCover } from '@/components/project-thumbnail';
 import { CardShadow, MaxTextScale, Spacing } from '@/constants/theme';
 import { draftDisplayName } from '@/db/drafts';
+import { useTitleCardPreview } from '@/features/editor/use-title-card-preview';
 import { urlForSharing } from '@/features/upload/core/view-link';
 import { shareUploadLink } from '@/features/upload/pairing/link-actions';
 import type { PlaybackLink } from '@/features/upload/core/upload-manager';
 import { useDraftUploadState, usePlaybackLinkAt } from '@/features/upload/core/use-uploads';
 import { uploadPhaseLabel } from '@/features/upload/core/phase-label';
 import { useTheme } from '@/hooks/use-theme';
+import { useThumbnail } from '@/hooks/use-thumbnail';
 import { DRAFT_NAME_MAX_LENGTH, dropSplitSurrogate } from '@/utils/draft-name';
 
 import { DraftListCard, type DraftDetails } from './draft-list';
 
 type Props = DraftDetails & {
   id: string;
+  hasTitleCard: boolean;
   /** Persisted upload status, so the card can show its own upload state on the cover. */
   uploadStatus?: 'uploading' | 'uploaded' | null;
   name: string | null;
@@ -50,6 +53,7 @@ type Props = DraftDetails & {
 
 export function DraftCard({
   id,
+  hasTitleCard,
   uploadStatus,
   name,
   sharingLabel,
@@ -71,6 +75,12 @@ export function DraftCard({
   onSubmitName,
 }: Props) {
   const theme = useTheme();
+  const card = useTitleCardPreview(hasTitleCard ? id : undefined, lastModified, 'thumbnail');
+  const fallback = useThumbnail(
+    card === null ? firstSegmentThumbnail : null,
+    card === null ? firstSegmentFilename : null,
+    firstSegmentEditState,
+  );
 
   // An upload in progress is a ring on the cover — from the live state, or the persisted status
   // until the launch check settles a draft a killed app left `uploading`. A finished one gets a
@@ -101,10 +111,7 @@ export function DraftCard({
       onPress={paused && !selectionMode ? onPausedPress : onPress}
       onLongPress={selectionMode || uploading ? undefined : onLongPress}
       cover={
-        <ProjectThumbnail
-          filename={firstSegmentFilename}
-          thumbnail={firstSegmentThumbnail}
-          editState={firstSegmentEditState}>
+        <ProjectCover image={card ? { uri: card } : fallback} transient={!!card}>
           {blocked && (
             <View
               style={styles.uploadScrim}
@@ -122,7 +129,7 @@ export function DraftCard({
               />
             </View>
           )}
-        </ProjectThumbnail>
+        </ProjectCover>
       }
       input={
         editing && (

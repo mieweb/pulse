@@ -490,19 +490,26 @@ The first title-card preview used `0038` for the same column. When upgrading tha
 restoring its backup, Pulse keeps the selection and adds any missing Pulse Tutor columns.
 Choosing, replacing or clearing a card saves the choice and its Undo step in one transaction.
 **Title card** pauses playback and saves the displayed frame’s time in one tap without
-rendering the video. **Card options** lets you import a photo or clear the card.
+rendering the video. Home loads the saved preview for mounted rows, keeping JPEGs out of
+the list query. **Card options** shows a larger preview and lets you import a photo or clear
+the card. Both previews read the saved photo or decode one frame with the current crop,
+rotation and flip. If a frame is cut or unavailable, Home falls back to the first clip.
 Save, Share and Publish extract the JPEG from the finished cut. The card
 leaves the original opening and cached video render unchanged.
 
 A frame choice records the source time and clip lineage. Split pieces share that lineage.
 Pulse maps the moment back into the final render after trimming, changing speed or reordering.
+The editor refreshes native clip boundaries after edits, including for projects with only
+a frame card. The source clock starts at the snapped trim and runs at the authored speed.
+Saved layouts may include source frame durations. Earlier layouts without them remain readable.
 Audio padding can extend the file duration without moving the selected video frame.
 A frame in a narration hold also records the source boundary and time within the hold. If the
 cut removes the chosen moment, restore it with Undo, choose another frame or clear the card
 before publishing. The published picture comes from the finished video, including visible edits.
 
 An imported image is stored inline as a re-encoded JPEG of at most 512 KiB with camera metadata
-removed. Pulse keeps no reference to the original photo. Project copies, working documents,
+removed. Import checks baseline JPEG tables, component references and scan parameters.
+Pulse keeps no reference to the original photo. Project copies, working documents,
 collaborators, `.pulse` transfers and library backups can retain the image, including earlier
 choices in edit history. The published MP4 carries only the current selection as
 [cover artwork](../pages/mp4-format.html).

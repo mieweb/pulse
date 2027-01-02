@@ -166,7 +166,11 @@ export const draftListFields = {
 
 /** One row per draft with its segment count, trim-aware duration, and cover clip. */
 export const draftListQuery = db
-  .select(draftListFields)
+  .select({
+    ...draftListFields,
+    // Home loads an individual picture only when its row is mounted.
+    hasTitleCard: sql<boolean>`${drafts.titleCard} is not null`.mapWith(Boolean),
+  })
   .from(drafts)
   .leftJoin(segments, eq(segments.draftId, drafts.id))
   .groupBy(drafts.id)
@@ -245,6 +249,7 @@ export function editorDraftQuery(draftId: string) {
   return db
     .select({
       id: drafts.id,
+      lastModified: drafts.lastModified,
       name: drafts.name,
       tutorFormat: drafts.tutorFormat,
       uploadStatus: drafts.uploadStatus,

@@ -49,6 +49,7 @@ import { db } from '@/db/client';
 import { libraryNewerSchema } from '@/db/host-context';
 import { renameDraft, segmentsForDraft, setDraftCaptionsOff } from '@/db/drafts';
 import { drafts } from '@/db/schema';
+import { readPictureLayout } from '@/core/media/voiceover-layout';
 import { resolveTitleCard } from '@/db/title-card';
 import type { ExportScreenProps } from '@/features/export/contract';
 import { PublishSheet } from '@/features/export/publish-sheet';
@@ -307,9 +308,13 @@ export function ExportScreen({
   // Uploading needs the video, so the Upload button waits for the merge. It only shows a spinner
   // while the merge runs — a failed merge has its own Retry above, so the button just stays disabled.
   const saving = preparingSave || photos.status === 'saving';
+  const savedLayout = sendRows[0]?.voiceoverLayout;
   const frameCut = useMemo(
-    () => segmentsRead !== undefined && resolveTitleCard(titleCard, clips)?.kind === 'cut',
-    [segmentsRead, titleCard, clips],
+    () =>
+      segmentsRead !== undefined &&
+      titleCard != null &&
+      resolveTitleCard(titleCard, clips, readPictureLayout(clips, savedLayout))?.kind === 'cut',
+    [segmentsRead, titleCard, clips, savedLayout],
   );
   const uploadReady = state.status === 'done' && !busy && !saving && !frameCut;
   // What the Upload button is called: the picked target's name (the provider's). Send ('pulse'
