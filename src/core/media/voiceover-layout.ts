@@ -133,9 +133,9 @@ export async function titleCardLayout(
     const { inMs, outMs, speed, file } = clipRender(clip);
     const length = lengths.get(JSON.stringify(windows[i]));
     const duration = clip.editedFilename ? outMs : clip.durationMs;
-    const trimmed = inMs > 0 || outMs < duration;
     let frame = framesBySource.get(JSON.stringify(windows[i].slice(0, 2)));
-    if (!frame && (inMs > 0 || (length === undefined && trimmed))) {
+    // toMergeClip passes an explicit end even for a whole file. Both engines snap it.
+    if (!frame && (inMs > 0 || length === undefined)) {
       frame = await probeFrameMs(file);
       if (!Number.isFinite(frame) || frame <= 0) frame = undefined;
     }
@@ -143,7 +143,7 @@ export async function titleCardLayout(
     frameMs.push(frame ?? 0);
     if (length !== undefined) {
       totalMs += length;
-    } else if (frame && trimmed) {
+    } else if (frame && outMs > inMs) {
       const start = titleCardOrigin(inMs, duration, frame);
       const frames = Math.max(1, Math.round((snapToFrame(outMs, frame) - start) / frame));
       const motion = Math.min(frames * frame, duration - start);

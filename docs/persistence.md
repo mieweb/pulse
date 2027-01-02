@@ -507,8 +507,9 @@ a frame card. The source clock starts at the snapped trim and runs at the author
 Saved layouts may include source frame durations. Earlier layouts without them remain readable.
 Before the next preview rebuild, Home and Export can reuse a measured length for an unchanged
 clip window in a new position. For a new trim or an imported project without measurements,
-they use the source frame rate to estimate the snapped boundaries. Estimates stay local to
-the card and never replace the native measurements used for narration.
+they use the source frame rate to estimate the snapped boundaries, including the explicit
+end of a whole clip. Estimates stay local to the card and never replace the native
+measurements used for narration.
 Audio padding can extend the file duration without moving the selected video frame.
 A frame in a narration hold also records the source boundary and time within the hold. If the
 cut removes the chosen moment, restore it with Undo, choose another frame or clear the card

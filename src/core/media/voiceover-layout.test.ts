@@ -4,7 +4,9 @@ import type { Segment } from '@/db/schema';
 
 import { readPictureLayout, savePictureLayout, titleCardLayout } from './voiceover-layout';
 
-const segments = ['a', 'b'].map((id) => ({ id, durationMs: 1000 }) as Segment);
+const segments = ['a', 'b'].map(
+  (id) => ({ id, originalFilename: id + '.mp4', durationMs: 1000 }) as Segment,
+);
 const slots = { starts: [0, 980], totalMs: 1970 };
 
 it('moves measured slots with their clips without reusing the old narration layout', async () => {
@@ -18,6 +20,21 @@ it('moves measured slots with their clips without reusing the old narration layo
     frameMs: [50, 40],
   });
   expect(probe).not.toHaveBeenCalled();
+});
+
+it('snaps full-source ends before placing a later title frame and caps them at the media end', async () => {
+  const clips = [
+    { ...segments[0], durationMs: 510 },
+    { ...segments[1], durationMs: 522 },
+  ];
+  const probe = jest.fn(async (_file: string) => 1000 / 30);
+  // The first end snaps down to frame 15. Frame 16 on the second clip exceeds its duration.
+  expect(await titleCardLayout(clips, null, probe)).toEqual({
+    starts: [0, 500],
+    totalMs: 1022,
+    frameMs: [1000 / 30, 1000 / 30],
+  });
+  expect(probe.mock.calls).toEqual([['a.mp4'], ['b.mp4']]);
 });
 
 it('snaps transferred trims before applying speed, whole milliseconds and a final hold', async () => {
@@ -42,7 +59,7 @@ it('snaps transferred trims before applying speed, whole milliseconds and a fina
     starts: [0, 666],
     totalMs: 1666,
   });
-  expect(probe.mock.calls).toEqual([['a.mp4']]);
+  expect(probe.mock.calls).toEqual([['a.mp4'], ['b.mp4']]);
   const legacy = savePictureLayout(clips, slots);
   expect(await titleCardLayout(clips, legacy, probe)).toEqual({
     ...slots,
