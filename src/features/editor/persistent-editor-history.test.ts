@@ -323,6 +323,42 @@ describe('title card history', () => {
     await active.close();
   });
 
+  it('keeps a title frame on the cropped copy of a split beat through reorder and Undo', async () => {
+    const id = await createDraft();
+    const a = await add(id, 'a');
+    const [row] = await segmentsForDraft(id);
+    const rightId = id + '-right';
+    await draftFunctions.splitSegment(id, {
+      before: a.id,
+      split: { sourceMs: 500, offsetMs: 500, rightId, sourceKey: renderKey(row) },
+    });
+    const clipboard = await draftFunctions.copyBeat(id, rightId);
+    const [copyId] = await clipboard.paste({ at: 'end' });
+    clipboard.dispose();
+    const copy = (await segmentsForDraft(id))[2];
+    const editState = JSON.stringify({
+      ...JSON.parse(copy.editState!),
+      crop: { x: 0, y: 0, w: 0.75, h: 1 },
+    });
+    await draftFunctions.setEditState(copyId, editState);
+    const preview = { kind: 'frame', timeMs: 750, segment: { id: copyId, editState } };
+    await saveTitleCard(id, { kind: 'frame', timeMs: 1250 });
+    expect(readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 1250 });
+    await draftFunctions.reorderSegments([copyId, a.id, rightId]);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
+
+    const initial = open(id);
+    await deleteTimelineClip(id, copyId);
+    await initial.close();
+    expect(await readTitleCard(id)).toEqual({ kind: 'cut' });
+    const reopened = open(id);
+    reopened.store.undo(present(id), (diff) => apply(id, diff));
+    await reopened.close();
+    expect(readTitleCardPreview(id)).toMatchObject(preview);
+    expect(await readTitleCard(id)).toEqual({ kind: 'frame', timeMs: 250 });
+  });
+
   it('keeps the selected frame inside the clip after a speed change at a fractional boundary', async () => {
     const id = await createDraft();
     const a = await add(id, 'a');

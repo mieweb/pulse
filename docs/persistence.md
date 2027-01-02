@@ -489,8 +489,9 @@ Migration `0039` adds an optional `drafts.title_card`. Existing projects start w
 The first title-card preview used `0038` for the same column. When upgrading that library or
 restoring its backup, Pulse keeps the selection and adds any missing Pulse Tutor columns.
 Choosing, replacing or clearing a card saves the choice and its Undo step in one transaction.
-**Title card** pauses playback and saves the displayed frame’s time in one tap without
-rendering the video. Home loads the saved preview for mounted rows, keeping JPEGs out of
+**Title card** pauses playback and holds the tapped position while any pending source
+frame-rate probes finish. The same tap saves the frame’s time without rendering the video.
+Home loads the saved preview for mounted rows, keeping JPEGs out of
 the list query. **Card options** shows a larger preview and lets you import a photo or clear
 the card. Both previews read the saved photo or decode one frame with the current crop,
 rotation and flip. If a frame is cut or unavailable, Home falls back to the first clip.
@@ -498,6 +499,8 @@ Save, Share and Publish extract the JPEG from the finished cut. The card
 leaves the original opening and cached video render unchanged.
 
 A frame choice records the source time and clip lineage. Split pieces share that lineage.
+Pasting or duplicating a beat starts a new lineage, even when both copies use the same
+source file. The card follows the selected copy and its edits.
 Pulse maps the moment back into the final render after trimming, changing speed or reordering.
 The editor refreshes native clip boundaries after edits, including for projects with only
 a frame card. The source clock starts at the snapped trim and runs at the authored speed.

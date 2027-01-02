@@ -1504,6 +1504,8 @@ async function commitSegments(
         .values(
           newSegments.map((segment, i) => ({
             id: segment.id,
+            // Even a paste of a split beat starts its own lineage, identified by its new ID.
+            voiceoverLineage: null,
             addedAt: Date.now(),
             draftId,
             order: at.order + i,

@@ -46,6 +46,22 @@ export async function loadFrameRate(uri: string): Promise<number> {
   return rate;
 }
 
+/** The preview can be ready before every source probe answers. Complete the measured cut
+ * in clip order, sharing the timeline's probes and its fallback for unreadable rates. */
+export async function loadPictureFrameMs(
+  clips: readonly { uri: string }[],
+  frameMs: readonly number[],
+): Promise<number[]> {
+  const result: number[] = [];
+  for (const [i, clip] of clips.entries()) {
+    let ms = frameMs[i];
+    if (!Number.isFinite(ms) || ms <= 0) ms = 1000 / (await loadFrameRate(clip.uri));
+    if (!Number.isFinite(ms) || ms <= 0) throw new Error('Couldn’t read the clip’s frame rate.');
+    result.push(ms);
+  }
+  return result;
+}
+
 export function useFrameRates(uris: readonly string[]) {
   // The rates known to this editor, a new map as each probe answers.
   const [rates, setRates] = useState(() => new Map(frameRates));

@@ -47,7 +47,11 @@ import {
 import { useCallouts } from './use-callouts';
 import { ClipRow } from '@/features/editor/clip-row';
 import { CommandButton, RibbonButton, ViewSwitcher } from '@/features/editor/editor-controls';
-import { hasSourceAudio, useFrameRates } from '@/features/editor/use-frame-rates';
+import {
+  hasSourceAudio,
+  loadPictureFrameMs,
+  useFrameRates,
+} from '@/features/editor/use-frame-rates';
 import {
   flushDraftWrites,
   trackAtomicDraftWrite,
@@ -1980,7 +1984,7 @@ export function EditorScreen({
     splitting.current = true;
     setSplitBusy(true);
     try {
-      // Use the measured cut from this tap even if a peer edits while the final seek lands.
+      // Freeze this tap before waiting for the seek and any outstanding source probes.
       const cutKey = titleCardCutKey(draft.segments);
       const timeMs =
         measuredPicture && !builtStatus?.error && layout.totalMs > 0
@@ -1991,7 +1995,8 @@ export function EditorScreen({
         return;
       }
       const frame = { kind: 'frame' as const, timeMs: clamp(timeMs, 0, layout.totalMs - 1) };
-      await saveTitleCard(draftId, frame, pictureLayout, cutKey);
+      const sourceFrames = await loadPictureFrameMs(clips, frameMs);
+      await saveTitleCard(draftId, frame, { ...layout, frameMs: sourceFrames }, cutKey);
       showToast({ kind: 'success', title: 'Title card saved' });
     } catch (error) {
       showToast({
